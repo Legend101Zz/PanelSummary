@@ -1,26 +1,50 @@
-.main { max-width: var(--app-max); margin: 0 auto; padding: 8px var(--app-gutter) 72px; }
-.h1 { margin: 0 0 8px; font-size: 46px; line-height: 1.1; font-weight: 800; letter-spacing: var(--app-tracking-heading); }
-.lede { margin: 0 0 24px; max-width: 70ch; color: var(--app-text-2); }
-.section { margin-top: 48px; }
-.h2 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; font-weight: 800; letter-spacing: var(--app-tracking-heading); }
-.note { margin: 0 0 16px; max-width: 80ch; color: var(--app-text-2); font-size: 15px; }
-.row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 16px; margin: 0 0 16px; }
-.col { display: flex; flex-direction: column; gap: 16px; margin: 0 0 16px; }
-.grid { display: grid; gap: 20px; margin: 0 0 16px; }
+/* The component gallery, laid out like the design B style sheets: newsprint, chapter labels, ink rules. */
+.main { max-width: 1200px; margin: 0 auto; padding: 16px 32px 96px; color: var(--app-ink); }
+.h1 { margin: 0 0 10px; font-family: var(--app-font-display); font-weight: 400; font-size: 64px; line-height: 0.98; letter-spacing: 0.005em; }
+.lede { margin: 0 0 24px; max-width: 72ch; font-size: 16px; line-height: 1.5; color: var(--app-ink2); }
+.section { margin-top: 56px; padding-top: 20px; border-top: var(--app-border) solid var(--app-line); }
+.note { margin: 14px 0 18px; max-width: 80ch; font-size: 16px; line-height: 1.5; color: var(--app-ink2); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 18px; margin: 0 0 18px; }
+.col { display: flex; flex-direction: column; gap: 18px; margin: 0 0 18px; }
+.grid { display: grid; gap: 24px; margin: 0 0 18px; }
 .g2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
 .g3 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
-.cap { display: block; margin: 0 0 6px; font-size: 14px; font-weight: 800; color: var(--app-text-2); }
+.cap { display: block; margin: 0 0 8px; font-size: 14px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--app-ink2); }
 .cell { min-width: 0; }
+.rows { margin: 0; padding: 0; list-style: none; }
 .bands { display: flex; flex-wrap: wrap; gap: 20px 24px; }
 .band { width: 160px; }
-.frames { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
+.frames { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 24px; }
 .f120 { width: 120px; }
 .f96 { width: 96px; }
 .f160 { width: 160px; }
-.phone { width: 358px; max-width: 100%; }
-.preview { position: relative; height: 110px; transform: translateZ(0); border: 1px dashed var(--app-text-2); border-radius: 6px; overflow: hidden; }
-.icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
-.icon { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 4px; font-size: 13px; color: var(--app-text-2); }
-.icon svg { color: var(--app-text); }
-.stack { display: flex; flex-direction: column; gap: 10px; }
+.preview { position: relative; height: 110px; transform: translateZ(0); border: 2px dashed var(--app-ink2); overflow: hidden; }
+.icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 0; border-top: 2px dotted var(--app-ink2); border-left: 2px dotted var(--app-ink2); }
+.icon { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 4px; border-right: 2px dotted var(--app-ink2); border-bottom: 2px dotted var(--app-ink2); font-size: 14px; color: var(--app-ink2); overflow-wrap: anywhere; text-align: center; }
+.icon svg { color: var(--app-ink); }
+.stack { display: flex; flex-direction: column; gap: 14px; }
 .top { align-items: flex-start; }
+
+.sfxRow { align-items: baseline; gap: 24px 36px; padding: 10px 0; }
+.bursts { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 28px 36px; max-width: 100%; margin: 0 0 24px; padding: 12px 4px; overflow-x: auto; }
+.burstCell { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 380px; }
+.burstCell .cap { margin: 0; text-align: center; letter-spacing: 0.04em; text-transform: none; }
+.burstBox { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; width: 300px; height: 180px; border: var(--app-border) solid var(--app-line); background: var(--app-card); overflow: hidden; }
+.burstWord { position: relative; padding: 0 16px; font-size: 16px; font-weight: 700; text-align: center; }
+.swatch { position: relative; isolation: isolate; display: flex; align-items: flex-end; width: 180px; height: 180px; padding: 10px; box-sizing: border-box; border: var(--app-border) solid var(--app-line); background-color: var(--app-card); overflow: hidden; }
+.swatch .cap { position: relative; margin: 0; padding: 2px 6px; background: var(--app-card); }
+.swatchBurst { position: absolute; inset: -40%; z-index: -1; }
+.lockup { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 12px; max-width: 100%; }
+/* A row wider than a phone (the 40 px wordmark): it scrolls inside itself. */
+.scrollX { max-width: 100%; padding: 8px 4px; overflow-x: auto; }
+
+/* The phone column. */
+.phone { display: flex; flex-direction: column; gap: 16px; width: 390px; max-width: 100%; padding: 16px; box-sizing: border-box; border: var(--app-border) solid var(--app-line); background: var(--app-paper); box-shadow: 6px 6px 0 var(--app-shadow); }
+.phone .row { margin: 0; }
+.phoneFrames { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+
+@media (max-width: 767px) {
+  .main { padding: 12px 16px 72px; }
+  .h1 { font-size: 40px; }
+  .section { margin-top: 40px; }
+}

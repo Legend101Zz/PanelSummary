@@ -1,6 +1,8 @@
-# Shared UI components (v0.2)
+# Shared UI components (v0.4, design B "Weekly Shonen")
 
 This file is the contract for the app screens. The screen tracks (shelf, Add a book, book page, landing, Settings) build only from this file and `docs/design/`. Import from `@/components/ui`.
+
+The look is design B: newsprint paper, 3 px ink lines, hard offset shadows, square or 6 px corners. Orange (`--app-action`, always with `--app-on-action` lettering) is only the fill of the one main action of a screen. Sky blue is the second colour (on, now, chosen). Dela Gothic One (`--app-font-display`) for display, Anton (`--app-font-num`) for big numbers, Zen Kaku Gothic New (`--app-font-ui`) for the interface. The values come from the design notes (`components.md`, `tokens.md`, `book-page.md`).
 
 Look at every component in both themes at `/dev/components`. That page is only for development: a production build answers 404.
 
@@ -9,35 +11,31 @@ Look at every component in both themes at `/dev/components`. That page is only f
 - Use only `--app-*` tokens (from `app/tokens.css`). Do not write a colour in a component. Do not change a reader token.
 - One primary button for each view. The primary button is the one thing you want the person to do next.
 - Never show an error on a button. Show it in a `Notice` next to the button.
-- Yellow (`MomentBand`) is only for the page 1 moment.
-- A dashed edge is only for a place where a file can drop (`DropZone` and the "Add a book" tile).
+- Sun yellow (`--app-sun`, the `MomentBand` burst) is only for "PAGE 1 IS READY!".
+- A thick dashed ink edge is only for a place where a file can drop (`DropZone` and the "Add a book" tile). Thin dashed edges also mean "not yet" or "off" (an off button, a page not drawn yet).
 - The reason for an off control is written in words beside it. A tooltip may repeat the reason. It is never the only place.
 - Say every state with a word or a shape as well as with colour.
 - Every number, time, cost and page count uses tabular figures. `.app-root` sets them. Use the functions in `format.ts` for the words.
-- Nothing moves except the `MomentBand`. Do not add hover or focus transitions, spinners or shimmer.
+- No colourful hovers. A pressed button drops its shadow and moves 4 px (3 px small). Every control has the focus ring `3px solid var(--app-focus)`, offset 3 px.
+- Motion is only for moments: the page 1 burst (240 ms pop), the drawing-now square of the tone strip (a slow blink), the loading sheen, the switch knob. Each has a `prefers-reduced-motion` path (a fade or nothing).
 - Do not restyle the page art. `PageFrame` only puts a frame around it.
 - Test hooks are fixed (`docs/design/SCREENS-AND-STATES.md` section 0). Use `Button` with `accessibleName` for the busy names.
 
 ## The app frame
 
-`app/(app)/layout.tsx` draws the frame. A screen does not draw a header or a footer.
+`app/(app)/layout.tsx` draws the frame with `AppShell` (`components/shell/`): the left rail from 821 px up, the phone tab bar at 820 px and below. A screen does not draw a header, a rail or a footer. `BottomBar` sits above the tab bar on a phone.
 
 | Part | What it is |
 |---|---|
 | `SkipLink` | "Skip to content". It moves focus to `<main id="main">`. Each screen has its own `<main id="main">`. |
-| `Header` | Wordmark with its mark (links to `/`), the links Shelf and Settings (the current page has a 2 px underline and 700 weight), "Add a book" (the only header button), and a 44 x 44 theme button. Below 768 px: wordmark, theme button and a menu button. The menu dims the page and makes it inert. Escape closes it. |
-| `Footer` | "PanelSummary v0.3", a "Settings / About" link and the line "PanelSummary runs on your computer. Only MiniMax gets the book text and page previews." |
-| `ThemeButton` | Switches Light and Dark. `aria-pressed` is true when dark is on. |
 
 The reader and the PDF viewer are in `app/(reader)/`. They do not get this frame. The reader layout keeps the v0.1 skip link.
-
-`components/SiteHeader.tsx` renders nothing now. The layout draws the header, so a v0.1 screen that still calls `SiteHeader` shows one header. A screen track removes the call when it rewrites its screen.
 
 ### Theme
 
 Light, Dark or "Use the system setting" (the default). The choice is in `localStorage` under `ps-theme` and in `data-theme` on `<html>` (no attribute = system). A blocking script in `<head>` sets the attribute before the first paint. Use `useTheme()` from `@/lib/useTheme` for a Settings control: it returns `pref`, `resolved`, `setPref` and `toggle`. The pure parts are in `@/lib/theme`.
 
-**Hand-off to the Settings track.** The header `ThemeButton` only toggles Light and Dark. Once a viewer has chosen one, it cannot return to "Use the system setting" from the app frame. The Settings screen must provide the three-way control (Light, Dark, Use the system setting), for example a `SegmentedControl` that calls `useTheme().setPref("light" | "dark" | "system")`, as `/dev/components` does. Until Settings ships, nothing in the app returns to system.
+**Hand-off to the Settings track.** The app frame has no theme button. The Settings screen must provide the three-way control (Light, Dark, Use the system setting), for example a `SegmentedControl` that calls `useTheme().setPref("light" | "dark" | "system")`, as `/dev/components` does.
 
 ## Components
 
@@ -45,25 +43,25 @@ Each entry names the design board it comes from. Boards are in `Book-Reel-scratc
 
 ### Button
 Board: `10-design-system/DS-components` (Button), `2-components/Comp-Parts`.
-- Props: `variant` (`primary`, `secondary`, `quiet`, `danger`), `size` (`lg` 52, `md` 48, `sm` 44), `children` (the visible label), `accessibleName`, `href` (renders a link that looks like the button), `iconStart`, `iconEnd`, `loading`, `disabled`, `why`, `fullWidth`, and all normal button attributes.
-- States: default, hover, pressed, focus, off, busy.
-- Off: set `disabled` and `why` (the reason, in words, beside the button).
+- Props: `variant` (`primary` orange, `secondary` card, `quiet` underlined with no frame, `danger` = the secondary look), `size` (`lg` 56, `md` 48, `sm` 44), `children` (the visible label), `accessibleName`, `href` (renders a link that looks like the button), `iconStart`, `iconEnd`, `loading`, `disabled`, `why`, `fullWidth`, and all normal button attributes.
+- States: default, pressed, focus, off, busy. No hover look.
+- Off: set `disabled` and `why` (the reason, in words, beside the button). An off button is `aria-disabled="true"`, not native `disabled`: it stays focusable (so a `Tooltip` works on it), it has no click handler and it is always `type="button"`. Dashed, soft ink, no shadow. An off button with `href` renders a button, not a link.
 - Busy: set `loading`. The button shows three still dots and the label. The label is a verb ("Starting"). Set `accessibleName` to "Generate manga: starting" so the hook name stays.
 - Labels never wrap.
 
 ### TextLink
 Board: DS-components (TextLink), `4-round-2a/Shell`.
 - Props: `href`, `kind` (`inline`, `nav`, `back`, `secondary`), `current` (nav only), `menuRow` (nav only, 56 px row).
-- `back` starts with the back arrow. `nav` shows the current page with a 2 px underline and 700 weight and sets `aria-current="page"`.
+- Bold ink with a 2 px underline. `back` starts with the back arrow. `nav` fills the current page with ink and sets `aria-current="page"`.
 
 ### IconButton
 - Props: `label` (the accessible name, required), `icon`, `pressed` (a toggle), `expanded` (a menu button), and button attributes.
-- 44 x 44 px. Pressed fills with the action colour.
+- 48 x 44 px, 3 px line, 3 px shadow. Pressed (`aria-pressed`) fills with ink.
 
 ### Notice
 Board: DS-components (Notice), `2-components/Comp-RunCard`.
 - Props: `tone` (`needs`, `note`, `info`, `wait`), `title` (bold first line), `children` (what to do), `detail` (shown behind a "Technical detail" disclosure), `inCard`, `role`.
-- `needs` has the problem icon. Use it for every error. Text on coral is always `--app-on-fill`.
+- A 3 px ink box. `needs`: warning tint with the problem icon; use it for every error. `note`: the inverse ink note with a sky shadow. `info`: sky tint. `wait`: card with a clock. The icon and the bold first sentence carry the meaning.
 - Inside a card, use `inCard` and the `RunCard` `notice` slot: the notice runs edge to edge with square corners.
 
 ### Disclosure
@@ -72,75 +70,75 @@ Board: DS-components (Notice), `2-components/Comp-RunCard`.
 ### MomentBand
 Board: Comp-RunCard (page 1 moment).
 - Props: `children` (the line), `actions`, `animate`.
-- The only motion of the app: the yellow fill grows from the left (`scaleX(0)` to 1, 400 ms, `cubic-bezier(0.16, 1, 0.3, 1)`). With `prefers-reduced-motion` it is full from the first frame. The line (not the buttons) is a polite live region. The focus ring inside it is `--app-focus-on-moment`.
+- The sun-yellow "PAGE 1 IS READY!" `Starburst` (360 x 210 on a desktop, 300 x 170 on a phone), the buttons pulled up under it, then the line. The burst pops once (240 ms); with `prefers-reduced-motion` it only fades. `animate={false}`: no pop. The line (not the buttons) is a polite live region; the burst is hidden from assistive technology.
 - Use it once, when page 1 is drawn. On a phone the book page puts this message in the `BottomBar`.
 
 ### Checkbox, Switch
-- `Checkbox` props: `label`, `extra` (small value at the right), and input attributes. 24 px box. The whole row is the 44 px target.
-- `Switch` props: `label` and input attributes. A real checkbox input with `role="switch"`.
+- `Checkbox` props: `label`, `extra` (small value at the right), and input attributes. A design B section row: a 28 px box, 52 px row, a dotted rule under it. Checked: ink box with a paper tick, sky tint, bold.
+- `Switch` props: `label` and input attributes. A real checkbox input with `role="switch"`. 72 x 44 track; on = sky with the ink knob on the right. The word On or Off shows beside it (hidden from assistive technology: the input says it).
 
 ### SegmentedControl
 Board: Comp-Parts (Theme setting).
 - Props: `name`, `legend`, `options` (`value`, `label`, `disabledReason`), `value`, `onChange`.
-- Real radio inputs: arrow keys work. The chosen option has a check as well as the fill. An option with `disabledReason` cannot be chosen and shows the reason as a second line.
+- Real radio inputs: arrow keys work. The chosen option is filled with ink and has a check. An option with `disabledReason` cannot be chosen and shows the reason as a second line.
 
 ### NumberField
 - Props: `label`, `hint`, `invalid`, `suffix`, and input attributes.
-- Invalid: 2.5 px coral edge and a written hint. Disabled: raised ground and a 1.5 px edge.
+- 3 px ink line, no hover look. Invalid: a 4 px edge and a written hint with an X mark. Disabled: a dashed edge.
 
 ### Meter
 Board: DS-components (StepList, Meter, ResultLine).
 - Props: `label`, `valueText` (always shown), `value` and `limit` (a limit meter), or `fraction` (a progress bar), `note`.
-- The part over a limit is coral behind a 2 px edge. Say the value and the excess in words.
+- A 3 px ink outline; the fill is sky with ink stripes and an ink edge. Over a limit the bar turns peach (`--app-warn-bg`), the ink edge marks the limit and the excess is hatched. Say the value and the excess in words. A progress value is in Anton.
 
 ### Tooltip
-- Props: `text`, `children` (one control). Shows on hover and on keyboard focus. Escape hides it. The control gets `aria-describedby`.
+- Props: `text`, `children` (one control). Shows on hover and on keyboard focus. Escape hides it. The control gets `aria-describedby`. A tip badge: card, 2 px line, 3 px shadow, no arrow.
 
 ### Skeleton
 Board: DS-components (PageFrame and Skeleton).
 - Props: `shape` (`cover`, `line`, `block`), `width`, `height`.
-- No edge, no text, no motion. It must never look like a blank cover.
+- No edge, no text. A moving sheen (none with reduced motion). It must never look like a blank cover.
 
 ### StatusBand
 Board: DS-components (StatusBand at exactly 160 px).
-- Props: `family` (`drawn`, `progress`, `needs`, `outline`), `text`, `fraction` (progress only; leave it out for the dashed "before the plan" line).
-- `drawn`: solid band with a check. `progress`: text and a thin outlined line. `needs`: coral with the problem icon. `outline`: outline band (not started, or stopped by you).
-- 13 px text. Fits a 160 px cover on two lines. The icon goes before the number group.
+- Props: `family` (`drawn`, `progress`, `needs`, `outline`, `review`), `text`, `fraction` (progress only; leave it out for the dashed "before the plan" line).
+- `drawn`: solid ink with a check. `progress`: text and a thin striped bar. `needs`: a heavy outline on the warning tint with the problem icon. `outline`: dashed (not started, or stopped by you). `review`: sun section tint (the plan waits for you).
+- 14 px text. Fits a 160 px cover; it may wrap. The icon goes before the number group.
 - Logic is in `statusBandLogic.ts`: `familyForTone` (maps `shelfStatus()` tones of `lib/words.ts`), `shelfBandExamples()` (the 15 states of section 4), `drawnFraction`.
 
 ### PageFrame
 Board: DS-components (PageFrame), Comp-Parts (Page tile).
 - Props: `state` (`drawn`, `drawing`, `waiting`, `failed`, `blank`), `variant` (`cover`, `thumbnail`), `children` (the art, for `drawn`), `label`.
 - Always 2:3. The frame is as wide as its container.
-- `drawn`: the art with a 1 px `--app-page-edge` (none on graphite). `drawing`: dense screentone in a 3 px action frame. `waiting`: fine screentone in a 1.5 px edge. `failed`: coral with an on-fill diagonal and the problem icon. `blank`: a plain sheet with a solid 1 px edge. No text and no screentone.
+- Square corners. `drawn`: the art on the page paper with a 2 px ink edge. `drawing`: screen tone on sky soft in a 3 px ink frame, with speed lines. `waiting`: an empty slot with a dashed soft edge. `failed`: a torn, hatched card with "?!". `blank`: the blank sheet with a dashed pencil edge. No text and no tone.
 - Put the status band, the page number and any label outside the frame, never over the art.
 
 ### ToneStrip
 Board: `2-components/Comp-RunStrip`.
 - Props: `segments` (one state per planned page), `indeterminate`, `legend`, `showSummary`, `label`.
-- Segment states: `drawn` (solid), `drawing` (dense tone in a 3 px action frame), `waiting` (fine tone in an edge), `failed` (coral with a diagonal). Before the plan exists: `indeterminate`.
+- Segment states: `drawn` (ink), `drawing` (sky with an ink edge; a slow blink, still with reduced motion), `waiting` (an outline), `failed` (hatched with an ink edge). Before the plan exists: `indeterminate` (one dashed outline).
 - It is a picture with a text alternative (`describeSegments`). The Pages grid holds the links.
-- Rows of 20 below 640 px of width, up to 40 above. At 60 pages the segments get a 1 px edge, and the drawing and failed segments keep their frame and diagonal.
+- Rows of 20 below 640 px of width, up to 40 above. 3 px gaps.
 - Logic is in `toneStripLogic.ts`: `segmentsFromPages(pages, total)`, `describeSegments`, `summaryLine`, `formatPageList`.
 
 ### StepList
 - Props: `steps` (`label`, `detail`), `current` (index; use `steps.length` when all are done), `numbered`.
-- Each step says `done`, `now` or `next` in words and with an icon. The current step is bold.
+- Done: an ink square with a tick. Now: a sky square with a pencil, bold label. Next: an empty dashed square, soft label. The words ", done", ", now", ", next" are read by assistive technology.
 
 ### ResultLine
 Board: Comp-RunStrip (range strip).
 - Props: `title`, `actual`, `low`, `high` (numbers in one unit), `actualLabel`, `lowLabel`, `highLabel`, `note`.
-- A grey range bar with a mark for the actual value. The label of the actual value leans by position: under 20% it starts at the mark, over 80% it ends at the mark, between it is centred.
+- A sky-tinted range bar with a 2 px ink edge and an ink mark for the actual value. The label of the actual value leans by position: under 20% it starts at the mark, over 80% it ends at the mark, between it is centred.
 
 ### EstimatePanel
 Board: Comp-RunCard (A).
-- Props: `rows` (`label`, `value`), `basis` (one short line), `detail` (behind a disclosure), `detailLabel`.
-- The labels can change. A description list.
+- Props: `rows` (`label`, `value`), `basis` (one short line), `detail` (behind a disclosure), `detailLabel`, `tab`.
+- The labels can change. A description list. With `tab` ("Estimate") it is the framed design B block with the ink tab on its top edge; leave `tab` out inside a card.
 
 ### Card and RunCard
 Board: Comp-RunCard.
-- `Card` props: `as`, `narrow`. Surface ground, 2 px line, 22 px corners, 28 x 32 px padding (18 px below 768 px).
-- `RunCard` is a layout shell. It holds no logic. Slots: `eyebrow`, `headline` (a polite live region), `notice`, `steps`, `strip`, `children`, `time`, `actions`, `notes`.
+- `Card` props: `as`, `narrow`. A design B panel: card ground, 3 px ink line, 6 px hard shadow, square corners, 22 x 26 px padding (16 px below 768 px).
+- `RunCard` is a layout shell. It holds no logic. The eyebrow is a kicker; the headline is Dela Gothic One. Slots: `eyebrow`, `headline` (a polite live region), `notice`, `steps`, `strip`, `children`, `time`, `actions`, `notes`.
 
 ### BottomBar
 - Props: `children` (one primary action), `narrowOnly` (default true: hidden from 768 px), `reserveSpace` (default true: the bar measures its height and sets `--app-bar-h` on the document; the app frame pads its bottom by that value, so the bar covers no content and not the footer, also when the bar is taller, for example the page 1 band with two buttons).
@@ -150,15 +148,36 @@ Board: Comp-RunCard.
 Board: Comp-Parts (Drop zone).
 - Props: `onFile(file, { extra })`, `error`, `disabled`, `title`, `buttonLabel`, `hint`, `accept`.
 - A real `<input type="file" accept="application/pdf">` is inside (visually hidden). A drop, a click on "Choose a PDF" and a test script all use it. The screen opens `/books/{id}` when the upload is done.
-- Drag over: 3 px dashed action edge, action wash and "Drop to add". More than one file: the first is used and the zone says so.
-- `error` shows a coral block at the top. The text and the chooser stay below it.
+- Idle: a 4 px dashed ink edge on screen tone with faint speed lines, a tilted file tile, and the orange "Choose a PDF" (the main action of the upload screen).
+- Drag over: the edge turns solid, sky soft fill, it lifts a little, a DROP! burst (hidden below 600 px) and "Drop to add". More than one file: the first is used and the zone says so.
+- `error` shows a warning-tint block at the top. The text and the chooser stay below it.
 
 ### OfflineBanner and StatusLine
-- `OfflineBanner` shows "Can't reach the PanelSummary server. Check that it is running (./start.sh)." in a full-width coral band. Props: `children` (to replace the text).
+- `OfflineBanner` shows "Can't reach the PanelSummary server. Check that it is running (./start.sh)." in a full-width warning band with an ink rule. Props: `children` (to replace the text).
 - `StatusLine` props: `children`, `tone` (`default`, `wait`, `needs`), `live`. One line of status in words.
 
+### Badge
+- Props: `tone` (`plain`, `sky`, `sun`, `warn`, `ink`), `icon`, `children`, `shape` (`box`, `pill`, `dashed`). One `<span>`.
+- Each state has its own icon, word and shape: Finished = ink, Drawing now = sky, Stopped = sun tint, Couldn't read = warning tint with a 3 px line, Not drawn yet = dashed.
+
+### Sfx, Burst, Starburst
+- `Sfx({ text, size, tilt })`: SFX lettering (Dela, skewed, a hard sky shadow). Always `aria-hidden`. Never on a page or body text.
+- `Burst({ size })`: speed lines, absolutely centred on its parent and behind it. The parent needs `position: relative` and `isolation: isolate`. Only for moments.
+- `Starburst({ text, colour: "sky" | "sun", size, width?, height?, tilt?, pop? })`: the jagged burst with fixed-ink lettering (`\n` breaks a line). `size` is the font size; `width` and `height` set the box of the frames, or leave them out and it grows around the word. Sun only for "PAGE 1 IS READY!". Always `aria-hidden`: the caller says the same in a status line.
+
+### ChapterLabel
+- Props: `number` (Anton), `children` (Dela), `size` (16, 18, 20, 22, 24; default 22), `as` (`h2`, `h3`), `id`.
+- The slashed section label: an ink plate with a sky slash. The heading holds only the words; the number sits beside it.
+
+### Mark and Wordmark
+- `Mark({ size })`: the page cut into three panels; the first panel is orange (the logo, not an action). Works down to 16 px.
+- `Wordmark({ size: 12 | 15 | 40 })`: PANEL knocked out of a tilted ink block, SUMMARY in Dela. Says "PanelSummary" to assistive technology.
+
+### motifs
+- `motifs.tone` (dot screen tone), `motifs.hatch` (hatching), `motifs.burst` (speed lines): class names for decoration surfaces only.
+
 ### Icons (`icons.tsx`)
-Line icons on a 20 x 20 grid with round caps and joins. The line is 2.2 px on screen at any size: the `size` prop changes the stroke in the grid. `DotsIcon` (the loading dots) has a wider line. Only `MoonFilledIcon` has a fill. Do not use `components/Icons.tsx`: the reader owns it.
+The design B icons are line icons on a 24 x 24 grid, a 2.4 line, round caps and joins (components.md section 32). Icons with no design B twin (`InfoIcon`, `MoonIcon`, `MoonFilledIcon`, `MenuIcon`, the chevrons up and down, `DotsIcon`, the step icons, `PanelMark`) keep the v0.2 20 x 20 grid with a 2.2 px line on screen. `strokeWidth` sets the line in grid units. Only `MoonFilledIcon` has a fill. Do not use `components/Icons.tsx`: the reader owns it.
 
 ## Pure logic (with tests)
 
@@ -166,11 +185,10 @@ Line icons on a 20 x 20 grid with round caps and joins. The line is 2.2 px on sc
 |---|---|
 | `format.ts` | `formatDuration`, `formatDurationRange`, `formatUsd`, `formatUsdRange`, `formatCount`, `pluralize`, `formatPercent`, `rangePosition`, `meterParts`. |
 | `toneStripLogic.ts` | Segment states from page lists, the text alternative, the summary line, columns. |
-| `statusBandLogic.ts` | The four families, the tone mapping, the 15 shelf states. |
+| `statusBandLogic.ts` | The families, the tone mapping, the 15 shelf states. |
 | `steps.ts` | Step states. |
 | `lib/theme.ts`, `lib/useTheme.ts` | Theme choice, storage, the blocking script, the hook. |
 
 ## Known limits
 
-- The status band "MiniMax refused the key, {a} of {t} drawn" is the longest shelf copy. It fits two lines in 160 px with the narrower width of the font (`font-stretch: 90%`). Verify a longer copy change at 160 px.
-- Contrast pairs that are below 3:1 as a pair of colours, and that carry no meaning alone: the coral fill on the page ground (2.83:1), the done band on white (2.09:1), and a drawn segment beside a drawing segment (the dots and the frame say the state). See the pull request for the full list.
+- The status band "MiniMax refused the key, {a} of {t} drawn" is the longest shelf copy. At 14 px it can take three lines in 160 px. Verify a longer copy change at 160 px.

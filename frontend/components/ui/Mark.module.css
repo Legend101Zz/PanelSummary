@@ -1,0 +1,26 @@
+/* The mark and the wordmark (design notes components.md section 28). They follow the theme. */
+.mark { flex: none; display: block; }
+.ink { fill: var(--app-ink); }
+/* The first panel of the mark is orange: the logo, not an action. */
+.first { fill: var(--app-action); }
+.panel { fill: var(--app-card); }
+.rule { fill: none; stroke: var(--app-ink); stroke-width: 2; stroke-linecap: round; }
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--app-font-display);
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0.005em;
+  color: var(--app-ink);
+  white-space: nowrap;
+}
+/* PANEL, knocked out of a tilted ink block */
+.knock { display: inline-block; background: var(--app-ink); color: var(--app-paper); transform: rotate(-4deg); }
+.s12 { gap: 3px; font-size: 12px; }
+.s12 .knock { padding: 2px 4px 1px; }
+.s15 { gap: 3px; font-size: 15px; }
+.s15 .knock { padding: 3px 5px 2px; }
+.s40 { gap: 7px; font-size: 40px; }
+.s40 .knock { padding: 8px 14px 5px; }

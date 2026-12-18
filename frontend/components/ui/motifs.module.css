@@ -1,0 +1,20 @@
+/* Design B motifs (design notes components.md section 4). Decoration only: put them on aria-hidden surfaces,
+   never on a manga page or on body text. Speed-line bursts sit behind things, and only for moments. */
+
+/* Dot screen tone, 8 px grid. Reader ground, drop zone, the page that is drawing now. */
+.tone {
+  background-image: radial-gradient(circle, var(--app-dot) 1.15px, transparent 1.7px);
+  background-size: 8px 8px;
+}
+
+/* 45 degree hatching. Torn and failed covers and pages, crash screens. */
+.hatch {
+  background-image: repeating-linear-gradient(-45deg, var(--app-dot) 0 2px, transparent 2px 8px);
+}
+
+/* Radial speed lines, masked to a ring (clear centre to 40 %, solid from 78 %). */
+.burst {
+  background: repeating-conic-gradient(from 0deg, var(--app-speed) 0deg 1.4deg, transparent 1.4deg 6deg);
+  -webkit-mask-image: radial-gradient(closest-side, transparent 40%, #000 78%);
+  mask-image: radial-gradient(closest-side, transparent 40%, #000 78%);
+}

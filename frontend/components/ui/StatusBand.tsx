@@ -6,9 +6,9 @@ import type { BandFamily } from "./statusBandLogic";
 import styles from "./StatusBand.module.css";
 
 export interface StatusBandProps {
-  /** drawn: solid band with a check. progress: outlined thin line (filled or dashed). needs: coral with a problem icon. outline: outlined band (not started, or stopped by you). review: the plan waits for you (heavy action-colour edge). */
+  /** drawn: solid ink with a check. progress: a thin striped bar (filled, or dashed before the plan). needs: heavy outline on the warning tint with a problem icon. outline: dashed (not started, or stopped by you). review: the plan waits for you (sun section tint). */
   family: BandFamily;
-  /** The state in words (13 px or more, two lines at most in a 160 px cover). */
+  /** The state in words (14 px, wraps under a 160 px cover). */
   text: string;
   /** progress only: 0..1 fills the line. Leave it out for "before the plan exists" (dashes). */
   fraction?: number;

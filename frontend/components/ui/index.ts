@@ -1,4 +1,4 @@
-// The shared UI components of PanelSummary v0.3. The contract is in README.md.
+// The shared UI components of PanelSummary (v0.4: the design B "Weekly Shonen" look). The contract is in README.md.
 export * from "./icons";
 export { cx } from "./cx";
 export * from "./format";
@@ -39,5 +39,13 @@ export { DropZone } from "./DropZone";
 export { OfflineBanner, OFFLINE_TEXT } from "./OfflineBanner";
 export { StatusLine } from "./StatusLine";
 export { SkipLink } from "./SkipLink";
-export { Header, ThemeButton } from "./Header";
-export { Footer } from "./Footer";
+export { Badge } from "./Badge";
+export type { BadgeProps, BadgeTone } from "./Badge";
+export { Sfx, Burst, Starburst } from "./Sfx";
+export type { SfxProps, BurstProps, StarburstProps, StarburstColour } from "./Sfx";
+export { ChapterLabel } from "./ChapterLabel";
+export type { ChapterLabelProps } from "./ChapterLabel";
+export { Mark, Wordmark } from "./Mark";
+export type { MarkProps, WordmarkProps } from "./Mark";
+/** Class names for the design B motifs: motifs.tone (dot screen tone), motifs.hatch, motifs.burst (speed lines). aria-hidden surfaces only. */
+export { default as motifs } from "./motifs.module.css";

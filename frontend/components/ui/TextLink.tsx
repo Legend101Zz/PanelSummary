@@ -10,8 +10,8 @@ export interface TextLinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorEleme
   href: string;
   children: ReactNode;
   /**
-   * inline: underlined label. nav: plain, the current page is bold with a 2 px underline.
-   * back: leads with the back arrow. secondary: quieter text colour (footer).
+   * inline: underlined label. nav: plain, the current page is filled with ink.
+   * back: leads with the back arrow (the quiet button of the frames). secondary: soft ink (footer).
    */
   kind?: TextLinkKind;
   /** nav only: this link is the current page (sets aria-current="page"). */
@@ -26,7 +26,7 @@ export function TextLink({ href, children, kind = "inline", current = false, men
       href={href}
       {...rest}
       aria-current={kind === "nav" && current ? "page" : rest["aria-current"]}
-      className={cx(styles.link, kind === "nav" && styles.nav, kind === "nav" && menuRow && styles.navMenu, kind === "secondary" && styles.secondary, className)}
+      className={cx(styles.link, kind === "nav" && styles.nav, kind === "nav" && menuRow && styles.navMenu, kind === "back" && styles.back, kind === "secondary" && styles.secondary, className)}
     >
       {kind === "back" ? <ArrowLeftIcon size={20} /> : null}
       <span className={styles.label}>{children}</span>

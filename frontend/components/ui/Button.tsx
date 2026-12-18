@@ -1,12 +1,13 @@
 import Link from "next/link";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
 import { useId } from "react";
 import { DotsIcon } from "./icons";
 import { cx } from "./cx";
 import styles from "./Button.module.css";
 
+/** danger has no look of its own in design B: it is the secondary button; the word and the bin icon say it. */
 export type ButtonVariant = "primary" | "secondary" | "quiet" | "danger";
-/** lg = 52 px, md = 48 px, sm = 44 px. */
+/** lg = 56 px, md = 48 px, sm = 44 px. */
 export type ButtonSize = "lg" | "md" | "sm";
 
 export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "aria-label"> {
@@ -30,7 +31,12 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   fullWidth?: boolean;
 }
 
-/** Four variants, three sizes. One primary button for each view. Errors never show on the button: use a Notice. */
+/**
+ * Design B buttons: primary (orange, ink lettering: the one main action of a screen), secondary (card),
+ * quiet (underlined, no frame). A 3 px ink outline and a hard shadow; pressed drops the shadow.
+ * Off (disabled or busy) is aria-disabled: the button stays focusable so its reason can be found,
+ * it has no click handler and it never submits a form. Errors never show on a button: use a Notice.
+ */
 export function Button({
   variant = "secondary",
   size = "md",
@@ -45,6 +51,8 @@ export function Button({
   fullWidth = false,
   className,
   type = "button",
+  onClick,
+  "aria-current": ariaCurrent,
   ...rest
 }: ButtonProps) {
   const whyId = useId();
@@ -57,10 +65,10 @@ export function Button({
       {!loading && iconEnd}
     </>
   );
-  let el: ReactNode;
+  let el: ReactElement;
   if (href && !off) {
     el = (
-      <Link href={href} className={cls} aria-label={accessibleName}>
+      <Link href={href} className={cls} aria-label={accessibleName} aria-current={ariaCurrent}>
         {inner}
       </Link>
     );
@@ -68,18 +76,20 @@ export function Button({
     el = (
       <button
         {...rest}
-        type={type}
+        type={off ? "button" : type}
         className={cls}
-        disabled={off}
+        onClick={off ? undefined : onClick}
+        aria-disabled={off || undefined}
         aria-busy={loading || undefined}
         aria-label={accessibleName}
+        aria-current={ariaCurrent}
         aria-describedby={why ? whyId : rest["aria-describedby"]}
       >
         {inner}
       </button>
     );
   }
-  if (!why) return <>{el}</>;
+  if (!why) return el;
   return (
     <span className={styles.wrap}>
       {el}

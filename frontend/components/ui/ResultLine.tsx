@@ -7,7 +7,7 @@ import styles from "./ResultLine.module.css";
 export const OUTSIDE_BELOW = "Faster than the estimate";
 export const OUTSIDE_ABOVE = "Slower than the estimate";
 export const OUTSIDE_COST = { below: "Lower than the estimate", above: "Higher than the estimate" } as const;
-/** Half the width of the mark plus the bar edge, so the whole mark is inside the bar. */
+/** Half the width of the mark plus a pixel, so the whole mark stays inside the bar. */
 const MARK_INSET = 3;
 
 export interface ResultLineProps {
@@ -29,7 +29,7 @@ export interface ResultLineProps {
 }
 
 /**
- * The range strip: the estimate range as a pale bar with a 1 px edge, the actual value as an action-colour mark with its label above.
+ * The range strip: the estimate range as a sky-tinted bar with a 2 px ink edge, the actual value as an ink mark with its label above.
  * Under 20% of the range the label starts at the mark, over 80% it ends at the mark, between it is centred.
  * A value outside the range is held at the near end of the strip and said in words ("Faster than the estimate").
  * The range ends sit below the bar, so the label never covers them. The words in `title` say the same thing.

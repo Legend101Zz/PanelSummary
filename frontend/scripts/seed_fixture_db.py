@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -44,6 +43,19 @@ def parse(pdf: str) -> None:
     with fitz.open(pdf) as doc:
         page_texts = [page.get_text() for page in doc]
     json.dump({"source": parsed, "page_texts": page_texts}, sys.stdout)
+
+
+def blank_pdf() -> bytes:
+    """A one-page PDF with no text layer: what a scan looks like to the parser. The bytes are the same on every run."""
+    sys.path.insert(0, str(BACKEND))
+    import fitz  # noqa: PLC0415
+
+    doc = fitz.open()
+    doc.new_page(width=420, height=595)
+    doc.set_metadata({})
+    raw = doc.tobytes(no_new_id=True)
+    doc.close()
+    return raw
 
 
 def _dates(value, now: datetime):
@@ -85,12 +97,14 @@ def insert(payload: dict) -> None:
 
     counts: dict[str, int] = {}
     for book in payload["books"]:
-        pdf = Path(book.pop("pdf_source"))
-        raw = pdf.read_bytes()
+        if book.pop("pdf_blank", False):
+            raw = blank_pdf()
+        else:
+            raw = Path(book.pop("pdf_source")).read_bytes()
         pdf_hash = hashlib.sha256(raw).hexdigest()
         target = pdf_dir / f"{pdf_hash}.pdf"
         if not target.exists():
-            shutil.copyfile(pdf, target)
+            target.write_bytes(raw)
         book["doc"].update({"pdf_hash": pdf_hash, "pdf_path": str(target)})
 
     def put(collection: str, doc: dict) -> None:

@@ -2,8 +2,10 @@
 
 import { useId, useRef, useState } from "react";
 import type { DragEvent, ReactNode } from "react";
-import { ProblemIcon, UploadIcon } from "./icons";
+import { FileIcon, ProblemIcon, UploadIcon } from "./icons";
+import { Burst, Starburst } from "./Sfx";
 import { cx } from "./cx";
+import motifs from "./motifs.module.css";
 import styles from "./DropZone.module.css";
 
 export interface DropZoneProps {
@@ -27,9 +29,10 @@ export interface DropZoneProps {
 const DEFAULT_HINT = "Selectable text, not a scan. English. Up to 60 MB, 75 PDF pages and 17,500 words.";
 
 /**
- * The drop place: the only dashed edge besides the "Add a book" tile. A REAL <input type="file"> sits inside
- * (visually hidden), so a click, a keyboard press and a test script all use it. Drag-over: 3 px dashed action
- * edge on the action wash and "Drop to add". Several files: the first is used and the zone says so.
+ * The drop place (design B drop zone): a dashed ink edge on screen tone with faint speed lines, a tilted file tile
+ * and the orange "Choose a PDF". A REAL <input type="file"> sits inside (visually hidden), so a click, a keyboard
+ * press and a test script all use it. Drag-over: the edge turns solid, the zone fills with sky blue, lifts a little
+ * and shouts DROP!, and the title says "Drop to add". Several files: the first is used and the zone says so.
  */
 export function DropZone({ onFile, error, disabled = false, title = "Drop a PDF here", subtitle, buttonLabel = "Choose a PDF", hint = DEFAULT_HINT, accept = "application/pdf", className, errorActions }: DropZoneProps) {
   const [over, setOver] = useState(false);
@@ -91,11 +94,11 @@ export function DropZone({ onFile, error, disabled = false, title = "Drop a PDF 
   ) : null;
 
   return (
-    <div className={cx(styles.zone, over && styles.over, error ? styles.hasError : undefined, className)} onDragEnter={onDragEnter} onDragLeave={onDragLeave} onDragOver={onDragOver} onDrop={onDrop}>
+    <div className={cx(styles.zone, !error && motifs.tone, over && styles.over, error ? styles.hasError : undefined, className)} onDragEnter={onDragEnter} onDragLeave={onDragLeave} onDragOver={onDragOver} onDrop={onDrop}>
       {error ? (
         <>
           <div className={styles.errorBlock} role="alert">
-            <ProblemIcon size={20} />
+            <ProblemIcon size={22} />
             <span>{error}</span>
           </div>
           <div className={styles.errorBody}>
@@ -113,7 +116,11 @@ export function DropZone({ onFile, error, disabled = false, title = "Drop a PDF 
         </>
       ) : (
         <>
-          <UploadIcon className={styles.icon} size={24} />
+          <Burst size={1000} className={over ? undefined : styles.burstIdle} />
+          {over ? <Starburst text="DROP!" colour="sky" size={44} width={250} height={170} className={styles.drop} /> : null}
+          <span className={styles.tile} aria-hidden="true">
+            <FileIcon size={38} strokeWidth={2} />
+          </span>
           <p className={styles.title}>{over ? "Drop to add" : title}</p>
           {subtitle && !over ? <p className={styles.sub}>{subtitle}</p> : null}
           {chooser}
