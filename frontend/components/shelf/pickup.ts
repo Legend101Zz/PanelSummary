@@ -5,7 +5,7 @@
 import { ApiError, type LibraryBook } from "@/lib/api";
 import { actionErrorText } from "@/components/book/bookLogic";
 import { stageLine } from "@/lib/words";
-import { finishedShort, spineColour, spineState, type SpineColour } from "./spine";
+import { finishedShort, gettingReady, spineColour, spineState, type SpineColour } from "./spine";
 
 export interface PickupTimings {
   /** The flight out of the shelf (ms). */
@@ -28,6 +28,24 @@ export function pickupTimings(reduced: boolean): PickupTimings {
 /** Focus moves to the first action when the cover lands: 20 ms after the flight (or the fade), as in B10 (560 ms, 200 ms). */
 export function focusDelay(t: PickupTimings): number {
   return Math.max(t.out, t.fade) + 20;
+}
+
+/** Resume drawing starts a paid run: it ignores any press until this long after the cover lands (a held Enter repeats). */
+export const RESUME_GUARD_MS = 400;
+
+/**
+ * Too soon to resume? A press before the cover has landed and settled for RESUME_GUARD_MS is ignored: the Enter that picked
+ * the volume up may still be held, and focus lands on the primary action (Resume drawing on a stopped volume).
+ * `openedAt` is when the dialog opened (null: not yet).
+ */
+export function resumeTooSoon(now: number, openedAt: number | null, t: PickupTimings): boolean {
+  if (openedAt === null) return true;
+  return now - openedAt < Math.max(t.out, t.fade) + RESUME_GUARD_MS;
+}
+
+/** A held key: a repeated Enter or Space keydown. The dialog swallows these so a held key never presses an action. */
+export function isHeldActivation(e: { key: string; repeat: boolean }): boolean {
+  return e.repeat && (e.key === "Enter" || e.key === " ");
 }
 
 /** The flight's easing out (the house ease) and back (the put-back ease), as in B10. */
@@ -77,6 +95,14 @@ export interface VolumeAction {
   action?: "resume";
 }
 
+/**
+ * The React key of an action: its place and whether it is a link or a button, never its label. When a poll changes the
+ * volume (a drawing book finishes), the buttons update in place and the focused one keeps focus.
+ */
+export function actionKey(a: VolumeAction, i: number): string {
+  return `${i}:${a.href ? "link" : "button"}`;
+}
+
 const drawn = (book: LibraryBook) => book.latest_edition?.pages_accepted ?? 0;
 
 /**
@@ -112,7 +138,10 @@ export function volumeActions(book: LibraryBook): VolumeAction[] {
 
 const countLine = (a: number, t: number) => (t > 0 ? `${a} of ${t} pages drawn.` : "No pages drawn yet.");
 
-/** Why a provider stopped the drawing, as a sentence. The frame's words for a used-up plan; the others say their reason. */
+/**
+ * Why a provider stopped the drawing, as a sentence: the frame's words for a used-up plan, and a refused key. Any other code
+ * gets the neutral words: the cause may not be MiniMax.
+ */
 function providerSentence(code: string | null | undefined): string {
   switch (code) {
     case "PROVIDER_LIMIT":
@@ -120,7 +149,7 @@ function providerSentence(code: string | null | undefined): string {
     case "PROVIDER_AUTH":
       return "MiniMax refused the key.";
     default:
-      return "MiniMax was not answering.";
+      return "Drawing stopped.";
   }
 }
 
@@ -133,7 +162,11 @@ export function volumeLine(book: LibraryBook): string {
     case "finished":
       return finishedShort(book) ? `${a} of ${t} pages drawn. ${t - a} could not be drawn.` : "";
     case "drawing":
-      if (!(t > 0)) return `${stageLine(e!.status, [], 0)}.`;
+      if (gettingReady(book)) {
+        // what it is doing (as the book page says it), then the count only if there is one: never "0 of 0"
+        const stage = e!.status === "drawing" ? "Getting ready to draw" : stageLine(e!.status, [], t);
+        return t > 0 ? `${stage}. ${countLine(a, t)}` : `${stage}.`;
+      }
       // page 1 is taken as drawn once any page is (the list has only the count)
       return a > 0 ? `${a} of ${t} pages drawn. Page 1 is ready.` : `${a} of ${t} pages drawn.`;
     case "stopped": {

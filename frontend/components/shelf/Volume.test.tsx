@@ -126,6 +126,24 @@ describe("Volume", () => {
     expect(render(BOOKS.stopped)).toMatch(/>13<\/span><span[^>]*>of 56</);
   });
 
+  it.each(["queued", "understanding", "planning", "drawing"] as EditionStatus[])(
+    "%s with no pages planned yet: the tip says getting ready, the foot is the not-drawn foot, never 0 of 0",
+    (s) => {
+      const html = render(book({}, edition(s, 0, 0)));
+      expect(html).not.toContain("0 of 0");
+      expect(html).not.toMatch(/>of 0</);
+      expect(html).toMatch(/>0<\/span><span[^>]*>pages</);
+      expect(html).toContain("Getting ready to draw");
+      expect(attr(buttonTag(html), "aria-label")).toBe("Four Tales, Hans Christian Andersen. Getting ready to draw. Press Enter to pick up.");
+    },
+  );
+
+  it("a resumed run waiting to start keeps its real count on the foot", () => {
+    const html = render(book({}, edition("queued", 56, 13)));
+    expect(html).toMatch(/>13<\/span><span[^>]*>of 56</);
+    expect(html).toContain("Getting ready to draw");
+  });
+
   it("the tip words are the spine word, hidden from assistive technology (the button is named)", () => {
     const html = render(BOOKS.stopped);
     expect(html).toMatch(/aria-hidden="true"[^>]*>(?:(?!<\/span><\/span>).)*Stopped · 13 of 56/);

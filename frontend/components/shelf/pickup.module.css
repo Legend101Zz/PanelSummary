@@ -141,8 +141,10 @@
   animation: fadeU 220ms 320ms both;
 }
 .out .panel { animation: fadeO 140ms both; }
-/* The title is first for a screen reader; the badge shows above it. */
-.badge { order: -1; }
+/* The badge: above the title on a desktop (B7), beside the cover on a phone (B9). The page holds it in both places, in the
+   order each layout shows; the other one is display:none (a badge is not focusable). */
+.badge { flex: none; }
+.panel .badgeSide { display: none; }
 .title { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 26px; line-height: 1.12; letter-spacing: 0.005em; overflow-wrap: anywhere; }
 .author { margin: -6px 0 0; font-size: 16px; color: var(--app-ink2); }
 .body { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; align-self: stretch; }
@@ -150,13 +152,14 @@
 .notice { align-self: stretch; }
 .actions { display: contents; }
 
-/* The progress grid: one square per planned page. 12 px squares; past 40 pages 7 px. */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, 12px); gap: 3px; align-self: stretch; }
+/* The progress grid: one square per planned page, rows of the frame's fixed width (B7). The square size follows the state:
+   12 px in rows of 19 while drawing, 7 px in rows of 31 when stopped. A long book only adds rows (75 pages: 4 rows of 19). */
+.grid { display: grid; grid-template-columns: repeat(19, 12px); gap: 3px; align-self: stretch; }
 .cell { display: block; height: 12px; border: 1.5px solid var(--app-ink2); }
 .cell.drawn { border: 0; background: var(--app-ink); }
 .cell.now { border: 0; background: var(--app-sky); outline: 2px solid var(--app-line); outline-offset: -2px; }
-.dense { grid-template-columns: repeat(auto-fill, 7px); gap: 2px; }
-.dense .cell { height: 7px; }
+.small { grid-template-columns: repeat(31, 7px); gap: 2px; }
+.small .cell { height: 7px; }
 
 /* Put back, under a dashed rule, and the Esc hint. */
 .back { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; align-self: stretch; margin-top: 4px; padding-top: 14px; border-top: var(--app-border) dashed var(--app-line); }
@@ -192,8 +195,10 @@
   .handle { display: block; grid-column: 1 / -1; grid-row: 1; justify-self: center; width: 48px; height: 5px; border-radius: 3px; background: var(--app-ink2); }
   .panel { display: contents; }
   .title { grid-column: 1 / -1; grid-row: 2; font-size: 20px; line-height: 1.15; }
-  .author { display: none; }
-  .badge { grid-column: 2; grid-row: 3; justify-self: start; margin-bottom: -2px; }
+  /* no author line on the sheet (B9): visually hidden, still read in order and in the dialog's description */
+  .author { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+  .panel .badgeTop { display: none; }
+  .panel .badgeSide { display: inline-flex; grid-column: 2; grid-row: 3; justify-self: start; margin-bottom: -2px; }
   .body { grid-column: 2; grid-row: 4; gap: 10px; }
   .actions > .act { width: 100%; min-height: 44px; padding: 0 14px; font-size: 16px; box-shadow: 3px 3px 0 var(--app-shadow); }
   .back { grid-column: 1 / -1; grid-row: 5; margin: 0; padding: 0; border: 0; }
@@ -211,10 +216,11 @@
   .coverFoot { gap: 4px; padding: 0 8px 8px; }
   .cover .coverMark { width: 16px; height: 16px; }
   .coverCount { font-size: 16px; }
+  /* the frame's 19 columns of 9 px (225 px) overflow the 178-208 px column beside the cover: fill the column instead */
   .grid { grid-template-columns: repeat(auto-fill, 9px); }
   .cell { height: 9px; }
-  .dense { grid-template-columns: repeat(auto-fill, 7px); }
-  .dense .cell { height: 7px; }
+  .small { grid-template-columns: repeat(auto-fill, 7px); }
+  .small .cell { height: 7px; }
 }
 
 /* Reduced motion (B10): no flight and no turn (the script skips it); the dialog fades in over 180 ms and Put back is

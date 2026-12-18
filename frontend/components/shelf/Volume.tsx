@@ -22,6 +22,8 @@ export function surname(author: string): string {
 
 const whole = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
 
+const NOT_DRAWN_FOOT = { count: 0, word: "pages" } as const;
+
 /** The foot of the spine: the Anton count and the word under it. The unreadable spine has none. */
 function footOf(book: LibraryBook, state: SpineState): { count: number; word: string } | null {
   const e = book.latest_edition;
@@ -34,9 +36,11 @@ function footOf(book: LibraryBook, state: SpineState): { count: number; word: st
     }
     case "drawing":
     case "stopped":
+      // no pages planned yet (getting ready to draw): the not-drawn foot, never "0 of 0"
+      if (!(whole(e?.page_total) > 0)) return NOT_DRAWN_FOOT;
       return { count: whole(e?.pages_accepted), word: `of ${whole(e?.page_total)}` };
     case "not-drawn":
-      return { count: 0, word: "pages" };
+      return NOT_DRAWN_FOOT;
     default:
       return null;
   }

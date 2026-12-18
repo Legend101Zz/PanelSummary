@@ -40,6 +40,18 @@ export function spineState(book: LibraryBook): SpineState {
   }
 }
 
+const READY_STAGES: ReadonlySet<string> = new Set(["queued", "understanding", "planning"]);
+
+/**
+ * A drawing book that has no page count to show yet: its edition waits, reads the book or plans the pages (a resumed run
+ * waiting to start included), or it draws with no pages planned. Its tip says "Getting ready to draw", never "0 of 0".
+ */
+export function gettingReady(book: LibraryBook): boolean {
+  if (spineState(book) !== "drawing") return false;
+  const edition = book.latest_edition!;
+  return READY_STAGES.has(edition.status) || !(edition.page_total > 0);
+}
+
 /** A finished book with fewer pages drawn than planned (an edition that completed with failures). */
 export function finishedShort(book: LibraryBook): boolean {
   const edition = book.latest_edition;
@@ -55,8 +67,11 @@ export function spineWord(book: LibraryBook): string {
       if (finishedShort(book)) return `Finished · ${edition!.pages_accepted} of ${edition!.page_total} pages`;
       return `Finished · ${edition!.page_total} ${edition!.page_total === 1 ? "page" : "pages"}`;
     case "drawing":
+      if (gettingReady(book)) return "Getting ready to draw";
       return `Drawing now · ${edition!.pages_accepted} of ${edition!.page_total}`;
     case "stopped":
+      // stopped before any page was planned: no count to give
+      if (!(edition!.page_total > 0)) return "Stopped";
       return `Stopped · ${edition!.pages_accepted} of ${edition!.page_total}`;
     case "unreadable":
       return "Couldn’t read the PDF";

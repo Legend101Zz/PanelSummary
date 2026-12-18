@@ -1,7 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type BookStatus, type EditionStatus, type EditionSummary, type LibraryBook } from "@/lib/api";
 import { spineColour } from "./spine";
-import { coverColour, flightPath, focusDelay, pickupTimings, readHref, resumeAndOpen, volumeActions, volumeLine } from "./pickup";
+import {
+  RESUME_GUARD_MS,
+  actionKey,
+  coverColour,
+  flightPath,
+  focusDelay,
+  isHeldActivation,
+  pickupTimings,
+  readHref,
+  resumeAndOpen,
+  resumeTooSoon,
+  volumeActions,
+  volumeLine,
+} from "./pickup";
 
 function edition(status: EditionStatus, page_total: number, pages_accepted: number, over: Partial<EditionSummary> = {}): EditionSummary {
   return { id: "e1", status, page_total, pages_accepted, ...over };
@@ -168,13 +181,20 @@ describe("volumeLine", () => {
     expect(volumeLine(book({}, edition("understanding", 0, 0)))).toBe("Reading the book.");
   });
 
+  it("getting ready never counts pages it does not have; a resumed run waiting to start keeps its count", () => {
+    expect(volumeLine(book({}, edition("drawing", 0, 0)))).toBe("Getting ready to draw.");
+    expect(volumeLine(book({}, edition("queued", 56, 13)))).toBe("Waiting to start. 13 of 56 pages drawn.");
+    for (const b of [PLANNING, book({}, edition("drawing", 0, 0)), book({}, edition("queued", 0, 0))]) expect(volumeLine(b)).not.toMatch(/of 0|0 pages/);
+  });
+
   it("stopped by the provider: the frame's words for a used-up plan", () => {
     expect(volumeLine(PROVIDER)).toBe("The MiniMax plan ran out. 13 of 56 pages drawn.");
   });
 
-  it("stopped by the provider for another reason says that reason", () => {
+  it("stopped by the provider: a refused key says so; any other code is neutral (it may not be MiniMax's fault)", () => {
     expect(volumeLine(book({}, edition("failed", 56, 13, { provider_stop: { code: "PROVIDER_AUTH" } })))).toBe("MiniMax refused the key. 13 of 56 pages drawn.");
-    expect(volumeLine(book({}, edition("failed", 56, 13, { provider_stop: { code: "PROVIDER_DOWN" } })))).toBe("MiniMax was not answering. 13 of 56 pages drawn.");
+    expect(volumeLine(book({}, edition("failed", 56, 13, { provider_stop: { code: "PROVIDER_DOWN" } })))).toBe("Drawing stopped. 13 of 56 pages drawn.");
+    expect(volumeLine(book({}, edition("failed", 56, 13, { provider_stop: { code: "SOMETHING_NEW" } })))).toBe("Drawing stopped. 13 of 56 pages drawn.");
     expect(volumeLine(book({}, edition("failed", 56, 13)))).toBe("Drawing stopped with an error. 13 of 56 pages drawn.");
   });
 
@@ -236,5 +256,57 @@ describe("resumeAndOpen (Resume drawing; the paid call is mocked here)", () => {
     const resume = vi.fn();
     expect(await resumeAndOpen(NOT_DRAWN, { resume, go: vi.fn() })).not.toBeNull();
     expect(resume).not.toHaveBeenCalled();
+  });
+});
+
+describe("actionKey (the action buttons update in place when a poll changes the volume)", () => {
+  const keys = (b: LibraryBook) => volumeActions(b).map(actionKey);
+
+  it("keys by position and kind, not by label: drawing -> finished keeps both elements", () => {
+    expect(keys(DRAWING)).toEqual(["0:link", "1:link"]);
+    expect(keys(FINISHED)).toEqual(keys(DRAWING));
+    expect(keys(SHORT)).toEqual(keys(DRAWING));
+  });
+
+  it("a link that becomes a button is a new element (the dialog then puts focus back on the first action)", () => {
+    expect(keys(CANCELLED)).toEqual(["0:button", "1:link"]);
+    expect(keys(CANCELLED)[0]).not.toBe(keys(DRAWING)[0]);
+  });
+
+  it("never uses the label", () => {
+    for (const b of [FINISHED, SHORT, DRAWING, CANCELLED, PROVIDER, UNREADABLE, NOT_DRAWN, PLAN, READING]) {
+      for (const [i, a] of volumeActions(b).entries()) expect(actionKey(a, i)).not.toContain(a.label);
+    }
+  });
+});
+
+describe("the held-key guard (a held Enter must not reach Resume drawing)", () => {
+  it("a repeated Enter or Space is held, a fresh press is not, other keys never", () => {
+    expect(isHeldActivation({ key: "Enter", repeat: true })).toBe(true);
+    expect(isHeldActivation({ key: " ", repeat: true })).toBe(true);
+    expect(isHeldActivation({ key: "Enter", repeat: false })).toBe(false);
+    expect(isHeldActivation({ key: " ", repeat: false })).toBe(false);
+    expect(isHeldActivation({ key: "Tab", repeat: true })).toBe(false);
+    expect(isHeldActivation({ key: "Escape", repeat: true })).toBe(false);
+  });
+
+  it("Resume drawing is ignored until 400 ms after the cover lands", () => {
+    expect(RESUME_GUARD_MS).toBe(400);
+    const t = pickupTimings(false); // lands at 540 ms
+    expect(resumeTooSoon(1000, 1000, t)).toBe(true);
+    expect(resumeTooSoon(1000 + 560, 1000, t)).toBe(true); // focus has just arrived on it
+    expect(resumeTooSoon(1000 + 939, 1000, t)).toBe(true);
+    expect(resumeTooSoon(1000 + 940, 1000, t)).toBe(false);
+    expect(resumeTooSoon(1000 + 5000, 1000, t)).toBe(false);
+  });
+
+  it("with reduced motion the cover lands when the 180 ms fade ends", () => {
+    const t = pickupTimings(true);
+    expect(resumeTooSoon(579, 0, t)).toBe(true);
+    expect(resumeTooSoon(580, 0, t)).toBe(false);
+  });
+
+  it("not opened yet (no time): too soon", () => {
+    expect(resumeTooSoon(5000, null, pickupTimings(false))).toBe(true);
   });
 });

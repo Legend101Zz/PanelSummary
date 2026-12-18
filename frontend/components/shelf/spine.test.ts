@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BookStatus, EditionStatus, EditionSummary, LibraryBook } from "@/lib/api";
 import {
   SPINE_COLOURS,
+  gettingReady,
   heroTitleSize,
   inkedFraction,
   spineColour,
@@ -72,9 +73,24 @@ describe("spineWord", () => {
   it("drawing", () => {
     expect(spineWord(book({}, edition("drawing", 38, 12)))).toBe("Drawing now · 12 of 38");
   });
+  it.each(["queued", "understanding", "planning"] as EditionStatus[])("before drawing (%s) there is no page count yet: getting ready", (s) => {
+    expect(spineWord(book({}, edition(s, 0, 0)))).toBe("Getting ready to draw");
+    // a resumed run waiting to start is getting ready too
+    expect(spineWord(book({}, edition(s, 56, 13)))).toBe("Getting ready to draw");
+  });
+  it("drawing with no pages planned yet is getting ready, never 0 of 0", () => {
+    expect(spineWord(book({}, edition("drawing", 0, 0)))).toBe("Getting ready to draw");
+    for (const s of ["queued", "understanding", "planning", "drawing"] as EditionStatus[]) {
+      expect(spineWord(book({}, edition(s, 0, 0)))).not.toContain("0 of 0");
+    }
+  });
   it("stopped", () => {
     expect(spineWord(book({}, edition("cancelled", 56, 13)))).toBe("Stopped · 13 of 56");
     expect(spineWord(book({}, edition("failed", 56, 13)))).toBe("Stopped · 13 of 56");
+  });
+  it("stopped before any page was planned has no count, never 0 of 0", () => {
+    expect(spineWord(book({}, edition("cancelled", 0, 0)))).toBe("Stopped");
+    expect(spineWord(book({}, edition("failed", 0, 0)))).toBe("Stopped");
   });
   it("unreadable", () => {
     expect(spineWord(book({ status: "failed" }))).toBe("Couldn’t read the PDF");
@@ -100,6 +116,26 @@ describe("spineLabel", () => {
   });
   it("leaves out an empty author", () => {
     expect(spineLabel(book({ author: "" }))).toBe("Four Tales. Not drawn yet. Press Enter to pick up.");
+  });
+  it("says getting ready before the plan has pages", () => {
+    expect(spineLabel(book({}, edition("planning", 0, 0)))).toBe("Four Tales, Hans Christian Andersen. Getting ready to draw. Press Enter to pick up.");
+  });
+});
+
+describe("gettingReady", () => {
+  it("is true while a drawing book waits, reads or plans, or has no pages planned", () => {
+    for (const s of ["queued", "understanding", "planning"] as EditionStatus[]) expect(gettingReady(book({}, edition(s, 0, 0)))).toBe(true);
+    expect(gettingReady(book({}, edition("queued", 56, 13)))).toBe(true);
+    expect(gettingReady(book({}, edition("drawing", 0, 0)))).toBe(true);
+  });
+  it("is false once pages are being drawn, and for every other state", () => {
+    expect(gettingReady(book({}, edition("drawing", 38, 0)))).toBe(false);
+    expect(gettingReady(book({}, edition("drawing", 38, 12)))).toBe(false);
+    for (const s of ["complete", "completed_with_failures", "cancelled", "failed", "awaiting_plan_review"] as EditionStatus[]) {
+      expect(gettingReady(book({}, edition(s, 0, 0)))).toBe(false);
+    }
+    expect(gettingReady(book())).toBe(false);
+    expect(gettingReady(book({ status: "failed" }, edition("planning", 0, 0)))).toBe(false);
   });
 });
 

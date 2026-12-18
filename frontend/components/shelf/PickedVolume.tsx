@@ -23,8 +23,23 @@ import {
   cx,
 } from "@/components/ui";
 import { resumeEdition, type LibraryBook } from "@/lib/api";
-import { EASE_BACK, EASE_OUT, coverColour, flightPath, focusDelay, pickupTimings, resumeAndOpen, volumeActions, volumeLine, type Rect, type VolumeAction } from "./pickup";
-import { spineState, spineWord } from "./spine";
+import {
+  EASE_BACK,
+  EASE_OUT,
+  actionKey,
+  coverColour,
+  flightPath,
+  focusDelay,
+  isHeldActivation,
+  pickupTimings,
+  resumeAndOpen,
+  resumeTooSoon,
+  volumeActions,
+  volumeLine,
+  type Rect,
+  type VolumeAction,
+} from "./pickup";
+import { gettingReady, spineState, spineWord } from "./spine";
 import { SpineMark, surname } from "./Volume";
 import shelf from "./shelf.module.css";
 import styles from "./pickup.module.css";
@@ -77,13 +92,24 @@ function focusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => !el.hasAttribute("disabled") && el.tabIndex >= 0 && el.getClientRects().length > 0);
 }
 
-/** After the volume is put back: focus its spine, or (when a poll took the book off the shelf) the stand's tab stop. */
+/**
+ * After the volume is put back: focus its spine, or (when a poll took the book off the shelf) the stand's tab stop, or on a
+ * shelf that is now empty its first control.
+ */
 function focusShelf(spine: HTMLElement | null) {
+  // the first one that is on the page (the empty shelf has a phone and a desktop button; one is display:none)
+  const shown = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector)).find((el) => el.getClientRects().length > 0) ?? null;
   const target =
     (spine?.isConnected ? spine : null) ??
-    document.querySelector<HTMLElement>('[data-stand] [data-stop][tabindex="0"]') ??
-    document.querySelector<HTMLElement>("[data-stand] [data-stop]");
+    shown('[data-stand] [data-stop][tabindex="0"]') ??
+    shown("[data-stand] [data-stop]") ??
+    shown("#main a[href], #main button");
   target?.focus({ preventScroll: true });
+}
+
+/** The first action of the dialog (the primary). */
+function focusFirstAction(dialog: HTMLElement) {
+  dialog.querySelector<HTMLElement>("[data-actions] a[href], [data-actions] button")?.focus({ preventScroll: true });
 }
 
 const ACTION_ICON: Record<string, (p: { size?: number }) => ReactNode> = {
@@ -99,18 +125,23 @@ const ACTION_ICON: Record<string, (p: { size?: number }) => ReactNode> = {
 };
 
 /** The state badge of B7: an icon, a word and its own shape for each state. */
-function StateBadge({ book }: { book: LibraryBook }) {
+function StateBadge({ book, className }: { book: LibraryBook; className?: string }) {
   switch (spineState(book)) {
     case "finished":
-      return <Badge tone="ink" icon={<CheckIcon size={16} />} className={styles.badge}>Finished</Badge>;
+      return <Badge tone="ink" icon={<CheckIcon size={16} />} className={className}>Finished</Badge>;
     case "drawing":
-      return <Badge tone="sky" icon={<PencilIcon size={16} />} className={styles.badge}>Drawing now</Badge>;
+      // no page count yet: the same words as the spine's tip
+      return (
+        <Badge tone="sky" icon={<PencilIcon size={16} />} className={className}>
+          {gettingReady(book) ? "Getting ready to draw" : "Drawing now"}
+        </Badge>
+      );
     case "stopped":
-      return <Badge tone="sun" icon={<PauseIcon size={16} />} className={styles.badge}>Stopped</Badge>;
+      return <Badge tone="sun" icon={<PauseIcon size={16} />} className={className}>Stopped</Badge>;
     case "unreadable":
-      return <Badge tone="warn" icon={<CloseIcon size={16} />} className={styles.badge}>Couldn’t read PDF</Badge>;
+      return <Badge tone="warn" icon={<CloseIcon size={16} />} className={className}>Couldn’t read PDF</Badge>;
     case "not-drawn":
-      return <Badge shape="dashed" icon={<NotDrawnIcon size={16} />} className={styles.badge}>{spineWord(book)}</Badge>;
+      return <Badge shape="dashed" icon={<NotDrawnIcon size={16} />} className={className}>{spineWord(book)}</Badge>;
   }
 }
 
@@ -127,7 +158,10 @@ function Line({ text, bold }: { text: string; bold?: string }) {
   );
 }
 
-/** One square per planned page: drawn (ink), the page being drawn (sky with an ink edge), still to draw (an outline). */
+/**
+ * One square per planned page: drawn (ink), the page being drawn (sky with an ink edge), still to draw (an outline). The
+ * square size follows the state, as in the frame: 12 px while drawing, 7 px when stopped.
+ */
 function ProgressGrid({ book }: { book: LibraryBook }) {
   const e = book.latest_edition;
   const total = e?.page_total ?? 0;
@@ -135,7 +169,7 @@ function ProgressGrid({ book }: { book: LibraryBook }) {
   const done = Math.min(total, Math.max(0, e.pages_accepted));
   const now = spineState(book) === "drawing" && done < total ? 1 : 0;
   return (
-    <div role="img" aria-label={`${done} of ${total} pages drawn`} className={cx(styles.grid, total > 40 && styles.dense)}>
+    <div role="img" aria-label={`${done} of ${total} pages drawn`} className={cx(styles.grid, spineState(book) === "stopped" && styles.small)}>
       {Array.from({ length: total }, (_, i) => (
         <span key={i} className={cx(styles.cell, i < done ? styles.drawn : i < done + now ? styles.now : undefined)} />
       ))}
@@ -201,6 +235,7 @@ export interface PickedVolumeProps {
 export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
   const router = useRouter();
   const titleId = useId();
+  const authorId = useId();
   const lineId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const state = spineState(book);
@@ -215,6 +250,8 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
   /** Set when the volume is put back: where focus goes once the dialog is gone (undefined: not put back, e.g. a link was followed). */
   const returnRef = useRef<HTMLElement | null | undefined>(undefined);
   const mountedRef = useRef(false);
+  /** When the dialog opened (performance.now()): Resume drawing waits until the cover has landed and settled. */
+  const openedAtRef = useRef<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -273,6 +310,7 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
   // route change never leaves the page locked.
   useEffect(() => {
     mountedRef.current = true;
+    openedAtRef.current = performance.now();
     const unlock = lockScroll();
     const shell = spineEl.closest<HTMLElement>(".app-root") ?? document.querySelector<HTMLElement>(".app-root");
     const wasInert = !!shell?.hasAttribute("inert");
@@ -290,8 +328,7 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
       const active = document.activeElement;
       // the person already moved into the dialog: leave them there
       if (active && active !== dialog && dialog.contains(active)) return;
-      const first = dialog.querySelector<HTMLElement>("[data-actions] a[href], [data-actions] button");
-      first?.focus({ preventScroll: true });
+      focusFirstAction(dialog);
     }, focusDelay(t));
     return () => {
       mountedRef.current = false;
@@ -304,6 +341,28 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
     // once, while the volume is out
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const line = volumeLine(book);
+  const actions = volumeActions(book);
+  const author = (book.author ?? "").trim() ? book.author : "";
+
+  // A poll changed what the volume offers (a drawing book finished, or stopped). The actions are keyed by place and kind, so
+  // a link stays the same element and keeps focus; one that became a button is a new element, and the old one took focus
+  // with it: put focus back on the first action, so it never falls to <body>.
+  const actionsSig = actions.map((a) => `${a.label}:${a.href ?? a.action ?? ""}`).join("|");
+  const actionsSigRef = useRef(actionsSig);
+  useEffect(() => {
+    if (actionsSigRef.current === actionsSig) return;
+    actionsSigRef.current = actionsSig;
+    const dialog = dialogRef.current;
+    if (!dialog || closingRef.current || dialog.contains(document.activeElement)) return;
+    focusFirstAction(dialog);
+  }, [actionsSig]);
+
+  /** A held Enter or Space repeats: swallow the repeats, so the key that picked the volume up never presses an action. */
+  function onKeyDownCapture(e: KeyboardEvent<HTMLDivElement>) {
+    if (isHeldActivation(e)) e.preventDefault();
+  }
 
   /** Tab and Shift+Tab stay inside the dialog. */
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
@@ -322,6 +381,8 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
   }
 
   async function resume() {
+    // it starts a paid run: not twice, and not before the cover has landed and settled (a held key, a double click)
+    if (busy || resumeTooSoon(performance.now(), openedAtRef.current, t)) return;
     setBusy(true);
     setError(null);
     const failed = await resumeAndOpen(book, {
@@ -336,16 +397,13 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
     }
   }
 
-  const line = volumeLine(book);
-  const actions = volumeActions(book);
-
-  const actionButton = (a: VolumeAction) => {
+  const actionButton = (a: VolumeAction, i: number) => {
     const Icon = ACTION_ICON[a.label] ?? ArrowRightIcon;
     const variant = a.kind === "primary" ? "primary" : "secondary";
     if (a.action === "resume") {
       return (
         <Button
-          key={a.label}
+          key={actionKey(a, i)}
           variant={variant}
           className={styles.act}
           iconStart={<Icon size={20} />}
@@ -358,7 +416,7 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
       );
     }
     return (
-      <Button key={a.label} variant={variant} href={a.href} className={styles.act} iconStart={<Icon size={20} />}>
+      <Button key={actionKey(a, i)} variant={variant} href={a.href} className={styles.act} iconStart={<Icon size={20} />}>
         {a.label}
       </Button>
     );
@@ -370,9 +428,10 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      aria-describedby={line ? lineId : undefined}
+      aria-describedby={[author ? authorId : "", line ? lineId : ""].filter(Boolean).join(" ") || undefined}
       tabIndex={-1}
       className={cx(styles.dialog, closing && styles.out)}
+      onKeyDownCapture={onKeyDownCapture}
       onKeyDown={onKeyDown}
     >
       <div aria-hidden="true" className={styles.scrim} onClick={putBack} />
@@ -383,11 +442,19 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
         <span aria-hidden="true" className={styles.handle} />
         <Cover book={book} svg={svg} coverRef={coverRef} />
         <div className={styles.panel}>
+          {/* the page reads in the order the screen shows: on a desktop the badge is above the title (B7), on a phone it
+              sits beside the cover under the title (B9). One of the two is display:none; a badge is not focusable. */}
+          <StateBadge book={book} className={cx(styles.badge, styles.badgeTop)} />
           <h2 id={titleId} className={styles.title}>
             {book.title}
           </h2>
-          {(book.author ?? "").trim() ? <p className={styles.author}>{book.author}</p> : null}
-          <StateBadge book={book} />
+          {/* the phone sheet hides the author visually (B9); it stays here for a screen reader, and in the description */}
+          {author ? (
+            <p id={authorId} className={styles.author}>
+              {author}
+            </p>
+          ) : null}
+          <StateBadge book={book} className={cx(styles.badge, styles.badgeSide)} />
           <div className={styles.body}>
             {line ? (
               <p id={lineId} className={styles.line}>
@@ -397,7 +464,7 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
             {state === "drawing" || state === "stopped" ? <ProgressGrid book={book} /> : null}
             {error ? <Notice tone="needs" role="alert" title={error} className={styles.notice} /> : null}
             <div className={styles.actions} data-actions="">
-              {actions.map(actionButton)}
+              {actions.map((a, i) => actionButton(a, i))}
             </div>
           </div>
           <div className={styles.back}>
@@ -418,14 +485,28 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
 /**
  * The pick-up for a shelf: which volume is out (one at a time), the pick handler for the stand, and the dialog, rendered
  * through a portal into <body> (the app shell is made inert while it is open). The dialog follows the live book from the
- * poll; when the book leaves the shelf it keeps the words it had.
+ * poll. When a poll takes the book off the shelf (or the shelf empties), the volume is put away: the pick is cleared, so it
+ * never reopens uninvited when books come back, and focus goes to the stand's tab stop (or the empty shelf's first control).
  */
 export function usePickUp(books: readonly LibraryBook[] | null) {
   const [picked, setPicked] = useState<{ book: LibraryBook; spineEl: HTMLElement } | null>(null);
   const pick = useCallback((book: LibraryBook, spineEl: HTMLElement) => setPicked((p) => p ?? { book, spineEl }), []);
   const close = useCallback(() => setPicked(null), []);
-  const live = picked ? (books?.find((b) => b.id === picked.book.id) ?? picked.book) : null;
+  const live = picked ? (books?.find((b) => b.id === picked.book.id) ?? null) : null;
+  const gone = !!picked && !live;
+  const refocusRef = useRef(false);
+  useEffect(() => {
+    if (!gone) return;
+    refocusRef.current = true;
+    setPicked(null);
+  }, [gone]);
+  useEffect(() => {
+    // after the commit that put the volume away (the dialog's clean-up has made the shell live again)
+    if (picked || !refocusRef.current) return;
+    refocusRef.current = false;
+    focusShelf(null);
+  }, [picked]);
   const dialog =
     picked && live ? createPortal(<PickedVolume key={picked.book.id} book={live} spineEl={picked.spineEl} onClose={close} />, document.body) : null;
-  return { pickedId: picked?.book.id ?? null, pick, dialog };
+  return { pickedId: live ? live.id : null, pick, dialog };
 }

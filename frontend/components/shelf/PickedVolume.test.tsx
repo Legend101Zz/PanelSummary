@@ -113,4 +113,51 @@ describe("PickedVolume", () => {
     const css = readFileSync(new URL("./pickup.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     expect(css).not.toMatch(/--app-action|F26B1D/i);
   });
+
+  it.each(Object.keys(BOOKS))("%s: the badge comes before the title in the page, as on screen (B7)", (key) => {
+    const html = unescape(render(BOOKS[key]));
+    const word = { finished: "Finished", short: "Finished", drawing: "Drawing now", stopped: "Stopped", unreadable: "Couldn’t read PDF", notDrawn: "Not drawn yet" }[key]!;
+    const badge = html.indexOf(`>${word}<`);
+    expect(badge).toBeGreaterThan(-1);
+    expect(badge).toBeLessThan(html.indexOf("<h2"));
+    // no visual reordering left in the styles
+    const css = readFileSync(new URL("./pickup.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).not.toMatch(/\border\s*:/);
+  });
+
+  it.each(Object.keys(BOOKS))("%s: the dialog's description says the author (the phone sheet shows none) and the line", (key) => {
+    const b = BOOKS[key];
+    const html = unescape(render(b));
+    const dialog = html.match(/<div\b[^>]*role="dialog"[^>]*>/)?.[0] ?? "";
+    const ids = (dialog.match(/aria-describedby="([^"]+)"/)?.[1] ?? "").split(" ").filter(Boolean);
+    const text = ids
+      .map((id) => html.match(new RegExp(`<p[^>]*id="${id}"[^>]*>([\\s\\S]*?)</p>`))?.[1] ?? "")
+      .map((t) => t.replace(/<[^>]+>/g, ""))
+      .join(" ");
+    if (b.author) expect(text).toContain(b.author);
+    const line = volumeLine(b);
+    if (line) expect(text).toContain(line);
+    if (!b.author && !line) expect(ids).toEqual([]);
+  });
+
+  it("a book getting ready to draw says so, never 0 of 0", () => {
+    const html = unescape(render(book({ id: "plan" }, edition("planning", 0, 0))));
+    expect(html).toContain(">Getting ready to draw<");
+    expect(html).not.toContain(">Drawing now<");
+    expect(html).toContain("Planning the pages.");
+    expect(html).not.toContain("0 of 0");
+  });
+
+  it("progress grid: the frame's fixed columns on a desktop (19 of 12 px drawing, 31 of 7 px stopped); the phone fills its column", () => {
+    const css = readFileSync(new URL("./pickup.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const desktop = css.split("@media")[0];
+    expect(desktop).toMatch(/grid-template-columns:\s*repeat\(19,\s*12px\)/);
+    expect(desktop).toMatch(/grid-template-columns:\s*repeat\(31,\s*7px\)/);
+    expect(desktop).not.toContain("auto-fill");
+    // the square size follows the state, as in the frame
+    const cls = (b: LibraryBook) => render(b).match(/<div\b[^>]*role="img"[^>]*>/)?.[0].match(/class="([^"]*)"/)?.[1];
+    const long = book({ id: "long" }, edition("drawing", 75, 3));
+    expect(cls(BOOKS.drawing)).toBe(cls(long));
+    expect(cls(BOOKS.drawing)).not.toBe(cls(BOOKS.stopped));
+  });
 });
