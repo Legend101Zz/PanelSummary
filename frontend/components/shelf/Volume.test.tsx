@@ -1,0 +1,159 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { BookStatus, EditionStatus, EditionSummary, LibraryBook } from "@/lib/api";
+import { spineColour, spineLabel, spineWidth, type SpineState } from "./spine";
+import { Volume } from "./Volume";
+
+function edition(status: EditionStatus, page_total: number, pages_accepted: number): EditionSummary {
+  return { id: "e1", status, page_total, pages_accepted };
+}
+
+function book(over: Partial<LibraryBook> = {}, ed: EditionSummary | null = null): LibraryBook {
+  return {
+    id: "b1",
+    title: "Four Tales",
+    author: "Hans Christian Andersen",
+    status: "parsed" as BookStatus,
+    error: null,
+    page_count: 100,
+    word_count: 20000,
+    section_count: 4,
+    parser: "pymupdf",
+    parse_job_id: null,
+    created_at: "2026-12-18T00:00:00Z",
+    latest_edition: ed,
+    ...over,
+  };
+}
+
+const BOOKS: Record<SpineState, LibraryBook> = {
+  finished: book({ id: "four" }, edition("complete", 18, 18)),
+  drawing: book({ id: "self", title: "Self-Reliance", author: "Ralph Waldo Emerson" }, edition("drawing", 38, 12)),
+  stopped: book({ id: "prince", title: "The Happy Prince and Other Tales", author: "Oscar Wilde" }, edition("cancelled", 56, 13)),
+  unreadable: book({ id: "scan", title: "jataka tales scan", author: "", status: "failed" }),
+  "not-drawn": book({ id: "civil", title: "On the Duty of Civil Disobedience", author: "Henry David Thoreau" }),
+};
+
+const render = (b: LibraryBook) => renderToStaticMarkup(createElement(Volume, { book: b, onPick: () => undefined }));
+
+const unescape = (s: string) =>
+  s.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+/** The opening tag of the volume button. */
+function buttonTag(html: string): string {
+  const tag = html.match(/<button\b[^>]*>/)?.[0];
+  if (!tag) throw new Error(`no button in ${html}`);
+  return tag;
+}
+const attr = (tag: string, name: string) => {
+  const m = tag.match(new RegExp(`\\s${name}="([^"]*)"`));
+  return m ? unescape(m[1]) : null;
+};
+
+describe("Volume", () => {
+  it.each(Object.keys(BOOKS) as SpineState[])("%s: one button named by spineLabel, opening a dialog", (state) => {
+    const b = BOOKS[state];
+    const html = render(b);
+    expect(html.match(/<button\b/g)?.length).toBe(1);
+    const tag = buttonTag(html);
+    expect(attr(tag, "type")).toBe("button");
+    expect(attr(tag, "aria-label")).toBe(spineLabel(b));
+    expect(attr(tag, "aria-haspopup")).toBe("dialog");
+  });
+
+  it.each(Object.keys(BOOKS) as SpineState[])("%s: the inline width is spineWidth(book, false) px, the phone width beside it", (state) => {
+    const b = BOOKS[state];
+    const style = attr(buttonTag(render(b)), "style") ?? "";
+    expect(style).toContain(`--w:${spineWidth(b, false)}px`);
+    expect(style).toContain(`--w-phone:${spineWidth(b, true)}px`);
+  });
+
+  it("the unreadable volume is torn and says ?!", () => {
+    const html = render(BOOKS.unreadable);
+    expect(html).toContain("?!");
+    expect(html).toContain("jataka tales scan");
+  });
+
+  it("the drawing volume carries FWOOSH, hidden from assistive technology", () => {
+    const html = render(BOOKS.drawing);
+    expect(html).toMatch(/<span[^>]*aria-hidden="true"[^>]*>FWOOSH<\/span>/);
+    // inked from the bottom: 12 of 38
+    expect(attr(buttonTag(html), "style")).toContain("--inked:0.3158");
+  });
+
+  it("only the drawing volume says FWOOSH and only the unreadable one says ?!", () => {
+    for (const state of Object.keys(BOOKS) as SpineState[]) {
+      const html = render(BOOKS[state]);
+      expect(html.includes("FWOOSH")).toBe(state === "drawing");
+      expect(html.includes("?!")).toBe(state === "unreadable");
+    }
+  });
+
+  it("the stopped volume has the ribbon", () => {
+    expect(render(BOOKS.stopped)).toContain('data-ribbon="true"');
+    expect(render(BOOKS.finished)).not.toContain('data-ribbon="true"');
+  });
+
+  it("shows the title, the surname in capitals and the page count", () => {
+    const html = render(BOOKS.finished);
+    expect(html).toContain(">Four Tales<");
+    expect(html).toContain(">ANDERSEN<");
+    expect(html).toMatch(/>18<\/span><span[^>]*>pages</);
+  });
+
+  it("drawing and stopped volumes count the drawn pages of the planned total", () => {
+    expect(render(BOOKS.drawing)).toMatch(/>12<\/span><span[^>]*>of 38</);
+    expect(render(BOOKS.stopped)).toMatch(/>13<\/span><span[^>]*>of 56</);
+  });
+
+  it("the tip words are the spine word, hidden from assistive technology (the button is named)", () => {
+    const html = render(BOOKS.stopped);
+    expect(html).toMatch(/aria-hidden="true"[^>]*>(?:(?!<\/span><\/span>).)*Stopped · 13 of 56/);
+  });
+
+  it("finished and stopped spines take the book's own colour, never orange; the others are paper, white or torn", () => {
+    expect(attr(buttonTag(render(BOOKS.finished)), "data-colour")).toBe(spineColour("four"));
+    expect(attr(buttonTag(render(BOOKS.stopped)), "data-colour")).toBe(spineColour("prince"));
+    expect(attr(buttonTag(render(BOOKS.drawing)), "data-colour")).toBe("paper");
+    expect(attr(buttonTag(render(BOOKS["not-drawn"])), "data-colour")).toBe("blank");
+    expect(attr(buttonTag(render(BOOKS.unreadable)), "data-colour")).toBe("torn");
+    for (const b of Object.values(BOOKS)) expect(render(b)).not.toMatch(/orange|F26B1D/i);
+  });
+
+  describe("long shelves", () => {
+    it("a title of 60+ characters is kept whole in the name and on the spine", () => {
+      const title = "The Remarkable and Entirely True Adventures of a Very Long Book Title Indeed";
+      expect(title.length).toBeGreaterThan(60);
+      const b = book({ id: "long", title, author: "Ann Writer" }, edition("complete", 40, 40));
+      const html = render(b);
+      expect(attr(buttonTag(html), "aria-label")).toBe(spineLabel(b));
+      expect(html).toContain(`>${title}<`);
+      expect(html).toContain(">WRITER<");
+    });
+
+    it("a 1-page book is the narrowest drawn spine and says page", () => {
+      const b = book({ id: "one" }, edition("complete", 1, 1));
+      const html = render(b);
+      expect(attr(buttonTag(html), "style")).toContain("--w:53px");
+      expect(html).toMatch(/>1<\/span><span[^>]*>page</);
+    });
+
+    it("a 400-page book is capped at 150 px and shows its count", () => {
+      const b = book({ id: "big" }, edition("complete", 400, 400));
+      const html = render(b);
+      expect(attr(buttonTag(html), "style")).toContain("--w:150px");
+      expect(html).toMatch(/>400<\/span><span[^>]*>pages</);
+    });
+
+    it("an author with no name leaves the surname out", () => {
+      const html = render(book({ author: "" }, edition("complete", 18, 18)));
+      expect(html).not.toContain('data-part="author"');
+    });
+  });
+
+  it("takes a roving tab index", () => {
+    const html = renderToStaticMarkup(createElement(Volume, { book: BOOKS.finished, onPick: () => undefined, tabIndex: -1 }));
+    expect(attr(buttonTag(html), "tabindex")).toBe("-1");
+  });
+});

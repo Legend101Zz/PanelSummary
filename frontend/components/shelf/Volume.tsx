@@ -1,0 +1,230 @@
+"use client";
+
+import Link from "next/link";
+import type { CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useFirstPage } from "@/components/CoverArt";
+import { Badge, CheckIcon, CloseIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
+import type { LibraryBook } from "@/lib/api";
+import { inkedFraction, spineColour, spineLabel, spineState, spineWidth, spineWord, type SpineState } from "./spine";
+import styles from "./volume.module.css";
+
+const TIP_ICON = { finished: CheckIcon, drawing: PencilIcon, stopped: PauseIcon, unreadable: CloseIcon, "not-drawn": NotDrawnIcon } as const;
+
+/** The surname on the spine: the last word of the author, in capitals ("ANDERSEN"). Empty when there is no author. */
+function surname(author: string): string {
+  const words = author.trim().split(/\s+/).filter(Boolean);
+  return words.length ? words[words.length - 1].toLocaleUpperCase("en") : "";
+}
+
+const whole = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+
+/** The foot of the spine: the Anton count and the word under it. The unreadable spine has none. */
+function footOf(book: LibraryBook, state: SpineState): { count: number; word: string } | null {
+  const e = book.latest_edition;
+  switch (state) {
+    case "finished": {
+      const total = whole(e?.page_total);
+      return { count: total, word: total === 1 ? "page" : "pages" };
+    }
+    case "drawing":
+    case "stopped":
+      return { count: whole(e?.pages_accepted), word: `of ${whole(e?.page_total)}` };
+    case "not-drawn":
+      return { count: 0, word: "pages" };
+    default:
+      return null;
+  }
+}
+
+/** The spine's colour family: a finished or stopped book has its own colour, a drawing one is paper, a book not drawn yet is white. */
+function paletteOf(book: LibraryBook, state: SpineState): string {
+  if (state === "finished" || state === "stopped") return spineColour(book.id);
+  if (state === "drawing") return "paper";
+  if (state === "not-drawn") return "blank";
+  return "torn";
+}
+
+/** Page 1 as an image URL for the page band (an <img> keeps the page's ids to itself; nothing in it runs). */
+function usePageOneUrl(svg: string | null): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!svg || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
+    const made = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+    setUrl(made);
+    return () => {
+      URL.revokeObjectURL(made);
+      setUrl(null);
+    };
+  }, [svg]);
+  return url;
+}
+
+/**
+ * Keeps the tip word inside the stand: a tip is wider than a thin spine, so over the first or last volume of a line it
+ * would hang past the stand's edge (and off a phone screen). Measured when the volume is pointed at or focused.
+ */
+function useTipInside() {
+  const tipRef = useRef<HTMLSpanElement>(null);
+  const keepIn = useCallback(() => {
+    const tip = tipRef.current;
+    const stand = tip?.closest("[data-stand]");
+    if (!tip || !stand) return;
+    tip.style.removeProperty("--tip-shift");
+    const t = tip.getBoundingClientRect();
+    const s = stand.getBoundingClientRect();
+    // clear the border and the upright (18 px); on the left also the tilt of the lift, which moves the tip about 14 px left
+    const left = s.left + 34;
+    const right = s.right - 20;
+    const shift = t.left < left ? left - t.left : t.right > right ? right - t.right : 0;
+    if (shift) tip.style.setProperty("--tip-shift", `${Math.round(shift)}px`);
+  }, []);
+  return { tipRef, keepIn };
+}
+
+/** The logo mark on a spine, in fixed colours: an ink tile on a light spine, a cream tile on the ink spine. */
+function SpineMark() {
+  return (
+    <svg viewBox="0 0 40 40" aria-hidden="true" focusable="false" className={styles.mark}>
+      <rect width="40" height="40" rx="6" className={styles.markTile} />
+      <polygon points="5,5 21.5,5 18,19 5,19" className={styles.markFirst} />
+      <polygon points="24.5,5 35,5 35,19 21,19" className={styles.markPanel} />
+      <polygon points="5,22 35,22 35,35 5,35" className={styles.markPanel} />
+      <path d="M9 26.5h12M9 30.5h18" className={styles.markRule} />
+    </svg>
+  );
+}
+
+/** The sky ribbon with a pause mark that sticks out above a stopped spine. */
+function Ribbon() {
+  return (
+    <svg aria-hidden="true" focusable="false" data-ribbon="true" width="22" height="54" viewBox="0 0 22 54" className={styles.ribbon}>
+      <path d="M2 1 L11 9 L20 1 V53 H2 Z" className={styles.ribbonCloth} />
+      <path d="M8 15 V27 M14 15 V27" className={styles.ribbonMark} />
+    </svg>
+  );
+}
+
+export interface VolumeProps {
+  book: LibraryBook;
+  /** Pick the volume up. The element is the spine, for the flight of the cover. */
+  onPick: (book: LibraryBook, spineEl: HTMLElement) => void;
+  /** The shelf's roving tab index: 0 on one volume, -1 on the rest. */
+  tabIndex?: number;
+}
+
+/**
+ * One book standing on the shelf (design notes shell-and-shelf.md B4). A button named by spineLabel(); the spine shows its state:
+ * finished (its own colour), drawing (paper inked from the bottom, FWOOSH), stopped (the ribbon), couldn't read (torn, "?!"),
+ * not drawn (white, dashed, pencil grey). Hover and focus lift it and show the tip word. Width follows the page count; the phone
+ * width comes from CSS (--w-phone), so nothing jumps on load.
+ */
+export function Volume({ book, onPick, tabIndex }: VolumeProps) {
+  const state = spineState(book);
+  const edition = book.latest_edition;
+  const drawnKind = state === "finished" || state === "drawing" || state === "stopped";
+  const { ref, svg } = useFirstPage<HTMLButtonElement>(edition?.id, drawnKind && !!edition && edition.pages_accepted > 0);
+  const pageOne = usePageOneUrl(svg);
+  const palette = paletteOf(book, state);
+  const foot = footOf(book, state);
+  const author = surname(book.author ?? "");
+  const Tip = TIP_ICON[state];
+  const { tipRef, keepIn } = useTipInside();
+  const style = {
+    "--w": `${spineWidth(book, false)}px`,
+    "--w-phone": `${spineWidth(book, true)}px`,
+    ...(state === "drawing" ? { "--inked": Math.round(inkedFraction(book) * 10000) / 10000 } : {}),
+  } as CSSProperties;
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={cx(styles.vol, styles[palette])}
+      data-vol={book.id}
+      data-colour={palette}
+      aria-label={spineLabel(book)}
+      aria-haspopup="dialog"
+      tabIndex={tabIndex}
+      style={style}
+      onClick={(e) => onPick(book, e.currentTarget)}
+      onPointerEnter={keepIn}
+      onFocus={keepIn}
+    >
+      <span ref={tipRef} className={styles.tip} aria-hidden="true">
+        <Badge icon={<Tip size={16} />}>{spineWord(book)}</Badge>
+      </span>
+      {state === "drawing" ? (
+        <span aria-hidden="true" className={styles.fwoosh}>
+          FWOOSH
+        </span>
+      ) : null}
+      {state === "stopped" ? <Ribbon /> : null}
+      {state === "unreadable" ? (
+        <span className={cx(styles.body, styles.tornBody)}>
+          <span aria-hidden="true" className={styles.tornEdge} />
+          <span aria-hidden="true" className={styles.tornFill} />
+          <span className={styles.tornContent}>
+            <span className={styles.huh}>?!</span>
+            <span className={cx(styles.vt, styles.fileName)}>{book.title}</span>
+          </span>
+        </span>
+      ) : (
+        <span className={styles.body}>
+          {state === "drawing" ? (
+            <>
+              <span aria-hidden="true" className={styles.inkUp} />
+              <span aria-hidden="true" className={styles.inkHatch} />
+            </>
+          ) : null}
+          {state !== "not-drawn" ? <span aria-hidden="true" className={styles.wash} /> : null}
+          <span className={styles.markBand}>
+            <SpineMark />
+          </span>
+          {state !== "not-drawn" ? (
+            <span className={styles.pageBand}>{pageOne ? <img src={pageOne} alt="" /> : null}</span>
+          ) : null}
+          <span className={cx(styles.titles, author && styles.withAuthor)}>
+            <span className={cx(styles.vt, styles.title)}>{book.title}</span>
+            {author ? (
+              <span className={cx(styles.vt, styles.author)} data-part="author">
+                {author}
+              </span>
+            ) : null}
+          </span>
+          {foot ? (
+            <span className={styles.foot}>
+              <span className={styles.count}>{foot.count}</span>
+              <span className={styles.footWord}>{foot.word}</span>
+            </span>
+          ) : null}
+        </span>
+      )}
+    </button>
+  );
+}
+
+/** The "Add a book" slot at the end of the row (B4.8): a dashed empty spine that lifts like a volume. A link to /upload, not a volume. */
+export function AddSlot() {
+  const { tipRef, keepIn } = useTipInside();
+  return (
+    <Link
+      href="/upload"
+      className={styles.vol}
+      aria-label="Add a book"
+      style={{ "--w": "80px", "--w-phone": "60px" } as CSSProperties}
+      onPointerEnter={keepIn}
+      onFocus={keepIn}
+    >
+      <span ref={tipRef} className={styles.tip} aria-hidden="true">
+        <Badge icon={<UploadIcon size={16} />}>Add a book</Badge>
+      </span>
+      <span className={cx(styles.body, styles.addBody)}>
+        <span aria-hidden="true" className={styles.plus}>
+          +
+        </span>
+        <span className={cx(styles.vt, styles.addWord)}>Add a book</span>
+      </span>
+    </Link>
+  );
+}

@@ -1,47 +1,96 @@
-.main { max-width: var(--app-max); margin: 0 auto; padding: 8px var(--app-gutter) 72px; box-sizing: border-box; }
-.h1 { margin: 24px 0 8px; font-size: 46px; line-height: 1.1; font-weight: 800; letter-spacing: var(--app-tracking-heading); }
-.h2 { margin: 0 0 14px; font-size: 22px; line-height: 1.2; font-weight: 800; letter-spacing: var(--app-tracking-heading); }
-.lede { margin: 0 0 32px; max-width: 46ch; font-size: 18px; color: var(--app-text); }
-.block { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin: 0 0 24px; max-width: 70ch; }
+/* The shelf at / (design notes shell-and-shelf.md B1, B11, B12). The stand and the volumes are in stand.module.css and
+   volume.module.css. Desktop values first, the phone values (820 px and below) in the media queries. */
+
+/* ---- the full shelf: the stand on the left, the title column on the right (B1) ----
+   The title column comes first in the page (the h1 is read first); row-reverse puts it on the right, and when the two
+   do not fit side by side it takes the top line on its own. */
+.main {
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 32px;
+  padding: 22px 32px 24px;
+}
+.full { flex: 1 1 100%; min-width: 0; }
+.standCol { flex: 999 1 600px; min-width: 0; }
+.head {
+  flex: 1 1 330px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 18px;
+}
+.h1 { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 48px; line-height: 1.08; letter-spacing: 0.005em; }
+.intro { margin: 0; font-size: 18px; line-height: 1.45; }
+.limitsLine { margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); }
+/* Plain, not orange: on the full shelf nothing is the one main action. */
+.head .addButton { min-height: 56px; padding: 0 24px; font-size: 18px; }
+.keys { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px 12px; font-size: 16px; color: var(--app-ink2); }
+.keyPair { display: flex; gap: 4px; }
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  border: 2px solid var(--app-line);
+  border-bottom-width: 4px;
+  border-radius: 5px;
+  background: var(--app-card);
+  font-family: var(--app-font-ui);
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--app-ink);
+}
+.tapHint { display: none; }
+
+.block { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 70ch; }
 .block > :first-child { align-self: stretch; }
 .offline { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0 0 16px; }
 .offline > :first-child { width: 100%; box-sizing: border-box; }
 
-/* The shelf grid: 160 px covers at least, 2 columns at 390 */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 40px 28px; margin: 0; padding: 0; list-style: none; align-items: start; }
-.tile { display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 240px; }
-.tileLink { display: flex; flex-direction: column; gap: 8px; color: var(--app-text); text-decoration: none; min-width: 0; }
-.tileLink:hover .tileTitle { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
-.tileTitle { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-top: 6px; font-size: 18px; line-height: 1.25; font-weight: 800; letter-spacing: var(--app-tracking-heading); overflow-wrap: anywhere; }
-.tileAuthor { font-size: 15px; line-height: 1.35; color: var(--app-text-2); overflow-wrap: anywhere; }
-.sampleMark { align-self: flex-start; padding: 2px 8px; border: var(--app-line-seg) solid var(--app-line-strong); border-radius: var(--app-radius-sm); font-size: 13px; font-weight: 700; }
-.addTile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; aspect-ratio: 2 / 3; padding: 16px; text-align: center; color: var(--app-text); text-decoration: none; border: 2.5px dashed var(--app-line-strong); border-radius: var(--app-radius-card); background: var(--app-surface); }
-.addTile:hover { background: var(--app-action-wash); }
-.addTitle { font-size: 20px; font-weight: 800; letter-spacing: var(--app-tracking-heading); }
-.addHint { font-size: 14px; line-height: 1.4; color: var(--app-text-2); }
+/* ---- the empty shelf (B11): the title above the stand; the words sit on the shelf (desktop) or before it (phone) ---- */
+.emptyMain { display: flex; flex-direction: column; gap: 20px; padding: 22px 32px 24px; }
+.emptyMain .offline { margin: 0; }
+.emptyIntro { display: none; }
+.emptyWords { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.emptyHeading { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 28px; line-height: 1.15; }
+.emptyLine { margin: 0; font-size: 18px; line-height: 1.45; }
+.sample { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 
-@media (max-width: 767px) {
-  .main { padding: 4px var(--app-gutter) 56px; }
-  .h1 { font-size: 36px; margin-top: 16px; }
-  .lede { font-size: 17px; margin-bottom: 24px; }
-  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 16px; }
-  .tile { max-width: none; }
-}
-
-/* First run */
-.statusLine { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 14px; color: var(--app-text-2); }
+/* The server status, one line */
+.statusLine { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--app-ink2); }
 .statusLine li { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; }
-.statusBad { font-weight: 800; color: var(--app-text); }
-.firstGrid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 40px; align-items: start; }
-.firstMain { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.costLine { margin: 0; max-width: 62ch; font-size: 15px; line-height: 1.5; color: var(--app-text-2); }
-@media (max-width: 899px) { .firstGrid { grid-template-columns: minmax(0, 1fr); gap: 32px; } }
-.sample { min-width: 0; }
-.sampleRow { display: flex; gap: 16px; align-items: flex-start; }
-.sampleCover { flex: 0 0 96px; width: 96px; }
-.sampleText { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
-.sampleTitle { margin: 0; font-size: 17px; line-height: 1.25; font-weight: 800; }
-.sampleMeta { margin: 0 0 8px; font-size: 15px; color: var(--app-text-2); }
+.statusBad { font-weight: 700; color: var(--app-ink); }
+
+@media (max-width: 820px) {
+  /* the phone: a 64 px header with the title and Add a book, then the stand (B3ShelfPhone) */
+  .main { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; padding: 2px 8px 24px; }
+  .full { flex: none; margin-bottom: 12px; }
+  .standCol { flex: none; }
+  .head { flex: none; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 64px; padding: 0 6px; }
+  .h1 { font-size: 28px; }
+  .head .intro,
+  .head .keys,
+  .head .introSk { display: none; }
+  .head .limitsLine { order: 3; flex: 1 1 100%; padding-bottom: 10px; font-size: 14px; }
+  .head .addButton { min-height: 44px; padding: 0 14px; font-size: 16px; box-shadow: 3px 3px 0 var(--app-shadow); }
+  .tapHint { display: block; margin: 14px 0 0; text-align: center; font-size: 14px; color: var(--app-ink2); }
+
+  .emptyMain { gap: 16px; padding: 2px 8px 20px; }
+  .emptyMain > .h1 { display: flex; align-items: center; min-height: 64px; margin-bottom: -12px; padding: 0 6px; }
+  .emptyMain > .statusLine,
+  .emptyMain > .limitsLine { padding: 0 6px; }
+  .emptyMain > .limitsLine { font-size: 14px; }
+  .emptyIntro { display: flex; flex-direction: column; gap: 10px; padding: 0 6px; }
+  .emptyIntro .emptyHeading { font-size: 24px; }
+  .emptyIntro .emptyLine { font-size: 16px; }
+  .emptyWords { display: none; }
+}
 
 /* The limits under the drop zone: one fact each, a line each when it wraps */
 .limits { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; }

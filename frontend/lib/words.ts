@@ -321,9 +321,15 @@ export function limitsSentence(limits: LimitValues = FALLBACK_LIMITS): string {
   return `A PDF with selectable text, in English, up to ${limits.max_pdf_size_mb} MB, ${limits.max_pdf_pages} PDF pages and ${limits.max_source_words.toLocaleString("en-US")} words.`;
 }
 
-export const SHELF_LEDE = "Books you have added, and the manga drawn from them.";
+/** The line under "My shelf" (B3Shelf). "N saved from the feed." joins it when the feed is on. */
+export function shelfIntro(volumes: number): string {
+  return `${plural(volumes, "volume")} made by you. Pick one up to see what you can do with it.`;
+}
 export const SHELF_LOAD_ERROR = "The shelf could not be loaded.";
-export const FIRST_RUN_LEDE = "Nothing is on the shelf yet. Add a book as a PDF with selectable text. PanelSummary reads its sections, and you choose when to draw it as manga.";
+/** The empty shelf (B2ShelfEmpty): the slot, the heading and the line; the phone keeps the first sentence. */
+export const EMPTY_SHELF_HEADING = "Your first volume goes here";
+export const EMPTY_SHELF_LINE = "Add a book and we draw it as a manga. It stands on this shelf when it’s done.";
+export const EMPTY_SHELF_LINE_SHORT = "Add a book and we draw it as a manga.";
 
 export function addBookLede(maxMb: number): string {
   return `Choose a PDF with selectable text, up to ${maxMb} MB. It is uploaded to your PanelSummary server, which reads its text and finds its sections.`;

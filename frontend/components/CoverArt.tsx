@@ -9,9 +9,9 @@ import { SvgPage } from "./SvgPage";
  * The first drawn page of an edition, used as the book's cover. Renders
  * nothing (so the caller's fallback shows) until page 1 is accepted.
  */
-export function useFirstPage(editionId: string | undefined, enabled: boolean) {
+export function useFirstPage<T extends Element = HTMLLIElement>(editionId: string | undefined, enabled: boolean) {
   const [svg, setSvg] = useState<string | null>(null);
-  const [ref, near] = useNearViewport<HTMLLIElement>();
+  const [ref, near] = useNearViewport<T>();
   useEffect(() => {
     if (!editionId || !enabled || !near || svg) return;
     let live = true;

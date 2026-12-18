@@ -1,0 +1,216 @@
+/* The stand (design notes shell-and-shelf.md B2): the wall with a 9 px dot screen and the lamp glow, two wooden uprights
+   drawn with inset shadows, planks with grain. Desktop values first, the phone values (820 px and below) at the end.
+   --row-h is one shelf row (the spines stand at its bottom), --plank the plank under it, --spine-h the spine height. */
+
+.stand {
+  --row-h: 336px;
+  --plank: 24px;
+  --spine-h: 270px;
+  --gap: 10px;
+  --row-pad: 22px;
+  --lamp-bulb: #FFD9A0; /* the lamp's light, the same at any hour (only drawn at night) */
+
+  position: relative;
+  padding: 0 15px 18px;
+  border: var(--app-border) solid var(--app-line);
+  background-color: var(--app-wall);
+  background-image:
+    radial-gradient(ellipse 70% 55% at 50% 0, var(--app-lamp), transparent 100%),
+    radial-gradient(circle, var(--app-dot) 1.1px, transparent 1.6px);
+  background-size: 100% 100%, 9px 9px;
+  box-shadow:
+    inset 12px 0 0 var(--app-plank),
+    inset 15px 0 0 var(--app-line),
+    inset -12px 0 0 var(--app-plank),
+    inset -15px 0 0 var(--app-line),
+    6px 6px 0 var(--app-shadow);
+  /* a tip over the first or last spine never widens the page */
+  overflow-x: clip;
+}
+
+.lamp {
+  display: var(--app-lampdisp);
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.lampCord { stroke: var(--app-line); stroke-width: 3; }
+.lampShade { fill: var(--app-line); stroke: var(--app-line); stroke-width: 3; stroke-linejoin: round; }
+.lampBulb { fill: var(--lamp-bulb); }
+.lampRays { fill: none; stroke: var(--lamp-bulb); stroke-width: 3; stroke-linecap: round; opacity: 0.7; }
+
+.section { position: relative; }
+.labelWrap { padding: 18px 20px 0; }
+
+/* ---- the row of volumes ----
+   Every item takes exactly one row plus one plank (its margins), so the wrapped lines are evenly spaced and the planks
+   layer can draw one plank under each line: border, plank with grain, border, then the 6 px hard shadow. */
+.shelf { position: relative; }
+.planks {
+  --period: calc(var(--row-h) + var(--plank));
+  --band: linear-gradient(to bottom, #000 0 calc(var(--plank) + 6px), transparent calc(var(--plank) + 6px));
+  position: absolute;
+  top: var(--row-h);
+  right: 0;
+  bottom: -6px;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      to bottom,
+      var(--app-line) 0 3px,
+      transparent 3px calc(var(--plank) - 3px),
+      var(--app-line) calc(var(--plank) - 3px) var(--plank),
+      var(--app-shadow) var(--plank) calc(var(--plank) + 6px),
+      transparent calc(var(--plank) + 6px)
+    ) 0 0 / 100% var(--period) repeat-y,
+    repeating-linear-gradient(90deg, transparent 0 70px, var(--app-grain) 70px 72px, transparent 72px 150px) 0 0 / 100% var(--period) repeat-y,
+    repeating-linear-gradient(90deg, transparent 0 31px, var(--app-grain) 31px 32px, transparent 32px 97px) 0 0 / 100% var(--period) repeat-y,
+    linear-gradient(to bottom, var(--app-plank) 0 var(--plank), transparent var(--plank)) 0 0 / 100% var(--period) repeat-y;
+  -webkit-mask: var(--band) 0 0 / 100% var(--period) repeat-y;
+  mask: var(--band) 0 0 / 100% var(--period) repeat-y;
+}
+.row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  column-gap: var(--gap);
+  row-gap: 0;
+  padding: 0 var(--row-pad);
+}
+.row.row > * { margin: calc(var(--row-h) - var(--spine-h)) 0 var(--plank); }
+
+/* The Add a book slot and the bookend stay together at the end of the shelf. */
+.end { flex: none; display: flex; align-items: flex-end; height: var(--spine-h); }
+.bookend {
+  flex: none;
+  width: 16px;
+  height: 150px;
+  margin-left: 6px;
+  border-radius: 3px 3px 0 0;
+  background: var(--app-line);
+  box-shadow: 4px 0 0 var(--app-shadow);
+}
+
+/* Phone only: a dotted "Room for more" box fills what is left of the last line (gone when too narrow to read). */
+.room { display: none; }
+.roomBox {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 120px;
+  border: 2px dotted var(--app-ink2);
+  border-bottom: 0;
+  color: var(--app-ink2);
+  font-size: 14px;
+  font-weight: 700;
+}
+@container (max-width: 99px) {
+  .roomBox { display: none; }
+}
+
+/* One plank under a single row: the empty shelf and the skeleton. */
+.plank {
+  position: relative;
+  z-index: 1;
+  height: var(--plank);
+  border-top: 3px solid var(--app-line);
+  border-bottom: 3px solid var(--app-line);
+  background-color: var(--app-plank);
+  background-image:
+    repeating-linear-gradient(90deg, transparent 0 70px, var(--app-grain) 70px 72px, transparent 72px 150px),
+    repeating-linear-gradient(90deg, transparent 0 31px, var(--app-grain) 31px 32px, transparent 32px 97px);
+  box-shadow: 0 6px 0 var(--app-shadow);
+}
+
+/* ---- the empty shelf (B11): a dotted slot, the "…" and, on a desktop, the words and the button beside it ---- */
+.emptyRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  min-height: 310px;
+  padding: 0 22px;
+}
+.firstSlot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 96px;
+  height: 270px;
+  border: 3px dotted var(--app-line);
+  border-radius: 3px 3px 0 0;
+  color: var(--app-ink);
+}
+.firstPlus { font-family: var(--app-font-display); font-weight: 400; font-size: 40px; line-height: 1.08; }
+.firstWord { writing-mode: vertical-rl; text-orientation: mixed; white-space: normal; font-family: var(--app-font-ui); font-weight: 700; font-size: 16px; line-height: 1.1; }
+.emptyText {
+  flex: 1;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 380px;
+  padding: 18px 0 18px 24px;
+}
+
+/* ---- the loading skeleton (B12): flat blocks with a sheen, the shelf's widths stepping down in height ---- */
+.skLabel { margin: 10px 0 0 10px; }
+.skRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 296px;
+  padding: 0 10px;
+}
+.skSpine { flex: none; display: block; width: var(--w); height: var(--h); }
+.skSpine > span { width: 100%; height: 100%; border-radius: 3px 3px 0 0; }
+
+.phoneOnly { display: none; }
+
+@media (max-width: 820px) {
+  .stand {
+    --row-h: 284px;
+    --plank: 20px;
+    --spine-h: 226px;
+    --gap: 6px;
+    --row-pad: 6px;
+    padding: 0 11px 12px;
+    box-shadow:
+      inset 8px 0 0 var(--app-plank),
+      inset 11px 0 0 var(--app-line),
+      inset -8px 0 0 var(--app-plank),
+      inset -11px 0 0 var(--app-line),
+      6px 6px 0 var(--app-shadow);
+  }
+  .lamp { left: 84%; }
+  .labelWrap { padding: 14px 8px 0; }
+  /* ChapterLabel writes its size inline: the phone sizes are 18 (shelf) and 16 (skeleton). */
+  .labelWrap > * { font-size: 18px !important; }
+  .skLabel > * { font-size: 16px !important; }
+
+  .room { flex: 1 1 0; display: flex; align-items: flex-end; min-width: 0; height: var(--spine-h); container-type: inline-size; }
+
+  .emptyRow { gap: 6px; min-height: 284px; padding: 0 6px; }
+  .firstSlot { gap: 8px; width: 72px; height: 230px; }
+  .firstPlus { font-size: 34px; }
+  .firstWord { font-size: 14px; }
+  .emptyText { padding: 0 0 0 10px; }
+
+  .skRow { height: 244px; }
+  .skSpine { width: var(--w-phone); height: var(--h-phone); }
+  .skSix { display: none; }
+
+  .phoneOnly { display: revert; }
+  .deskOnly { display: none; }
+}
