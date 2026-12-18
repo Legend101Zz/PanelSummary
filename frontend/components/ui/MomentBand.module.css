@@ -9,7 +9,7 @@
   gap: 14px 24px;
   padding: 22px 32px 18px;
   border-radius: var(--app-radius-control);
-  color: var(--app-on-fill);
+  color: var(--app-fixed-ink);
   box-sizing: border-box;
 }
 .fill { position: absolute; inset: 0; background: var(--app-moment); }
