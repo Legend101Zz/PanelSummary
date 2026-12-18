@@ -1,9 +1,8 @@
 "use client";
 
-import type { ReactNode } from "react";
 import type { BookDetail, EditionDetail } from "@/lib/api";
 import { readableReason, scopeLabel, stageLine } from "@/lib/words";
-import { Button, Disclosure, Notice, RunCard, StepList, ToneStrip, formatCount, formatUsd, segmentsFromPages } from "@/components/ui";
+import { Button, Disclosure, EstimatePanel, Notice, PencilIcon, StepList, formatCount, formatUsd } from "@/components/ui";
 import type { Pending } from "./RunPanel";
 import styles from "./Book.module.css";
 
@@ -11,7 +10,8 @@ const CAST_SHOWN = 12;
 const money = (low: number, high: number) => (Math.abs(high - low) < 0.005 ? `about ${formatUsd(low)}` : `about ${formatUsd(low)} to ${formatUsd(high)}`);
 
 /**
- * 6B, review the plan (#49). The run waits after the plan. The viewer sees the page count, what was spent, what drawing will cost,
+ * 6B, review the plan (#49), in the B look (no frame of its own: the panel, the estimate block and the step list of the
+ * other states). The run waits after the plan. The viewer sees the page count, what was spent, what drawing will cost,
  * the cast, one line per page and what the plan leaves out. "Draw the pages" starts the drawing; "Stop" ends the run.
  */
 export function PlanReview({
@@ -38,110 +38,95 @@ export function PlanReview({
   const spent = e.totals.cost_usd;
   const draw = e.draw_estimate_usd;
   const busy = pending === "approve";
-  const approve = (
-    <Button key="a" variant="primary" size="md" onClick={onApprove} loading={busy} disabled={pending === "cancel"}>
-      {busy ? "Starting" : "Draw the pages"}
-    </Button>
-  );
-  const stop = (
-    <Button key="s" variant="secondary" size="md" onClick={onStop} loading={pending === "cancel"} disabled={busy}>
-      {pending === "cancel" ? "Stopping" : "Stop"}
-    </Button>
-  );
-  const details: ReactNode = (
-    <div className={styles.review}>
-      {cast.length > 0 ? (
-        <section aria-labelledby="review-cast">
-          <h3 id="review-cast" className={styles.reviewHead}>
-            Cast
-          </h3>
-          <ul className={styles.castList}>
-            {cast.slice(0, CAST_SHOWN).map((c) => (
-              <li key={c.id}>
-                <strong>{c.name}</strong>
-                {c.role ? `: ${c.role}` : ""}
-              </li>
-            ))}
-          </ul>
-          {cast.length > CAST_SHOWN ? (
-            <Disclosure label={`${formatCount(cast.length - CAST_SHOWN)} more ${cast.length - CAST_SHOWN === 1 ? "character" : "characters"}`}>
-              <ul className={styles.castList}>
-                {cast.slice(CAST_SHOWN).map((c) => (
-                  <li key={c.id}>
-                    <strong>{c.name}</strong>
-                    {c.role ? `: ${c.role}` : ""}
-                  </li>
-                ))}
-              </ul>
-            </Disclosure>
-          ) : null}
-        </section>
-      ) : null}
-
-      <section aria-labelledby="review-pages">
-        <h3 id="review-pages" className={styles.reviewHead}>
-          Pages
-        </h3>
-        <ol className={styles.beatList}>
-          {e.pages.map((p) => (
-            <li key={p.page_number}>
-              <span className={styles.beatNum}>{p.page_number}</span>
-              <span>{p.beat}</span>
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      {omitted.length > 0 ? (
-        <section aria-labelledby="review-omitted">
-          <h3 id="review-omitted" className={styles.reviewHead}>
-            Left out on purpose
-          </h3>
-          <ul className={styles.omittedList}>
-            {omitted.map((o) => (
-              <li key={o.claim}>
-                <strong>{claims.get(o.claim) ?? "A key point of the book"}</strong>
-                <span>Reason: {o.reason ? readableReason(o.reason, claims) : "No reason was given."}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-    </div>
-  );
-  const info: ReactNode = (
-    <div className={styles.review}>
-      <p className={styles.reviewLead}>
-        Nothing is drawn yet. Look at the plan, then draw the pages.
-      </p>
-      <dl className={styles.reviewCosts}>
-        <div>
-          <dt>Spent so far</dt>
-          <dd>about {formatUsd(spent)} (estimate)</dd>
-        </div>
-        {draw ? (
-          <div>
-            <dt>To draw the pages</dt>
-            <dd>{money(draw.low, draw.high)} (estimate)</dd>
-          </div>
-        ) : null}
-      </dl>
-
-    </div>
-  );
+  const scope = scopeLabel(e.scope, book.sections.length);
+  const rows = [{ label: "Spent so far", value: `about ${formatUsd(spent)}` }];
+  if (draw) rows.push({ label: "To draw the pages", value: money(draw.low, draw.high) });
 
   return (
-    <RunCard
-      eyebrow={scopeLabel(e.scope, book.sections.length) ?? undefined}
-      headline={stageLine("awaiting_plan_review", e.pages, total)}
-      notice={actionError ? <Notice tone="needs" inCard role="alert">{actionError}</Notice> : undefined}
-      steps={<StepList steps={["Reading the book", "Planning the pages", "Checking the plan", "Drawing the pages"].map((label) => ({ label }))} current={2} />}
-      strip={total > 0 ? <ToneStrip segments={segmentsFromPages(e.pages, total)} legend={false} /> : undefined}
-      actions={narrow ? stop : <>{approve}{stop}</>}
-      notes={details}
-    >
-      {info}
-    </RunCard>
+    <>
+      <div className={styles.panel}>
+        {scope ? <p className={styles.kick}>{scope}</p> : null}
+        <p className={styles.headline}>{stageLine("awaiting_plan_review", e.pages, total)}</p>
+        <StepList className={styles.steps} steps={["Reading the book", "Planning the pages", "Checking the plan", "Drawing the pages"].map((label) => ({ label }))} current={2} />
+        <p className={styles.reviewLead}>Nothing is drawn yet. Look at the plan, then draw the pages.</p>
+      </div>
+      <EstimatePanel className={styles.estimate} tab="Estimate to draw" rows={rows} basis="Estimates, not a bill." />
+      {actionError ? (
+        <Notice tone="needs" role="alert">
+          {actionError}
+        </Notice>
+      ) : null}
+      <div className={styles.actions}>
+        {narrow ? null : (
+          <Button variant="primary" size="lg" iconStart={<PencilIcon size={22} />} onClick={onApprove} loading={busy} disabled={pending === "cancel"}>
+            {busy ? "Starting" : "Draw the pages"}
+          </Button>
+        )}
+        <Button variant="secondary" size="sm" className={styles.keepSize} onClick={onStop} loading={pending === "cancel"} disabled={busy}>
+          {pending === "cancel" ? "Stopping" : "Stop"}
+        </Button>
+      </div>
+
+      <div className={styles.review}>
+        {cast.length > 0 ? (
+          <section aria-labelledby="review-cast">
+            <h2 id="review-cast" className={styles.reviewHead}>
+              Cast
+            </h2>
+            <ul className={styles.castList}>
+              {cast.slice(0, CAST_SHOWN).map((c) => (
+                <li key={c.id}>
+                  <strong>{c.name}</strong>
+                  {c.role ? `: ${c.role}` : ""}
+                </li>
+              ))}
+            </ul>
+            {cast.length > CAST_SHOWN ? (
+              <Disclosure label={`${formatCount(cast.length - CAST_SHOWN)} more ${cast.length - CAST_SHOWN === 1 ? "character" : "characters"}`}>
+                <ul className={styles.castList}>
+                  {cast.slice(CAST_SHOWN).map((c) => (
+                    <li key={c.id}>
+                      <strong>{c.name}</strong>
+                      {c.role ? `: ${c.role}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </Disclosure>
+            ) : null}
+          </section>
+        ) : null}
+
+        <section aria-labelledby="review-pages">
+          <h2 id="review-pages" className={styles.reviewHead}>
+            The plan, page by page
+          </h2>
+          <ol className={styles.beatList}>
+            {e.pages.map((p) => (
+              <li key={p.page_number}>
+                <span className={styles.beatNum}>{String(p.page_number).padStart(2, "0")}</span>
+                <span>{p.beat}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        {omitted.length > 0 ? (
+          <section aria-labelledby="review-omitted">
+            <h2 id="review-omitted" className={styles.reviewHead}>
+              Left out on purpose
+            </h2>
+            <ul className={styles.omittedList}>
+              {omitted.map((o) => (
+                <li key={o.claim}>
+                  <strong>{claims.get(o.claim) ?? "A key point of the book"}</strong>
+                  <span>Reason: {o.reason ? readableReason(o.reason, claims) : "No reason was given."}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+      </div>
+    </>
   );
 }
 

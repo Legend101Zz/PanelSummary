@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { BookDetail, BookParts, EditionDetail } from "@/lib/api";
 import { plural, formatTokens, readableReason, STAND_INS_NOTE, STAND_INS_TITLE, standInDetail } from "@/lib/words";
-import { Disclosure } from "@/components/ui";
+import { ChapterLabel, Disclosure, cx } from "@/components/ui";
 import { pdfRange, seriesRanges } from "./bookLogic";
 import styles from "./Book.module.css";
 
@@ -13,19 +13,19 @@ export function Contents({ bookId, book, edition, parts }: { bookId: string; boo
   const ranges = seriesRanges(parts, edition);
   // The plan names its own section ids (s1, s2 ...). They match the book's section ids when the run drew the whole book.
   return (
-    <section className={styles.contents} aria-labelledby="contents-title">
+    <section className={cx(styles.box, styles.contents)} aria-labelledby="contents-title">
       <div className={styles.contentsHead}>
-        <h2 id="contents-title" className={styles.blockTitle}>
+        <ChapterLabel id="contents-title" className={styles.pagesLabel}>
           Contents
-        </h2>
-        <p className={styles.blockMeta}>As found in the PDF</p>
+        </ChapterLabel>
+        <p className={styles.pagesHint}>As found in the PDF</p>
       </div>
       <ol>
         {book.sections.map((s, i) => {
           const r = ranges.get(s.id);
           return (
             <li key={s.id}>
-              <span className={styles.contentsNum}>{i + 1}</span>
+              <span className={styles.contentsNum}>{String(i + 1).padStart(2, "0")}</span>
               <span className={styles.contentsTitle}>{s.title}</span>
               <span className={styles.contentsLinks}>
                 <Link className={styles.contentsLink} href={`/books/${bookId}/source?page=${s.page_start}`}>
@@ -56,9 +56,16 @@ export function About({ edition }: { edition: EditionDetail }) {
   const notPlanned = cov.not_planned ?? [];
   const standIns = edition.book?.stand_ins ?? [];
   return (
-    <section className={styles.about}>
+    <section className={cx(styles.box, styles.about)}>
       <Disclosure label="About this adaptation">
         <div className={styles.aboutBody}>
+          {/* the one-line story was under the title before; design B keeps the hero to title, badge and PDF line */}
+          {edition.book?.logline ? (
+            <>
+              <h3>The story in one line</h3>
+              <p>{edition.book.logline}</p>
+            </>
+          ) : null}
           <h3>Coverage</h3>
           {total > 0 ? (
             <p>
