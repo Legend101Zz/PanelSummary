@@ -1,0 +1,188 @@
+/**
+ * Picking a volume up off the shelf (design notes shell-and-shelf.md B7, B9, B10): the timings, the flight path of the cover,
+ * what the picked-up volume offers and the line that says where it stands. Pure: no DOM, no React.
+ */
+import { ApiError, type LibraryBook } from "@/lib/api";
+import { actionErrorText } from "@/components/book/bookLogic";
+import { stageLine } from "@/lib/words";
+import { finishedShort, spineColour, spineState, type SpineColour } from "./spine";
+
+export interface PickupTimings {
+  /** The flight out of the shelf (ms). */
+  out: number;
+  /** The flight back into the slot (ms). */
+  back: number;
+  /** The scrim and the burst fade in (ms). */
+  dim: number;
+  /** The actions wait this long, then fade and rise (ms). */
+  actionsDelay: number;
+  /** Reduced motion: the dialog only fades in (ms). */
+  fade: number;
+}
+
+/** B10 and the style sheet's timing table. With reduced motion there is no flight and no turn, only a 180 ms fade. */
+export function pickupTimings(reduced: boolean): PickupTimings {
+  return reduced ? { out: 0, back: 0, dim: 0, actionsDelay: 0, fade: 180 } : { out: 540, back: 420, dim: 200, actionsDelay: 320, fade: 0 };
+}
+
+/** Focus moves to the first action when the cover lands: 20 ms after the flight (or the fade), as in B10 (560 ms, 200 ms). */
+export function focusDelay(t: PickupTimings): number {
+  return Math.max(t.out, t.fade) + 20;
+}
+
+/** The flight's easing out (the house ease) and back (the put-back ease), as in B10. */
+export const EASE_OUT = "cubic-bezier(.2,.7,.2,1)";
+export const EASE_BACK = "cubic-bezier(.4,0,.2,1)";
+
+/** A box on the screen in px: left, top, width, height. */
+export interface Rect {
+  l: number;
+  t: number;
+  w: number;
+  h: number;
+}
+
+const r3 = (n: number) => {
+  const v = Math.round(n * 1000) / 1000;
+  return Number.isFinite(v) ? v : 0;
+};
+
+/**
+ * The cover's flight (B10 `path()`), with transform-origin 0 0 on the cover. `from` puts the cover on the spine's slot,
+ * scaled to the spine's height and turned away (rotateY -72deg); `mid` is 40 % of the way, 48 px higher, half turned.
+ * Pick-up plays from, mid, none; put-back plays none, mid, from.
+ */
+export function flightPath(cover: Rect, slot: Rect): { from: string; mid: string } {
+  const dx = slot.l - cover.l;
+  const dy = slot.t - cover.t;
+  const sc = cover.h > 0 ? slot.h / cover.h : 1;
+  return {
+    from: `translate(${r3(dx)}px, ${r3(dy)}px) scale(${r3(sc)}) perspective(900px) rotateY(-72deg)`,
+    mid: `translate(${r3(dx * 0.4)}px, ${r3(dy * 0.4 - 48)}px) scale(${r3(0.55 + 0.45 * sc)}) perspective(900px) rotateY(-34deg)`,
+  };
+}
+
+/** The reader on one page of the book's latest edition: /books/{id}/read?edition={edition}&page={n} (a test hook). */
+export function readHref(book: LibraryBook, page: number): string {
+  return `/books/${book.id}/read?edition=${book.latest_edition?.id ?? ""}&page=${page}`;
+}
+
+export interface VolumeAction {
+  label: string;
+  /** One primary per volume: the orange button. */
+  kind: "primary" | "secondary";
+  /** A real link. */
+  href?: string;
+  /** Not a link: "resume" calls resumeEdition, then opens the book page. */
+  action?: "resume";
+}
+
+const drawn = (book: LibraryBook) => book.latest_edition?.pages_accepted ?? 0;
+
+/**
+ * What the picked-up volume offers, the primary first (B7; Keep private and Saved wait for later steps). "Put back" is
+ * not in the list: the dialog always adds it.
+ */
+export function volumeActions(book: LibraryBook): VolumeAction[] {
+  const page = `/books/${book.id}`;
+  switch (spineState(book)) {
+    case "finished":
+      return [
+        { label: "Read", kind: "primary", href: readHref(book, 1) },
+        { label: "Book page", kind: "secondary", href: page },
+      ];
+    case "drawing":
+      return [
+        { label: "See progress", kind: "primary", href: page },
+        ...(drawn(book) > 0 ? [{ label: "Read page 1", kind: "secondary" as const, href: readHref(book, 1) }] : []),
+      ];
+    case "stopped":
+      return [
+        { label: "Resume drawing", kind: "primary", action: "resume" },
+        ...(drawn(book) > 0 ? [{ label: "Read the drawn pages", kind: "secondary" as const, href: readHref(book, 1) }] : []),
+      ];
+    case "unreadable":
+      return [{ label: "Choose another PDF", kind: "primary", href: "/upload" }];
+    case "not-drawn":
+      if (book.status === "uploaded" || book.status === "parsing") return [{ label: "Book page", kind: "primary", href: page }];
+      if (book.latest_edition?.status === "awaiting_plan_review") return [{ label: "Review the plan", kind: "primary", href: page }];
+      return [{ label: "Start drawing", kind: "primary", href: page }];
+  }
+}
+
+const countLine = (a: number, t: number) => (t > 0 ? `${a} of ${t} pages drawn.` : "No pages drawn yet.");
+
+/** Why a provider stopped the drawing, as a sentence. The frame's words for a used-up plan; the others say their reason. */
+function providerSentence(code: string | null | undefined): string {
+  switch (code) {
+    case "PROVIDER_LIMIT":
+      return "The MiniMax plan ran out.";
+    case "PROVIDER_AUTH":
+      return "MiniMax refused the key.";
+    default:
+      return "MiniMax was not answering.";
+  }
+}
+
+/** The line under the title of the picked-up volume (B7). Empty for a finished volume with every page drawn. */
+export function volumeLine(book: LibraryBook): string {
+  const e = book.latest_edition;
+  const a = e?.pages_accepted ?? 0;
+  const t = e?.page_total ?? 0;
+  switch (spineState(book)) {
+    case "finished":
+      return finishedShort(book) ? `${a} of ${t} pages drawn. ${t - a} could not be drawn.` : "";
+    case "drawing":
+      if (!(t > 0)) return `${stageLine(e!.status, [], 0)}.`;
+      // page 1 is taken as drawn once any page is (the list has only the count)
+      return a > 0 ? `${a} of ${t} pages drawn. Page 1 is ready.` : `${a} of ${t} pages drawn.`;
+    case "stopped": {
+      const why = e?.status === "cancelled" ? "You stopped drawing." : e?.provider_stop ? providerSentence(e.provider_stop.code) : "Drawing stopped with an error.";
+      return `${why} ${countLine(a, t)}`;
+    }
+    case "unreadable":
+      return `We found no text to read in ${book.title}. Try a PDF with selectable text.`;
+    case "not-drawn":
+      if (book.status === "uploaded" || book.status === "parsing") return "Reading the PDF. No pages drawn yet.";
+      if (e?.status === "awaiting_plan_review") return "The plan is ready to review. No pages drawn yet.";
+      return "Added. No pages drawn yet.";
+  }
+}
+
+/**
+ * The cover's colour: the spine colour, never orange (r3booknote). A drawing volume's cover is sun (its spine is paper,
+ * inked in sun; B7 frame), one not drawn yet is white with pencil lettering, one that could not be read is cream.
+ */
+export function coverColour(book: LibraryBook): SpineColour | "blank" {
+  switch (spineState(book)) {
+    case "finished":
+    case "stopped":
+      return spineColour(book.id);
+    case "drawing":
+      return "sun";
+    case "unreadable":
+      return "cream";
+    case "not-drawn":
+      return "blank";
+  }
+}
+
+/**
+ * Resume drawing: resumeEdition, then the book page. Returns null when it went, or the words for a Notice when it did not
+ * (the dialog stays). It starts a paid run: never press it while checking.
+ */
+export async function resumeAndOpen(
+  book: LibraryBook,
+  deps: { resume: (editionId: string) => Promise<unknown>; go: (href: string) => void },
+): Promise<string | null> {
+  const editionId = book.latest_edition?.id;
+  if (!editionId) return actionErrorText("resume", "", null);
+  try {
+    await deps.resume(editionId);
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : "";
+    return actionErrorText("resume", reason, e instanceof ApiError ? e.status : null);
+  }
+  deps.go(`/books/${book.id}`);
+  return null;
+}

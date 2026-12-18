@@ -45,6 +45,15 @@ describe("Stand", () => {
     ]);
   });
 
+  it("a volume that is picked up keeps its slot, marked out (only that one)", () => {
+    const out = renderToStaticMarkup(
+      createElement(Stand, { books: [book("a", "Alpha"), book("b", "Beta")], onPick: () => undefined, outId: "b" }),
+    );
+    const tags = [...out.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
+    expect(tags.filter((t) => t.includes('data-out="true"')).map((t) => t.match(/data-stop="([^"]*)"/)?.[1])).toEqual(["b"]);
+    expect(html).not.toContain("data-out");
+  });
+
   it("the Add a book slot stays a link to /upload", () => {
     const add = html.match(/<a\b[^>]*data-stop="add"[^>]*>/)?.[0] ?? "";
     expect(add).toContain('href="/upload"');

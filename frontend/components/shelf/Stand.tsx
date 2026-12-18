@@ -54,7 +54,16 @@ const SHELF_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "
  * Home and End move along the shelf (moveOnShelf, with the number per row measured on the rendered row). The stop is
  * remembered by book id, so a poll that adds or reorders books keeps it. "Saved from the feed" joins when the feed is on.
  */
-export function Stand({ books, onPick }: { books: LibraryBook[]; onPick: (book: LibraryBook, spineEl: HTMLElement) => void }) {
+export function Stand({
+  books,
+  onPick,
+  outId = null,
+}: {
+  books: LibraryBook[];
+  onPick: (book: LibraryBook, spineEl: HTMLElement) => void;
+  /** The volume that is picked up (its slot stays empty), if any. */
+  outId?: string | null;
+}) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [remembered, setRemembered] = useState<string | null>(null);
   const current = rovingStop([...books.map((b) => b.id), ADD_STOP], remembered);
@@ -90,7 +99,7 @@ export function Stand({ books, onPick }: { books: LibraryBook[]; onPick: (book: 
           <div aria-hidden="true" className={cx(styles.plank, styles.lastPlank)} />
           <div ref={rowRef} className={styles.row} onKeyDown={onKeyDown} onFocus={onFocus}>
             {books.map((book) => (
-              <Volume key={book.id} book={book} onPick={onPick} tabIndex={book.id === current ? 0 : -1} />
+              <Volume key={book.id} book={book} onPick={onPick} tabIndex={book.id === current ? 0 : -1} out={book.id === outId} />
             ))}
             <span className={styles.end}>
               <AddSlot tabIndex={current === ADD_STOP ? 0 : -1} />

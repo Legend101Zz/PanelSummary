@@ -15,7 +15,7 @@ export const ADD_STOP = "add";
 const TIP_ICON = { finished: CheckIcon, drawing: PencilIcon, stopped: PauseIcon, unreadable: CloseIcon, "not-drawn": NotDrawnIcon } as const;
 
 /** The surname on the spine: the last word of the author, in capitals ("ANDERSEN"). Empty when there is no author. */
-function surname(author: string): string {
+export function surname(author: string): string {
   const words = author.trim().split(/\s+/).filter(Boolean);
   return words.length ? words[words.length - 1].toLocaleUpperCase("en") : "";
 }
@@ -87,10 +87,13 @@ function useTipInside() {
   return { tipRef, keepIn };
 }
 
-/** The logo mark on a spine, in fixed colours: an ink tile on a light spine, a cream tile on the ink spine. */
-function SpineMark() {
+/**
+ * The logo mark on a spine, in fixed colours: an ink tile on a light spine, a cream tile on the ink spine. The colours come
+ * from --mk-tile and --mk-panel on an ancestor (a volume, or the picked-up cover); className sets another size.
+ */
+export function SpineMark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 40 40" aria-hidden="true" focusable="false" className={styles.mark}>
+    <svg viewBox="0 0 40 40" aria-hidden="true" focusable="false" className={cx(styles.mark, className)}>
       <rect width="40" height="40" rx="6" className={styles.markTile} />
       <polygon points="5,5 21.5,5 18,19 5,19" className={styles.markFirst} />
       <polygon points="24.5,5 35,5 35,19 21,19" className={styles.markPanel} />
@@ -116,6 +119,8 @@ export interface VolumeProps {
   onPick: (book: LibraryBook, spineEl: HTMLElement) => void;
   /** The shelf's roving tab index: 0 on one volume, -1 on the rest. */
   tabIndex?: number;
+  /** Picked up: the volume is off the shelf, its slot stays (same width, empty). */
+  out?: boolean;
 }
 
 /**
@@ -124,7 +129,7 @@ export interface VolumeProps {
  * not drawn (white, dashed, pencil grey). Hover and focus lift it and show the tip word. Width follows the page count; the phone
  * width comes from CSS (--w-phone), so nothing jumps on load.
  */
-export function Volume({ book, onPick, tabIndex }: VolumeProps) {
+export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
   const state = spineState(book);
   const edition = book.latest_edition;
   const drawnKind = state === "finished" || state === "drawing" || state === "stopped";
@@ -149,6 +154,7 @@ export function Volume({ book, onPick, tabIndex }: VolumeProps) {
       data-vol={book.id}
       data-stop={book.id}
       data-colour={palette}
+      data-out={out || undefined}
       aria-label={spineLabel(book)}
       aria-haspopup="dialog"
       tabIndex={tabIndex}
@@ -167,7 +173,7 @@ export function Volume({ book, onPick, tabIndex }: VolumeProps) {
       ) : null}
       {state === "stopped" ? <Ribbon /> : null}
       {state === "unreadable" ? (
-        <span className={cx(styles.body, styles.tornBody)}>
+        <span className={cx(styles.body, styles.tornBody)} data-spine="">
           <span aria-hidden="true" className={styles.tornEdge} />
           <span aria-hidden="true" className={styles.tornFill} />
           <span className={styles.tornContent}>
@@ -176,7 +182,7 @@ export function Volume({ book, onPick, tabIndex }: VolumeProps) {
           </span>
         </span>
       ) : (
-        <span className={styles.body}>
+        <span className={styles.body} data-spine="">
           {state === "drawing" ? (
             <>
               <span aria-hidden="true" className={styles.inkUp} />

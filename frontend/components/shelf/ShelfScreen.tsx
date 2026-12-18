@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, getEdition, isActive, listBooks, type LibraryBook } from "@/lib/api";
@@ -9,6 +8,7 @@ import { Button, Notice, Skeleton, UploadIcon, cx } from "@/components/ui";
 import { SHELF_LOAD_ERROR, limitsSentence, shelfIntro, type LimitValues } from "@/lib/words";
 import { FirstRun } from "./FirstRun";
 import { OfflineGate } from "./OfflineGate";
+import { usePickUp } from "./PickedVolume";
 import { Plank, ShelfLabel, Stand, StandFrame } from "./Stand";
 import { useServerStatus } from "./useServerStatus";
 import stand from "./stand.module.css";
@@ -32,18 +32,13 @@ function writeHadBooks(had: boolean) {
   }
 }
 
-/** Picking a volume up. Until the pick-up dialog exists (the next task), it opens the book page. Swap it here. */
-function usePickVolume() {
-  const router = useRouter();
-  return useCallback((book: LibraryBook) => router.push(`/books/${book.id}`), [router]);
-}
-
 /** The shelf at /. With no books it is the empty shelf (same route, a page, not a redirect). */
 export function ShelfScreen() {
   const [books, setBooks] = useState<LibraryBook[] | null>(null);
   const [error, setError] = useState<{ message: string; offline: boolean } | null>(null);
   const { status, refresh } = useServerStatus();
-  const pick = usePickVolume();
+  // picking a volume up: the dialog (in a portal) follows the live book from the poll
+  const { pickedId, pick, dialog } = usePickUp(books);
 
   const load = useCallback(async () => {
     try {
@@ -86,7 +81,12 @@ export function ShelfScreen() {
   if (unreachableFirstRun) return <FirstRun status={null} onRefresh={() => { refresh(); load(); }} />;
   if (books === null && !error) return <ShelfLoading />;
 
-  return <ShelfView books={books} error={error} limits={status?.limits} onRetry={load} onPick={pick} />;
+  return (
+    <>
+      <ShelfView books={books} error={error} limits={status?.limits} onRetry={load} onPick={pick} pickedId={pickedId} />
+      {dialog}
+    </>
+  );
 }
 
 export interface ShelfViewProps {
@@ -96,10 +96,12 @@ export interface ShelfViewProps {
   limits?: LimitValues;
   onRetry: () => void;
   onPick: (book: LibraryBook, spineEl: HTMLElement) => void;
+  /** The volume that is picked up: its slot on the shelf stays empty. */
+  pickedId?: string | null;
 }
 
 /** The full shelf, or the failed load: the offline band or the error above the title column and the stand. */
-export function ShelfView({ books, error, limits, onRetry, onPick }: ShelfViewProps) {
+export function ShelfView({ books, error, limits, onRetry, onPick, pickedId = null }: ShelfViewProps) {
   return (
     <main id="main" className={cx(styles.main, !books && styles.noStand)}>
       {error?.offline ? (
@@ -118,7 +120,7 @@ export function ShelfView({ books, error, limits, onRetry, onPick }: ShelfViewPr
       <ShelfHead volumes={books ? books.length : null} limits={limits} />
       {books ? (
         <div className={styles.standCol}>
-          <Stand books={books} onPick={onPick} />
+          <Stand books={books} onPick={onPick} outId={pickedId} />
           <p className={styles.tapHint}>Tap a volume to pick it up.</p>
         </div>
       ) : null}
