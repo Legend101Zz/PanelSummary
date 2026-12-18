@@ -1,10 +1,10 @@
 # v0.4 design: the manga site, accounts, the feed, your own key, sharing
 
-Date: 2026-12-18. Status: waiting for the owner's approval.
+Date: 2026-12-18. Status: approved by the owner on 2026-12-18 ("great").
 Visual design: Claude Design project "PanelSummary manga B: Weekly Shonen"
 (https://claude.ai/artifact/69CgZq5jd3bXRdaSXz26EM). Pages "Round 1" to "Round 4". Round 3 was approved
-by the owner on 2026-12-18 ("looks great, start building"). Round 4 (share menu, model and key, free pages)
-is being drawn now. Where this document and the canvas disagree, this document wins for behaviour
+by the owner on 2026-12-18 ("looks great, start building"). Round 4 (share menu, model and key, free pages,
+Google-only sign-in) is on the canvas too and follows the decisions below. Where this document and the canvas disagree, this document wins for behaviour
 and the canvas wins for looks.
 
 ## 1. Why
@@ -102,6 +102,10 @@ My calls (the owner can overrule any of them)
 - C8. Reports go to an in-app list that only the owner sees (Settings, a "Reports" chapter for the
   owner role). No email service is needed.
 - C9. Steps 1 and 2 do not need Round 4. Steps 3 and 4 are built after Round 4 is reviewed.
+- C10. Answers to the designer's Round 4 questions: link previews use the light card; the model list is
+  a fixed list of tested pairs (never loaded from the provider); the daily-cap message says when free
+  pages come back, in the reader's local time (the cap resets at 00:00 UTC); the feed card and the
+  picked-up volume open the same share menu as the other places.
 
 ## 5. Approaches for "the key never reaches us"
 
@@ -290,12 +294,11 @@ Proof that the key stays out
 - How the feed mixes makers.
 - The cache policy for link preview images.
 
-## 10. Open question for the owner
+## 10. Own keys at launch
 
-Own keys at launch: MiniMax only, with each other provider added after one test manga drawn with a key
-for it (about $1 to $2 each)? Or all five at once, untested? The first keeps C5 and ships step 3
-sooner. The second gives choice on day one, but a provider may draw worse pages and the prompts are not
-being changed in this version.
+Default (my recommendation, confirm with the owner when step 3 starts): MiniMax only at launch, and each
+other provider added after one test manga drawn with a key for it (about $1 to $2 each). The other
+option was all five at once, untested.
 
 ## 11. What the owner still has to do
 
