@@ -49,5 +49,3 @@ export { Mark, Wordmark } from "./Mark";
 export type { MarkProps, WordmarkProps } from "./Mark";
 /** Class names for the design B motifs: motifs.tone (dot screen tone), motifs.hatch, motifs.burst (speed lines). aria-hidden surfaces only. */
 export { default as motifs } from "./motifs.module.css";
-export { Header, ThemeButton } from "./Header";
-export { Footer } from "./Footer";

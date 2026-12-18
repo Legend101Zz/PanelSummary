@@ -35,7 +35,6 @@ import {
   StatusLine,
   StepList,
   Switch,
-  ThemeButton,
   TextLink,
   ToneStrip,
   Tooltip,
@@ -138,7 +137,7 @@ function Cap({ children }: { children: ReactNode }) {
 
 export function Gallery() {
   const svgs = usePageSvgs();
-  const { pref, setPref } = useTheme();
+  const { pref, setPref, resolved, toggle } = useTheme();
   const [seg, setSeg] = useState("two");
   const [momentKey, setMomentKey] = useState(0);
   const [checked, setChecked] = useState(true);
@@ -209,7 +208,7 @@ export function Gallery() {
           <IconButton label="Previous" icon={<I.ChevronLeftIcon />} />
           <IconButton label="Next" icon={<I.ChevronRightIcon />} />
           <IconButton label="Off" icon={<I.CloseIcon />} disabled />
-          <ThemeButton />
+          <IconButton label="Dark theme (live)" pressed={resolved === "dark"} onClick={toggle} icon={resolved === "dark" ? <I.MoonFilledIcon /> : <I.MoonIcon />} />
         </div>
       </Section>
 

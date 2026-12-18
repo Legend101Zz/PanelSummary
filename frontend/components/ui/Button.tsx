@@ -52,6 +52,7 @@ export function Button({
   className,
   type = "button",
   onClick,
+  "aria-current": ariaCurrent,
   ...rest
 }: ButtonProps) {
   const whyId = useId();
@@ -67,7 +68,7 @@ export function Button({
   let el: ReactElement;
   if (href && !off) {
     el = (
-      <Link href={href} className={cls} aria-label={accessibleName}>
+      <Link href={href} className={cls} aria-label={accessibleName} aria-current={ariaCurrent}>
         {inner}
       </Link>
     );
@@ -81,6 +82,7 @@ export function Button({
         aria-disabled={off || undefined}
         aria-busy={loading || undefined}
         aria-label={accessibleName}
+        aria-current={ariaCurrent}
         aria-describedby={why ? whyId : rest["aria-describedby"]}
       >
         {inner}

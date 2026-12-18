@@ -141,6 +141,8 @@ describe("design B colour tokens", () => {
     walk(resolve(__dirname, "../components"));
     // set at runtime by BottomBar, with a fallback in the CSS
     used.delete("--app-bar-h");
+    // set by the app frame (components/shell/shell.module.css): 0 on desktop, the tab bar height on a phone
+    used.delete("--app-tabbar-h");
     const missing = [...used].filter((n) => !defined.has(n));
     expect(missing).toEqual([]);
   });

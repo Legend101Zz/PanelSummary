@@ -23,24 +23,19 @@ Look at every component in both themes at `/dev/components`. That page is only f
 
 ## The app frame
 
-`app/(app)/layout.tsx` draws the frame. A screen does not draw a header or a footer.
+`app/(app)/layout.tsx` draws the frame with `AppShell` (`components/shell/`): the left rail from 821 px up, the phone tab bar at 820 px and below. A screen does not draw a header, a rail or a footer. `BottomBar` sits above the tab bar on a phone.
 
 | Part | What it is |
 |---|---|
 | `SkipLink` | "Skip to content". It moves focus to `<main id="main">`. Each screen has its own `<main id="main">`. |
-| `Header` | Wordmark with its mark (links to `/`), the links Shelf and Settings (`TextLink` nav: the current page fills with ink), "Add a book" (the only header button), and a 44 x 44 theme button. Below 768 px: wordmark, theme button and a menu button. The menu dims the page and makes it inert. Escape closes it. |
-| `Footer` | "PanelSummary v0.3", a "Settings / About" link and the line "PanelSummary runs on your computer. Only MiniMax gets the book text and page previews." |
-| `ThemeButton` | Switches Light and Dark. `aria-pressed` is true when dark is on. |
 
 The reader and the PDF viewer are in `app/(reader)/`. They do not get this frame. The reader layout keeps the v0.1 skip link.
-
-`components/SiteHeader.tsx` renders nothing now. The layout draws the header, so a v0.1 screen that still calls `SiteHeader` shows one header. A screen track removes the call when it rewrites its screen.
 
 ### Theme
 
 Light, Dark or "Use the system setting" (the default). The choice is in `localStorage` under `ps-theme` and in `data-theme` on `<html>` (no attribute = system). A blocking script in `<head>` sets the attribute before the first paint. Use `useTheme()` from `@/lib/useTheme` for a Settings control: it returns `pref`, `resolved`, `setPref` and `toggle`. The pure parts are in `@/lib/theme`.
 
-**Hand-off to the Settings track.** The header `ThemeButton` only toggles Light and Dark. Once a viewer has chosen one, it cannot return to "Use the system setting" from the app frame. The Settings screen must provide the three-way control (Light, Dark, Use the system setting), for example a `SegmentedControl` that calls `useTheme().setPref("light" | "dark" | "system")`, as `/dev/components` does. Until Settings ships, nothing in the app returns to system.
+**Hand-off to the Settings track.** The app frame has no theme button. The Settings screen must provide the three-way control (Light, Dark, Use the system setting), for example a `SegmentedControl` that calls `useTheme().setPref("light" | "dark" | "system")`, as `/dev/components` does.
 
 ## Components
 
@@ -197,4 +192,3 @@ The design B icons are line icons on a 24 x 24 grid, a 2.4 line, round caps and 
 ## Known limits
 
 - The status band "MiniMax refused the key, {a} of {t} drawn" is the longest shelf copy. At 14 px it can take three lines in 160 px. Verify a longer copy change at 160 px.
-- `Header` and `Footer` still have the v0.3 look: the frame is restyled in a later step.
