@@ -19,9 +19,14 @@
 //      and the status line says "Press again to resume drawing.";
 //  (k) the deliberate second press: 500 ms after (j)'s line, a second element.click() is taken (as a screen reader's would
 //      be). Its POST is aborted in the browser by the route below and never reaches the API; the case expects exactly that
-//      one attempt, to the fixture edition's resume URL, and the dialog's error notice (the aborted request fails).
+//      one attempt, to the fixture edition's resume URL, and the dialog's error notice (the aborted request fails);
+//  (l) a real press that began inside the time window and ended after it (mouse down at ~720 ms, up at ~1120 ms): refused;
+//  (m) two quick real taps across the window (~780 ms, then ~1040 ms, under 400 ms apart): both refused;
+//  and in (j) and (l): the Resume drawing button does not move when the status line appears.
+// The timing of (l) and (m) is measured in the page (from when the dialog appeared) and checked, so a run that misses it
+// fails instead of passing for the wrong reason.
 //  (i) a double click on a spine (the second click lands on the scrim) and a click on the panel before it shows.
-// (f), (g), (h) and (j) deliberately try to press Resume drawing at moments it must refuse: each asserts that no request was
+// (f), (g), (h), (j), (l) and (m) deliberately try to press Resume drawing at moments it must refuse: each asserts that no request was
 // attempted. Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted (the
 // route is on the browser context before any page exists; service workers are blocked). The run passes only if the attempts
 // are exactly the ones (k) expects, and none of them finished on the network.
@@ -153,6 +158,36 @@ async function pickUp(page, id) {
   await page.waitForSelector('[role="dialog"]');
   await page.waitForTimeout(900);
 }
+
+/** Record, in the page, when the dialog appears and every pointerdown / pointerup (performance.now()). */
+const armProbe = (page) =>
+  page.evaluate(() => {
+    const p = (window.__probe = { dialogAt: null, downs: [], ups: [] });
+    new MutationObserver((_, obs) => {
+      if (!document.querySelector('[role="dialog"]')) return;
+      p.dialogAt = performance.now();
+      obs.disconnect();
+    }).observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("pointerdown", () => p.downs.push(performance.now()), true);
+    document.addEventListener("pointerup", () => p.ups.push(performance.now()), true);
+  });
+
+/** Wait until `ms` after the dialog appeared (no wait if that is past). */
+async function until(page, ms) {
+  const elapsed = await page.evaluate(() => performance.now() - window.__probe.dialogAt);
+  if (ms > elapsed) await page.waitForTimeout(ms - elapsed);
+}
+
+/** The pointer downs and ups since the dialog appeared, in ms after it. */
+const presses = (page) =>
+  page.evaluate(() => {
+    const p = window.__probe;
+    const after = (list) => list.filter((x) => x > p.dialogAt).map((x) => Math.round(x - p.dialogAt));
+    return { downs: after(p.downs), ups: after(p.ups) };
+  });
+
+const sameBox = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+const LINE = "Press again to resume drawing.";
 
 /** The number of attempted requests since `from` (each was aborted). */
 const tried = (from) => attempts.length - from;
@@ -346,6 +381,7 @@ for (const [w, h] of [
   await page.waitForTimeout(600);
   s = await state(page);
   check(s.status === "", `${w} (j) before: the status line is empty ("${s.status}")`);
+  const boxBefore = await page.getByRole("button", { name: "Resume drawing" }).boundingBox();
   from = attempts.length;
   const clicked = await page.evaluate(() => {
     const b = Array.from(document.querySelectorAll('[role="dialog"] [data-actions] button')).find((x) => /Resume drawing/.test(x.textContent ?? ""));
@@ -357,6 +393,8 @@ for (const [w, h] of [
   check(clicked, `${w} (j) element.click() was dispatched on Resume drawing`);
   check(tried(from) === 0, `${w} (j) a click with no press begun on the button: no request attempted (${tried(from)})`);
   check(s.status === "Press again to resume drawing.", `${w} (j) the status line says "Press again to resume drawing." ("${s.status}")`);
+  const boxAfter = await page.getByRole("button", { name: "Resume drawing" }).boundingBox();
+  check(sameBox(boxBefore, boxAfter), `${w} (j) the line did not move Resume drawing (${JSON.stringify(boxBefore)} -> ${JSON.stringify(boxAfter)})`);
   check(s.dialogs === 1 && s.path === "/" && !s.active?.includes("Resuming"), `${w} (j) the volume is still out, not resuming (${s.active})`);
   await page.screenshot({ path: `${OUT}j-synthetic-click-${w}.png` });
 
@@ -380,6 +418,60 @@ for (const [w, h] of [
   const prince = books.find((b) => b.id === PRINCE);
   check(prince?.latest_edition?.status === "cancelled", `${w} (k) the API still has the edition stopped (${prince?.latest_edition?.status})`);
   await page.screenshot({ path: `${OUT}k-second-press-${w}.png` });
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(700);
+
+  // (l) a real press that began inside the time window and ended after it: judged by when it began, refused, and said so
+  await shelf(page);
+  await armProbe(page);
+  await page.locator(`[data-vol="${PRINCE}"]`).click();
+  await page.waitForSelector('[role="dialog"]');
+  await until(page, 620); // landed (540 ms); the window runs to about 940 ms
+  const lBox = await page.getByRole("button", { name: "Resume drawing" }).boundingBox();
+  await page.mouse.move(lBox.x + lBox.width / 2, lBox.y + lBox.height / 2);
+  from = attempts.length;
+  await until(page, 720);
+  await page.mouse.down();
+  await until(page, 1120);
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  let p = await presses(page);
+  s = await state(page);
+  check(p.downs.length === 1 && p.downs[0] < 900 && p.ups.length === 1 && p.ups[0] > 1000, `${w} (l) timing: down inside the window, up after it (down ${p.downs}, up ${p.ups} ms)`);
+  check(tried(from) === 0, `${w} (l) a press begun inside the window, released after it: no request attempted (${tried(from)})`);
+  check(s.status === LINE && s.dialogs === 1 && s.path === "/", `${w} (l) refused, and the line says so ("${s.status}")`);
+  const lAfter = await page.getByRole("button", { name: "Resume drawing" }).boundingBox();
+  check(sameBox(lBox, lAfter), `${w} (l) the line did not move Resume drawing (${JSON.stringify(lBox)} -> ${JSON.stringify(lAfter)})`);
+  await page.screenshot({ path: `${OUT}l-press-across-window-${w}.png` });
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(700);
+
+  // (m) two quick real taps across the window, under 400 ms apart: the first (inside it) shows the line, the second (past
+  // the window, but too soon after the line) is refused too
+  await shelf(page);
+  await armProbe(page);
+  await page.locator(`[data-vol="${PRINCE}"]`).click();
+  await page.waitForSelector('[role="dialog"]');
+  await until(page, 620);
+  const mBox = await page.getByRole("button", { name: "Resume drawing" }).boundingBox();
+  await page.mouse.move(mBox.x + mBox.width / 2, mBox.y + mBox.height / 2);
+  from = attempts.length;
+  await until(page, 780);
+  await page.mouse.down();
+  await page.mouse.up();
+  await until(page, 1040);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  p = await presses(page);
+  s = await state(page);
+  check(
+    p.downs.length === 2 && p.downs[0] < 900 && p.downs[1] > 1000 && p.ups.length === 2 && p.ups[1] - p.ups[0] < 380,
+    `${w} (m) timing: first tap inside the window, second past it, under 400 ms apart (downs ${p.downs}, ups ${p.ups} ms)`,
+  );
+  check(tried(from) === 0, `${w} (m) a double tap across the window: no request attempted (${tried(from)})`);
+  check(s.status === LINE && s.dialogs === 1 && s.path === "/", `${w} (m) both refused, the line shows ("${s.status}")`);
+  await page.screenshot({ path: `${OUT}m-double-tap-${w}.png` });
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
 

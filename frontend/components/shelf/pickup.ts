@@ -78,12 +78,19 @@ export function resumeArmed(startedAt: number | null, appearedAt: number | null)
   return startedAt !== null && appearedAt !== null && startedAt >= appearedAt;
 }
 
+/** A press mark (pointerdown or key down on the button) counts for this long; an older one is a bare click. */
+export const RESUME_MARK_MS = 1000;
+
 /**
- * The verdict on a click of Resume drawing. Never inside the time guard (resumeTooSoon). Past it, an armed press (begun on
- * the button) is taken. A bare click (a synthetic click, a touch begun elsewhere; also how some screen readers press a
- * button) is refused and shows the line "Press again to resume drawing."; once the line has shown for RESUME_GUARD_MS, the
- * next press is taken, bare or not. So nobody is locked out, "Press again" is true, and one stray touch cannot start a run.
- * `lineAt` is when the line appeared (null: not shown); the verdict says what it is next (null again after a press is taken).
+ * The verdict on a click of Resume drawing.
+ * - An armed press (begun on the button, after it appeared, at most RESUME_MARK_MS ago) is judged by when it BEGAN: one
+ *   that began inside the time guard (resumeTooSoon) is refused, even if its click comes after.
+ * - A bare click (a synthetic click, a touch begun elsewhere, a stale mark; also how some screen readers press a button)
+ *   is refused.
+ * - A refused press shows the line "Press again to resume drawing."; from then on every press, armed or bare, is refused
+ *   until RESUME_GUARD_MS after the line appeared, and the next press after that is taken. So nobody is locked out,
+ *   "Press again" is true, and neither a stray tap nor a double tap across the window can start a run.
+ * `lineAt` is when the line appeared (null: not shown); the verdict says what it is next (null again once a press is taken).
  */
 export function resumePress(
   now: number,
@@ -92,10 +99,13 @@ export function resumePress(
   lineAt: number | null,
   t: PickupTimings,
 ): { accept: boolean; lineAt: number | null } {
-  const armed = resumeArmed(startedAt, clock.resumeSince);
-  const confirmed = lineAt !== null && now - lineAt >= RESUME_GUARD_MS;
-  if (!resumeTooSoon(now, clock, t) && (armed || confirmed)) return { accept: true, lineAt: null };
-  return { accept: false, lineAt: lineAt ?? now };
+  if (lineAt !== null) {
+    const ok = now - lineAt >= RESUME_GUARD_MS && !resumeTooSoon(now, clock, t);
+    return ok ? { accept: true, lineAt: null } : { accept: false, lineAt };
+  }
+  const fresh = startedAt !== null && now - startedAt <= RESUME_MARK_MS ? startedAt : null;
+  if (fresh !== null && resumeArmed(fresh, clock.resumeSince) && !resumeTooSoon(fresh, clock, t)) return { accept: true, lineAt: null };
+  return { accept: false, lineAt: now };
 }
 
 /** What the dialog says when it refuses a press on Resume drawing (too soon, or not begun on the button). */

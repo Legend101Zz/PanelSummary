@@ -451,6 +451,14 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
   function startResumeKey(e: KeyboardEvent<HTMLButtonElement>) {
     if ((e.key === "Enter" || e.key === " ") && !e.repeat) resumeStartRef.current = { el: e.currentTarget, at: performance.now() };
   }
+  /**
+   * A press that will not end in a click on the button drops its mark: the pointer was cancelled (a scroll took it), or it
+   * left the button while still held (dragged off). A touch leaves the button right after it lifts, before its click: that
+   * leave has no button held, and keeps the mark. Any mark left over expires after RESUME_MARK_MS (resumePress).
+   */
+  function dropResumePointer(e: PointerEvent<HTMLButtonElement>) {
+    if (e.type === "pointercancel" || e.buttons !== 0) resumeStartRef.current = null;
+  }
 
   async function resume(e: MouseEvent<HTMLButtonElement>) {
     // one click uses the press that began it
@@ -501,6 +509,8 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
           loading={busy}
           accessibleName={busy ? `${a.label}: resuming` : undefined}
           onPointerDown={startResumePointer}
+          onPointerCancel={dropResumePointer}
+          onPointerLeave={dropResumePointer}
           onKeyDown={startResumeKey}
           onClick={resume}
         >
@@ -560,10 +570,14 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
             <div className={styles.actions} data-actions="">
               {actions.map((a, i) => actionButton(a, i))}
             </div>
-            {/* always here (a live region must be in place before it speaks); empty, it takes no room */}
-            <p role="status" className={styles.status} data-status="">
-              {refused ? RESUME_AGAIN : ""}
-            </p>
+            {/* The status line: always here (a live region must be in place before it speaks). While Resume drawing is offered
+                its room is kept (the line's words, hidden), so nothing moves when it shows and a second press lands where the
+                first did; otherwise it takes no room. */}
+            <div className={styles.statusBox} data-status-box="" data-room={target !== null ? RESUME_AGAIN : undefined}>
+              <p role="status" className={styles.status} data-status="">
+                {refused ? RESUME_AGAIN : ""}
+              </p>
+            </div>
           </div>
           <div className={styles.back}>
             <Button size="sm" className={styles.putBack} iconStart={<ArrowDownIcon size={20} />} onClick={putBack}>

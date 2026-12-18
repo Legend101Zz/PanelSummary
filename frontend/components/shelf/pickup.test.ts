@@ -9,6 +9,7 @@ import {
   nextResumeSince,
   RESUME_AGAIN,
   resumeArmed,
+  RESUME_MARK_MS,
   resumePress,
   resumeTarget,
   flightPath,
@@ -406,6 +407,31 @@ describe("a resume press must begin on the button (pointerdown or a fresh Enter 
     expect(resumePress(940, { openedAt: 0, resumeSince: 0 }, null, 200, t)).toEqual({ accept: true, lineAt: null });
     // no Resume drawing offered: never
     expect(resumePress(9000, { openedAt: 0, resumeSince: null }, 8000, 100, t).accept).toBe(false);
+  });
+
+  it("A: an armed press is judged by when it began: begun inside the window, clicked after it, refused with the line", () => {
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 10_000 }; // the window ends at 10 400
+    expect(resumePress(10_450, clock, 10_350, null, t)).toEqual({ accept: false, lineAt: 10_450 });
+    expect(resumePress(10_500, clock, 10_400, null, t)).toEqual({ accept: true, lineAt: null }); // began at the end of it
+  });
+
+  it("B: once the line shows, every press waits 400 ms after it, armed or bare", () => {
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 10_000 };
+    // a first tap inside the window shows the line at 10 300; a second, armed tap past the window comes 150 ms later
+    expect(resumePress(10_300, clock, 10_290, null, t)).toEqual({ accept: false, lineAt: 10_300 });
+    expect(resumePress(10_450, clock, 10_440, 10_300, t)).toEqual({ accept: false, lineAt: 10_300 });
+    expect(resumePress(10_700, clock, 10_690, 10_300, t)).toEqual({ accept: true, lineAt: null }); // 400 ms after the line
+    expect(resumePress(10_700, clock, null, 10_300, t)).toEqual({ accept: true, lineAt: null }); // bare, the same
+  });
+
+  it("C: a press mark older than 1000 ms is treated as a bare click", () => {
+    expect(RESUME_MARK_MS).toBe(1000);
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 10_000 };
+    expect(resumePress(13_000, clock, 11_999, null, t)).toEqual({ accept: false, lineAt: 13_000 }); // 1001 ms old
+    expect(resumePress(13_000, clock, 12_000, null, t)).toEqual({ accept: true, lineAt: null }); // 1000 ms: still its own
   });
 
   it("a refused press says so, in a short line", () => {

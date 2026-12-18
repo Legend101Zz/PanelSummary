@@ -186,15 +186,27 @@ describe("PickedVolume", () => {
     for (const sel of [".inactive .stage", ".inactive .stage *", ".out .stage", ".out .stage *"]) expect(off).toContain(sel);
   });
 
-  it("a status line is there from the start, empty and taking no room, for 'Press again to resume drawing.'", () => {
-    const html = render(BOOKS.stopped);
-    const status = /<p[^>]*role="status"[^>]*>([^<]*)<\/p>/.exec(html);
-    expect(status).not.toBeNull();
-    expect(status![1]).toBe("");
+  it("a status line is there from the start, empty, and its room is kept while Resume drawing is offered", () => {
+    const status = (html: string) => /<p[^>]*role="status"[^>]*>([^<]*)<\/p>/.exec(html);
+    const box = (html: string) => /<div[^>]*data-status-box[^>]*>/.exec(html)?.[0] ?? "";
+    const stopped = render(BOOKS.stopped);
+    expect(status(stopped)?.[1]).toBe("");
+    // the room: the line's own words, hidden, so it wraps exactly as the line will at any width (nothing moves when it shows)
+    expect(box(stopped)).toContain('data-room="Press again to resume drawing."');
+    const finished = render(BOOKS.finished);
+    expect(status(finished)?.[1]).toBe("");
+    expect(box(finished)).not.toContain("data-room");
     const css = readFileSync(new URL("./pickup.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const empty = /\.status:empty\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
-    expect(empty).toMatch(/position:\s*absolute/);
-    expect(empty).not.toMatch(/display:\s*none/); // a live region must stay in the tree to be heard
-    expect(/\.status\s*\{[^}]*font-size:\s*(\d+)px/.exec(css)?.[1]).toBe("16");
+    expect(css).toMatch(/\.statusBox\[data-room\]::before\s*\{[^}]*content:\s*attr\(data-room\)[^}]*visibility:\s*hidden/);
+    // with no room (no Resume drawing), the box takes no room but stays in the tree (a live region must be heard)
+    const none = /\.statusBox:not\(\[data-room\]\)\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(none).toMatch(/position:\s*absolute/);
+    expect(none).not.toMatch(/display:\s*none/);
+    // the line and its room share one type: 16 px bold
+    for (const sel of [/\.status\s*\{([^}]*)\}/, /\.statusBox\[data-room\]::before\s*\{([^}]*)\}/]) {
+      const body = sel.exec(css)?.[1] ?? "";
+      expect(body).toMatch(/font-size:\s*16px/);
+      expect(body).toMatch(/font-weight:\s*700/);
+    }
   });
 });

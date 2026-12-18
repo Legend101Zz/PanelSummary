@@ -157,10 +157,13 @@
 .line { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
 .notice { align-self: stretch; }
 .actions { display: contents; }
-/* "Press again to resume drawing." under the actions, after a refused press. Empty, it stays in the tree (a screen reader
-   hears it when it fills) but takes no room in the column. */
-.status { margin: 0; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
-.status:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* "Press again to resume drawing." under the actions, after a refused press. While Resume drawing is offered the box keeps
+   the line's room: its ::before holds the same words, hidden, in the same type, so it wraps exactly as the line will at any
+   width; the line sits on top of it. With no Resume drawing the box takes no room, but stays in the tree (a live region). */
+.statusBox { position: relative; align-self: stretch; }
+.statusBox:not([data-room]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.statusBox[data-room]::before { content: attr(data-room); display: block; visibility: hidden; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.status { position: absolute; inset: 0; margin: 0; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
 
 /* The progress grid: one square per planned page, rows of the frame's fixed width (B7). The square size follows the state:
    12 px in rows of 19 while drawing, 7 px in rows of 31 when stopped. A long book only adds rows (75 pages: 4 rows of 19). */
