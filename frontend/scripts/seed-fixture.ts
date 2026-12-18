@@ -2,9 +2,9 @@
  * Seed the disposable fixture database for frontend work.
  *
  *   export _ZO_DOCTOR=0
- *   cd "/Volumes/Mrigesh SSD/Book-Reel"
+ *   # from the repository root:
  *   apps/agent-worker/node_modules/.bin/tsx frontend/scripts/seed-fixture.ts \
- *     --storage <dir> [--state drawing|done|cancelled]
+ *     --storage <dir> [--state drawing|done|cancelled|complete|provider-stop] [--with-unreadable]
  *
  * What it writes (mongodb://127.0.0.1:27018/ps_frontend_fixture only; the
  * Python side refuses anything else):
@@ -13,6 +13,8 @@
  *   (rendered now by @panelsummary/manga-render from its Happy Prince
  *   fixture), page 7 failed with a reason, page 8 pending.
  * - "Civil Disobedience", parsed, with no edition yet.
+ * - with --with-unreadable, a third book "jataka-tales-scan.pdf" (a PDF with no text layer): its
+ *   status is "failed" with the backend's own reading error, and it has no edition.
  *
  * The fixture's source references (units u01..u12 on pages 1..6) are
  * re-pointed at the real PDF: each fixture unit is matched to the PDF page
@@ -23,6 +25,13 @@
  * --state drawing   (default) edition still drawing, job running
  * --state done      edition completed_with_failures, coverage computed
  * --state cancelled edition cancelled part-way
+ * --state complete  the plan cut to the 6 pages the fixture can render, all accepted: edition
+ *                   complete, job succeeded, coverage computed
+ * --state provider-stop  edition failed with provider_stop PROVIDER_LIMIT while drawing page 7:
+ *                   pages 1-6 accepted, 7 and 8 pending (never tried), job failed
+ *
+ * Every run wipes the six collections first and uses stable ids, so a state replaces the
+ * previous one and URLs survive a reseed. Nothing here calls a model.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -37,7 +46,8 @@ const HELPER = path.join(__dirname, "seed_fixture_db.py");
 const HAPPY_PRINCE_PDF = "/Volumes/Mrigesh SSD/Book-Reel-scratch/books/happy-prince-and-other-tales.pdf";
 const CIVIL_PDF = "/Volumes/Mrigesh SSD/Book-Reel-scratch/books/civil-disobedience.pdf";
 
-type State = "drawing" | "done" | "cancelled";
+const STATES = ["drawing", "done", "cancelled", "complete", "provider-stop"] as const;
+type State = (typeof STATES)[number];
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -139,8 +149,11 @@ function main() {
   const storage = arg("storage");
   if (!storage) throw new Error("--storage <dir> is required (the backend's STORAGE_DIR)");
   const state = (arg("state") ?? "drawing") as State;
-  if (!["drawing", "done", "cancelled"].includes(state)) throw new Error(`unknown --state ${state}`);
+  if (!(STATES as readonly string[]).includes(state)) throw new Error(`unknown --state ${state} (one of ${STATES.join(", ")})`);
+  const withUnreadable = process.argv.includes("--with-unreadable");
 
+  // "complete" is the book as the fixture can really draw it: the 6 rendered pages, no page 7 or 8.
+  const sixPagesOnly = state === "complete";
   const prince = JSON.parse(python(["parse", HAPPY_PRINCE_PDF])) as Parsed;
   const civil = JSON.parse(python(["parse", CIVIL_PDF])) as Parsed;
 
@@ -196,19 +209,22 @@ function main() {
     sections: { id: string; title: string; summary: string; units: string[] }[];
     claims: { id: string; section_id: string; kind: string; importance: string; text: string; source: SourceRef[] }[];
   };
-  understanding.sections.push({ id: "s5", title: "The Second Eye", summary: "The Prince gives his last eye away and the Swallow stays with him.", units: ["u13", "u14"] });
-  for (const c of EXTRA_CLAIMS) {
-    const { unit, ...claim } = c;
-    understanding.claims.push({ ...claim, source: [{ unit, page: 0 }] });
+  if (!sixPagesOnly) {
+    understanding.sections.push({ id: "s5", title: "The Second Eye", summary: "The Prince gives his last eye away and the Swallow stays with him.", units: ["u13", "u14"] });
+    for (const c of EXTRA_CLAIMS) {
+      const { unit, ...claim } = c;
+      understanding.claims.push({ ...claim, source: [{ unit, page: 0 }] });
+    }
   }
   understanding.claims = understanding.claims.map((c) => ({ ...c, source: c.source.map(remap) }));
   understanding.sections = understanding.sections.map((s) => ({ ...s, units: [...new Set(s.units.map(remapUnitId))] }));
 
+  const pageTotal = sixPagesOnly ? PLAN.pages.length : PLAN.pages.length + EXTRA_PLAN_PAGES.length;
   const plan = {
     ...structuredClone(PLAN),
-    pages: [...structuredClone(PLAN.pages), ...EXTRA_PLAN_PAGES].map((p) => ({ ...p, units: [...new Set(p.units.map(remapUnitId))] })),
-    omitted: OMITTED,
-    page_budget: { min: 6, max: 10, chosen: 8 },
+    pages: [...structuredClone(PLAN.pages), ...(sixPagesOnly ? [] : EXTRA_PLAN_PAGES)].map((p) => ({ ...p, units: [...new Set(p.units.map(remapUnitId))] })),
+    omitted: sixPagesOnly ? [] : OMITTED,
+    page_budget: { min: 6, max: 10, chosen: pageTotal },
   };
 
   // --- 3. render the six fixture pages --------------------------------------
@@ -268,6 +284,11 @@ function main() {
   };
   const cancelled = state === "cancelled";
   const done = state === "done";
+  const complete = state === "complete";
+  const providerStop = state === "provider-stop";
+  // The provider's refusal, as the job runner records it (backend/app/jobs/generate.py, provider_stop_detail).
+  const providerMessage = "usage limit exceeded (2056)";
+  const providerReason = `MiniMax refused the request: ${providerMessage}. Nothing more was sent. Resume when the limit resets or after you add credits.`;
 
   const pageDocs = [
     ...rendered.map(({ spec, result }, i) => ({
@@ -292,53 +313,60 @@ function main() {
       created_at: minutes(22),
       updated_at: minutes(18 - i * 2),
     })),
-    {
-      _id: oid("page:7"),
-      edition_id: editionId,
-      page_number: 7,
-      section_id: "s5",
-      beat: EXTRA_PLAN_PAGES[0].beat,
-      claims: EXTRA_PLAN_PAGES[0].claims,
-      units: plan.pages[6].units,
-      status: "failed",
-      attempts: 2,
-      spec: null,
-      svg: null,
-      svg_hash: null,
-      renderer_version: null,
-      panels: [],
-      texts: [],
-      warnings: [],
-      receipts: [
-        receipt("MANGA_PAGE", `${editionId}-page7-a1`, 61200, 9800, 210000, false),
-        receipt("MANGA_PAGE", `${editionId}-page7-a2`, 63950, 10120, 225000, false),
-      ],
-      error: failedError,
-      created_at: minutes(22),
-      updated_at: minutes(3),
-    },
-    {
-      _id: oid("page:8"),
-      edition_id: editionId,
-      page_number: 8,
-      section_id: "s5",
-      beat: EXTRA_PLAN_PAGES[1].beat,
-      claims: EXTRA_PLAN_PAGES[1].claims,
-      units: plan.pages[7].units,
-      status: done ? "failed" : "pending",
-      attempts: done ? 2 : 0,
-      spec: null,
-      svg: null,
-      svg_hash: null,
-      renderer_version: null,
-      panels: [],
-      texts: [],
-      warnings: [],
-      receipts: [],
-      error: done ? { code: "WORKER_ERROR", message: "The drawing service stopped answering while this page was being drawn." } : null,
-      created_at: minutes(22),
-      updated_at: minutes(1),
-    },
+    ...(sixPagesOnly
+      ? []
+      : [
+          {
+            _id: oid("page:7"),
+            edition_id: editionId,
+            page_number: 7,
+            section_id: "s5",
+            beat: EXTRA_PLAN_PAGES[0].beat,
+            claims: EXTRA_PLAN_PAGES[0].claims,
+            units: plan.pages[6].units,
+            // provider-stop: the limit hit while page 7 was being started, so it was never drawn
+            status: providerStop ? "pending" : "failed",
+            attempts: providerStop ? 0 : 2,
+            spec: null,
+            svg: null,
+            svg_hash: null,
+            renderer_version: null,
+            panels: [],
+            texts: [],
+            warnings: [],
+            receipts: providerStop
+              ? []
+              : [
+                  receipt("MANGA_PAGE", `${editionId}-page7-a1`, 61200, 9800, 210000, false),
+                  receipt("MANGA_PAGE", `${editionId}-page7-a2`, 63950, 10120, 225000, false),
+                ],
+            error: providerStop ? null : failedError,
+            created_at: minutes(22),
+            updated_at: minutes(providerStop ? 2 : 3),
+          },
+          {
+            _id: oid("page:8"),
+            edition_id: editionId,
+            page_number: 8,
+            section_id: "s5",
+            beat: EXTRA_PLAN_PAGES[1].beat,
+            claims: EXTRA_PLAN_PAGES[1].claims,
+            units: plan.pages[7].units,
+            status: done ? "failed" : "pending",
+            attempts: done ? 2 : 0,
+            spec: null,
+            svg: null,
+            svg_hash: null,
+            renderer_version: null,
+            panels: [],
+            texts: [],
+            warnings: [],
+            receipts: [],
+            error: done ? { code: "WORKER_ERROR", message: "The drawing service stopped answering while this page was being drawn." } : null,
+            created_at: minutes(22),
+            updated_at: minutes(1),
+          },
+        ]),
   ];
 
   const allReceipts = [understandingReceipt, planReceipt, ...pageDocs.flatMap((p) => p.receipts)];
@@ -356,53 +384,68 @@ function main() {
   const accepted = pageDocs.filter((p) => p.status === "accepted");
   const conveyed = [...new Set(accepted.flatMap((p) => (p.spec as MangaPageSpec).claims))].sort();
   const planned = new Map(pageDocs.flatMap((p) => p.claims.map((c) => [c, p.page_number] as const)));
-  const coverage = done
-    ? {
-        claims_total: understanding.claims.length,
-        conveyed,
-        lost_to_failed_pages: [...planned.keys()].filter((c) => !conveyed.includes(c)).sort(),
-        omitted_by_plan: OMITTED,
-        not_planned: understanding.claims.map((c) => c.id).filter((c) => !planned.has(c) && !OMITTED.some((o) => o.claim === c)),
-        core_not_conveyed: understanding.claims
-          .filter((c) => c.importance === "core" && !conveyed.includes(c.id) && !OMITTED.some((o) => o.claim === c.id))
-          .map((c) => c.id),
-      }
-    : {};
+  // Same shape as finalize() in backend/app/jobs/generate.py; only finished editions have one.
+  const omittedClaims = plan.omitted as { claim: string; reason: string }[];
+  const isOmitted = (id: string) => omittedClaims.some((o) => o.claim === id);
+  const coverage =
+    done || complete
+      ? {
+          claims_total: understanding.claims.length,
+          conveyed,
+          lost_to_failed_pages: [...planned.keys()].filter((c) => !conveyed.includes(c)).sort(),
+          omitted_by_plan: omittedClaims,
+          not_planned: understanding.claims.map((c) => c.id).filter((c) => !planned.has(c) && !isOmitted(c)),
+          required_not_planned: understanding.claims
+            .filter((c) => (c.importance === "core" || c.importance === "supporting") && !planned.has(c.id) && !isOmitted(c.id))
+            .map((c) => c.id),
+          core_not_conveyed: understanding.claims.filter((c) => c.importance === "core" && !conveyed.includes(c.id) && !isOmitted(c.id)).map((c) => c.id),
+          sections_without_claims: [],
+        }
+      : {};
+  if (complete && (coverage as { core_not_conveyed?: string[] }).core_not_conveyed?.length) {
+    throw new Error(`the complete fixture must convey every core claim: ${JSON.stringify(coverage)}`);
+  }
 
   const events = [
     { at: minutes(24), stage: "queued", message: "Waiting for the generator" },
     { at: minutes(23.5), stage: "understanding", message: "MiniMax is working on the understanding (attempt 1)" },
     { at: minutes(22.5), stage: "plan", message: "MiniMax is working on the plan (attempt 1)" },
-    { at: minutes(22), stage: "drawing", message: "0 of 8 pages ready" },
-    ...[1, 2, 3, 4, 5, 6].map((n) => ({ at: minutes(18 - n * 2), stage: "drawing", message: `Page ${n} is ready (${n} of 8)` })),
-    { at: minutes(3), stage: "drawing", message: `Page 7 attempt 2 failed: ${failedError.message.slice(0, 200)}` },
+    { at: minutes(22), stage: "drawing", message: `0 of ${pageTotal} pages ready` },
+    ...[1, 2, 3, 4, 5, 6].map((n) => ({ at: minutes(18 - n * 2), stage: "drawing", message: `Page ${n} is ready (${n} of ${pageTotal})` })),
+    ...(complete || providerStop ? [] : [{ at: minutes(3), stage: "drawing", message: `Page 7 attempt 2 failed: ${failedError.message.slice(0, 200)}` }]),
   ];
 
-  const jobStatus = done ? "completed_with_failures" : cancelled ? "cancelled" : "running";
+  const finishedMessage = complete
+    ? `${accepted.length} of ${pageDocs.length} pages accepted`
+    : providerStop
+      ? "Stopped: the model provider refused the request"
+      : done
+        ? "6 of 8 pages accepted; 2 failed: pages 7, 8"
+        : cancelled
+          ? "Cancelled"
+          : "";
+  const jobStatus = complete ? "succeeded" : providerStop ? "failed" : done ? "completed_with_failures" : cancelled ? "cancelled" : "running";
+  const finished = done || cancelled || complete || providerStop;
   const generateJob = {
     _id: genJobId,
     kind: "generate",
     book_id: princeBookId,
     edition_id: editionId,
     status: jobStatus,
-    stage: done ? "completed_with_failures" : cancelled ? "cancelled" : "drawing",
+    stage: finished ? jobStatus : "drawing",
     done: 6,
-    total: 8,
-    message: done ? "6 of 8 pages accepted; 2 failed: pages 7, 8" : cancelled ? "Cancelled" : "Page 6 is ready (6 of 8)",
-    error: null,
+    total: pageTotal,
+    message: finished ? finishedMessage : `Page 6 is ready (6 of ${pageTotal})`,
+    error: providerStop ? providerReason : null,
     cancel_requested: cancelled,
     // a far-future lease: a job runner started for upload tests never adopts this job
-    lease_owner: done || cancelled ? null : "frontend-fixture",
-    lease_expires_at: done || cancelled ? null : { $ahead: 10 * 365 * 86400 },
+    lease_owner: finished ? null : "frontend-fixture",
+    lease_expires_at: finished ? null : { $ahead: 10 * 365 * 86400 },
     attempts: 1,
-    events: done
-      ? [...events, { at: minutes(1), stage: "completed_with_failures", message: "6 of 8 pages accepted; 2 failed: pages 7, 8" }]
-      : cancelled
-        ? [...events, { at: minutes(1), stage: "cancelled", message: "Cancelled" }]
-        : events,
+    events: finished ? [...events, { at: minutes(1), stage: jobStatus, message: finishedMessage }] : events,
     created_at: minutes(24),
     started_at: minutes(24),
-    finished_at: done || cancelled ? minutes(1) : null,
+    finished_at: finished ? minutes(1) : null,
   };
 
   const policy = {
@@ -421,21 +464,33 @@ function main() {
   const edition = {
     _id: editionId,
     book_id: princeBookId,
-    status: done ? "completed_with_failures" : cancelled ? "cancelled" : "drawing",
+    status: complete ? "complete" : providerStop ? "failed" : done ? "completed_with_failures" : cancelled ? "cancelled" : "drawing",
     job_id: genJobId,
     policy,
     understanding_id: understandingId,
     plan_id: planId,
-    page_total: 8,
-    // like the real runner: these two are written only by finalize()
-    pages_accepted: done ? accepted.length : 0,
-    pages_failed: done ? pageDocs.filter((p) => p.status === "failed").length : 0,
+    page_total: pageTotal,
+    // like the real runner: these two are written by finalize() and by a provider stop
+    pages_accepted: done || complete || providerStop ? accepted.length : 0,
+    pages_failed: done || complete || providerStop ? pageDocs.filter((p) => p.status === "failed").length : 0,
     coverage,
     totals,
-    error: null,
+    error: providerStop ? providerReason : null,
+    // what mark_failed stores for a refusal: provider_stop_detail() plus the stage and the page
+    provider_stop: providerStop
+      ? {
+          code: "PROVIDER_LIMIT",
+          type: "rate_limit_error",
+          http_status: 429,
+          message: providerMessage,
+          at: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+          stage: "drawing",
+          page: 7,
+        }
+      : null,
     created_at: minutes(24),
     updated_at: minutes(1),
-    finished_at: done ? minutes(1) : null,
+    finished_at: done || complete || providerStop ? minutes(1) : null,
   };
 
   const artifacts = [
@@ -519,14 +574,50 @@ function main() {
     };
   };
 
+  // A scan: a PDF with no text layer. The parse job fails, the book keeps its file name as its title
+  // (what the upload route does) and has no source and no edition. The PDF is a blank page made by the helper.
+  const scanBookId = oid("book:jataka-tales-scan");
+  const scanError = "This PDF has no text we can select.";
+  const scanBook = {
+    pdf_blank: true,
+    doc: {
+      _id: scanBookId,
+      title: "jataka tales scan",
+      author: "",
+      original_filename: "jataka-tales-scan.pdf",
+      status: "failed",
+      error: scanError,
+      page_count: 0,
+      word_count: 0,
+      section_count: 0,
+      parser: "",
+      parse_job_id: oid(`job:parse:${scanBookId}`),
+      created_at: minutes(5),
+      updated_at: minutes(4),
+    },
+    source: null,
+  };
+  const scanParseJob = {
+    ...parseJob(scanBookId, prince, 5),
+    status: "failed",
+    stage: "failed",
+    message: scanError,
+    events: [
+      { at: minutes(5), stage: "parsing", message: "Reading the PDF" },
+      { at: minutes(4.5), stage: "failed", message: scanError },
+    ],
+  };
+
   const payload = {
     storage_dir: path.resolve(storage),
     books: [
+      // the shelf lists newest first: the scan was added last
+      ...(withUnreadable ? [scanBook] : []),
       // the shelf lists newest first: Civil Disobedience was added after
       { pdf_source: CIVIL_PDF, ...bookDoc(civilBookId, civil, "civil-disobedience.pdf", 30) },
       { pdf_source: HAPPY_PRINCE_PDF, ...bookDoc(princeBookId, prince, "happy-prince-and-other-tales.pdf", 60) },
     ],
-    generation_jobs: [parseJob(princeBookId, prince, 60), parseJob(civilBookId, civil, 30), generateJob],
+    generation_jobs: [parseJob(princeBookId, prince, 60), parseJob(civilBookId, civil, 30), ...(withUnreadable ? [scanParseJob] : []), generateJob],
     editions: [edition],
     edition_artifacts: artifacts,
     edition_pages: pageDocs,
@@ -539,7 +630,7 @@ function main() {
       {
         ...out,
         state,
-        books: { happy_prince: princeBookId, civil_disobedience: civilBookId },
+        books: { happy_prince: princeBookId, civil_disobedience: civilBookId, ...(withUnreadable ? { jataka_tales_scan: scanBookId } : {}) },
         edition: editionId,
         pages: pageDocs.map((p) => `${p.page_number}:${p.status}`).join(" "),
         unit_pages: unitReport,
