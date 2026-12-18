@@ -272,8 +272,8 @@
   --app-line-now: 3px;
 
   /* Focus ring */
-  --app-focus-width: 2px;
-  --app-focus-offset: 2px;
+  --app-focus-width: 3px;
+  --app-focus-offset: 3px;
 
   /* Motion */
   --app-moment-duration: 400ms;

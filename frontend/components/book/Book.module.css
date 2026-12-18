@@ -57,7 +57,8 @@
 .estLeft > *, .estRight > * { max-width: 100%; }
 .estLeft .cardTitle { margin-bottom: 4px; }
 .refusal { grid-column: 1 / -1; }
-@media (min-width: 768px) {
+/* 1024, not 768: the 248 px rail takes width from 821 px up, and the estimate list needs about 250 px. */
+@media (min-width: 1024px) {
   .estimateCard:not(:has(.choose)) .estimateBody { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; }
   .estimateCard:not(:has(.choose)) .estRight { padding-top: 46px; }
 }

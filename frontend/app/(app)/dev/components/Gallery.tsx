@@ -148,7 +148,7 @@ export function Gallery() {
     <main id="main" className={styles.main}>
       <h1 className={styles.h1}>Components</h1>
       <p className={styles.lede}>
-        Every shared component in every state, in the design B look. Development only (a production build answers 404). Switch the theme with the Theme control in section 04 or the header button. Narrow the window to 390 px to see the phone sizes; the last section also shows a 390 px column. The contract is components/ui/README.md.
+        Every shared component in every state, in the design B look. Development only (a production build answers 404). Switch the theme with the Theme control in section 04. Narrow the window to 390 px to see the phone sizes; the last section also shows a 390 px column. The contract is components/ui/README.md.
       </p>
 
       <Section n={1} title="Buttons" note="Primary (orange, ink lettering: one per screen), secondary (card), quiet (underlined). md 48, sm 44, lg 56. No hover look; pressed drops the shadow and moves 4 px (3 px small): press and hold one. Off is aria-disabled: dashed, soft ink, no shadow, still focusable, says why in words. Busy: three still dots and a verb; the accessible name keeps the hook phrase.">
