@@ -2,10 +2,10 @@
  * Picking a volume up off the shelf (design notes shell-and-shelf.md B7, B9, B10): the timings, the flight path of the cover,
  * what the picked-up volume offers and the line that says where it stands. Pure: no DOM, no React.
  */
-import { ApiError, type LibraryBook } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import { actionErrorText } from "@/components/book/bookLogic";
 import { stageLine } from "@/lib/words";
-import { finishedShort, gettingReady, spineColour, spineState, type SpineColour } from "./spine";
+import { finishedShort, gettingReady, spineColour, spineState, type ShelfBook, type SpineColour } from "./spine";
 
 export interface PickupTimings {
   /** The flight out of the shelf (ms). */
@@ -33,14 +33,32 @@ export function focusDelay(t: PickupTimings): number {
 /** Resume drawing starts a paid run: it ignores any press until this long after the cover lands (a held Enter repeats). */
 export const RESUME_GUARD_MS = 400;
 
+/** When the dialog opened, and since when it has offered Resume drawing (performance.now(); null: not yet, or not now). */
+export interface ResumeClock {
+  openedAt: number | null;
+  resumeSince: number | null;
+}
+
 /**
- * Too soon to resume? A press before the cover has landed and settled for RESUME_GUARD_MS is ignored: the Enter that picked
- * the volume up may still be held, and focus lands on the primary action (Resume drawing on a stopped volume).
- * `openedAt` is when the dialog opened (null: not yet).
+ * Too soon to resume? Resume drawing starts a paid run, so a press is ignored until RESUME_GUARD_MS after the later of the
+ * cover landing and the button appearing. The Enter that picked the volume up may still be held; a drawing book that stops
+ * while it is out puts Resume drawing where See progress was, under a press meant for that.
  */
-export function resumeTooSoon(now: number, openedAt: number | null, t: PickupTimings): boolean {
-  if (openedAt === null) return true;
-  return now - openedAt < Math.max(t.out, t.fade) + RESUME_GUARD_MS;
+export function resumeTooSoon(now: number, clock: ResumeClock, t: PickupTimings): boolean {
+  if (clock.openedAt === null || clock.resumeSince === null) return true;
+  const ready = Math.max(clock.openedAt + Math.max(t.out, t.fade), clock.resumeSince);
+  return now < ready + RESUME_GUARD_MS;
+}
+
+/** Does the volume offer Resume drawing (a paid run)? */
+export function hasResume(actions: readonly VolumeAction[]): boolean {
+  return actions.some((a) => a.action === "resume");
+}
+
+/** The resume clock after the actions changed: set when Resume drawing appears, kept while it stays, cleared when it goes. */
+export function nextResumeSince(since: number | null, has: boolean, now: number): number | null {
+  if (!has) return null;
+  return since ?? now;
 }
 
 /** A held key: a repeated Enter or Space keydown. The dialog swallows these so a held key never presses an action. */
@@ -81,7 +99,7 @@ export function flightPath(cover: Rect, slot: Rect): { from: string; mid: string
 }
 
 /** The reader on one page of the book's latest edition: /books/{id}/read?edition={edition}&page={n} (a test hook). */
-export function readHref(book: LibraryBook, page: number): string {
+export function readHref(book: ShelfBook, page: number): string {
   return `/books/${book.id}/read?edition=${book.latest_edition?.id ?? ""}&page=${page}`;
 }
 
@@ -103,13 +121,16 @@ export function actionKey(a: VolumeAction, i: number): string {
   return `${i}:${a.href ? "link" : "button"}`;
 }
 
-const drawn = (book: LibraryBook) => book.latest_edition?.pages_accepted ?? 0;
+const drawn = (book: ShelfBook) => book.latest_edition?.pages_accepted ?? 0;
+/** Page 1 itself is drawn: only the shelf's reading of a running edition's pages says so (four pages draw at once). */
+const pageOneReady = (book: ShelfBook) => book.latest_edition?.page_one_ready === true;
 
 /**
  * What the picked-up volume offers, the primary first (B7; Keep private and Saved wait for later steps). "Put back" is
- * not in the list: the dialog always adds it.
+ * not in the list: the dialog always adds it. "Read page 1" only when page 1 itself is drawn. "Read the drawn pages" opens
+ * page 1: the shelf does not read a stopped edition's pages, so it cannot know the first drawn one.
  */
-export function volumeActions(book: LibraryBook): VolumeAction[] {
+export function volumeActions(book: ShelfBook): VolumeAction[] {
   const page = `/books/${book.id}`;
   switch (spineState(book)) {
     case "finished":
@@ -120,7 +141,7 @@ export function volumeActions(book: LibraryBook): VolumeAction[] {
     case "drawing":
       return [
         { label: "See progress", kind: "primary", href: page },
-        ...(drawn(book) > 0 ? [{ label: "Read page 1", kind: "secondary" as const, href: readHref(book, 1) }] : []),
+        ...(pageOneReady(book) ? [{ label: "Read page 1", kind: "secondary" as const, href: readHref(book, 1) }] : []),
       ];
     case "stopped":
       return [
@@ -154,7 +175,7 @@ function providerSentence(code: string | null | undefined): string {
 }
 
 /** The line under the title of the picked-up volume (B7). Empty for a finished volume with every page drawn. */
-export function volumeLine(book: LibraryBook): string {
+export function volumeLine(book: ShelfBook): string {
   const e = book.latest_edition;
   const a = e?.pages_accepted ?? 0;
   const t = e?.page_total ?? 0;
@@ -167,8 +188,7 @@ export function volumeLine(book: LibraryBook): string {
         const stage = e!.status === "drawing" ? "Getting ready to draw" : stageLine(e!.status, [], t);
         return t > 0 ? `${stage}. ${countLine(a, t)}` : `${stage}.`;
       }
-      // page 1 is taken as drawn once any page is (the list has only the count)
-      return a > 0 ? `${a} of ${t} pages drawn. Page 1 is ready.` : `${a} of ${t} pages drawn.`;
+      return pageOneReady(book) ? `${a} of ${t} pages drawn. Page 1 is ready.` : `${a} of ${t} pages drawn.`;
     case "stopped": {
       const why = e?.status === "cancelled" ? "You stopped drawing." : e?.provider_stop ? providerSentence(e.provider_stop.code) : "Drawing stopped with an error.";
       return `${why} ${countLine(a, t)}`;
@@ -183,10 +203,11 @@ export function volumeLine(book: LibraryBook): string {
 }
 
 /**
- * The cover's colour: the spine colour, never orange (r3booknote). A drawing volume's cover is sun (its spine is paper,
+ * The cover's colour: the spine colour, never orange (orange is kept for the one primary button; design round 3's note on
+ * the book page). A drawing volume's cover is sun (its spine is paper,
  * inked in sun; B7 frame), one not drawn yet is white with pencil lettering, one that could not be read is cream.
  */
-export function coverColour(book: LibraryBook): SpineColour | "blank" {
+export function coverColour(book: ShelfBook): SpineColour | "blank" {
   switch (spineState(book)) {
     case "finished":
     case "stopped":
@@ -205,7 +226,7 @@ export function coverColour(book: LibraryBook): SpineColour | "blank" {
  * (the dialog stays). It starts a paid run: never press it while checking.
  */
 export async function resumeAndOpen(
-  book: LibraryBook,
+  book: ShelfBook,
   deps: { resume: (editionId: string) => Promise<unknown>; go: (href: string) => void },
 ): Promise<string | null> {
   const editionId = book.latest_edition?.id;

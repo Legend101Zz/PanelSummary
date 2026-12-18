@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { BookStatus, EditionStatus, EditionSummary, LibraryBook } from "@/lib/api";
+import type { BookStatus, EditionStatus, LibraryBook } from "@/lib/api";
+import type { ShelfEdition } from "./spine";
 import {
   SPINE_COLOURS,
   gettingReady,
   heroTitleSize,
+  pageOneKey,
+  pageOneWanted,
   inkedFraction,
   spineColour,
   spineLabel,
@@ -12,11 +15,11 @@ import {
   spineWord,
 } from "./spine";
 
-function edition(status: EditionStatus, page_total = 18, pages_accepted = 0): EditionSummary {
-  return { id: "e1", status, page_total, pages_accepted };
+function edition(status: EditionStatus, page_total = 18, pages_accepted = 0, over: Partial<ShelfEdition> = {}): ShelfEdition {
+  return { id: "e1", status, page_total, pages_accepted, ...over };
 }
 
-function book(over: Partial<LibraryBook> = {}, ed: EditionSummary | null = null): LibraryBook {
+function book(over: Partial<LibraryBook> = {}, ed: ShelfEdition | null = null): LibraryBook {
   return {
     id: "b1",
     title: "Four Tales",
@@ -217,5 +220,27 @@ describe("heroTitleSize", () => {
   it("switches after 24 characters", () => {
     expect(heroTitleSize("a".repeat(24), false)).toBe(72);
     expect(heroTitleSize("a".repeat(25), false)).toBe(52);
+  });
+});
+
+describe("page 1 on the spine (the page band)", () => {
+  it("pageOneWanted: a drawn, drawing or stopped book with a page drawn, unless page 1 is known not drawn yet", () => {
+    expect(pageOneWanted(book({}, edition("complete", 18, 18)))).toBe(true);
+    expect(pageOneWanted(book({}, edition("drawing", 38, 12)))).toBe(true); // not known: try
+    expect(pageOneWanted(book({}, edition("drawing", 38, 12, { page_one_ready: true })))).toBe(true);
+    expect(pageOneWanted(book({}, edition("drawing", 38, 12, { page_one_ready: false })))).toBe(false); // pages 2-4 first
+    expect(pageOneWanted(book({}, edition("drawing", 38, 0)))).toBe(false);
+    expect(pageOneWanted(book({}, edition("cancelled", 56, 13)))).toBe(true);
+    expect(pageOneWanted(book())).toBe(false);
+    expect(pageOneWanted(book({ status: "failed" }))).toBe(false);
+  });
+
+  it("pageOneKey changes when page 1 is drawn or the edition moves on, so a page band that found nothing asks again", () => {
+    const late = pageOneKey(book({}, edition("drawing", 38, 12, { page_one_ready: false })));
+    const ready = pageOneKey(book({}, edition("drawing", 38, 13, { page_one_ready: true })));
+    const done = pageOneKey(book({}, edition("complete", 38, 38)));
+    expect(new Set([late, ready, done]).size).toBe(3);
+    // the count alone does not ask again (a poll every 4 s would refetch page 1 for nothing)
+    expect(pageOneKey(book({}, edition("drawing", 38, 12)))).toBe(pageOneKey(book({}, edition("drawing", 38, 14))));
   });
 });

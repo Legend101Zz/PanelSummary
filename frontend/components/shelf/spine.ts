@@ -1,4 +1,16 @@
-import type { LibraryBook } from "@/lib/api";
+import type { EditionSummary, LibraryBook } from "@/lib/api";
+
+/**
+ * The shelf's own view of an edition: the API summary, plus what the shelf reads from a running edition's page list
+ * (ShelfScreen.load). Frontend only: the API type does not change.
+ */
+export type ShelfEdition = EditionSummary & {
+  /** Page 1 itself is drawn. Known only while the edition runs (the shelf reads its pages); undefined otherwise. */
+  page_one_ready?: boolean;
+};
+
+/** A book on the shelf, with the shelf's view of its latest edition. A LibraryBook is one (the extra field is optional). */
+export type ShelfBook = Omit<LibraryBook, "latest_edition"> & { latest_edition: ShelfEdition | null };
 
 /** What a spine on the stand shows. ("saved" joins in step 3.) */
 export type SpineState = "finished" | "drawing" | "stopped" | "unreadable" | "not-drawn";
@@ -85,6 +97,26 @@ export function spineWord(book: LibraryBook): string {
 export function spineLabel(book: LibraryBook): string {
   const who = book.author ? `${book.title}, ${book.author}` : book.title;
   return `${who}. ${spineWord(book)}. Press Enter to pick up.`;
+}
+
+/**
+ * Whether the spine should fetch page 1 for its page band: a finished, drawing or stopped book with a page drawn, unless
+ * the shelf knows page 1 is not drawn yet (four pages draw at once, so pages 2 to 4 often come first).
+ */
+export function pageOneWanted(book: ShelfBook): boolean {
+  const state = spineState(book);
+  const edition = book.latest_edition;
+  if (!edition || !(state === "finished" || state === "drawing" || state === "stopped")) return false;
+  return edition.pages_accepted > 0 && edition.page_one_ready !== false;
+}
+
+/**
+ * Asks the page band to fetch page 1 again after a try that found it not drawn: changes when page 1 is drawn or the edition
+ * moves on (finishes, stops), not with the count (the shelf polls every 4 s).
+ */
+export function pageOneKey(book: ShelfBook): string {
+  const edition = book.latest_edition;
+  return edition ? `${edition.status}:${edition.page_one_ready === undefined ? "?" : String(edition.page_one_ready)}` : "";
 }
 
 /** How much of a drawing book is inked, 0..1. */

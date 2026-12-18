@@ -1,12 +1,12 @@
 // Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh`, then seed a state (README-local.md).
 // Then: `node scripts/look/pickup-check.mjs <label> <bookId>[,<bookId>...] [--reduced] [--long] [--extras]` from the repo root.
-// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_API (http://127.0.0.1:8000), LOOK_OUT (screenshots; default the temp dir).
+// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_OUT (screenshots; default the temp dir).
 //
 // Picks each volume up on the shelf at 1440x900 and 390x844, light and dark, and checks: one dialog, the cover in view (also
 // after scrolling down), scroll locked and the shell inert, focus on the first action, Tab stays in, at most one orange
 // control, the slot kept, Esc / Put back / the scrim put it back with focus on the same spine. --long uses the 30-volume
-// shelf in /dev/components (last row). Never presses Resume drawing / Generate manga / Retry failed pages: any POST to the
-// API fails the run and is aborted.
+// shelf in /dev/components (last row). Never presses Resume drawing / Generate manga / Retry failed pages: every request
+// that is not a GET or a HEAD, to any host, is aborted before it leaves the browser, counted, and fails the run.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,11 +21,12 @@ const reduced = args.includes("--reduced");
 const long = args.includes("--long");
 const extras = args.includes("--extras");
 const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
-const API = process.env.LOOK_API ?? "http://127.0.0.1:8000";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
 
 const results = [];
+/** Requests that would change something (not GET / HEAD), to any host: each one was aborted before the network. */
+const attempts = [];
 const fail = (msg) => results.push("FAIL " + msg);
 const ok = (msg) => results.push("ok   " + msg);
 const check = (cond, msg) => (cond ? ok(msg) : fail(msg));
@@ -54,11 +55,12 @@ async function openPage(theme, w, h) {
     if (m.type() === "error" && !/Failed to load resource|404|mocked\d/.test(m.text())) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(String(e)));
-  // no POST may leave the browser during the check
-  await page.route("**/*", (route) => {
+  // nothing but GET and HEAD leaves the browser, to any host (the whole context: every page and frame)
+  await ctx.route("**/*", (route) => {
     const req = route.request();
-    if (req.method() === "POST" && req.url().startsWith(API)) {
-      fail(`a POST was attempted: ${req.url()}`);
+    if (req.method() !== "GET" && req.method() !== "HEAD") {
+      attempts.push(`${req.method()} ${req.url()}`);
+      fail(`a ${req.method()} was attempted (aborted): ${req.url()}`);
       return route.abort();
     }
     return route.continue();
@@ -257,6 +259,7 @@ for (const theme of ["light", "dark"]) {
   }
 }
 await browser.close();
+check(attempts.length === 0, `requests other than GET / HEAD attempted: ${attempts.length}`);
 console.log(results.join("\n"));
 const failed = results.some((r) => r.startsWith("FAIL"));
 console.log(failed ? "SOME CHECKS FAILED" : "ALL CHECKS PASSED");

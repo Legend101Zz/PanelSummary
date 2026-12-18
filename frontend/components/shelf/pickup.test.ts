@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, type BookStatus, type EditionStatus, type EditionSummary, type LibraryBook } from "@/lib/api";
-import { spineColour } from "./spine";
+import { ApiError, type BookStatus, type EditionStatus } from "@/lib/api";
+import { spineColour, type ShelfBook, type ShelfEdition } from "./spine";
 import {
   RESUME_GUARD_MS,
   actionKey,
   coverColour,
+  hasResume,
+  nextResumeSince,
   flightPath,
   focusDelay,
   isHeldActivation,
@@ -16,11 +18,11 @@ import {
   volumeLine,
 } from "./pickup";
 
-function edition(status: EditionStatus, page_total: number, pages_accepted: number, over: Partial<EditionSummary> = {}): EditionSummary {
+function edition(status: EditionStatus, page_total: number, pages_accepted: number, over: Partial<ShelfEdition> = {}): ShelfEdition {
   return { id: "e1", status, page_total, pages_accepted, ...over };
 }
 
-function book(over: Partial<LibraryBook> = {}, ed: EditionSummary | null = null): LibraryBook {
+function book(over: Partial<ShelfBook> = {}, ed: ShelfEdition | null = null): ShelfBook {
   return {
     id: "b1",
     title: "Four Tales",
@@ -40,7 +42,12 @@ function book(over: Partial<LibraryBook> = {}, ed: EditionSummary | null = null)
 
 const FINISHED = book({ id: "four" }, edition("complete", 18, 18));
 const SHORT = book({ id: "prince", title: "The Happy Prince and Other Tales" }, edition("completed_with_failures", 8, 6));
-const DRAWING = book({ id: "self", title: "Self-Reliance", author: "Ralph Waldo Emerson" }, edition("drawing", 38, 12));
+// page 1 known drawn (the shelf read it from the running edition's pages)
+const DRAWING = book({ id: "self", title: "Self-Reliance", author: "Ralph Waldo Emerson" }, edition("drawing", 38, 12, { page_one_ready: true }));
+// 12 pages drawn, but not page 1 (four pages draw at once; page 1 may be late, or it failed)
+const DRAWING_P1_LATE = book({ id: "self" }, edition("drawing", 38, 12, { page_one_ready: false }));
+// pages drawn, page 1 unknown: never claim it
+const DRAWING_P1_UNKNOWN = book({ id: "self" }, edition("drawing", 38, 12));
 const DRAWING_NONE = book({ id: "self" }, edition("drawing", 38, 0));
 const PLANNING = book({ id: "self" }, edition("planning", 0, 0));
 const CANCELLED = book({ id: "prince" }, edition("cancelled", 56, 13));
@@ -107,13 +114,15 @@ describe("readHref", () => {
 });
 
 describe("volumeActions", () => {
-  const labels = (b: LibraryBook) => volumeActions(b).map((a) => a.label);
+  const labels = (b: ShelfBook) => volumeActions(b).map((a) => a.label);
 
   it.each([
     ["finished", FINISHED, ["Read", "Book page"]],
     ["finished with pages missing", SHORT, ["Read", "Book page"]],
     ["drawing, page 1 drawn", DRAWING, ["See progress", "Read page 1"]],
     ["drawing, nothing drawn yet", DRAWING_NONE, ["See progress"]],
+    ["drawing, pages drawn but not page 1", DRAWING_P1_LATE, ["See progress"]],
+    ["drawing, page 1 not known", DRAWING_P1_UNKNOWN, ["See progress"]],
     ["planning", PLANNING, ["See progress"]],
     ["stopped by the reader", CANCELLED, ["Resume drawing", "Read the drawn pages"]],
     ["stopped before any page", CANCELLED_NONE, ["Resume drawing"]],
@@ -170,9 +179,11 @@ describe("volumeActions", () => {
 });
 
 describe("volumeLine", () => {
-  it("drawing: the count, then page 1 when it is drawn", () => {
+  it("drawing: the count, then page 1 only when page 1 itself is drawn", () => {
     expect(volumeLine(DRAWING)).toBe("12 of 38 pages drawn. Page 1 is ready.");
     expect(volumeLine(DRAWING_NONE)).toBe("0 of 38 pages drawn.");
+    expect(volumeLine(DRAWING_P1_LATE)).toBe("12 of 38 pages drawn.");
+    expect(volumeLine(DRAWING_P1_UNKNOWN)).toBe("12 of 38 pages drawn.");
   });
 
   it("drawing before the plan has pages: what it is doing", () => {
@@ -260,7 +271,7 @@ describe("resumeAndOpen (Resume drawing; the paid call is mocked here)", () => {
 });
 
 describe("actionKey (the action buttons update in place when a poll changes the volume)", () => {
-  const keys = (b: LibraryBook) => volumeActions(b).map(actionKey);
+  const keys = (b: ShelfBook) => volumeActions(b).map(actionKey);
 
   it("keys by position and kind, not by label: drawing -> finished keeps both elements", () => {
     expect(keys(DRAWING)).toEqual(["0:link", "1:link"]);
@@ -293,20 +304,50 @@ describe("the held-key guard (a held Enter must not reach Resume drawing)", () =
   it("Resume drawing is ignored until 400 ms after the cover lands", () => {
     expect(RESUME_GUARD_MS).toBe(400);
     const t = pickupTimings(false); // lands at 540 ms
-    expect(resumeTooSoon(1000, 1000, t)).toBe(true);
-    expect(resumeTooSoon(1000 + 560, 1000, t)).toBe(true); // focus has just arrived on it
-    expect(resumeTooSoon(1000 + 939, 1000, t)).toBe(true);
-    expect(resumeTooSoon(1000 + 940, 1000, t)).toBe(false);
-    expect(resumeTooSoon(1000 + 5000, 1000, t)).toBe(false);
+    const clock = { openedAt: 1000, resumeSince: 1000 }; // a stopped volume: the action is there from the start
+    expect(resumeTooSoon(1000, clock, t)).toBe(true);
+    expect(resumeTooSoon(1000 + 560, clock, t)).toBe(true); // focus has just arrived on it
+    expect(resumeTooSoon(1000 + 939, clock, t)).toBe(true);
+    expect(resumeTooSoon(1000 + 940, clock, t)).toBe(false);
+    expect(resumeTooSoon(1000 + 5000, clock, t)).toBe(false);
   });
 
   it("with reduced motion the cover lands when the 180 ms fade ends", () => {
     const t = pickupTimings(true);
-    expect(resumeTooSoon(579, 0, t)).toBe(true);
-    expect(resumeTooSoon(580, 0, t)).toBe(false);
+    expect(resumeTooSoon(579, { openedAt: 0, resumeSince: 0 }, t)).toBe(true);
+    expect(resumeTooSoon(580, { openedAt: 0, resumeSince: 0 }, t)).toBe(false);
   });
 
-  it("not opened yet (no time): too soon", () => {
-    expect(resumeTooSoon(5000, null, pickupTimings(false))).toBe(true);
+  it("a Resume drawing that appears later (a drawing book stopped while out) waits 400 ms from when it appeared", () => {
+    const t = pickupTimings(false);
+    // opened at 0, landed at 540; the book stopped at 10 000: the button is new at 10 000
+    const clock = { openedAt: 0, resumeSince: 10_000 };
+    expect(resumeTooSoon(10_000, clock, t)).toBe(true);
+    expect(resumeTooSoon(10_399, clock, t)).toBe(true);
+    expect(resumeTooSoon(10_400, clock, t)).toBe(false);
+    // appeared before landing: landing still counts
+    expect(resumeTooSoon(939, { openedAt: 0, resumeSince: 300 }, t)).toBe(true);
+    expect(resumeTooSoon(940, { openedAt: 0, resumeSince: 300 }, t)).toBe(false);
+  });
+
+  it("not opened yet, or no Resume drawing on the volume: too soon (never)", () => {
+    expect(resumeTooSoon(5000, { openedAt: null, resumeSince: 0 }, pickupTimings(false))).toBe(true);
+    expect(resumeTooSoon(5000, { openedAt: 0, resumeSince: null }, pickupTimings(false))).toBe(true);
+  });
+});
+
+describe("when Resume drawing appeared", () => {
+  it("hasResume: only a stopped volume offers it", () => {
+    expect(hasResume(volumeActions(CANCELLED))).toBe(true);
+    expect(hasResume(volumeActions(PROVIDER))).toBe(true);
+    for (const b of [FINISHED, DRAWING, UNREADABLE, NOT_DRAWN, PLAN]) expect(hasResume(volumeActions(b))).toBe(false);
+  });
+
+  it("nextResumeSince: set when it appears, kept while it stays, cleared when it goes, set again when it comes back", () => {
+    expect(nextResumeSince(null, true, 100)).toBe(100); // there at mount, or just appeared
+    expect(nextResumeSince(100, true, 5000)).toBe(100); // still there: the clock does not restart
+    expect(nextResumeSince(100, false, 6000)).toBeNull(); // gone (it started drawing again)
+    expect(nextResumeSince(null, false, 7000)).toBeNull();
+    expect(nextResumeSince(null, true, 8000)).toBe(8000); // back: a new 400 ms
   });
 });

@@ -2,17 +2,18 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { BookStatus, EditionStatus, EditionSummary, LibraryBook } from "@/lib/api";
+import type { BookStatus, EditionStatus, LibraryBook } from "@/lib/api";
+import type { ShelfEdition } from "./spine";
 import { volumeActions, volumeLine } from "./pickup";
 import { PickedVolume } from "./PickedVolume";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
 
-function edition(status: EditionStatus, page_total: number, pages_accepted: number, over: Partial<EditionSummary> = {}): EditionSummary {
+function edition(status: EditionStatus, page_total: number, pages_accepted: number, over: Partial<ShelfEdition> = {}): ShelfEdition {
   return { id: "e1", status, page_total, pages_accepted, ...over };
 }
 
-function book(over: Partial<LibraryBook> = {}, ed: EditionSummary | null = null): LibraryBook {
+function book(over: Partial<LibraryBook> = {}, ed: ShelfEdition | null = null): LibraryBook {
   return {
     id: "b1",
     title: "Four Tales",
@@ -33,7 +34,7 @@ function book(over: Partial<LibraryBook> = {}, ed: EditionSummary | null = null)
 const BOOKS: Record<string, LibraryBook> = {
   finished: book({ id: "four" }, edition("complete", 18, 18)),
   short: book({ id: "short" }, edition("completed_with_failures", 8, 6)),
-  drawing: book({ id: "self", title: "Self-Reliance", author: "Ralph Waldo Emerson" }, edition("drawing", 38, 12)),
+  drawing: book({ id: "self", title: "Self-Reliance", author: "Ralph Waldo Emerson" }, edition("drawing", 38, 12, { page_one_ready: true })),
   stopped: book({ id: "prince", title: "The Happy Prince and Other Tales", author: "Oscar Wilde" }, edition("failed", 56, 13, { provider_stop: { code: "PROVIDER_LIMIT" } })),
   unreadable: book({ id: "scan", title: "jataka tales scan", author: "", status: "failed" }),
   notDrawn: book({ id: "civil", title: "On the Duty of Civil Disobedience", author: "Henry David Thoreau" }),
@@ -159,5 +160,29 @@ describe("PickedVolume", () => {
     const long = book({ id: "long" }, edition("drawing", 75, 3));
     expect(cls(BOOKS.drawing)).toBe(cls(long));
     expect(cls(BOOKS.drawing)).not.toBe(cls(BOOKS.stopped));
+  });
+
+  it("drawing: Read page 1 and 'Page 1 is ready.' only when page 1 itself is drawn", () => {
+    const ready = render(BOOKS.drawing);
+    expect(links(ready).map(([, text]) => text)).toEqual(["See progress", "Read page 1"]);
+    expect(ready).toContain("Page 1 is ready.");
+    for (const flag of [false, undefined]) {
+      const html = render(book({ id: "late" }, edition("drawing", 38, 12, { page_one_ready: flag })));
+      expect(links(html).map(([, text]) => text)).toEqual(["See progress"]);
+      expect(html).not.toContain("Page 1 is ready.");
+      expect(html).toContain("12 of 38 pages drawn.");
+    }
+  });
+
+  it("until the cover lands nothing on the stage takes a click, and while it flies back neither", () => {
+    // the first render has not landed: the dialog carries the class that turns the stage off
+    const html = render(BOOKS.stopped);
+    const dialogClass = /<div[^>]*role="dialog"[^>]*>/.exec(html)?.[0].match(/class="([^"]*)"/)?.[1] ?? "";
+    expect(dialogClass.split(" ").some((c) => /inactive/.test(c))).toBe(true);
+    expect(dialogClass).not.toMatch(/\bout\b|_out_/);
+    const css = readFileSync(new URL("./pickup.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = /([^{}]+)\{\s*pointer-events:\s*none;\s*\}/g;
+    const off = [...css.matchAll(rule)].flatMap((m) => m[1].split(",").map((x) => x.trim()));
+    for (const sel of [".inactive .stage", ".inactive .stage *", ".out .stage", ".out .stage *"]) expect(off).toContain(sel);
   });
 });

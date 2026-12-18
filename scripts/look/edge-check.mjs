@@ -1,15 +1,24 @@
-// Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh` (README-local.md); no seeding needed.
-// Then: `node scripts/look/edge-check.mjs` from the repo root. It reseeds the fixture itself (drawing, complete, cancelled)
-// and leaves it in "complete". Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_API (http://127.0.0.1:8000), LOOK_OUT.
+// Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh`, seeded once (README-local.md).
+// Then: `node scripts/look/edge-check.mjs` from the repo root. Before it reseeds anything it asks the API for the books and
+// stops unless every one is a fixture book (and the fixture's always-there book is among them): it never reseeds a real
+// shelf. It reseeds the fixture itself (drawing, complete, cancelled) and leaves it in "complete".
+// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_API (http://127.0.0.1:8000), LOOK_OUT.
 //
 // Edge cases of picking a volume up, at 1440x900 and 390x844:
 //  (a) a link out of the dialog leaves the page unlocked and the shell live; Back returns to a live shelf;
 //  (b) a poll takes the picked book off the shelf: the volume is put away by itself, focus goes to the stand's tab stop, and
 //      it does not reopen when the book comes back; (b2) the shelf empties: the dialog goes, the page is live again;
 //  (c) the picked book finishes while it is out (drawing -> complete): focus stays inside the dialog;
-//  (d) the picked book stops while it is out (drawing -> cancelled): the first action becomes a button, focus goes to it;
-//  (e) a held Enter on a spine opens it but its repeats press nothing (tried on a finished book: its first action is Read).
-// Never presses Resume drawing / Generate manga / Retry failed pages: any POST to the API fails the run and is aborted.
+//  (d) the picked book stops while it is out (drawing -> cancelled): Resume drawing (a paid run) takes the place of See
+//      progress; focus goes to the dialog itself, never onto Resume drawing;
+//  (e) a held Enter on a spine opens it but its repeats press nothing (tried on a finished book: its first action is Read);
+//  (f) swap then press: right after Resume drawing replaces See progress, an Enter and a click where See progress was;
+//  (g) Esc then Enter on a stopped book (focus on Resume drawing), and Put back then a click where it was;
+//  (h) a held Enter on a stopped book's spine;
+//  (i) a double click on a spine (the second click lands on the scrim) and a click on the panel before it shows.
+// (f), (g) and (h) deliberately try to press Resume drawing at moments it must refuse: each asserts that no request was
+// attempted. Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted;
+// any one fails the run.
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -25,12 +34,40 @@ const API = process.env.LOOK_API ?? "http://127.0.0.1:8000";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), "edge") + "/";
 mkdirSync(OUT, { recursive: true });
 
-// the fixture's books (frontend/scripts/seed-fixture.ts)
+// the fixture's books (frontend/scripts/seed-fixture.ts): stable ids
 const PRINCE = "1299c0bd0f84fc7722eeb820";
 const CIVIL = "fa51abc2f62e287bf07874c3";
+const UNREADABLE = "8b43e0e8120d99d1aed9105b";
+const FIXTURE_IDS = new Set([PRINCE, CIVIL, UNREADABLE]);
 
 const res = [];
 const check = (c, m) => res.push((c ? "ok   " : "FAIL ") + m);
+/** Requests that would change something (not GET / HEAD), to any host: each one was aborted before the network. */
+const attempts = [];
+
+// Is this the fixture stack? Only its books, by their stable ids, and its always-there book among them. Anything else (a
+// real shelf, an empty database, no answer) stops the run before the first reseed.
+{
+  let ids = null;
+  try {
+    const r = await fetch(`${API}/books`, { headers: { accept: "application/json" } });
+    const list = r.ok ? await r.json() : null;
+    ids = Array.isArray(list) ? list.map((b) => b?.id) : null;
+  } catch {
+    ids = null;
+  }
+  const strangers = ids ? ids.filter((id) => !FIXTURE_IDS.has(id)) : [];
+  if (!ids || strangers.length > 0 || !ids.includes(CIVIL)) {
+    console.error(
+      !ids
+        ? `edge-check: no book list from ${API}/books; start the fixture stack and seed it first. Nothing was reseeded.`
+        : strangers.length > 0
+          ? `edge-check: ${API} has books that are not the fixture's (${strangers.length}); refusing to reseed it.`
+          : `edge-check: ${API} does not hold the fixture (its always-there book is missing); refusing to reseed it.`,
+    );
+    process.exit(1);
+  }
+}
 
 function seed(state) {
   execFileSync(join(ROOT, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(ROOT, "storage"), "--state", state], {
@@ -48,13 +85,14 @@ async function open(w, h) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   const filter = { drop: null }; // null, a book id, or "all"
-  await page.route(`${API}/**`, async (route) => {
+  // nothing but GET and HEAD leaves the browser, to any host (the whole context: every page and frame)
+  await ctx.route("**/*", async (route) => {
     const req = route.request();
-    if (req.method() === "POST") {
-      check(false, `POST attempted ${req.url()}`);
+    if (req.method() !== "GET" && req.method() !== "HEAD") {
+      attempts.push(`${req.method()} ${req.url()}`);
       return route.abort();
     }
-    if (filter.drop && req.method() === "GET" && new URL(req.url()).pathname === "/books") {
+    if (filter.drop && req.url().startsWith(API) && new URL(req.url()).pathname === "/books") {
       const r = await route.fetch();
       const list = filter.drop === "all" ? [] : (await r.json()).filter((b) => b.id !== filter.drop);
       return route.fulfill({ response: r, json: list });
@@ -81,6 +119,8 @@ const state = (page) =>
       path: location.pathname,
       onBody: a === document.body,
       inDialog: !!(d && a && d.contains(a)),
+      onDialog: !!(d && a === d),
+      onResume: !!(a && a.closest("[data-actions]") && /Resum/.test(a.textContent ?? "")),
       active: a ? `${a.tagName.toLowerCase()} "${(a.textContent ?? "").trim().slice(0, 30)}"` : null,
       stop: a?.getAttribute("data-stop") ?? null,
       tab: a?.getAttribute("tabindex") ?? null,
@@ -95,6 +135,29 @@ async function pickUp(page, id) {
   await page.locator(`[data-vol="${id}"]`).click();
   await page.waitForSelector('[role="dialog"]');
   await page.waitForTimeout(900);
+}
+
+/** The number of attempted requests since `from` (each was aborted). */
+const tried = (from) => attempts.length - from;
+
+/** Wait until the dialog offers Resume drawing (checked every frame, so the next step runs right after the swap). */
+const waitForResume = (page) =>
+  page
+    .waitForFunction(() => Array.from(document.querySelectorAll('[role="dialog"] [data-actions] button')).some((b) => /Resume drawing/.test(b.textContent ?? "")), null, {
+      polling: "raf",
+      timeout: 12000,
+    })
+    .then(() => true)
+    .catch(() => false);
+
+/** Hold Enter on what has focus for about 1.5 s (the repeats come with repeat: true, like a held key). */
+async function holdEnter(page) {
+  await page.keyboard.down("Enter");
+  for (let i = 0; i < 30; i++) {
+    await page.waitForTimeout(50);
+    await page.keyboard.down("Enter");
+  }
+  await page.keyboard.up("Enter");
 }
 
 /** Wait (up to 12 s: the shelf polls every 4 s while a book is drawing) until the dialog's actions are `want`. */
@@ -174,30 +237,96 @@ for (const [w, h] of [
   s = await state(page);
   check(s.dialogs === 0 && s.stop === PRINCE, `${w} (c) Esc still puts it back onto its spine`);
 
-  // (d) the picked book stops while it is out: the first action becomes a button, focus moves to it (nothing is pressed)
+  // (d) the picked book stops while it is out: Resume drawing takes See progress's place; focus goes to the dialog itself
   seed("drawing");
   await shelf(page);
   await pickUp(page, PRINCE);
   seed("cancelled");
   s = await waitForActions(page, ["Resume drawing", "Read the drawn pages"]);
   check(s.actions.join("|") === "Resume drawing|Read the drawn pages", `${w} (d) after the poll the actions are the stopped ones`);
-  check(s.inDialog && !s.onBody, `${w} (d) focus did not fall to <body>: it is on the first action (${s.active})`);
+  check(s.inDialog && !s.onBody, `${w} (d) focus did not fall to <body>: it is in the dialog (${s.active})`);
+  check(s.onDialog && !s.onResume, `${w} (d) focus is on the dialog itself, not on Resume drawing (${s.active})`);
   await page.screenshot({ path: `${OUT}d-stopped-while-out-${w}.png` });
+  let from = attempts.length;
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Enter"); // long after the swap: focus is on the dialog, so Enter presses nothing
+  await page.waitForTimeout(300);
+  s = await state(page);
+  check(tried(from) === 0 && s.dialogs === 1 && s.path === "/", `${w} (d) a later Enter on the dialog presses nothing (${tried(from)})`);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
   s = await state(page);
   check(s.dialogs === 0 && s.stop === PRINCE, `${w} (d) Esc puts it back onto its spine`);
 
+  // (f) swap then press: an Enter, then a click on the spot where See progress was, right after Resume drawing appears
+  seed("drawing");
+  await shelf(page);
+  await pickUp(page, PRINCE);
+  s = await state(page);
+  check(s.active?.includes("See progress"), `${w} (f) before: focus on See progress (${s.active})`);
+  const spot = await page.locator('[role="dialog"] [data-actions] > *').first().boundingBox();
+  from = attempts.length;
+  seed("cancelled");
+  const swapped = await waitForResume(page);
+  const t0 = Date.now();
+  s = await state(page);
+  check(swapped && s.onDialog && !s.onResume, `${w} (f) at the swap focus went to the dialog, not to Resume drawing (${s.active})`);
+  await page.keyboard.press("Enter"); // meant for See progress
+  if (spot) await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2); // a click meant for it
+  const within = Date.now() - t0;
+  await page.waitForTimeout(150);
+  s = await state(page);
+  check(within < 400, `${w} (f) both presses came within 400 ms of the swap (${within} ms)`);
+  check(tried(from) === 0, `${w} (f) Enter and a click right after the swap: no request attempted (${tried(from)})`);
+  check(s.dialogs === 1 && s.path === "/" && !s.active?.includes("Resuming"), `${w} (f) the volume is still out, not resuming (${s.active})`);
+  await page.screenshot({ path: `${OUT}f-swap-then-press-${w}.png` });
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(700);
+
+  // (g) Esc then Enter on a stopped book, with focus on Resume drawing (the guard long open)
+  await shelf(page);
+  await pickUp(page, PRINCE);
+  await page.waitForTimeout(400);
+  s = await state(page);
+  check(s.onResume, `${w} (g) before: focus on Resume drawing (${s.active})`);
+  from = attempts.length;
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(800);
+  s = await state(page);
+  check(tried(from) === 0, `${w} (g) Esc then Enter: no request attempted (${tried(from)})`);
+  check(s.dialogs === 0 && s.stop === PRINCE && s.path === "/", `${w} (g) the volume is back, focus on its spine (${s.active})`);
+  // Put back, then a click on the spot where Resume drawing was, during the flight back
+  await pickUp(page, PRINCE);
+  await page.waitForTimeout(400);
+  const resumeSpot = await page.getByRole("button", { name: "Resume drawing" }).boundingBox();
+  from = attempts.length;
+  await page.getByRole("button", { name: "Put back" }).click();
+  if (resumeSpot) await page.mouse.click(resumeSpot.x + resumeSpot.width / 2, resumeSpot.y + resumeSpot.height / 2);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(800);
+  s = await state(page);
+  check(tried(from) === 0, `${w} (g) Put back, then a click where Resume drawing was and Enter: no request attempted (${tried(from)})`);
+  check(s.dialogs === 0 && s.path === "/", `${w} (g) the volume is back on the shelf`);
+
+  // (h) a held Enter on a stopped book's spine: it comes out, Resume drawing is not pressed
+  await shelf(page);
+  await page.evaluate((id) => document.querySelector(`[data-vol="${id}"]`).focus(), PRINCE);
+  from = attempts.length;
+  await holdEnter(page);
+  await page.waitForTimeout(400);
+  s = await state(page);
+  check(tried(from) === 0, `${w} (h) held Enter for 1.5 s on a stopped spine: no request attempted (${tried(from)})`);
+  check(s.dialogs === 1 && s.path === "/" && !s.active?.includes("Resuming"), `${w} (h) the volume is out and not resuming (${s.active})`);
+  await page.screenshot({ path: `${OUT}h-held-enter-stopped-${w}.png` });
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(700);
+
   // (e) a held Enter: the first press picks the volume up, the repeats press nothing
   seed("complete");
   await shelf(page);
   await page.evaluate((id) => document.querySelector(`[data-vol="${id}"]`).focus(), PRINCE);
-  await page.keyboard.down("Enter");
-  for (let i = 0; i < 30; i++) {
-    await page.waitForTimeout(50);
-    await page.keyboard.down("Enter"); // repeat: true, like a held key
-  }
-  await page.keyboard.up("Enter");
+  await holdEnter(page);
   await page.waitForTimeout(400);
   s = await state(page);
   check(s.dialogs === 1 && s.path === "/", `${w} (e) held Enter for 1.5 s: the volume is out and no action ran (${s.path})`);
@@ -205,10 +334,29 @@ for (const [w, h] of [
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
 
+  // (i) a double click on a spine: the second click lands on the scrim before the cover has landed, and is ignored
+  await shelf(page);
+  await page.locator(`[data-vol="${PRINCE}"]`).dblclick();
+  await page.waitForTimeout(900);
+  s = await state(page);
+  check(s.dialogs === 1 && s.path === "/", `${w} (i) a double click on a spine: the volume is out and stays out`);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(700);
+  // a click on the panel's first link (Read) at once, while the panel is still invisible: nothing happens
+  await page.locator(`[data-vol="${PRINCE}"]`).click();
+  const read = await page.locator('[role="dialog"] [data-actions] > *').first().boundingBox();
+  if (read) await page.mouse.click(read.x + read.width / 2, read.y + read.height / 2);
+  await page.waitForTimeout(900);
+  s = await state(page);
+  check(!!read && s.dialogs === 1 && s.path === "/", `${w} (i) a click on Read before the panel shows does nothing (${s.path})`);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(700);
+
   check(errors.length === 0, `${w} no page errors ${errors.join(" | ")}`);
   await ctx.close();
 }
 await browser.close();
+check(attempts.length === 0, `requests other than GET / HEAD attempted in the whole run: ${attempts.length} ${attempts.join(" | ")}`);
 console.log(res.join("\n"));
 const failed = res.some((r) => r.startsWith("FAIL"));
 console.log(failed ? "SOME CHECKS FAILED" : "ALL CHECKS PASSED");

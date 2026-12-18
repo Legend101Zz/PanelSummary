@@ -5,8 +5,7 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFirstPage } from "@/components/CoverArt";
 import { Badge, CheckIcon, CloseIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
-import type { LibraryBook } from "@/lib/api";
-import { finishedShort, inkedFraction, spineColour, spineLabel, spineState, spineWidth, spineWord, type SpineState } from "./spine";
+import { finishedShort, inkedFraction, pageOneKey, pageOneWanted, spineColour, spineLabel, spineState, spineWidth, spineWord, type ShelfBook, type SpineState } from "./spine";
 import styles from "./volume.module.css";
 
 /** The roving-stop id of the Add a book slot (book ids are 24 hex characters, so it never clashes). */
@@ -25,7 +24,7 @@ const whole = (n: number | undefined) => (typeof n === "number" && Number.isFini
 const NOT_DRAWN_FOOT = { count: 0, word: "pages" } as const;
 
 /** The foot of the spine: the Anton count and the word under it. The unreadable spine has none. */
-function footOf(book: LibraryBook, state: SpineState): { count: number; word: string } | null {
+function footOf(book: ShelfBook, state: SpineState): { count: number; word: string } | null {
   const e = book.latest_edition;
   // finished with pages missing: the drawn count of the planned total, like a drawing or stopped spine
   if (finishedShort(book)) return { count: whole(e?.pages_accepted), word: `of ${whole(e?.page_total)}` };
@@ -47,7 +46,7 @@ function footOf(book: LibraryBook, state: SpineState): { count: number; word: st
 }
 
 /** The spine's colour family: a finished or stopped book has its own colour, a drawing one is paper, a book not drawn yet is white. */
-function paletteOf(book: LibraryBook, state: SpineState): string {
+function paletteOf(book: ShelfBook, state: SpineState): string {
   if (state === "finished" || state === "stopped") return spineColour(book.id);
   if (state === "drawing") return "paper";
   if (state === "not-drawn") return "blank";
@@ -118,9 +117,9 @@ function Ribbon() {
 }
 
 export interface VolumeProps {
-  book: LibraryBook;
+  book: ShelfBook;
   /** Pick the volume up. The element is the spine, for the flight of the cover. */
-  onPick: (book: LibraryBook, spineEl: HTMLElement) => void;
+  onPick: (book: ShelfBook, spineEl: HTMLElement) => void;
   /** The shelf's roving tab index: 0 on one volume, -1 on the rest. */
   tabIndex?: number;
   /** Picked up: the volume is off the shelf, its slot stays (same width, empty). */
@@ -136,8 +135,8 @@ export interface VolumeProps {
 export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
   const state = spineState(book);
   const edition = book.latest_edition;
-  const drawnKind = state === "finished" || state === "drawing" || state === "stopped";
-  const { ref, svg } = useFirstPage<HTMLButtonElement>(edition?.id, drawnKind && !!edition && edition.pages_accepted > 0);
+  // page 1 for the page band: asked again when page 1 is drawn or the edition moves on (a first try may find it not drawn)
+  const { ref, svg } = useFirstPage<HTMLButtonElement>(edition?.id, pageOneWanted(book), pageOneKey(book));
   const pageOne = usePageOneUrl(svg);
   const palette = paletteOf(book, state);
   const foot = footOf(book, state);

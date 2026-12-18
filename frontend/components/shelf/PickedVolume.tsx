@@ -22,7 +22,7 @@ import {
   UploadIcon,
   cx,
 } from "@/components/ui";
-import { resumeEdition, type LibraryBook } from "@/lib/api";
+import { resumeEdition } from "@/lib/api";
 import {
   EASE_BACK,
   EASE_OUT,
@@ -30,7 +30,9 @@ import {
   coverColour,
   flightPath,
   focusDelay,
+  hasResume,
   isHeldActivation,
+  nextResumeSince,
   pickupTimings,
   resumeAndOpen,
   resumeTooSoon,
@@ -39,7 +41,7 @@ import {
   type Rect,
   type VolumeAction,
 } from "./pickup";
-import { gettingReady, spineState, spineWord } from "./spine";
+import { gettingReady, pageOneKey, pageOneWanted, spineState, spineWord, type ShelfBook } from "./spine";
 import { SpineMark, surname } from "./Volume";
 import shelf from "./shelf.module.css";
 import styles from "./pickup.module.css";
@@ -125,7 +127,7 @@ const ACTION_ICON: Record<string, (p: { size?: number }) => ReactNode> = {
 };
 
 /** The state badge of B7: an icon, a word and its own shape for each state. */
-function StateBadge({ book, className }: { book: LibraryBook; className?: string }) {
+function StateBadge({ book, className }: { book: ShelfBook; className?: string }) {
   switch (spineState(book)) {
     case "finished":
       return <Badge tone="ink" icon={<CheckIcon size={16} />} className={className}>Finished</Badge>;
@@ -162,7 +164,7 @@ function Line({ text, bold }: { text: string; bold?: string }) {
  * One square per planned page: drawn (ink), the page being drawn (sky with an ink edge), still to draw (an outline). The
  * square size follows the state, as in the frame: 12 px while drawing, 7 px when stopped.
  */
-function ProgressGrid({ book }: { book: LibraryBook }) {
+function ProgressGrid({ book }: { book: ShelfBook }) {
   const e = book.latest_edition;
   const total = e?.page_total ?? 0;
   if (!e || !(total > 0)) return null;
@@ -178,7 +180,7 @@ function ProgressGrid({ book }: { book: LibraryBook }) {
 }
 
 /** The volume's cover (B7, B9): its spine colour, the title and author, page 1 (or the blank, dashed or torn sheet), the mark and the count. */
-function Cover({ book, svg, coverRef }: { book: LibraryBook; svg: string | null; coverRef: Ref<HTMLDivElement> }) {
+function Cover({ book, svg, coverRef }: { book: ShelfBook; svg: string | null; coverRef: Ref<HTMLDivElement> }) {
   const state = spineState(book);
   const e = book.latest_edition;
   const count = state === "finished" ? e?.pages_accepted : state === "drawing" || state === "stopped" ? e?.page_total : undefined;
@@ -219,11 +221,13 @@ function Cover({ book, svg, coverRef }: { book: LibraryBook; svg: string | null;
 }
 
 export interface PickedVolumeProps {
-  book: LibraryBook;
+  book: ShelfBook;
   /** The spine that was picked up: the cover flies out of it and back into it. */
   spineEl: HTMLElement;
   /** The volume is back on the shelf: unmount the dialog. */
   onClose: () => void;
+  /** A resume went through after the volume was put back (no book page to open): refresh the shelf. */
+  onResumed?: () => void;
 }
 
 /**
@@ -232,7 +236,7 @@ export interface PickedVolumeProps {
  * to the middle of the screen beside the actions; at 820 px and below the same parts sit in a bottom sheet. Esc, a click on
  * the scrim and Put back fly it back into its slot and return focus to the spine. Tab stays inside; the page behind is inert.
  */
-export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
+export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolumeProps) {
   const router = useRouter();
   const titleId = useId();
   const authorId = useId();
@@ -240,8 +244,8 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const state = spineState(book);
   const edition = book.latest_edition;
-  const hasArt = (state === "finished" || state === "drawing" || state === "stopped") && !!edition && edition.pages_accepted > 0;
-  const { ref: coverRef, svg } = useFirstPage<HTMLDivElement>(edition?.id, hasArt);
+  // the spine's page 1 again: loadPage keeps an accepted page per tab, so this reads the spine's copy, not the network
+  const { ref: coverRef, svg } = useFirstPage<HTMLDivElement>(edition?.id, pageOneWanted(book), pageOneKey(book));
   const [reduced] = useState(prefersReducedMotion);
   const t = pickupTimings(reduced);
   const [closing, setClosing] = useState(false);
@@ -252,12 +256,28 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
   const mountedRef = useRef(false);
   /** When the dialog opened (performance.now()): Resume drawing waits until the cover has landed and settled. */
   const openedAtRef = useRef<number | null>(null);
+  /** Since when Resume drawing has been offered (null: not offered): a button that just appeared waits too. */
+  const resumeSinceRef = useRef<number | null>(null);
+  /**
+   * The cover has landed: until then nothing on the stage takes a click and a click on the scrim is ignored (the second click
+   * of a double click on a spine lands there).
+   */
+  const [landed, setLanded] = useState(false);
+  const landedRef = useRef(false);
+  /** A resume is on its way (a ref too, so a second press in the same tick finds it). */
+  const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const line = volumeLine(book);
+  const actions = volumeActions(book);
+  const author = (book.author ?? "").trim() ? book.author : "";
 
   const putBack = useCallback(() => {
     if (closingRef.current) return;
     closingRef.current = true;
+    // focus leaves the actions at once (an Enter right after Esc presses nothing); the stage takes no click while it flies
+    dialogRef.current?.focus({ preventScroll: true });
     const spine = spineOf(book.id, spineEl);
     const cover = coverRef.current;
     const done = () => {
@@ -310,7 +330,13 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
   // route change never leaves the page locked.
   useEffect(() => {
     mountedRef.current = true;
-    openedAtRef.current = performance.now();
+    const now = performance.now();
+    openedAtRef.current = now;
+    resumeSinceRef.current = hasResume(actions) ? now : null;
+    const land = window.setTimeout(() => {
+      landedRef.current = true;
+      setLanded(true);
+    }, Math.max(t.out, t.fade));
     const unlock = lockScroll();
     const shell = spineEl.closest<HTMLElement>(".app-root") ?? document.querySelector<HTMLElement>(".app-root");
     const wasInert = !!shell?.hasAttribute("inert");
@@ -332,6 +358,7 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
     }, focusDelay(t));
     return () => {
       mountedRef.current = false;
+      window.clearTimeout(land);
       window.clearTimeout(timer);
       document.removeEventListener("keydown", onKey);
       unlock();
@@ -342,31 +369,46 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const line = volumeLine(book);
-  const actions = volumeActions(book);
-  const author = (book.author ?? "").trim() ? book.author : "";
-
   // A poll changed what the volume offers (a drawing book finished, or stopped). The actions are keyed by place and kind, so
   // a link stays the same element and keeps focus; one that became a button is a new element, and the old one took focus
-  // with it: put focus back on the first action, so it never falls to <body>.
+  // with it: put focus back on the first action, so it never falls to <body>. Never onto Resume drawing (it spends money):
+  // when that is now first, focus goes to the dialog itself, and a screen reader reads the title and the new line again. Run
+  // before the paint, so no press lands between the change and the move; the resume clock starts here too.
   const actionsSig = actions.map((a) => `${a.label}:${a.href ?? a.action ?? ""}`).join("|");
   const actionsSigRef = useRef(actionsSig);
-  useEffect(() => {
+  useClientLayoutEffect(() => {
     if (actionsSigRef.current === actionsSig) return;
     actionsSigRef.current = actionsSig;
+    resumeSinceRef.current = nextResumeSince(resumeSinceRef.current, hasResume(actions), performance.now());
     const dialog = dialogRef.current;
-    if (!dialog || closingRef.current || dialog.contains(document.activeElement)) return;
+    if (!dialog || closingRef.current) return;
+    const active = document.activeElement;
+    const inside = !!active && active !== dialog && dialog.contains(active);
+    if (actions[0]?.action === "resume") {
+      if (!inside || active === dialog.querySelector("[data-actions] button")) dialog.focus({ preventScroll: true });
+      return;
+    }
+    if (inside) return;
     focusFirstAction(dialog);
+    // only when the actions change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [actionsSig]);
 
-  /** A held Enter or Space repeats: swallow the repeats, so the key that picked the volume up never presses an action. */
+  /**
+   * A held Enter or Space repeats: swallow the repeats, so the key that picked the volume up never presses an action. While
+   * the volume flies back, no Enter or Space presses anything.
+   */
   function onKeyDownCapture(e: KeyboardEvent<HTMLDivElement>) {
-    if (isHeldActivation(e)) e.preventDefault();
+    if (isHeldActivation(e) || (closingRef.current && (e.key === "Enter" || e.key === " "))) e.preventDefault();
   }
 
-  /** Tab and Shift+Tab stay inside the dialog. */
+  /** Tab and Shift+Tab stay inside the dialog (and stay put while it flies back). */
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key !== "Tab") return;
+    if (closingRef.current) {
+      e.preventDefault();
+      return;
+    }
     const list = focusables(e.currentTarget);
     if (list.length === 0) {
       e.preventDefault();
@@ -381,17 +423,25 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
   }
 
   async function resume() {
-    // it starts a paid run: not twice, and not before the cover has landed and settled (a held key, a double click)
-    if (busy || resumeTooSoon(performance.now(), openedAtRef.current, t)) return;
+    // it starts a paid run: not twice (the ref, not the state: two presses in one tick), not while it flies back, and not
+    // before it has been on screen for a moment (a held key, a double click, a press meant for the button it replaced)
+    if (closingRef.current || busyRef.current) return;
+    if (resumeTooSoon(performance.now(), { openedAt: openedAtRef.current, resumeSince: resumeSinceRef.current }, t)) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
+    // Put back still works while it is on its way (the request has no time limit, so blocking it could trap the person);
+    // if the volume is back on the shelf when the resume goes through, the shelf is refreshed instead of opening the book.
     const failed = await resumeAndOpen(book, {
       resume: resumeEdition,
       go: (href) => {
         if (mountedRef.current) router.push(href);
+        else onResumed?.();
       },
     });
-    if (failed && mountedRef.current) {
+    if (!failed) return;
+    busyRef.current = false;
+    if (mountedRef.current) {
       setBusy(false);
       setError(failed);
     }
@@ -430,11 +480,12 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
       aria-labelledby={titleId}
       aria-describedby={[author ? authorId : "", line ? lineId : ""].filter(Boolean).join(" ") || undefined}
       tabIndex={-1}
-      className={cx(styles.dialog, closing && styles.out)}
+      className={cx(styles.dialog, closing && styles.out, !landed && styles.inactive)}
+      data-landed={landed || undefined}
       onKeyDownCapture={onKeyDownCapture}
       onKeyDown={onKeyDown}
     >
-      <div aria-hidden="true" className={styles.scrim} onClick={putBack} />
+      <div aria-hidden="true" className={styles.scrim} onClick={() => landedRef.current && putBack()} />
       <div aria-hidden="true" className={styles.burstWrap}>
         <Burst size={900} />
       </div>
@@ -488,9 +539,9 @@ export function PickedVolume({ book, spineEl, onClose }: PickedVolumeProps) {
  * poll. When a poll takes the book off the shelf (or the shelf empties), the volume is put away: the pick is cleared, so it
  * never reopens uninvited when books come back, and focus goes to the stand's tab stop (or the empty shelf's first control).
  */
-export function usePickUp(books: readonly LibraryBook[] | null) {
-  const [picked, setPicked] = useState<{ book: LibraryBook; spineEl: HTMLElement } | null>(null);
-  const pick = useCallback((book: LibraryBook, spineEl: HTMLElement) => setPicked((p) => p ?? { book, spineEl }), []);
+export function usePickUp(books: readonly ShelfBook[] | null, { onResumed }: { onResumed?: () => void } = {}) {
+  const [picked, setPicked] = useState<{ book: ShelfBook; spineEl: HTMLElement } | null>(null);
+  const pick = useCallback((book: ShelfBook, spineEl: HTMLElement) => setPicked((p) => p ?? { book, spineEl }), []);
   const close = useCallback(() => setPicked(null), []);
   const live = picked ? (books?.find((b) => b.id === picked.book.id) ?? null) : null;
   const gone = !!picked && !live;
@@ -507,6 +558,8 @@ export function usePickUp(books: readonly LibraryBook[] | null) {
     focusShelf(null);
   }, [picked]);
   const dialog =
-    picked && live ? createPortal(<PickedVolume key={picked.book.id} book={live} spineEl={picked.spineEl} onClose={close} />, document.body) : null;
+    picked && live
+      ? createPortal(<PickedVolume key={picked.book.id} book={live} spineEl={picked.spineEl} onClose={close} onResumed={onResumed} />, document.body)
+      : null;
   return { pickedId: live ? live.id : null, pick, dialog };
 }

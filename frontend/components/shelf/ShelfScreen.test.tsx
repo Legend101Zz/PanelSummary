@@ -49,6 +49,8 @@ describe("ShelfView when the shelf could not be loaded", () => {
     const html = unescape(view([BOOK], { message: SHELF_LOAD_ERROR, offline: true }));
     expect(html).toContain("1 volume made by you.");
     expect(html).toContain("Move along the shelf");
+    // all four arrows: up and down go to the nearest volume on the line above or below
+    for (const arrow of ["←", "→", "↑", "↓"]) expect(html).toContain(`>${arrow}</kbd>`);
     expect(html).toContain('data-stop="a"');
     expect(html).toContain("Try again");
   });

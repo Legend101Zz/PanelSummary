@@ -2,7 +2,7 @@
 
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, getEdition, isActive, listBooks, type LibraryBook } from "@/lib/api";
+import { ApiError, getEdition, isActive, listBooks } from "@/lib/api";
 import { usePoll } from "@/lib/hooks";
 import { Button, Notice, Skeleton, UploadIcon, cx } from "@/components/ui";
 import { SHELF_LOAD_ERROR, limitsSentence, shelfIntro, type LimitValues } from "@/lib/words";
@@ -10,6 +10,7 @@ import { FirstRun } from "./FirstRun";
 import { OfflineGate } from "./OfflineGate";
 import { usePickUp } from "./PickedVolume";
 import { Plank, ShelfLabel, Stand, StandFrame } from "./Stand";
+import type { ShelfBook } from "./spine";
 import { useServerStatus } from "./useServerStatus";
 import stand from "./stand.module.css";
 import styles from "./shelf.module.css";
@@ -34,11 +35,9 @@ function writeHadBooks(had: boolean) {
 
 /** The shelf at /. With no books it is the empty shelf (same route, a page, not a redirect). */
 export function ShelfScreen() {
-  const [books, setBooks] = useState<LibraryBook[] | null>(null);
+  const [books, setBooks] = useState<ShelfBook[] | null>(null);
   const [error, setError] = useState<{ message: string; offline: boolean } | null>(null);
   const { status, refresh } = useServerStatus();
-  // picking a volume up: the dialog (in a portal) follows the live book from the poll
-  const { pickedId, pick, dialog } = usePickUp(books);
 
   const load = useCallback(async () => {
     try {
@@ -56,6 +55,8 @@ export function ShelfScreen() {
               status: detail.status,
               page_total: detail.page_total || detail.pages.length,
               pages_accepted: detail.pages.filter((p) => p.status === "accepted").length,
+              // four pages draw at once, so pages 2 to 4 often finish before page 1: say page 1 is ready only when it is
+              page_one_ready: detail.pages.some((p) => p.page_number === 1 && p.status === "accepted"),
             },
           };
         }),
@@ -66,6 +67,10 @@ export function ShelfScreen() {
       setError({ message: SHELF_LOAD_ERROR, offline: e instanceof ApiError && e.status === 0 });
     }
   }, []);
+
+  // picking a volume up: the dialog (in a portal) follows the live book from the poll; a resume that went through after
+  // the volume was put back refreshes the shelf, so the spine shows it drawing again
+  const { pickedId, pick, dialog } = usePickUp(books, { onResumed: load });
 
   useEffect(() => {
     load();
@@ -91,11 +96,11 @@ export function ShelfScreen() {
 
 export interface ShelfViewProps {
   /** null when the shelf could not be loaded yet (an error is set then) */
-  books: LibraryBook[] | null;
+  books: ShelfBook[] | null;
   error: { message: string; offline: boolean } | null;
   limits?: LimitValues;
   onRetry: () => void;
-  onPick: (book: LibraryBook, spineEl: HTMLElement) => void;
+  onPick: (book: ShelfBook, spineEl: HTMLElement) => void;
   /** The volume that is picked up: its slot on the shelf stays empty. */
   pickedId?: string | null;
 }
@@ -160,6 +165,8 @@ function ShelfHead({ volumes, limits, loading = false }: { volumes: number | nul
           <span className={styles.keyPair}>
             <kbd className={styles.kbd}>←</kbd>
             <kbd className={styles.kbd}>→</kbd>
+            <kbd className={styles.kbd}>↑</kbd>
+            <kbd className={styles.kbd}>↓</kbd>
           </span>
           <span>Move along the shelf</span>
           <kbd className={styles.kbd}>Enter</kbd>

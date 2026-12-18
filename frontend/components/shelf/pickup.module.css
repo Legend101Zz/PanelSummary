@@ -50,6 +50,12 @@
   pointer-events: none;
 }
 .stage > * { pointer-events: auto; }
+/* Before the cover lands (the panel is not shown yet) and while it flies back, nothing on the stage takes a click: not the
+   second click of a double click on a spine, not a press during put-back. These beat the phone sheet's pointer-events too. */
+.inactive .stage,
+.inactive .stage *,
+.out .stage,
+.out .stage * { pointer-events: none; }
 .handle { display: none; }
 
 /* ---- the cover (B7): 272 px, the spine colour, a hard shadow (and the night glow) ---- */

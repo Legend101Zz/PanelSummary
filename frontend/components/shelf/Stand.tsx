@@ -3,8 +3,8 @@
 import type { FocusEvent, KeyboardEvent, ReactNode } from "react";
 import { useRef, useState } from "react";
 import { ChapterLabel, cx } from "@/components/ui";
-import type { LibraryBook } from "@/lib/api";
-import { moveOnShelf, rovingStop } from "./shelfKeys";
+import { moveOnShelf, rovingStop, stopOnNextLine } from "./shelfKeys";
+import type { ShelfBook } from "./spine";
 import { ADD_STOP, AddSlot, Volume } from "./Volume";
 import styles from "./stand.module.css";
 
@@ -50,8 +50,9 @@ const SHELF_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "
 
 /**
  * The shelf of the books you made (B1 to B4): the volumes in one row that wraps onto more planks, then the "Add a book" slot
- * and the bookend. The volumes and the slot are the stops of the arrow keys; one of them is in the tab order. The arrows,
- * Home and End move along the shelf (moveOnShelf, with the number per row measured on the rendered row). The stop is
+ * and the bookend. The volumes and the slot are the stops of the arrow keys; one of them is in the tab order. Left, right,
+ * Home and End move along the shelf (moveOnShelf); up and down go to the nearest stop on the line above or below
+ * (stopOnNextLine, measured on the rendered row). The stop is
  * remembered by book id, so a poll that adds or reorders books keeps it. "Saved from the feed" joins when the feed is on.
  */
 export function Stand({
@@ -59,8 +60,8 @@ export function Stand({
   onPick,
   outId = null,
 }: {
-  books: LibraryBook[];
-  onPick: (book: LibraryBook, spineEl: HTMLElement) => void;
+  books: ShelfBook[];
+  onPick: (book: ShelfBook, spineEl: HTMLElement) => void;
   /** The volume that is picked up (its slot stays empty), if any. */
   outId?: string | null;
 }) {
@@ -75,10 +76,16 @@ export function Stand({
     const list = stops();
     const index = list.indexOf(e.target as HTMLElement);
     if (index < 0) return;
-    // the stops on the focused stop's line (same offsetTop) make one row
-    const top = list[index].offsetTop;
-    const perRow = list.filter((el) => el.offsetTop === top).length;
-    const next = moveOnShelf(index, e.key, perRow, list.length);
+    // up and down go to the nearest stop on the line above or below (measured now: lines change with the width); left,
+    // right, Home and End move along the shelf
+    const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
+    const next = vertical
+      ? stopOnNextLine(
+          list.map((el) => ({ top: el.offsetTop, left: el.offsetLeft, width: el.offsetWidth, height: el.offsetHeight })),
+          index,
+          e.key === "ArrowUp" ? "up" : "down",
+        )
+      : moveOnShelf(index, e.key, 1, list.length);
     if (next === null) return;
     e.preventDefault();
     setRemembered(list[next].dataset.stop ?? null);
