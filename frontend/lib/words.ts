@@ -244,8 +244,8 @@ export const UNKNOWN_PAGE_REASON = "This page could not be drawn. The technical 
 export function plainReason(raw: string | null | undefined, unknown: string = UNKNOWN_PAGE_REASON): { plain: string; detail: string | null } {
   const text = (raw ?? "").trim();
   if (!text) return { plain: "No reason was recorded for this failure.", detail: null };
-  // already a full sentence that a person can read: keep it
-  if (text.length > 25 && /^[A-Z].*[.!?]$/.test(text)) return { plain: text, detail: null };
+  // already a full sentence that a person can read: keep it (a crash as the job runner records it, "RuntimeError: ...", is not one)
+  if (text.length > 25 && /^[A-Z].*[.!?]$/.test(text) && !/^\w+(Error|Exception):/.test(text)) return { plain: text, detail: null };
   for (const [re, plain] of FAILURE_REASONS) if (re.test(text)) return { plain, detail: text };
   return { plain: unknown, detail: text };
 }

@@ -36,6 +36,13 @@ describe("words", () => {
     expect(r.detail).toBe("replay: page 7 is set to fail (FAIL_PAGES), call 2 of 2");
     expect(plainReason("odd text", "The model could not finish drawing the pages.").plain).toBe("The model could not finish drawing the pages.");
   });
+  it("never takes a crash recorded by the job runner for a readable sentence", () => {
+    // runner.py records a crash as "<ExceptionClass>: <message>"; it can start with a capital and end with a full stop
+    const raw = "RuntimeError: understanding failed after 2 attempts: the book understanding did not pass the checks: section s3 has no claims.";
+    const r = plainReason(raw, "The model could not finish reading the book.");
+    expect(r.plain).toBe("The model could not finish reading the book.");
+    expect(r.detail).toBe(raw);
+  });
   it("words a stopped run and a run that starts again", () => {
     expect(stoppedLine(3, 16)).toBe("Stopped at 3 of 16 pages");
     expect(stoppedLine(0, 16)).toBe("Stopped before drawing");
