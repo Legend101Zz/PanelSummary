@@ -185,4 +185,16 @@ describe("PickedVolume", () => {
     const off = [...css.matchAll(rule)].flatMap((m) => m[1].split(",").map((x) => x.trim()));
     for (const sel of [".inactive .stage", ".inactive .stage *", ".out .stage", ".out .stage *"]) expect(off).toContain(sel);
   });
+
+  it("a status line is there from the start, empty and taking no room, for 'Press again to resume drawing.'", () => {
+    const html = render(BOOKS.stopped);
+    const status = /<p[^>]*role="status"[^>]*>([^<]*)<\/p>/.exec(html);
+    expect(status).not.toBeNull();
+    expect(status![1]).toBe("");
+    const css = readFileSync(new URL("./pickup.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const empty = /\.status:empty\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(empty).toMatch(/position:\s*absolute/);
+    expect(empty).not.toMatch(/display:\s*none/); // a live region must stay in the tree to be heard
+    expect(/\.status\s*\{[^}]*font-size:\s*(\d+)px/.exec(css)?.[1]).toBe("16");
+  });
 });

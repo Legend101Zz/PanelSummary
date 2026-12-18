@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import type { KeyboardEvent, ReactNode, Ref } from "react";
+import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref } from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CoverSvg, useFirstPage } from "@/components/CoverArt";
@@ -30,12 +30,13 @@ import {
   coverColour,
   flightPath,
   focusDelay,
-  hasResume,
   isHeldActivation,
   nextResumeSince,
   pickupTimings,
+  RESUME_AGAIN,
+  resumeAllowed,
   resumeAndOpen,
-  resumeTooSoon,
+  resumeTarget,
   volumeActions,
   volumeLine,
   type Rect,
@@ -258,6 +259,12 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
   const openedAtRef = useRef<number | null>(null);
   /** Since when Resume drawing has been offered (null: not offered): a button that just appeared waits too. */
   const resumeSinceRef = useRef<number | null>(null);
+  /** The edition Resume drawing would resume (null: not offered); when it changes, the clock restarts. */
+  const resumeTargetRef = useRef<string | null>(resumeTarget(book));
+  /** Where and when the current press on Resume drawing began (its own pointerdown or fresh Enter / Space); one click uses it. */
+  const resumeStartRef = useRef<{ el: EventTarget; at: number } | null>(null);
+  /** A press on Resume drawing was refused (too soon, or it did not begin on the button): the status line says so. */
+  const [refused, setRefused] = useState(false);
   /**
    * The cover has landed: until then nothing on the stage takes a click and a click on the scrim is ignored (the second click
    * of a double click on a spine lands there).
@@ -332,7 +339,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
     mountedRef.current = true;
     const now = performance.now();
     openedAtRef.current = now;
-    resumeSinceRef.current = hasResume(actions) ? now : null;
+    resumeSinceRef.current = resumeTargetRef.current !== null ? now : null;
     const land = window.setTimeout(() => {
       landedRef.current = true;
       setLanded(true);
@@ -373,13 +380,20 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
   // a link stays the same element and keeps focus; one that became a button is a new element, and the old one took focus
   // with it: put focus back on the first action, so it never falls to <body>. Never onto Resume drawing (it spends money):
   // when that is now first, focus goes to the dialog itself, and a screen reader reads the title and the new line again. Run
-  // before the paint, so no press lands between the change and the move; the resume clock starts here too.
-  const actionsSig = actions.map((a) => `${a.label}:${a.href ?? a.action ?? ""}`).join("|");
+  // before the paint, so no press lands between the change and the move. The resume clock starts (or restarts, when the
+  // edition behind Resume drawing changes) here too, and a press begun before the change no longer counts.
+  const target = resumeTarget(book);
+  const actionsSig = actions.map((a) => `${a.label}:${a.href ?? (a.action ? `${a.action}@${target ?? ""}` : "")}`).join("|");
   const actionsSigRef = useRef(actionsSig);
   useClientLayoutEffect(() => {
     if (actionsSigRef.current === actionsSig) return;
     actionsSigRef.current = actionsSig;
-    resumeSinceRef.current = nextResumeSince(resumeSinceRef.current, hasResume(actions), performance.now());
+    resumeSinceRef.current = nextResumeSince(resumeSinceRef.current, resumeTargetRef.current, target, performance.now());
+    if (resumeTargetRef.current !== target) {
+      resumeTargetRef.current = target;
+      resumeStartRef.current = null;
+      setRefused(false);
+    }
     const dialog = dialogRef.current;
     if (!dialog || closingRef.current) return;
     const active = document.activeElement;
@@ -422,11 +436,29 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
     }
   }
 
-  async function resume() {
-    // it starts a paid run: not twice (the ref, not the state: two presses in one tick), not while it flies back, and not
-    // before it has been on screen for a moment (a held key, a double click, a press meant for the button it replaced)
+  /** A press on Resume drawing begins on the button itself: its own primary pointerdown, or its own fresh Enter or Space. */
+  function startResumePointer(e: PointerEvent<HTMLButtonElement>) {
+    if (e.isPrimary && e.button === 0) resumeStartRef.current = { el: e.currentTarget, at: performance.now() };
+  }
+  function startResumeKey(e: KeyboardEvent<HTMLButtonElement>) {
+    if ((e.key === "Enter" || e.key === " ") && !e.repeat) resumeStartRef.current = { el: e.currentTarget, at: performance.now() };
+  }
+
+  async function resume(e: MouseEvent<HTMLButtonElement>) {
+    // one click uses the press that began it
+    const start = resumeStartRef.current;
+    resumeStartRef.current = null;
+    // it starts a paid run: not twice (the ref, not the state: two presses in one tick), not while it flies back
     if (closingRef.current || busyRef.current) return;
-    if (resumeTooSoon(performance.now(), { openedAt: openedAtRef.current, resumeSince: resumeSinceRef.current }, t)) return;
+    // and only a press that began on this button after it appeared, once it has been on screen for a moment (a held key, a
+    // double click, a tap meant for the link it replaced, a synthetic click). A refused press says so; the next one works.
+    const startedAt = start && start.el === e.currentTarget ? start.at : null;
+    const clock = { openedAt: openedAtRef.current, resumeSince: resumeSinceRef.current };
+    if (!resumeAllowed(performance.now(), clock, startedAt, t)) {
+      setRefused(true);
+      return;
+    }
+    setRefused(false);
     busyRef.current = true;
     setBusy(true);
     setError(null);
@@ -459,6 +491,8 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
           iconStart={<Icon size={20} />}
           loading={busy}
           accessibleName={busy ? `${a.label}: resuming` : undefined}
+          onPointerDown={startResumePointer}
+          onKeyDown={startResumeKey}
           onClick={resume}
         >
           {busy ? "Resuming" : a.label}
@@ -517,6 +551,10 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
             <div className={styles.actions} data-actions="">
               {actions.map((a, i) => actionButton(a, i))}
             </div>
+            {/* always here (a live region must be in place before it speaks); empty, it takes no room */}
+            <p role="status" className={styles.status} data-status="">
+              {refused ? RESUME_AGAIN : ""}
+            </p>
           </div>
           <div className={styles.back}>
             <Button size="sm" className={styles.putBack} iconStart={<ArrowDownIcon size={20} />} onClick={putBack}>

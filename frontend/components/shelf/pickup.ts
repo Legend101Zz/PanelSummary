@@ -55,11 +55,36 @@ export function hasResume(actions: readonly VolumeAction[]): boolean {
   return actions.some((a) => a.action === "resume");
 }
 
-/** The resume clock after the actions changed: set when Resume drawing appears, kept while it stays, cleared when it goes. */
-export function nextResumeSince(since: number | null, has: boolean, now: number): number | null {
-  if (!has) return null;
-  return since ?? now;
+/** What Resume drawing would resume: the edition's id, or null when the volume does not offer it. */
+export function resumeTarget(book: ShelfBook): string | null {
+  return hasResume(volumeActions(book)) ? (book.latest_edition?.id ?? null) : null;
 }
+
+/**
+ * The resume clock after what Resume drawing would resume changed (`before` -> `after`, from resumeTarget): set when it
+ * appears, kept while it stays on the same edition, restarted when the edition changes, cleared when it goes.
+ */
+export function nextResumeSince(since: number | null, before: string | null, after: string | null, now: number): number | null {
+  if (after === null) return null;
+  return before === after && since !== null ? since : now;
+}
+
+/**
+ * Armed: the press began on the Resume drawing button itself (its own pointerdown, or its own fresh Enter or Space) after
+ * the button appeared. A click with no such start (a touch that began on the link it replaced, a synthetic click) is not.
+ * `startedAt` is when the press began (null: no start on this button); `appearedAt` is the resume clock.
+ */
+export function resumeArmed(startedAt: number | null, appearedAt: number | null): boolean {
+  return startedAt !== null && appearedAt !== null && startedAt >= appearedAt;
+}
+
+/** A Resume drawing click is taken only when it is armed and past the time guard (resumeTooSoon). */
+export function resumeAllowed(now: number, clock: ResumeClock, startedAt: number | null, t: PickupTimings): boolean {
+  return !resumeTooSoon(now, clock, t) && resumeArmed(startedAt, clock.resumeSince);
+}
+
+/** What the dialog says when it refuses a press on Resume drawing (too soon, or not begun on the button). */
+export const RESUME_AGAIN = "Press again to resume drawing.";
 
 /** A held key: a repeated Enter or Space keydown. The dialog swallows these so a held key never presses an action. */
 export function isHeldActivation(e: { key: string; repeat: boolean }): boolean {

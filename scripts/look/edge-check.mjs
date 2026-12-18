@@ -15,8 +15,10 @@
 //  (f) swap then press: right after Resume drawing replaces See progress, an Enter and a click where See progress was;
 //  (g) Esc then Enter on a stopped book (focus on Resume drawing), and Put back then a click where it was;
 //  (h) a held Enter on a stopped book's spine;
+//  (j) a click on Resume drawing with no press begun on it (element.click() from the page, after the time window): refused,
+//      and the status line says "Press again to resume drawing.";
 //  (i) a double click on a spine (the second click lands on the scrim) and a click on the panel before it shows.
-// (f), (g) and (h) deliberately try to press Resume drawing at moments it must refuse: each asserts that no request was
+// (f), (g), (h) and (j) deliberately try to press Resume drawing at moments it must refuse: each asserts that no request was
 // attempted. Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted;
 // any one fails the run.
 import { execFileSync } from "node:child_process";
@@ -127,6 +129,7 @@ const state = (page) =>
       inStand: !!a?.closest("[data-stand]"),
       inMain: !!a?.closest("#main"),
       actions: d ? Array.from(d.querySelectorAll("[data-actions] a, [data-actions] button")).map((b) => b.textContent.trim()) : [],
+      status: d?.querySelector('[role="status"][data-status]')?.textContent?.trim() ?? null,
     };
   });
 
@@ -278,6 +281,7 @@ for (const [w, h] of [
   s = await state(page);
   check(within < 400, `${w} (f) both presses came within 400 ms of the swap (${within} ms)`);
   check(tried(from) === 0, `${w} (f) Enter and a click right after the swap: no request attempted (${tried(from)})`);
+  check(s.status === "Press again to resume drawing.", `${w} (f) the refused click says so in the status line ("${s.status}")`);
   check(s.dialogs === 1 && s.path === "/" && !s.active?.includes("Resuming"), `${w} (f) the volume is still out, not resuming (${s.active})`);
   await page.screenshot({ path: `${OUT}f-swap-then-press-${w}.png` });
   await page.keyboard.press("Escape");
@@ -319,6 +323,28 @@ for (const [w, h] of [
   check(tried(from) === 0, `${w} (h) held Enter for 1.5 s on a stopped spine: no request attempted (${tried(from)})`);
   check(s.dialogs === 1 && s.path === "/" && !s.active?.includes("Resuming"), `${w} (h) the volume is out and not resuming (${s.active})`);
   await page.screenshot({ path: `${OUT}h-held-enter-stopped-${w}.png` });
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(700);
+
+  // (j) a click with no press begun on the button (a synthetic click), long after the time window: refused, and said so
+  await shelf(page);
+  await pickUp(page, PRINCE);
+  await page.waitForTimeout(600);
+  s = await state(page);
+  check(s.status === "", `${w} (j) before: the status line is empty ("${s.status}")`);
+  from = attempts.length;
+  const clicked = await page.evaluate(() => {
+    const b = Array.from(document.querySelectorAll('[role="dialog"] [data-actions] button')).find((x) => /Resume drawing/.test(x.textContent ?? ""));
+    b?.click();
+    return !!b;
+  });
+  await page.waitForTimeout(300);
+  s = await state(page);
+  check(clicked, `${w} (j) element.click() was dispatched on Resume drawing`);
+  check(tried(from) === 0, `${w} (j) a click with no press begun on the button: no request attempted (${tried(from)})`);
+  check(s.status === "Press again to resume drawing.", `${w} (j) the status line says "Press again to resume drawing." ("${s.status}")`);
+  check(s.dialogs === 1 && s.path === "/" && !s.active?.includes("Resuming"), `${w} (j) the volume is still out, not resuming (${s.active})`);
+  await page.screenshot({ path: `${OUT}j-synthetic-click-${w}.png` });
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
 

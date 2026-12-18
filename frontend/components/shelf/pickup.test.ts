@@ -7,6 +7,10 @@ import {
   coverColour,
   hasResume,
   nextResumeSince,
+  RESUME_AGAIN,
+  resumeAllowed,
+  resumeArmed,
+  resumeTarget,
   flightPath,
   focusDelay,
   isHeldActivation,
@@ -343,11 +347,44 @@ describe("when Resume drawing appeared", () => {
     for (const b of [FINISHED, DRAWING, UNREADABLE, NOT_DRAWN, PLAN]) expect(hasResume(volumeActions(b))).toBe(false);
   });
 
+  it("resumeTarget: the edition Resume drawing would resume, or null when the volume does not offer it", () => {
+    expect(resumeTarget(CANCELLED)).toBe("e1");
+    expect(resumeTarget(book({ id: "prince" }, edition("cancelled", 56, 13, { id: "e2" })))).toBe("e2");
+    for (const b of [FINISHED, DRAWING, UNREADABLE, NOT_DRAWN]) expect(resumeTarget(b)).toBeNull();
+  });
+
   it("nextResumeSince: set when it appears, kept while it stays, cleared when it goes, set again when it comes back", () => {
-    expect(nextResumeSince(null, true, 100)).toBe(100); // there at mount, or just appeared
-    expect(nextResumeSince(100, true, 5000)).toBe(100); // still there: the clock does not restart
-    expect(nextResumeSince(100, false, 6000)).toBeNull(); // gone (it started drawing again)
-    expect(nextResumeSince(null, false, 7000)).toBeNull();
-    expect(nextResumeSince(null, true, 8000)).toBe(8000); // back: a new 400 ms
+    expect(nextResumeSince(null, null, "e1", 100)).toBe(100); // there at mount, or just appeared
+    expect(nextResumeSince(100, "e1", "e1", 5000)).toBe(100); // still there: the clock does not restart
+    expect(nextResumeSince(100, "e1", null, 6000)).toBeNull(); // gone (it started drawing again)
+    expect(nextResumeSince(null, null, null, 7000)).toBeNull();
+    expect(nextResumeSince(null, null, "e1", 8000)).toBe(8000); // back: a new 400 ms
+  });
+
+  it("nextResumeSince: the clock restarts when the edition behind Resume drawing changes", () => {
+    expect(nextResumeSince(100, "e1", "e2", 9000)).toBe(9000);
+  });
+});
+
+describe("a resume press must begin on the button (pointerdown or a fresh Enter / Space on it)", () => {
+  it("resumeArmed: a start on the button after it appeared arms it; no start, or one from before, does not", () => {
+    expect(resumeArmed(1200, 1000)).toBe(true);
+    expect(resumeArmed(1000, 1000)).toBe(true);
+    expect(resumeArmed(900, 1000)).toBe(false); // began before the button appeared (on See progress)
+    expect(resumeArmed(null, 1000)).toBe(false); // no start: a synthetic click, or a touch that began elsewhere
+    expect(resumeArmed(1200, null)).toBe(false); // the volume does not offer it
+  });
+
+  it("resumeAllowed: armed and past the time window; the time guard still applies to an armed press", () => {
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 10_000 };
+    expect(resumeAllowed(11_000, clock, 10_500, t)).toBe(true); // started after it appeared, after the window
+    expect(resumeAllowed(10_200, clock, 10_100, t)).toBe(false); // armed, but too soon
+    expect(resumeAllowed(11_000, clock, 9_900, t)).toBe(false); // started before it appeared
+    expect(resumeAllowed(11_000, clock, null, t)).toBe(false); // no start
+  });
+
+  it("a refused press says so, in a short line", () => {
+    expect(RESUME_AGAIN).toBe("Press again to resume drawing.");
   });
 });
