@@ -1,0 +1,107 @@
+import type { LibraryBook } from "@/lib/api";
+
+/** What a spine on the stand shows. ("saved" joins in step 3.) */
+export type SpineState = "finished" | "drawing" | "stopped" | "unreadable" | "not-drawn";
+
+export type SpineColour = "green" | "sky" | "sun" | "ink" | "cream";
+
+export const SPINE_COLOURS: readonly SpineColour[] = ["green", "sky", "sun", "ink", "cream"];
+
+/** Standard 32-bit FNV-1a over the string's UTF-16 code units. */
+function fnv1a32(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+export function spineState(book: LibraryBook): SpineState {
+  if (book.status === "failed") return "unreadable";
+  if (book.status === "uploaded" || book.status === "parsing") return "not-drawn";
+  const edition = book.latest_edition;
+  if (!edition) return "not-drawn";
+  switch (edition.status) {
+    case "queued":
+    case "understanding":
+    case "planning":
+    case "drawing":
+      return "drawing";
+    case "complete":
+    case "completed_with_failures":
+      return "finished";
+    case "cancelled":
+    case "failed":
+      return "stopped";
+    case "awaiting_plan_review":
+    default:
+      return "not-drawn";
+  }
+}
+
+/** The tip shown when a spine is lifted. */
+export function spineWord(book: LibraryBook): string {
+  const edition = book.latest_edition;
+  switch (spineState(book)) {
+    case "finished":
+      return `Finished · ${edition!.page_total} ${edition!.page_total === 1 ? "page" : "pages"}`;
+    case "drawing":
+      return `Drawing now · ${edition!.pages_accepted} of ${edition!.page_total}`;
+    case "stopped":
+      return `Stopped · ${edition!.pages_accepted} of ${edition!.page_total}`;
+    case "unreadable":
+      return "Couldn’t read the PDF";
+    case "not-drawn":
+      if (book.status === "uploaded" || book.status === "parsing") return "Reading the PDF";
+      if (edition?.status === "awaiting_plan_review") return "Plan ready to review";
+      return "Not drawn yet";
+  }
+}
+
+export function spineLabel(book: LibraryBook): string {
+  const who = book.author ? `${book.title}, ${book.author}` : book.title;
+  return `${who}. ${spineWord(book)}. Press Enter to pick up.`;
+}
+
+/** How much of a drawing book is inked, 0..1. */
+export function inkedFraction(book: LibraryBook): number {
+  const edition = book.latest_edition;
+  if (!edition || !(edition.page_total > 0)) return 0;
+  const fraction = edition.pages_accepted / edition.page_total;
+  if (!Number.isFinite(fraction)) return 0;
+  return Math.min(1, Math.max(0, fraction));
+}
+
+export function spineColour(bookId: string): SpineColour {
+  return SPINE_COLOURS[fnv1a32(bookId) % SPINE_COLOURS.length];
+}
+
+/** Spine width in px. Finished, drawing and stopped spines grow with the planned page total. */
+export function spineWidth(book: LibraryBook, phone: boolean): number {
+  let desktop: number;
+  switch (spineState(book)) {
+    case "finished":
+    case "drawing":
+    case "stopped": {
+      const total = book.latest_edition?.page_total;
+      const pages = typeof total === "number" && Number.isFinite(total) && total > 0 ? total : 0;
+      desktop = Math.min(150, Math.round(52 + 1.1 * pages));
+      break;
+    }
+    case "unreadable":
+      desktop = 80;
+      break;
+    case "not-drawn":
+    default:
+      desktop = 90;
+  }
+  return phone ? Math.max(44, Math.round(desktop * 0.65)) : desktop;
+}
+
+/** Title size on the hero card (px). */
+export function heroTitleSize(title: string, phone: boolean): number {
+  const long = title.length > 24;
+  if (phone) return long ? 24 : 30;
+  return long ? 52 : 72;
+}

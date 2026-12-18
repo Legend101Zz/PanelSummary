@@ -1,0 +1,173 @@
+import { describe, expect, it } from "vitest";
+import type { BookStatus, EditionStatus, EditionSummary, LibraryBook } from "@/lib/api";
+import {
+  SPINE_COLOURS,
+  heroTitleSize,
+  inkedFraction,
+  spineColour,
+  spineLabel,
+  spineState,
+  spineWidth,
+  spineWord,
+} from "./spine";
+
+function edition(status: EditionStatus, page_total = 18, pages_accepted = 0): EditionSummary {
+  return { id: "e1", status, page_total, pages_accepted };
+}
+
+function book(over: Partial<LibraryBook> = {}, ed: EditionSummary | null = null): LibraryBook {
+  return {
+    id: "b1",
+    title: "Four Tales",
+    author: "Hans Christian Andersen",
+    status: "parsed" as BookStatus,
+    error: null,
+    page_count: 100,
+    word_count: 20000,
+    section_count: 4,
+    parser: "pymupdf",
+    parse_job_id: null,
+    created_at: "2026-12-18T00:00:00Z",
+    latest_edition: ed,
+    ...over,
+  };
+}
+
+describe("spineState", () => {
+  it("is unreadable for a failed book, even with an edition", () => {
+    expect(spineState(book({ status: "failed" }))).toBe("unreadable");
+    expect(spineState(book({ status: "failed" }, edition("complete")))).toBe("unreadable");
+  });
+  it("is not-drawn while the book is uploaded or parsing", () => {
+    expect(spineState(book({ status: "uploaded" }))).toBe("not-drawn");
+    expect(spineState(book({ status: "parsing" }))).toBe("not-drawn");
+  });
+  it("is not-drawn with no edition", () => {
+    expect(spineState(book())).toBe("not-drawn");
+  });
+  it.each(["queued", "understanding", "planning", "drawing"] as EditionStatus[])("is drawing for %s", (s) => {
+    expect(spineState(book({}, edition(s)))).toBe("drawing");
+  });
+  it("is not-drawn when the plan awaits review", () => {
+    expect(spineState(book({}, edition("awaiting_plan_review")))).toBe("not-drawn");
+  });
+  it.each(["complete", "completed_with_failures"] as EditionStatus[])("is finished for %s", (s) => {
+    expect(spineState(book({}, edition(s)))).toBe("finished");
+  });
+  it.each(["cancelled", "failed"] as EditionStatus[])("is stopped for %s", (s) => {
+    expect(spineState(book({}, edition(s)))).toBe("stopped");
+  });
+});
+
+describe("spineWord", () => {
+  it("finished", () => {
+    expect(spineWord(book({}, edition("complete", 18, 18)))).toBe("Finished · 18 pages");
+    expect(spineWord(book({}, edition("completed_with_failures", 18, 15)))).toBe("Finished · 18 pages");
+    expect(spineWord(book({}, edition("complete", 1, 1)))).toBe("Finished · 1 page");
+  });
+  it("drawing", () => {
+    expect(spineWord(book({}, edition("drawing", 38, 12)))).toBe("Drawing now · 12 of 38");
+  });
+  it("stopped", () => {
+    expect(spineWord(book({}, edition("cancelled", 56, 13)))).toBe("Stopped · 13 of 56");
+    expect(spineWord(book({}, edition("failed", 56, 13)))).toBe("Stopped · 13 of 56");
+  });
+  it("unreadable", () => {
+    expect(spineWord(book({ status: "failed" }))).toBe("Couldn’t read the PDF");
+  });
+  it("not drawn", () => {
+    expect(spineWord(book())).toBe("Not drawn yet");
+    expect(spineWord(book({ status: "uploaded" }))).toBe("Reading the PDF");
+    expect(spineWord(book({ status: "parsing" }))).toBe("Reading the PDF");
+    expect(spineWord(book({}, edition("awaiting_plan_review")))).toBe("Plan ready to review");
+  });
+});
+
+describe("spineLabel", () => {
+  it("reads title, author, word and the key hint", () => {
+    expect(spineLabel(book({}, edition("complete", 18, 18)))).toBe(
+      "Four Tales, Hans Christian Andersen. Finished · 18 pages. Press Enter to pick up.",
+    );
+  });
+  it("leaves out an empty author", () => {
+    expect(spineLabel(book({ author: "" }))).toBe("Four Tales. Not drawn yet. Press Enter to pick up.");
+  });
+});
+
+describe("inkedFraction", () => {
+  it("is 0 when page_total is 0", () => {
+    expect(inkedFraction(book({}, edition("drawing", 0, 0)))).toBe(0);
+  });
+  it("is accepted over total", () => {
+    expect(inkedFraction(book({}, edition("drawing", 18, 6)))).toBeCloseTo(1 / 3, 10);
+  });
+  it("is 0 with no edition", () => {
+    expect(inkedFraction(book())).toBe(0);
+  });
+  it("stays within 0..1", () => {
+    expect(inkedFraction(book({}, edition("drawing", 10, 20)))).toBe(1);
+  });
+});
+
+describe("spineColour", () => {
+  it("is stable for the same id", () => {
+    expect(spineColour("book-1")).toBe(spineColour("book-1"));
+  });
+  it("lists the five colours in order", () => {
+    expect(SPINE_COLOURS).toEqual(["green", "sky", "sun", "ink", "cream"]);
+  });
+  it("never leaves SPINE_COLOURS and uses all five over 50 ids", () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 50; i++) {
+      const c = spineColour(`book-id-${i}`);
+      expect(SPINE_COLOURS).toContain(c);
+      seen.add(c);
+    }
+    expect(seen.size).toBe(5);
+  });
+});
+
+describe("spineWidth", () => {
+  const fin = (n: number) => book({}, edition("complete", n, n));
+  it("scales finished books with the planned total", () => {
+    expect(spineWidth(fin(18), false)).toBe(72);
+    expect(spineWidth(fin(56), false)).toBe(114);
+    expect(spineWidth(fin(35), false)).toBe(91);
+  });
+  it("uses the planned total for drawing and stopped", () => {
+    expect(spineWidth(book({}, edition("drawing", 18, 2)), false)).toBe(72);
+    expect(spineWidth(book({}, edition("cancelled", 18, 2)), false)).toBe(72);
+  });
+  it("caps at 150", () => {
+    expect(spineWidth(fin(1000), false)).toBe(150);
+  });
+  it("counts a non-finite or negative total as 0", () => {
+    expect(spineWidth(fin(Number.NaN), false)).toBe(52);
+    expect(spineWidth(fin(-5), false)).toBe(52);
+    expect(spineWidth(fin(Number.POSITIVE_INFINITY), false)).toBe(52);
+  });
+  it("is 90 not drawn and 80 unreadable", () => {
+    expect(spineWidth(book(), false)).toBe(90);
+    expect(spineWidth(book({ status: "failed" }), false)).toBe(80);
+  });
+  it("narrows on a phone, never below 44", () => {
+    expect(spineWidth(fin(18), true)).toBe(47);
+    expect(spineWidth(book({ status: "failed" }), true)).toBe(52);
+    expect(spineWidth(fin(Number.NaN), true)).toBe(44);
+  });
+});
+
+describe("heroTitleSize", () => {
+  it("desktop", () => {
+    expect(heroTitleSize("Four Tales", false)).toBe(72);
+    expect(heroTitleSize("The Happy Prince and Other Tales", false)).toBe(52);
+  });
+  it("phone", () => {
+    expect(heroTitleSize("Four Tales", true)).toBe(30);
+    expect(heroTitleSize("The Happy Prince and Other Tales", true)).toBe(24);
+  });
+  it("switches after 24 characters", () => {
+    expect(heroTitleSize("a".repeat(24), false)).toBe(72);
+    expect(heroTitleSize("a".repeat(25), false)).toBe(52);
+  });
+});
