@@ -8,8 +8,6 @@
 .content {
   flex: 999 1 560px;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 /* ---- the rail ---- */
@@ -23,7 +21,7 @@
   display: flex;
   flex-direction: column;
   gap: 28px;
-  padding: 28px 16px;
+  padding: 28px 20px;
   box-sizing: border-box;
   border-right: var(--app-border) solid var(--app-line);
   background: var(--app-card);
@@ -33,6 +31,7 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  min-height: 44px;
   text-decoration: none;
   border-radius: 6px;
 }
@@ -54,8 +53,9 @@
 }
 .nav svg { flex: none; }
 .nav[aria-current="page"] { background: var(--app-ink); color: var(--app-paper); border-color: var(--app-ink); }
-/* The Button kit part, plain (card) in the rail. In 248 px the label needs 15 px type and 12 px side padding to fit on one line. */
-.rail .sidemake { width: 100%; justify-content: flex-start; padding: 6px 12px; font-size: 15px; }
+/* The Button kit part, plain (card) in the rail, with the frame's values. The label may wrap onto two lines (min-height 56). */
+.rail .sidemake { width: 100%; justify-content: flex-start; padding: 6px 14px; font-size: 16px; white-space: normal; text-align: left; line-height: 1.2; }
+.rail .sidemake svg { width: 20px; height: 20px; }
 .rail .sidemake[aria-current="page"] { background: var(--app-sky-soft); }
 .grow { flex: 1; }
 .foot { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: var(--app-border) solid var(--app-line); }

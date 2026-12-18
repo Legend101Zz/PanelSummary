@@ -27,7 +27,7 @@ export function SideRail({ features, account }: { features: Features; account?: 
     <aside className={styles.rail}>
       <Link href="/" className={styles.home} aria-label="PanelSummary, home">
         <Mark size={32} />
-        {/* 12 px: the 15 px wordmark is 180 px wide and does not fit beside the 32 px mark in the 248 px rail. */}
+        {/* Frame value is 15 px, but with the real Dela Gothic One it measures 180 px wide (PANEL block 76 + gap 3 + SUMMARY 102): 32 + 10 + 180 = 222 px, more than the 205 px inside the rail's padding. 12 px measures about 144 px and fits. */}
         <Wordmark size={12} />
       </Link>
       <nav aria-label="Main" className={styles.navlist}>
