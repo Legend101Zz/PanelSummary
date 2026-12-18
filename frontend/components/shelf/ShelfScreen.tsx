@@ -86,36 +86,54 @@ export function ShelfScreen() {
   if (unreachableFirstRun) return <FirstRun status={null} onRefresh={() => { refresh(); load(); }} />;
   if (books === null && !error) return <ShelfLoading />;
 
+  return <ShelfView books={books} error={error} limits={status?.limits} onRetry={load} onPick={pick} />;
+}
+
+export interface ShelfViewProps {
+  /** null when the shelf could not be loaded yet (an error is set then) */
+  books: LibraryBook[] | null;
+  error: { message: string; offline: boolean } | null;
+  limits?: LimitValues;
+  onRetry: () => void;
+  onPick: (book: LibraryBook, spineEl: HTMLElement) => void;
+}
+
+/** The full shelf, or the failed load: the offline band or the error above the title column and the stand. */
+export function ShelfView({ books, error, limits, onRetry, onPick }: ShelfViewProps) {
   return (
-    <main id="main" className={styles.main}>
+    <main id="main" className={cx(styles.main, !books && styles.noStand)}>
       {error?.offline ? (
         <div className={styles.full}>
-          <OfflineGate onRetry={load} />
+          <OfflineGate onRetry={onRetry} />
         </div>
       ) : null}
       {error && !error.offline ? (
         <div className={cx(styles.full, styles.block)}>
           <Notice tone="needs" role="alert" title={error.message} />
-          <Button variant="secondary" size="sm" onClick={load}>
+          <Button variant="secondary" size="sm" onClick={onRetry}>
             Try again
           </Button>
         </div>
       ) : null}
-      <ShelfHead volumes={books?.length ?? 0} limits={status?.limits} />
-      <div className={styles.standCol}>
-        {books ? <Stand books={books} onPick={pick} /> : null}
-        {books ? <p className={styles.tapHint}>Tap a volume to pick it up.</p> : null}
-      </div>
+      <ShelfHead volumes={books ? books.length : null} limits={limits} />
+      {books ? (
+        <div className={styles.standCol}>
+          <Stand books={books} onPick={onPick} />
+          <p className={styles.tapHint}>Tap a volume to pick it up.</p>
+        </div>
+      ) : null}
     </main>
   );
 }
 
 /**
  * The title column: "My shelf", the line, the limits, a plain "Add a book" (nothing on the full shelf is orange) and the keys.
- * On a desktop it stands right of the stand (B1); on a phone it is the 64 px header with the title and Add a book (B3ShelfPhone).
- * It comes first in the page, so the h1 is read first.
+ * On a wide desktop it stands right of the stand (B1); from 821 to 1280 px it is a short header above the stand; on a phone
+ * it is the 64 px header with the title and Add a book (B3ShelfPhone). It comes first in the page, so the h1 is read first.
+ * volumes is null when the shelf could not be loaded: then only the title and the limits show (no count, no keys).
  */
-function ShelfHead({ volumes, limits, loading = false }: { volumes: number; limits?: LimitValues; loading?: boolean }) {
+function ShelfHead({ volumes, limits, loading = false }: { volumes: number | null; limits?: LimitValues; loading?: boolean }) {
+  const known = !loading && volumes !== null;
   return (
     <header className={styles.head}>
       <h1 className={styles.h1}>My shelf</h1>
@@ -126,14 +144,16 @@ function ShelfHead({ volumes, limits, loading = false }: { volumes: number; limi
         </>
       ) : (
         <>
-          <p className={styles.intro}>{shelfIntro(volumes)}</p>
+          {known ? <p className={styles.intro}>{shelfIntro(volumes)}</p> : null}
           <p className={styles.limitsLine}>{limitsSentence(limits)}</p>
         </>
       )}
-      <Button href="/upload" variant="secondary" size="lg" iconStart={<UploadIcon size={20} />} className={styles.addButton}>
-        Add a book
-      </Button>
-      {loading ? null : (
+      {loading || known ? (
+        <Button href="/upload" variant="secondary" size="lg" iconStart={<UploadIcon size={20} />} className={styles.addButton}>
+          Add a book
+        </Button>
+      ) : null}
+      {!known ? null : (
         <div className={styles.keys}>
           <span className={styles.keyPair}>
             <kbd className={styles.kbd}>←</kbd>

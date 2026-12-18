@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { moveOnShelf } from "./shelfKeys";
+import { moveOnShelf, rovingStop } from "./shelfKeys";
 
 describe("moveOnShelf (30 volumes, 12 per row)", () => {
   const move = (index: number, key: string) => moveOnShelf(index, key, 12, 30);
@@ -27,5 +27,25 @@ describe("moveOnShelf (30 volumes, 12 per row)", () => {
   it("ignores other keys", () => {
     expect(move(10, "x")).toBeNull();
     expect(move(10, "Enter")).toBeNull();
+  });
+});
+
+describe("rovingStop", () => {
+  const stops = ["a", "b", "c", "add"];
+  it("is the first stop when none is remembered", () => {
+    expect(rovingStop(stops, null)).toBe("a");
+  });
+  it("keeps the remembered book when polling inserts or reorders books before it", () => {
+    expect(rovingStop(["new", "a", "b", "c", "add"], "b")).toBe("b");
+    expect(rovingStop(["c", "b", "a", "add"], "b")).toBe("b");
+  });
+  it("keeps the Add a book slot", () => {
+    expect(rovingStop(stops, "add")).toBe("add");
+  });
+  it("falls back to the first stop when the remembered book is gone", () => {
+    expect(rovingStop(["a", "c", "add"], "b")).toBe("a");
+  });
+  it("is null on an empty shelf", () => {
+    expect(rovingStop([], "b")).toBeNull();
   });
 });

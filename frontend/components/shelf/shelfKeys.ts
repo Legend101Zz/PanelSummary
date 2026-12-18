@@ -21,3 +21,12 @@ export function moveOnShelf(index: number, key: string, perRow: number, count: n
       return null;
   }
 }
+
+/**
+ * The stop that holds the shelf's one tab stop (a book id, or "add" for the Add a book slot): the remembered stop while
+ * it is still on the shelf, so polling that inserts or reorders books does not move it; else the first stop.
+ */
+export function rovingStop(stops: readonly string[], remembered: string | null): string | null {
+  if (remembered !== null && stops.includes(remembered)) return remembered;
+  return stops[0] ?? null;
+}

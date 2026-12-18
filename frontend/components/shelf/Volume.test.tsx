@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -102,6 +103,24 @@ describe("Volume", () => {
     expect(html).toMatch(/>18<\/span><span[^>]*>pages</);
   });
 
+  it("a book finished with pages missing counts the drawn pages of the planned total", () => {
+    const b = book({ id: "prince" }, edition("completed_with_failures", 8, 6));
+    const html = render(b);
+    expect(html).toMatch(/>6<\/span><span[^>]*>of 8</);
+    expect(html).not.toMatch(/>8<\/span><span[^>]*>pages</);
+    expect(html).toContain("Finished · 6 of 8 pages");
+    expect(attr(buttonTag(html), "aria-label")).toBe("Four Tales, Hans Christian Andersen. Finished · 6 of 8 pages. Press Enter to pick up.");
+    // still a finished spine in its own colour, as wide as the planned total
+    expect(attr(buttonTag(html), "data-colour")).toBe(spineColour("prince"));
+    expect(attr(buttonTag(html), "style")).toContain(`--w:${spineWidth(b, false)}px`);
+  });
+
+  it("a book finished with every page drawn says its total", () => {
+    const html = render(book({}, edition("completed_with_failures", 8, 8)));
+    expect(html).toMatch(/>8<\/span><span[^>]*>pages</);
+    expect(attr(buttonTag(html), "aria-label")).toBe("Four Tales, Hans Christian Andersen. Finished · 8 pages. Press Enter to pick up.");
+  });
+
   it("drawing and stopped volumes count the drawn pages of the planned total", () => {
     expect(render(BOOKS.drawing)).toMatch(/>12<\/span><span[^>]*>of 38</);
     expect(render(BOOKS.stopped)).toMatch(/>13<\/span><span[^>]*>of 56</);
@@ -112,13 +131,23 @@ describe("Volume", () => {
     expect(html).toMatch(/aria-hidden="true"[^>]*>(?:(?!<\/span><\/span>).)*Stopped · 13 of 56/);
   });
 
-  it("finished and stopped spines take the book's own colour, never orange; the others are paper, white or torn", () => {
+  it("finished and stopped spines take the book's own colour; the others are paper, white or torn", () => {
     expect(attr(buttonTag(render(BOOKS.finished)), "data-colour")).toBe(spineColour("four"));
     expect(attr(buttonTag(render(BOOKS.stopped)), "data-colour")).toBe(spineColour("prince"));
     expect(attr(buttonTag(render(BOOKS.drawing)), "data-colour")).toBe("paper");
     expect(attr(buttonTag(render(BOOKS["not-drawn"])), "data-colour")).toBe("blank");
     expect(attr(buttonTag(render(BOOKS.unreadable)), "data-colour")).toBe("torn");
-    for (const b of Object.values(BOOKS)) expect(render(b)).not.toMatch(/orange|F26B1D/i);
+  });
+
+  it("spines and the stand are never orange: the action colour is only in the logo's first panel", () => {
+    const css = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const stand = css("stand.module.css");
+    expect(stand).not.toMatch(/--app-action|F26B1D/i);
+    const volume = css("volume.module.css");
+    expect(volume).not.toMatch(/F26B1D/i);
+    // the one rule that may use it is the logo mark's orange first panel (as in the kit's Mark)
+    const rules = volume.match(/[^{}]+\{[^{}]*--app-action[^{}]*\}/g) ?? [];
+    expect(rules.map((r) => r.trim())).toEqual([".markFirst { fill: var(--app-action); }"]);
   });
 
   describe("long shelves", () => {

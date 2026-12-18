@@ -62,8 +62,12 @@ describe("spineState", () => {
 describe("spineWord", () => {
   it("finished", () => {
     expect(spineWord(book({}, edition("complete", 18, 18)))).toBe("Finished · 18 pages");
-    expect(spineWord(book({}, edition("completed_with_failures", 18, 15)))).toBe("Finished · 18 pages");
+    expect(spineWord(book({}, edition("completed_with_failures", 8, 8)))).toBe("Finished · 8 pages");
     expect(spineWord(book({}, edition("complete", 1, 1)))).toBe("Finished · 1 page");
+  });
+  it("finished with pages missing says drawn of planned", () => {
+    expect(spineWord(book({}, edition("completed_with_failures", 8, 6)))).toBe("Finished · 6 of 8 pages");
+    expect(spineWord(book({}, edition("completed_with_failures", 18, 15)))).toBe("Finished · 15 of 18 pages");
   });
   it("drawing", () => {
     expect(spineWord(book({}, edition("drawing", 38, 12)))).toBe("Drawing now · 12 of 38");
@@ -87,6 +91,11 @@ describe("spineLabel", () => {
   it("reads title, author, word and the key hint", () => {
     expect(spineLabel(book({}, edition("complete", 18, 18)))).toBe(
       "Four Tales, Hans Christian Andersen. Finished · 18 pages. Press Enter to pick up.",
+    );
+  });
+  it("follows the word for a book finished with pages missing", () => {
+    expect(spineLabel(book({}, edition("completed_with_failures", 8, 6)))).toBe(
+      "Four Tales, Hans Christian Andersen. Finished · 6 of 8 pages. Press Enter to pick up.",
     );
   });
   it("leaves out an empty author", () => {
@@ -137,6 +146,9 @@ describe("spineWidth", () => {
   it("uses the planned total for drawing and stopped", () => {
     expect(spineWidth(book({}, edition("drawing", 18, 2)), false)).toBe(72);
     expect(spineWidth(book({}, edition("cancelled", 18, 2)), false)).toBe(72);
+  });
+  it("uses the planned total for a book finished with pages missing", () => {
+    expect(spineWidth(book({}, edition("completed_with_failures", 18, 15)), false)).toBe(72);
   });
   it("caps at 150", () => {
     expect(spineWidth(fin(1000), false)).toBe(150);

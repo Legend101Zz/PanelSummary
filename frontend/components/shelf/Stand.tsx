@@ -4,8 +4,8 @@ import type { FocusEvent, KeyboardEvent, ReactNode } from "react";
 import { useRef, useState } from "react";
 import { ChapterLabel, cx } from "@/components/ui";
 import type { LibraryBook } from "@/lib/api";
-import { moveOnShelf } from "./shelfKeys";
-import { AddSlot, Volume } from "./Volume";
+import { moveOnShelf, rovingStop } from "./shelfKeys";
+import { ADD_STOP, AddSlot, Volume } from "./Volume";
 import styles from "./stand.module.css";
 
 /** The night lamp over the stand. Drawn only when --app-lampdisp is block (dark). */
@@ -50,34 +50,35 @@ const SHELF_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "
 
 /**
  * The shelf of the books you made (B1 to B4): the volumes in one row that wraps onto more planks, then the "Add a book" slot
- * and the bookend. One volume is in the tab order; the arrow keys, Home and End move along the shelf (moveOnShelf, with the
- * number per row measured on the rendered row). "Saved from the feed" joins when the feed is on (not in step 1).
+ * and the bookend. The volumes and the slot are the stops of the arrow keys; one of them is in the tab order. The arrows,
+ * Home and End move along the shelf (moveOnShelf, with the number per row measured on the rendered row). The stop is
+ * remembered by book id, so a poll that adds or reorders books keeps it. "Saved from the feed" joins when the feed is on.
  */
 export function Stand({ books, onPick }: { books: LibraryBook[]; onPick: (book: LibraryBook, spineEl: HTMLElement) => void }) {
   const rowRef = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState(0);
-  const current = books.length ? Math.min(active, books.length - 1) : 0;
+  const [remembered, setRemembered] = useState<string | null>(null);
+  const current = rovingStop([...books.map((b) => b.id), ADD_STOP], remembered);
 
-  const volumes = () => Array.from(rowRef.current?.querySelectorAll<HTMLElement>(":scope > [data-vol]") ?? []);
+  const stops = () => Array.from(rowRef.current?.querySelectorAll<HTMLElement>("[data-stop]") ?? []);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (!SHELF_KEYS.has(e.key) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    const list = volumes();
+    const list = stops();
     const index = list.indexOf(e.target as HTMLElement);
     if (index < 0) return;
-    // the volumes on the focused volume's line (same offsetTop) make one row
+    // the stops on the focused stop's line (same offsetTop) make one row
     const top = list[index].offsetTop;
     const perRow = list.filter((el) => el.offsetTop === top).length;
     const next = moveOnShelf(index, e.key, perRow, list.length);
     if (next === null) return;
     e.preventDefault();
-    setActive(next);
+    setRemembered(list[next].dataset.stop ?? null);
     list[next].focus();
   }
 
   function onFocus(e: FocusEvent<HTMLDivElement>) {
-    const index = volumes().indexOf(e.target as HTMLElement);
-    if (index >= 0 && index !== current) setActive(index);
+    const id = (e.target as HTMLElement).dataset?.stop;
+    if (id && id !== current) setRemembered(id);
   }
 
   return (
@@ -86,12 +87,13 @@ export function Stand({ books, onPick }: { books: LibraryBook[]; onPick: (book: 
         <ShelfLabel id="shelf-made" />
         <div className={styles.shelf}>
           <div aria-hidden="true" className={styles.planks} />
+          <div aria-hidden="true" className={cx(styles.plank, styles.lastPlank)} />
           <div ref={rowRef} className={styles.row} onKeyDown={onKeyDown} onFocus={onFocus}>
-            {books.map((book, i) => (
-              <Volume key={book.id} book={book} onPick={onPick} tabIndex={i === current ? 0 : -1} />
+            {books.map((book) => (
+              <Volume key={book.id} book={book} onPick={onPick} tabIndex={book.id === current ? 0 : -1} />
             ))}
             <span className={styles.end}>
-              <AddSlot />
+              <AddSlot tabIndex={current === ADD_STOP ? 0 : -1} />
               <span aria-hidden="true" className={styles.bookend} />
             </span>
             <span aria-hidden="true" className={styles.room}>

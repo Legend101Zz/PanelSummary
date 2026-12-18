@@ -40,11 +40,19 @@ export function spineState(book: LibraryBook): SpineState {
   }
 }
 
+/** A finished book with fewer pages drawn than planned (an edition that completed with failures). */
+export function finishedShort(book: LibraryBook): boolean {
+  const edition = book.latest_edition;
+  return spineState(book) === "finished" && !!edition && edition.pages_accepted < edition.page_total;
+}
+
 /** The tip shown when a spine is lifted. */
 export function spineWord(book: LibraryBook): string {
   const edition = book.latest_edition;
   switch (spineState(book)) {
     case "finished":
+      // a book finished with pages missing says how many were drawn of the planned total
+      if (finishedShort(book)) return `Finished · ${edition!.pages_accepted} of ${edition!.page_total} pages`;
       return `Finished · ${edition!.page_total} ${edition!.page_total === 1 ? "page" : "pages"}`;
     case "drawing":
       return `Drawing now · ${edition!.pages_accepted} of ${edition!.page_total}`;

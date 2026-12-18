@@ -6,8 +6,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useFirstPage } from "@/components/CoverArt";
 import { Badge, CheckIcon, CloseIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
 import type { LibraryBook } from "@/lib/api";
-import { inkedFraction, spineColour, spineLabel, spineState, spineWidth, spineWord, type SpineState } from "./spine";
+import { finishedShort, inkedFraction, spineColour, spineLabel, spineState, spineWidth, spineWord, type SpineState } from "./spine";
 import styles from "./volume.module.css";
+
+/** The roving-stop id of the Add a book slot (book ids are 24 hex characters, so it never clashes). */
+export const ADD_STOP = "add";
 
 const TIP_ICON = { finished: CheckIcon, drawing: PencilIcon, stopped: PauseIcon, unreadable: CloseIcon, "not-drawn": NotDrawnIcon } as const;
 
@@ -22,6 +25,8 @@ const whole = (n: number | undefined) => (typeof n === "number" && Number.isFini
 /** The foot of the spine: the Anton count and the word under it. The unreadable spine has none. */
 function footOf(book: LibraryBook, state: SpineState): { count: number; word: string } | null {
   const e = book.latest_edition;
+  // finished with pages missing: the drawn count of the planned total, like a drawing or stopped spine
+  if (finishedShort(book)) return { count: whole(e?.pages_accepted), word: `of ${whole(e?.page_total)}` };
   switch (state) {
     case "finished": {
       const total = whole(e?.page_total);
@@ -142,6 +147,7 @@ export function Volume({ book, onPick, tabIndex }: VolumeProps) {
       type="button"
       className={cx(styles.vol, styles[palette])}
       data-vol={book.id}
+      data-stop={book.id}
       data-colour={palette}
       aria-label={spineLabel(book)}
       aria-haspopup="dialog"
@@ -204,13 +210,18 @@ export function Volume({ book, onPick, tabIndex }: VolumeProps) {
   );
 }
 
-/** The "Add a book" slot at the end of the row (B4.8): a dashed empty spine that lifts like a volume. A link to /upload, not a volume. */
-export function AddSlot() {
+/**
+ * The "Add a book" slot at the end of the row (B4.8): a dashed empty spine that lifts and tips like a volume, and the
+ * last stop of the arrow keys. A link to /upload, not a volume (Enter follows it).
+ */
+export function AddSlot({ tabIndex }: { tabIndex?: number }) {
   const { tipRef, keepIn } = useTipInside();
   return (
     <Link
       href="/upload"
       className={styles.vol}
+      data-stop={ADD_STOP}
+      tabIndex={tabIndex}
       aria-label="Add a book"
       style={{ "--w": "80px", "--w-phone": "60px" } as CSSProperties}
       onPointerEnter={keepIn}

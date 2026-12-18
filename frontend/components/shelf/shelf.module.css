@@ -13,6 +13,9 @@
   padding: 22px 32px 24px;
 }
 .full { flex: 1 1 100%; min-width: 0; }
+/* the shelf could not be loaded: the band, then the title and the limits at the start (no stand beside them) */
+.main.noStand { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
+.noStand > * { flex: none; }
 .standCol { flex: 999 1 600px; min-width: 0; }
 .head {
   flex: 1 1 330px;
@@ -66,6 +69,19 @@
 .statusLine { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--app-ink2); }
 .statusLine li { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; }
 .statusBad { font-weight: 700; color: var(--app-ink); }
+
+/* 821 to 1280 px (no frame): a short header above the stand (title, the line and the limits, Add a book on the right; the
+   key hints hide), so the shelf starts high on the page */
+@media (min-width: 821px) and (max-width: 1280px) {
+  .main { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 20px; }
+  .full,
+  .standCol { flex: none; }
+  .head { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 24px; }
+  .head > * { grid-column: 1; }
+  .head .addButton { grid-column: 2; grid-row: 1 / span 3; }
+  .h1 { font-size: 40px; }
+  .head .keys { display: none; }
+}
 
 @media (max-width: 820px) {
   /* the phone: a 64 px header with the title and Add a book, then the stand (B3ShelfPhone) */

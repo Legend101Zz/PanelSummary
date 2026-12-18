@@ -1,6 +1,7 @@
 /* The stand (design notes shell-and-shelf.md B2): the wall with a 9 px dot screen and the lamp glow, two wooden uprights
    drawn with inset shadows, planks with grain. Desktop values first, the phone values (820 px and below) at the end.
-   --row-h is one shelf row (the spines stand at its bottom), --plank the plank under it, --spine-h the spine height. */
+   --row-h is one shelf row (the spines stand at its bottom), --plank the plank under it, --spine-h the spine height,
+   --add-row-h a last line that holds only the Add a book slot (the phone's middle shelf is shorter, B2 phone). */
 
 .stand {
   --row-h: 336px;
@@ -8,6 +9,7 @@
   --spine-h: 270px;
   --gap: 10px;
   --row-pad: 22px;
+  --add-row-h: var(--row-h);
   --lamp-bulb: #FFD9A0; /* the lamp's light, the same at any hour (only drawn at night) */
 
   position: relative;
@@ -47,7 +49,8 @@
 
 /* ---- the row of volumes ----
    Every item takes exactly one row plus one plank (its margins), so the wrapped lines are evenly spaced and the planks
-   layer can draw one plank under each line: border, plank with grain, border, then the 6 px hard shadow. */
+   layer can draw one plank under each line: border, plank with grain, border, then the 6 px hard shadow. The plank under
+   the last line is its own element pinned to the bottom, so that line may be shorter (the Add a book shelf on a phone). */
 .shelf { position: relative; }
 .planks {
   --period: calc(var(--row-h) + var(--plank));
@@ -55,7 +58,7 @@
   position: absolute;
   top: var(--row-h);
   right: 0;
-  bottom: -6px;
+  bottom: var(--plank);
   left: 0;
   z-index: 0;
   pointer-events: none;
@@ -85,6 +88,10 @@
   padding: 0 var(--row-pad);
 }
 .row.row > * { margin: calc(var(--row-h) - var(--spine-h)) 0 var(--plank); }
+/* the Add a book slot and "Room for more": a line holding only them is --add-row-h tall */
+.row.row > .end,
+.row.row > .room { margin-top: calc(var(--add-row-h) - var(--spine-h)); }
+.plank.lastPlank { position: absolute; right: 0; bottom: 0; left: 0; z-index: 0; }
 
 /* The Add a book slot and the bookend stay together at the end of the shelf. */
 .end { flex: none; display: flex; align-items: flex-end; height: var(--spine-h); }
@@ -185,6 +192,7 @@
     --spine-h: 226px;
     --gap: 6px;
     --row-pad: 6px;
+    --add-row-h: 266px;
     padding: 0 11px 12px;
     box-shadow:
       inset 8px 0 0 var(--app-plank),
@@ -199,6 +207,8 @@
   .labelWrap > * { font-size: 18px !important; }
   .skLabel > * { font-size: 16px !important; }
 
+  /* the phone's "Made by you" row has no bookend (B2 phone: only the lower shelf has one) */
+  .bookend { display: none; }
   .room { flex: 1 1 0; display: flex; align-items: flex-end; min-width: 0; height: var(--spine-h); container-type: inline-size; }
 
   .emptyRow { gap: 6px; min-height: 284px; padding: 0 6px; }
