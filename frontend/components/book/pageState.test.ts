@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import type { BookDetail, EditionDetail, EditionStatus, PageStatus } from "@/lib/api";
+import { bookPageState, stateBadge, type BookPageState } from "./pageState";
+
+type Ed = Pick<EditionDetail, "status" | "pages" | "page_total" | "provider_stop">;
+
+const page = (n: number, status: PageStatus) => ({ page_number: n, section_id: "s1", status, attempts: 1, beat: "", error: null });
+
+function ed(status: EditionStatus, over: Partial<Ed> = {}): Ed {
+  return { status, pages: [], page_total: 0, provider_stop: null, ...over };
+}
+
+const parsed: Pick<BookDetail, "status"> = { status: "parsed" };
+const idle = { choosing: false, firstPageJustArrived: false };
+
+describe("bookPageState", () => {
+  it("a failed book is unreadable, whatever else is true", () => {
+    expect(bookPageState({ status: "failed" }, null, idle)).toBe("unreadable");
+    expect(bookPageState({ status: "failed" }, ed("drawing"), { choosing: true, firstPageJustArrived: true })).toBe("unreadable");
+  });
+
+  it("no edition: before, or choose while the owner is choosing", () => {
+    expect(bookPageState(parsed, null, idle)).toBe("before");
+    expect(bookPageState(parsed, null, { choosing: true, firstPageJustArrived: false })).toBe("choose");
+  });
+
+  it("a plan that waits for approval is review", () => {
+    expect(bookPageState(parsed, ed("awaiting_plan_review"), idle)).toBe("review");
+    expect(bookPageState(parsed, ed("awaiting_plan_review"), { choosing: true, firstPageJustArrived: true })).toBe("review");
+  });
+
+  it.each(["queued", "understanding", "planning", "drawing"] as const)("active status %s is drawing", (s) => {
+    expect(bookPageState(parsed, ed(s), idle)).toBe("drawing");
+  });
+
+  it.each(["queued", "understanding", "planning", "drawing"] as const)("active status %s with page 1 just arrived is ready1", (s) => {
+    expect(bookPageState(parsed, ed(s), { choosing: false, firstPageJustArrived: true })).toBe("ready1");
+  });
+
+  it("firstPageJustArrived does nothing once the run is no longer active", () => {
+    expect(bookPageState(parsed, ed("complete"), { choosing: false, firstPageJustArrived: true })).toBe("finished");
+  });
+
+  it("complete is finished", () => {
+    expect(bookPageState(parsed, ed("complete", { pages: [page(1, "accepted")], page_total: 1 }), idle)).toBe("finished");
+  });
+
+  it("completed_with_failures is partial", () => {
+    expect(bookPageState(parsed, ed("completed_with_failures", { pages: [page(1, "accepted"), page(2, "failed")], page_total: 2 }), idle)).toBe("partial");
+  });
+
+  it("cancelled is stopped", () => {
+    expect(bookPageState(parsed, ed("cancelled"), idle)).toBe("stopped");
+  });
+
+  it("failed with a provider stop is stopped, even with no page drawn", () => {
+    expect(bookPageState(parsed, ed("failed", { provider_stop: { code: "PROVIDER_LIMIT", stage: "drawing" } }), idle)).toBe("stopped");
+  });
+
+  it("failed with an accepted page is stopped", () => {
+    expect(bookPageState(parsed, ed("failed", { pages: [page(1, "accepted"), page(2, "failed")], page_total: 2 }), idle)).toBe("stopped");
+  });
+
+  it("failed with no provider stop and no accepted page is run-failed", () => {
+    expect(bookPageState(parsed, ed("failed"), idle)).toBe("run-failed");
+    expect(bookPageState(parsed, ed("failed", { pages: [page(1, "failed"), page(2, "pending")], page_total: 2 }), idle)).toBe("run-failed");
+  });
+
+  it("every edition status maps to a state", () => {
+    const all: EditionStatus[] = ["queued", "understanding", "planning", "awaiting_plan_review", "drawing", "complete", "completed_with_failures", "failed", "cancelled"];
+    for (const s of all) expect(bookPageState(parsed, ed(s), idle)).toBeTruthy();
+  });
+
+  it("an unknown future status falls back to drawing", () => {
+    expect(bookPageState(parsed, ed("paused" as EditionStatus), idle)).toBe("drawing");
+  });
+});
+
+describe("stateBadge", () => {
+  const cases: [BookPageState, string, string][] = [
+    ["before", "Not drawn yet", "plain"],
+    ["choose", "Not drawn yet", "plain"],
+    ["review", "Not drawn yet", "plain"],
+    ["drawing", "Drawing now", "sky"],
+    ["ready1", "PAGE 1 IS READY!", "sun"],
+    ["stopped", "Stopped", "warn"],
+    ["partial", "Finished, some missing", "ink"],
+    ["finished", "Finished", "ink"],
+    ["unreadable", "Couldn\u2019t read PDF", "warn"],
+    ["run-failed", "Run failed", "warn"],
+  ];
+  it.each(cases)("%s -> %s (%s)", (state, text, tone) => {
+    expect(stateBadge(state)).toEqual({ text, tone });
+  });
+
+  it("partial says how many pages are missing when it is told", () => {
+    expect(stateBadge("partial", { missing: 2 })).toEqual({ text: "Finished, 2 missing", tone: "ink" });
+  });
+
+  it("only ready1 is sun", () => {
+    const states: BookPageState[] = cases.map((c) => c[0]);
+    expect(states.filter((s) => stateBadge(s).tone === "sun")).toEqual(["ready1"]);
+  });
+
+  it("uses the typographic apostrophe", () => {
+    expect(stateBadge("unreadable").text).toContain("\u2019");
+  });
+});
