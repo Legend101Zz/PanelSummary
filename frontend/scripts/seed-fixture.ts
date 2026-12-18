@@ -4,7 +4,7 @@
  *   export _ZO_DOCTOR=0
  *   # from the repository root:
  *   apps/agent-worker/node_modules/.bin/tsx frontend/scripts/seed-fixture.ts \
- *     --storage <dir> [--state drawing|done|cancelled|complete|provider-stop] [--with-unreadable]
+ *     --storage <dir> [--state drawing|done|cancelled|complete|provider-stop|empty] [--with-unreadable]
  *
  * What it writes (mongodb://127.0.0.1:27018/ps_frontend_fixture only; the
  * Python side refuses anything else):
@@ -29,6 +29,7 @@
  *                   complete, job succeeded, coverage computed
  * --state provider-stop  edition failed with provider_stop PROVIDER_LIMIT while drawing page 7:
  *                   pages 1-6 accepted, 7 and 8 pending (never tried), job failed
+ * --state empty     no books at all: the empty shelf (not combined with --with-unreadable)
  *
  * Every run wipes the six collections first and uses stable ids, so a state replaces the
  * previous one and URLs survive a reseed. Nothing here calls a model.
@@ -46,7 +47,7 @@ const HELPER = path.join(__dirname, "seed_fixture_db.py");
 const HAPPY_PRINCE_PDF = "/Volumes/Mrigesh SSD/Book-Reel-scratch/books/happy-prince-and-other-tales.pdf";
 const CIVIL_PDF = "/Volumes/Mrigesh SSD/Book-Reel-scratch/books/civil-disobedience.pdf";
 
-const STATES = ["drawing", "done", "cancelled", "complete", "provider-stop"] as const;
+const STATES = ["drawing", "done", "cancelled", "complete", "provider-stop", "empty"] as const;
 type State = (typeof STATES)[number];
 
 function arg(name: string): string | undefined {
@@ -151,6 +152,13 @@ function main() {
   const state = (arg("state") ?? "drawing") as State;
   if (!(STATES as readonly string[]).includes(state)) throw new Error(`unknown --state ${state} (one of ${STATES.join(", ")})`);
   const withUnreadable = process.argv.includes("--with-unreadable");
+  if (state === "empty") {
+    if (withUnreadable) throw new Error("--state empty writes no books; leave out --with-unreadable");
+    // the collections are wiped and nothing is written: the empty shelf
+    const out = JSON.parse(python(["insert"], JSON.stringify({ storage_dir: path.resolve(storage), books: [] })));
+    console.log(JSON.stringify({ ...out, state }, null, 2));
+    return;
+  }
 
   // "complete" is the book as the fixture can really draw it: the 6 rendered pages, no page 7 or 8.
   const sixPagesOnly = state === "complete";
@@ -470,8 +478,9 @@ function main() {
     understanding_id: understandingId,
     plan_id: planId,
     page_total: pageTotal,
-    // like the real runner: these two are written by finalize() and by a provider stop
-    pages_accepted: done || complete || providerStop ? accepted.length : 0,
+    // like the real runner: pages_accepted counts up as each page is accepted (backend/app/jobs/generate.py),
+    // pages_failed is written by finalize() and by a provider stop
+    pages_accepted: accepted.length,
     pages_failed: done || complete || providerStop ? pageDocs.filter((p) => p.status === "failed").length : 0,
     coverage,
     totals,

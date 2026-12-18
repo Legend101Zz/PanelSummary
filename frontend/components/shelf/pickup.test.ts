@@ -1,0 +1,440 @@
+import { describe, expect, it, vi } from "vitest";
+import { ApiError, type BookStatus, type EditionStatus } from "@/lib/api";
+import { spineColour, type ShelfBook, type ShelfEdition } from "./spine";
+import {
+  RESUME_GUARD_MS,
+  actionKey,
+  coverColour,
+  hasResume,
+  nextResumeSince,
+  RESUME_AGAIN,
+  resumeArmed,
+  RESUME_MARK_MS,
+  resumePress,
+  resumeTarget,
+  flightPath,
+  focusDelay,
+  isHeldActivation,
+  pickupTimings,
+  readHref,
+  resumeAndOpen,
+  resumeTooSoon,
+  volumeActions,
+  volumeLine,
+} from "./pickup";
+
+function edition(status: EditionStatus, page_total: number, pages_accepted: number, over: Partial<ShelfEdition> = {}): ShelfEdition {
+  return { id: "e1", status, page_total, pages_accepted, ...over };
+}
+
+function book(over: Partial<ShelfBook> = {}, ed: ShelfEdition | null = null): ShelfBook {
+  return {
+    id: "b1",
+    title: "Four Tales",
+    author: "Hans Christian Andersen",
+    status: "parsed" as BookStatus,
+    error: null,
+    page_count: 100,
+    word_count: 20000,
+    section_count: 4,
+    parser: "pymupdf",
+    parse_job_id: null,
+    created_at: "2026-12-18T00:00:00Z",
+    latest_edition: ed,
+    ...over,
+  };
+}
+
+const FINISHED = book({ id: "four" }, edition("complete", 18, 18));
+const SHORT = book({ id: "prince", title: "The Happy Prince and Other Tales" }, edition("completed_with_failures", 8, 6));
+// page 1 known drawn (the shelf read it from the running edition's pages)
+const DRAWING = book({ id: "self", title: "Self-Reliance", author: "Ralph Waldo Emerson" }, edition("drawing", 38, 12, { page_one_ready: true }));
+// 12 pages drawn, but not page 1 (four pages draw at once; page 1 may be late, or it failed)
+const DRAWING_P1_LATE = book({ id: "self" }, edition("drawing", 38, 12, { page_one_ready: false }));
+// pages drawn, page 1 unknown: never claim it
+const DRAWING_P1_UNKNOWN = book({ id: "self" }, edition("drawing", 38, 12));
+const DRAWING_NONE = book({ id: "self" }, edition("drawing", 38, 0));
+const PLANNING = book({ id: "self" }, edition("planning", 0, 0));
+const CANCELLED = book({ id: "prince" }, edition("cancelled", 56, 13));
+const CANCELLED_NONE = book({ id: "prince" }, edition("cancelled", 56, 0));
+const PROVIDER = book({ id: "prince" }, edition("failed", 56, 13, { provider_stop: { code: "PROVIDER_LIMIT" } }));
+const UNREADABLE = book({ id: "scan", title: "jataka-tales-scan.pdf", author: "", status: "failed" });
+const NOT_DRAWN = book({ id: "civil", title: "On the Duty of Civil Disobedience" });
+const PLAN = book({ id: "civil" }, edition("awaiting_plan_review", 12, 0));
+const READING = book({ id: "civil", status: "parsing" });
+
+describe("pickupTimings", () => {
+  it("the flight out is 540 ms, back 420 ms, the shelf dims over 200 ms, the actions wait 320 ms; no plain fade", () => {
+    expect(pickupTimings(false)).toEqual({ out: 540, back: 420, dim: 200, actionsDelay: 320, fade: 0 });
+    expect(pickupTimings(false).out).toBe(540);
+    expect(pickupTimings(false).back).toBe(420);
+  });
+
+  it("with reduced motion there is no flight, only a 180 ms fade", () => {
+    const t = pickupTimings(true);
+    expect(t.fade).toBe(180);
+    expect(t.out).toBe(0);
+    expect(t).toEqual({ out: 0, back: 0, dim: 0, actionsDelay: 0, fade: 180 });
+  });
+
+  it("focus moves to the first action when the cover lands (B10: 560 ms, 200 ms with reduced motion)", () => {
+    expect(focusDelay(pickupTimings(false))).toBe(560);
+    expect(focusDelay(pickupTimings(true))).toBe(200);
+  });
+});
+
+describe("flightPath", () => {
+  const cover = { l: 584, t: 250, w: 272, h: 408 };
+  const slot = { l: 100, t: 600, w: 72, h: 270 };
+
+  it("starts on the spine, turned away: moved and scaled onto the slot, rotateY(-72deg)", () => {
+    const { from } = flightPath(cover, slot);
+    expect(from).toContain("translate(-484px, 350px)");
+    expect(from).toContain("scale(0.662)");
+    expect(from).toContain("perspective(900px) rotateY(-72deg)");
+  });
+
+  it("halfway: 40 % of the way, 48 px higher, half turned", () => {
+    const { mid } = flightPath(cover, slot);
+    expect(mid).toContain("translate(-193.6px, 92px)");
+    // 0.55 + 0.45 x (270 / 408)
+    expect(mid).toContain("scale(0.848)");
+    expect(mid).toContain("rotateY(-34deg)");
+  });
+
+  it("is the same path either way (put back plays it in reverse)", () => {
+    expect(flightPath(cover, slot)).toEqual(flightPath({ ...cover }, { ...slot }));
+  });
+
+  it("a cover with no height does not divide by zero", () => {
+    const { from } = flightPath({ l: 0, t: 0, w: 0, h: 0 }, slot);
+    expect(from).not.toMatch(/NaN|Infinity/);
+  });
+});
+
+describe("readHref", () => {
+  it("is the reader link of the test hooks: /books/{id}/read?edition=&page=", () => {
+    expect(readHref(FINISHED, 1)).toBe("/books/four/read?edition=e1&page=1");
+  });
+});
+
+describe("volumeActions", () => {
+  const labels = (b: ShelfBook) => volumeActions(b).map((a) => a.label);
+
+  it.each([
+    ["finished", FINISHED, ["Read", "Book page"]],
+    ["finished with pages missing", SHORT, ["Read", "Book page"]],
+    ["drawing, page 1 drawn", DRAWING, ["See progress", "Read page 1"]],
+    ["drawing, nothing drawn yet", DRAWING_NONE, ["See progress"]],
+    ["drawing, pages drawn but not page 1", DRAWING_P1_LATE, ["See progress"]],
+    ["drawing, page 1 not known", DRAWING_P1_UNKNOWN, ["See progress"]],
+    ["planning", PLANNING, ["See progress"]],
+    ["stopped by the reader", CANCELLED, ["Resume drawing", "Read the drawn pages"]],
+    ["stopped before any page", CANCELLED_NONE, ["Resume drawing"]],
+    ["stopped by the provider", PROVIDER, ["Resume drawing", "Read the drawn pages"]],
+    ["couldn't read the PDF", UNREADABLE, ["Choose another PDF"]],
+    ["not drawn yet", NOT_DRAWN, ["Start drawing"]],
+    ["plan ready to review", PLAN, ["Review the plan"]],
+    ["reading the PDF", READING, ["Book page"]],
+  ])("%s: %j, in order", (_name, b, expected) => {
+    expect(labels(b)).toEqual(expected);
+  });
+
+  it.each([FINISHED, SHORT, DRAWING, DRAWING_NONE, PLANNING, CANCELLED, CANCELLED_NONE, PROVIDER, UNREADABLE, NOT_DRAWN, PLAN, READING])(
+    "exactly one primary, and it comes first (%#)",
+    (b) => {
+      const acts = volumeActions(b);
+      expect(acts.filter((a) => a.kind === "primary")).toHaveLength(1);
+      expect(acts[0].kind).toBe("primary");
+    },
+  );
+
+  it("Put back is never in the list: the dialog always adds it", () => {
+    for (const b of [FINISHED, DRAWING, CANCELLED, UNREADABLE, NOT_DRAWN]) expect(labels(b)).not.toContain("Put back");
+  });
+
+  it("finished: Read opens the reader on page 1, Book page the book", () => {
+    expect(volumeActions(FINISHED)).toEqual([
+      { label: "Read", kind: "primary", href: "/books/four/read?edition=e1&page=1" },
+      { label: "Book page", kind: "secondary", href: "/books/four" },
+    ]);
+  });
+
+  it("drawing: See progress opens the book page, Read page 1 the reader", () => {
+    expect(volumeActions(DRAWING)).toEqual([
+      { label: "See progress", kind: "primary", href: "/books/self" },
+      { label: "Read page 1", kind: "secondary", href: "/books/self/read?edition=e1&page=1" },
+    ]);
+  });
+
+  it("stopped: Resume drawing is an action (no link); the drawn pages open in the reader", () => {
+    const [resume, read] = volumeActions(CANCELLED);
+    expect(resume).toEqual({ label: "Resume drawing", kind: "primary", action: "resume" });
+    expect(resume.href).toBeUndefined();
+    expect(read).toEqual({ label: "Read the drawn pages", kind: "secondary", href: "/books/prince/read?edition=e1&page=1" });
+    expect(volumeActions(PROVIDER)[0].action).toBe("resume");
+  });
+
+  it("couldn't read: choose another PDF on the upload page; not drawn: the book page", () => {
+    expect(volumeActions(UNREADABLE)).toEqual([{ label: "Choose another PDF", kind: "primary", href: "/upload" }]);
+    expect(volumeActions(NOT_DRAWN)).toEqual([{ label: "Start drawing", kind: "primary", href: "/books/civil" }]);
+    expect(volumeActions(PLAN)).toEqual([{ label: "Review the plan", kind: "primary", href: "/books/civil" }]);
+    expect(volumeActions(READING)).toEqual([{ label: "Book page", kind: "primary", href: "/books/civil" }]);
+  });
+});
+
+describe("volumeLine", () => {
+  it("drawing: the count, then page 1 only when page 1 itself is drawn", () => {
+    expect(volumeLine(DRAWING)).toBe("12 of 38 pages drawn. Page 1 is ready.");
+    expect(volumeLine(DRAWING_NONE)).toBe("0 of 38 pages drawn.");
+    expect(volumeLine(DRAWING_P1_LATE)).toBe("12 of 38 pages drawn.");
+    expect(volumeLine(DRAWING_P1_UNKNOWN)).toBe("12 of 38 pages drawn.");
+  });
+
+  it("drawing before the plan has pages: what it is doing", () => {
+    expect(volumeLine(PLANNING)).toBe("Planning the pages.");
+    expect(volumeLine(book({}, edition("queued", 0, 0)))).toBe("Waiting to start.");
+    expect(volumeLine(book({}, edition("understanding", 0, 0)))).toBe("Reading the book.");
+  });
+
+  it("getting ready never counts pages it does not have; a resumed run waiting to start keeps its count", () => {
+    expect(volumeLine(book({}, edition("drawing", 0, 0)))).toBe("Getting ready to draw.");
+    expect(volumeLine(book({}, edition("queued", 56, 13)))).toBe("Waiting to start. 13 of 56 pages drawn.");
+    for (const b of [PLANNING, book({}, edition("drawing", 0, 0)), book({}, edition("queued", 0, 0))]) expect(volumeLine(b)).not.toMatch(/of 0|0 pages/);
+  });
+
+  it("stopped by the provider: the frame's words for a used-up plan", () => {
+    expect(volumeLine(PROVIDER)).toBe("The MiniMax plan ran out. 13 of 56 pages drawn.");
+  });
+
+  it("stopped by the provider: a refused key says so; any other code is neutral (it may not be MiniMax's fault)", () => {
+    expect(volumeLine(book({}, edition("failed", 56, 13, { provider_stop: { code: "PROVIDER_AUTH" } })))).toBe("MiniMax refused the key. 13 of 56 pages drawn.");
+    expect(volumeLine(book({}, edition("failed", 56, 13, { provider_stop: { code: "PROVIDER_DOWN" } })))).toBe("Drawing stopped. 13 of 56 pages drawn.");
+    expect(volumeLine(book({}, edition("failed", 56, 13, { provider_stop: { code: "SOMETHING_NEW" } })))).toBe("Drawing stopped. 13 of 56 pages drawn.");
+    expect(volumeLine(book({}, edition("failed", 56, 13)))).toBe("Drawing stopped with an error. 13 of 56 pages drawn.");
+  });
+
+  it("stopped by the reader", () => {
+    expect(volumeLine(CANCELLED)).toBe("You stopped drawing. 13 of 56 pages drawn.");
+    expect(volumeLine(book({}, edition("cancelled", 0, 0)))).toBe("You stopped drawing. No pages drawn yet.");
+  });
+
+  it("couldn't read the PDF names the file", () => {
+    expect(volumeLine(UNREADABLE)).toBe("We found no text to read in jataka-tales-scan.pdf. Try a PDF with selectable text.");
+  });
+
+  it("not drawn yet", () => {
+    expect(volumeLine(NOT_DRAWN)).toBe("Added. No pages drawn yet.");
+    expect(volumeLine(PLAN)).toBe("The plan is ready to review. No pages drawn yet.");
+    expect(volumeLine(READING)).toBe("Reading the PDF. No pages drawn yet.");
+  });
+
+  it("finished: no line; finished with pages missing says how many", () => {
+    expect(volumeLine(FINISHED)).toBe("");
+    expect(volumeLine(book({}, edition("completed_with_failures", 8, 8)))).toBe("");
+    expect(volumeLine(SHORT)).toBe("6 of 8 pages drawn. 2 could not be drawn.");
+    expect(volumeLine(book({}, edition("completed_with_failures", 8, 7)))).toBe("7 of 8 pages drawn. 1 could not be drawn.");
+  });
+});
+
+describe("coverColour", () => {
+  it("is the spine colour, never orange: a drawing volume is sun, not drawn is white, couldn't read is cream", () => {
+    expect(coverColour(FINISHED)).toBe(spineColour("four"));
+    expect(coverColour(CANCELLED)).toBe(spineColour("prince"));
+    expect(coverColour(DRAWING)).toBe("sun");
+    expect(coverColour(NOT_DRAWN)).toBe("blank");
+    expect(coverColour(UNREADABLE)).toBe("cream");
+  });
+});
+
+describe("resumeAndOpen (Resume drawing; the paid call is mocked here)", () => {
+  it("resumes the edition, then opens the book page", async () => {
+    const resume = vi.fn().mockResolvedValue({ edition: {}, job: null });
+    const go = vi.fn();
+    expect(await resumeAndOpen(CANCELLED, { resume, go })).toBeNull();
+    expect(resume).toHaveBeenCalledWith("e1");
+    expect(go).toHaveBeenCalledWith("/books/prince");
+  });
+
+  it("a refusal stays in the dialog as words, and the page does not change", async () => {
+    const resume = vi.fn().mockRejectedValue(new ApiError("The plan waits for review", 409));
+    const go = vi.fn();
+    expect(await resumeAndOpen(CANCELLED, { resume, go })).toBe("Drawing could not be resumed. The plan waits for review. Try again in a moment.");
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it("no server: says to check it", async () => {
+    const resume = vi.fn().mockRejectedValue(new ApiError("offline", 0));
+    expect(await resumeAndOpen(CANCELLED, { resume, go: vi.fn() })).toBe("Drawing could not be resumed. Check that the server is running, then try again.");
+  });
+
+  it("a book with no edition never calls the server", async () => {
+    const resume = vi.fn();
+    expect(await resumeAndOpen(NOT_DRAWN, { resume, go: vi.fn() })).not.toBeNull();
+    expect(resume).not.toHaveBeenCalled();
+  });
+});
+
+describe("actionKey (the action buttons update in place when a poll changes the volume)", () => {
+  const keys = (b: ShelfBook) => volumeActions(b).map(actionKey);
+
+  it("keys by position and kind, not by label: drawing -> finished keeps both elements", () => {
+    expect(keys(DRAWING)).toEqual(["0:link", "1:link"]);
+    expect(keys(FINISHED)).toEqual(keys(DRAWING));
+    expect(keys(SHORT)).toEqual(keys(DRAWING));
+  });
+
+  it("a link that becomes a button is a new element (the dialog then puts focus back on the first action)", () => {
+    expect(keys(CANCELLED)).toEqual(["0:button", "1:link"]);
+    expect(keys(CANCELLED)[0]).not.toBe(keys(DRAWING)[0]);
+  });
+
+  it("never uses the label", () => {
+    for (const b of [FINISHED, SHORT, DRAWING, CANCELLED, PROVIDER, UNREADABLE, NOT_DRAWN, PLAN, READING]) {
+      for (const [i, a] of volumeActions(b).entries()) expect(actionKey(a, i)).not.toContain(a.label);
+    }
+  });
+});
+
+describe("the held-key guard (a held Enter must not reach Resume drawing)", () => {
+  it("a repeated Enter or Space is held, a fresh press is not, other keys never", () => {
+    expect(isHeldActivation({ key: "Enter", repeat: true })).toBe(true);
+    expect(isHeldActivation({ key: " ", repeat: true })).toBe(true);
+    expect(isHeldActivation({ key: "Enter", repeat: false })).toBe(false);
+    expect(isHeldActivation({ key: " ", repeat: false })).toBe(false);
+    expect(isHeldActivation({ key: "Tab", repeat: true })).toBe(false);
+    expect(isHeldActivation({ key: "Escape", repeat: true })).toBe(false);
+  });
+
+  it("Resume drawing is ignored until 400 ms after the cover lands", () => {
+    expect(RESUME_GUARD_MS).toBe(400);
+    const t = pickupTimings(false); // lands at 540 ms
+    const clock = { openedAt: 1000, resumeSince: 1000 }; // a stopped volume: the action is there from the start
+    expect(resumeTooSoon(1000, clock, t)).toBe(true);
+    expect(resumeTooSoon(1000 + 560, clock, t)).toBe(true); // focus has just arrived on it
+    expect(resumeTooSoon(1000 + 939, clock, t)).toBe(true);
+    expect(resumeTooSoon(1000 + 940, clock, t)).toBe(false);
+    expect(resumeTooSoon(1000 + 5000, clock, t)).toBe(false);
+  });
+
+  it("with reduced motion the cover lands when the 180 ms fade ends", () => {
+    const t = pickupTimings(true);
+    expect(resumeTooSoon(579, { openedAt: 0, resumeSince: 0 }, t)).toBe(true);
+    expect(resumeTooSoon(580, { openedAt: 0, resumeSince: 0 }, t)).toBe(false);
+  });
+
+  it("a Resume drawing that appears later (a drawing book stopped while out) waits 400 ms from when it appeared", () => {
+    const t = pickupTimings(false);
+    // opened at 0, landed at 540; the book stopped at 10 000: the button is new at 10 000
+    const clock = { openedAt: 0, resumeSince: 10_000 };
+    expect(resumeTooSoon(10_000, clock, t)).toBe(true);
+    expect(resumeTooSoon(10_399, clock, t)).toBe(true);
+    expect(resumeTooSoon(10_400, clock, t)).toBe(false);
+    // appeared before landing: landing still counts
+    expect(resumeTooSoon(939, { openedAt: 0, resumeSince: 300 }, t)).toBe(true);
+    expect(resumeTooSoon(940, { openedAt: 0, resumeSince: 300 }, t)).toBe(false);
+  });
+
+  it("not opened yet, or no Resume drawing on the volume: too soon (never)", () => {
+    expect(resumeTooSoon(5000, { openedAt: null, resumeSince: 0 }, pickupTimings(false))).toBe(true);
+    expect(resumeTooSoon(5000, { openedAt: 0, resumeSince: null }, pickupTimings(false))).toBe(true);
+  });
+});
+
+describe("when Resume drawing appeared", () => {
+  it("hasResume: only a stopped volume offers it", () => {
+    expect(hasResume(volumeActions(CANCELLED))).toBe(true);
+    expect(hasResume(volumeActions(PROVIDER))).toBe(true);
+    for (const b of [FINISHED, DRAWING, UNREADABLE, NOT_DRAWN, PLAN]) expect(hasResume(volumeActions(b))).toBe(false);
+  });
+
+  it("resumeTarget: the edition Resume drawing would resume, or null when the volume does not offer it", () => {
+    expect(resumeTarget(CANCELLED)).toBe("e1");
+    expect(resumeTarget(book({ id: "prince" }, edition("cancelled", 56, 13, { id: "e2" })))).toBe("e2");
+    for (const b of [FINISHED, DRAWING, UNREADABLE, NOT_DRAWN]) expect(resumeTarget(b)).toBeNull();
+  });
+
+  it("nextResumeSince: set when it appears, kept while it stays, cleared when it goes, set again when it comes back", () => {
+    expect(nextResumeSince(null, null, "e1", 100)).toBe(100); // there at mount, or just appeared
+    expect(nextResumeSince(100, "e1", "e1", 5000)).toBe(100); // still there: the clock does not restart
+    expect(nextResumeSince(100, "e1", null, 6000)).toBeNull(); // gone (it started drawing again)
+    expect(nextResumeSince(null, null, null, 7000)).toBeNull();
+    expect(nextResumeSince(null, null, "e1", 8000)).toBe(8000); // back: a new 400 ms
+  });
+
+  it("nextResumeSince: the clock restarts when the edition behind Resume drawing changes", () => {
+    expect(nextResumeSince(100, "e1", "e2", 9000)).toBe(9000);
+  });
+});
+
+describe("a resume press must begin on the button (pointerdown or a fresh Enter / Space on it)", () => {
+  it("resumeArmed: a start on the button after it appeared arms it; no start, or one from before, does not", () => {
+    expect(resumeArmed(1200, 1000)).toBe(true);
+    expect(resumeArmed(1000, 1000)).toBe(true);
+    expect(resumeArmed(900, 1000)).toBe(false); // began before the button appeared (on See progress)
+    expect(resumeArmed(null, 1000)).toBe(false); // no start: a synthetic click, or a touch that began elsewhere
+    expect(resumeArmed(1200, null)).toBe(false); // the volume does not offer it
+  });
+
+  it("resumePress: an armed press after the time window is accepted without needing the line", () => {
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 10_000 };
+    expect(resumePress(11_000, clock, 10_500, null, t)).toEqual({ accept: true, lineAt: null });
+  });
+
+  it("resumePress: a bare click (no start on the button) is refused and shows the line", () => {
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 1000 };
+    expect(resumePress(5000, clock, null, null, t)).toEqual({ accept: false, lineAt: 5000 });
+    expect(resumePress(5000, clock, 900, null, t)).toEqual({ accept: false, lineAt: 5000 }); // began before it appeared
+  });
+
+  it("resumePress: once the line shows, the next press 400 ms after it is accepted, bare or not; sooner is refused", () => {
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 1000 };
+    expect(resumePress(5100, clock, null, 5000, t)).toEqual({ accept: false, lineAt: 5000 }); // 100 ms: refused, line kept
+    expect(resumePress(5399, clock, null, 5000, t)).toEqual({ accept: false, lineAt: 5000 });
+    expect(resumePress(5400, clock, null, 5000, t)).toEqual({ accept: true, lineAt: null }); // 400 ms: accepted
+    expect(resumePress(5400, clock, 5300, 5000, t)).toEqual({ accept: true, lineAt: null }); // armed too
+  });
+
+  it("resumePress: an armed press inside the time window is refused and shows the line; the time guard still holds", () => {
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 10_000 };
+    expect(resumePress(10_200, clock, 10_100, null, t)).toEqual({ accept: false, lineAt: 10_200 });
+    // a line shown before the cover settled does not open the door before the time guard does
+    expect(resumePress(700, { openedAt: 0, resumeSince: 0 }, null, 200, t)).toEqual({ accept: false, lineAt: 200 });
+    expect(resumePress(940, { openedAt: 0, resumeSince: 0 }, null, 200, t)).toEqual({ accept: true, lineAt: null });
+    // no Resume drawing offered: never
+    expect(resumePress(9000, { openedAt: 0, resumeSince: null }, 8000, 100, t).accept).toBe(false);
+  });
+
+  it("A: an armed press is judged by when it began: begun inside the window, clicked after it, refused with the line", () => {
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 10_000 }; // the window ends at 10 400
+    expect(resumePress(10_450, clock, 10_350, null, t)).toEqual({ accept: false, lineAt: 10_450 });
+    expect(resumePress(10_500, clock, 10_400, null, t)).toEqual({ accept: true, lineAt: null }); // began at the end of it
+  });
+
+  it("B: once the line shows, every press waits 400 ms after it, armed or bare", () => {
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 10_000 };
+    // a first tap inside the window shows the line at 10 300; a second, armed tap past the window comes 150 ms later
+    expect(resumePress(10_300, clock, 10_290, null, t)).toEqual({ accept: false, lineAt: 10_300 });
+    expect(resumePress(10_450, clock, 10_440, 10_300, t)).toEqual({ accept: false, lineAt: 10_300 });
+    expect(resumePress(10_700, clock, 10_690, 10_300, t)).toEqual({ accept: true, lineAt: null }); // 400 ms after the line
+    expect(resumePress(10_700, clock, null, 10_300, t)).toEqual({ accept: true, lineAt: null }); // bare, the same
+  });
+
+  it("C: a press mark older than 1000 ms is treated as a bare click", () => {
+    expect(RESUME_MARK_MS).toBe(1000);
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 10_000 };
+    expect(resumePress(13_000, clock, 11_999, null, t)).toEqual({ accept: false, lineAt: 13_000 }); // 1001 ms old
+    expect(resumePress(13_000, clock, 12_000, null, t)).toEqual({ accept: true, lineAt: null }); // 1000 ms: still its own
+  });
+
+  it("a refused press says so, in a short line", () => {
+    expect(RESUME_AGAIN).toBe("Press again to resume drawing.");
+  });
+});

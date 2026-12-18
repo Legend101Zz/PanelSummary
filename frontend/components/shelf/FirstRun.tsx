@@ -1,48 +1,75 @@
 "use client";
 
-import { Button, Notice, StatusLine, CheckIcon, ProblemIcon, RetryIcon } from "@/components/ui";
+import { Button, Notice, PlusIcon, RetryIcon, Sfx, StatusLine, CheckIcon, ProblemIcon } from "@/components/ui";
 import type { ServerStatus } from "@/lib/api";
-import { FIRST_RUN_LEDE, sampleEstimateSentence, sampleRealSentence, workerStatusLine } from "@/lib/words";
+import { EMPTY_SHELF_HEADING, EMPTY_SHELF_LINE, EMPTY_SHELF_LINE_SHORT, limitsSentence, workerStatusLine } from "@/lib/words";
 import { OfflineGate } from "./OfflineGate";
 import { SampleCard } from "./SampleCard";
-import { UploadPanel } from "./UploadPanel";
+import { Plank, ShelfLabel, StandFrame } from "./Stand";
 import { useSample } from "./useSample";
-import { useUploadFlow } from "./useUploadFlow";
+import stand from "./stand.module.css";
 import styles from "./shelf.module.css";
 
 /**
- * The first run: ONE screen that replaces the empty shelf at /. Not a wizard and not a redirect.
- * Server status in one line (a full block only when something is wrong), the drop zone with every limit,
- * one sentence on cost and time of the sample run, and "Or read the sample first".
+ * The empty shelf (B2ShelfEmpty): ONE screen at /, not a wizard and not a redirect. The title, the server status in one line
+ * (a full block only when something is wrong), the limits, and the stand with an empty dotted slot, the "…" and the one
+ * orange action "Make your own manga" (to /upload). A quiet "Or read the sample first" while the feed does not exist.
+ * On a desktop the words stand on the shelf beside the slot; on a phone they come before the stand.
  */
 export function FirstRun({ status, onRefresh }: { status: ServerStatus | null | undefined; onRefresh: () => void }) {
-  const limits = status?.limits;
-  const flow = useUploadFlow(limits?.max_pdf_size_mb);
   const sample = useSample();
-  const estimate = sampleEstimateSentence(sample.facts);
   return (
-    <main id="main" className={styles.main}>
-      <StatusSummary status={status} onRefresh={onRefresh} />
-      {status !== null && flow.phase.kind === "error" && flow.phase.offline ? <OfflineGate onRetry={() => { flow.reset(); onRefresh(); }} /> : null}
-      <h1 className={styles.h1}>Your shelf</h1>
-      <p className={styles.lede}>{FIRST_RUN_LEDE}</p>
-      <div className={styles.firstGrid}>
-        <div className={styles.firstMain}>
-          <UploadPanel flow={flow} limits={limits} />
-          <p className={styles.costLine}>
-            For the sample book ({sample.book.pdfPages} PDF pages): {estimate ? `${estimate.charAt(0).toLowerCase()}${estimate.slice(1)} ` : ""}{sampleRealSentence(sample.facts)}
-          </p>
-        </div>
+    <main id="main" className={styles.emptyMain}>
+      {status === null ? <OfflineGate onRetry={onRefresh} checkAgain /> : null}
+      <h1 className={styles.h1}>My shelf</h1>
+      {status !== null ? <StatusSummary status={status} onRefresh={onRefresh} /> : null}
+      <p className={styles.limitsLine}>{limitsSentence(status?.limits)}</p>
+      <div className={styles.emptyIntro}>
+        <p className={styles.emptyHeading}>{EMPTY_SHELF_HEADING}</p>
+        <p className={styles.emptyLine}>{EMPTY_SHELF_LINE_SHORT}</p>
+        <Button href="/upload" variant="primary" fullWidth iconStart={<PlusIcon size={20} />}>
+          Make your own manga
+        </Button>
         <SampleCard sample={sample} />
       </div>
+      <StandFrame>
+        <section aria-labelledby="shelf-made" className={stand.section}>
+          <ShelfLabel id="shelf-made" />
+          <div className={stand.emptyRow}>
+            <span aria-hidden="true" className={stand.firstSlot}>
+              <span className={stand.firstPlus}>+</span>
+              <span className={stand.firstWord}>
+                <span className={stand.deskOnly}>{EMPTY_SHELF_HEADING}</span>
+                <span className={stand.phoneOnly}>Your first volume</span>
+              </span>
+            </span>
+            <div className={stand.emptyText}>
+              <span className={stand.deskOnly}>
+                <Sfx text="…" size={52} tilt={0} />
+              </span>
+              <span className={stand.phoneOnly}>
+                <Sfx text="…" size={44} tilt={0} />
+              </span>
+              <div className={styles.emptyWords}>
+                <p className={styles.emptyHeading}>{EMPTY_SHELF_HEADING}</p>
+                <p className={styles.emptyLine}>{EMPTY_SHELF_LINE}</p>
+                <Button href="/upload" variant="primary" size="lg" iconStart={<PlusIcon size={22} />}>
+                  Make your own manga
+                </Button>
+                <SampleCard sample={sample} />
+              </div>
+            </div>
+          </div>
+          <Plank />
+        </section>
+      </StandFrame>
     </main>
   );
 }
 
-/** One line: the server, the job runner and the key. A full block only for "not reachable" and "no key". */
-function StatusSummary({ status, onRefresh }: { status: ServerStatus | null | undefined; onRefresh: () => void }) {
+/** One line: the server, the job runner and the key. A full block only for "no key"; "not reachable" is the offline band. */
+function StatusSummary({ status, onRefresh }: { status: ServerStatus | undefined; onRefresh: () => void }) {
   if (status === undefined) return <StatusLine tone="wait">Checking the PanelSummary server</StatusLine>;
-  if (status === null) return <OfflineGate onRetry={onRefresh} checkAgain />;
   const items: { ok: boolean; text: string }[] = [
     { ok: true, text: "PanelSummary server reachable" },
     { ok: status.runner.running, text: status.runner.running ? "Job runner running" : "Job runner not running" },

@@ -1,0 +1,332 @@
+/* A volume on the stand (design notes shell-and-shelf.md B4, the round 4 shelf rules). Desktop values first,
+   the phone values (820 px and below) in the media query at the end. Spine colours are fixed: the same in light and dark. */
+
+.vol {
+  /* Fixed spine colours with no app token (B3, B4.2), the same in both themes. */
+  --sp-white: #FFFFFF;                 /* a book not drawn yet */
+  --sp-on-ink: #F4EFE3;                /* lettering and mark tile on the ink spine */
+  --sp-mark-panel: #FBF8F1;            /* the two light panels of the spine mark */
+  --sp-hatch: rgba(23, 20, 15, 0.22);  /* hatching on the torn spine */
+  /* The spine palette: lettering is fixed ink unless the spine is ink. */
+  --sp-fg: var(--app-fixed-ink);
+  --mk-tile: var(--app-fixed-ink);
+  --mk-panel: var(--sp-mark-panel);
+  /* the spine's width here: --w on a desktop, --w-phone on a phone (both written inline by the volume) */
+  --spine-w: var(--w);
+
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+  flex: none;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  text-align: center;
+  text-decoration: none;
+  transform-origin: 50% 100%;
+  transition: transform 170ms var(--app-ease), opacity 250ms;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ---- palettes ---- */
+.green { --sp-bg: var(--app-spine-green); }
+.sky { --sp-bg: var(--app-spine-sky); }
+.sun { --sp-bg: var(--app-spine-sun); }
+.cream { --sp-bg: var(--app-spine-cream); }
+.ink { --sp-bg: var(--app-spine-ink); --sp-fg: var(--sp-on-ink); --mk-tile: var(--sp-on-ink); --mk-panel: var(--app-spine-ink); }
+/* drawing: blank paper, inked from the bottom in sun */
+.paper { --sp-bg: var(--app-blank); }
+/* not drawn yet: white with a dashed outline and pencil-grey lettering */
+.blank { --sp-bg: var(--sp-white); --sp-fg: var(--app-pencil); }
+
+/* ---- the spine ---- */
+.body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: var(--spine-w);
+  height: var(--spine-h, 270px);
+  overflow: hidden;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: 3px 3px 0 0;
+  background: var(--sp-bg);
+  color: var(--sp-fg);
+  box-shadow: 4px 0 0 var(--app-shadow);
+  transition: box-shadow 170ms;
+}
+.blank .body { border-style: dashed; }
+
+/* Lift on hover and keyboard focus: up 12 px, tilt -2.5 deg, the shadow 4 -> 8 px, the tip word shows (170 ms). */
+/* The lifted volume and its tip go over its neighbours (a ribbon or a FWOOSH tag next to it). */
+.vol:hover,
+.vol:focus-visible { z-index: 2; }
+@media (hover: hover) {
+  .vol:hover { transform: translateY(-12px) rotate(-2.5deg); }
+  .vol:hover .body { box-shadow: 8px 6px 0 var(--app-shadow); }
+  .vol:hover .tip { opacity: 1; }
+}
+.vol:focus-visible { transform: translateY(-12px) rotate(-2.5deg); }
+.vol:focus-visible .body { box-shadow: 8px 6px 0 var(--app-shadow); }
+.vol:focus-visible .tip { opacity: 1; }
+/* The ring sits on the spine, so it tilts with it. */
+.vol.vol:focus-visible { outline: none; }
+.vol:focus-visible .body { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+
+/* Picked up (B7 .hole): the volume is off the shelf; its slot keeps its width and stays empty, so the row does not move. */
+.vol[data-out] { visibility: hidden; }
+
+/* The status tip above the spine (a Badge with a hard shadow). */
+.tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 14px);
+  z-index: 6;
+  /* --tip-shift keeps the tip inside the stand (set by the volume when it is pointed at or focused) */
+  transform: translateX(calc(-50% + var(--tip-shift, 0px)));
+  opacity: 0;
+  transition: opacity 120ms;
+  pointer-events: none;
+}
+.tip > * { box-shadow: 3px 3px 0 var(--app-shadow); }
+/* Over a drawing spine the tip clears the FWOOSH tag. */
+.paper .tip { bottom: calc(100% + 40px); }
+
+/* Lamp light on the top of the spine (night only: --app-lamp is clear by day). */
+.wash {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, var(--app-lamp), transparent 60%);
+}
+
+.markBand {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  border-bottom: 2px solid currentColor;
+}
+.mark { flex: none; display: block; width: 20px; height: 20px; }
+.markTile { fill: var(--mk-tile); }
+/* The first panel of the logo is orange: the mark, not an action. */
+.markFirst { fill: var(--app-action); }
+.markPanel { fill: var(--mk-panel); }
+.markRule { fill: none; stroke: var(--mk-tile); stroke-width: 2; stroke-linecap: round; }
+
+/* Page 1, cropped near its top. Blank until page 1 is drawn. */
+.pageBand {
+  position: relative;
+  z-index: 1;
+  display: block;
+  flex: none;
+  height: 34px;
+  border-bottom: 2px solid currentColor;
+  overflow: hidden;
+}
+.pageBand img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 14%; }
+
+/* Title (right) and surname (left), written down the spine. A long title keeps its start and loses its last columns:
+   the title is at most as wide as the whole columns that fit beside the surname column (20 px with its gap). A spine too
+   thin for one title column and the surname shows the title only. */
+.titles {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 1;
+  flex-direction: row-reverse;
+  justify-content: center;
+  gap: 3px;
+  min-height: 0;
+  padding: 8px 2px;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.title { --author-room: 0px; }
+.withAuthor > .title { --author-room: 20px; }
+@container (width < 35px) {
+  .withAuthor > .author { display: none; }
+  .withAuthor > .title { --author-room: 0px; }
+}
+.vt { writing-mode: vertical-rl; text-orientation: mixed; white-space: normal; }
+.title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: round(down, calc(100cqw - var(--author-room)), 1lh);
+  max-height: 100%;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  font-family: var(--app-font-display);
+  font-weight: 400;
+  font-size: 16px;
+  line-height: 1.1;
+  letter-spacing: 0.005em;
+}
+.author {
+  flex: none;
+  font-family: var(--app-font-ui);
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.15;
+  letter-spacing: 0.08em;
+}
+
+.foot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  height: 64px;
+  border-top: 2px solid currentColor;
+}
+.count { font-family: var(--app-font-num); font-weight: 400; font-size: 20px; line-height: 1; letter-spacing: 0.02em; }
+.footWord { font-family: var(--app-font-ui); font-weight: 700; font-size: 14px; line-height: 1.1; }
+
+/* ---- drawing now: inked from the bottom, a hatched strip above the ink line, the FWOOSH tag ---- */
+.inkUp {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 0;
+  height: calc(var(--inked, 0) * 100%);
+  border-top: 3px solid var(--app-fixed-ink);
+  background: var(--app-spine-sun);
+}
+.inkHatch {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--inked, 0) * 100% + 3px);
+  z-index: 0;
+  height: 10px;
+  background: repeating-linear-gradient(90deg, var(--app-fixed-ink) 0 2px, transparent 2px 7px);
+  opacity: 0.5;
+}
+.fwoosh {
+  position: absolute;
+  top: -26px;
+  left: 50%;
+  z-index: 3;
+  padding: 3px 6px 2px;
+  border: 2px solid var(--app-line);
+  background: var(--app-blank);
+  color: var(--app-fixed-ink);
+  box-shadow: 3px 3px 0 var(--app-shadow);
+  font-family: var(--app-font-display);
+  font-weight: 400;
+  font-size: 15px;
+  line-height: 1;
+  letter-spacing: 0.005em;
+  white-space: nowrap;
+  transform: translateX(-40%) rotate(-9deg);
+}
+
+/* ---- stopped: a sky ribbon behind the spine, showing above it ---- */
+.ribbon { position: absolute; top: -36px; left: 16px; z-index: -1; display: block; }
+.ribbonCloth { fill: var(--app-sky); stroke: var(--app-line); stroke-width: 2.5; stroke-linejoin: round; }
+.ribbonMark { fill: none; stroke: var(--app-line); stroke-width: 2.5; stroke-linecap: round; }
+
+/* ---- couldn't read the PDF: a torn, hatched spine with "?!" and the name ---- */
+.torn {
+  --torn: polygon(0% 0.0%,7% 4.2%,0% 8.3%,7% 12.5%,0% 16.7%,7% 20.8%,0% 25.0%,7% 29.2%,0% 33.3%,7% 37.5%,0% 41.7%,7% 45.8%,0% 50.0%,7% 54.2%,0% 58.3%,7% 62.5%,0% 66.7%,7% 70.8%,0% 75.0%,7% 79.2%,0% 83.3%,7% 87.5%,0% 91.7%,7% 95.8%,0% 100.0%,92% 100.0%,100% 95.8%,92% 91.7%,100% 87.5%,92% 83.3%,100% 79.2%,92% 75.0%,100% 70.8%,92% 66.7%,100% 62.5%,92% 58.3%,100% 54.2%,92% 50.0%,100% 45.8%,92% 41.7%,100% 37.5%,92% 33.3%,100% 29.2%,92% 25.0%,100% 20.8%,92% 16.7%,100% 12.5%,92% 8.3%,100% 4.2%,92% 0.0%);
+}
+/* No border and no box shadow: the outline is an ink layer cut to the torn shape, the shadow a drop shadow (also when lifted). */
+.vol .body.tornBody,
+.vol:hover .body.tornBody,
+.vol:focus-visible .body.tornBody {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  filter: drop-shadow(4px 0 0 var(--app-shadow));
+}
+.tornEdge { position: absolute; inset: 0; background: var(--app-line); clip-path: var(--torn); }
+.tornFill {
+  position: absolute;
+  inset: 3px 4px;
+  background-color: var(--app-spine-cream);
+  background-image: repeating-linear-gradient(-45deg, var(--sp-hatch) 0 2px, transparent 2px 8px);
+  clip-path: var(--torn);
+}
+.tornContent {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  height: 100%;
+  padding: 12px 6px 10px;
+  color: var(--app-fixed-ink);
+}
+.huh {
+  font-family: var(--app-font-display);
+  font-weight: 400;
+  font-size: 24px;
+  line-height: 1.08;
+  transform: rotate(-8deg);
+  text-shadow: 2px 2px 0 var(--app-spine-sky);
+}
+.fileName {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  font-family: var(--app-font-ui);
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+
+/* ---- the Add a book slot: a dashed empty spine, no shadow ---- */
+.vol .body.addBody,
+.vol:hover .body.addBody,
+.vol:focus-visible .body.addBody {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding-top: 18px;
+  border: 3px dashed var(--app-line);
+  background: transparent;
+  color: var(--app-ink);
+  box-shadow: none;
+}
+.plus { font-family: var(--app-font-display); font-weight: 400; font-size: 44px; line-height: 1; }
+/* Underlined: it is a link, and not by colour alone. */
+.addWord { font-family: var(--app-font-ui); font-weight: 700; font-size: 16px; line-height: 1.1; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+
+/* Reduced motion: no lift and no tilt; the tip word still shows. */
+@media (prefers-reduced-motion: reduce) {
+  .vol,
+  .body,
+  .tip { transition: none; }
+  .vol:hover,
+  .vol:focus-visible { transform: none; }
+}
+
+/* ---- phone ---- */
+@media (max-width: 820px) {
+  .vol { --spine-w: var(--w-phone); }
+  .body { height: var(--spine-h, 226px); }
+  .markBand { height: 26px; }
+  .mark { width: 18px; height: 18px; }
+  .pageBand { height: 30px; }
+  .title { font-size: 14px; }
+  .foot { height: 58px; }
+  .huh { font-size: 22px; }
+  .ribbon { left: 10px; }
+}

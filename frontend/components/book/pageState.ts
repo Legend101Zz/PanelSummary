@@ -1,0 +1,74 @@
+// Pure logic of the book page: which of the design's ten states to show, and the badge words of each.
+// No React, no DOM. The words come from the design notes (book-page.md section 6).
+import type { BookDetail, EditionDetail, EditionStatus } from "../../lib/api";
+
+export type BookPageState = "before" | "choose" | "review" | "drawing" | "ready1" | "stopped" | "partial" | "finished" | "unreadable" | "run-failed";
+
+export interface PageStateOpts {
+  /** The owner is choosing sections (the book is longer than one manga). Only matters when there is no edition. */
+  choosing: boolean;
+  /** Page 1 was accepted during this visit: the "PAGE 1 IS READY!" moment. Only matters while the run is active: it is ignored in the review state and after the run ends (finished, partial, stopped, run-failed). */
+  firstPageJustArrived: boolean;
+}
+
+type EditionForState = Pick<EditionDetail, "status" | "pages" | "page_total" | "provider_stop">;
+
+/** The one place that says what the page shows. Every edition status is handled; a new one must be added here (the `never` check). */
+export function bookPageState(book: Pick<BookDetail, "status">, edition: EditionForState | null, opts: PageStateOpts): BookPageState {
+  if (book.status === "failed") return "unreadable";
+  if (!edition) return opts.choosing ? "choose" : "before";
+  const status: EditionStatus = edition.status;
+  switch (status) {
+    case "awaiting_plan_review":
+      return "review";
+    case "queued":
+    case "understanding":
+    case "planning":
+    case "drawing":
+      return opts.firstPageJustArrived ? "ready1" : "drawing";
+    case "complete":
+      return "finished";
+    case "completed_with_failures":
+      return "partial";
+    case "cancelled":
+      return "stopped";
+    case "failed":
+      return edition.provider_stop || edition.pages.some((p) => p.status === "accepted") ? "stopped" : "run-failed";
+    default: {
+      // A status this code does not know yet: TypeScript fails here until it is added above. At run time, show it as drawing.
+      const unknown: never = status;
+      void unknown;
+      return "drawing";
+    }
+  }
+}
+
+export type BadgeTone = "plain" | "sky" | "sun" | "warn" | "ink";
+
+/**
+ * The badge of a state (book-page.md section 6). The tone is the look of the design's badge:
+ * dashed and clear = plain, sky-soft = sky, sun tint = sun (the Stopped badge), warning = warn, ink fill = ink.
+ * `missing` is the number of failed pages; "partial" says it ("Finished, 2 missing") when it is known.
+ */
+export function stateBadge(state: BookPageState, opts?: { missing?: number }): { text: string; tone: BadgeTone } {
+  switch (state) {
+    case "before": // 2a: dashed badge "Not drawn yet"
+    case "choose": // 2b: the same dashed badge
+    case "review": // no frame and no badge in the notes: the plain words
+      return { text: "Not drawn yet", tone: "plain" };
+    case "drawing": // 2c: sky-soft badge "Drawing now"
+      return { text: "Drawing now", tone: "sky" };
+    case "ready1": // 2d: the badge is still sky-soft "Drawing now"; "PAGE 1 IS READY!" is a starburst, not a badge
+      return { text: "Drawing now", tone: "sky" };
+    case "stopped": // 2e: badge "Stopped", background var(--tint-sun)
+      return { text: "Stopped", tone: "sun" };
+    case "partial": // 2f: ink badge "Finished, 2 missing"
+      return { text: opts?.missing ? `Finished, ${opts.missing} missing` : "Finished, some missing", tone: "ink" };
+    case "finished": // finished: ink badge "Finished"
+      return { text: "Finished", tone: "ink" };
+    case "unreadable": // 2g: card badge, 3px border, "Couldn’t read PDF"
+      return { text: "Couldn’t read PDF", tone: "warn" };
+    case "run-failed": // 2g phone: card badge, 3px border, "Run failed"
+      return { text: "Run failed", tone: "warn" };
+  }
+}

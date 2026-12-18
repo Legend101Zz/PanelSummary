@@ -3,7 +3,10 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { SvgPage } from "@/components/SvgPage";
+import { usePickUp } from "@/components/shelf/PickedVolume";
+import { Stand } from "@/components/shelf/Stand";
 import { listBooks, loadPage } from "@/lib/api";
+import type { EditionStatus, LibraryBook } from "@/lib/api";
 import { useTheme } from "@/lib/useTheme";
 import * as I from "@/components/ui/icons";
 import {
@@ -117,6 +120,50 @@ const BURSTS: Array<{ note: string } & StarburstProps> = [
   { note: "PAGE 1 IS READY! 360 x 210, 36, -5° (sun: only here)", text: "PAGE 1\nIS READY!", colour: "sun", size: 36, width: 360, height: 210, tilt: -5 },
   { note: "no box: grows around the word (21)", text: "DONE!", colour: "sky", size: 21 },
 ];
+
+/** A long shelf of mock volumes, every state, for the shelf rows and picking up from the last row. Mock ids: no page art. */
+const LONG_TITLES = [
+  "Four Tales", "Self-Reliance", "The Happy Prince and Other Tales", "On the Duty of Civil Disobedience", "Three Just So Stories",
+  "Thirteen Jataka Tales", "The Prince", "Meditations", "The Art of War", "Walden", "Leviathan", "Utopia", "The Republic",
+  "A Room of One's Own", "The Souls of Black Folk", "Common Sense", "On Liberty", "The Social Contract", "Candide", "Siddhartha",
+  "The Analects", "Tao Te Ching", "The Wealth of Nations", "The Origin of Species", "Frankenstein", "Dracula",
+  "The Time Machine", "Flatland", "Beowulf", "The Remarkable and Entirely True Adventures of a Very Long Book Title Indeed",
+];
+const LONG_STATES: Array<[EditionStatus | null, number, number]> = [
+  ["complete", 18, 18], ["drawing", 38, 12], ["cancelled", 56, 13], [null, 0, 0], ["complete", 35, 35], ["completed_with_failures", 8, 6],
+  ["failed", 24, 9], ["awaiting_plan_review", 12, 0], ["complete", 61, 61], ["planning", 0, 0],
+];
+const LONG_SHELF: LibraryBook[] = LONG_TITLES.map((title, i) => {
+  const [status, page_total, pages_accepted] = LONG_STATES[i % LONG_STATES.length];
+  const unreadable = i === 13;
+  return {
+    id: `mock${String(i).padStart(20, "0")}`,
+    title: unreadable ? "scanned-pages.pdf" : title,
+    author: unreadable ? "" : ["Hans Christian Andersen", "Ralph Waldo Emerson", "Oscar Wilde", "Henry David Thoreau", "Rudyard Kipling"][i % 5],
+    status: unreadable ? "failed" : "parsed",
+    error: null,
+    page_count: 100,
+    word_count: 20000,
+    section_count: 4,
+    parser: "pymupdf",
+    parse_job_id: null,
+    created_at: "2026-12-18T00:00:00Z",
+    latest_edition:
+      unreadable || status === null
+        ? null
+        : { id: `mocked${i}`, status, page_total, pages_accepted, provider_stop: status === "failed" ? { code: "PROVIDER_LIMIT" } : null },
+  };
+});
+
+function LongShelf() {
+  const { pickedId, pick, dialog } = usePickUp(LONG_SHELF);
+  return (
+    <>
+      <Stand books={LONG_SHELF} onPick={pick} outId={pickedId} />
+      {dialog}
+    </>
+  );
+}
 
 function Section({ n, title, note, children }: { n: number; title: string; note?: string; children: ReactNode }) {
   const id = `h-${title.replace(/\W+/g, "-")}`;
@@ -484,7 +531,11 @@ export function Gallery() {
         </div>
       </Section>
 
-      <Section n={21} title="At phone width" note="A 390 px column. Media queries follow the window, so narrow the window too; container sizes (the tone strip) follow this column.">
+      <Section n={21} title="A long shelf" note="30 mock volumes in every state, on as many planks as they need. Pick one up from the last row: the cover lands in the middle of the screen, Esc puts it back. Mock ids have no page art, so the covers show the blank sheet. Never press Resume drawing on a real book while checking: it starts a paid run (here it only fails: the edition ids are mock).">
+        <LongShelf />
+      </Section>
+
+      <Section n={22} title="At phone width" note="A 390 px column. Media queries follow the window, so narrow the window too; container sizes (the tone strip) follow this column.">
         <div className={styles.phone}>
           <ChapterLabel number="01" size={18} as="h3">Made by you</ChapterLabel>
           <div className={styles.row}>
