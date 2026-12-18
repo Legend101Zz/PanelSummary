@@ -46,7 +46,7 @@ export function PlanReview({
     <>
       <div className={styles.panel}>
         {scope ? <p className={styles.kick}>{scope}</p> : null}
-        <p className={styles.headline}>{stageLine("awaiting_plan_review", e.pages, total)}</p>
+        <h2 className={styles.headline}>{stageLine("awaiting_plan_review", e.pages, total)}</h2>
         <StepList className={styles.steps} steps={["Reading the book", "Planning the pages", "Checking the plan", "Drawing the pages"].map((label) => ({ label }))} current={2} />
         <p className={styles.reviewLead}>Nothing is drawn yet. Look at the plan, then draw the pages.</p>
       </div>
@@ -68,6 +68,14 @@ export function PlanReview({
       </div>
 
       <div className={styles.review}>
+        {e.book?.logline ? (
+          <section aria-labelledby="review-logline">
+            <h2 id="review-logline" className={styles.reviewHead}>
+              The story in one line
+            </h2>
+            <p className={styles.logline}>{e.book.logline}</p>
+          </section>
+        ) : null}
         {cast.length > 0 ? (
           <section aria-labelledby="review-cast">
             <h2 id="review-cast" className={styles.reviewHead}>

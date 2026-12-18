@@ -95,6 +95,30 @@ function Strip({ edition, total }: { edition: EditionDetail; total: number }) {
   );
 }
 
+/** "the model took too long" from "The model took too long", keeping a name ("MiniMax ...", "PDF ...") as it is. */
+function lowerFirst(s: string): string {
+  return /^(MiniMax|PanelSummary|PDF|OCR|I)\b/.test(s) || /^[A-Z]{2}/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
+}
+
+/**
+ * The page's one polite live region, in words (fix round 1): it exists from the first paint and only its text changes,
+ * so "Page 1 is ready." is announced when page 1 arrives. A failure is left to its alert note (one announcement per change);
+ * the run panel and the phone bar hold no polite region of their own.
+ */
+export function runLiveLine(state: RunState | "review", e: EditionDetail, stopping: boolean): string {
+  const total = e.page_total || e.pages.length;
+  if (state === "review") return stageLine("awaiting_plan_review", e.pages, total);
+  if (state === "drawing") return headlineOf(e, total, stopping);
+  if (state === "ready1") return stopping ? headlineOf(e, total, stopping) : "Page 1 is ready.";
+  if (state === "stopped") {
+    if (e.status === "failed" && e.provider_stop) return providerStopLines(e.provider_stop).title;
+    if (e.status === "failed") return "";
+    return stoppedLine(pageCounts(e.pages, total).drawn, total);
+  }
+  if (state === "partial" || state === "finished") return stageLine(e.status, e.pages, total);
+  return "";
+}
+
 /** The headline of a run: what is happening now. */
 function headlineOf(e: EditionDetail, total: number, stopping: boolean): string {
   const cov = e.coverage ?? {};
@@ -198,9 +222,6 @@ export function RunPanel(p: RunPanelProps) {
       return (
         <>
           <div className={styles.moment}>
-            <p className="sr-only" role="status">
-              Page 1 is ready.
-            </p>
             <Starburst
               text={"PAGE 1\nIS READY!"}
               colour="sun"
@@ -217,7 +238,7 @@ export function RunPanel(p: RunPanelProps) {
           {actionNotice}
           <div className={styles.progress}>
             <div className={styles.progressHead}>
-              <p className={styles.progressLine}>{headline}</p>
+              <h2 className={styles.progressLine}>{headline}</h2>
               {fwoosh ? <Sfx text="FWOOSH" size={18} /> : null}
             </div>
             <Strip edition={e} total={total} />
@@ -243,9 +264,7 @@ export function RunPanel(p: RunPanelProps) {
         <div className={styles.panel}>
           {scope ? <p className={styles.kick}>{scope}</p> : null}
           <div className={styles.statusHead}>
-            <p className={styles.headline} role="status">
-              {headline}
-            </p>
+            <h2 className={styles.headline}>{headline}</h2>
             {fwoosh ? <Sfx text="FWOOSH" size={p.narrow ? 18 : 22} /> : null}
           </div>
           <StepList className={styles.steps} steps={stepLabels.map((label) => ({ label }))} current={current} />
@@ -267,6 +286,10 @@ export function RunPanel(p: RunPanelProps) {
             )}
             {stopBtn}
           </div>
+        ) : !(page1Ready && p.canRead) ? (
+          // a phone before page 1: Stop stays here, never in the bar, so a paid button that later fills the bar
+          // ("Draw the pages" after the plan) never takes the place of Stop (RunBar)
+          <div className={styles.actions}>{stopBtn}</div>
         ) : null}
         {keeps}
         {placeHint}
@@ -281,8 +304,10 @@ export function RunPanel(p: RunPanelProps) {
     if (stop) {
       const lines = providerStopLines(stop, e.pages.filter((x) => x.status === "pending").length);
       note = (
-        <RunNote role="status" icon={<PauseIcon />} title={`${lines.title}.`} detail={lines.detail} inline>
-          {lines.plain} {lines.next}
+        // a phone leaves the title out (as the old page did) and the pages kept (the strip under the buttons says them),
+        // so Resume drawing is in the first screen and above the place the run bar's buttons held
+        <RunNote icon={<PauseIcon />} title={p.narrow ? undefined : `${lines.title}.`} detail={lines.detail} inline>
+          {p.narrow ? lines.what : lines.plain} {lines.next}
         </RunNote>
       );
     } else if (e.status === "failed") {
@@ -298,20 +323,33 @@ export function RunPanel(p: RunPanelProps) {
       );
     } else {
       note = (
-        <RunNote role="status" icon={<PauseIcon />} title={`${stoppedLine(drawn, total)}.`} inline>
+        <RunNote icon={<PauseIcon />} title={`${stoppedLine(drawn, total)}.`} inline>
           {stoppedNote(drawn, total)}
         </RunNote>
       );
     }
     const readStopped = cont ?? (drawn === 1 ? "Read the drawn page" : `Read the ${drawn} drawn pages`);
+    const took = tookSeconds(e);
+    const progress = (
+      <>
+        {total > 0 ? <Strip edition={e} total={total} /> : null}
+        {took !== null && took > 0 ? <p className={styles.soft}>Took {formatDuration(took)}.</p> : null}
+      </>
+    );
+    const actions = (
+      <div className={styles.actions}>
+        {resumeBtn("Resume drawing")}
+        {p.canRead ? read("secondary", readStopped) : null}
+      </div>
+    );
+    // A phone puts the buttons right under the note and the strip under them (as the old page did), so Resume drawing is
+    // in the first screen and high above the place the run bar's Read / Stop held a moment before (no paid button lands
+    // where a tap meant for Stop goes when the run stops)
     return (
       <>
         {note}
-        {total > 0 ? <Strip edition={e} total={total} /> : null}
-        <div className={styles.actions}>
-          {resumeBtn("Resume drawing")}
-          {p.canRead ? read("secondary", readStopped) : null}
-        </div>
+        {p.narrow ? actions : progress}
+        {p.narrow ? progress : actions}
         {actionNotice}
         {placeHint}
       </>
@@ -324,11 +362,16 @@ export function RunPanel(p: RunPanelProps) {
     const what = stage === "reading" ? "reading the book" : stage === "planning" ? "planning the pages" : "drawing the pages";
     const generic = `The model could not finish ${what}.`;
     const r = plainReason(e.error, generic);
+    const known = r.plain !== generic && !!e.error;
+    // the frame: "The run failed while planning the pages: MiniMax didn't answer." (the first sentence of the reason;
+    // any more of it goes under the title). An unknown reason: the stage only, the raw text behind Technical detail.
+    const [first, ...more] = known ? r.plain.split(/(?<=[.!?])\s+/) : [""];
+    const title = known ? `The run failed while ${what}: ${lowerFirst(first)}` : `The run failed while ${what}.`;
     return (
       <>
-        <RunNote role="alert" icon={<ProblemIcon />} title={`The run failed while ${what}.`} detail={r.detail}>
+        <RunNote role="alert" icon={<ProblemIcon />} title={title} detail={r.detail}>
           <p>
-            {r.plain === generic ? "" : `${r.plain} `}Press Try again. If it fails again, wait a few minutes.
+            {more.length ? `${more.join(" ")} ` : ""}Press Try again. If it fails again, wait a few minutes.
           </p>
         </RunNote>
         <div className={styles.actions}>{resumeBtn("Try again")}</div>
@@ -351,14 +394,14 @@ export function RunPanel(p: RunPanelProps) {
       const drawnWords = `${drawn.toLocaleString()} of ${plural(total, "page")} ${drawn === 1 ? "is" : "are"} drawn.`;
       const title = failedPages.length > 0 ? `${drawnWords} ${plural(failedPages.length, "page")} could not be drawn.` : drawnWords;
       partialNote = (
-        <RunNote role="status" icon={<ProblemIcon />} title={title} inline>
+        <RunNote icon={<ProblemIcon />} title={title} inline>
           {missing.length === 1 ? `Page ${missing[0]} is missing.` : `Pages ${listNumbers(missing)} are missing.`} The story still reads, with a gap.
         </RunNote>
       );
     } else {
       // every page is drawn, but the page checks left key points out
       partialNote = (
-        <RunNote role="status" icon={<ProblemIcon />} title="Every page is drawn." inline>
+        <RunNote icon={<ProblemIcon />} title="Every page is drawn." inline>
           The page checks left {plural(keyPointsLeft || 1, "key point")} out. See About this adaptation below.
         </RunNote>
       );
@@ -368,7 +411,7 @@ export function RunPanel(p: RunPanelProps) {
   const failures =
     failedPages.length > 0 ? (
       <div className={styles.failures}>
-        <Disclosure label={failedPages.length === 1 ? `Why page ${failedPages[0].page_number} could not be drawn` : "Why these pages could not be drawn"}>
+        <Disclosure label={failedPages.length === 1 ? `Why page ${failedPages[0].page_number} is missing` : "Why these pages are missing"}>
           <ul>
             {failedPages.map((pg) => {
               const r = plainReason(pg.error);
@@ -470,7 +513,10 @@ function Summary({ edition: e, total, preflight, scope }: { edition: EditionDeta
 
 /**
  * The phone's bottom bar while the run is going (carried note 3): the buttons and one line of status, nothing taller.
- * The PAGE 1 IS READY! burst stays in the page body.
+ * The PAGE 1 IS READY! burst stays in the page body. Before page 1 the bar holds the line and the turned-off button only:
+ * Stop drawing stays in the page body until page 1 is ready (2d), because the bar's place is where "Draw the pages"
+ * appears when a plan is ready, and a tap meant for Stop must never land on a paid button.
+ * The line is aria-hidden: the page's one live region (runLiveLine) says the same.
  */
 export function RunBar({
   edition: e,
@@ -498,22 +544,24 @@ export function RunBar({
   // the page's bar (Book.module.css .bar) holds these two: the line and the buttons
   return (
     <>
-      <p className={styles.barStatus} role="status">
+      <p className={styles.barStatus} aria-hidden="true">
         {line}
       </p>
       <div className={styles.barActions}>
         {page1Ready && canRead ? (
-          <Button variant="primary" size="sm" href={readHref}>
-            {readLabel}
-          </Button>
+          <>
+            <Button variant="primary" size="sm" href={readHref}>
+              {readLabel}
+            </Button>
+            <Button variant="secondary" size="sm" onClick={onStop} disabled={stopOff}>
+              {stopOff ? "Stopping" : "Stop drawing"}
+            </Button>
+          </>
         ) : (
           <Button variant="primary" size="sm" disabled>
             Page 1 not drawn yet
           </Button>
         )}
-        <Button variant="secondary" size="sm" onClick={onStop} disabled={stopOff}>
-          {stopOff ? "Stopping" : "Stop drawing"}
-        </Button>
       </div>
     </>
   );

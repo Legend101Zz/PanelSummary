@@ -103,8 +103,14 @@ describe("stateBadge", () => {
     expect(states.filter((s) => /PAGE 1/i.test(stateBadge(s).text))).toEqual([]);
   });
 
-  it("partial without a count, or with 0, says some are missing", () => {
-    expect(stateBadge("partial", { missing: 0 })).toEqual({ text: "Finished, some missing", tone: "ink" });
+  it("partial without a count says some are missing", () => {
+    expect(stateBadge("partial")).toEqual({ text: "Finished, some missing", tone: "ink" });
+    expect(stateBadge("partial", {})).toEqual({ text: "Finished, some missing", tone: "ink" });
+  });
+
+  it("partial with none missing (every page drawn, key points left out) says Finished", () => {
+    // completed_with_failures with every page accepted: the run note says "Every page is drawn."
+    expect(stateBadge("partial", { missing: 0 })).toEqual({ text: "Finished", tone: "ink" });
   });
 
   it("uses the typographic apostrophe", () => {

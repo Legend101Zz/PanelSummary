@@ -137,7 +137,8 @@ export function failedStage(e: Pick<EditionDetail, "error" | "has_plan" | "page_
   if (stage === "understanding") return "reading";
   if (stage === "plan") return "planning";
   if (stage === "drawing") return "drawing";
-  const text = e.error ?? "";
+  // a crash as the job runner records it starts with the exception name: "RuntimeError: plan failed after 2 attempts: ..."
+  const text = (e.error ?? "").replace(/^\w+(Error|Exception):\s*/, "");
   if (/^understanding/i.test(text)) return "reading";
   if (/^plan/i.test(text)) return "planning";
   if (/^draw|page \d+/i.test(text)) return "drawing";

@@ -75,6 +75,9 @@ describe("the stage of a failed run", () => {
     expect(failedStage({ ...base, provider_stop: { code: "PROVIDER_LIMIT", stage: "plan" } })).toBe("planning");
     expect(failedStage({ ...base, error: "understanding failed after 2 attempts" })).toBe("reading");
     expect(failedStage({ ...base, error: "plan failed after 2 attempts" })).toBe("planning");
+    // the job runner records a crash with the exception name first
+    expect(failedStage({ ...base, error: "RuntimeError: plan failed after 2 attempts: odd text" })).toBe("planning");
+    expect(failedStage({ ...base, error: "RuntimeError: understanding failed after 2 attempts: x" })).toBe("reading");
     expect(failedStage({ ...base, has_plan: true, page_total: 8, error: "boom" })).toBe("drawing");
     expect(failedStage(base)).toBe("reading");
   });

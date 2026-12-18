@@ -17,7 +17,8 @@ export function RunNote({
   className,
 }: {
   icon: ReactNode;
-  title: ReactNode;
+  /** The bold first sentence. A phone may leave it out (the provider stop); the rest then starts the note. */
+  title?: ReactNode;
   children?: ReactNode;
   detail?: string | null;
   role?: "status" | "alert";
@@ -32,14 +33,17 @@ export function RunNote({
       <div className={styles.runNoteBody}>
         {inline ? (
           <p>
-            <b>{title}</b>
-            {children ? <> {children}</> : null}
+            {title ? <b>{title}</b> : null}
+            {title && children ? " " : null}
+            {children}
           </p>
         ) : (
           <>
-            <p>
-              <b>{title}</b>
-            </p>
+            {title ? (
+              <p>
+                <b>{title}</b>
+              </p>
+            ) : null}
             {children ? <div>{children}</div> : null}
           </>
         )}

@@ -2,6 +2,7 @@
 
 import type { BookDetail } from "@/lib/api";
 import { Checkbox, Meter, NumberField, ProblemIcon, SegmentedControl, formatCount } from "@/components/ui";
+import { plural } from "@/lib/words";
 import { checkRange, limitState, pdfRange, toggleSection, usageOf, scopeOf, WHOLE_BOOK, type Choice } from "./bookLogic";
 import styles from "./Book.module.css";
 
@@ -113,47 +114,86 @@ export function ChooseSections({
   );
 }
 
-/** The live total of a choice, against the limits: the words and PDF pages meters, and the over-limit sentence (2b, "the bar turns peach"). */
-export function ChoiceTotals({ book, choice, limits }: { book: BookDetail; choice: Choice; limits: Limits | null }) {
+/** "3 sections chosen", "PDF pages 3\u201340" or "The whole book": what the choice holds, beside its total. */
+function chosenLine(book: BookDetail, choice: Choice): string {
+  if (choice.mode === "whole") return "The whole book";
+  if (choice.mode === "sections") return choice.sectionIds.length === 0 ? "No section chosen" : `${plural(choice.sectionIds.length, "section")} chosen`;
+  const scope = scopeOf(choice, book.page_count);
+  return scope && "pdf_page_from" in scope ? `PDF pages ${pdfRange(scope.pdf_page_from, scope.pdf_page_to)}` : "No PDF pages chosen";
+}
+
+/**
+ * The live total of a choice, against the limits, in the 2b frame's words: "10,730 of 17,500 words", "3 sections chosen",
+ * one sky meter, "6,770 words left under the limit." or "That is N words over the limit. Untick a section to go on."
+ * The PDF pages meter stays under it (that limit is real too; the frame has none). `compact` is the phone's bottom bar:
+ * the total and its meter only, plus the over sentence when the choice is over a limit.
+ */
+export function ChoiceTotals({
+  book,
+  choice,
+  limits,
+  compact = false,
+  id,
+}: {
+  book: BookDetail;
+  choice: Choice;
+  limits: Limits | null;
+  compact?: boolean;
+  /** For the Generate button in the bar to point at (aria-describedby): the totals say why it is off. */
+  id?: string;
+}) {
   if (!limits) return null;
   const scope = scopeOf(choice, book.page_count);
   const usage = usageOf(book, scope === undefined ? { section_ids: [] } : scope);
   const state = limitState(usage, limits);
+  const lessWhat = choice.mode === "sections" ? "Untick a section to go on." : "Choose fewer PDF pages to go on.";
+  const overWords = state.overWords > 0 ? `That is ${formatCount(state.overWords)} words over the limit. ${lessWhat}` : null;
+  const overPages = state.overPages > 0 ? `That is ${plural(state.overPages, "PDF page")} over the limit. ${lessWhat}` : null;
+  const wordsNote =
+    scope === undefined
+      ? choice.mode === "range"
+        ? "Enter a range of PDF pages."
+        : "Tick at least one section."
+      : (overWords ?? `${formatCount(limits.max_source_words - usage.words)} words left under the limit.`);
+  const total = `${usage.estimated ? "About " : ""}${formatCount(usage.words)} of ${formatCount(limits.max_source_words)} words`;
+  const head = (
+    <div className={compact ? styles.totalRow : styles.totalHead}>
+      <p className={styles.totalWords}>{total}</p>
+      <p className={styles.totalChosen}>{chosenLine(book, choice)}</p>
+    </div>
+  );
+  if (compact) {
+    // one short line, so the bar stays about 150 px tall (the words of what to do are on the page above)
+    const over = state.overWords > 0 ? `${formatCount(state.overWords)} words over the limit.` : state.overPages > 0 ? `${plural(state.overPages, "PDF page")} over the limit.` : null;
+    return (
+      <div className={styles.totalsBar} aria-live="polite" id={id}>
+        {head}
+        {/* the words are the head above; the meter is the picture of them, so it has no label of its own */}
+        <Meter className={styles.bareMeter} label="" valueText="" value={usage.words} limit={limits.max_source_words} />
+        {over ? (
+          <p className={styles.overNote}>
+            <ProblemIcon size={18} />
+            {over}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div className={styles.totals} aria-live="polite">
-      <Meter
-        label="Words"
-        value={usage.words}
-        limit={limits.max_source_words}
-        valueText={`${usage.estimated ? "about " : ""}${formatCount(usage.words)} of ${formatCount(limits.max_source_words)}`}
-        note={!state.inside && state.overWords > 0 ? `${formatCount(state.overWords)} words over the limit.` : undefined}
-      />
+      <div>
+        {head}
+        <Meter className={styles.bareMeter} label="" valueText="" value={usage.words} limit={limits.max_source_words} note={wordsNote} />
+      </div>
       <Meter
         label="PDF pages"
         value={usage.pages}
         limit={limits.max_pdf_pages}
         valueText={`${formatCount(usage.pages)} of ${formatCount(limits.max_pdf_pages)}`}
-        note={state.overPages > 0 ? `${formatCount(state.overPages)} pages over the limit.` : undefined}
+        note={overPages ?? undefined}
       />
-      {!state.inside && scope !== undefined ? (
-        <p className={styles.overNote}>
-          <ProblemIcon size={18} />
-          This choice is over the limit. Choose less to turn Generate on.
-        </p>
-      ) : null}
     </div>
   );
-}
-
-/** The choice in one line, for the phone's bottom bar: the words against the limit, or what to do next. */
-export function choiceLine(book: BookDetail, choice: Choice, limits: Limits | null): string {
-  const scope = scopeOf(choice, book.page_count);
-  if (scope === undefined) return choice.mode === "range" ? "Enter a range of PDF pages." : "Tick at least one section.";
-  const usage = usageOf(book, scope);
-  const words = `${usage.estimated ? "About " : ""}${formatCount(usage.words)}`;
-  if (!limits) return `${words} words chosen.`;
-  if (!limitState(usage, limits).inside) return "Over the limit: choose less.";
-  return `${words} of ${formatCount(limits.max_source_words)} words`;
 }
 
 export { WHOLE_BOOK };

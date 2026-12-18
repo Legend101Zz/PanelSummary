@@ -48,7 +48,9 @@ export type BadgeTone = "plain" | "sky" | "sun" | "warn" | "ink";
 /**
  * The badge of a state (book-page.md section 6). The tone is the look of the design's badge:
  * dashed and clear = plain, sky-soft = sky, sun tint = sun (the Stopped badge), warning = warn, ink fill = ink.
- * `missing` is the number of failed pages; "partial" says it ("Finished, 2 missing") when it is known.
+ * `missing` is the number of pages not drawn; "partial" says it ("Finished, 2 missing") when it is known, "Finished" when it
+ * is 0 (a run that ended with failures but drew every page: the run note says "Every page is drawn."), and "Finished, some
+ * missing" only when it is not known.
  */
 export function stateBadge(state: BookPageState, opts?: { missing?: number }): { text: string; tone: BadgeTone } {
   switch (state) {
@@ -62,7 +64,8 @@ export function stateBadge(state: BookPageState, opts?: { missing?: number }): {
       return { text: "Drawing now", tone: "sky" };
     case "stopped": // 2e: badge "Stopped", background var(--tint-sun)
       return { text: "Stopped", tone: "sun" };
-    case "partial": // 2f: ink badge "Finished, 2 missing"
+    case "partial": // 2f: ink badge "Finished, 2 missing"; every page drawn (key points left out) = "Finished"
+      if (opts?.missing === 0) return { text: "Finished", tone: "ink" };
       return { text: opts?.missing ? `Finished, ${opts.missing} missing` : "Finished, some missing", tone: "ink" };
     case "finished": // finished: ink badge "Finished"
       return { text: "Finished", tone: "ink" };

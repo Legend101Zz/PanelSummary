@@ -188,8 +188,10 @@ export function formatElapsed(totalSeconds: number): string {
 
 export interface ProviderStopLines {
   title: string;
-  /** What happened, in one sentence. */
+  /** What happened, with the pages kept. */
   plain: string;
+  /** What happened, without the pages kept (a phone shows them in the strip under the buttons). */
+  what: string;
   /** What to do next. */
   next: string;
   /** The provider's own words, for a person who wants them. */
@@ -200,28 +202,26 @@ export interface ProviderStopLines {
 export function providerStopLines(stop: ProviderStop, pendingPages = 0): ProviderStopLines {
   const kept = pendingPages > 0 ? ` The pages already drawn stay as they are, and ${plural(pendingPages, "page")} ${pendingPages === 1 ? "was" : "were"} not tried yet.` : " The pages already drawn stay as they are.";
   const detail = stop.message ? `${stop.type ? `${stop.type}: ` : ""}${stop.message}` : null;
+  const lines = (title: string, what: string, next: string): ProviderStopLines => ({ title, plain: what + kept, what, next, detail });
   switch (stop.code) {
     case "PROVIDER_LIMIT":
-      return {
-        title: "MiniMax stopped the drawing: usage limit reached",
-        plain: "MiniMax says the usage limit is reached (the plan limit or a short rate limit). Nothing more was sent, so nothing more was spent." + kept,
-        next: "Wait for the limit to reset, or add credits to the plan. Then press Resume drawing.",
-        detail,
-      };
+      return lines(
+        "MiniMax stopped the drawing: usage limit reached",
+        "MiniMax says the usage limit is reached (the plan limit or a short rate limit). Nothing more was sent, so nothing more was spent.",
+        "Wait for the limit to reset, or add credits to the plan. Then press Resume drawing.",
+      );
     case "PROVIDER_AUTH":
-      return {
-        title: "MiniMax did not accept the key or the plan",
-        plain: "MiniMax refused the request, so the drawing stopped. Nothing more was sent." + kept,
-        next: "Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.",
-        detail,
-      };
+      return lines(
+        "MiniMax did not accept the key or the plan",
+        "MiniMax refused the request, so the drawing stopped. Nothing more was sent.",
+        "Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.",
+      );
     default:
-      return {
-        title: "MiniMax was not answering",
-        plain: "MiniMax did not answer after several tries, so the drawing stopped. Nothing more was sent." + kept,
-        next: "Wait a few minutes. Then press Resume drawing.",
-        detail,
-      };
+      return lines(
+        "MiniMax was not answering",
+        "MiniMax did not answer after several tries, so the drawing stopped. Nothing more was sent.",
+        "Wait a few minutes. Then press Resume drawing.",
+      );
   }
 }
 

@@ -33,13 +33,13 @@ import { readButton, stageLine } from "@/lib/words";
 import { BottomBar, Button, Notice, PencilIcon, Skeleton, StepList, TextLink } from "@/components/ui";
 import { BookHero, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
-import { ChoiceTotals, ChooseSections, choiceLine } from "@/components/book/ChooseSections";
+import { ChoiceTotals, ChooseSections } from "@/components/book/ChooseSections";
 import { EstimateCard, UnreadableCard } from "@/components/book/EstimateCard";
 import { PlanReview, PlanReviewBarButton } from "@/components/book/PlanReview";
 import { PagesGrid } from "@/components/book/PagesGrid";
 import { ContinueNext, PartsList } from "@/components/book/Parts";
 import { About, Contents } from "@/components/book/ContentsAbout";
-import { RunBar, RunPanel, type Pending, type RunState } from "@/components/book/RunPanel";
+import { RunBar, RunPanel, runLiveLine, type Pending, type RunState } from "@/components/book/RunPanel";
 import { bookPageState } from "@/components/book/pageState";
 import {
   actionErrorText,
@@ -416,6 +416,9 @@ export default function BookPage() {
   const runBar = narrow && !!edition && active && !awaiting;
   const showBar = narrow && (choosing || !!(edition && awaiting) || runBar);
   const generateInBar = narrow && choosing;
+  // in the phone bar the live total right above Generate already says why it is off ("No section chosen", "500 words over
+  // the limit."), so the button points at it instead of adding a line under itself (the bar stays about 150 px tall)
+  const reasonInTotals = generateInBar && !!limits && (choiceIncomplete || !!overLimit);
 
   const generateButton = (
     <Button
@@ -428,7 +431,8 @@ export default function BookPage() {
       loading={pending === "generate"}
       accessibleName={pending === "generate" ? "Generate manga: starting" : undefined}
       disabled={generateOff}
-      why={generateOff ? offReason : undefined}
+      why={generateOff && !reasonInTotals ? offReason : undefined}
+      aria-describedby={generateOff && reasonInTotals ? "choice-total" : undefined}
       onClick={generate}
     >
       {pending === "generate" ? "Starting" : "Generate manga"}
@@ -455,9 +459,7 @@ export default function BookPage() {
     body = (
       <>
         <div className={styles.panel}>
-          <p className={styles.headline} role="status">
-            Reading the PDF
-          </p>
+          <h2 className={styles.headline}>Reading the PDF</h2>
           <StepList
             className={styles.steps}
             steps={[
@@ -486,7 +488,8 @@ export default function BookPage() {
         refusal={refusal}
         button={generateInBar ? null : generateButton}
         chooser={chooserOpen ? <ChooseSections book={book} choice={choice} onChange={setChoice} wholeBlocked={wholeBlocked} /> : null}
-        totals={chooserOpen ? <ChoiceTotals book={book} choice={choice} limits={limits} /> : null}
+        // a phone: the live total sits in the bottom bar above Generate (2b phone), not in the body
+        totals={chooserOpen && !narrow ? <ChoiceTotals book={book} choice={choice} limits={limits} /> : null}
         toggle={
           chooserOpen ? null : (
             <Button variant="quiet" size="sm" className={styles.chooseToggle} onClick={openChooser}>
@@ -526,8 +529,25 @@ export default function BookPage() {
 
   const barReadLabel = lastRead !== null && lastRead > 1 ? readLabel : pageState === "ready1" ? "Read it now" : "Read the drawn pages";
 
+  // The page's one polite live region. It is there from the first paint and only its text changes, so a change (page 1
+  // is ready, the plan is ready, the run stopped) is announced once. The headings and the phone bar's line are not live.
+  const liveLine =
+    pageState === "reading"
+      ? "Reading the PDF"
+      : edition && awaiting
+        ? runLiveLine("review", edition, stopping)
+        : edition && runState
+          ? runLiveLine(runState, edition, stopping)
+          : "";
+  // The Pages section is for drawn pages (frames: drawing, ready1, partial, finished; kept in stopped, which has pages to
+  // read). The plan review lists its pages in the plan; a run that failed before any page has none.
+  const showPages = !!edition && pageState !== "unreadable" && pageState !== "review" && !(pageState === "run-failed" && edition.pages.length === 0);
+
   return (
     <main id="main" className={styles.main} data-state={pageState}>
+      <p className="sr-only" role="status">
+        {liveLine}
+      </p>
       <BookHero book={book} edition={edition} state={pageState} coverSvg={coverSvg}>
         {body}
         {edition && !awaiting && parts && showParts(parts.parts) ? <PartsList bookId={bookId} parts={parts} /> : null}
@@ -541,7 +561,7 @@ export default function BookPage() {
         ) : null}
       </BookHero>
 
-      {edition && pageState !== "unreadable" ? (
+      {edition && showPages ? (
         <PagesGrid
           bookId={bookId}
           edition={edition}
@@ -563,14 +583,12 @@ export default function BookPage() {
           <div className={styles.bar} data-bar="true">
             {choosing ? (
               <>
-                <p className={styles.barStatus} role="status">
-                  {choiceLine(book, choice, limits)}
-                </p>
+                <ChoiceTotals book={book} choice={choice} limits={limits} compact id="choice-total" />
                 {generateButton}
               </>
             ) : edition && awaiting ? (
               <>
-                <p className={styles.barStatus} role="status">
+                <p className={styles.barStatus} aria-hidden="true">
                   {stageLine("awaiting_plan_review", edition.pages, edition.page_total || edition.pages.length)}
                 </p>
                 <PlanReviewBarButton pending={pending} onApprove={approve} />

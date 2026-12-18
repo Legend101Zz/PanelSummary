@@ -99,6 +99,13 @@ describe("BookHero", () => {
     expect(html).toMatch(/height:\s*33\.3\d*%/);
   });
 
+  it("partial with every page drawn: the badge says Finished, not missing", () => {
+    const e = edition("completed_with_failures", 8, 8);
+    const html = render(book(), "partial", e);
+    expect(html).toContain("Finished");
+    expect(html).not.toMatch(/missing/i);
+  });
+
   it("stopped: a ribbon hangs from the volume; the badge says Stopped", () => {
     const html = render(book(), "stopped", edition("cancelled", 18, 6));
     expect(html).toContain('data-ribbon="true"');
