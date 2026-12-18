@@ -47,7 +47,7 @@ export type BadgeTone = "plain" | "sky" | "sun" | "warn" | "ink";
 
 /**
  * The badge of a state (book-page.md section 6). The tone is the look of the design's badge:
- * dashed and clear = plain, sky-soft = sky, sun yellow = sun (only the page 1 moment), warning = warn, ink fill = ink.
+ * dashed and clear = plain, sky-soft = sky, sun tint = sun (the Stopped badge), warning = warn, ink fill = ink.
  * `missing` is the number of failed pages; "partial" says it ("Finished, 2 missing") when it is known.
  */
 export function stateBadge(state: BookPageState, opts?: { missing?: number }): { text: string; tone: BadgeTone } {
@@ -58,10 +58,10 @@ export function stateBadge(state: BookPageState, opts?: { missing?: number }): {
       return { text: "Not drawn yet", tone: "plain" };
     case "drawing": // 2c: sky-soft badge "Drawing now"
       return { text: "Drawing now", tone: "sky" };
-    case "ready1": // 2d: the sun-yellow moment, the burst "PAGE 1 / IS READY!"
-      return { text: "PAGE 1 IS READY!", tone: "sun" };
-    case "stopped": // 2e: badge "Stopped" (tint-sun in the frame, a warning here)
-      return { text: "Stopped", tone: "warn" };
+    case "ready1": // 2d: the badge is still sky-soft "Drawing now"; "PAGE 1 IS READY!" is a starburst, not a badge
+      return { text: "Drawing now", tone: "sky" };
+    case "stopped": // 2e: badge "Stopped", background var(--tint-sun)
+      return { text: "Stopped", tone: "sun" };
     case "partial": // 2f: ink badge "Finished, 2 missing"
       return { text: opts?.missing ? `Finished, ${opts.missing} missing` : "Finished, some missing", tone: "ink" };
     case "finished": // finished: ink badge "Finished"

@@ -82,8 +82,8 @@ describe("stateBadge", () => {
     ["choose", "Not drawn yet", "plain"],
     ["review", "Not drawn yet", "plain"],
     ["drawing", "Drawing now", "sky"],
-    ["ready1", "PAGE 1 IS READY!", "sun"],
-    ["stopped", "Stopped", "warn"],
+    ["ready1", "Drawing now", "sky"],
+    ["stopped", "Stopped", "sun"],
     ["partial", "Finished, some missing", "ink"],
     ["finished", "Finished", "ink"],
     ["unreadable", "Couldn\u2019t read PDF", "warn"],
@@ -97,9 +97,14 @@ describe("stateBadge", () => {
     expect(stateBadge("partial", { missing: 2 })).toEqual({ text: "Finished, 2 missing", tone: "ink" });
   });
 
-  it("only ready1 is sun", () => {
+  it("only stopped is sun, and no badge says PAGE 1 IS READY! (that is a starburst)", () => {
     const states: BookPageState[] = cases.map((c) => c[0]);
-    expect(states.filter((s) => stateBadge(s).tone === "sun")).toEqual(["ready1"]);
+    expect(states.filter((s) => stateBadge(s).tone === "sun")).toEqual(["stopped"]);
+    expect(states.filter((s) => /PAGE 1/i.test(stateBadge(s).text))).toEqual([]);
+  });
+
+  it("partial without a count, or with 0, says some are missing", () => {
+    expect(stateBadge("partial", { missing: 0 })).toEqual({ text: "Finished, some missing", tone: "ink" });
   });
 
   it("uses the typographic apostrophe", () => {
