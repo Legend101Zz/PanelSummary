@@ -7,7 +7,7 @@ export type BookPageState = "before" | "choose" | "review" | "drawing" | "ready1
 export interface PageStateOpts {
   /** The owner is choosing sections (the book is longer than one manga). Only matters when there is no edition. */
   choosing: boolean;
-  /** Page 1 was accepted during this visit: the "PAGE 1 IS READY!" moment. Only matters while the run is active. */
+  /** Page 1 was accepted during this visit: the "PAGE 1 IS READY!" moment. Only matters while the run is active: it is ignored in the review state and after the run ends (finished, partial, stopped, run-failed). */
   firstPageJustArrived: boolean;
 }
 

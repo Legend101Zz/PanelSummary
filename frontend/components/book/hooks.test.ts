@@ -22,23 +22,24 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/** Block comments and whole-line or trailing // comments are not button text. Quoted strings stay. */
+/** Comments are not button text. A comment marker inside a quoted string is not a comment: strings are matched first and kept. */
 function withoutComments(src: string): string {
-  return src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\w])\/\/[^\n]*/g, "$1");
+  const str = /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)/.source;
+  return src.replace(new RegExp(`${str}|\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*`, "g"), (m, kept) => kept ?? " ");
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The literal is button text: a JSX child (`>Generate manga<`, whitespace allowed), a lone string child, or a string in a ternary that is the child. */
+/**
+ * The literal is button text: a JSX child (`>Generate manga<`, whitespace allowed), or any quoted string that is exactly the words
+ * (double, single or backtick quotes; not an aria-label), wherever it sits: a lone child, either side of a ternary, after `&&`, a constant.
+ * Longer strings such as the accessible name "Generate manga: starting" are not an exact match and do not count.
+ */
 function isButtonText(src: string, literal: string): boolean {
   const lit = escape(literal);
-  const code = withoutComments(src);
-  return [
-    new RegExp(`>\\s*${lit}\\s*<`), // JSX text
-    new RegExp(`\\{\\s*"${lit}"\\s*\\}`), // {"Generate manga"}
-    new RegExp(`[?:]\\s*"${lit}"\\s*\\}`), // {cond ? "Starting" : "Generate manga"}
-    new RegExp(`[?:]\\s*"${lit}"\\s*\\)\\s*\\}`), // {cond ? ("Starting") : ("Generate manga")}
-  ].some((re) => re.test(code));
+  // An aria-label is not button text, even when it is exactly the words.
+  const code = withoutComments(src).replace(/aria-label\s*=\s*\{?\s*("[^"\n]*"|'[^'\n]*'|`[^`]*`)/g, " ");
+  return new RegExp(`>\\s*${lit}\\s*<`).test(code) || new RegExp(`(["'\`])${lit}\\1`).test(code);
 }
 
 const filesWith = (literal: string): string[] =>
@@ -54,7 +55,22 @@ describe("the matcher", () => {
     expect(isButtonText('<Button>{"Generate manga"}</Button>', "Generate manga")).toBe(true);
     expect(isButtonText('<Button>{p ? "Starting" : "Generate manga"}</Button>', "Generate manga")).toBe(true);
   });
-  it("ignores comments, aria-labels and longer sentences", () => {
+  it("counts the literal first in a ternary, after &&, in single quotes and in backticks", () => {
+    expect(isButtonText('<Button>{pending ? "Generate manga" : "Starting"}</Button>', "Generate manga")).toBe(true);
+    expect(isButtonText('<Button>{pending ? "Generate manga" : null}</Button>', "Generate manga")).toBe(true);
+    expect(isButtonText('{ready && "Generate manga"}', "Generate manga")).toBe(true);
+    expect(isButtonText("<Button>{p ? 'Starting' : 'Generate manga'}</Button>", "Generate manga")).toBe(true);
+    expect(isButtonText("<Button>{`Generate manga`}</Button>", "Generate manga")).toBe(true);
+    expect(isButtonText('const LABEL = "Retry failed pages";', "Retry failed pages")).toBe(true);
+  });
+  it("does not take a comment marker inside a string for a comment", () => {
+    expect(isButtonText('const a = "/*"; <Button>{"Generate manga"}</Button>; const b = "*/";', "Generate manga")).toBe(true);
+    expect(isButtonText('const url = "http://x"; <Button>{"Generate manga"}</Button>', "Generate manga")).toBe(true);
+  });
+  it("ignores comments, aria-labels, accessible names and longer sentences", () => {
+    expect(isButtonText('<Button accessibleName={p ? "Generate manga: starting" : undefined}>Go</Button>', "Generate manga")).toBe(false);
+    expect(isButtonText("<Button accessibleName='Generate manga: starting'>Go</Button>", "Generate manga")).toBe(false);
+    expect(isButtonText('// "Generate manga"\n/* \'Generate manga\' */', "Generate manga")).toBe(false);
     expect(isButtonText('// <b>Generate manga</b>\n/* {"Generate manga"} */', "Generate manga")).toBe(false);
     expect(isButtonText('<Button aria-label="Generate manga">Go</Button>', "Generate manga")).toBe(false);
     expect(isButtonText('<Button accessibleName={p ? "Generate manga: starting" : undefined}>Go</Button>', "Generate manga")).toBe(false);
