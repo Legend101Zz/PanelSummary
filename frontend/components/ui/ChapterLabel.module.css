@@ -1,0 +1,38 @@
+/* The slashed chapter label (design notes components.md section 25): an ink plate cut by a slanted edge,
+   the Anton number and the Dela title on it, and a sky slash beside it. The size is the font size. */
+.label { display: flex; align-items: stretch; min-width: 0; }
+.plate {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 7px 36px 7px 16px;
+  background: var(--app-ink);
+  color: var(--app-paper);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 20px) 100%, 0 100%);
+}
+.num {
+  flex: none;
+  font-family: var(--app-font-num);
+  font-weight: 400;
+  font-size: 1em;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+.title {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--app-font-display);
+  font-weight: 400;
+  font-size: 1em;
+  line-height: 1.1;
+  letter-spacing: 0.005em;
+  overflow-wrap: anywhere;
+}
+.slash {
+  flex: none;
+  width: 32px;
+  margin-left: -12px;
+  background: var(--app-sky);
+  clip-path: polygon(20px 0, 32px 0, 12px 100%, 0 100%);
+}

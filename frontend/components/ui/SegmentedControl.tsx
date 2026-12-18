@@ -22,7 +22,7 @@ export interface SegmentedControlProps<V extends string = string> {
   className?: string;
 }
 
-/** One choice out of a few. Real radio inputs: arrow keys work. The chosen option has a check as well as the fill. */
+/** One choice out of a few (design B `.seg`). Real radio inputs: arrow keys work. The chosen option is filled with ink and has a check. */
 export function SegmentedControl<V extends string = string>({ name, legend, options, value, onChange, className }: SegmentedControlProps<V>) {
   const uid = useId();
   return (
@@ -44,7 +44,7 @@ export function SegmentedControl<V extends string = string>({ name, legend, opti
               onChange={() => onChange(o.value)}
             />
             <span className={styles.row}>
-              {chosen ? <CheckIcon size={16} strokeWidth={2.75} /> : null}
+              {chosen ? <CheckIcon size={18} strokeWidth={3} /> : null}
               {o.label}
             </span>
             {off ? (

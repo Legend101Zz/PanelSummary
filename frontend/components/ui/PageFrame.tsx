@@ -1,16 +1,17 @@
 import type { ReactNode } from "react";
-import { ProblemIcon } from "./icons";
 import { cx } from "./cx";
+import motifs from "./motifs.module.css";
 import styles from "./PageFrame.module.css";
 
 export type PageFrameState = "drawn" | "drawing" | "waiting" | "failed" | "blank";
 
 export interface PageFrameProps {
   /**
-   * drawn: the art (children), 1 px page edge on light, none on graphite.
-   * drawing: dense screentone in a 3 px action frame. waiting: fine screentone in a 1.5 px edge.
-   * failed: coral with an on-fill diagonal and a problem icon.
-   * blank: a cover with no art: a plain sheet, solid 1 px edge, no text, no screentone.
+   * drawn: the art (children) on the page paper with a 2 px ink edge.
+   * drawing: screen tone on sky soft in a 3 px ink frame, with speed lines.
+   * waiting: an empty slot with a dashed soft edge.
+   * failed: a torn, hatched card with "?!".
+   * blank: a cover with no art: the blank sheet with a dashed pencil edge, no text, no tone.
    */
   state: PageFrameState;
   /** drawn: the page art (an <svg> or <img> that fills the frame). Never restyle it. */
@@ -22,25 +23,19 @@ export interface PageFrameProps {
   className?: string;
 }
 
-/** The frame is as wide as its container: set the width on the container. Always 2:3. */
+/** A design B page slot. The frame is as wide as its container: set the width on the container. Always 2:3. */
 export function PageFrame({ state, children, variant = "thumbnail", label, className }: PageFrameProps) {
   return (
     <span
-      className={cx(styles.frame, styles[state], className)}
+      className={cx(styles.frame, styles[state], state === "drawing" && motifs.tone, state === "failed" && motifs.hatch, className)}
       data-variant={variant}
       role={label ? "img" : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
     >
       {state === "drawn" ? <span className={styles.art}>{children}</span> : null}
-      {state === "failed" ? (
-        <>
-          <svg className={styles.diag} viewBox="0 0 10 10" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-            <path d="M0 10L10 0" />
-          </svg>
-          <ProblemIcon size={24} />
-        </>
-      ) : null}
+      {state === "drawing" ? <span className={cx(motifs.burst, styles.burst)} /> : null}
+      {state === "failed" ? <span className={styles.huh}>?!</span> : null}
     </span>
   );
 }

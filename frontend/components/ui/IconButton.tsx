@@ -7,13 +7,13 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   label: string;
   /** The icon (an element from icons.tsx). */
   icon: ReactNode;
-  /** A toggle: true = on (filled). Sets aria-pressed. */
+  /** A toggle: true = on (ink fill). Sets aria-pressed. */
   pressed?: boolean;
   /** A button that opens a menu or a panel. Sets aria-expanded. */
   expanded?: boolean;
 }
 
-/** 44 x 44 px square with a 2 px edge. */
+/** 48 x 44 px with a 3 px ink outline and a 3 px hard shadow. */
 export function IconButton({ label, icon, pressed, expanded, className, type = "button", ...rest }: IconButtonProps) {
   return (
     <button {...rest} type={type} className={cx(styles.btn, className)} aria-label={label} aria-pressed={pressed} aria-expanded={expanded}>

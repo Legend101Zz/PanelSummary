@@ -1,3 +1,4 @@
+/* The fixed bar on a phone: card ground, a 3 px ink rule on top (like the tab bar). */
 .bar {
   position: fixed;
   left: 0;
@@ -6,8 +7,8 @@
   z-index: 20;
   padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
   box-sizing: border-box;
-  border-top: var(--app-line-control) solid var(--app-line);
-  background: var(--app-surface);
+  border-top: var(--app-border) solid var(--app-line);
+  background: var(--app-card);
   display: flex;
   flex-direction: column;
   gap: 8px;

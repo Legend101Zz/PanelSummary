@@ -1,4 +1,5 @@
-/* A manga page at a small size: always 2:3. The page art inside is never restyled. */
+/* A manga page at a small size (design notes components.md section 19, page slots): always 2:3, square corners.
+   The page art inside is never restyled; it always sits on the page paper. */
 .frame {
   position: relative;
   display: block;
@@ -6,29 +7,29 @@
   aspect-ratio: 2 / 3;
   box-sizing: border-box;
   overflow: hidden;
-  border-radius: var(--app-radius-range);
 }
 .art { display: block; width: 100%; height: 100%; }
 .art > * { display: block; width: 100%; height: 100%; }
 
-.drawn { border: var(--app-line-hair) solid var(--app-page-edge); background: transparent; }
+.drawn { border: 2px solid var(--app-line); background: var(--app-page-paper); box-shadow: var(--app-glow); }
 
-/* Screentone: round dots in --app-tone. Dense = the one drawing now. Fine = waiting. */
-.drawing {
-  border: var(--app-line-now) solid var(--app-action);
-  background-color: var(--app-surface);
-  background-image: radial-gradient(circle at 2.5px 2.5px, var(--app-tone) 0, var(--app-tone) 1.9px, transparent 2.1px);
-  background-size: 5px 5px;
-}
-.waiting {
-  border: var(--app-line-seg) solid var(--app-line-strong);
-  background-color: var(--app-surface);
-  background-image: radial-gradient(circle at 3px 3px, var(--app-tone) 0, var(--app-tone) 0.95px, transparent 1.15px);
-  background-size: 6px 6px;
-}
-.failed { border: var(--app-line-hair) solid var(--app-line-strong); background: var(--app-needs-you); color: var(--app-on-fill); display: flex; align-items: center; justify-content: center; }
-.failed .diag { position: absolute; inset: 0; width: 100%; height: 100%; }
-.failed .diag path { stroke: var(--app-on-fill); stroke-width: 1.5; vector-effect: non-scaling-stroke; fill: none; }
+/* Drawing now: screen tone on sky soft, a 3 px ink frame, speed lines behind. (motifs.tone adds the dots.) */
+.drawing { isolation: isolate; border: var(--app-border) solid var(--app-line); background-color: var(--app-sky-soft); }
+.burst { position: absolute; inset: -60%; z-index: -1; pointer-events: none; }
 
-/* A cover with no art yet: a plain sheet with a solid edge. No text, no screentone. */
-.blank { border: var(--app-line-hair) solid var(--app-line); background: var(--app-blank); }
+/* Not drawn yet: an empty slot, dashed. */
+.waiting { border: 2px dashed var(--app-ink2); background: transparent; }
+
+/* Could not be drawn: torn left and right edges, hatched card, "?!". (motifs.hatch adds the lines.) */
+.failed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--app-border) solid var(--app-line);
+  background-color: var(--app-card);
+  clip-path: polygon(0% 0.0%, 7% 4.2%, 0% 8.3%, 7% 12.5%, 0% 16.7%, 7% 20.8%, 0% 25.0%, 7% 29.2%, 0% 33.3%, 7% 37.5%, 0% 41.7%, 7% 45.8%, 0% 50.0%, 7% 54.2%, 0% 58.3%, 7% 62.5%, 0% 66.7%, 7% 70.8%, 0% 75.0%, 7% 79.2%, 0% 83.3%, 7% 87.5%, 0% 91.7%, 7% 95.8%, 0% 100.0%, 92% 100.0%, 100% 95.8%, 92% 91.7%, 100% 87.5%, 92% 83.3%, 100% 79.2%, 92% 75.0%, 100% 70.8%, 92% 66.7%, 100% 62.5%, 92% 58.3%, 100% 54.2%, 92% 50.0%, 100% 45.8%, 92% 41.7%, 100% 37.5%, 92% 33.3%, 100% 29.2%, 92% 25.0%, 100% 20.8%, 92% 16.7%, 100% 12.5%, 92% 8.3%, 100% 4.2%, 92% 0.0%);
+}
+.huh { font-family: var(--app-font-display); font-weight: 400; font-size: 24px; line-height: 1; color: var(--app-ink); }
+
+/* A cover with no art yet: the blank sheet with a dashed pencil edge (fixed colours). No text, no tone. */
+.blank { border: 2px dashed var(--app-pencil); background: var(--app-blank); }

@@ -34,9 +34,10 @@ function Diagonal() {
 }
 
 /**
- * One segment per planned page. A picture with a text alternative: the Pages grid holds the page links.
- * drawn = solid ink, drawing now = dense tone in a 3 px action frame, waiting = fine tone in an edge,
- * could not be drawn = coral with a diagonal. Rows of 20 on a phone; the drawing and failed segments stay easy to find at 60 pages.
+ * One square per planned page (design B tone strip). A picture with a text alternative: the Pages grid holds the page links.
+ * drawn = solid ink, drawing now = sky with an ink edge (it blinks slowly; still with reduced motion),
+ * waiting = an outline, could not be drawn = hatched with an ink edge. Rows of 20 on a phone; the drawing and failed
+ * squares stay easy to find at 60 pages.
  */
 export function ToneStrip({ segments, indeterminate = false, legend = true, showSummary = false, label, className }: ToneStripProps) {
   const unknown = indeterminate || segments.length === 0;

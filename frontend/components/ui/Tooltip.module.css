@@ -1,3 +1,4 @@
+/* A tip as a design B tip badge: card, 2 px ink line, 3 px hard shadow, no arrow. */
 .root { position: relative; display: inline-flex; }
 .tip {
   position: absolute;
@@ -6,13 +7,15 @@
   bottom: calc(100% + 10px);
   width: max-content;
   max-width: 280px;
-  padding: 8px 12px;
-  border-radius: var(--app-radius-input);
-  background: var(--app-note);
-  color: var(--app-on-note);
-  font-size: 15px;
+  padding: 4px 10px;
+  box-sizing: border-box;
+  border: 2px solid var(--app-line);
+  border-radius: 4px;
+  background: var(--app-card);
+  color: var(--app-ink);
+  box-shadow: 3px 3px 0 var(--app-shadow);
+  font-size: 16px;
   font-weight: 700;
   line-height: 1.3;
   pointer-events: none;
 }
-.tip::after { content: ""; position: absolute; left: 20px; top: 100%; border: 6px solid transparent; border-top-color: var(--app-note); }

@@ -1,13 +1,15 @@
+/* A panel (design notes components.md section 3): card ground, a 3 px ink outline, a 6 px hard shadow, no radius. */
 .card {
-  --card-pad-x: 32px;
+  --card-pad-x: 26px;
   display: block;
   box-sizing: border-box;
-  padding: 28px var(--card-pad-x);
-  border: var(--app-line-control) solid var(--app-line);
-  border-radius: var(--app-radius-card);
-  background: var(--app-surface);
-  color: var(--app-text);
+  padding: 22px var(--card-pad-x) 26px;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: 0;
+  background: var(--app-card);
+  color: var(--app-ink);
+  box-shadow: 6px 6px 0 var(--app-shadow);
   overflow: hidden;
 }
-.narrow { --card-pad-x: 18px; padding: 18px; }
-@media (max-width: 767px) { .card { --card-pad-x: 18px; padding: 18px; } }
+.narrow { --card-pad-x: 18px; padding: 16px 18px; }
+@media (max-width: 767px) { .card { --card-pad-x: 16px; padding: 16px; } }

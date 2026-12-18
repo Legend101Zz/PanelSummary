@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CheckIcon, StepNextIcon, StepNowIcon } from "./icons";
+import { CheckIcon, PencilIcon } from "./icons";
 import { cx } from "./cx";
 import { STEP_WORD, stepStates } from "./steps";
 import styles from "./StepList.module.css";
@@ -19,7 +19,11 @@ export interface StepListProps {
   className?: string;
 }
 
-/** Done, now and next, each said by a word and an icon as well as by weight. Used for the run (Reading the book, Planning the pages, Drawing the pages) and for the upload. */
+/**
+ * Done, now and next (design B step list): an ink square with a tick, a sky square with a pencil and a bold label,
+ * an empty dashed square with a soft label. The shapes carry the state; the words ", done", ", now", ", next"
+ * are read by assistive technology. Used for the run (Reading the book, Planning the pages, Drawing the pages) and the upload.
+ */
 export function StepList({ steps, current, numbered = false, className }: StepListProps) {
   const states = stepStates(steps.length, current);
   return (
@@ -28,14 +32,16 @@ export function StepList({ steps, current, numbered = false, className }: StepLi
         const st = states[i];
         return (
           <li key={s.label} className={cx(styles.step, styles[st])} aria-current={st === "current" ? "step" : undefined}>
-            <span className={styles.mark}>{st === "done" ? <CheckIcon size={20} /> : st === "current" ? <StepNowIcon size={20} /> : <StepNextIcon size={20} />}</span>
+            <span className={styles.mark} aria-hidden="true">
+              {st === "done" ? <CheckIcon size={18} strokeWidth={3} /> : st === "current" ? <PencilIcon size={16} strokeWidth={2.6} /> : null}
+            </span>
             <span className={styles.body}>
               <span className={styles.row}>
                 <span className={styles.label}>
                   {numbered ? <span className={styles.num}>{i + 1}. </span> : null}
                   {s.label}
                 </span>
-                <span className={styles.word}>{STEP_WORD[st]}</span>
+                <span className={styles.word}>{`, ${STEP_WORD[st]}`}</span>
               </span>
               {s.detail ? <div className={styles.detail}>{s.detail}</div> : null}
             </span>
