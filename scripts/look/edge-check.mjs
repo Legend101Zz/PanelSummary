@@ -17,10 +17,14 @@
 //  (h) a held Enter on a stopped book's spine;
 //  (j) a click on Resume drawing with no press begun on it (element.click() from the page, after the time window): refused,
 //      and the status line says "Press again to resume drawing.";
+//  (k) the deliberate second press: 500 ms after (j)'s line, a second element.click() is taken (as a screen reader's would
+//      be). Its POST is aborted in the browser by the route below and never reaches the API; the case expects exactly that
+//      one attempt, to the fixture edition's resume URL, and the dialog's error notice (the aborted request fails).
 //  (i) a double click on a spine (the second click lands on the scrim) and a click on the panel before it shows.
 // (f), (g), (h) and (j) deliberately try to press Resume drawing at moments it must refuse: each asserts that no request was
-// attempted. Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted;
-// any one fails the run.
+// attempted. Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted (the
+// route is on the browser context before any page exists; service workers are blocked). The run passes only if the attempts
+// are exactly the ones (k) expects, and none of them finished on the network.
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -40,12 +44,17 @@ mkdirSync(OUT, { recursive: true });
 const PRINCE = "1299c0bd0f84fc7722eeb820";
 const CIVIL = "fa51abc2f62e287bf07874c3";
 const UNREADABLE = "8b43e0e8120d99d1aed9105b";
+const PRINCE_EDITION = "8bd807c518ebcbba9dc61bee";
 const FIXTURE_IDS = new Set([PRINCE, CIVIL, UNREADABLE]);
 
 const res = [];
 const check = (c, m) => res.push((c ? "ok   " : "FAIL ") + m);
 /** Requests that would change something (not GET / HEAD), to any host: each one was aborted before the network. */
 const attempts = [];
+/** The attempts the run expects: one per (k), the deliberate second press. */
+const expected = [];
+/** Requests other than GET / HEAD that finished on the network (must stay empty: an aborted request only fails). */
+const reached = [];
 
 // Is this the fixture stack? Only its books, by their stable ids, and its always-there book among them. Anything else (a
 // real shelf, an empty database, no answer) stops the run before the first reseed.
@@ -81,13 +90,13 @@ function seed(state) {
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 
 async function open(w, h) {
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: "light" });
-  await ctx.addInitScript(() => localStorage.setItem("ps-theme", "light"));
-  const page = await ctx.newPage();
-  const errors = [];
-  page.on("pageerror", (e) => errors.push(String(e)));
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: "light", serviceWorkers: "block" });
   const filter = { drop: null }; // null, a book id, or "all"
-  // nothing but GET and HEAD leaves the browser, to any host (the whole context: every page and frame)
+  // nothing but GET and HEAD leaves the browser, to any host: the route is on the context before any page exists, so it
+  // covers every page and frame from the first request
+  ctx.on("requestfinished", (req) => {
+    if (req.method() !== "GET" && req.method() !== "HEAD") reached.push(`${req.method()} ${req.url()}`);
+  });
   await ctx.route("**/*", async (route) => {
     const req = route.request();
     if (req.method() !== "GET" && req.method() !== "HEAD") {
@@ -101,6 +110,10 @@ async function open(w, h) {
     }
     return route.continue();
   });
+  await ctx.addInitScript(() => localStorage.setItem("ps-theme", "light"));
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
   return { ctx, page, errors, filter };
 }
 
@@ -130,6 +143,7 @@ const state = (page) =>
       inMain: !!a?.closest("#main"),
       actions: d ? Array.from(d.querySelectorAll("[data-actions] a, [data-actions] button")).map((b) => b.textContent.trim()) : [],
       status: d?.querySelector('[role="status"][data-status]')?.textContent?.trim() ?? null,
+      alert: d?.querySelector('[role="alert"]')?.textContent?.trim() ?? null,
     };
   });
 
@@ -345,6 +359,27 @@ for (const [w, h] of [
   check(s.status === "Press again to resume drawing.", `${w} (j) the status line says "Press again to resume drawing." ("${s.status}")`);
   check(s.dialogs === 1 && s.path === "/" && !s.active?.includes("Resuming"), `${w} (j) the volume is still out, not resuming (${s.active})`);
   await page.screenshot({ path: `${OUT}j-synthetic-click-${w}.png` });
+
+  // (k) the deliberate second press, 500 ms after the line: taken. Its POST is aborted in the browser (never reaches the API)
+  await page.waitForTimeout(500);
+  from = attempts.length;
+  const resumeUrl = `POST ${API}/editions/${PRINCE_EDITION}/resume`;
+  expected.push(resumeUrl);
+  await page.evaluate(() => {
+    Array.from(document.querySelectorAll('[role="dialog"] [data-actions] button'))
+      .find((x) => /Resume drawing/.test(x.textContent ?? ""))
+      ?.click();
+  });
+  await page.waitForFunction(() => !!document.querySelector('[role="dialog"] [role="alert"]'), null, { timeout: 5000 }).catch(() => {});
+  s = await state(page);
+  check(tried(from) === 1, `${w} (k) the second press 500 ms after the line was taken: exactly one request attempted (${tried(from)})`);
+  check(attempts[attempts.length - 1] === resumeUrl, `${w} (k) it was the fixture edition's resume (${attempts[attempts.length - 1]})`);
+  check(/Drawing could not be resumed/.test(s.alert ?? ""), `${w} (k) the aborted request shows the error notice ("${s.alert}")`);
+  check(s.dialogs === 1 && s.path === "/" && s.status === "", `${w} (k) the dialog stays open; the line has gone (${s.path}, "${s.status}")`);
+  const books = await fetch(`${API}/books`).then((r) => r.json());
+  const prince = books.find((b) => b.id === PRINCE);
+  check(prince?.latest_edition?.status === "cancelled", `${w} (k) the API still has the edition stopped (${prince?.latest_edition?.status})`);
+  await page.screenshot({ path: `${OUT}k-second-press-${w}.png` });
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
 
@@ -382,7 +417,11 @@ for (const [w, h] of [
   await ctx.close();
 }
 await browser.close();
-check(attempts.length === 0, `requests other than GET / HEAD attempted in the whole run: ${attempts.length} ${attempts.join(" | ")}`);
+check(
+  attempts.length === expected.length && attempts.every((a, i) => a === expected[i]),
+  `requests other than GET / HEAD attempted in the whole run: ${attempts.length}, exactly the ${expected.length} (k) expects, all aborted (${attempts.join(" | ")})`,
+);
+check(reached.length === 0, `requests other than GET / HEAD that reached the network: ${reached.length} ${reached.join(" | ")}`);
 console.log(res.join("\n"));
 const failed = res.some((r) => r.startsWith("FAIL"));
 console.log(failed ? "SOME CHECKS FAILED" : "ALL CHECKS PASSED");

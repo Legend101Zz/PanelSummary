@@ -43,6 +43,21 @@ async function openPage(theme, w, h) {
     colorScheme: theme,
     reducedMotion: reduced ? "reduce" : "no-preference",
     deviceScaleFactor: 1,
+    serviceWorkers: "block",
+  });
+  // nothing but GET and HEAD leaves the browser, to any host: the route is on the context before any page exists, so it
+  // covers every page and frame from the first request
+  ctx.on("requestfinished", (req) => {
+    if (req.method() !== "GET" && req.method() !== "HEAD") fail(`a ${req.method()} reached the network: ${req.url()}`);
+  });
+  await ctx.route("**/*", (route) => {
+    const req = route.request();
+    if (req.method() !== "GET" && req.method() !== "HEAD") {
+      attempts.push(`${req.method()} ${req.url()}`);
+      fail(`a ${req.method()} was attempted (aborted): ${req.url()}`);
+      return route.abort();
+    }
+    return route.continue();
   });
   await ctx.addInitScript((t) => {
     try {
@@ -55,16 +70,6 @@ async function openPage(theme, w, h) {
     if (m.type() === "error" && !/Failed to load resource|404|mocked\d/.test(m.text())) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(String(e)));
-  // nothing but GET and HEAD leaves the browser, to any host (the whole context: every page and frame)
-  await ctx.route("**/*", (route) => {
-    const req = route.request();
-    if (req.method() !== "GET" && req.method() !== "HEAD") {
-      attempts.push(`${req.method()} ${req.url()}`);
-      fail(`a ${req.method()} was attempted (aborted): ${req.url()}`);
-      return route.abort();
-    }
-    return route.continue();
-  });
   return { ctx, page, errors };
 }
 

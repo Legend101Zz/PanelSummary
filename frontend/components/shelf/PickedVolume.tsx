@@ -34,8 +34,8 @@ import {
   nextResumeSince,
   pickupTimings,
   RESUME_AGAIN,
-  resumeAllowed,
   resumeAndOpen,
+  resumePress,
   resumeTarget,
   volumeActions,
   volumeLine,
@@ -263,7 +263,11 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
   const resumeTargetRef = useRef<string | null>(resumeTarget(book));
   /** Where and when the current press on Resume drawing began (its own pointerdown or fresh Enter / Space); one click uses it. */
   const resumeStartRef = useRef<{ el: EventTarget; at: number } | null>(null);
-  /** A press on Resume drawing was refused (too soon, or it did not begin on the button): the status line says so. */
+  /**
+   * When "Press again to resume drawing." appeared on this button (a press was refused: too soon, or it did not begin on the
+   * button); the next press 400 ms later is taken. Cleared when the button remounts, the edition changes or it is put back.
+   */
+  const lineRef = useRef<{ el: EventTarget; at: number } | null>(null);
   const [refused, setRefused] = useState(false);
   /**
    * The cover has landed: until then nothing on the stage takes a click and a click on the scrim is ignored (the second click
@@ -283,6 +287,9 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
   const putBack = useCallback(() => {
     if (closingRef.current) return;
     closingRef.current = true;
+    // a press begun, or a "press again" granted, does not outlive the dialog
+    resumeStartRef.current = null;
+    lineRef.current = null;
     // focus leaves the actions at once (an Enter right after Esc presses nothing); the stage takes no click while it flies
     dialogRef.current?.focus({ preventScroll: true });
     const spine = spineOf(book.id, spineEl);
@@ -392,6 +399,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
     if (resumeTargetRef.current !== target) {
       resumeTargetRef.current = target;
       resumeStartRef.current = null;
+      lineRef.current = null;
       setRefused(false);
     }
     const dialog = dialogRef.current;
@@ -451,14 +459,15 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
     // it starts a paid run: not twice (the ref, not the state: two presses in one tick), not while it flies back
     if (closingRef.current || busyRef.current) return;
     // and only a press that began on this button after it appeared, once it has been on screen for a moment (a held key, a
-    // double click, a tap meant for the link it replaced, a synthetic click). A refused press says so; the next one works.
+    // double click, a tap meant for the link it replaced, a synthetic click). A refused press says "Press again"; the next
+    // press 400 ms after that is taken, bare or not (some screen readers press a button with a bare click).
     const startedAt = start && start.el === e.currentTarget ? start.at : null;
+    const line = lineRef.current && lineRef.current.el === e.currentTarget ? lineRef.current.at : null;
     const clock = { openedAt: openedAtRef.current, resumeSince: resumeSinceRef.current };
-    if (!resumeAllowed(performance.now(), clock, startedAt, t)) {
-      setRefused(true);
-      return;
-    }
-    setRefused(false);
+    const verdict = resumePress(performance.now(), clock, startedAt, line, t);
+    lineRef.current = verdict.lineAt === null ? null : { el: e.currentTarget, at: verdict.lineAt };
+    setRefused(!verdict.accept);
+    if (!verdict.accept) return;
     busyRef.current = true;
     setBusy(true);
     setError(null);

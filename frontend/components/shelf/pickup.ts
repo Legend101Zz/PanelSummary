@@ -78,9 +78,24 @@ export function resumeArmed(startedAt: number | null, appearedAt: number | null)
   return startedAt !== null && appearedAt !== null && startedAt >= appearedAt;
 }
 
-/** A Resume drawing click is taken only when it is armed and past the time guard (resumeTooSoon). */
-export function resumeAllowed(now: number, clock: ResumeClock, startedAt: number | null, t: PickupTimings): boolean {
-  return !resumeTooSoon(now, clock, t) && resumeArmed(startedAt, clock.resumeSince);
+/**
+ * The verdict on a click of Resume drawing. Never inside the time guard (resumeTooSoon). Past it, an armed press (begun on
+ * the button) is taken. A bare click (a synthetic click, a touch begun elsewhere; also how some screen readers press a
+ * button) is refused and shows the line "Press again to resume drawing."; once the line has shown for RESUME_GUARD_MS, the
+ * next press is taken, bare or not. So nobody is locked out, "Press again" is true, and one stray touch cannot start a run.
+ * `lineAt` is when the line appeared (null: not shown); the verdict says what it is next (null again after a press is taken).
+ */
+export function resumePress(
+  now: number,
+  clock: ResumeClock,
+  startedAt: number | null,
+  lineAt: number | null,
+  t: PickupTimings,
+): { accept: boolean; lineAt: number | null } {
+  const armed = resumeArmed(startedAt, clock.resumeSince);
+  const confirmed = lineAt !== null && now - lineAt >= RESUME_GUARD_MS;
+  if (!resumeTooSoon(now, clock, t) && (armed || confirmed)) return { accept: true, lineAt: null };
+  return { accept: false, lineAt: lineAt ?? now };
 }
 
 /** What the dialog says when it refuses a press on Resume drawing (too soon, or not begun on the button). */

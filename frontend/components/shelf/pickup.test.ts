@@ -8,8 +8,8 @@ import {
   hasResume,
   nextResumeSince,
   RESUME_AGAIN,
-  resumeAllowed,
   resumeArmed,
+  resumePress,
   resumeTarget,
   flightPath,
   focusDelay,
@@ -375,13 +375,37 @@ describe("a resume press must begin on the button (pointerdown or a fresh Enter 
     expect(resumeArmed(1200, null)).toBe(false); // the volume does not offer it
   });
 
-  it("resumeAllowed: armed and past the time window; the time guard still applies to an armed press", () => {
+  it("resumePress: an armed press after the time window is accepted without needing the line", () => {
     const t = pickupTimings(false);
     const clock = { openedAt: 0, resumeSince: 10_000 };
-    expect(resumeAllowed(11_000, clock, 10_500, t)).toBe(true); // started after it appeared, after the window
-    expect(resumeAllowed(10_200, clock, 10_100, t)).toBe(false); // armed, but too soon
-    expect(resumeAllowed(11_000, clock, 9_900, t)).toBe(false); // started before it appeared
-    expect(resumeAllowed(11_000, clock, null, t)).toBe(false); // no start
+    expect(resumePress(11_000, clock, 10_500, null, t)).toEqual({ accept: true, lineAt: null });
+  });
+
+  it("resumePress: a bare click (no start on the button) is refused and shows the line", () => {
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 1000 };
+    expect(resumePress(5000, clock, null, null, t)).toEqual({ accept: false, lineAt: 5000 });
+    expect(resumePress(5000, clock, 900, null, t)).toEqual({ accept: false, lineAt: 5000 }); // began before it appeared
+  });
+
+  it("resumePress: once the line shows, the next press 400 ms after it is accepted, bare or not; sooner is refused", () => {
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 1000 };
+    expect(resumePress(5100, clock, null, 5000, t)).toEqual({ accept: false, lineAt: 5000 }); // 100 ms: refused, line kept
+    expect(resumePress(5399, clock, null, 5000, t)).toEqual({ accept: false, lineAt: 5000 });
+    expect(resumePress(5400, clock, null, 5000, t)).toEqual({ accept: true, lineAt: null }); // 400 ms: accepted
+    expect(resumePress(5400, clock, 5300, 5000, t)).toEqual({ accept: true, lineAt: null }); // armed too
+  });
+
+  it("resumePress: an armed press inside the time window is refused and shows the line; the time guard still holds", () => {
+    const t = pickupTimings(false);
+    const clock = { openedAt: 0, resumeSince: 10_000 };
+    expect(resumePress(10_200, clock, 10_100, null, t)).toEqual({ accept: false, lineAt: 10_200 });
+    // a line shown before the cover settled does not open the door before the time guard does
+    expect(resumePress(700, { openedAt: 0, resumeSince: 0 }, null, 200, t)).toEqual({ accept: false, lineAt: 200 });
+    expect(resumePress(940, { openedAt: 0, resumeSince: 0 }, null, 200, t)).toEqual({ accept: true, lineAt: null });
+    // no Resume drawing offered: never
+    expect(resumePress(9000, { openedAt: 0, resumeSince: null }, 8000, 100, t).accept).toBe(false);
   });
 
   it("a refused press says so, in a short line", () => {
