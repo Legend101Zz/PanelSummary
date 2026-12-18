@@ -20,12 +20,13 @@ export const viewport: Viewport = {
 };
 
 // Preloaded so neither the interface nor the first page's lettering waits on a font.
-// The Bricolage Grotesque file is the app frame's one typeface (self-hosted, no font CDN).
+// Dela Gothic One is the title face of the app frame (self-hosted, no font CDN).
 // The Zen Kaku / Shippori faces belong to the reader, and the lettering faces to the page SVG
 // (covers and thumbnails show page SVG too).
 const PRELOAD = [
-  { href: "/fonts/BricolageGrotesque-VF.woff2", type: "font/woff2" },
   { href: "/fonts/ui/ZenKakuGothicNew-400-latin.woff2", type: "font/woff2" },
+  { href: "/fonts/ui/ZenKakuGothicNew-700-latin.woff2", type: "font/woff2" },
+  { href: "/fonts/ui/DelaGothicOne-400-latin.woff2", type: "font/woff2" },
   { href: "/fonts/ui/ShipporiMinchoB1-700-latin.woff2", type: "font/woff2" },
   { href: "/fonts/ComicNeue-Regular.ttf", type: "font/ttf" },
   { href: "/fonts/ComicNeue-Bold.ttf", type: "font/ttf" },

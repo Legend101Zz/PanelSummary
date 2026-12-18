@@ -428,7 +428,7 @@ export const SETTINGS_COST = "Costs are estimates at MiniMax-M3 rates, because M
 export const SETTINGS_DATA = "On your computer, in MongoDB and the stored PDFs.";
 export const SETTINGS_VERSION = "PanelSummary v0.3. Version 0.2.0 was released on 10 October 2026.";
 export const SETTINGS_CREDITS =
-  "The interface is set in Bricolage Grotesque. The manga lettering uses Comic Neue for balloons and captions and Bangers for sound effects. Bricolage Grotesque, Comic Neue and Bangers are all under the SIL Open Font License. The sample texts are from Project Gutenberg.";
+  "The interface is set in Dela Gothic One, Anton and Zen Kaku Gothic New. The manga lettering uses Comic Neue for balloons and captions and Bangers for sound effects. All of these fonts are under the SIL Open Font License. The sample texts are from Project Gutenberg.";
 export const REVIEW_PLAN_NOTE = "When this is on, PanelSummary shows the plan of the pages before it draws, and you press the button to start the drawing. It is off until you turn it on.";
 export const NOT_AVAILABLE = "Not available in this version";
 export const GITHUB_URL = "https://github.com/Legend101Zz/PanelSummary";
