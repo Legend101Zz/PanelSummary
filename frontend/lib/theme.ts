@@ -1,7 +1,7 @@
 // Theme: Light, Dark or "Use the system setting" (the default).
 // The choice is stored per viewer in localStorage ('ps-theme') and applied as data-theme on <html>.
 // "system" means no attribute: tokens.css follows prefers-color-scheme then.
-// The reader and the PDF viewer ignore the theme (they are always the graphite room).
+// The reader follows the theme like the rest of the app. Only the PDF viewer ignores it (it always uses the night values).
 
 export type ThemePref = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";

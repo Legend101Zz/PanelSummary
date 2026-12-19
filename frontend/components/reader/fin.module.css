@@ -1,0 +1,168 @@
+/* FIN on your own manga (design B: B3ReaderEnd / B4FinOwn, desktop and phone). Reader tokens none: --app-* only.
+   The layer fills the reading area and sits over the page, which stays under it, hidden. */
+.fin {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 72px;
+  padding: 20px 40px;
+  overflow: hidden;
+  background-color: var(--app-paper);
+  background-image: radial-gradient(circle, var(--app-dot) 1.15px, transparent 1.7px);
+  background-size: 8px 8px;
+  color: var(--app-ink);
+}
+
+.figure {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+/* The last page as drawn, on its paper, in a 3 px frame: it never inverts. */
+.page {
+  width: 300px;
+  max-width: 100%;
+  aspect-ratio: 2 / 3;
+  box-sizing: border-box;
+  border: 3px solid var(--app-line);
+  background: var(--app-page-paper);
+  box-shadow: 6px 6px 0 var(--app-shadow), var(--app-glow);
+  overflow: hidden;
+}
+.art {
+  width: 100%;
+  height: 100%;
+}
+.caption {
+  margin: 0;
+  font-size: 14px;
+  color: var(--app-ink2);
+}
+
+.copy {
+  position: relative;
+  isolation: isolate;
+  flex: 0 1 620px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  text-align: center;
+}
+.burst {
+  top: 40%;
+}
+.word {
+  margin: 0;
+  font-family: var(--app-font-display);
+  font-weight: 400;
+  font-size: 140px;
+  line-height: 0.9;
+  letter-spacing: 0.06em;
+  color: var(--app-ink);
+  text-shadow: 6px 6px 0 var(--app-sky);
+  /* the letter-spacing trails the last letter: pull it back so FIN is centred */
+  padding-left: 0.06em;
+}
+/* the heading takes focus so a screen reader says it; it is not a control, so it draws no ring */
+.fin .word:focus,
+.fin .word:focus-visible {
+  outline: none;
+}
+.line {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.read {
+  margin: 0;
+  font-size: 16px;
+  color: var(--app-ink2);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
+}
+/* a little larger than a large button, as in the frame */
+.main.main {
+  min-height: 60px;
+  padding: 0 30px;
+  font-size: 19px;
+}
+.shelf.shelf {
+  min-height: 44px;
+}
+
+/* The word lands once (240 ms). With reduced motion it only fades in. */
+.word,
+.line,
+.read,
+.actions {
+  animation: land 240ms var(--app-ease) both;
+}
+@keyframes land {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .word,
+  .line,
+  .read,
+  .actions {
+    animation: fade 180ms linear both;
+  }
+}
+@keyframes fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Phone: no page beside the word, FIN at 96 px, the buttons stacked across the width. */
+@media (max-width: 699px) {
+  .fin {
+    flex-direction: column;
+    gap: 0;
+    padding: 16px 20px;
+  }
+  .figure {
+    display: none;
+  }
+  .copy {
+    flex: 0 1 auto;
+    width: 100%;
+    gap: 14px;
+  }
+  .word {
+    font-size: 96px;
+  }
+  .line {
+    font-size: 17px;
+  }
+  .actions {
+    flex-direction: column;
+    align-self: stretch;
+  }
+  .actions > * {
+    width: 100%;
+  }
+}
+/* A short screen: the page beside the word gives way first. */
+@media (max-height: 560px) and (min-width: 700px) {
+  .word {
+    font-size: 96px;
+  }
+  .page {
+    width: 200px;
+  }
+}
