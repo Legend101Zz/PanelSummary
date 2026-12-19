@@ -29,17 +29,19 @@ import {
 import { useMedia, useNow, usePoll } from "@/lib/hooks";
 import { continuePage, readPosition } from "@/lib/position";
 import { readReviewPlan } from "@/lib/prefs";
-import { readButton, stageLine } from "@/lib/words";
+import { readButton } from "@/lib/words";
 import { BottomBar, Button, Notice, PencilIcon, Skeleton, StepList, TextLink } from "@/components/ui";
 import { BookHero, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
 import { ChoiceTotals, ChooseSections } from "@/components/book/ChooseSections";
 import { EstimateCard, UnreadableCard } from "@/components/book/EstimateCard";
-import { PlanReview, PlanReviewBarButton } from "@/components/book/PlanReview";
+import { PlanReview } from "@/components/book/PlanReview";
 import { PagesGrid } from "@/components/book/PagesGrid";
 import { ContinueNext, PartsList } from "@/components/book/Parts";
 import { About, Contents } from "@/components/book/ContentsAbout";
-import { RunBar, RunPanel, runLiveLine, type Pending, type RunState } from "@/components/book/RunPanel";
+import { RunPanel, runLiveLine, type Pending, type RunState } from "@/components/book/RunPanel";
+import { PhoneBarContent } from "@/components/book/PhoneBarContent";
+import { phoneBar } from "@/components/book/phoneBar";
 import { bookPageState } from "@/components/book/pageState";
 import {
   actionErrorText,
@@ -405,19 +407,14 @@ export default function BookPage() {
       : book.status === "parsed" && !editionsLoaded
         ? "loading"
         : bookPageState(book, edition, { choosing: chooserOpen, firstPageJustArrived });
-  const choosing = pageState === "choose";
   const runState: RunState | null =
     edition && !awaiting && (pageState === "drawing" || pageState === "ready1" || pageState === "stopped" || pageState === "partial" || pageState === "finished" || pageState === "run-failed")
       ? pageState
       : null;
 
-  // On a phone the bottom bar holds the buttons and one line of status: while choosing (the ONE Generate button),
-  // while the plan waits (Draw the pages), while the run is going (read and stop) and, once there is something to read,
-  // after the run too (the read button only): the bar never goes away under a finger that meant Read or Stop, so a paid
-  // button in the body can never take their place. Everywhere else the buttons are in the page.
-  const runBar = narrow && !!edition && !awaiting && !!runState && (active || canRead);
-  const showBar = narrow && (choosing || !!(edition && awaiting) || runBar);
-  const generateInBar = narrow && choosing;
+  // The phone bar (phoneBar, tested in phoneBar.test.ts): what it holds in each state, and where the ONE Generate button is.
+  const bar = phoneBar({ narrow, state: pageState, hasEdition: !!edition, awaiting, active, canRead });
+  const generateInBar = bar.generate === "bar";
   // in the phone bar the live total right above Generate already says why it is off ("No section chosen", "500 words over
   // the limit."), so the button points at it instead of adding a line under itself (the bar stays about 150 px tall)
   const reasonInTotals = generateInBar && !!limits && (choiceIncomplete || !!overLimit);
@@ -473,7 +470,7 @@ export default function BookPage() {
           />
           <p className={styles.note}>The estimate and Generate are ready when the PDF is read. This page updates itself.</p>
         </div>
-        <div className={styles.actions}>{generateButton}</div>
+        {bar.generate === "body" ? <div className={styles.actions}>{generateButton}</div> : null}
       </>
     );
   } else if (pageState === "unreadable") {
@@ -488,7 +485,7 @@ export default function BookPage() {
         wholeBlocked={wholeBlocked && scope === null}
         chooserOpen={chooserOpen}
         refusal={refusal}
-        button={generateInBar ? null : generateButton}
+        button={bar.generate === "body" ? generateButton : null}
         chooser={chooserOpen ? <ChooseSections book={book} choice={choice} onChange={setChoice} wholeBlocked={wholeBlocked} /> : null}
         // a phone: the live total sits in the bottom bar above Generate (2b phone), not in the body
         totals={chooserOpen && !narrow ? <ChoiceTotals book={book} choice={choice} limits={limits} /> : null}
@@ -591,24 +588,24 @@ export default function BookPage() {
         {edition && !active && !awaiting && edition.pages_accepted + edition.pages_failed > 0 ? <About edition={edition} /> : null}
       </div>
 
-      {showBar ? (
+      {bar.show && bar.kind !== "none" ? (
         <BottomBar narrowOnly={false}>
           <div className={styles.bar} data-bar="true">
-            {choosing ? (
-              <>
-                <ChoiceTotals book={book} choice={choice} limits={limits} compact id="choice-total" />
-                {generateButton}
-              </>
-            ) : edition && awaiting ? (
-              <>
-                <p className={styles.barStatus} aria-hidden="true">
-                  {stageLine("awaiting_plan_review", edition.pages, edition.page_total || edition.pages.length)}
-                </p>
-                <PlanReviewBarButton pending={pending} onApprove={approve} />
-              </>
-            ) : edition ? (
-              <RunBar edition={edition} state={runState ?? "drawing"} canRead={canRead} readHref={readHref} readLabel={barReadLabel} stopping={stopping} pending={pending} onStop={stop} />
-            ) : null}
+            <PhoneBarContent
+              kind={bar.kind}
+              book={book}
+              edition={edition}
+              choice={choice}
+              limits={limits}
+              generateButton={generateButton}
+              pending={pending}
+              onApprove={approve}
+              runState={runState}
+              readHref={readHref}
+              readLabel={barReadLabel}
+              stopping={stopping}
+              onStop={stop}
+            />
           </div>
         </BottomBar>
       ) : null}

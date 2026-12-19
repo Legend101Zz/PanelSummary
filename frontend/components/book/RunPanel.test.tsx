@@ -2,6 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookDetail, EditionDetail, EditionPageSummary, EditionStatus, PageStatus } from "@/lib/api";
+import { isActive } from "@/lib/api";
+import { phoneBar } from "./phoneBar";
 import { RunBar, RunPanel, runLiveLine, type RunPanelProps, type RunState } from "./RunPanel";
 
 const BOOK: BookDetail = {
@@ -83,9 +85,12 @@ function panel(state: RunState, e: EditionDetail, over: Partial<RunPanelProps> =
   return renderToStaticMarkup(createElement(RunPanel, props));
 }
 
+/** The phone bar of a run, as the page builds it: phoneBar picks the kind, RunBar draws it. */
 function bar(e: EditionDetail, canRead: boolean, state: RunState = "drawing", readLabel = "Read it now") {
+  const { kind } = phoneBar({ narrow: true, state, hasEdition: true, awaiting: false, active: isActive(e.status), canRead });
+  if (kind !== "before-page-1" && kind !== "run" && kind !== "read") throw new Error(`no run bar for ${e.status} (${kind})`);
   return renderToStaticMarkup(
-    createElement(RunBar, { edition: e, state, canRead, readHref: `/books/${BOOK.id}/read?edition=${e.id}&page=1`, readLabel, stopping: false, pending: null, onStop: () => {} }),
+    createElement(RunBar, { kind, edition: e, state, readHref: `/books/${BOOK.id}/read?edition=${e.id}&page=1`, readLabel, stopping: false, pending: null, onStop: () => {} }),
   );
 }
 

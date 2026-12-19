@@ -125,9 +125,10 @@
 .totalRow .totalWords { font-size: 16px; white-space: nowrap; }
 .totalRow .totalChosen { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 /* the kit meter with no head of its own: the words above say what it measures */
-.bareMeter > :first-child { display: none; }
 .totalsBar { display: flex; flex-direction: column; gap: 6px; }
-.totalsBar .bareMeter > :nth-child(2) { margin-top: 0; height: 16px; }
+/* the words meters are bare (Meter bare): the head above says the words. Under the head the bar keeps its usual 8 px. */
+.wordsMeter > :first-child { margin-top: 8px; }
+.totalsBar .barMeter > :first-child { height: 16px; }
 .overNote { margin: 0; display: flex; align-items: flex-start; gap: 8px; font-size: 16px; font-weight: 700; line-height: 1.4; }
 .overNote svg { flex: none; margin-top: 1px; }
 .drawsLine { margin: 0; font-size: 16px; font-weight: 700; }

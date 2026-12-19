@@ -40,6 +40,7 @@ import {
 } from "@/components/ui";
 import { failedStage, firstPageSeconds, pageCounts, queuedDrawKind, runningSeconds, tookSeconds } from "./bookLogic";
 import type { BookPageState } from "./pageState";
+import type { PhoneBarKind } from "./phoneBar";
 import { RunNote } from "./RunNote";
 import styles from "./Book.module.css";
 
@@ -513,6 +514,9 @@ function Summary({ edition: e, total, preflight, scope }: { edition: EditionDeta
   );
 }
 
+/** The kinds of the phone bar that RunBar draws (phoneBar decides which). */
+export type RunBarKind = Extract<PhoneBarKind, "before-page-1" | "run" | "read">;
+
 /** The bar's one line after a run: how it ended. */
 function barEndLine(state: RunState, e: EditionDetail, total: number, drawn: number): string {
   if (e.status === "failed" && e.provider_stop) return `${providerStopLines(e.provider_stop).title}.`;
@@ -530,19 +534,20 @@ function barEndLine(state: RunState, e: EditionDetail, total: number, drawn: num
  * The line is aria-hidden: the page's one live region (runLiveLine) says the same.
  */
 export function RunBar({
+  kind,
   edition: e,
   state,
-  canRead,
   readHref,
   readLabel,
   stopping,
   pending,
   onStop,
 }: {
+  /** What the bar holds (phoneBar): a run before page 1, a run with page 1 to read, or a run that has ended with pages to read. */
+  kind: RunBarKind;
   edition: EditionDetail;
-  /** The page's state: after the run (stopped, partial, finished) the bar holds the read button only. */
+  /** The page's state: after the run (stopped, partial, finished) the line says how it ended and the read button is orange in partial and finished. */
   state: RunState;
-  canRead: boolean;
   readHref: string;
   readLabel: string;
   stopping: boolean;
@@ -551,9 +556,8 @@ export function RunBar({
 }) {
   const total = e.page_total || e.pages.length;
   const drawn = e.pages.filter((x) => x.status === "accepted").length;
-  const page1Ready = e.pages.some((x) => x.page_number === 1 && x.status === "accepted");
   const stopOff = stopping || pending === "cancel";
-  if (!isActive(e.status)) {
+  if (kind === "read") {
     // The run has ended. The bar stays (the page shows it while there is something to read), with the same line and the
     // same 44 px row, so its pixels stay the bar's and no body control takes the place of Read or Stop under a finger.
     // It holds ONE free button, the read button, across the whole row; never a paid one (Resume drawing, Try again and
@@ -572,7 +576,7 @@ export function RunBar({
     );
   }
   const count = total > 0 ? ` ${drawn} of ${total} drawn.` : "";
-  const line = stopping ? "Stopping after the pages in progress." : page1Ready && canRead ? `Page 1 is ready.${count}` : `Page 1 comes first.${count}`;
+  const line = stopping ? "Stopping after the pages in progress." : kind === "run" ? `Page 1 is ready.${count}` : `Page 1 comes first.${count}`;
   // the page's bar (Book.module.css .bar) holds these two: the line and the buttons
   return (
     <>
@@ -580,7 +584,7 @@ export function RunBar({
         {line}
       </p>
       <div className={styles.barActions}>
-        {page1Ready && canRead ? (
+        {kind === "run" ? (
           <>
             <Button variant="primary" size="sm" href={readHref}>
               {readLabel}

@@ -1,0 +1,57 @@
+import type { ReactNode } from "react";
+import type { BookDetail, EditionDetail } from "@/lib/api";
+import { stageLine } from "@/lib/words";
+import type { Choice } from "./bookLogic";
+import { ChoiceTotals } from "./ChooseSections";
+import { PlanReviewBarButton } from "./PlanReview";
+import type { PhoneBarKind } from "./phoneBar";
+import { RunBar, type Pending, type RunState } from "./RunPanel";
+import styles from "./Book.module.css";
+
+type Limits = Parameters<typeof ChoiceTotals>[0]["limits"];
+
+export interface PhoneBarContentProps {
+  /** From phoneBar: what the bar holds. */
+  kind: Exclude<PhoneBarKind, "none">;
+  book: BookDetail;
+  edition: EditionDetail | null;
+  /** "generate": the choice and the limits of the live total, and the page's ONE Generate button (built by the page). */
+  choice: Choice;
+  limits: Limits;
+  generateButton: ReactNode;
+  /** "review" and the run kinds. */
+  pending: Pending;
+  onApprove: () => void;
+  runState: RunState | null;
+  readHref: string;
+  readLabel: string;
+  stopping: boolean;
+  onStop: () => void;
+}
+
+/**
+ * What the book page puts in its phone bar for each kind of phoneBar. Only "generate" (Generate manga) and "review" (Draw
+ * the pages) hold a paid button; the run kinds hold the read button, Stop, or a turned-off button (RunBar).
+ */
+export function PhoneBarContent(p: PhoneBarContentProps) {
+  if (p.kind === "generate") {
+    return (
+      <>
+        <ChoiceTotals book={p.book} choice={p.choice} limits={p.limits} compact id="choice-total" />
+        {p.generateButton}
+      </>
+    );
+  }
+  if (!p.edition) return null;
+  if (p.kind === "review") {
+    return (
+      <>
+        <p className={styles.barStatus} aria-hidden="true">
+          {stageLine("awaiting_plan_review", p.edition.pages, p.edition.page_total || p.edition.pages.length)}
+        </p>
+        <PlanReviewBarButton pending={p.pending} onApprove={p.onApprove} />
+      </>
+    );
+  }
+  return <RunBar kind={p.kind} edition={p.edition} state={p.runState ?? "drawing"} readHref={p.readHref} readLabel={p.readLabel} stopping={p.stopping} pending={p.pending} onStop={p.onStop} />;
+}

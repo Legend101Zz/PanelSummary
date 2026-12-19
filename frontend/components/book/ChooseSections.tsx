@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import type { BookDetail } from "@/lib/api";
 import { Checkbox, Meter, NumberField, ProblemIcon, SegmentedControl, formatCount } from "@/components/ui";
 import { plural } from "@/lib/words";
@@ -30,6 +31,8 @@ export function ChooseSections({
 }) {
   const range = choice.mode === "range" ? checkRange(choice.from, choice.to, book.page_count) : null;
   const rangeStarted = choice.from !== "" || choice.to !== "";
+  const showHint = !!range && !range.ok && rangeStarted;
+  const hintId = useId();
 
   return (
     <div className={styles.choose}>
@@ -89,7 +92,8 @@ export function ChooseSections({
               max={book.page_count}
               value={choice.from}
               onChange={(e) => onChange({ ...choice, from: e.target.value })}
-              invalid={!!range && !range.ok && rangeStarted}
+              invalid={showHint}
+              aria-describedby={showHint ? hintId : undefined}
             />
             <NumberField
               label="To PDF page"
@@ -97,12 +101,15 @@ export function ChooseSections({
               max={book.page_count}
               value={choice.to}
               onChange={(e) => onChange({ ...choice, to: e.target.value })}
-              invalid={!!range && !range.ok && rangeStarted}
+              invalid={showHint}
+              aria-describedby={showHint ? hintId : undefined}
               suffix={`of ${formatCount(book.page_count)}`}
             />
           </div>
-          {range && !range.ok && rangeStarted ? (
-            <p className={styles.rangeHint} role="status">
+          {showHint ? (
+            // not a live region: the live total (ChoiceTotals) is the one that speaks on this change; the hint is read with
+            // the two fields (aria-describedby)
+            <p className={styles.rangeHint} id={hintId}>
               {range.hint}
             </p>
           ) : (
@@ -169,7 +176,7 @@ export function ChoiceTotals({
       <div className={styles.totalsBar} aria-live="polite" id={id}>
         {head}
         {/* the words are the head above; the meter is the picture of them, so it has no label of its own */}
-        <Meter className={styles.bareMeter} label="" valueText="" value={usage.words} limit={limits.max_source_words} />
+        <Meter bare className={styles.barMeter} label="Words in this choice" valueText={total} value={usage.words} limit={limits.max_source_words} />
         {over ? (
           <p className={styles.overNote}>
             <ProblemIcon size={18} />
@@ -183,7 +190,7 @@ export function ChoiceTotals({
     <div className={styles.totals} aria-live="polite">
       <div>
         {head}
-        <Meter className={styles.bareMeter} label="" valueText="" value={usage.words} limit={limits.max_source_words} note={wordsNote} />
+        <Meter bare className={styles.wordsMeter} label="Words in this choice" valueText={total} value={usage.words} limit={limits.max_source_words} note={wordsNote} />
       </div>
       <Meter
         label="PDF pages"

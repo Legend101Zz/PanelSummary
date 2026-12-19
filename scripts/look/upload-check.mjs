@@ -10,8 +10,10 @@
 // control; every link, button and label at least 44 px; no text under 14 px; on a phone nothing is covered by the tab bar; the live
 // regions and roles of the state; no console errors (only the failed loads the script causes itself are let by). It also presses Tab, Enter and Space on the "Choose a PDF" control
 // (a file chooser must open) and reads its focus ring; it checks where focus goes when the zone changes under a keyboard user
-// (an error: the main action; Cancel: back to "Choose a PDF"; never taken from somewhere else), and that Cancel and then choosing
-// a file again work; and (with --reduced) checks that the DROP! burst does not pop.
+// (an error: the main action; Cancel: back to "Choose a PDF"; reading: the zone's heading; never taken from somewhere else; a
+// window blur, as the native file dialog makes, keeps the place), and that Cancel and then choosing a file again work; that a
+// held Enter (key repeats after the file is chosen with Enter still down) presses none of Cancel, Try again, Open the book and
+// Choose another PDF while a fresh Enter presses each; and (with --reduced) checks that the DROP! burst does not pop.
 //
 // How each state is made, with no code path in the app for it:
 //   idle, drag, focus   the page as it is; the drag is dispatched in the page (dragenter with a DataTransfer).
@@ -461,6 +463,154 @@ async function flowChecks(browser) {
     await page.waitForSelector('[data-zone="idle"]');
     const inputs = await page.evaluate(() => document.querySelectorAll('input[type="file"]').length);
     check(inputs === 1, `cancel: a click on Cancel returns to the idle zone (inputs ${inputs})`);
+    await ctx.close();
+  }
+
+  // 5. A held Enter. Enter goes down on "Choose a PDF" (the chooser opens), the file is chosen while it is still down, and focus
+  // moves to the new control; the key repeats (Playwright's keyboard.down on a key that is down sends keydowns with repeat set)
+  // must not press it. Then the key goes up and a fresh Enter must press it. Every request is simulated or aborted.
+  const zoneOf = (page) => page.evaluate(() => document.querySelector("[data-zone]")?.getAttribute("data-zone") ?? null);
+  const countRepeats = (page) => page.evaluate(() => {
+    window.__repeats = 0;
+    addEventListener("keydown", (e) => { if (e.repeat && e.key === "Enter") window.__repeats++; }, true);
+  });
+  const hold = async (page, n = 6) => {
+    for (let i = 0; i < n; i++) {
+      await page.keyboard.down("Enter");
+      await page.waitForTimeout(60);
+    }
+    return page.evaluate(() => window.__repeats);
+  };
+  /** Tab to "Choose a PDF", press Enter down there and choose the file in the chooser it opens (Enter stays down). */
+  const chooseWithEnterDown = async (page, f) => {
+    if (!(await tabToInput(page))) return false;
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 4000 }), page.keyboard.down("Enter")]);
+    await chooser.setFiles(f);
+    return true;
+  };
+  // 5a. Cancel
+  {
+    const { ctx, page, errors } = await open({});
+    await page.evaluate(() => (window.__hold = 0.62));
+    await countRepeats(page);
+    check(await chooseWithEnterDown(page, file("four-tales.pdf", 3250585 - 9)), "held key, Cancel: Enter down on Choose a PDF opens the chooser");
+    await page.waitForSelector('[data-zone="uploading"] [role="progressbar"][aria-valuenow="62"]');
+    await page.waitForTimeout(100);
+    const a = await active(page);
+    check(a.tag === "BUTTON" && /Cancel/.test(a.text), `held key, Cancel: focus is on Cancel while the key is down (${JSON.stringify(a)})`);
+    const reps = await hold(page);
+    const zone = await zoneOf(page);
+    check(reps >= 5 && zone === "uploading", `held key, Cancel: ${reps} key repeats on Cancel did not cancel (zone ${zone})`);
+    await page.keyboard.up("Enter");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('[data-zone="idle"]', { timeout: 3000 }).then(
+      () => ok("held key, Cancel: a fresh Enter on Cancel cancels"),
+      () => fail("held key, Cancel: a fresh Enter on Cancel did not cancel"),
+    );
+    check(errors.length === 0, `held key, Cancel: no console errors (${errors.join(" | ")})`);
+    await ctx.close();
+  }
+  // 5b. Try again (it sends the file again)
+  {
+    let sends = 0;
+    const { ctx, page, errors } = await open({ upload: () => (sends++, json({}, 502)), expectConsole: /Failed to load resource: the server responded with a status of 502/ });
+    await countRepeats(page);
+    check(await chooseWithEnterDown(page, file("four-tales.pdf", 4000)), "held key, Try again: Enter down on Choose a PDF opens the chooser");
+    await page.waitForSelector('[role="alert"]');
+    await page.waitForTimeout(150);
+    const a = await active(page);
+    check(a.tag === "BUTTON" && /Try again/.test(a.text), `held key, Try again: focus is on Try again while the key is down (${JSON.stringify(a)})`);
+    const reps = await hold(page);
+    await page.waitForTimeout(200);
+    check(reps >= 5 && sends === 1, `held key, Try again: ${reps} key repeats on Try again sent nothing again (uploads sent ${sends})`);
+    await page.keyboard.up("Enter");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector('[role="alert"]'), null, { timeout: 4000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    check(sends === 2, `held key, Try again: a fresh Enter on Try again sends it again (uploads sent ${sends})`);
+    check(errors.length === 0, `held key, Try again: no console errors (${errors.join(" | ")})`);
+    await ctx.close();
+  }
+  // 5c. Open the book (a link: it navigates)
+  {
+    const { ctx, page, errors } = await open({ upload: json({ book: bookBody(FIXTURE_BOOK, "parsed"), job_id: null, cached: true }) });
+    await countRepeats(page);
+    check(await chooseWithEnterDown(page, file("civil-disobedience.pdf", 4000)), "held key, Open the book: Enter down on Choose a PDF opens the chooser");
+    await page.waitForSelector('[data-zone="already"]');
+    await page.waitForTimeout(150);
+    const a = await active(page);
+    check(a.tag === "A" && /Open the book/.test(a.text), `held key, Open the book: focus is on Open the book while the key is down (${JSON.stringify(a)})`);
+    const reps = await hold(page);
+    await page.waitForTimeout(300);
+    const path = new URL(page.url()).pathname;
+    check(reps >= 5 && path === "/upload", `held key, Open the book: ${reps} key repeats on Open the book did not open it (${path})`);
+    await page.keyboard.up("Enter");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(new RegExp(`/books/${FIXTURE_BOOK}$`), { timeout: 8000 }).then(
+      () => ok("held key, Open the book: a fresh Enter on Open the book opens the book page"),
+      () => fail(`held key, Open the book: a fresh Enter did not open the book (${page.url()})`),
+    );
+    check(errors.length === 0, `held key, Open the book: no console errors (${errors.join(" | ")})`);
+    await ctx.close();
+  }
+  // 5d. Choose another PDF (a refused file: focus goes to the chooser, which must not reopen on a repeat)
+  {
+    const { ctx, page, errors } = await open({});
+    await countRepeats(page);
+    check(await chooseWithEnterDown(page, file("story-notes.docx", 2000, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")), "held key, Choose another PDF: Enter down on Choose a PDF opens the chooser");
+    await page.waitForSelector('[role="alert"]');
+    await page.waitForTimeout(150);
+    const a = await active(page);
+    check(a.type === "file" && /Choose another PDF/.test(a.text), `held key, Choose another PDF: focus is on Choose another PDF while the key is down (${JSON.stringify(a)})`);
+    let opened = 0;
+    const count = () => opened++;
+    page.on("filechooser", count);
+    const reps = await hold(page);
+    await page.waitForTimeout(300);
+    page.off("filechooser", count);
+    check(reps >= 5 && opened === 0, `held key, Choose another PDF: ${reps} key repeats did not reopen the chooser (opened ${opened})`);
+    await page.keyboard.up("Enter");
+    await Promise.all([page.waitForEvent("filechooser", { timeout: 4000 }), page.keyboard.press("Enter")]).then(
+      () => ok("held key, Choose another PDF: a fresh Enter opens the chooser"),
+      () => fail("held key, Choose another PDF: a fresh Enter did not open the chooser"),
+    );
+    check(errors.length === 0, `held key, Choose another PDF: no console errors (${errors.join(" | ")})`);
+    await ctx.close();
+  }
+
+  // 6. The busy zone turns into the reading zone (Cancel goes away): focus goes to the zone's heading, not to the page's top
+  {
+    const { ctx, page, errors } = await open({ upload: json({ book: bookBody(FAKE_BOOK, "uploaded"), job_id: FAKE_JOB, cached: false }), job: jobBody("running", { message: "Reading page 3 of 22" }) });
+    check(await tabToInput(page), "reading: Tab reaches the file input");
+    await page.setInputFiles('input[type="file"]', file("four-tales.pdf", 4000));
+    await page.waitForSelector('[data-zone="reading"]');
+    await page.waitForTimeout(200);
+    const a = await page.evaluate(() => ({ tag: document.activeElement?.tagName, text: (document.activeElement?.textContent ?? "").trim().slice(0, 40), inZone: !!document.activeElement?.closest('[data-zone="reading"]') }));
+    check(a.tag === "H2" && a.text === "Reading your PDF" && a.inZone, `reading: focus is on the zone's heading "Reading your PDF" (${JSON.stringify(a)})`);
+    check(errors.length === 0, `reading: no console errors (${errors.join(" | ")})`);
+    await ctx.close();
+  }
+
+  // 7. The native file dialog blurs the window: that must not clear "focus was inside". Headless Chrome opens no dialog, so the
+  // window's blur is played in the page: document.hasFocus() answers false (as it does while a dialog is open) and the input
+  // loses focus with no new target. Then the file arrives and focus must go to Cancel, as it does for a keyboard user.
+  {
+    const { ctx, page, errors } = await open({});
+    await page.evaluate(() => (window.__hold = 0.62));
+    check(await tabToInput(page), "dialog blur: Tab reaches the file input");
+    await page.evaluate(() => {
+      const real = document.hasFocus.bind(document);
+      document.hasFocus = () => false;
+      document.activeElement.blur();
+      setTimeout(() => (document.hasFocus = real), 200);
+    });
+    await page.waitForTimeout(300);
+    await page.setInputFiles('input[type="file"]', file("four-tales.pdf", 3250585 - 9));
+    await page.waitForSelector('[data-zone="uploading"] [role="progressbar"][aria-valuenow="62"]');
+    await page.waitForTimeout(150);
+    const a = await active(page);
+    check(a.tag === "BUTTON" && /Cancel/.test(a.text), `dialog blur: after the window's blur, the chosen file still puts focus on Cancel (${JSON.stringify(a)})`);
+    check(errors.length === 0, `dialog blur: no console errors (${errors.join(" | ")})`);
     await ctx.close();
   }
 }

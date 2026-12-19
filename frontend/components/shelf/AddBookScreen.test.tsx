@@ -30,6 +30,9 @@ describe("Add a book, the first view (/upload)", () => {
     expect(html).toContain("Choose a PDF");
   });
 
+  it("the phone's back link is named for where it goes", () => {
+    expect(html).toMatch(/<a[^>]*aria-label="Back to My shelf"[^>]*href="\/"|<a[^>]*href="\/"[^>]*aria-label="Back to My shelf"/);
+  });
   it("shows the title in the page heading and the lede of the frame", () => {
     expect(html).toContain(">Add a book</h1>");
     expect(html).toContain("Give us a PDF and we draw it as a black-and-white manga.");

@@ -43,7 +43,7 @@ export function AddBookView({ flow, limits, offline, onRetry }: { flow: UploadFl
       </ChapterLabel>
       <div className={styles.title}>
         <header className={styles.head}>
-          <Link href="/" className={styles.back} aria-label="Back">
+          <Link href="/" className={styles.back} aria-label="Back to My shelf">
             <ArrowLeftIcon size={24} />
           </Link>
           <h1 className={styles.h1}>Add a book</h1>

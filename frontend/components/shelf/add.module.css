@@ -77,6 +77,8 @@
 .readBurst { opacity: 0.6; }
 .read { position: relative; display: flex; flex-direction: column; align-items: center; gap: 16px; max-width: 460px; width: 100%; }
 .readTitle { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 40px; line-height: 1.1; letter-spacing: 0.005em; }
+/* the heading takes focus only by script (tabIndex -1) when Cancel goes away; it is not a control, so it draws no ring */
+.readTitle:focus { outline: none; }
 /* the kit's step list, set to the frame: 30 px marks, 36 px rows, 8 px between, 18 px type */
 .read > .steps { gap: 8px; text-align: left; font-size: 18px; align-self: center; }
 .read > .steps > li { align-items: center; min-height: 36px; }

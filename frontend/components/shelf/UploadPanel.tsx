@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { ArrowRightIcon, Burst, Button, CloseIcon, DropZone, DropZoneError, FileIcon, Meter, Notice, PageFrame, RetryIcon, Sfx, StepList, cx, formatPercent } from "@/components/ui";
 import { CoverSvg, useFirstPage } from "@/components/CoverArt";
 import { listBooks, type LibraryBook } from "@/lib/api";
@@ -43,10 +43,12 @@ function useKeepFocus(box: RefObject<HTMLDivElement | null>, key: string) {
         inside.current = el.contains(e.relatedTarget);
         return;
       }
-      // focus went nowhere: the person clicked away (the element is still here), or the zone changed and removed it
+      // focus went nowhere: the person clicked away (the element is still here), or the zone changed and removed it, or the
+      // window lost focus (the native file dialog opened from "Choose a PDF"): then the mark stays, so the change that the
+      // chosen file brings still finds the keyboard user's place
       const lost = e.target as Node;
       setTimeout(() => {
-        if (lost.isConnected) inside.current = false;
+        if (lost.isConnected && document.hasFocus()) inside.current = false;
       }, 0);
     };
     el.addEventListener("focusin", onIn);
@@ -69,6 +71,17 @@ function useKeepFocus(box: RefObject<HTMLDivElement | null>, key: string) {
   }, [box, key]);
 }
 
+/**
+ * A held key must not act twice. Focus moves onto a new control (Cancel, Try again, Open the book, Choose another PDF) the
+ * moment a file is chosen or an upload ends, often while the Enter that chose the file is still down; its key repeats would
+ * then press the new control (cancel the upload, send it again, open the book, reopen the chooser). A repeated Enter or Space
+ * keydown inside the panel is stopped (preventDefault stops the click a button, a link or a file input makes from it). A
+ * fresh press works as always.
+ */
+function ignoreHeldKey(e: KeyboardEvent<HTMLDivElement>) {
+  if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+}
+
 /** The zone while nothing runs (idle, and an error). While a file goes up or is read, it is the busy zone; a book that is already there has its own. */
 export function UploadPanel({ flow, limits, limitsLine = true, className, title }: { flow: UploadFlow; limits?: LimitValues; /** The limits in one sentence under the zone. Add a book has its own "What works" panel and turns it off. */ limitsLine?: boolean; title?: string; className?: string }) {
   const { phase } = flow;
@@ -77,7 +90,7 @@ export function UploadPanel({ flow, limits, limitsLine = true, className, title 
   const idleOrError = phase.kind === "idle" || phase.kind === "error";
   const problem = phase.kind === "error" && !phase.offline ? uploadProblem({ fileName: phase.file?.name, message: phase.message, next: phase.next, failed: phase.failed }) : null;
   return (
-    <div className={styles.zoneWrap} ref={box}>
+    <div className={styles.zoneWrap} ref={box} onKeyDownCapture={ignoreHeldKey}>
       {/* one polite live region for the busy zones, mounted before its words change */}
       <p className={styles.sr} role="status">
         {announcement(phase)}
@@ -170,7 +183,7 @@ function Busy({ flow, className }: { flow: UploadFlow; className?: string }) {
   const pct = uploading ? formatPercent(phase.fraction) : "";
 
   return (
-    <section className={cx(styles.zoneCard, uploading ? styles.zoneUp : styles.zoneRead, className)} data-zone={uploading ? "uploading" : "reading"}>
+    <section className={cx(styles.zoneCard, !uploading && styles.zoneRead, className)} data-zone={uploading ? "uploading" : "reading"}>
       <SpareInput />
       {uploading ? (
         <div className={styles.up}>
@@ -202,7 +215,10 @@ function Busy({ flow, className }: { flow: UploadFlow; className?: string }) {
           <div className={styles.read}>
             <Sfx text="FLIP FLIP" size={30} tilt={-5} className={styles.wide} />
             <Sfx text="FLIP FLIP" size={24} tilt={-5} className={styles.narrow} />
-            <p className={styles.readTitle}>Reading your PDF</p>
+            {/* when the busy zone turns into this one, Cancel is gone: a keyboard user's focus comes here, not to the page's top */}
+            <h2 className={styles.readTitle} tabIndex={-1} data-focus-first="">
+              Reading your PDF
+            </h2>
             <StepList
               className={styles.steps}
               current={phase.kind === "done" ? 3 : 1}

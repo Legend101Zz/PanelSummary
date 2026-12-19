@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookDetail, BookSection } from "@/lib/api";
-import { ChoiceTotals } from "./ChooseSections";
+import { ChoiceTotals, ChooseSections } from "./ChooseSections";
 import type { Choice } from "./bookLogic";
 
 const section = (id: string, words: number, start: number, end: number): BookSection =>
@@ -52,5 +52,27 @@ describe("ChoiceTotals (2b, the live total in the frame's words)", () => {
     const html = render(pick("a", "b", "c", "d"), true);
     expect(html).toContain("2,230 words over the limit.");
     expect(html).not.toContain("That is");
+  });
+});
+
+describe("one live region per change (PR C review)", () => {
+  const chooser = (choice: Choice) => renderToStaticMarkup(createElement(ChooseSections, { book: BOOK, choice, onChange: () => {}, wholeBlocked: false }));
+  it("range mode, a wrong range: the hint is not a second live region; the two fields point at it", () => {
+    const html = chooser({ mode: "range", sectionIds: [], from: "40", to: "3" });
+    expect(html).not.toMatch(/role="status"|aria-live/);
+    const hint = /<p[^>]*id="([^"]+)"[^>]*>([^<]+)<\/p>/.exec(html);
+    expect(hint).not.toBeNull();
+    const ids = Array.from(html.matchAll(/<input[^>]*aria-describedby="([^"]+)"/g)).map((m) => m[1]);
+    expect(ids).toEqual([hint![1], hint![1]]);
+    // the live total is the one region that speaks for that change
+    expect(render({ mode: "range", sectionIds: [], from: "40", to: "3" })).toContain('aria-live="polite"');
+  });
+  it("the words meter is bare (the head above says the words): no empty meter head", () => {
+    for (const compact of [false, true]) {
+      const html = render(pick("a", "b", "c"), compact);
+      // the total is said once, in the head; the bare meter adds no head of its own
+      expect(html.split("10,730 of 17,500 words").length - 1).toBe(1);
+      expect(html).not.toMatch(/<span><\/span>/);
+    }
   });
 });

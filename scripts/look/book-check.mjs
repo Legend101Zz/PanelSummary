@@ -83,8 +83,10 @@ function seed(state) {
     // SEED_BOOKS_DIR goes through to the seed with the rest of the environment
     env: { ...process.env, _ZO_DOCTOR: "0", SEED_BOOKS_DIR: process.env.SEED_BOOKS_DIR },
     encoding: "utf8",
+    // a seed takes a few seconds; one that hangs (seen once: its database helper waited on its input) fails the run instead
+    timeout: 120000,
   });
-  if (r.status !== 0) throw new Error(`seed ${state} failed: ${r.stderr.slice(0, 400)}`);
+  if (r.error || r.status !== 0) throw new Error(`seed ${state} failed: ${r.error ? String(r.error) : r.stderr.slice(0, 400)}`);
 }
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
