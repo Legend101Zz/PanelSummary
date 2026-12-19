@@ -439,10 +439,3 @@ body:has(.app-root) {
   background: var(--app-paper);
   color: var(--app-ink);
 }
-
-/* v0.2 gutter: 40 px, 16 px below 768 px (--app-gutter is declared in tokens.css). */
-@media (max-width: 767px) {
-  .app-root {
-    --app-gutter: 16px;
-  }
-}

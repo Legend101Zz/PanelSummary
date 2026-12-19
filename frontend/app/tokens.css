@@ -15,10 +15,6 @@
  * the theme; its tokens stay in globals.css with their names and values unchanged, and this file does
  * not redefine any of them (listed in the comment at the end).
  *
- * The bridge block near the end keeps every v0.2 --app-* name that a component still uses resolving,
- * by pointing it at the nearest design B token. Each component moves to the new names in its own task;
- * the bridge is deleted in Task 15.
- *
  * Contrast (WCAG 2.2, from the design notes): ink on paper 16.0, ink soft on paper 8.4, ink on orange 6.0,
  * focus ring on paper 5.4; night ink on night paper 15.2, night ink soft 9.1, night paper on orange 6.0,
  * night focus 11.2. White on orange is 3.0, so orange buttons always carry ink lettering. */
@@ -207,89 +203,10 @@
   color-scheme: dark;
 }
 
-/* BRIDGE: v0.2 names, removed in Task 15
- * Every v0.2 --app-* name that a component under app/ or components/ still uses, set to the nearest
- * design B token, so the whole app renders in the B palette before each component is restyled.
- * Declared for .app-reading-room as well, because a var() on :root resolves on :root and the viewer
- * remaps the colours below it. Non-colour v0.2 tokens that are still used keep their v0.2 values. */
-:root, .app-reading-room {
-  --app-bg: var(--app-paper);
-  --app-surface: var(--app-card);
-  --app-surface-2: var(--app-tint-sky);   /* raised notes, an option that is off: the sky tint */
-  --app-text: var(--app-ink);
-  --app-text-2: var(--app-ink2);
-  --app-line-strong: var(--app-line);
-  --app-action-hover: var(--app-action);  /* B has no hover colour: hover is the lifted shadow */
-  --app-action-pressed: var(--app-action); /* B has no pressed colour: pressed drops the shadow */
-  --app-action-wash: var(--app-tint-sky); /* wash, no direct twin: sky tint */
-  --app-action-wash-2: var(--app-sky-soft); /* pressed wash, no direct twin: sky soft */
-  --app-on-fill: var(--app-paper);        /* lettering on done and needs-you fills, which are ink */
-  --app-track: var(--app-card);           /* empty part of a bar: the card colour */
-  --app-done: var(--app-ink);             /* done: ink, the meaning is in the icon and the word */
-  --app-needs-you: var(--app-ink);        /* needs you: ink, the meaning is in the icon and the word */
-  --app-moment: var(--app-sun);           /* the page 1 moment: sun yellow */
-  --app-tone: var(--app-dot);             /* screen-tone dots */
-  --app-seg-drawn: var(--app-ink);        /* a drawn tone-strip segment */
-  --app-seg-wait-tone: var(--app-dot);    /* the dots of a waiting segment */
-  --app-note: var(--app-ink);             /* inverse note block */
-  --app-on-note: var(--app-paper);        /* text on the inverse note block */
-  --app-page-edge: var(--app-line);       /* edge of a manga page on the ground */
-  --app-skeleton: var(--app-sk);          /* loading placeholders */
-  --app-font: var(--app-font-ui);
-  --app-moment-ease: var(--app-ease);
-  --app-focus-on-moment: var(--app-fixed-ink); /* the yellow band is yellow in both themes */
-
-  /* v0.2 tokens with no colour, same values as v0.2 */
-  --app-leading-body: 1.5;
-  --app-tracking-body: 0;
-  --app-tracking-heading: -0.02em;
-  --app-numbers: tabular-nums;          /* every time, cost, count and page number */
-
-  /* Space: a 4 px base */
-  --app-space-1: 4px;   --app-space-2: 8px;   --app-space-3: 12px;  --app-space-4: 16px;
-  --app-space-5: 20px;  --app-space-6: 24px;  --app-space-7: 28px;  --app-space-8: 32px;
-  --app-space-10: 40px; --app-space-12: 48px; --app-space-14: 56px; --app-space-16: 64px;
-  --app-space-18: 72px; --app-space-24: 96px;
-  --app-gutter: 40px;                   /* 16px below 768px; set on .app-root in globals.css */
-  --app-max: 1240px;
-  --app-target: 44px;                   /* the smallest target */
-
-  /* Radii */
-  --app-radius-mark: 2px;
-  --app-radius-range: 3px;
-  --app-radius-sm: 6px;
-  --app-radius-input: 10px;
-  --app-radius-cover: 12px;
-  --app-radius-control: 14px;
-  --app-radius-card: 22px;
-  --app-radius-full: 9999px;
-
-  /* Outline widths */
-  --app-line-hair: 1px;
-  --app-line-seg: 1.5px;
-  --app-line-control: 2px;
-  --app-line-error: 2.5px;
-  --app-line-now: 3px;
-
-  /* Focus ring */
-  --app-focus-width: 3px;
-  --app-focus-offset: 3px;
-
-  /* Motion */
-  --app-moment-duration: 400ms;
-}
-
-/* The app layout root. The reader layout does not use this class, so it keeps its own room. */
-.app-root { font-family: var(--app-font-ui); font-optical-sizing: auto; font-variant-numeric: var(--app-numbers); background: var(--app-paper); color: var(--app-ink); line-height: var(--app-leading-body); letter-spacing: var(--app-tracking-body); }
-.app-root :focus-visible { outline: var(--app-focus-width) solid var(--app-focus); outline-offset: var(--app-focus-offset); }
-.app-moment :focus-visible { outline-color: var(--app-focus-on-moment); }
-
-/* The page 1 moment: the yellow fill grows from the left once, when page 1 is drawn. Nothing else moves. */
-.app-moment__fill { transform-origin: left center; transform: scaleX(1); transition: transform var(--app-moment-duration) var(--app-moment-ease); }
-.app-moment__fill[data-phase="before"] { transform: scaleX(0); }
-@media (prefers-reduced-motion: reduce) {
-  .app-moment__fill { transition: none; } /* the band is filled at once; the words and the live region are the same */
-}
+/* The app layout root. The reader layout does not use this class, so it keeps its own room. Every figure, time,
+   cost, count and page number in the app is set in tabular numbers. */
+.app-root { font-family: var(--app-font-ui); font-optical-sizing: auto; font-variant-numeric: tabular-nums; background: var(--app-paper); color: var(--app-ink); line-height: 1.5; letter-spacing: 0; }
+.app-root :focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
 
 /* Reader tokens: KEEP these names, values and drawings unchanged. They live in globals.css, not here.
    The reader also keeps .btn, .btn-ink, .btn-redpen, the Sheet card (components/Paper.tsx) and its line icons

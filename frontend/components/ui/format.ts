@@ -1,5 +1,5 @@
 // Number and time formatting for the app frame. Pure functions. Tabular figures are set in CSS
-// (--app-numbers on .app-root); these functions only decide the words and the digits.
+// (tabular-nums on .app-root); these functions only decide the words and the digits.
 
 /** "5 min", "7 min 08 s", "45 s", "1 h 05 min". Whole minutes drop the seconds. */
 export function formatDuration(totalSeconds: number): string {

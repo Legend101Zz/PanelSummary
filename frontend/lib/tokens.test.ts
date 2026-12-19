@@ -120,13 +120,49 @@ describe("design B colour tokens", () => {
     }
   });
 
-  it("bridge is one marked block", () => {
-    expect(raw.split("BRIDGE: v0.2 names").length - 1).toBe(1);
+  it("the PDF viewer's dark room has the same declarations as the two dark blocks", () => {
+    const room = block(".app-reading-room");
+    expect(room).toEqual(darkAttr);
+    expect(room).toEqual(darkMedia);
   });
 
-  it("bridge covers every v0.2 name still used under app/ and components/", () => {
-    const bridge = block(":root, .app-reading-room");
-    const defined = new Set<string>([...Object.keys(light), ...Object.keys(bridge)]);
+  it("no bridge", () => {
+    // the v0.2 names that were declared only in the bridge block (Task 2) and have no meaning in design B
+    const bridgeNames = [
+      "--app-bg", "--app-surface", "--app-surface-2", "--app-text", "--app-text-2", "--app-line-strong",
+      "--app-action-hover", "--app-action-pressed", "--app-action-wash", "--app-action-wash-2", "--app-on-fill",
+      "--app-track", "--app-done", "--app-needs-you", "--app-moment", "--app-tone", "--app-seg-drawn",
+      "--app-seg-wait-tone", "--app-note", "--app-on-note", "--app-page-edge", "--app-skeleton", "--app-font",
+      "--app-moment-ease", "--app-focus-on-moment", "--app-leading-body", "--app-tracking-body",
+      "--app-tracking-heading", "--app-numbers", "--app-space-1", "--app-space-2", "--app-space-3",
+      "--app-space-4", "--app-space-5", "--app-space-6", "--app-space-7", "--app-space-8", "--app-space-10",
+      "--app-space-12", "--app-space-14", "--app-space-16", "--app-space-18", "--app-space-24", "--app-gutter",
+      "--app-max", "--app-target", "--app-radius-mark", "--app-radius-range", "--app-radius-sm",
+      "--app-radius-input", "--app-radius-cover", "--app-radius-control", "--app-radius-card",
+      "--app-radius-full", "--app-line-hair", "--app-line-seg", "--app-line-control", "--app-line-error",
+      "--app-line-now", "--app-focus-width", "--app-focus-offset", "--app-moment-duration",
+    ];
+    expect(raw).not.toContain("BRIDGE");
+    // no declaration of one in tokens.css either (it would be a bridge by another name)
+    for (const n of bridgeNames) expect(code, `${n} declared in tokens.css`).not.toMatch(new RegExp(`${n}\\s*:`));
+    const hits: string[] = [];
+    const roots = ["../app", "../components", "../lib", "../public"];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = resolve(dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (/\.(css|tsx?|svg)$/.test(e.name) && e.name !== "tokens.css" && !/\.test\.tsx?$/.test(e.name)) {
+          const text = readFileSync(p, "utf8");
+          for (const n of bridgeNames) if (new RegExp(`${n}(?![a-z0-9-])`).test(text)) hits.push(`${p.split("/frontend/")[1]}: ${n}`);
+        }
+      }
+    };
+    for (const r of roots) walk(resolve(__dirname, r));
+    expect(hits).toEqual([]);
+  });
+
+  it("every --app-* name used under app/ and components/ is declared in tokens.css", () => {
+    const defined = new Set<string>([...Object.keys(light), ...Object.keys(block(".app-reading-room"))]);
     const used = new Set<string>();
     const walk = (dir: string) => {
       for (const e of readdirSync(dir, { withFileTypes: true })) {

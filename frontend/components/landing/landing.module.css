@@ -1,42 +1,44 @@
-.main { max-width: var(--app-max); margin: 0 auto; padding: 8px var(--app-gutter) 72px; box-sizing: border-box; }
+/* /welcome: the first screen of the product, in the design B look (paper, ink, the 3 px house line and the hard shadow; Dela Gothic One for titles).
+   It is not one of the design B frames: the layout is the v0.2 one, only the tokens moved. The one orange control is the upload button in UploadPanel. */
+.main { max-width: 1240px; margin: 0 auto; padding: 8px 40px 72px; box-sizing: border-box; }
 .first { padding: 24px 0 40px; }
-.h1 { margin: 0 0 28px; font-size: clamp(34px, 5.4vw, 64px); line-height: 1.05; font-weight: 800; letter-spacing: var(--app-tracking-heading); max-width: 18ch; text-wrap: balance; }
+.h1 { margin: 0 0 28px; font-family: var(--app-font-display); font-size: clamp(30px, 4.6vw, 56px); line-height: 1.1; font-weight: 400; letter-spacing: 0.005em; max-width: 20ch; text-wrap: balance; }
 .firstGrid { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1.25fr) minmax(0, 1fr); gap: 40px; align-items: start; }
 .action { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; min-width: 0; }
 .action > :nth-child(2) { align-self: stretch; }
 .sub { margin: 0; max-width: 34ch; font-size: 18px; line-height: 1.45; }
-.small { margin: 0; font-size: 15px; line-height: 1.5; color: var(--app-text-2); max-width: 46ch; }
+.small { margin: 0; font-size: 15px; line-height: 1.5; color: var(--app-ink2); max-width: 46ch; }
 .body { margin: 0; max-width: 62ch; font-size: 17px; line-height: 1.55; }
 
 .hero { margin: 0; min-width: 0; }
-.heroPage { width: 100%; aspect-ratio: var(--page-ratio, 2 / 3); border: var(--app-line-hair) solid var(--app-page-edge); border-radius: var(--app-radius-range); overflow: hidden; background: var(--app-blank); }
+.heroPage { width: 100%; aspect-ratio: var(--page-ratio, 2 / 3); border: var(--app-border) solid var(--app-line); border-radius: var(--app-radius); box-shadow: 6px 6px 0 var(--app-shadow); overflow: hidden; background: var(--app-blank); }
 .heroPage > div { width: 100%; height: 100%; }
 .proof { margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .proofRow { display: flex; gap: 14px; align-items: flex-start; }
-.panel { flex: 0 0 96px; width: 96px; border: var(--app-line-hair) solid var(--app-page-edge); border-radius: var(--app-radius-range); overflow: hidden; background: var(--app-blank); }
+.panel { flex: 0 0 96px; width: 96px; border: 2px solid var(--app-line); border-radius: 3px; overflow: hidden; background: var(--app-blank); }
 .lines { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: 15px; line-height: 1.4; min-width: 0; }
 .lines li { display: flex; flex-direction: column; gap: 2px; }
-.meta { font-size: 13px; font-weight: 700; color: var(--app-text-2); }
-.leader { display: block; width: 100%; height: 44px; margin: -4px 0 -6px; color: var(--app-text); overflow: visible; }
+.meta { font-size: 13px; font-weight: 700; color: var(--app-ink2); }
+.leader { display: block; width: 100%; height: 44px; margin: -4px 0 -6px; color: var(--app-ink); overflow: visible; }
 .pdfCol { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .from { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; font-size: 16px; font-weight: 700; }
 .from > span { display: inline-flex; align-items: center; }
 /* the proof link: the theme text colour (the global .text-link is the reader's ink and vanishes on graphite) and a 44 px target */
-.linkButton { display: inline-flex; align-items: center; min-height: var(--app-target); min-width: var(--app-target); padding: 0 4px; background: none; border: 0; font: inherit; color: var(--app-text); text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; cursor: pointer; }
+.linkButton { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; padding: 0 4px; background: none; border: 0; font: inherit; color: var(--app-ink); text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; cursor: pointer; }
 .linkButton:hover { text-decoration-thickness: 3px; }
-.linkButton:disabled { cursor: progress; color: var(--app-text-2); }
-.pdf { width: 100%; border: var(--app-line-hair) solid var(--app-page-edge); background: #fff; border-radius: var(--app-radius-range); overflow: hidden; }
+.linkButton:disabled { cursor: progress; color: var(--app-ink2); }
+.pdf { width: 100%; border: var(--app-border) solid var(--app-line); background: var(--app-page-paper); border-radius: var(--app-radius); box-shadow: 6px 6px 0 var(--app-shadow); overflow: hidden; }
 .pdf img { display: block; width: 100%; height: auto; }
-.cap { margin: 4px 0 0; font-size: 14px; color: var(--app-text-2); }
-.proofHead { font-size: 18px; font-weight: 800; letter-spacing: var(--app-tracking-heading); }
+.cap { margin: 4px 0 0; font-size: 14px; color: var(--app-ink2); }
+.proofHead { font-family: var(--app-font-display); font-size: 18px; font-weight: 400; line-height: 1.2; letter-spacing: 0.005em; }
 
-.section { display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr); gap: 16px 40px; padding: 32px 0; border-top: var(--app-line-control) solid var(--app-line); }
-.h2 { margin: 0; font-size: 24px; line-height: 1.2; font-weight: 800; letter-spacing: var(--app-tracking-heading); }
+.section { display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr); gap: 16px 40px; padding: 32px 0; border-top: var(--app-border) solid var(--app-line); }
+.h2 { margin: 0; font-family: var(--app-font-display); font-size: 24px; line-height: 1.2; font-weight: 400; letter-spacing: 0.005em; }
 .sectionBody { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 .list { margin: 0; padding-left: 1.3em; max-width: 62ch; font-size: 17px; line-height: 1.55; display: flex; flex-direction: column; gap: 8px; }
 .thumbs { display: flex; flex-wrap: wrap; gap: 16px; margin: 0; padding: 0; list-style: none; }
 .thumbs li { width: 112px; }
-.thumb { background: none; border: 0; padding: 0; font-family: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 6px; color: var(--app-text); text-decoration: none; font-size: 14px; font-weight: 700; }
+.thumb { background: none; border: 0; padding: 0; font-family: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 6px; color: var(--app-ink); text-decoration: none; font-size: 14px; font-weight: 700; }
 .thumb:hover span { text-decoration: underline; }
 
 @media (max-width: 1099px) {
@@ -49,7 +51,7 @@
   .hero { max-width: 520px; }
 }
 @media (max-width: 767px) {
-  .main { padding-bottom: 56px; }
+  .main { padding: 8px 16px 56px; }
   .first { padding-top: 12px; }
   .section { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 24px 0; }
 }
