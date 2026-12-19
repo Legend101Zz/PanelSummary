@@ -112,7 +112,7 @@ def read_id_token(id_token: str, *, nonce: str, now: datetime) -> GoogleClaims:
     sub, email = payload.get("sub"), payload.get("email")
     if not isinstance(sub, str) or not sub or not isinstance(email, str) or not email.strip():
         raise GoogleError("The id token has no person in it.")
-    if not email.strip().isascii():  # str.lower() could fold a letter such as the Kelvin sign into a plain "k"
+    if not email.isascii():  # the raw value, before strip(): strip() also removes non-ASCII spaces. And str.lower() could fold a letter such as the Kelvin sign into a plain "k"
         raise GoogleError("The email address is not plain ASCII.")
     name, picture = payload.get("name"), payload.get("picture")
     return GoogleClaims(

@@ -177,7 +177,7 @@ def test_read_id_token_needs_a_verified_email_that_is_the_boolean_true(value):
     _refused(token(email_verified=value))
 
 
-@pytest.mark.parametrize("email", ["\u212aate@example.test", "k\u00fcnstler@example.test", " \u212aate@example.test ", "kate@exampl\u0435.test", "kate@example.test\u200b"])
+@pytest.mark.parametrize("email", ["\u212aate@example.test", "k\u00fcnstler@example.test", " \u212aate@example.test ", "kate@exampl\u0435.test", "kate@example.test\u200b", "\u00a0kate@example.test", "kate@example.test\u3000", "\u2028kate@example.test", "kate@example.test\u0085"])
 def test_an_email_that_is_not_plain_ascii_is_refused(email):
     # "\u212a" (the Kelvin sign) lower-cases to a plain "k": it must never be folded into an ASCII address
     _refused(token(email=email))
