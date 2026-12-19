@@ -119,12 +119,17 @@ describe("design B colour tokens", () => {
     const themed = [
       "paper", "card", "tint-sky", "tint-sun", "ink", "ink2", "line", "shadow", "action", "on-action",
       "sky", "sky-soft", "focus", "dot", "speed", "wall", "plank", "grain", "lamp", "lampdisp", "glow",
-      "scrim", "sk", "sheen", "sun", "warn-bg",
+      "scrim", "sk", "sheen", "sun", "warn-bg", "g-bg", "g-line", "g-text",
     ];
     for (const t of themed) {
       expect(light[`--app-${t}`], `light --app-${t}`).toBeTruthy();
       expect(darkAttr[`--app-${t}`], `dark --app-${t}`).toBeTruthy();
     }
+  });
+
+  it("the Google button colours are Google's own, light and night", () => {
+    expect([light["--app-g-bg"], light["--app-g-line"], light["--app-g-text"]]).toEqual(["#FFFFFF", "#747775", "#1F1F1F"]);
+    for (const d of [darkAttr, darkMedia]) expect([d["--app-g-bg"], d["--app-g-line"], d["--app-g-text"]]).toEqual(["#131314", "#8E918F", "#E3E3E3"]);
   });
 
   it("contrast", () => {
