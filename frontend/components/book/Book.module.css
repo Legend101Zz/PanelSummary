@@ -92,6 +92,8 @@
    there, and the values ran past the frame. Here a label wraps and its value keeps its width, unless even that does not fit */
 @media (min-width: 821px) {
   .chooseRight .estimate dl { grid-template-columns: minmax(min-content, 1fr) minmax(min-content, max-content); column-gap: 16px; }
+  /* a label that wraps wraps evenly ("The chosen / pages are / ready in", not a lone "in"): the same number of lines */
+  .chooseRight .estimate dt { text-wrap: balance; }
 }
 .chooseToggle { align-self: flex-start; }
 @media (max-width: 820px) {
