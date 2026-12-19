@@ -8,7 +8,8 @@ database. No script here draws a page or calls a model.
 
 Every script blocks every request that is not a GET or a HEAD, to any host. The block is on the browser
 context before any page exists, so nothing can slip past it. A blocked request is counted, and the run fails.
-Each script prints the count: it must say `0` (or "none attempted").
+Each script that opens the app prints the count: it must say `0` (or "none attempted"). `compare-shots.mjs`
+opens no app, only two folders of pictures, so it prints no request count.
 
 No script presses a paid button. The paid buttons are: "Generate manga", "Draw the pages", "Resume drawing",
 "Try again" (on the book page), "Retry failed pages", "Continue with the next section" and "Draw page N again".
@@ -32,9 +33,24 @@ export SEED_BOOKS_DIR=<the folder with the three PDFs>
 apps/agent-worker/node_modules/.bin/tsx frontend/scripts/seed-fixture.ts --storage "$PWD/storage" --state done
 ```
 
-The states are `drawing`, `done`, `cancelled`, `complete` and `provider-stop`. `--with-unreadable` adds a third
-book that cannot be read. The Happy Prince book is in the chosen state. The Civil Disobedience book is always
-there, with no edition (the "before drawing" book).
+The states, for the Happy Prince book:
+
+- `drawing`: a run is going, pages 1 to 6 are drawn.
+- `drawing-start`: a run has just started, no page is drawn yet.
+- `review`: the plan waits for the reader to review it.
+- `done`: the run ended with two pages missing (the partial book).
+- `complete`: every page is drawn.
+- `cancelled`: the reader stopped the run.
+- `provider-stop`: the model service stopped the run (a used-up plan).
+- `failed`: the run failed with an error.
+- `empty`: no books at all.
+
+`--with-unreadable` adds a third book that cannot be read. In every state but `empty`, the Civil Disobedience
+book is there, with no edition (the "before drawing" book).
+
+`shots.mjs --fixture` needs `done` (for the "Retry failed pages" check) or `complete`. With any other state it
+prints a FAIL line that says which state to seed. It also FAILs when the API cannot be read, or a book id is
+not in the list, instead of skipping the checks, and it prints how many hook checks ran.
 
 Stop the stack when you are done, and check the ports are free:
 
@@ -72,3 +88,9 @@ show once, in the middle of a tall picture. That is how a full-page picture work
 
 The component gallery (`/dev/components`) only exists on a dev server. It is skipped on a production build.
 It shows every state of every part on one page, so it is not held to "one orange control".
+
+## Known finding
+
+The transition `drawing:cancelled` with `--beats` at 360 by 740 FAILS on purpose today. When the run stops, the
+paid "Draw page 1 again" lands where the "Show page beats" switch was. The app fix (a press guard on the book
+page's paid buttons) is waiting for the owner's decision. Do not turn the failure into an exception.

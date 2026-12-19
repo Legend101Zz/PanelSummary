@@ -31,6 +31,9 @@
 // It also reports ("info", "any scroll") every paid control in the page body that some other scroll position would put on
 // the pixels of a control the phone bar held just before. --beats switches "Show page beats" on first (its "Draw this page
 // again" buttons appear when a run ends).
+// KNOWN FINDING: `--transition drawing:cancelled --expect-from drawing --expect stopped --beats` at 360x740 FAILS on purpose today:
+// when the run stops, the paid "Draw page 1 again" lands where the "Show page beats" switch was. The app fix (a press guard on the
+// book page's paid buttons) is waiting for the owner's decision. Do not turn the failure into an exception.
 // Never presses Generate manga / Resume drawing / Keep drawing / Retry failed pages / Draw the pages / Stop drawing / Delete:
 // every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser, counted, and fails the run.
 import { createRequire } from "node:module";

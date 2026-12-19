@@ -3,8 +3,8 @@
 // A pixel differs when any of its four channels differs at all (no tolerance). Images are decoded by Chrome (playwright-core,
 // already a dev dependency) and compared through a canvas, so no image library is needed. A missing file or a size change counts
 // as a difference. Exit code 1 when anything differs, 0 when every pair is identical. --diff writes a red-on-grey PNG per pair
-// that differs. --allow: a pair whose file name contains one of the parts may differ (it is printed with "allowed" and does not
-// count); any other difference exits 1.
+// that differs. --allow: a pair whose file name contains one of the parts may differ in its pixels or its size (it is printed
+// with "allowed" and does not count); any other difference exits 1. A file that is in only one folder is always a failure.
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -94,8 +94,8 @@ let allowedDiffs = 0;
 const rows = [];
 const isAllowed = (n) => allowed.some((part) => n.includes(part));
 /** A pair differs: it counts, unless its name is on the allowed list (then it is printed as allowed). */
-const differs = (n, text) => {
-  if (isAllowed(n)) {
+const differs = (n, text, mayBeAllowed = true) => {
+  if (mayBeAllowed && isAllowed(n)) {
     allowedDiffs++;
     return `${text} (allowed)`;
   }
@@ -106,7 +106,8 @@ for (const n of names) {
   const pa = join(A, n);
   const pb = join(B, n);
   if (!existsSync(pa) || !existsSync(pb)) {
-    rows.push([n, differs(n, existsSync(pa) ? "only in " + A.split("/").pop() : "only in " + B.split("/").pop())]);
+    // a file on one side only is always a failure, whatever --allow says (a screen that vanished or appeared is not "may differ")
+    rows.push([n, differs(n, existsSync(pa) ? "only in " + A.split("/").pop() : "only in " + B.split("/").pop(), false)]);
     continue;
   }
   const r = await compare(readFileSync(pa).toString("base64"), readFileSync(pb).toString("base64"), !!diffDir);

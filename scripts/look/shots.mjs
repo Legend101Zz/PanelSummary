@@ -9,10 +9,16 @@
 // API, a GET). After Sources is opened in the reader, one more PNG: reader-<id8>-sources-<width>-<theme>.png.
 //
 // Checks, printed as PASS / FAIL lines (exit 1 on any FAIL):
-//   first paint   with ps-theme stored and the OPPOSITE system scheme emulated, at DOMContentLoaded <html data-theme> is the stored
-//                 theme and the ground (the lowest opaque box at the top right corner of the viewport; <html> and <body> on their
-//                 own when nothing else paints) is #F4EFE3 (light) or #0E1424 (dark)
-//   overflow      at 390, main has no sideways overflow
+//   first paint   with ps-theme stored and the OPPOSITE system scheme emulated, on the FIRST FRAME (sampled from the start of the
+//                 document) and at DOMContentLoaded, <html data-theme> is the stored theme and the ground (the lowest opaque box at
+//                 the top right corner of the viewport; <html> and <body> on their own when nothing else paints) is #F4EFE3 (light)
+//                 or #0E1424 (dark); on the screens of the app frame, <body> itself is that paper too
+//   overflow      nothing in main goes past the viewport sideways: every visible element in main is measured against both edges
+//                 (not aria-hidden, not in a box meant to scroll sideways), as is the page itself; it does not trust scrollWidth
+//                 alone, which is blind where main clips
+//   the API       GET /books must answer and list every book asked for; with --fixture the "before drawing" book must have no edition
+//                 and the Happy Prince book drawn pages (seed --state done or complete), or the run FAILs. The number of hook checks
+//                 that ran (listed next) must equal the number expected, so a check cannot pass by being skipped
 //   the screens   the book page of a book with no edition has exactly one "Generate manga" button; a partial book has
 //                 "Retry failed pages"; /upload has an input[type=file]; the reader has a "Sources" button and, once it is clicked,
 //                 #source-drawer
@@ -34,7 +40,9 @@ const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 
 // ids of the fixture (seed-fixture.ts): not secrets, stable across reseeds
-const FIXTURE_BOOKS = ["1299c0bd0f84fc7722eeb820", "fa51abc2f62e287bf07874c3"];
+const HAPPY = "1299c0bd0f84fc7722eeb820"; // the Happy Prince book: has an edition (seed --state done or complete)
+const CIVIL = "fa51abc2f62e287bf07874c3"; // Civil Disobedience: parsed, never has an edition (the "before drawing" book)
+const FIXTURE_BOOKS = [HAPPY, CIVIL];
 
 const PAPER = { light: "rgb(244, 239, 227)", dark: "rgb(14, 20, 36)" }; // #F4EFE3, #0E1424
 const ORANGE = "rgb(242, 107, 29)"; // --app-action
@@ -75,21 +83,48 @@ const info = (m) => console.log(`info ${m}`);
 const attempts = [];
 
 // ---- what the books are (GET only) ----
+// The hook checks below depend on this list, so a list that cannot be read, or a book that is not in it, is a FAIL: a run can
+// never end with 0 FAIL by skipping a check.
 const books = new Map();
+let apiOk = false;
 try {
   const r = await fetch(`${API}/books`);
-  if (r.ok) for (const b of await r.json()) books.set(b.id, b);
-  else info(`the API answered ${r.status} for GET /books: the kind of each book is unknown`);
+  if (r.ok) {
+    apiOk = true;
+    for (const b of await r.json()) books.set(b.id, b);
+  } else fail(`GET ${API}/books answered ${r.status}: the kind of each book is unknown, so the hook checks cannot run`);
 } catch (e) {
-  info(`the API is not reachable (${String(e).slice(0, 80)}): the kind of each book is unknown`);
+  fail(`the API is not reachable at ${API} (${String(e).slice(0, 80)}): the kind of each book is unknown, so the hook checks cannot run`);
 }
-/** before: no edition; partial: finished with pages missing; reading: has an edition to open in the reader. */
+if (apiOk) {
+  for (const id of bookIds) if (!books.has(id)) fail(`book ${id} is not in GET /books: its checks cannot run`);
+  if (flag("fixture")) {
+    const civil = books.get(CIVIL);
+    const happy = books.get(HAPPY);
+    check(!!civil && !civil.latest_edition, `fixture: the "before drawing" book (Civil Disobedience) has no edition${civil?.latest_edition ? " (it has one: reseed the fixture)" : ""}`);
+    check(
+      !!happy?.latest_edition && (happy.latest_edition.pages_accepted ?? 0) > 0,
+      `fixture: the Happy Prince book has drawn pages (status ${happy?.latest_edition?.status ?? "no edition"}, ${happy?.latest_edition?.pages_accepted ?? 0} drawn): seed --state done or --state complete`,
+    );
+  }
+}
+/** before: no edition; partial: finished with pages missing; edition: has one to open in the reader. */
 function kindOf(id) {
   const b = books.get(id);
   if (!b) return { before: false, partial: false, edition: null };
   const e = b.latest_edition;
   return { before: !e, partial: !!e && e.status === "completed_with_failures", edition: e ? e.id : null };
 }
+// The hook checks (the screens' test hooks): how many must run per width x theme, from what the API says, and how many did.
+const hooks = { ran: 0, perRun: 1 }; // 1: the file input of /upload
+for (const id of bookIds) {
+  const k = kindOf(id);
+  hooks.perRun += (k.before ? 1 : 0) + (k.partial ? 1 : 0) + (k.edition ? 2 : 0); // Generate manga; Retry failed pages; Sources + its drawer
+}
+const hook = (cond, m) => {
+  hooks.ran++;
+  check(cond, m);
+};
 
 const browser = await chromium.launch({
   channel: "chrome",
@@ -123,15 +158,22 @@ async function newContext(width, height, theme, systemScheme) {
     try {
       localStorage.setItem("ps-theme", t);
     } catch {}
-    // at DOMContentLoaded: the theme attribute and the ground (the lowest opaque box at the top right corner)
-    document.addEventListener("DOMContentLoaded", () => {
+    // the theme attribute and the ground (the lowest opaque box at the top right corner), sampled on the FIRST FRAME (from the
+    // start of the document) and at DOMContentLoaded
+    const sample = () => {
       const bg = (e) => getComputedStyle(e).backgroundColor;
       const opaque = (s) => !/rgba\(.*, 0\)$|transparent/.test(s);
       const stack = document.elementsFromPoint(innerWidth - 3, 3).filter((e) => e !== document.documentElement && e !== document.body);
       const boxes = stack.filter((e) => opaque(bg(e)));
       const lowest = boxes[boxes.length - 1];
-      const ground = lowest ? bg(lowest) : opaque(bg(document.body)) ? bg(document.body) : bg(document.documentElement);
-      window.__firstPaint = { theme: document.documentElement.getAttribute("data-theme"), ground };
+      const ground = lowest ? bg(lowest) : document.body && opaque(bg(document.body)) ? bg(document.body) : bg(document.documentElement);
+      return { theme: document.documentElement.getAttribute("data-theme"), ground, body: !!document.body };
+    };
+    requestAnimationFrame(() => {
+      window.__firstFrame = sample();
+    });
+    document.addEventListener("DOMContentLoaded", () => {
+      window.__firstPaint = sample();
     });
   }, theme);
   return ctx;
@@ -178,13 +220,38 @@ async function readScreen(page) {
       document.body.appendChild(probe);
       const token = getComputedStyle(probe).backgroundColor;
       probe.remove();
-      // a main that clips (overflow-x clip or hidden) cannot scroll sideways: a decorative shape that it clips is not overflow
+      // Sideways overflow. scrollWidth alone is blind where main clips (overflow-x clip or hidden: the book page, /upload, the 404),
+      // so every visible element in main is measured against the viewport: one that goes past either edge by more than 1 px is
+      // listed, unless it is aria-hidden (decoration), inside an aria-hidden box, fixed (a bar), inside an SVG, or inside a box that
+      // is meant to scroll sideways (overflow-x auto or scroll, such as the contents strip of Settings).
       const main = document.querySelector("main, [role=main]");
-      const clips = main ? /^(clip|hidden)$/.test(getComputedStyle(main).overflowX) : false;
+      const vw = document.documentElement.clientWidth;
+      const cutOff = [];
+      if (main) {
+        for (const el of main.querySelectorAll("*")) {
+          if (el.ownerSVGElement || el.closest("[aria-hidden='true']") || el.closest("[hidden]")) continue;
+          const cs = getComputedStyle(el);
+          if (cs.display === "none" || cs.visibility === "hidden" || cs.position === "fixed") continue;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 1 || r.height <= 1) continue; // screen-reader-only text is 1 px
+          if (r.right <= vw + 1 && r.left >= -1) continue;
+          let scrolls = false;
+          for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+            if (/^(auto|scroll)$/.test(getComputedStyle(a).overflowX)) scrolls = true;
+          }
+          if (scrolls) continue;
+          cutOff.push(`${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\s+/)[0] : ""} [${Math.round(r.left)}..${Math.round(r.right)}] in ${vw}`);
+        }
+      }
       return {
         orangeControls,
         token,
-        mainOverflow: main ? (clips ? 0 : main.scrollWidth - main.clientWidth) : null,
+        cutOff: cutOff.slice(0, 6),
+        cutOffCount: cutOff.length,
+        shell: !!document.querySelector(".app-root"),
+        bodyBg: getComputedStyle(document.body).backgroundColor,
+        hasMain: !!main,
+        firstFrame: window.__firstFrame ?? null,
         pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         fileInputs: document.querySelectorAll("input[type=file]").length,
         firstPaint: window.__firstPaint ?? null,
@@ -216,12 +283,14 @@ async function screen(page, { slug, path, status = 200, ready = "main", prep, ch
   if (prep) await prep(page);
   await settle(page);
   const s = await readScreen(page);
-  check(s.firstPaint?.theme === theme && s.firstPaint?.ground === PAPER[theme], `${label}: first paint is the ${theme} paper (data-theme ${s.firstPaint?.theme}, ground ${s.firstPaint?.ground})`);
+  check(s.firstPaint?.theme === theme && s.firstPaint?.ground === PAPER[theme], `${label}: at DOMContentLoaded the ${theme} paper (data-theme ${s.firstPaint?.theme}, ground ${s.firstPaint?.ground})`);
+  check(s.firstFrame?.theme === theme && s.firstFrame?.ground === PAPER[theme], `${label}: on the first frame the ${theme} paper (data-theme ${s.firstFrame?.theme}, ground ${s.firstFrame?.ground}, body there ${s.firstFrame?.body})`);
+  if (s.shell) check(s.bodyBg === PAPER[theme], `${label}: <body> is the ${theme} paper (${s.bodyBg})`);
   if (!tokenChecked) {
     tokenChecked = true;
     check(s.token === ORANGE, `the --app-action token is ${ORANGE} (${s.token})`);
   }
-  if (tag.startsWith("390")) check(s.mainOverflow !== null && s.mainOverflow <= 0 && s.pageOverflow <= 0, `${label}: main has no sideways overflow (main ${s.mainOverflow}, page ${s.pageOverflow})`);
+  check(s.hasMain && s.cutOffCount === 0 && s.pageOverflow <= 0, `${label}: nothing in main goes past the viewport sideways (page ${s.pageOverflow}${s.cutOffCount ? `; ${s.cutOffCount} cut off: ${s.cutOff.join("; ")}` : ""})`);
   // the component gallery shows every state of every part on one page, by design: it is not a screen with one main action
   if (!gallery) check(s.orangeControls.length <= 1, `${label}: at most one orange control (${s.orangeControls.length}${s.orangeControls.length ? `: ${s.orangeControls.join(" | ")}` : ""})`);
   if (checks) await checks(page, s);
@@ -252,7 +321,7 @@ for (const theme of ["light", "dark"]) {
       ...common,
       slug: "upload",
       path: "/upload",
-      checks: (p, s) => check(s.fileInputs >= 1, `upload ${tag}: has an input[type=file] (${s.fileInputs})`),
+      checks: (p, s) => hook(s.fileInputs >= 1, `upload ${tag}: has an input[type=file] (${s.fileInputs})`),
     });
     await screen(page, { ...common, slug: "settings", path: "/settings" });
     await screen(page, { ...common, slug: "nope", path: "/nope", status: 404 });
@@ -272,11 +341,11 @@ for (const theme of ["light", "dark"]) {
         checks: async (p) => {
           if (k.before) {
             const n = await visibleButtons(p, /Generate manga/i);
-            check(n === 1, `book-${id8} ${tag}: no edition, exactly one "Generate manga" button (${n})`);
+            hook(n === 1, `book-${id8} ${tag}: no edition, exactly one "Generate manga" button (${n})`);
           }
           if (k.partial) {
             const n = await visibleButtons(p, /Retry failed pages/i);
-            check(n === 1, `book-${id8} ${tag}: partial, one "Retry failed pages" button (${n})`);
+            hook(n === 1, `book-${id8} ${tag}: partial, one "Retry failed pages" button (${n})`);
           }
         },
       });
@@ -289,15 +358,16 @@ for (const theme of ["light", "dark"]) {
           prep: readerReady,
           checks: async (p) => {
             const n = await p.getByRole("button", { name: "Sources", exact: true }).count();
-            check(n >= 1, `reader-${id8} ${tag}: has a "Sources" button (${n})`);
+            hook(n >= 1, `reader-${id8} ${tag}: has a "Sources" button (${n})`);
           },
           extra: async (p, t) => {
             // Sources is free: it opens a drawer and sends nothing
             const b = p.getByRole("button", { name: "Sources", exact: true }).first();
+            if ((await b.count()) === 0) return hook(false, `reader-${id8} ${t}: no "Sources" button to open the drawer with`);
             if (PAID.test((await b.textContent()) ?? "")) return fail(`reader-${id8} ${t}: the Sources button reads like a paid control: not clicked`);
             await b.click();
             const opened = await p.waitForSelector("#source-drawer", { timeout: 10000 }).then(() => true, () => false);
-            check(opened, `reader-${id8} ${t}: Sources opens #source-drawer`);
+            hook(opened, `reader-${id8} ${t}: Sources opens #source-drawer`);
             await p.waitForTimeout(500);
             const s = await readScreen(p);
             check(s.orangeControls.length <= 1, `reader-${id8} ${t} (Sources open): at most one orange control (${s.orangeControls.length})`);
@@ -384,5 +454,7 @@ await browser.close();
 console.log(`\nscreens written to ${OUT}`);
 console.log(`requests other than GET / HEAD attempted: ${attempts.length}`);
 check(attempts.length === 0, "zero requests other than GET / HEAD were attempted");
+const hooksExpected = hooks.perRun * 4; // 2 widths x 2 themes
+check(hooks.ran === hooksExpected, `hook checks run: ${hooks.ran} of ${hooksExpected} expected (${hooks.perRun} per width and theme)`);
 console.log(`${lines.filter((l) => l.startsWith("PASS")).length} PASS, ${fails} FAIL`);
 process.exit(fails ? 1 : 0);
