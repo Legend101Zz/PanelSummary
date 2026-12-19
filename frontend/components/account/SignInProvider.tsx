@@ -3,6 +3,8 @@
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useMe } from "@/lib/me";
+import { HandleDialog } from "./HandleDialog";
 import { SignInDialog } from "./SignInDialog";
 import { nextForSignIn } from "./signin";
 
@@ -42,11 +44,16 @@ export function SignInProvider({ children }: { children?: ReactNode }) {
   const pathname = usePathname();
   useEffect(() => close(), [pathname, close]);
 
+  // The first sign-in: a person the server has not welcomed yet is asked about their handle, once (Keep it, Save, Close and Esc all end it).
+  const me = useMe();
+  const askHandle = me.status === "ready" && me.user !== null && !me.user.welcomed && typeof document !== "undefined";
+
   const value = useMemo<SignInControl>(() => ({ open }), [open]);
   return (
     <SignInContext.Provider value={value}>
       {children}
       {shown ? createPortal(<SignInDialog next={shown.next} onClose={close} returnFocusTo={shown.opener} />, document.body) : null}
+      {askHandle && me.user ? createPortal(<HandleDialog user={me.user} refresh={me.refresh} />, document.body) : null}
     </SignInContext.Provider>
   );
 }

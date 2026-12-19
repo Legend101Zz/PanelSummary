@@ -103,6 +103,39 @@
 .saved { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 16px; font-weight: 700; color: var(--app-ink2); }
 .saved svg { flex: none; }
 
+/* Account: fields as in the frames (components.md section 7, .field and .inp) */
+.fieldGroup { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.fieldGroup > .off { margin-top: 6px; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.labelRow { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.fieldLabel { font-size: 16px; font-weight: 700; }
+.inputWrap { position: relative; }
+.inp {
+  width: 100%;
+  height: 48px;
+  padding: 0 14px;
+  box-sizing: border-box;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: var(--app-radius);
+  background: var(--app-card);
+  color: var(--app-ink);
+  font-family: var(--app-font-ui);
+  font-size: 16px;
+  font-weight: 500;
+}
+.inpPrefixed { padding-left: 34px; }
+.at { position: absolute; left: 14px; top: 0; bottom: 0; display: flex; align-items: center; font-weight: 700; font-size: 16px; pointer-events: none; }
+.inp:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+.inp[aria-invalid="true"] { border-width: 4px; padding-left: 11px; }
+.inp.inpPrefixed[aria-invalid="true"] { padding-left: 33px; }
+/* Off (not designed in B): the dashed outline of an off control. */
+.inp:disabled { color: var(--app-ink2); border-style: dashed; cursor: not-allowed; }
+/* What went wrong, in words; the thick edge of the field is not the only sign. */
+.problem { font-size: 16px; line-height: 1.4; font-weight: 700; color: var(--app-ink); }
+.readonly { overflow-wrap: anywhere; }
+.method { display: flex; align-items: center; gap: 10px; }
+.signOutRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 12px; border-top: var(--app-border) dashed var(--app-line); }
+
 /* Server status and models */
 .facts { margin: 0; width: 100%; max-width: 520px; }
 .fact { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 2px dotted var(--app-ink2); }
@@ -179,6 +212,7 @@
   .chapters { gap: 20px; }
   .lede { font-size: 16px; }
   .body { padding: 0 18px; }
+  .signOutRow > :first-child { width: 100%; }
   .table { font-size: 16px; }
   .table tbody th { min-width: 6.5em; }
   .table th, .table td { padding-right: 8px; }

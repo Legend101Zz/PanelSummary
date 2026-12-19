@@ -1,0 +1,39 @@
+// The rules for a handle, the same as the server's (backend/app/accounts.py). Pure. A test reads the Python file and fails if the words or
+// the sentences drift apart. The server has the last word: it also refuses a handle someone else has.
+import { ACCOUNT } from "@/lib/words";
+
+/** Words nobody may take (RESERVED_HANDLES on the server). */
+export const RESERVED_HANDLES: ReadonlySet<string> = new Set([
+  "owner", "admin", "panelsummary", "me", "you", "settings", "feed", "upload", "books",
+  "api", "auth", "welcome", "dev", "about", "help", "support",
+  "null", "undefined", "signin", "signout", "signup", "login", "logout", "account", "privacy", "staff",
+  "team", "official", "mod", "moderator", "system", "root", "panel_summary", "guest", "anonymous",
+  "public", "private", "share", "saved", "make", "shelf", "read", "new",
+]);
+
+const HANDLE = /^[a-z0-9_]{3,20}$/;
+
+/** What the server does before it looks at a handle: strip, drop one leading @, lowercase (normalize_handle). */
+export function cleanHandle(raw: string): string {
+  const handle = raw.trim();
+  return (handle.startsWith("@") ? handle.slice(1) : handle).toLowerCase();
+}
+
+/** The sentence for a handle that cannot be taken, or null when it can (handle_problem). Give it a cleaned handle. */
+export function handleProblem(handle: string): string | null {
+  if (!HANDLE.test(handle)) return ACCOUNT.handleLength;
+  if (RESERVED_HANDLES.has(handle)) return ACCOUNT.handleUnavailable;
+  return null;
+}
+
+const DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+/** "2027-01-18" (a UTC calendar date, as the server sends it) as "18 January 2027". Null for anything that is not a date. */
+export function formatHandleDate(iso: string | null | undefined): string | null {
+  const m = typeof iso === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso) : null;
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const at = new Date(Date.UTC(y, mo - 1, d));
+  if (at.getUTCFullYear() !== y || at.getUTCMonth() !== mo - 1 || at.getUTCDate() !== d) return null;
+  return DATE.format(at);
+}

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { FocusEvent, ReactNode } from "react";
 import { Button, ChapterLabel, CheckIcon, ExternalIcon, ProblemIcon, RetryIcon, Switch, cx } from "@/components/ui";
+import { useMe } from "@/lib/me";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
 import { useServerStatus } from "@/components/shelf/useServerStatus";
 import { FEATURES } from "@/lib/features";
@@ -37,6 +38,9 @@ import {
   settingsVersion,
   thinkingSent,
 } from "@/lib/words";
+import { AccountPanel } from "./AccountPanel";
+import { PrivacyPanel } from "./PrivacyPanel";
+import { Saved } from "./Saved";
 import { shownChapters } from "./chapters";
 import type { SettingsChapterId } from "./chapters";
 import styles from "./settings.module.css";
@@ -53,8 +57,8 @@ const READING_OPTIONS: { value: ReaderMode; label: string }[] = [
   { value: "panel", label: SETTINGS_READING_PANELS },
 ];
 
-/** The chapters that have something in them today. Privacy and Account come with accounts (step 3), after their screens exist. */
-const BUILT: readonly SettingsChapterId[] = ["reading", "look", "drawing", "about"];
+/** The chapters that have something in them today. Privacy and Account show only when accounts are on (and Privacy only for a signed-in person). */
+const BUILT: readonly SettingsChapterId[] = ["reading", "look", "privacy", "drawing", "account", "about"];
 
 /** One choice out of a few: real radio inputs in a fieldset, so the arrow keys move between them. */
 function RadioList<V extends string>({ legend, name, options, value, onChange }: { legend: string; name: string; options: { value: V; label: string }[]; value: V | null; onChange: (v: V) => void }) {
@@ -70,20 +74,6 @@ function RadioList<V extends string>({ legend, name, options, value, onChange }:
         ))}
       </div>
     </fieldset>
-  );
-}
-
-/** Confirms a saved choice with a check mark and words. A polite live region that is always in the page. */
-function Saved({ text }: { text: string }) {
-  return (
-    <p className={styles.saved} role="status">
-      {text ? (
-        <>
-          <CheckIcon size={18} strokeWidth={3} />
-          {text}
-        </>
-      ) : null}
-    </p>
   );
 }
 
@@ -128,6 +118,9 @@ function keepRingInView(e: FocusEvent<HTMLOListElement>) {
 export function SettingsScreen({ features = FEATURES }: { features?: Features }) {
   const { status, refresh } = useServerStatus();
   const { pref, setPref } = useTheme();
+  const me = useMe();
+  // Offline means we do not know who this is: nobody is shown as signed in (the rail foot does the same).
+  const user = me.status === "ready" ? me.user : null;
   // The plan review choice is per viewer (localStorage). Until the viewer chooses, the server default decides.
   const [review, setReview] = useState<boolean | null>(null);
   // How the reader opens (localStorage, the reader's own key). Null until the page is in the browser: the default depends on the width.
@@ -140,7 +133,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
   const reviewOn = review ?? status?.plan_review_default ?? false;
   const say = (chapter: keyof typeof saved, what: string) => setSaved((s) => ({ ...s, [chapter]: settingSaved(what) }));
 
-  const chapters = shownChapters(features, BUILT);
+  const chapters = shownChapters(features, BUILT, { user });
 
   const panels: Record<string, ReactNode> = {
     reading: (
@@ -176,6 +169,8 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
         <Saved text={saved.look} />
       </>
     ),
+    privacy: user ? <PrivacyPanel key={user.id} user={user} refresh={me.refresh} /> : null,
+    account: <AccountPanel me={me} />,
     drawing: (
       <>
         <Switch
