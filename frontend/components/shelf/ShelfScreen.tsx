@@ -148,6 +148,7 @@ function ShelfHead({ volumes, limits, loading = false }: { volumes: number | nul
         <>
           <Skeleton shape="block" width="90%" height={18} className={styles.introSk} />
           <Skeleton shape="block" width="70%" height={18} className={styles.introSk} />
+          <Skeleton shape="block" width="100%" className={styles.limitsSk} />
         </>
       ) : (
         <>
@@ -194,7 +195,7 @@ export function ShelfLoading() {
   return (
     <main id="main" className={styles.main} aria-busy="true">
       <p role="status" className="sr-only">
-        Loading
+        Loading your shelf
       </p>
       <ShelfHead volumes={0} loading />
       <div className={styles.standCol}>

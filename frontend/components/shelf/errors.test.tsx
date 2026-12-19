@@ -1,0 +1,107 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import GlobalError from "@/app/global-error";
+import { THEME_KEY } from "@/lib/theme";
+import { ErrorScreen } from "./ErrorScreen";
+import { BookNotFound, NotFoundScreen } from "./NotFoundScreen";
+
+// the shell (rail and tab bar) reads the path
+vi.mock("next/navigation", () => ({ usePathname: () => "/nope" }));
+
+const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
+const text = (html: string) => html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+describe("NotFoundScreen (the 404)", () => {
+  const out = renderToStaticMarkup(createElement(NotFoundScreen));
+
+  it("says the page is not here, in the words of the frame, in one h1", () => {
+    expect(count(out, /<h1[ >]/g)).toBe(1);
+    expect(out).toMatch(/<h1[^>]*>This page is not here\.<\/h1>/);
+    expect(out).toContain("The link may be old, or the manga was made private or deleted.");
+  });
+
+  it("has one way back to the shelf, a link to /, and it is the one orange control", () => {
+    expect(out).toMatch(/<a [^>]*href="\/"[^>]*>(?:(?!<\/a>).)*Go to my shelf<\/span><\/a>/);
+    // the rail and the tab bar are links too, but only the main region holds a primary button
+    const main = out.slice(out.indexOf("<main"), out.indexOf("</main>"));
+    expect(count(main, /class="[^"]*primary[^"]*"/g)).toBe(1);
+    expect(count(main, /<a /g)).toBe(1);
+  });
+
+  it("stands in the shell and its sound word is decoration", () => {
+    expect(out).toContain('aria-label="Main"');
+    expect(out).toMatch(/<span aria-hidden="true"[^>]*><span[^>]*><\/span><span[^>]*><\/span><span[^>]*>HUH\?!<\/span><\/span>/);
+    expect(text(out)).not.toContain("My shelf My shelf");
+  });
+});
+
+describe("BookNotFound (a book that does not exist)", () => {
+  const out = renderToStaticMarkup(createElement(BookNotFound));
+  it("keeps its sentence and its way back, in the same look as the 404", () => {
+    expect(out).toMatch(/<main id="main"/);
+    expect(out).toMatch(/<h1[^>]*>This book is not on your shelf\.<\/h1>/);
+    expect(out).toMatch(/<a [^>]*href="\/"/);
+    expect(out).toContain("HUH?!");
+    expect(count(out, /class="[^"]*primary[^"]*"/g)).toBe(1);
+  });
+});
+
+describe("ErrorScreen (the crash page)", () => {
+  const out = renderToStaticMarkup(createElement(ErrorScreen, { error: Object.assign(new Error("boom"), { digest: "abc-123" }) }));
+
+  it("has the crash heading in one h1 and the sentence", () => {
+    expect(count(out, /<h1[ >]/g)).toBe(1);
+    expect(out).toMatch(/<h1[^>]*>Something broke on this page\.<\/h1>/);
+    expect(out).toContain("Your books and pages are safe.");
+  });
+
+  it("has a Try again button (the one orange control) and a way to the shelf", () => {
+    expect(out).toMatch(/<button [^>]*type="button"[^>]*>(?:(?!<\/button>).)*Try again<\/span><\/button>/);
+    const main = out.slice(out.indexOf("<main"), out.indexOf("</main>"));
+    expect(count(main, /class="[^"]*primary[^"]*"/g)).toBe(1);
+    expect(main).toMatch(/<a [^>]*href="\/"[^>]*>(?:(?!<\/a>).)*Go to my shelf/);
+  });
+
+  it("shows the error id quietly and keeps the report link, and never the message or a stack", () => {
+    expect(text(out)).toContain("Error ID abc-123");
+    expect(out).toContain("/issues/new");
+    expect(out).not.toContain("boom");
+  });
+
+  it("leaves out the id when there is none", () => {
+    const plain = renderToStaticMarkup(createElement(ErrorScreen, { error: new Error("boom") }));
+    expect(text(plain)).not.toContain("Error ID");
+    expect(text(plain)).toContain("If it keeps happening, it’s on our side.");
+  });
+});
+
+describe("global-error (the root layout crashed)", () => {
+  const out = renderToStaticMarkup(createElement(GlobalError, { error: new Error("boom") }));
+
+  it("renders its own html and body, with one h1", () => {
+    expect(out.startsWith("<html")).toBe(true);
+    expect(out).toContain("<body");
+    expect(count(out, /<h1[ >]/g)).toBe(1);
+    expect(out).toContain("Something broke on this page.");
+  });
+
+  it("carries the values of both themes inline, and follows the system and the stored choice", () => {
+    expect(out).toContain("#F4EFE3"); // light paper
+    expect(out).toContain("#0E1424"); // night paper
+    expect(out).toContain("#F26B1D"); // orange
+    expect(out).toContain("prefers-color-scheme: dark");
+    expect(out).toContain('[data-theme="dark"]');
+    // the root layout's own script, with its own key
+    expect(out).toContain(`localStorage.getItem("${THEME_KEY}")`);
+  });
+
+  it("needs no stylesheet of the app: no link rel=stylesheet", () => {
+    expect(out).not.toContain('rel="stylesheet"');
+  });
+
+  it("has the one orange Try again button and a plain link to the shelf", () => {
+    expect(out).toMatch(/<button [^>]*type="button"[^>]*>(?:(?!<\/button>).)*Try again/);
+    expect(out).toMatch(/<a [^>]*href="\/"/);
+  });
+});

@@ -77,6 +77,7 @@
 .headline { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 26px; line-height: 1.15; overflow-wrap: anywhere; }
 @media (max-width: 820px) { .headline { font-size: 22px; } }
 .skRows { display: flex; flex-direction: column; gap: 14px; }
+.skActions { display: flex; flex-wrap: wrap; gap: 14px; }
 
 /* ----------------------------------------------------------------- 2a and 2b, before drawing and choosing */
 .before { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; max-width: 640px; }
@@ -254,9 +255,6 @@
 @media (max-width: 820px) { .about { padding: 4px 14px; } }
 
 /* ----------------------------------------------------------------- whole-page states */
-.missing { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; padding: 40px 0; max-width: 34em; }
-.missing p { margin: 0; font-size: 18px; line-height: 1.5; }
-.missingTitle { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: clamp(30px, 5vw, 52px); line-height: 1.08; }
 .loadError { display: flex; flex-direction: column; gap: 16px; max-width: 40em; }
 
 /* ----------------------------------------------------------------- the phone bottom bar: the buttons and one line of status */

@@ -1,31 +1,54 @@
-"use client";
-
-import { usePathname } from "next/navigation";
-import { Button } from "@/components/ui";
+import { FEATURES } from "@/lib/features";
+import { Button, FeedIcon, ShelfIcon } from "@/components/ui";
 import { PageShell } from "./PageShell";
-import styles from "./shell.module.css";
+import { StateScreen } from "./StateScreen";
 
-/** The 404 page: the header and the footer stay, so the way back is there twice. */
+/**
+ * The 404 page (B3NotFound): inside the app frame, so the rail or the tab bar is there too. One orange way back:
+ * the feed when the feed exists (it does not yet), otherwise the shelf.
+ */
 export function NotFoundScreen() {
-  const path = usePathname();
+  const feed = FEATURES.feed;
   return (
     <PageShell>
-      <main id="main" className={styles.main}>
-        <p className={styles.eyebrow}>Error 404</p>
-        <h1 className={styles.h1}>This page does not exist.</h1>
-        <p className={styles.text}>Check the link, or go back to your shelf.</p>
-        {path ? (
-          <p className={styles.address}>
-            The address was
-            <code>{path}</code>
-          </p>
-        ) : null}
-        <div className={styles.actions}>
-          <Button href="/" variant="primary" size="lg">
-            Go to your shelf
-          </Button>
-        </div>
-      </main>
+      <StateScreen
+        word="HUH?!"
+        title="This page is not here."
+        actions={
+          <>
+            {feed ? (
+              <Button href="/feed" variant="primary" size="lg" iconStart={<FeedIcon size={22} />}>
+                Go to the feed
+              </Button>
+            ) : null}
+            <Button href="/" variant={feed ? "secondary" : "primary"} size="lg" iconStart={<ShelfIcon size={22} />}>
+              Go to my shelf
+            </Button>
+          </>
+        }
+      >
+        The link may be old, or the manga was made private or deleted.
+      </StateScreen>
     </PageShell>
+  );
+}
+
+/**
+ * A book that does not exist, inside the app frame of the book route (the frame is already there): the same page as the
+ * 404, with its own sentences. The one orange control is the way back to the shelf.
+ */
+export function BookNotFound() {
+  return (
+    <StateScreen
+      word="HUH?!"
+      title="This book is not on your shelf."
+      actions={
+        <Button href="/" variant="primary" size="lg" iconStart={<ShelfIcon size={22} />}>
+          Go to my shelf
+        </Button>
+      }
+    >
+      Check the link, or open the book from your shelf.
+    </StateScreen>
   );
 }

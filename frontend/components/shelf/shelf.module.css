@@ -30,6 +30,8 @@
 .limitsLine { margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); }
 /* Plain, not orange: on the full shelf nothing is the one main action. */
 .head .addButton { min-height: 56px; padding: 0 24px; font-size: 18px; }
+/* the loading view: a block stands for the limits line (two lines), so what is under it does not move when the line arrives */
+.head .limitsSk { height: 46px; }
 .keys { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px 12px; font-size: 16px; color: var(--app-ink2); }
 .keyPair { display: flex; gap: 4px; }
 .kbd {
@@ -94,6 +96,7 @@
   .head .keys,
   .head .introSk { display: none; }
   .head .limitsLine { order: 3; flex: 1 1 100%; padding-bottom: 10px; font-size: 14px; }
+  .head .limitsSk { order: 3; flex: 1 1 100%; height: 40px; margin-bottom: 10px; }
   .head .addButton { min-height: 44px; padding: 0 14px; font-size: 16px; box-shadow: 3px 3px 0 var(--app-shadow); }
   .tapHint { display: block; margin: 14px 0 0; text-align: center; font-size: 14px; color: var(--app-ink2); }
 

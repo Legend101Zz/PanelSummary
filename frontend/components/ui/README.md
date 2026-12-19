@@ -98,6 +98,7 @@ Board: DS-components (StepList, Meter, ResultLine).
 Board: DS-components (PageFrame and Skeleton).
 - Props: `shape` (`cover`, `line`, `block`), `width`, `height`.
 - No edge, no text. A moving sheen (none with reduced motion). It must never look like a blank cover.
+- A loading view is a `<main id="main" aria-busy="true">` with ONE `<p role="status" className="sr-only">` that says what loads ("Loading your shelf"); the blocks are `aria-hidden` (this component is). Its boxes have the sizes of the screen it stands for, so the page does not jump. A group-level `loading.tsx` is neutral (`components/shell/ScreenSkeleton`: no title, no link, no button); a screen with its own shape has its own (`ShelfLoading`, `BookSkeleton`).
 
 ### StatusBand
 Board: DS-components (StatusBand at exactly 160 px).
