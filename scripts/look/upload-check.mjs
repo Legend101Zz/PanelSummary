@@ -29,10 +29,17 @@
 //
 // Every request that is not a GET or a HEAD is aborted before it leaves the browser, counted and reported, EXCEPT the POST to
 // {API}/upload while --upload is set and the state is a real upload. The route is on the context before any page exists.
+//
+// --upload also needs the API to be the fixture's. Before anything is uploaded, GET {API}/books must list only the fixture's three
+// books (their stable ids, as in edge-check.mjs) and the books this script itself uploaded on an earlier run (their ids are kept in
+// .dev/look-upload-ids.json, which git ignores, and written only after a real upload into a stack that passed this test), and the
+// always-there Civil Disobedience book must be among them. Any other book, no answer, or a missing fixture book stops the script
+// with one line, before the first request that writes.
 import { createRequire } from "node:module";
-import { copyFileSync, appendFileSync, mkdtempSync, mkdirSync, rmSync, truncateSync, writeFileSync, existsSync } from "node:fs";
+import { copyFileSync, appendFileSync, mkdtempSync, mkdirSync, rmSync, truncateSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 
@@ -49,12 +56,53 @@ if (REAL && (!PDF || !existsSync(PDF))) {
   console.error(`--upload needs LOOK_PDF=<path of a PDF that exists>${PDF ? ` (not found: ${PDF})` : ""}`);
   process.exit(2);
 }
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
 const SCRATCH = mkdtempSync(join(tmpdir(), "upload-check-"));
 const FIXTURE_BOOK = "fa51abc2f62e287bf07874c3"; // Civil Disobedience, parsed, in the fixture seed
+const FIXTURE_IDS = ["1299c0bd0f84fc7722eeb820", FIXTURE_BOOK, "8b43e0e8120d99d1aed9105b"]; // the seed's books (frontend/scripts/seed-fixture.ts)
+const LEDGER = join(ROOT, ".dev", "look-upload-ids.json");
 const FAKE_BOOK = "0000000000000000000000a1";
 const FAKE_JOB = "0000000000000000000000b1";
+
+/** The ids of the books this script uploaded on earlier runs (into a stack that passed the fixture test). */
+function ledgerIds() {
+  try {
+    const list = JSON.parse(readFileSync(LEDGER, "utf8"));
+    return Array.isArray(list) ? list.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function recordUpload(id) {
+  if (typeof id !== "string" || !/^[0-9a-f]{24}$/.test(id)) return;
+  mkdirSync(dirname(LEDGER), { recursive: true });
+  writeFileSync(LEDGER, JSON.stringify([...new Set([...ledgerIds(), id])]));
+}
+// --upload writes to the API for real: only the fixture's own books (and the ones this script added) may be on it.
+if (REAL) {
+  let ids = null;
+  try {
+    const r = await fetch(`${API}/books`, { headers: { accept: "application/json" } });
+    const list = r.ok ? await r.json() : null;
+    ids = Array.isArray(list) ? list.map((b) => b?.id) : null;
+  } catch {
+    ids = null;
+  }
+  const allowed = new Set([...FIXTURE_IDS, ...ledgerIds()]);
+  const strangers = ids ? ids.filter((id) => !allowed.has(id)) : [];
+  if (!ids || strangers.length > 0 || !ids.includes(FIXTURE_BOOK)) {
+    console.error(
+      !ids
+        ? `upload-check: no book list from ${API}/books; start the fixture stack and seed it first. Nothing was uploaded.`
+        : strangers.length > 0
+          ? `upload-check: ${API} has ${strangers.length} book(s) that are not the fixture's; refusing to upload into it. Nothing was uploaded.`
+          : `upload-check: ${API} does not hold the fixture (its always-there book is missing); refusing to upload into it. Nothing was uploaded.`,
+    );
+    process.exit(1);
+  }
+}
 
 const results = [];
 const fail = (m) => results.push("FAIL " + m);
@@ -697,6 +745,7 @@ async function realUploads(browser) {
       const resp = await post;
       const body = await resp.json().catch(() => null);
       info(`${name}: POST /upload answered ${resp.status()} cached=${body?.cached} book status=${body?.book?.status}`);
+      recordUpload(body?.book?.id);
       // watch for the reading state (it can pass in a blink)
       const seen = await page.waitForSelector('[data-zone="reading"]', { timeout: 2500 }).then(() => true).catch(() => false);
       if (seen) await page.screenshot({ path: OUT + `${name}__reading__1440x900__${theme}.png` });
