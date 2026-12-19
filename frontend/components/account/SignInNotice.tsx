@@ -41,10 +41,17 @@ export function SignInNotice({ placement = "content" }: { placement?: NoticePlac
     const result = signinResult(window.location.search);
     if (!result) return;
     setShown({ result, at: pathname });
-    const here = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    // null state: Next's documented form. Next copies its own marker and tree into the entry and syncs its router,
-    // so its idea of the URL loses ?signin= too (a refresh or a reload does not bring it back).
-    window.history.replaceState(null, "", withoutSigninParam(here));
+    // Deferred on purpose. On a full page load this effect runs BEFORE Next's own: a child's effect runs before its parent's, and
+    // Next installs its history.replaceState patch (and writes its marker and tree into the first entry) in an effect of AppRouter.
+    // Called now, replaceState(null, ...) would hit the native function, wipe that entry, and the first Back after a client move
+    // would change the address but leave the page. After the timer the patched function keeps the marker and syncs the router's URL.
+    // Cleared on unmount; the dev double run (StrictMode) reads the address again, which still has the piece, and schedules once more.
+    const timer = window.setTimeout(() => {
+      const here = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      // null state: Next's documented form (it copies its marker and tree into the entry and syncs its router's URL)
+      window.history.replaceState(null, "", withoutSigninParam(here));
+    }, 0);
+    return () => window.clearTimeout(timer);
     // once, when the page opens
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
