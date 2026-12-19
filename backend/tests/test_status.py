@@ -12,12 +12,12 @@ import re
 import uuid
 from datetime import timedelta
 
-import httpx
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 import test_generate_journey as journey
 from test_preflight import _env, needs_mongo
+from helpers import api_client
 
 SECRET_NAME = re.compile(r"key|token|secret|password|passwd|credential|auth|url|uri|mongo", re.IGNORECASE)
 ALLOWED_NAMES = {"key_set", "replay"}  # a boolean: says that a key exists, never the key
@@ -48,7 +48,7 @@ def _names(value, path=""):
 
 
 async def _status(app_under_test, **_):
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_under_test), base_url="http://api") as api:
+    async with api_client(app_under_test) as api:
         return (await api.get("/status")).json()
 
 

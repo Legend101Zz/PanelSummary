@@ -9,6 +9,9 @@ Collections (new names, so an older database's v1 documents never collide):
 - edition_pages      — one row per planned page; unique (edition_id, page_number)
 - generation_jobs    — leased background jobs (parse, generate)
 - runner_heartbeat   — one document, written by the job runner on every poll
+- users              — people who signed in with Google (handle, role, settings)
+- sessions           — one sign-in on one browser; the id is the SHA-256 of the cookie token
+- auth_flows         — one sign-in in progress (state, PKCE verifier, nonce); expires after 10 minutes
 """
 
 from __future__ import annotations
@@ -23,6 +26,11 @@ from pydantic import BaseModel, Field
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def as_utc(moment: datetime) -> datetime:
+    """A moment as timezone-aware UTC. MongoDB drivers may hand back naive datetimes: those are UTC."""
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
 
 
 BookStatus = Literal["uploaded", "parsing", "parsed", "failed"]
@@ -242,4 +250,68 @@ class RunnerHeartbeat(Document):
         indexes = [pymongo.IndexModel([("key", 1)], unique=True)]
 
 
-DOCUMENTS = [LibraryBook, BookSource, Edition, EditionArtifact, BookUnderstanding, EditionPage, GenerationJob, RunnerHeartbeat]
+class User(Document):
+    google_sub: Optional[str] = None
+    email: str  # lower case
+    name: str
+    picture_url: Optional[str] = None
+    handle: str
+    handle_changed_at: Optional[datetime] = None
+    role: Literal["owner", "member"]
+    default_visibility: Literal["public", "private"] = "public"
+    welcomed: bool = False
+    free_pages_used: int = 0
+    created_at: datetime = Field(default_factory=utcnow)
+
+    class Settings:
+        name = "users"
+        indexes = [
+            pymongo.IndexModel([("email", 1)], unique=True),
+            pymongo.IndexModel([("handle", 1)], unique=True),
+            # "sparse" in effect: only people who have a Google id are indexed. A real sparse index would
+            # still index the null that a missing id is stored as, and a second such person would collide.
+            pymongo.IndexModel([("google_sub", 1)], unique=True, partialFilterExpression={"google_sub": {"$type": "string"}}),
+        ]
+
+
+class Session(Document):
+    id: str  # type: ignore[assignment]  # SHA-256 hex of the cookie token; the token itself is never stored
+    user_id: str
+    created_at: datetime = Field(default_factory=utcnow)
+    last_seen_at: datetime = Field(default_factory=utcnow)
+    expires_at: datetime
+
+    class Settings:
+        name = "sessions"
+        indexes = [
+            pymongo.IndexModel([("expires_at", 1)], expireAfterSeconds=0),
+            pymongo.IndexModel([("user_id", 1)]),
+        ]
+
+
+class AuthFlow(Document):
+    id: str  # type: ignore[assignment]  # the OAuth `state`
+    flow_hash: str
+    code_verifier: str
+    nonce: str
+    next: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+    class Settings:
+        name = "auth_flows"
+        indexes = [pymongo.IndexModel([("created_at", 1)], expireAfterSeconds=600)]
+
+
+DOCUMENTS = [
+    LibraryBook,
+    BookSource,
+    Edition,
+    EditionArtifact,
+    BookUnderstanding,
+    EditionPage,
+    GenerationJob,
+    RunnerHeartbeat,
+    User,
+    Session,
+    AuthFlow,
+]

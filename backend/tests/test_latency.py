@@ -13,10 +13,10 @@ import asyncio
 import uuid
 
 import fitz
-import httpx
 import pytest
 
 import test_generate_journey as journey
+from helpers import api_client
 
 pytestmark = journey.pytestmark
 
@@ -59,8 +59,7 @@ def test_pages_start_in_reading_order_and_timings_are_stored(tmp_path, monkeypat
         try:
             pdf = tmp_path / "book.pdf"
             _make_pdf(pdf, 6)
-            transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://api") as api:
+            async with api_client(app) as api:
                 up = (await api.post("/upload", files={"file": ("book.pdf", pdf.read_bytes(), "application/pdf")})).json()
                 book_id = up["book"]["id"]
                 await execute(await claim_job())

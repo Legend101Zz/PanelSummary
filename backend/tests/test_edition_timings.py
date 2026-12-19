@@ -6,10 +6,10 @@ import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 
-import httpx
 from fastapi import Request
 
 from test_preflight import _env, needs_mongo
+from helpers import api_client
 
 
 @needs_mongo
@@ -36,8 +36,7 @@ def test_edition_view_returns_timings(tmp_path, monkeypatch):
             await Edition.get_motor_collection().update_one({"_id": full.id}, {"$set": {f"timings.{k}": v for k, v in stamps.items()}})
             fresh = Edition(book_id="b2")  # no milestone yet
             await fresh.insert()
-            transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://api") as api:
+            async with api_client(app) as api:
                 body = (await api.get(f"/editions/{full.id}")).json()
                 assert set(body["timings"]) == set(stamps)
                 for key, value in stamps.items():
@@ -89,7 +88,7 @@ def test_page_1_at_is_stamped_when_page_1_is_accepted_not_the_first_page(tmp_pat
         try:
             pdf = tmp_path / "book.pdf"
             journey._make_three_chapter_pdf(pdf)
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api") as api:
+            async with api_client(app) as api:
                 await api.post("/upload", files={"file": ("book.pdf", pdf.read_bytes(), "application/pdf")})
                 await execute(await claim_job())
                 book_id = (await api.get("/books")).json()[0]["id"]
