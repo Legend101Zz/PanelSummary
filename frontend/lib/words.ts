@@ -629,6 +629,20 @@ export const CONTINUE_CHOOSE = "Choose other sections";
 export const CONTINUE_CHOOSE_DONE = "Use the next section";
 export const CONTINUE_CHOOSE_LEGEND = "Sections after the last part";
 
+/**
+ * The line a paid button shows when it refuses a press (components/ui/PaidButton.tsx): the press began too soon after the
+ * button appeared or moved, or did not begin on it. The next press is taken.
+ */
+export const PAID_AGAIN = {
+  generate: "Press again to generate the manga.",
+  draw: "Press again to draw the pages.",
+  resume: "Press again to resume drawing.",
+  tryAgain: "Press again to try again.",
+  retry: "Press again to retry the failed pages.",
+  continueNext: "Press again to continue with the next section.",
+  redraw: "Press again to draw this page again.",
+} as const;
+
 /** The label of the Continue button: one section by its title, or a count. Never "Generate manga". */
 export function continueLabel(titles: string[]): string {
   if (titles.length === 0) return "Choose a section to continue";

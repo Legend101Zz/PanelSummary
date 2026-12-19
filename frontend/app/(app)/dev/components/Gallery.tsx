@@ -8,6 +8,7 @@ import { Stand } from "@/components/shelf/Stand";
 import { listBooks, loadPage } from "@/lib/api";
 import type { EditionStatus, LibraryBook } from "@/lib/api";
 import { useTheme } from "@/lib/useTheme";
+import { PAID_AGAIN } from "@/lib/words";
 import * as I from "@/components/ui/icons";
 import {
   Badge,
@@ -28,6 +29,7 @@ import {
   NumberField,
   OfflineBanner,
   PageFrame,
+  PaidButton,
   ResultLine,
   SegmentedControl,
   Sfx,
@@ -179,6 +181,22 @@ function Cap({ children }: { children: ReactNode }) {
   return <span className={styles.cap}>{children}</span>;
 }
 
+/** A paid button behind the press guard. Nothing is sent: a press that is taken only counts here. */
+function PaidSample() {
+  const [taken, setTaken] = useState(0);
+  return (
+    <div>
+      <Cap>Paid button (press guard)</Cap>
+      <div className={styles.row}>
+        <PaidButton again={PAID_AGAIN.retry} iconStart={<I.RetryIcon />} onClick={() => setTaken((n) => n + 1)}>
+          Retry failed pages
+        </PaidButton>
+        <span className={styles.note}>Taken {taken} times. A press must begin on the button 400 ms after it appeared or moved; a quick or bare press shows the line.</span>
+      </div>
+    </div>
+  );
+}
+
 export function Gallery() {
   const svgs = usePageSvgs();
   const { pref, setPref, resolved, toggle } = useTheme();
@@ -220,6 +238,7 @@ export function Gallery() {
           <Button href="/upload" variant="secondary" iconEnd={<I.ArrowRightIcon />}>A link that looks like a button</Button>
           <Button href="/upload" variant="primary" fullWidth>Full width</Button>
         </div>
+        <PaidSample />
       </Section>
 
       <Section n={2} title="Badges" note="Status words. Each state has its own icon, word and shape: solid ink, sky fill, sun tint, heavy outline, dashed. Colour is never the only signal.">

@@ -292,3 +292,18 @@ describe("Add a book in the B look", () => {
     expect(w.uploadProblem({ fileName: "a.pdf", message: "The PDF could not be read. The file may be damaged.", next: "Choose another PDF.", failed: null }).todo).toBeNull();
   });
 });
+
+describe("the paid buttons' \"Press again\" lines (the press guard)", () => {
+  it("one line for each paid button of the book page", async () => {
+    const { PAID_AGAIN } = await import("./words");
+    expect(PAID_AGAIN).toEqual({
+      generate: "Press again to generate the manga.",
+      draw: "Press again to draw the pages.",
+      resume: "Press again to resume drawing.",
+      tryAgain: "Press again to try again.",
+      retry: "Press again to retry the failed pages.",
+      continueNext: "Press again to continue with the next section.",
+      redraw: "Press again to draw this page again.",
+    });
+  });
+});

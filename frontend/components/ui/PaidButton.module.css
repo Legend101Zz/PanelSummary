@@ -1,0 +1,48 @@
+/* The line of a paid button (PaidButton): "Press again to ...". 16 px, secondary ink, never orange, no animation (nothing
+   moves or fades: it is there, or it is not). App tokens only. */
+.line {
+  display: block;
+  width: 100%;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--app-ink2);
+}
+/* In a row of buttons the line takes a row of its own after them, so no button beside the paid one moves. */
+.end { order: 1; }
+/* Empty, or shown in a slot: still read by assistive technology, no room taken. !important: a container's rules for its
+   children (the book page's `.actions > * { width: 100% }` on a phone) must not give it room. */
+.hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+}
+
+/* The line as a slot shows it (PaidLineText): the size and ink of the line; the slot keeps its own box. */
+.text { font-size: 16px; font-weight: 400; color: var(--app-ink2); }
+
+/* PaidLineCover: the line over its content, which keeps its box (hidden while the line shows, still read by assistive
+   technology), so a bar of fixed height stays as tall as it was. */
+.cover { position: relative; }
+.cover:empty { display: none; }
+.cover[data-line] > :not(.coverLine) { opacity: 0; }
+.coverLine {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* nothing to cover (no live total): the line is the content */
+.coverLine:only-child { position: static; display: block; }
