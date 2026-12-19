@@ -1,6 +1,6 @@
 // Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh`, then seed `--state done` (README-local.md).
 // From the repo root: `node scripts/look/all-screens.mjs <outDir>` (the folder is made when it is not there).
-// Env: LOOK_URL (default http://127.0.0.1:3100); LOOK_ONLY (a regular expression: only the screens whose name matches).
+// Env: LOOK_URL (default http://localhost:3100); LOOK_ONLY (a regular expression: only the screens whose name matches).
 //
 // Takes one screenshot of every screen at 1440x900 and 390x844, light and dark, with animations disabled and reduced motion on,
 // so two runs of the same code give the same pixels (compare them with compare-shots.mjs). Screens: the shelf, the shelf with a volume
@@ -14,12 +14,13 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { signInAs } from "./session.mjs";
 
 const out = process.argv[2];
 if (!out) throw new Error("usage: all-screens.mjs <outDir>");
 const OUT = resolve(out);
 mkdirSync(OUT, { recursive: true });
-const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
+const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
 const ONLY = process.env.LOOK_ONLY ? new RegExp(process.env.LOOK_ONLY) : null;
 const HAPPY = "1299c0bd0f84fc7722eeb820";
 const CIVIL = "fa51abc2f62e287bf07874c3";
@@ -102,6 +103,7 @@ for (const theme of ["light", "dark"]) {
       }
       return route.continue();
     });
+    await signInAs(ctx, "owner");
     await ctx.addInitScript((t) => {
       try {
         localStorage.setItem("ps-theme", t);

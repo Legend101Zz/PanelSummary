@@ -1,6 +1,6 @@
 // Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh`, then seed a state (README-local.md).
 // Then, from the repo root: `node scripts/look/book-check.mjs <label> <bookId> --expect <state> [--choose] [--arrive] [--reduced]`.
-// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_OUT (screenshots; default the temp dir), SEED_BOOKS_DIR (REQUIRED with
+// Env: LOOK_URL (default http://localhost:3100), LOOK_OUT (screenshots; default the temp dir), SEED_BOOKS_DIR (REQUIRED with
 // --arrive, --transition and --guard, which reseed the fixture: the folder of the three PDFs frontend/scripts/seed-fixture.ts
 // parses; it is passed to the seed, and the script stops with one line when it is not set).
 //
@@ -96,6 +96,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { signInAs } from "./session.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const args = process.argv.slice(2);
@@ -127,8 +128,8 @@ const longChooser = args.includes("--long-chooser");
 // --no-limits (the plain checks, with --choose): the preflight and the server status GETs fail, so the page has no limits
 // and the chooser no live total (see the head)
 const noLimits = args.includes("--no-limits");
-const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
-const API = process.env.LOOK_API ?? "http://127.0.0.1:8000";
+const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
+const API = process.env.LOOK_API ?? "http://localhost:8000";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
 if (!/^[0-9a-f]{24}$/.test(bookId)) throw new Error("usage: book-check.mjs <label> <bookId> --expect <state> [--choose] [--arrive] [--reduced] [--line] [--no-limits] | --guard <seed state> [--beats] [--cost] [--continue] [--steady] [--scroll [--long-chooser]]");
@@ -327,6 +328,7 @@ async function openPage(theme, w, h) {
     }
     return route.continue();
   });
+  await signInAs(ctx, "owner");
   // the GETs --cost and --continue rewrite (only there): the page then shows what the fixture cannot reach by itself
   if (rewrites) await rewrites(ctx);
   await ctx.addInitScript((t) => {

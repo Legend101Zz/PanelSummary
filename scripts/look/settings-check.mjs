@@ -1,10 +1,10 @@
 // Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh` (README-local.md). From the repo root:
 //   node scripts/look/settings-check.mjs [label]
-// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_API (default http://127.0.0.1:8000), LOOK_OUT (screenshots; default the temp dir).
+// Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (screenshots; default the temp dir).
 //
 // Opens /settings at 1440x900, 1024x768, 390x844 and 390x664, light and dark (a fresh browser context each, so nothing stored
-// survives the run), takes a viewport and a full-page screenshot of each, and checks: no sideways page scroll; the four chapters
-// "01 Reading", "02 Look", "03 Drawing", "04 About" in the contents and as headings (one h1, no skipped heading level); each contents
+// survives the run), takes a viewport and a full-page screenshot of each, and checks: no sideways page scroll; the six chapters
+// "01 Reading", "02 Look", "03 Privacy", "04 Drawing", "05 Account", "06 About" (signed in as the owner) in the contents and as headings (one h1, no skipped heading level); each contents
 // link goes to an id that exists and brings its heading into view, uncovered, below the sticky panel; no element with the orange
 // action fill; the version line says v0.4 and is the same text as the rail foot; every link, button and choice at least 44 px; no text
 // under 14 px; on a phone the last controls are not under the tab bar and the strip scrolls on its own, not the page; no smooth
@@ -25,11 +25,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
 const label = args[0] ?? "settings";
-const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
-const API = (process.env.LOOK_API ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
+const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
+const API = (process.env.LOOK_API ?? "http://localhost:8000").replace(/\/+$/, "");
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
 
@@ -44,9 +45,12 @@ const check = (cond, msg) => (cond ? ok(msg) : fail(msg));
 const CHAPTERS = [
   ["01", "Reading", "reading"],
   ["02", "Look", "look"],
-  ["03", "Drawing", "drawing"],
-  ["04", "About", "about"],
+  ["03", "Privacy", "privacy"],
+  ["04", "Drawing", "drawing"],
+  ["05", "Account", "account"],
+  ["06", "About", "about"],
 ];
+// The script is signed in as the owner (session.mjs), so Settings has the two chapters of accounts as well.
 // the colours of tokens.css, as the browser reports them
 const ORANGE = "rgb(242, 107, 29)";
 const PAPER = { light: "rgb(244, 239, 227)", dark: "rgb(14, 20, 36)" };
@@ -71,6 +75,7 @@ async function openContext(w, h, { scheme = "light", store = null, reduced = "no
     if (abortStatus && req.method() === "GET" && new URL(req.url()).origin === new URL(API).origin && new URL(req.url()).pathname === "/status") return route.abort();
     return route.continue();
   });
+  await signInAs(ctx, "owner");
   // What the page showed when its body first existed and at DOMContentLoaded (both before hydration), and the first paint.
   await ctx.addInitScript(() => {
     window.__theme = { atBody: undefined, atDcl: undefined };
@@ -132,7 +137,8 @@ function measure(page) {
       const headings = Array.from(main.querySelectorAll("h1,h2,h3,h4")).map((h) => ({ level: Number(h.tagName[1]), text: text(h) }));
       const chapterNums = Array.from(main.querySelectorAll("section h2")).map((h) => `${text(h.previousElementSibling ?? h)} ${text(h)}`);
       const orange = Array.from(document.querySelectorAll("*")).filter((el) => visible(el) && getComputedStyle(el).backgroundColor === ORANGE).map((el) => el.tagName + ":" + text(el).slice(0, 24));
-      const controls = Array.from(main.querySelectorAll("a[href],button,label,input[type=radio],input[role=switch]")).filter((el) => visible(el) && !(el.tagName === "INPUT"));
+      // a label that only names a text field (Display name, Handle) is not a target: the field is, and it is held to 44 px in account-check.mjs
+      const controls = Array.from(main.querySelectorAll("a[href],button,label,input[type=radio],input[role=switch]")).filter((el) => visible(el) && !(el.tagName === "INPUT") && (el.tagName !== "LABEL" || !!el.querySelector("input[type=radio],input[role=switch]")));
       const tab = Array.from(document.querySelectorAll("nav")).find((n) => getComputedStyle(n).position === "fixed" && visible(n));
       const tabTop = tab ? tab.getBoundingClientRect().top : null;
       let minFont = 99;
@@ -177,7 +183,7 @@ function measure(page) {
         statuses: Array.from(main.querySelectorAll('[role="status"]')).length,
         radiogroups: Array.from(main.querySelectorAll("fieldset")).map((f) => text(f.querySelector("legend"))),
         switches: Array.from(main.querySelectorAll('input[role="switch"]')).map((i) => ({ checked: i.checked, label: text(i.closest("label")) })),
-        forbidden: ["Privacy", "Account", "Model and key", "Sign in", "own key", "Delete account"].filter((w) => new RegExp(`\\b${w}\\b`, "i").test(main.innerText)),
+        forbidden: ["Model and key", "Sign in", "own key", "Delete account"].filter((w) => new RegExp(`\\b${w}\\b`, "i").test(main.innerText)),
       };
     },
     { ORANGE },
@@ -224,12 +230,12 @@ for (const theme of ["light", "dark"]) {
 
     check(m.scrollW <= m.vw && m.bodyScrollW <= m.vw, `${tag}: no sideways page scroll (${m.scrollW} <= ${m.vw})`);
     check(m.h1.length === 1 && m.h1[0] === "Settings", `${tag}: one h1 "Settings" (${JSON.stringify(m.h1)})`);
-    check(m.toc.map((t) => `${t.num} ${t.text}`).join("|") === CHAPTERS.map(([n, t]) => `${n} ${t}`).join("|"), `${tag}: the contents list 01 Reading, 02 Look, 03 Drawing, 04 About (${m.toc.map((t) => t.num + t.text)})`);
+    check(m.toc.map((t) => `${t.num} ${t.text}`).join("|") === CHAPTERS.map(([n, t]) => `${n} ${t}`).join("|"), `${tag}: the contents list ${CHAPTERS.map(([n, t]) => `${n} ${t}`).join(", ")} (${m.toc.map((t) => t.num + t.text)})`);
     check(m.sections.join(",") === CHAPTERS.map((c) => c[2]).join(","), `${tag}: the chapter ids are ${CHAPTERS.map((c) => c[2])} in order (${m.sections})`);
     check(m.toc.every((t) => t.exists && t.href === "#" + CHAPTERS.find((c) => c[1] === t.text)?.[2]), `${tag}: every contents link goes to an existing id`);
     const h2s = m.headings.filter((x) => x.level === 2).map((x) => x.text);
     check(h2s.join("|") === CHAPTERS.map(([, t]) => t).join("|"), `${tag}: the chapter headings are h2 in order (${h2s})`);
-    check(m.chapterNums.join("|") === CHAPTERS.map(([n, t]) => `${n} ${t}`).join("|"), `${tag}: the numbers on the chapter labels are 01..04 (${m.chapterNums})`);
+    check(m.chapterNums.join("|") === CHAPTERS.map(([n, t]) => `${n} ${t}`).join("|"), `${tag}: the numbers on the chapter labels are 01..0${CHAPTERS.length} (${m.chapterNums})`);
     check(m.headings[0]?.level === 1 && m.headings.every((x, i) => i === 0 || x.level <= m.headings[i - 1].level + 1), `${tag}: no skipped heading level (${m.headings.map((x) => "h" + x.level).join(" ")})`);
     check(m.orange.length === 0, `${tag}: no orange action fill (${m.orange})`);
     check(m.version === "PanelSummary v0.4", `${tag}: the version line says "PanelSummary v0.4" (${m.version})`);
@@ -237,9 +243,9 @@ for (const theme of ["light", "dark"]) {
     check(m.small.length === 0, `${tag}: every link, label and button is at least 44 px${m.small.length ? " (" + m.small.join("; ") + ")" : ""}`);
     check(m.minFont >= 14, `${tag}: no text under 14 px (smallest ${m.minFont}px "${m.minFontText}")`);
     check(m.scrollBehavior !== "smooth", `${tag}: no smooth scrolling (${m.scrollBehavior})`);
-    check(m.forbidden.length === 0, `${tag}: nothing of Privacy, Account or Model and key (${m.forbidden})`);
+    check(m.forbidden.length === 0, `${tag}: nothing of Model and key, a sign-in link or an own key (${m.forbidden})`);
     check(m.radiogroups.join("|") === "In the reader, show|Theme", `${tag}: two radio groups with legends (${m.radiogroups})`);
-    check(m.switches.length === 1 && /Review the plan before drawing/.test(m.switches[0].label), `${tag}: one switch with its visible label (${JSON.stringify(m.switches)})`);
+    check(m.switches.length === 2 && /New manga are public/.test(m.switches[0].label) && /Review the plan before drawing/.test(m.switches[1].label), `${tag}: two switches with their visible labels, Privacy then Drawing (${JSON.stringify(m.switches)})`);
     check(m.tocBg === (phone || w < 1180 ? SUN[theme] : m.tocBg), `${tag}: the strip is the sun tint when it is a strip (${m.tocBg})`);
     if (w < 1180) check(m.tocOverflowX === "auto", `${tag}: the strip scrolls sideways on its own (overflow-x ${m.tocOverflowX})`);
     if (theme === "light" && w === 1440) info(`${tag}: text under 16 px (secondary text): ${[...new Set(m.under16)].join(" | ")}`);
@@ -309,14 +315,14 @@ for (const theme of ["light", "dark"]) {
       if (f.ring) {
         const n = walked.filter((x) => x.ring).length;
         stripRings.push(f);
-        if (n === 1 || n === 4) await page.screenshot({ path: `${OUT}${w}x${h}-${theme}-strip-focus-${n === 1 ? "first" : "last"}.png`, clip: { x: 0, y: 0, width: w, height: Math.min(h, 170) } });
+        if (n === 1 || n === CHAPTERS.length) await page.screenshot({ path: `${OUT}${w}x${h}-${theme}-strip-focus-${n === 1 ? "first" : "last"}.png`, clip: { x: 0, y: 0, width: w, height: Math.min(h, 170) } });
       }
     }
     if (w < 1180) {
-      check(stripRings.length === 4 && stripRings.every((f) => f.ring.fits && f.ring.css === "3px solid offset 3px"), `${tag}: the focus ring of each contents link (first and last too) is 3 px solid, offset 3 px, and lies inside the strip (${stripRings.map((f) => f.ring.gaps).join("; ")})`);
+      check(stripRings.length === CHAPTERS.length && stripRings.every((f) => f.ring.fits && f.ring.css === "3px solid offset 3px"), `${tag}: the focus ring of each contents link (first and last too) is 3 px solid, offset 3 px, and lies inside the strip (${stripRings.map((f) => f.ring.gaps).join("; ")})`);
     }
     const hidden = walked.filter((f) => f.covered || !f.inView || (f.tabTop !== null && f.bottom > f.tabTop));
-    check(walked.length === 10 && hidden.length === 0, `${tag}: Tab reached ${walked.length} controls in main (4 contents links, 2 radio groups, the switch, 2 off buttons, the GitHub link) and none was covered by the sticky part or the tab bar${hidden.length ? " (" + hidden.map((f) => f.text + " " + f.at).join("; ") + ")" : ""}`);
+    check(walked.length === 17 && hidden.length === 0, `${tag}: Tab reached ${walked.length} controls in main (6 contents links, 2 radio groups, 2 switches, the name and handle fields, Save handle, 2 off buttons, Sign out, the GitHub link) and none was covered by the sticky part or the tab bar${hidden.length ? " (" + hidden.map((f) => f.text + " " + f.at).join("; ") + ")" : ""}`);
     await page.screenshot({ path: `${OUT}${w}x${h}-${theme}-end.png` });
 
     check(errors.length === 0, `${tag}: no console errors${errors.length ? " (" + errors.slice(0, 2).join(" / ") + ")" : ""}`);
@@ -473,7 +479,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   if (await load(page, tag)) {
     const m = await measure(page);
     const text = await page.evaluate(() => document.body.innerText);
-    check(m.toc.length === 4 && m.sections.length === 4, `${tag}: the contents and the four chapters stay (${m.toc.length}, ${m.sections.length})`);
+    check(m.toc.length === CHAPTERS.length && m.sections.length === CHAPTERS.length, `${tag}: the contents and the chapters stay (${m.toc.length}, ${m.sections.length})`);
     check(/Not reachable/.test(text) && /The models are shown when the server can be reached/.test(text) && /A book can be up to 60 MB/.test(text), `${tag}: the offline words show (Not reachable, models, default limits)`);
     check(m.scrollW <= m.vw, `${tag}: no sideways page scroll`);
     await page.screenshot({ path: `${OUT}offline-${w}x${h}.png`, fullPage: true });

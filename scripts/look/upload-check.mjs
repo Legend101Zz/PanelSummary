@@ -1,6 +1,6 @@
 // Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh` (README-local.md). From the repo root:
 //   node scripts/look/upload-check.mjs [label] [--upload] [--reduced] [--only state1,state2]
-// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_API (default http://127.0.0.1:8000), LOOK_OUT (screenshots; default the temp dir),
+// Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (screenshots; default the temp dir),
 //      LOOK_PDF (REQUIRED with --upload, not used without it: the path of the PDF to upload for real; a book that is parsed locally,
 //      no model call. The script stops with one line if it is missing or the file is not there).
 //
@@ -42,6 +42,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
 const label = args.find((a) => !a.startsWith("--") && args[args.indexOf(a) - 1] !== "--only") ?? "upload";
@@ -49,8 +50,8 @@ const REAL = args.includes("--upload");
 const reduced = args.includes("--reduced");
 const onlyArg = args.indexOf("--only") >= 0 ? args[args.indexOf("--only") + 1] : null;
 const only = onlyArg ? new Set(onlyArg.split(",")) : null;
-const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
-const API = (process.env.LOOK_API ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
+const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
+const API = (process.env.LOOK_API ?? "http://localhost:8000").replace(/\/+$/, "");
 const PDF = process.env.LOOK_PDF ?? "";
 if (REAL && (!PDF || !existsSync(PDF))) {
   console.error(`--upload needs LOOK_PDF=<path of a PDF that exists>${PDF ? ` (not found: ${PDF})` : ""}`);
@@ -121,7 +122,9 @@ const sizes = [
 ];
 const themes = ["light", "dark"];
 
-const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "content-type": "application/json" };
+// The browser sends its session cookie with every API call (credentials: "include"), so a cross-origin answer must name the page's
+// origin and allow credentials: "*" is refused by the browser for such a call, as the real API's CORS answer is too.
+const cors = { "access-control-allow-origin": new URL(WEB).origin, "access-control-allow-credentials": "true", "access-control-allow-headers": "*", "content-type": "application/json" };
 const json = (body, status = 200) => ({ status, headers: cors, body: JSON.stringify(body) });
 const bookBody = (id, status, error = null) => ({ id, title: "x", author: "", status, error, page_count: 0, word_count: 0, section_count: 0, parser: "pymupdf", parse_job_id: FAKE_JOB, created_at: "2026-12-19T00:00:00Z", sections: [] });
 const jobBody = (status, over = {}) => ({ id: FAKE_JOB, kind: "parse", status, stage: "parse", done: 0, total: 0, message: "", error: null, events: [], created_at: "2026-12-19T00:00:00Z", finished_at: null, ...over });
@@ -158,6 +161,7 @@ async function openPage(browser, theme, w, h, sim) {
     net.aborted.push(`${m} ${req.url()}`);
     return route.abort();
   });
+  await signInAs(ctx, "owner");
   await ctx.addInitScript((t) => {
     try {
       localStorage.setItem("ps-theme", t);

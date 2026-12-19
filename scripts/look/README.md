@@ -8,7 +8,7 @@ database. No script here draws a page or calls a model.
 
 Every script that opens the app sets a rule on the browser before any page opens. The rule aborts every
 request that is not a GET or a HEAD, to any host, and counts it. So no request that writes ever reaches the
-server. There are three exceptions to read about, and all are on purpose:
+server. There are four exceptions to read about, and all are on purpose:
 
 - `upload-check.mjs --upload` lets the upload POST through, and nothing else. It uploads twice: the PDF as it
   is, and a copy with a few bytes added. An upload is free: the book is parsed on this computer and no model
@@ -16,6 +16,9 @@ server. There are three exceptions to read about, and all are on purpose:
   the API lists only the fixture's three books and the books this script uploaded on earlier runs (it keeps
   their ids in `.dev/look-upload-ids.json`), with Civil Disobedience among them. Without `--upload`, the script answers that POST itself in some states
   (the answer comes from the script, not from the server), and aborts every other request that writes.
+- `account-check.mjs` presses the handle dialog's Close, Keep it and Save and the Account chapter's Sign out on purpose, to see
+  what each does on screen. The browser aborts those requests, so none reaches the API. The run expects exactly the attempts each
+  case lists (method and path), and it fails on any other. It reads the Google link's address and never follows it.
 - `edge-check.mjs` presses "Resume drawing" on purpose, to test the shelf's press guard. The browser aborts
   that request, so it never reaches the API. The run expects exactly the attempts its cases list, and it
   fails on any other.
@@ -82,14 +85,27 @@ On the book page every paid button is behind a press guard (`frontend/components
 press only when the press began on it 400 ms after it appeared or moved. A script that presses one on purpose
 waits for `data-paid="ready"` on the button first.
 
+## Signed in as the owner
+
+The session cookie belongs to the host `localhost`, so the scripts open the app at `http://localhost:3100` and the
+API at `http://localhost:8000` (not `127.0.0.1`). Every script that opens the app signs the browser in as the fixture's
+owner (`signInAs(context, "owner")` from `session.mjs`) right after it sets the abort rule and before its first page, so
+the screens show what the owner sees (the shelf, Settings with its Privacy and Account chapters, the rail foot with the
+owner's name). The seed writes the session tokens to `.dev/fixture-sessions.json` (never printed); seed first, or the
+script stops with one line that says so. `account-check.mjs` is the one that also looks as a guest and as the member.
+
 ## Start the fixture stack
 
 Run these from the repository root. Port 3100 (web), 8000 (API), 8788 (agent worker) and 27018 (MongoDB) must
 be free. Never use port 3000.
 
 ```zsh
-PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh
+PANELSUMMARY_DB_NAME=ps_frontend_fixture PANELSUMMARY_REPLAY_WORKER=scripts/fixtures/replays/happy-prince-two-tales \
+  GOOGLE_CLIENT_ID=test-client GOOGLE_CLIENT_SECRET=test-secret OWNER_EMAIL=owner@example.test ./start.sh
 ```
+
+The Google values are test values: they only make the sign-in link appear (nothing here ever reaches Google), and the stack starts
+with sign-up open to everyone, which is what `account-check.mjs` expects.
 
 Seed one state. Each run wipes the fixture database and writes one state. Set `SEED_BOOKS_DIR` to the folder
 that holds the three fixture PDFs: `happy-prince-and-other-tales.pdf`, `civil-disobedience.pdf` and
@@ -129,8 +145,8 @@ for p in 3100 8000 8788 27018; do lsof -ti:$p -sTCP:LISTEN || echo "$p free"; do
 
 ## Run a script
 
-Run them from the repository root. Most read `LOOK_URL` (default `http://127.0.0.1:3100`), `LOOK_API`
-(default `http://127.0.0.1:8000`) and `LOOK_OUT` (where screenshots go). Each ends with a count of failed
+Run them from the repository root. Most read `LOOK_URL` (default `http://localhost:3100`), `LOOK_API`
+(default `http://localhost:8000`) and `LOOK_OUT` (where screenshots go). Each ends with a count of failed
 checks. PASS means every check held and zero writes were attempted. Any FAIL line makes the script exit with 1.
 
 | Script | What it checks | How to run (seed this state first) |
@@ -143,6 +159,7 @@ checks. PASS means every check held and zero writes were attempted. Any FAIL lin
 | `edge-check.mjs` | Edge cases of the picked-up volume: polls, held keys, double taps, the press guard on Resume drawing. It reseeds the fixture itself. | `node scripts/look/edge-check.mjs` |
 | `upload-check.mjs` | `/upload` in every state: targets, text size, focus, the live regions. Without `--upload` nothing is uploaded. | `node scripts/look/upload-check.mjs [label]` |
 | `reader-check.mjs` | The reader: bars, Sources, the Page and Panels switch, FIN, the phone touch path, and a long manga (60, 22 and 16 pages, made by rewriting GET responses): the page strip shows only when it fits. | `node scripts/look/reader-check.mjs <label> <bookId>` |
+| `account-check.mjs` | The account screens, as a guest, the owner and a member, at 1440 and 390 px, light and dark: the rail foot and tab bar, the sign-in dialog and sheet, Settings (Account, Privacy), the handle dialog, the two sign-in notices. No sideways scroll, targets, text sizes, focus inside a dialog and back, the Google link points at the API's `/auth/google/start`, and exactly the writes each case expects were attempted (all aborted). It never clicks "Continue with Google". | `node scripts/look/account-check.mjs [--out <dir>]` (state `done` or `complete`; the stack as started with sign-up open) |
 | `settings-check.mjs` | `/settings`: chapters, contents links, the theme choice, the saved choices. | `node scripts/look/settings-check.mjs [label]` |
 | `errors-check.mjs` | The 404, the not-found book, the crash page and the loading views. | `node scripts/look/errors-check.mjs [label]` |
 

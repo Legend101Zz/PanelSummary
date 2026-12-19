@@ -2,7 +2,7 @@
 // Then: `node scripts/look/edge-check.mjs` from the repo root. Before it reseeds anything it asks the API for the books and
 // stops unless every one is a fixture book (and the fixture's always-there book is among them): it never reseeds a real
 // shelf. It reseeds the fixture itself (drawing, complete, cancelled) and leaves it in "complete".
-// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_API (http://127.0.0.1:8000), LOOK_OUT.
+// Env: LOOK_URL (default http://localhost:3100), LOOK_API (http://localhost:8000), LOOK_OUT.
 //
 // Edge cases of picking a volume up, at 1440x900 and 390x844:
 //  (a) a link out of the dialog leaves the page unlocked and the shell live; Back returns to a live shelf;
@@ -38,10 +38,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { signInAs } from "./session.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
-const API = process.env.LOOK_API ?? "http://127.0.0.1:8000";
+const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
+const API = process.env.LOOK_API ?? "http://localhost:8000";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), "edge") + "/";
 mkdirSync(OUT, { recursive: true });
 
@@ -115,6 +116,7 @@ async function open(w, h) {
     }
     return route.continue();
   });
+  await signInAs(ctx, "owner");
   await ctx.addInitScript(() => localStorage.setItem("ps-theme", "light"));
   const page = await ctx.newPage();
   const errors = [];
