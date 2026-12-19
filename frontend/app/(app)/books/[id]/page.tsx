@@ -29,8 +29,8 @@ import {
 import { useMedia, useNow, usePoll } from "@/lib/hooks";
 import { continuePage, readPosition } from "@/lib/position";
 import { readReviewPlan } from "@/lib/prefs";
-import { readButton } from "@/lib/words";
-import { BottomBar, Button, Notice, PencilIcon, Skeleton, StepList, TextLink } from "@/components/ui";
+import { PAID_AGAIN, readButton } from "@/lib/words";
+import { BottomBar, Button, Notice, PaidButton, PencilIcon, Skeleton, StepList, TextLink } from "@/components/ui";
 import { BookHero, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
 import { ChoiceTotals, ChooseSections } from "@/components/book/ChooseSections";
@@ -411,8 +411,9 @@ export default function BookPage() {
   const reasonInTotals = generateInBar && !!limits && (choiceIncomplete || !!overLimit);
 
   const generateButton = (
-    <Button
+    <PaidButton
       key="gen"
+      again={PAID_AGAIN.generate}
       variant="primary"
       size="lg"
       className={styles.cta}
@@ -426,7 +427,7 @@ export default function BookPage() {
       onClick={generate}
     >
       {pending === "generate" ? "Starting" : "Generate manga"}
-    </Button>
+    </PaidButton>
   );
 
   const openChooser = () => {

@@ -8,6 +8,7 @@ import {
   DRAWING_STARTING,
   failedStageLine,
   listNumbers,
+  PAID_AGAIN,
   plainReason,
   stoppedLine,
   stoppedNote,
@@ -22,6 +23,7 @@ import {
   Disclosure,
   Notice,
   PageFrame,
+  PaidButton,
   PauseIcon,
   ProblemIcon,
   ResultLine,
@@ -167,14 +169,15 @@ export function RunPanel(p: RunPanelProps) {
       {stopOff ? "Stopping" : "Stop drawing"}
     </Button>
   );
-  const resumeBtn = (label: string) => (
-    <Button key="resume" variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={p.onResume} loading={p.pending === "resume"}>
+  const resumeBtn = (label: string, again: string) => (
+    <PaidButton key="resume" again={again} variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={p.onResume} loading={p.pending === "resume"}>
       {p.pending === "resume" ? "Resuming" : label}
-    </Button>
+    </PaidButton>
   );
   const retryBtn = (
-    <Button
+    <PaidButton
       key="retry"
+      again={PAID_AGAIN.retry}
       variant="secondary"
       size="lg"
       iconStart={<RetryIcon size={22} />}
@@ -183,7 +186,7 @@ export function RunPanel(p: RunPanelProps) {
       accessibleName={p.pending === "retry" ? "Retry failed pages: retrying" : undefined}
     >
       {p.pending === "retry" ? "Retrying" : "Retry failed pages"}
-    </Button>
+    </PaidButton>
   );
   const actionNotice = p.actionError ? (
     <Notice tone="needs" role="alert">
@@ -340,7 +343,7 @@ export function RunPanel(p: RunPanelProps) {
     // a phone keeps its one read button in the bottom bar, which stays after the run (RunBar); the paid one stays here
     const actions = (
       <div className={styles.actions}>
-        {resumeBtn("Resume drawing")}
+        {resumeBtn("Resume drawing", PAID_AGAIN.resume)}
         {p.canRead && !p.narrow ? read("secondary", readStopped) : null}
       </div>
     );
@@ -374,7 +377,7 @@ export function RunPanel(p: RunPanelProps) {
         <RunNote role="alert" icon={<ProblemIcon />} title={title} detail={r.detail}>
           <p>{more.length ? `${more.join(" ")} Then press Try again.` : "Press Try again. If it fails again, wait a few minutes."}</p>
         </RunNote>
-        <div className={styles.actions}>{resumeBtn("Try again")}</div>
+        <div className={styles.actions}>{resumeBtn("Try again", PAID_AGAIN.tryAgain)}</div>
         <p className={styles.soft}>No pages were drawn.</p>
         {actionNotice}
       </>

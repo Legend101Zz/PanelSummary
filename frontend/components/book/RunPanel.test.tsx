@@ -252,7 +252,8 @@ describe("runLiveLine (the page's one polite live region)", () => {
       ["partial", edition("completed_with_failures", [A, A, F, F])],
       ["finished", edition("complete", [A, A])],
     ] as [RunState, EditionDetail][]) {
-      expect(panel(state, e)).not.toContain('role="status"');
+      // a paid button's "Press again" region (PaidButton) is empty until a press of it is refused: it announces no run change
+      expect(panel(state, e).replace(/<span role="status" class="[^"]*"><\/span>/g, "")).not.toContain('role="status"');
     }
   });
 });

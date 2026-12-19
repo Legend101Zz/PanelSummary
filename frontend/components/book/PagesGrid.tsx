@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { loadPage, type EditionDetail, type EditionPageSummary } from "@/lib/api";
 import { useNearViewport } from "@/lib/hooks";
+import { PAID_AGAIN } from "@/lib/words";
 import { SvgPage } from "@/components/SvgPage";
-import { Button, ChapterLabel, PageFrame, Sfx, Skeleton, Switch, cx, motifs } from "@/components/ui";
+import { ChapterLabel, PageFrame, PaidButton, PaidLineSlot, PaidLineText, Sfx, Skeleton, Switch, cx, motifs } from "@/components/ui";
 import { groupBySection, mangaRanges, pdfRange } from "./bookLogic";
 import type { BookPageState } from "./pageState";
 import styles from "./Book.module.css";
@@ -145,10 +146,17 @@ function BeatRow({
         {failed ? <p className={styles.beatState}>This page could not be drawn.</p> : null}
         {drawn && canRedraw ? (
           <div className={styles.redraw}>
-            <Button variant="secondary" size="sm" onClick={() => onRedraw(n)} loading={redrawing} accessibleName={`Draw page ${n} again`}>
-              {redrawing ? "Drawing again" : "Draw this page again"}
-            </Button>
-            <span className={styles.redrawNote}>About $0.02 (estimate)</span>
+            {/* a refused press shows its line in the note's place; the note comes back when the line clears */}
+            <PaidLineSlot>
+              {(line) => (
+                <>
+                  <PaidButton again={PAID_AGAIN.redraw} variant="secondary" size="sm" onClick={() => onRedraw(n)} loading={redrawing} accessibleName={`Draw page ${n} again`}>
+                    {redrawing ? "Drawing again" : "Draw this page again"}
+                  </PaidButton>
+                  {line ? <PaidLineText>{line}</PaidLineText> : <span className={styles.redrawNote}>About $0.02 (estimate)</span>}
+                </>
+              )}
+            </PaidLineSlot>
           </div>
         ) : null}
       </div>

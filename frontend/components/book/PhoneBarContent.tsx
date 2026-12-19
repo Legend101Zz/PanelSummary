@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { BookDetail, EditionDetail } from "@/lib/api";
 import { stageLine } from "@/lib/words";
+import { PaidLineCover, PaidLineSlot, PaidLineText } from "@/components/ui";
 import type { Choice } from "./bookLogic";
 import { ChoiceTotals } from "./ChooseSections";
 import { PlanReviewBarButton } from "./PlanReview";
@@ -35,22 +36,35 @@ export interface PhoneBarContentProps {
  */
 export function PhoneBarContent(p: PhoneBarContentProps) {
   if (p.kind === "generate") {
+    // a refused press of Generate manga shows its line over the live total, which keeps its box: the bar keeps its height
     return (
-      <>
-        <ChoiceTotals book={p.book} choice={p.choice} limits={p.limits} compact id="choice-total" />
-        {p.generateButton}
-      </>
+      <PaidLineSlot>
+        {(line) => (
+          <>
+            <PaidLineCover line={line}>
+              <ChoiceTotals book={p.book} choice={p.choice} limits={p.limits} compact id="choice-total" />
+            </PaidLineCover>
+            {p.generateButton}
+          </>
+        )}
+      </PaidLineSlot>
     );
   }
   if (!p.edition) return null;
   if (p.kind === "review") {
+    const edition = p.edition;
+    // a refused press of Draw the pages shows its line in place of the status sentence: the bar keeps its height
     return (
-      <>
-        <p className={styles.barStatus} aria-hidden="true">
-          {stageLine("awaiting_plan_review", p.edition.pages, p.edition.page_total || p.edition.pages.length)}
-        </p>
-        <PlanReviewBarButton pending={p.pending} onApprove={p.onApprove} />
-      </>
+      <PaidLineSlot>
+        {(line) => (
+          <>
+            <p className={styles.barStatus} aria-hidden="true">
+              {line ? <PaidLineText>{line}</PaidLineText> : stageLine("awaiting_plan_review", edition.pages, edition.page_total || edition.pages.length)}
+            </p>
+            <PlanReviewBarButton pending={p.pending} onApprove={p.onApprove} />
+          </>
+        )}
+      </PaidLineSlot>
     );
   }
   return <RunBar kind={p.kind} edition={p.edition} state={p.runState ?? "drawing"} readHref={p.readHref} readLabel={p.readLabel} stopping={p.stopping} pending={p.pending} onStop={p.onStop} />;

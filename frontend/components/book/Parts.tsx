@@ -8,6 +8,7 @@ import {
   CONTINUE_CHOOSE_LEGEND,
   CONTINUE_LEAD,
   CONTINUE_TITLE,
+  PAID_AGAIN,
   PARTS_NOTE,
   PARTS_TITLE,
   continueLabel,
@@ -15,7 +16,7 @@ import {
   partStatusWord,
   preflightLines,
 } from "@/lib/words";
-import { Button, Card, Checkbox, Notice, TextLink, formatCount } from "@/components/ui";
+import { Button, Card, Checkbox, Notice, PaidButton, TextLink, formatCount } from "@/components/ui";
 import { continueSelection, pdfRange, toggleSection } from "./bookLogic";
 import styles from "./Parts.module.css";
 
@@ -146,7 +147,8 @@ export function ContinueNext({
       ) : null}
       {estimate?.within_limits === false ? <p className={styles.estimate}>{estimate.blocking_reasons.join(" ")}</p> : null}
       <div className={styles.actions}>
-        <Button
+        <PaidButton
+          again={PAID_AGAIN.continueNext}
           variant="secondary"
           size="md"
           fullWidth={narrow}
@@ -157,7 +159,7 @@ export function ContinueNext({
           onClick={() => onContinue(from, selected)}
         >
           {pending ? "Starting" : continueLabel(titles)}
-        </Button>
+        </PaidButton>
         {parts.remaining.length > 1 ? (
           <Button variant="quiet" size="sm" onClick={() => setChoosing((v) => !v)} aria-expanded={choosing}>
             {choosing ? CONTINUE_CHOOSE_DONE : CONTINUE_CHOOSE}
