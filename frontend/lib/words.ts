@@ -425,7 +425,15 @@ export function sampleLandingSentence(title: string, sections: number, pdfPages:
 }
 
 // Settings and about (design section 8). Copy marked [suggested] in the design.
-export const SETTINGS_LEDE = "How this copy of PanelSummary is set up. You can change the theme and the plan review here. The other settings are read-only in this version.";
+export const SETTINGS_LEDE = "How this copy of PanelSummary is set up. You can change how the reader opens, the theme and the plan review here. The rest is read-only in this version.";
+export const SETTINGS_BROWSER_ONLY = "This choice is kept in this browser only.";
+export const SETTINGS_READING_LEGEND = "In the reader, show";
+export const SETTINGS_READING_WHOLE = "A whole page";
+export const SETTINGS_READING_PANELS = "Panel by panel, scrolling";
+export const SETTINGS_THEME_LEGEND = "Theme";
+export const SETTINGS_THEME_NOTE = "Only the PDF viewer keeps its own dark room in every theme.";
+/** The line that confirms a saved choice: a word and a check mark, never only a colour. */
+export const settingSaved = (what: string): string => `Saved: ${what}.`;
 export const SETTINGS_SET_NOTE = "\"Set\" is the most the check can say: it cannot see if MiniMax accepts the key. A refused key shows during a run as \"MiniMax refused the key\".";
 export const SETTINGS_MODELS_NOTE =
   "The column shows what the server sends. The server asks for no thinking on the plan and the pages, but the Flash model cannot turn thinking off, so it is sent \"low\". A retry is sent \"medium\". The owner can set any step to MiniMax-M3 with an environment setting. The app does not change models by itself. Each page gets a PNG preview of itself to check.";
@@ -433,7 +441,9 @@ export const SETTINGS_LEAVES =
   "The book text and a PNG preview of each drawn page go to MiniMax (api.minimax.io). In the final v0.1 test run, the drawing service contacted no other host. No image-generation model is used. In your browser, the app talks only to your own PanelSummary server.";
 export const SETTINGS_COST = "Costs are estimates at MiniMax-M3 rates, because MiniMax publishes no price for the M3.1 Flash model. They are not a bill.";
 export const SETTINGS_DATA = "On your computer, in MongoDB and the stored PDFs.";
-export const SETTINGS_VERSION = "PanelSummary v0.3. Version 0.2.0 was released on 10 October 2026.";
+/** The version line of About. The version itself is APP_VERSION (lib/version.ts), the same text as the rail foot. */
+export const settingsVersion = (version: string): string => `PanelSummary ${version}`;
+export const SETTINGS_RELEASED = "Version 0.2.0 was released on 10 October 2026.";
 export const SETTINGS_CREDITS =
   "The interface is set in Dela Gothic One, Anton and Zen Kaku Gothic New. The manga lettering uses Comic Neue for balloons and captions and Bangers for sound effects. All of these fonts are under the SIL Open Font License. The sample texts are from Project Gutenberg.";
 export const REVIEW_PLAN_NOTE = "When this is on, PanelSummary shows the plan of the pages before it draws, and you press the button to start the drawing. It is off until you turn it on.";

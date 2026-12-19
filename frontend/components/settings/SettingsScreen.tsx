@@ -1,45 +1,101 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, CheckIcon, ProblemIcon, RetryIcon, SegmentedControl, Switch, TextLink } from "@/components/ui";
+import type { ReactNode } from "react";
+import { Button, ChapterLabel, CheckIcon, ExternalIcon, ProblemIcon, RetryIcon, Switch, cx } from "@/components/ui";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
 import { useServerStatus } from "@/components/shelf/useServerStatus";
-import { readReviewPlan, writeReviewPlan } from "@/lib/prefs";
+import { FEATURES } from "@/lib/features";
+import type { Features } from "@/lib/features";
+import { READER_MODE_PREF, readReviewPlan, resolveReaderMode, writeReviewPlan } from "@/lib/prefs";
+import type { ReaderMode } from "@/lib/prefs";
+import { readPreference, savePreference } from "@/lib/position";
 import type { ThemePref } from "@/lib/theme";
 import { useTheme } from "@/lib/useTheme";
+import { APP_VERSION } from "@/lib/version";
 import {
   GITHUB_URL,
   NOT_AVAILABLE,
+  REPLAY_WORKER_LINE,
   REVIEW_PLAN_NOTE,
+  SETTINGS_BROWSER_ONLY,
   SETTINGS_COST,
   SETTINGS_CREDITS,
   SETTINGS_DATA,
   SETTINGS_LEAVES,
   SETTINGS_LEDE,
   SETTINGS_MODELS_NOTE,
+  SETTINGS_READING_LEGEND,
+  SETTINGS_READING_PANELS,
+  SETTINGS_READING_WHOLE,
+  SETTINGS_RELEASED,
   SETTINGS_SET_NOTE,
-  SETTINGS_VERSION,
+  SETTINGS_THEME_LEGEND,
+  SETTINGS_THEME_NOTE,
   STEP_NAMES,
-  thinkingSent,
   limitsSettingsLine,
-  REPLAY_WORKER_LINE,
+  settingSaved,
+  settingsVersion,
+  thinkingSent,
 } from "@/lib/words";
+import { settingsChapters } from "./chapters";
+import type { SettingsChapterId } from "./chapters";
 import styles from "./settings.module.css";
 
+/** Light, Dark, then the system setting: the order of the frames. */
 const THEME_OPTIONS: { value: ThemePref; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
   { value: "system", label: "Use the system setting" },
 ];
 
-function Row({ title, children }: { title: string; children: React.ReactNode }) {
-  const id = `row-${title.replace(/\W+/g, "-").toLowerCase()}`;
+const READING_OPTIONS: { value: ReaderMode; label: string }[] = [
+  { value: "page", label: SETTINGS_READING_WHOLE },
+  { value: "panel", label: SETTINGS_READING_PANELS },
+];
+
+/** The chapters that have something in them today. Privacy and Account come with accounts (step 3), after their screens exist. */
+const BUILT: readonly SettingsChapterId[] = ["reading", "look", "drawing", "about"];
+
+/** One choice out of a few: real radio inputs in a fieldset, so the arrow keys move between them. */
+function RadioList<V extends string>({ legend, name, options, value, onChange }: { legend: string; name: string; options: { value: V; label: string }[]; value: V | null; onChange: (v: V) => void }) {
   return (
-    <section className={styles.row} aria-labelledby={id}>
-      <h2 id={id} className={styles.rowTitle}>
+    <fieldset className={styles.fieldset}>
+      <legend className={styles.legend}>{legend}</legend>
+      <div className={styles.radios}>
+        {options.map((o) => (
+          <label key={o.value} className={cx(styles.radio, value === o.value && styles.on)}>
+            <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} />
+            {o.label}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** Confirms a saved choice with a check mark and words. A polite live region that is always in the page. */
+function Saved({ text }: { text: string }) {
+  return (
+    <p className={styles.saved} role="status">
+      {text ? (
+        <>
+          <CheckIcon size={18} strokeWidth={3} />
+          {text}
+        </>
+      ) : null}
+    </p>
+  );
+}
+
+function Sub({ title, children }: { title: string; children: ReactNode }) {
+  const id = `sub-${title.replace(/\W+/g, "-").toLowerCase()}`;
+  return (
+    <section className={styles.sub} aria-labelledby={id}>
+      <h3 id={id} className={styles.subTitle}>
         {title}
-      </h2>
-      <div className={styles.rowBody}>{children}</div>
+      </h3>
+      {children}
     </section>
   );
 }
@@ -48,7 +104,7 @@ function Fact({ label, ok, yes, no }: { label: string; ok: boolean; yes: string;
   return (
     <div className={styles.fact}>
       <dt>{label}</dt>
-      <dd className={ok ? undefined : styles.bad}>
+      <dd>
         {ok ? <CheckIcon size={16} /> : <ProblemIcon size={16} />}
         {ok ? yes : no}
       </dd>
@@ -56,116 +112,199 @@ function Fact({ label, ok, yes, no }: { label: string; ok: boolean; yes: string;
   );
 }
 
-export function SettingsScreen() {
+export function SettingsScreen({ features = FEATURES }: { features?: Features }) {
   const { status, refresh } = useServerStatus();
   const { pref, setPref } = useTheme();
   // The plan review choice is per viewer (localStorage). Until the viewer chooses, the server default decides.
   const [review, setReview] = useState<boolean | null>(null);
-  useEffect(() => setReview(readReviewPlan()), []);
+  // How the reader opens (localStorage, the reader's own key). Null until the page is in the browser: the default depends on the width.
+  const [mode, setMode] = useState<ReaderMode | null>(null);
+  const [saved, setSaved] = useState<{ reading: string; look: string; drawing: string }>({ reading: "", look: "", drawing: "" });
+  useEffect(() => {
+    setReview(readReviewPlan());
+    setMode(resolveReaderMode(readPreference(READER_MODE_PREF), window.innerWidth));
+  }, []);
   const reviewOn = review ?? status?.plan_review_default ?? false;
+  const say = (chapter: keyof typeof saved, what: string) => setSaved((s) => ({ ...s, [chapter]: settingSaved(what) }));
 
-  return (
-    <main id="main" className={styles.main}>
-      {status === null ? <OfflineGate onRetry={refresh} /> : null}
-      <h1 className={styles.h1}>Settings and about</h1>
-      <p className={styles.lede}>{SETTINGS_LEDE}</p>
+  const chapters = settingsChapters(features).filter((c) => BUILT.includes(c.id));
 
-      <Row title="Theme">
-        <SegmentedControl name="theme" legend="Theme" options={THEME_OPTIONS} value={pref} onChange={setPref} />
-        <p className={styles.small}>The reader keeps its own dark room in every theme.</p>
-      </Row>
-
-      <Row title="Plan review">
+  const panels: Record<string, ReactNode> = {
+    reading: (
+      <>
+        <RadioList
+          legend={SETTINGS_READING_LEGEND}
+          name="layout"
+          options={READING_OPTIONS}
+          value={mode}
+          onChange={(m) => {
+            setMode(m);
+            savePreference(READER_MODE_PREF, m);
+            say("reading", READING_OPTIONS.find((o) => o.value === m)?.label ?? m);
+          }}
+        />
+        <p className={styles.soft}>{SETTINGS_BROWSER_ONLY}</p>
+        <Saved text={saved.reading} />
+      </>
+    ),
+    look: (
+      <>
+        <RadioList
+          legend={SETTINGS_THEME_LEGEND}
+          name="theme"
+          options={THEME_OPTIONS}
+          value={pref}
+          onChange={(p) => {
+            setPref(p);
+            say("look", THEME_OPTIONS.find((o) => o.value === p)?.label ?? p);
+          }}
+        />
+        <p className={styles.soft}>{SETTINGS_THEME_NOTE}</p>
+        <Saved text={saved.look} />
+      </>
+    ),
+    drawing: (
+      <>
         <Switch
           label="Review the plan before drawing"
           checked={reviewOn}
           onChange={(e) => {
             setReview(e.target.checked);
             writeReviewPlan(e.target.checked);
+            say("drawing", `Review the plan before drawing, ${e.target.checked ? "on" : "off"}`);
           }}
         />
-        <p className={styles.small}>{REVIEW_PLAN_NOTE}</p>
-        <p className={styles.small}>This choice is kept in this browser only.</p>
-      </Row>
+        <p className={styles.soft}>{REVIEW_PLAN_NOTE}</p>
+        <p className={styles.soft}>{SETTINGS_BROWSER_ONLY}</p>
+        <Saved text={saved.drawing} />
 
-      <Row title="Server status">
-        {status === undefined ? <p className={styles.small}>Checking the server</p> : null}
-        {status === null ? (
-          <dl className={styles.facts}>
-            <Fact label="PanelSummary server" ok={false} yes="" no="Not reachable" />
-          </dl>
-        ) : status ? (
-          <dl className={styles.facts}>
-            <Fact label="PanelSummary server" ok yes="Reachable" no="" />
-            <Fact label="Job runner" ok={status.runner.running} yes="Running" no="Not running" />
-            {status.worker.reachable && status.worker.replay ? (
-              <Fact label="Drawing service" ok yes={REPLAY_WORKER_LINE} no="" />
-            ) : (
-              <Fact label="Drawing service key" ok={status.worker.reachable && status.worker.key_set} yes="Set" no={status.worker.reachable ? "Not set" : "Drawing service not reachable"} />
-            )}
-          </dl>
-        ) : null}
-        <p className={styles.small}>{SETTINGS_SET_NOTE}</p>
-        <DisabledAction label="Check again" icon={<RetryIcon size={20} />} />
-      </Row>
+        <Sub title="Server status">
+          {status === undefined ? <p className={styles.soft}>Checking the server</p> : null}
+          {status === null ? (
+            <dl className={styles.facts}>
+              <Fact label="PanelSummary server" ok={false} yes="" no="Not reachable" />
+            </dl>
+          ) : status ? (
+            <dl className={styles.facts}>
+              <Fact label="PanelSummary server" ok yes="Reachable" no="" />
+              <Fact label="Job runner" ok={status.runner.running} yes="Running" no="Not running" />
+              {status.worker.reachable && status.worker.replay ? (
+                <Fact label="Drawing service" ok yes={REPLAY_WORKER_LINE} no="" />
+              ) : (
+                <Fact label="Drawing service key" ok={status.worker.reachable && status.worker.key_set} yes="Set" no={status.worker.reachable ? "Not set" : "Drawing service not reachable"} />
+              )}
+            </dl>
+          ) : null}
+          <p className={styles.soft}>{SETTINGS_SET_NOTE}</p>
+          <DisabledAction label="Check again" icon={<RetryIcon size={20} />} />
+        </Sub>
 
-      <Row title="Models for each step">
-        {status ? (
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th scope="col">Step</th>
-                <th scope="col">Model</th>
-                <th scope="col">Thinking (sent)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {status.models.map((m) => (
-                <tr key={m.step}>
-                  <th scope="row">{STEP_NAMES[m.step] ?? m.step}</th>
-                  <td>{m.model}</td>
-                  <td>
-                    {thinkingSent(m.model, m.thinking)}
-                    {thinkingSent(m.model, m.thinking) !== m.thinking ? <span className={styles.asked}>Asked: {m.thinking}</span> : null}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <p className={styles.small}>The models are shown when the server can be reached.</p>
-        )}
-        <p className={styles.small}>{SETTINGS_MODELS_NOTE}</p>
-        <DisabledAction label="Change models" />
-      </Row>
+        <Sub title="Models for each step">
+          {status ? (
+            <div className={styles.tableWrap}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th scope="col">Step</th>
+                    <th scope="col">Model</th>
+                    <th scope="col">Thinking (sent)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {status.models.map((m) => (
+                    <tr key={m.step}>
+                      <th scope="row">{STEP_NAMES[m.step] ?? m.step}</th>
+                      <td>{m.model}</td>
+                      <td>
+                        {thinkingSent(m.model, m.thinking)}
+                        {thinkingSent(m.model, m.thinking) !== m.thinking ? <span className={styles.asked}>Asked: {m.thinking}</span> : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className={styles.soft}>The models are shown when the server can be reached.</p>
+          )}
+          <p className={styles.soft}>{SETTINGS_MODELS_NOTE}</p>
+          <DisabledAction label="Change models" />
+        </Sub>
+      </>
+    ),
+    about: (
+      <>
+        <div className={styles.sub}>
+          <p className={styles.strong} data-settings="version">
+            {settingsVersion(APP_VERSION)}
+          </p>
+          <p className={styles.soft}>{SETTINGS_RELEASED}</p>
+          <a className={styles.ext} href={GITHUB_URL} rel="noopener noreferrer">
+            {GITHUB_URL.replace(/^https:\/\//, "")}
+            <ExternalIcon size={18} />
+          </a>
+        </div>
+        <Sub title="What leaves your computer">
+          <p className={styles.note}>{SETTINGS_LEAVES}</p>
+        </Sub>
+        <Sub title="Limits">{status ? <p>{limitsSettingsLine({ ...status.limits })}</p> : <p>A book can be up to 60 MB, 75 PDF pages and 17,500 words.</p>}</Sub>
+        <Sub title="Where the data is">
+          <p>{SETTINGS_DATA}</p>
+        </Sub>
+        <Sub title="Cost">
+          <p>{SETTINGS_COST}</p>
+        </Sub>
+        <Sub title="Credits and licences">
+          <p>{SETTINGS_CREDITS}</p>
+        </Sub>
+      </>
+    ),
+  };
 
-      <Row title="Limits">{status ? <p>{limitsSettingsLine({ ...status.limits })}</p> : <p>A book can be up to 60 MB, 75 PDF pages and 17,500 words.</p>}</Row>
-      <Row title="Where the data is">
-        <p>{SETTINGS_DATA}</p>
-      </Row>
-      <Row title="What leaves your computer">
-        <p>{SETTINGS_LEAVES}</p>
-      </Row>
-      <Row title="Cost">
-        <p>{SETTINGS_COST}</p>
-      </Row>
-      <Row title="Version">
-        <p>{SETTINGS_VERSION}</p>
-        <p>
-          <TextLink href={GITHUB_URL} rel="noopener noreferrer">
-            PanelSummary on GitHub
-          </TextLink>
-        </p>
-      </Row>
-      <Row title="Credits and licences">
-        <p>{SETTINGS_CREDITS}</p>
-      </Row>
+  return (
+    <main id="main" className={styles.main}>
+      {status === null ? (
+        <div className={styles.offline}>
+          <OfflineGate onRetry={refresh} />
+        </div>
+      ) : null}
+      <div className={styles.top}>
+        <h1 className={styles.h1}>Settings</h1>
+        <nav aria-label="Contents" className={styles.toc}>
+          <p className={styles.kick} aria-hidden="true">
+            Contents
+          </p>
+          <ol className={styles.tocList}>
+            {chapters.map((c) => (
+              <li key={c.id}>
+                <a href={`#${c.id}`} className={styles.tocLink}>
+                  <span className={styles.tocNum}>{c.number}</span>
+                  {c.title}
+                </a>
+              </li>
+            ))}
+          </ol>
+        </nav>
+      </div>
+      <div className={styles.chapters}>
+        <p className={styles.lede}>{SETTINGS_LEDE}</p>
+        {chapters.map((c) => (
+          <section key={c.id} id={c.id} className={styles.chapter} aria-labelledby={`${c.id}-title`}>
+            <div className={styles.label}>
+              <ChapterLabel number={c.number} id={`${c.id}-title`} size={22}>
+                {c.title}
+              </ChapterLabel>
+            </div>
+            <div className={styles.body}>{panels[c.id]}</div>
+          </section>
+        ))}
+      </div>
     </main>
   );
 }
 
 /** A control that is off, with the reason written beside it (never only in a tooltip). */
-function DisabledAction({ label, icon }: { label: string; icon?: React.ReactNode }) {
+function DisabledAction({ label, icon }: { label: string; icon?: ReactNode }) {
   return (
     <div className={styles.off}>
       <Button variant="secondary" size="sm" disabled why={NOT_AVAILABLE} iconStart={icon}>

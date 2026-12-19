@@ -16,6 +16,7 @@ import {
 } from "@/lib/api";
 import { useMedia, usePoll, useReducedMotion } from "@/lib/hooks";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
+import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { plainReason, plural, providerStopLines, stageLine, voiceLabel } from "@/lib/words";
 import { SvgPage } from "@/components/SvgPage";
 import { Sheet } from "@/components/Paper";
@@ -223,8 +224,7 @@ export function Reader({ bookId }: { bookId: string }) {
   // ---------------------------------------------------------------- mode
 
   useEffect(() => {
-    const saved = readPreference("reader-mode");
-    setMode(saved === "page" || saved === "panel" ? saved : window.innerWidth < 700 ? "panel" : "page");
+    setMode(resolveReaderMode(readPreference(READER_MODE_PREF), window.innerWidth));
     setView(readPreference("reader-view") === "whole" ? "whole" : "read");
   }, []);
 
@@ -239,7 +239,7 @@ export function Reader({ bookId }: { bookId: string }) {
     animateNext.current = true;
     setMode(m);
     setZoom(REST);
-    savePreference("reader-mode", m);
+    savePreference(READER_MODE_PREF, m);
   };
 
   // ---------------------------------------------------------------- camera
