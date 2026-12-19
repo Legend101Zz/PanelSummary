@@ -45,7 +45,7 @@ body{margin:0;background:var(--app-paper);color:var(--app-ink);font-family:var(-
 .ge-btn:active{box-shadow:none;transform:translate(4px,4px)}
 .ge-btn:focus-visible,.ge-note a:focus-visible{outline:3px solid var(--app-focus);outline-offset:3px}
 .ge-primary{background:var(--app-action);color:var(--app-on-action)}
-.ge-note{position:relative;margin:0;font-size:14px;line-height:1.5;color:var(--app-ink2);overflow-wrap:anywhere}
+.ge-note{position:relative;margin:0;font-size:16px;line-height:1.5;color:var(--app-ink2);overflow-wrap:anywhere}
 .ge-note a{color:inherit;font-weight:700;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}
 @media (max-width:820px){
 .ge-main{padding:16px 20px}

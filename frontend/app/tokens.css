@@ -11,9 +11,10 @@
  * Colour is never the only signal: every state also has an icon and a word.
  *
  * Fixed colours (spines, manga page paper, fixed ink, pencil grey, blank cover) do not change with the theme.
- * The Google button tokens (--g-*) arrive with the sign-in step. The reader (/books/{id}/read) ignores
- * the theme; its tokens stay in globals.css with their names and values unchanged, and this file does
- * not redefine any of them (listed in the comment at the end).
+ * The Google button tokens (--g-*) arrive with the sign-in step. The reader (/books/{id}/read) follows the
+ * theme like the other screens. Only the PDF viewer (/books/{id}/source) ignores it and always uses the dark
+ * values (.app-reading-room). The older reader tokens stay in globals.css with their names and values
+ * unchanged, and this file does not redefine any of them (listed in the comment at the end).
  *
  * Contrast (WCAG 2.2, from the design notes): ink on paper 16.0, ink soft on paper 8.4, ink on orange 6.0,
  * focus ring on paper 5.4; night ink on night paper 15.2, night ink soft 9.1, night paper on orange 6.0,
@@ -208,7 +209,8 @@
 .app-root { font-family: var(--app-font-ui); font-optical-sizing: auto; font-variant-numeric: tabular-nums; background: var(--app-paper); color: var(--app-ink); line-height: 1.5; letter-spacing: 0; }
 .app-root :focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
 
-/* Reader tokens: KEEP these names, values and drawings unchanged. They live in globals.css, not here.
+/* Older reader tokens: KEEP these names, values and drawings unchanged. They live in globals.css, not here, and this
+   file does not redefine any of them. (The reader follows the theme; the PDF viewer always uses the dark values.)
    The reader also keeps .btn, .btn-ink, .btn-redpen, the Sheet card (components/Paper.tsx) and its line icons
    (back arrow, previous, next, page, panels, sources, zoom reset, close).
    --board #eceeef  --board-deep #dfe3e5  --sheet #fbfaf6  --ink #141414  --ink-2 #464a4f  --ink-3 #62666c

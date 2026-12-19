@@ -11,7 +11,7 @@
 // focus on the heading; the URL does not change; Previous (key and button) returns to the last page. A stopped edition (cancelled,
 // provider-stop, drawing) shows no FIN, and Next on its last drawn page does what it did. The manga page's own paper is the same
 // in light and dark. With --reduced the FIN animation is the fade.
-// FIN counts the pages that were drawn: "You read all N pages." when none is missing, else "You read the N drawn pages. M pages are missing."
+// FIN counts the pages that were drawn: "You read all N pages." ("You read the one page." for one) when none is missing, else "You read the N drawn pages. M pages are missing."
 // On a phone in panel mode: a tap in the middle hides the bars, taps on the right zone go on to the end, FIN opens WITH its bars and
 // Previous returns to the last page. At 1440, 1366 and 1280 wide the page ticks (as many as the rule ticksAreButtons allows, made with
 // copies in the page for the measuring) must not pass the left edge of the "All pages" button, and must be 44 px wide with no gap.
@@ -80,7 +80,7 @@ const failedPages = [];
 const drawn = (await (await fetch(`${API}/editions/${edition.id}`)).json()).pages.filter((p) => p.status === "accepted").length;
 const missing = total - drawn;
 const plural = (n) => `${n} ${n === 1 ? "page" : "pages"}`;
-const sentence = missing <= 0 ? `You read all ${plural(drawn)}.` : `You read the ${drawn} drawn ${drawn === 1 ? "page" : "pages"}. ${plural(missing)} ${missing === 1 ? "is" : "are"} missing.`;
+const sentence = missing <= 0 ? (drawn === 1 ? "You read the one page." : `You read all ${plural(drawn)}.`) : `You read the ${drawn} drawn ${drawn === 1 ? "page" : "pages"}. ${plural(missing)} ${missing === 1 ? "is" : "are"} missing.`;
 const expectFin = edition.status === "complete" || edition.status === "completed_with_failures";
 info(`edition ${edition.id}: status ${edition.status}, ${total} pages, failed ${JSON.stringify(failedPages)}, FIN expected: ${expectFin}`);
 

@@ -18,7 +18,10 @@ describe("Fin", () => {
     expect(out).toContain("You read all 18 pages.");
   });
   it("says page for a one-page manga", () => {
-    expect(render(1)).toContain("You read all 1 page.");
+    expect(render(1)).toContain("You read the one page.");
+  });
+  it("says 1 drawn page and 1 page is missing for a one-page drawing of a longer plan", () => {
+    expect(render(1, 1)).toContain("You read the 1 drawn page. 1 page is missing.");
   });
   it("counts the drawn pages when some are missing, without the words of a failed page", () => {
     const out = render(6, 2);

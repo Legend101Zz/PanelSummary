@@ -36,7 +36,7 @@
 .jump { flex-direction: row !important; align-items: center; gap: 10px !important; }
 .jump label { font-size: 15px !important; }
 .jump input { width: 72px !important; height: 44px !important; text-align: center; }
-.keys { position: absolute; right: 16px; font-size: 13px; color: var(--app-ink2); }
+.keys { position: absolute; right: 16px; font-size: 14px; color: var(--app-ink2); }
 .range { position: absolute; bottom: 100%; left: 0; right: 0; margin: 0 0 8px; text-align: center; font-size: 15px; font-weight: 800; }
 
 @media (max-width: 1099px) { .keys { display: none; } }
