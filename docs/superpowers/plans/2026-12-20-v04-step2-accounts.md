@@ -226,6 +226,8 @@ Nothing is enforced on the existing routes yet. After this pull request the serv
 
 ## Pull request C: ownership on the server (Tasks 9 to 13)
 
+Order of work: Tasks 9, 10, 12, 11, 13. The sample rules (Task 12) come before the table of every route (Task 11), because that table and the coverage test include the sample routes.
+
 ### Task 9: Books have an owner, and one module decides who may do what
 
 **Files:**
