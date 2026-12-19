@@ -10,19 +10,30 @@ Run with the backend venv, never directly against a real database:
 
 The target is the disposable MongoDB on 127.0.0.1:27018 / "ps_frontend_fixture", or
 a private "launch_t5*" database on another local port. Anything else is refused.
+
+Besides the books, `insert` writes two signed-in people (Sample Owner, Sample Reader) with a session each, and
+the two cookie tokens go to `.dev/fixture-sessions.json` at the repository root (mode 600, git-ignored), for
+the look scripts (scripts/look/session.mjs). The people and sessions are built from the backend's own code
+(`app.sessions`, `app.dev_session`), so the server can load them. Each reseed makes fresh tokens.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 FIXTURE_URL = "mongodb://127.0.0.1:27018"
 FIXTURE_DB = "ps_frontend_fixture"
-BACKEND = Path(__file__).resolve().parents[2] / "backend"
+REPO = Path(__file__).resolve().parents[2]
+BACKEND = REPO / "backend"
+SESSIONS_FILE = REPO / ".dev" / "fixture-sessions.json"
+# The fixture stack is always local http, so its session cookie has the plain name that the dev tool also
+# writes for local http (never the __Host- name that a secure server uses).
+FIXTURE_COOKIE = "ps_session"
 COLLECTIONS = [
     "library_books",
     "book_sources",
@@ -30,6 +41,8 @@ COLLECTIONS = [
     "edition_artifacts",
     "edition_pages",
     "generation_jobs",
+    "users",
+    "sessions",
 ]
 
 
@@ -71,9 +84,69 @@ def _dates(value, now: datetime):
     return value
 
 
-def insert(payload: dict) -> None:
-    import os
+def people_and_sessions(now: datetime):
+    """The two sample people and one session each, as raw database rows, plus the cookie tokens.
 
+    The people carry every field a `User` document needs (a raw write skips validation, and a row the server
+    cannot load would break that person later): the same set as `make_dev_session` in backend/app/dev_session.py,
+    with the same names, emails and handles. A session row is what `create_session` writes: its id is the
+    SHA-256 hex of the token (`token_id`), and the token itself is never stored. Returns (users, sessions, tokens)
+    with tokens keyed "owner" / "member"."""
+    from bson import ObjectId
+
+    sys.path.insert(0, str(BACKEND))
+    from app.dev_session import SAMPLE_PEOPLE  # noqa: PLC0415 — needs the backend on the path
+    from app.sessions import SESSION_DAYS, new_token, token_id  # noqa: PLC0415
+
+    users, sessions, tokens = [], [], {}
+    for index, role in enumerate(("owner", "member"), start=1):
+        sample = SAMPLE_PEOPLE[role]
+        user_id = ObjectId(f"5a3b00000000000000000{index:03d}")  # stable, so a reseed keeps the same people
+        users.append(
+            {
+                "_id": user_id,
+                "google_sub": None,
+                "email": sample["email"],
+                "name": sample["name"],
+                "picture_url": None,
+                "handle": sample["handle"],
+                "handle_changed_at": None,
+                "role": role,
+                "default_visibility": "public",
+                "welcomed": True,
+                "free_pages_used": 0,
+                "created_at": now,
+            }
+        )
+        token = new_token()
+        tokens[role] = token
+        sessions.append(
+            {
+                "_id": token_id(token),
+                "user_id": str(user_id),
+                "created_at": now,
+                "last_seen_at": now,
+                "expires_at": now + timedelta(days=SESSION_DAYS),
+            }
+        )
+    return users, sessions, tokens
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write a file that only this user can read, also when it existed before with another mode."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.chmod(path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            fd = -1
+            handle.write(text)
+    finally:
+        if fd != -1:
+            os.close(fd)
+
+
+def insert(payload: dict) -> None:
     from bson import ObjectId
     from pymongo import MongoClient
 
@@ -120,6 +193,14 @@ def insert(payload: dict) -> None:
     for collection in ("generation_jobs", "editions", "edition_artifacts", "edition_pages"):
         for doc in payload.get(collection, []):
             put(collection, doc)
+
+    users, sessions, tokens = people_and_sessions(now)
+    db["users"].insert_many(users)
+    db["sessions"].insert_many(sessions)
+    counts["users"] = len(users)
+    counts["sessions"] = len(sessions)
+    if name == FIXTURE_DB:  # a private launch_t5* database has its own people; the fixture stack's cookies stay as they are
+        write_private(SESSIONS_FILE, json.dumps({"cookie": FIXTURE_COOKIE, **tokens}) + "\n")
 
     json.dump({"db": f"{url}/{name}", "storage_dir": str(storage), "inserted": counts}, sys.stdout)
     client.close()

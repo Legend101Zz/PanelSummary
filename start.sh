@@ -11,6 +11,14 @@
 # MiniMax key lookup (never printed): $MINIMAX_API_KEY, then backend/.env,
 # then the macOS Keychain item "minimax_api_key".
 #
+# Sign-in (Google): GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and OWNER_EMAIL come from the environment when
+# they are set and not empty, else from the macOS Keychain items panelsummary_google_client_id,
+# panelsummary_google_client_secret and panelsummary_owner_email. They go only into the API's environment
+# and are never printed. When they are missing the stack still starts, without Google sign-in.
+# SIGNUP_MODE defaults to "open" here (SIGNUP_MODE=owner ./start.sh tries the owner-only fallback).
+# The API runs on plain http here, so its session cookie is not Secure (COOKIE_SECURE=false), and its
+# docs page is on (API_DOCS=true). Open the app at http://localhost:3100: the cookie belongs to "localhost".
+#
 # Usage: ./start.sh      Check: ./check.sh      Stop: ./stop.sh      Logs: .dev/logs/
 # ============================================================
 set -euo pipefail
@@ -126,15 +134,44 @@ wait_url "http://127.0.0.1:$WORKER_PORT/readyz" 60 || fail "Agent worker not rea
 ok "Agent worker ready"
 unset MINIMAX_KEY
 
+# --- Google sign-in values (API only) ---------------------------------------------
+# An environment value that is not empty wins; an empty or unset one is looked up in the Keychain.
+# Nothing here is echoed, logged or written to a file.
+keychain_value() { command -v security >/dev/null && security find-generic-password -s "$1" -w 2>/dev/null || true; }
+# Read into local names and take the originals out of the environment at once, so that the runner and the
+# web (which inherit this script's environment) never see them. Only the API's own env list below carries them.
+SIGNIN_ID="${GOOGLE_CLIENT_ID:-}"
+SIGNIN_SECRET="${GOOGLE_CLIENT_SECRET:-}"
+SIGNIN_OWNER="${OWNER_EMAIL:-}"
+unset GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OWNER_EMAIL
+[[ -n "$SIGNIN_ID" ]] || SIGNIN_ID="$(keychain_value panelsummary_google_client_id)"
+[[ -n "$SIGNIN_SECRET" ]] || SIGNIN_SECRET="$(keychain_value panelsummary_google_client_secret)"
+[[ -n "$SIGNIN_OWNER" ]] || SIGNIN_OWNER="$(keychain_value panelsummary_owner_email)"
+if [[ -n "$SIGNIN_ID" && -n "$SIGNIN_SECRET" ]]; then
+  ok "Google sign-in: set up"
+else
+  ok "Google sign-in: not set up (no client id or secret)"
+fi
+SIGNUP_MODE="${SIGNUP_MODE:-open}"
+
 BACKEND_ENV=(MONGODB_URL="$MONGO_URL" DB_NAME="$DB_NAME" AGENT_WORKER_URL="http://127.0.0.1:$WORKER_PORT"
   AGENT_WORKER_TOKEN="$AGENT_WORKER_TOKEN" CORS_ORIGINS="http://localhost:$WEB_PORT,http://127.0.0.1:$WEB_PORT")
+# Only the API gets the sign-in settings (not the runner, the worker or the web). The plain ones go on the
+# command line; the Google values go through the API's environment inside a subshell, so they are never
+# in a process's argument list.
+API_ENV=(WEB_ORIGIN="http://localhost:$WEB_PORT" GOOGLE_REDIRECT_URI="http://localhost:$API_PORT/api/auth/google/callback"
+  COOKIE_SECURE=false SIGNUP_MODE="$SIGNUP_MODE" API_DOCS=true)
 
 # --- API + runner ----------------------------------------------------------------
 if ! port_busy "$API_PORT"; then
   step "Starting the API on :$API_PORT"
-  start_service api "uvicorn app.main:app --host 127.0.0.1 --port $API_PORT" \
-    env -C "$ROOT/backend" "${BACKEND_ENV[@]}" "$ROOT/backend/.venv/bin/uvicorn" app.main:app --host 127.0.0.1 --port "$API_PORT"
+  (
+    export GOOGLE_CLIENT_ID="$SIGNIN_ID" GOOGLE_CLIENT_SECRET="$SIGNIN_SECRET" OWNER_EMAIL="$SIGNIN_OWNER"
+    start_service api "uvicorn app.main:app --host 127.0.0.1 --port $API_PORT" \
+      env -C "$ROOT/backend" "${BACKEND_ENV[@]}" "${API_ENV[@]}" "$ROOT/backend/.venv/bin/uvicorn" app.main:app --host 127.0.0.1 --port "$API_PORT"
+  )
 fi
+unset API_ENV SIGNIN_ID SIGNIN_SECRET SIGNIN_OWNER
 wait_url "http://127.0.0.1:$API_PORT/health" 60 || fail "API not healthy (see .dev/logs/api.log)"
 ok "API healthy"
 step "Starting the job runner"
@@ -144,8 +181,8 @@ ok "Job runner started"
 # --- frontend ----------------------------------------------------------------------
 if ! port_busy "$WEB_PORT"; then
   step "Starting the frontend on :$WEB_PORT"
-  start_service web "next dev" env -C "$ROOT/frontend" NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_API_URL="http://127.0.0.1:$API_PORT" \
+  start_service web "next dev" env -C "$ROOT/frontend" NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_API_URL="http://localhost:$API_PORT" \
     zsh -c "tail -f /dev/null | exec npx next dev -p $WEB_PORT"
 fi
 wait_url "http://127.0.0.1:$WEB_PORT" 120 || fail "Frontend not up (see .dev/logs/web.log)"
-ok "Open http://127.0.0.1:$WEB_PORT"
+ok "Open http://localhost:$WEB_PORT"
