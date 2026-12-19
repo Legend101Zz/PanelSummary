@@ -55,7 +55,11 @@
 //  (e) the keyboard on the focused, ready button: Enter held down (6 repeats): exactly ONE request; Space the same; focus
 //      that arrives by Tab is no press (a bare click after it: NO request, and the line). Then, as a slow screen reader
 //      user: 6.3 s after that refusal the line has gone, and the next bare click is taken (the refusal is remembered):
-//      exactly ONE request.
+//      exactly ONE request;
+//  (f) a remembered refusal vouches for a bare click only while the button has not moved since: a bare click is refused,
+//      the button moves (in the page, a layout shift: the top of <main> grows 48 px; in the phone bar, the screen grows
+//      56 px, as when a phone's address bar goes away), 1 s after the move a bare click: NO request, and the line; the
+//      next bare click, 450 ms later: exactly ONE request.
 // It reseeds and reloads after every press. --steady: (a) only, for 10 s, a turned-off button allowed (the reading book's
 // page polls and renders again every 2 s). --cost (with --guard complete --expect finished --beats): the GET of the edition
 // is rewritten to 140 drawn pages, so "Show page beats" puts 140 "Draw this page again" buttons on the page; it reports what
@@ -1673,6 +1677,77 @@ if (guard) {
             check(focused && tried.length === 1 && isTo(tried[0], t.path), `${tag} (e ${kn}): ${kn} on the focused, ready button, held for 6 repeats, sends exactly one request, to ${t.path} (aborted): ${tried.join(" | ") || "none"}`);
           }
           check(g.errors.length === 0, `${tag} (e ${kn}): no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+        }
+        await g.ctx.close();
+      }
+
+      // (f) a remembered refusal vouches for a bare click only while the button has not moved since: a bare click is
+      // refused; the button moves (in the page: a layout shift, the top of <main> grows 48 px; in the phone bar: the screen
+      // grows 56 px, as when a phone's address bar goes away); 1 s after the move a bare click sends NOTHING and the line
+      // shows (round 1 took it); the next bare click, 450 ms later, sends exactly ONE request
+      {
+        const g = await openGuarded(theme, w, h, `${tag} (f)`);
+        if (g.okLoad) {
+          const { page } = g;
+          await waitReady(page, t.name);
+          await aim(page, t.name);
+          await waitReady(page, t.name);
+          const bare = () =>
+            page.evaluate((src) => {
+              const re = new RegExp(src);
+              const label = (b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").replace(/\s+/g, " ").trim();
+              Array.from(document.querySelectorAll("button[data-paid]")).find((x) => x.getClientRects().length && re.test(label(x)))?.click();
+              return performance.now();
+            }, nameSrc(t.name));
+          const from1 = attempts.length;
+          const t1 = await bare();
+          await page.waitForTimeout(300);
+          const tried1 = triedSince(from1);
+          const b0 = await paidButton(page, t.name);
+          const flips0 = await page.evaluate(() => window.__paid.state.flips.length);
+          if (b0?.fixed) await page.setViewportSize({ width: w, height: h + 56 });
+          else
+            await page.evaluate(() => {
+              const m = document.querySelector("main");
+              m.style.paddingTop = `${parseFloat(getComputedStyle(m).paddingTop) + 48}px`;
+            });
+          const moved = await page
+            .waitForFunction(
+              ([k, src]) => window.__paid.state.flips.slice(k).find((f) => new RegExp(src).test(f.label) && f.dp === "wait") ?? null,
+              [flips0, nameSrc(t.name)],
+              { timeout: 3000, polling: "raf" },
+            )
+            .then((hd) => hd.jsonValue())
+            .catch(() => null);
+          const b1 = await paidButton(page, t.name);
+          const how = b0?.fixed ? "the screen grew 56 px" : "a layout shift (the top of the page grew 48 px)";
+          check(
+            tried1.length === 0 && !!moved && !!b0 && !!b1 && Math.abs(b1.y - b0.y) > 0.5 && Math.abs(b1.docY - b0.docY) > 0.5,
+            `${tag} (f): a bare click is refused (${tried1.length} sent); then ${how}: the button moved ${b0 && b1 ? `${Math.round(b1.y - b0.y)} px on the screen, ${Math.round(b1.docY - b0.docY)} px on the page` : "?"}, data-paid "wait" ${moved ? `${Math.round(moved.t - t1)} ms after the refusal` : "never"}`,
+          );
+          if (moved) {
+            await page.waitForFunction((t) => performance.now() > t + 1000, moved.t, { timeout: 5000, polling: 50 });
+            const dp2 = (await paidButton(page, t.name))?.dp ?? "not there";
+            const from2 = attempts.length;
+            const t2 = await bare();
+            await page.waitForTimeout(450);
+            const tried2 = triedSince(from2);
+            const L = await lines(page);
+            check(
+              tried2.length === 0 && L.lines.length > 0,
+              `${tag} (f): a bare click ${Math.round(t2 - moved.t)} ms after the move (data-paid ${dp2}), the button having moved since the refusal: sends nothing (${tried2.join(" | ") || "none"}), and the line shows (${L.lines.map((l) => `"${l.text}"`).join(", ") || "none"})`,
+            );
+            const from3 = attempts.length;
+            const t3 = await bare();
+            await page.waitForTimeout(600);
+            const tried3 = triedSince(from3);
+            if (tried3.length === 1) expected.push(tried3[0]);
+            check(
+              tried3.length === 1 && isTo(tried3[0], t.path),
+              `${tag} (f): the next bare click, ${Math.round(t3 - t2)} ms later (the button still), is taken: exactly one request, to ${t.path} (aborted): ${tried3.join(" | ") || "none"}`,
+            );
+          }
+          check(g.errors.length === 0, `${tag} (f): no console errors ${g.errors.join(" | ").slice(0, 400)}`);
         }
         await g.ctx.close();
       }

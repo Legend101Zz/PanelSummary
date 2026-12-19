@@ -124,7 +124,9 @@ export interface PaidButtonProps extends ButtonProps {
  * appeared or changed size (a scroll is not a move). Otherwise nothing is sent and the line `again` shows: under the
  * button, or in a PaidLineSlot around it. The line goes when a press is taken, when the button goes away, or after 6 s;
  * the refusal is remembered until a press is taken (or the button unmounts), so the next press 400 ms after it, on a
- * settled button, is taken, bare or not, even after the line has gone (some screen readers press with a bare click).
+ * settled button, is taken, even after the line has gone (some screen readers press with a bare click). A bare click is
+ * taken that way only if the button has not moved since the refusal; if it has, that click is refused and is the refusal
+ * remembered now, so the next bare click 400 ms later is taken.
  * `data-paid` on the <button> says "wait" until the button has been still for 400 ms, then "ready" (tools wait for it).
  * The server render and the first client render are the same: "wait", no line. An off button (disabled or loading) has no
  * click handler at all (the kit Button drops it), so the guard is never asked and the button does nothing, as before.

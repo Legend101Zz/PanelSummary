@@ -77,9 +77,10 @@ describe("paidPress: a press is taken only when it began on the button, 400 ms a
     expect(paidPress(30_000, 0, null, 10_000)).toEqual({ accept: true, lineAt: null });
   });
 
-  it("a remembered refusal does not beat the settled clock: moved at +19 800, a bare click at +20 000 is refused, at +20 300 taken", () => {
-    expect(paidPress(30_000, 29_800, null, 10_000)).toEqual({ accept: false, lineAt: 10_000 });
-    expect(paidPress(30_300, 29_800, null, 10_000)).toEqual({ accept: true, lineAt: null });
+  it("a remembered refusal does not beat a move: moved at +19 800, a bare click at +20 000 is refused and is the refusal remembered now; +20 300 refused, +20 400 taken", () => {
+    expect(paidPress(30_000, 29_800, null, 10_000)).toEqual({ accept: false, lineAt: 30_000 });
+    expect(paidPress(30_300, 29_800, null, 30_000)).toEqual({ accept: false, lineAt: 30_000 });
+    expect(paidPress(30_400, 29_800, null, 30_000)).toEqual({ accept: true, lineAt: null });
   });
 
   it("a press that begins 100 ms after a move is refused, however old the remembered refusal", () => {
@@ -105,13 +106,16 @@ describe("paidPress: a press is taken only when it began on the button, 400 ms a
             if (lineAt !== null && lineAt > click) continue; // the line appeared before this click
             const v = paidPress(click, settledAt, start, lineAt);
             checked++;
+            const fresh = start !== null && click - start <= PAID_MARK_MS ? start : null;
+            const movedSince = fresh === null && lineAt !== null && settledAt !== null && settledAt > lineAt;
             if (!v.accept) {
-              // a refusal keeps a line that shows, or shows one now
-              expect(v.lineAt).toBe(lineAt ?? click);
+              // a refusal keeps a line that shows, or shows one now; a bare click on a button that moved since the
+              // remembered refusal is the refusal remembered now
+              expect(v.lineAt, JSON.stringify({ settledAt, start, click, lineAt })).toBe(movedSince ? click : (lineAt ?? click));
               continue;
             }
             accepted++;
-            const fresh = start !== null && click - start <= PAID_MARK_MS ? start : null;
+            expect(movedSince, JSON.stringify({ settledAt, start, click, lineAt })).toBe(false);
             const at = fresh ?? click;
             expect(settledAt, JSON.stringify({ settledAt, start, click, lineAt })).not.toBeNull();
             expect(at - (settledAt as number), JSON.stringify({ settledAt, start, click, lineAt })).toBeGreaterThanOrEqual(PAID_GUARD_MS);
@@ -125,6 +129,88 @@ describe("paidPress: a press is taken only when it began on the button, 400 ms a
     }
     expect(checked).toBeGreaterThan(20_000);
     expect(accepted).toBeGreaterThan(0);
+  });
+});
+
+describe("paidPress, a remembered refusal and a BARE click: trusted again only if the button has not moved since", () => {
+  it("refused at t0, the button moves at t1 > t0, a bare click at t1 + 1000 is refused and becomes the remembered refusal; the next bare click 450 ms later is taken", () => {
+    const t0 = 10_000;
+    const t1 = 12_000;
+    const first = paidPress(t0, 0, null, null);
+    expect(first).toEqual({ accept: false, lineAt: t0 });
+    const after = paidPress(t1 + 1000, t1, null, first.lineAt);
+    expect(after).toEqual({ accept: false, lineAt: t1 + 1000 });
+    expect(paidPress(t1 + 1450, t1, null, after.lineAt)).toEqual({ accept: true, lineAt: null });
+  });
+
+  it("minutes after a refusal, with no move since: a bare click is still taken (nobody is refused for ever)", () => {
+    expect(paidPress(10_000 + 5 * 60_000, 0, null, 10_000)).toEqual({ accept: true, lineAt: null });
+    expect(paidPress(10_000 + 5 * 60_000, 9_999, null, 10_000)).toEqual({ accept: true, lineAt: null });
+  });
+
+  it("settled at the very time of the refusal is no move since it; one millisecond after it is", () => {
+    expect(paidPress(5_400, 5_000, null, 5_000)).toEqual({ accept: true, lineAt: null });
+    expect(paidPress(5_401, 5_001, null, 5_000)).toEqual({ accept: false, lineAt: 5_401 });
+    expect(paidPress(5_801, 5_001, null, 5_401)).toEqual({ accept: true, lineAt: null });
+  });
+
+  it("moved since the refusal and still too soon after the move: refused, and the refusal is renewed too", () => {
+    expect(paidPress(30_100, 30_000, null, 10_000)).toEqual({ accept: false, lineAt: 30_100 });
+    expect(paidPress(30_500, 30_000, null, 30_100)).toEqual({ accept: true, lineAt: null });
+  });
+
+  it("the other refusals with a remembered refusal keep its time (too soon after it, or the button is not on the page)", () => {
+    expect(paidPress(5_399, 1_000, null, 5_000)).toEqual({ accept: false, lineAt: 5_000 });
+    expect(paidPress(9_000, null, null, 5_000)).toEqual({ accept: false, lineAt: 5_000 });
+  });
+
+  it("ARMED presses are unchanged: judged at their mark against the settled clock, a move since the refusal is no bar, and a refusal keeps its time", () => {
+    // refused at 10 000, moved at 12 000; a real press that began at 13 000 (400 ms after the move and the refusal): taken
+    expect(paidPress(13_100, 12_000, 13_000, 10_000)).toEqual({ accept: true, lineAt: null });
+    // a real press that began 100 ms after the move: refused, and the remembered refusal keeps its time
+    expect(paidPress(12_150, 12_000, 12_100, 10_000)).toEqual({ accept: false, lineAt: 10_000 });
+  });
+
+  const grid = [0, 1, 99, 100, 399, 400, 401, 1_000, 1_399, 1_400, 1_401, 5_000, 6_000, 6_400, 65_000];
+
+  it("property: no bare click is ever taken when the button moved since the remembered refusal (settledAt > lineAt)", () => {
+    let checked = 0;
+    for (const lineAt of grid) {
+      for (const settledAt of grid) {
+        if (settledAt <= lineAt) continue;
+        for (const click of [...grid, 70_000, 400_000]) {
+          if (click < settledAt) continue;
+          const v = paidPress(click, settledAt, null, lineAt);
+          checked++;
+          expect(v, JSON.stringify({ lineAt, settledAt, click })).toEqual({ accept: false, lineAt: click });
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(300);
+  });
+
+  it("property: from any state, a still button takes a bare click within at most two bare clicks 400 ms or more apart", () => {
+    let checked = 0;
+    let onFirst = 0;
+    for (const lineAt of [null, ...grid]) {
+      for (const settledAt of grid) {
+        for (const first of grid) {
+          if (first < settledAt || (lineAt !== null && first < lineAt)) continue;
+          for (const gap of [400, 401, 450, 1_000, 6_000, 120_000]) {
+            const r1 = paidPress(first, settledAt, null, lineAt);
+            checked++;
+            if (r1.accept) {
+              onFirst++;
+              continue;
+            }
+            const r2 = paidPress(first + gap, settledAt, null, r1.lineAt);
+            expect(r2.accept, JSON.stringify({ lineAt, settledAt, first, gap, r1 })).toBe(true);
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(2_000);
+    expect(onFirst).toBeGreaterThan(0);
   });
 });
 
@@ -560,18 +646,22 @@ describe("createPaidGate: what the button does with a press, its line and its re
     expect(f.lines).toEqual([true, false]);
   });
 
-  it("a press refused after the line went (the button had moved): the line shows again for 6 s; the refusal keeps its first time", () => {
+  it("a bare click refused after the line went because the button moved: the line shows again for 6 s, and this refusal is the remembered one", () => {
     const f = fakeGate();
     const g = createPaidGate(f.host);
     expect(g.press(1000, 0, null)).toBe(false);
     f.advance(30_000);
-    // moved at 29 800: a bare click at 30 000 is refused, the line comes back
+    // moved at 29 800: a bare click at 30 000 is refused, the line comes back, the refusal is now 30 000
     expect(g.press(30_000, 29_800, null)).toBe(false);
     expect(f.lines).toEqual([true, false, true]);
-    expect(g.refusedAt()).toBe(1000);
+    expect(g.refusedAt()).toBe(30_000);
     f.advance(30_300);
-    expect(g.press(30_300, 29_800, null)).toBe(true);
+    expect(g.press(30_300, 29_800, null)).toBe(false);
+    expect(f.timers).toBe(1);
+    f.advance(30_400);
+    expect(g.press(30_400, 29_800, null)).toBe(true);
     expect(f.lines).toEqual([true, false, true, false]);
+    expect(g.refusedAt()).toBeNull();
   });
 
   it("a press taken while the line shows clears the line at once and its timer", () => {

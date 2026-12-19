@@ -3,7 +3,8 @@
  * or move, under a finger that was aiming at something else; a press is taken only when it began on the button itself at
  * least PAID_GUARD_MS after the button last appeared, moved or changed size. A refused press shows "Press again to ..." for
  * 6 s, and the guard remembers the refusal until a press is taken: the next press 400 ms after the refusal, on a settled
- * button, is taken (bare or not, line still shown or not), so nobody is locked out. The shelf's pick-up dialog has its
+ * button, is taken (line still shown or not); a bare click only if the button has not moved since the refusal (else that
+ * click is the refusal remembered now), so nobody is locked out. The shelf's pick-up dialog has its
  * own guard (components/shelf/pickup.ts); this one is generic, with its own clock: when the button last settled.
  * Pure: no DOM, no React. The browser side is in PaidButton.tsx.
  */
@@ -50,17 +51,26 @@ export interface Settled {
  * - `lineAt`: when a press was refused, remembered until a press is taken (null: none). Its "Press again" line shows 6 s;
  *   the memory outlives the line, so a person who presses again later is not refused for ever.
  * With no refusal remembered, the press is taken only when it began on the button at least PAID_GUARD_MS after the button
- * settled; else it is refused and remembered now. With a refusal remembered, a press is judged by when it began (a bare
- * click: its click time): it is taken PAID_GUARD_MS after the refusal and after the button settled, bare or not, however
- * long ago the refusal was; else it is refused and the refusal keeps its time. So a stray tap is refused, a double tap
- * across the window is refused twice, the next press is taken ("Press again" is true), and a press that begins less than
- * PAID_GUARD_MS after the button moved is always refused.
+ * settled; else it is refused and remembered now. With a refusal remembered:
+ * - a press that began on the button is judged when it began: taken PAID_GUARD_MS after the refusal and after the button
+ *   settled, however long ago the refusal was; else refused, and the refusal keeps its time;
+ * - a bare click (judged when it comes) is taken PAID_GUARD_MS after the refusal and after the button settled, and only if
+ *   the button has not moved since the refusal (settled at or before it), however long ago the refusal was. A stray touch
+ *   can arrive as a bare click (a click goes where the finger lifts), so an old refusal never vouches for a button that
+ *   moved since. A bare click refused because the button moved since is the refusal remembered now, so the next bare click
+ *   on the still button, PAID_GUARD_MS later, is taken; any other refusal keeps the time.
+ * So a stray tap is refused, a double tap across the window is refused twice, the next press is taken ("Press again" is
+ * true), a press that begins less than PAID_GUARD_MS after the button moved is always refused, and a still button takes a
+ * bare click within two bare clicks PAID_GUARD_MS apart.
  */
 export function paidPress(now: number, settledAt: number | null, startedAt: number | null, lineAt: number | null): { accept: boolean; lineAt: number | null } {
   const fresh = startedAt !== null && now - startedAt <= PAID_MARK_MS ? startedAt : null;
   if (lineAt !== null) {
     const at = fresh ?? now;
     const ok = at - lineAt >= PAID_GUARD_MS && settledAt !== null && at - settledAt >= PAID_GUARD_MS;
+    if (fresh !== null) return ok ? { accept: true, lineAt: null } : { accept: false, lineAt };
+    const movedSince = settledAt !== null && settledAt > lineAt;
+    if (movedSince) return { accept: false, lineAt: now };
     return ok ? { accept: true, lineAt: null } : { accept: false, lineAt };
   }
   if (fresh !== null && settledAt !== null && fresh - settledAt >= PAID_GUARD_MS) return { accept: true, lineAt: null };
