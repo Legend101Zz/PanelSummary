@@ -25,7 +25,9 @@
 .side { flex: 0 1 360px; min-width: 0; display: flex; flex-direction: column; gap: 24px; }
 
 .kick { margin: 0 0 12px; font-size: 14px; font-weight: 700; line-height: 20px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--app-ink2); }
-.soft { font-size: 14px; line-height: 1.4; color: var(--app-ink2); }
+.soft { font-size: 16px; line-height: 1.4; color: var(--app-ink2); }
+/* the "12.3 of 60 MB sent" counter beside the file name: a figure, not a sentence */
+.sent { font-size: 14px; line-height: 1.4; color: var(--app-ink2); }
 
 /* What works */
 .works { padding: 20px 22px; box-sizing: border-box; border: var(--app-border) solid var(--app-line); background: var(--app-card); box-shadow: 4px 4px 0 var(--app-shadow); }
@@ -147,7 +149,6 @@
   .read { gap: 12px; }
   .readTitle { font-size: 28px; }
   .read > .steps { font-size: 16px; }
-  .readNote { font-size: 14px; }
   .wide { display: none; }
   .read > .wide { display: none; }
   .read > .narrow { display: inline-block; }

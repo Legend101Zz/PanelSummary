@@ -1,39 +1,48 @@
 "use client";
 
 import { useEffect } from "react";
-import { Button, TextLink } from "@/components/ui";
+import { Button, RetryIcon, ShelfIcon, TextLink } from "@/components/ui";
 import { GITHUB_URL } from "@/lib/words";
 import { PageShell } from "./PageShell";
-import styles from "./shell.module.css";
+import { StateScreen } from "./StateScreen";
 
-/** The crash page: one plain sentence and two actions. No error code and no stack trace on the page. */
+/**
+ * The crash page (B3Crash): inside the app frame. One plain sentence and two actions: Reload (the orange one: it reloads
+ * the page, as before) and the shelf. The error id (Next's digest) is shown quietly when there is one. No error text and
+ * no stack trace on the page: the detail goes to the console for the person who reports it.
+ */
 export function ErrorScreen({ error }: { error: Error & { digest?: string } }) {
   useEffect(() => {
     document.title = "Error | PanelSummary";
-    // the detail goes to the console for the person who reports it
     console.error(error);
   }, [error]);
   return (
     <PageShell>
-      <main id="main" className={styles.main}>
-        <p className={styles.eyebrow}>Error</p>
-        <h1 className={styles.h1}>This page stopped with an error.</h1>
-        <p className={styles.text}>Your books and drawn pages are safe on your computer. Reload the page to try again.</p>
-        <div className={styles.actions}>
-          <Button variant="primary" size="lg" onClick={() => window.location.reload()}>
-            Reload the page
-          </Button>
-          <Button href="/" variant="secondary" size="lg">
-            Go to your shelf
-          </Button>
-        </div>
-        <p className={styles.report}>
-          If this happens again, report it. Give the address of the page and what you did.{" "}
-          <TextLink href={`${GITHUB_URL}/issues/new`} rel="noopener noreferrer">
-            Report it on GitHub
-          </TextLink>
-        </p>
-      </main>
+      <StateScreen
+        word="KRAK!"
+        torn
+        title="Something broke on this page."
+        actions={
+          <>
+            <Button variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={() => window.location.reload()}>
+              Reload
+            </Button>
+            <Button href="/" variant="secondary" size="lg" iconStart={<ShelfIcon size={22} />}>
+              Go to my shelf
+            </Button>
+          </>
+        }
+        note={
+          <>
+            If it keeps happening, it’s on our side.{error.digest ? ` Error ID ${error.digest}.` : ""}{" "}
+            <TextLink href={`${GITHUB_URL}/issues/new`} rel="noopener noreferrer">
+              Report it on GitHub
+            </TextLink>
+          </>
+        }
+      >
+        Your books and pages are safe. Reload to try again.
+      </StateScreen>
     </PageShell>
   );
 }

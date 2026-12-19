@@ -1,9 +1,0 @@
-/* The eyebrow is the kicker: short labels only. The headline is a card title in Dela Gothic One. */
-.eyebrow { margin: 0 0 8px; font-size: 14px; font-weight: 700; line-height: 20px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--app-ink2); }
-.headline { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 26px; line-height: 1.12; letter-spacing: 0.005em; text-wrap: balance; }
-.notice { margin-top: 20px; margin-left: calc(-1 * var(--card-pad-x)); margin-right: calc(-1 * var(--card-pad-x)); }
-.slot { margin-top: 18px; }
-.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; margin-top: 22px; }
-.notes { margin-top: 16px; font-size: 14px; line-height: 1.45; color: var(--app-ink2); }
-.time { margin: 12px 0 0; font-size: 16px; line-height: 1.45; }
-@media (max-width: 767px) { .headline { font-size: 20px; line-height: 1.15; } }

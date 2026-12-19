@@ -1,6 +1,5 @@
 // Pure logic of the book page (the control room). No React, no fetch: the page and its parts call these.
 import type { BookDetail, BookParts, BookRemaining, BookSection, GenerateBody, EditionDetail, EditionPageSummary, EditionScope, Preflight, Timings } from "../../lib/api";
-import { formatPageList } from "../ui/toneStripLogic";
 import { plural, type StopStage } from "../../lib/words";
 
 // ---------------------------------------------------------------------------
@@ -78,26 +77,6 @@ export function pageCounts(pages: readonly EditionPageSummary[], total: number):
   c.waiting += Math.max(0, c.total - pages.length);
   return c;
 }
-
-const pageNoun = (n: number) => (n === 1 ? "page" : "pages");
-
-/** The Pages grid line. A repeated state is said once: "6 of 16 pages ready. Page 7 is drawing. Pages 8 to 16 are waiting." */
-export function pagesSummary(pages: readonly EditionPageSummary[], total: number): string {
-  const t = Math.max(total, pages.length);
-  if (!t) return "";
-  const by = (s: string) => pages.filter((p) => p.status === s).map((p) => p.page_number);
-  const drawn = by("accepted").length;
-  const failed = by("failed");
-  const drawing = by("drawing");
-  const waiting = pages.filter((p) => p.status === "pending").map((p) => p.page_number);
-  const parts = [`${drawn} of ${plural(t, "page")} ready.`];
-  if (failed.length) parts.push(`${capital(pageNoun(failed.length))} ${formatPageList(failed)} could not be drawn.`);
-  if (drawing.length) parts.push(`${capital(pageNoun(drawing.length))} ${formatPageList(drawing)} ${drawing.length === 1 ? "is" : "are"} drawing.`);
-  if (waiting.length) parts.push(`${capital(pageNoun(waiting.length))} ${formatPageList(waiting)} ${waiting.length === 1 ? "is" : "are"} waiting.`);
-  return parts.join(" ");
-}
-
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** The pages grouped by section, for the beats list. Keeps page order; a section is a run of pages. */
 export function groupBySection(pages: readonly EditionPageSummary[]): { section_id: string; pages: EditionPageSummary[] }[] {

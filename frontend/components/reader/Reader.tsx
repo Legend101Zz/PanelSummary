@@ -16,13 +16,25 @@ import {
 } from "@/lib/api";
 import { useMedia, usePoll, useReducedMotion } from "@/lib/hooks";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
+import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { plainReason, plural, providerStopLines, stageLine, voiceLabel } from "@/lib/words";
 import { SvgPage } from "@/components/SvgPage";
 import { Sheet } from "@/components/Paper";
-import { ArrowLeft, ChevronLeft, ChevronRight, PageIcon, PanelsIcon, SourceIcon, ZoomReset } from "@/components/Icons";
+import { PageIcon, ZoomReset } from "@/components/Icons";
+import {
+  ArrowLeftIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  GridIcon,
+  PageIcon as PageGlyph,
+  PanelsIcon as PanelsGlyph,
+  SourcesIcon,
+} from "@/components/ui";
 import { PAGE, chipBesidePage, maxZoom, overflows, panelCam, restScale, scrollStep, toPage, useCameraRig, zoomCam, type PageView, type Size } from "./camera";
+import { canShowFin } from "./fin";
+import { Fin } from "./FinView";
 import { PagePicker } from "./PagePicker";
-import { groupPages, pageLabel, ticksAreButtons } from "./picker";
+import { CHIP_BTN_W, groupPages, pageLabel, stripFits, ticksAreButtons } from "./picker";
 import { SourceDrawer } from "./SourceDrawer";
 import { transcript } from "./transcript";
 import { useStageGestures } from "./gestures";
@@ -68,6 +80,8 @@ export function Reader({ bookId }: { bookId: string }) {
   const [stage, setStage] = useState<Size | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
+  // the end of a finished manga, shown over the last page; the address bar does not change
+  const [finOpen, setFinOpen] = useState(false);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const drawerHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -134,6 +148,9 @@ export function Reader({ bookId }: { bookId: string }) {
   }, [loadEdition]);
 
   const total = edition ? edition.page_total || edition.pages.length : 0;
+  // FIN needs a finished manga with at least one drawn page; it counts the pages that were drawn (read) and those that are missing
+  const drawnPages = edition ? edition.pages.filter((p) => p.status === "accepted").length : 0;
+  const finReady = canShowFin(edition?.status) && drawnPages > 0;
   const summary = edition?.pages.find((p) => p.page_number === pos.page);
   const current = loaded && loaded.n === pos.page ? loaded : null;
   const page = current?.page ?? null;
@@ -207,8 +224,7 @@ export function Reader({ bookId }: { bookId: string }) {
   // ---------------------------------------------------------------- mode
 
   useEffect(() => {
-    const saved = readPreference("reader-mode");
-    setMode(saved === "page" || saved === "panel" ? saved : window.innerWidth < 700 ? "panel" : "page");
+    setMode(resolveReaderMode(readPreference(READER_MODE_PREF), window.innerWidth));
     setView(readPreference("reader-view") === "whole" ? "whole" : "read");
   }, []);
 
@@ -223,7 +239,7 @@ export function Reader({ bookId }: { bookId: string }) {
     animateNext.current = true;
     setMode(m);
     setZoom(REST);
-    savePreference("reader-mode", m);
+    savePreference(READER_MODE_PREF, m);
   };
 
   // ---------------------------------------------------------------- camera
@@ -291,17 +307,44 @@ export function Reader({ bookId }: { bookId: string }) {
       setPos({ page: pos.page, panel: panelIndex + 1 });
       return;
     }
+    // Next on the last stop of a finished manga opens FIN; on any other last page it does nothing, as before
+    if (total > 0 && pos.page >= total && finReady) {
+      setZoom(REST);
+      setDrawerOpen(false);
+      setChrome(true); // the bars come back with FIN: Previous is the way back on a touch screen
+      setFinOpen(true);
+      return;
+    }
     goToPage(pos.page + 1, 0);
-  }, [mode, panels.length, panelIndex, pos.page, goToPage]);
+  }, [mode, panels.length, panelIndex, pos.page, goToPage, total, finReady, setZoom]);
 
   const prev = useCallback(() => {
+    if (finOpen) {
+      setFinOpen(false);
+      return;
+    }
     if (mode === "panel" && panels.length && panelIndex > 0) {
       animateNext.current = true;
       setPos({ page: pos.page, panel: panelIndex - 1 });
       return;
     }
     goToPage(pos.page - 1, mode === "panel" ? -1 : 0);
-  }, [mode, panels.length, panelIndex, pos.page, goToPage]);
+  }, [mode, panels.length, panelIndex, pos.page, goToPage, finOpen]);
+
+  // Any move to another page or panel (a tick, the picker, Home, End) ends FIN. When FIN closes, focus goes back to the reading area.
+  useEffect(() => setFinOpen(false), [pos]);
+  // the manga is not finished any more (a run started again): there is no ending to show
+  useEffect(() => {
+    if (!finReady) setFinOpen(false);
+  }, [finReady]);
+  const finWas = useRef(false);
+  useEffect(() => {
+    if (finWas.current && !finOpen) {
+      const a = document.activeElement;
+      if (!a || a === document.body) mainRef.current?.focus({ preventScroll: true });
+    }
+    finWas.current = finOpen;
+  }, [finOpen]);
 
   const zoomed = mode === "page" && accepted && zoom.z > 1.001;
   const panable = mode === "page" && accepted && !!stage && overflows(stage, base * zoom.z);
@@ -493,43 +536,49 @@ export function Reader({ bookId }: { bookId: string }) {
     <div className={`${styles.reader} ${drawerOpen && wide ? styles.withDrawer : ""}`}>
       {chrome ? (
         <header className={styles.topbar}>
-          <Link href={bookHref} className={styles.backLink} aria-label={`Back to ${bookTitle || "the book"}`}>
-            <ArrowLeft />
-            <span className={styles.backTitle}>{bookTitle}</span>
-          </Link>
-          <p className={styles.counter}>
-            {total ? (
-              <>
-                Page {pos.page} <span className={styles.counterOf}>of {total}</span>
-                {activePanel ? <span className={styles.counterPanel}>Panel {panelIndex + 1} of {panels.length}</span> : null}
-              </>
-            ) : (
-              " "
-            )}
-          </p>
-          <div className={styles.tools}>
-            <div className={styles.modes} role="group" aria-label="Reading mode">
-              <button type="button" className={styles.modeBtn} aria-pressed={mode === "page"} onClick={() => chooseMode("page")}>
-                <PageIcon />
-                <span className={styles.modeLabel}>Page</span>
-              </button>
-              <button type="button" className={styles.modeBtn} aria-pressed={mode === "panel"} onClick={() => chooseMode("panel")}>
-                <PanelsIcon />
-                <span className={styles.modeLabel}>Panels</span>
+          <div className={styles.topRow}>
+            <Link href={bookHref} className={styles.backLink} aria-label="Back to the book page">
+              <ArrowLeftIcon size={22} />
+            </Link>
+            <p className={styles.title}>{bookTitle}</p>
+            <p className={styles.counter}>
+              {finOpen ? (
+                "The end"
+              ) : total ? (
+                <>
+                  Page {pos.page} <span className={styles.counterOf}>of {total}</span>
+                  {activePanel ? <span className={styles.counterPanel}>Panel {panelIndex + 1} of {panels.length}</span> : null}
+                </>
+              ) : (
+                " "
+              )}
+            </p>
+          </div>
+          {finOpen ? null : (
+            <div className={styles.tools}>
+              <div className={styles.modes} role="group" aria-label="Reading mode">
+                <button type="button" className={styles.modeBtn} aria-pressed={mode === "page"} onClick={() => chooseMode("page")}>
+                  <PageGlyph size={18} />
+                  <span>Page</span>
+                </button>
+                <button type="button" className={styles.modeBtn} aria-pressed={mode === "panel"} onClick={() => chooseMode("panel")}>
+                  <PanelsGlyph size={18} />
+                  <span>Panels</span>
+                </button>
+              </div>
+              <button
+                ref={sourceButtonRef}
+                type="button"
+                className={styles.sourceBtn}
+                aria-expanded={drawerOpen}
+                aria-controls="source-drawer"
+                onClick={toggleDrawer}
+              >
+                <SourcesIcon size={18} />
+                <span>Sources</span>
               </button>
             </div>
-            <button
-              ref={sourceButtonRef}
-              type="button"
-              className={styles.sourceBtn}
-              aria-expanded={drawerOpen}
-              aria-controls="source-drawer"
-              onClick={toggleDrawer}
-            >
-              <SourceIcon />
-              <span className={styles.modeLabel}>Sources</span>
-            </button>
-          </div>
+          )}
         </header>
       ) : null}
 
@@ -537,6 +586,7 @@ export function Reader({ bookId }: { bookId: string }) {
         <div
           ref={stageRef}
           className={`${styles.stage} ${accepted ? styles.stageInteractive : ""} ${zoomed ? styles.stageZoomed : ""}`}
+          inert={finOpen}
           role="group"
           aria-roledescription="manga page"
           aria-label={total ? `Page ${pos.page} of ${total}` : "Manga page"}
@@ -596,6 +646,10 @@ export function Reader({ bookId }: { bookId: string }) {
           ) : null}
         </div>
 
+        {finOpen ? (
+          <Fin title={bookTitle || "This manga"} pages={drawnPages} missing={Math.max(0, total - drawnPages)} lastPageSvg={accepted && page ? page.svg : null} bookHref={bookHref} />
+        ) : null}
+
         {drawerOpen ? (
           <>
             {!wide ? <div className={styles.scrim} onClick={toggleDrawer} aria-hidden="true" /> : null}
@@ -617,8 +671,9 @@ export function Reader({ bookId }: { bookId: string }) {
 
       {chrome ? (
         <footer className={styles.bottombar}>
-          <button type="button" className={styles.navBtn} onClick={prev} disabled={atStart} aria-label={mode === "panel" ? "Previous panel" : "Previous page"}>
-            <ChevronLeft />
+          <button type="button" className={styles.navBtn} onClick={prev} disabled={atStart && !finOpen} aria-label={mode === "panel" ? "Previous panel" : "Previous page"}>
+            <ChevronLeftIcon size={22} />
+            <span>Previous</span>
           </button>
           {edition && total ? (
             <div className={styles.middle} ref={midRef}>
@@ -633,7 +688,8 @@ export function Reader({ bookId }: { bookId: string }) {
                         <button
                           type="button"
                           className={`${styles.tick} ${styles[`tick_${st}`]}`}
-                          aria-current={n === pos.page ? "page" : undefined}
+                          data-read={finOpen || n < pos.page ? "true" : undefined}
+                          aria-current={!finOpen && n === pos.page ? "page" : undefined}
                           aria-label={label}
                           title={label}
                           onClick={() => goToPage(n)}
@@ -642,16 +698,23 @@ export function Reader({ bookId }: { bookId: string }) {
                     );
                   })}
                 </ol>
-              ) : (
-                // too many pages for 44 px buttons: a picture of the book; the picker is the control
-                <div className={styles.strip} aria-hidden="true">
+              ) : stripFits(midW - PICKER_BTN_W - (chipInBar ? CHIP_BTN_W : 0), total) ? (
+                // too many pages for 44 px buttons: a picture of the book, only when it fits; the picker is the control
+                <div className={styles.strip} role="img" aria-label={finOpen ? `All ${total} pages read` : `Page ${pos.page} of ${total}`}>
                   {Array.from({ length: total }, (_, i) => {
                     const n = i + 1;
                     const st = edition.pages.find((p) => p.page_number === n)?.status ?? "pending";
-                    return <span key={n} className={`${styles.seg} ${styles[`tick_${st}`]}`} data-current={n === pos.page ? "true" : undefined} />;
+                    return (
+                      <span
+                        key={n}
+                        className={`${styles.seg} ${styles[`tick_${st}`]}`}
+                        data-read={finOpen || n < pos.page ? "true" : undefined}
+                        data-current={!finOpen && n === pos.page ? "true" : undefined}
+                      />
+                    );
                   })}
                 </div>
-              )}
+              ) : null}
               {chipInBar ? (
                 <button type="button" className={styles.pickerBtn} aria-pressed={view === "whole"} onClick={toggleView}>
                   <PageIcon />
@@ -667,23 +730,17 @@ export function Reader({ bookId }: { bookId: string }) {
                 aria-label={`All pages. Page ${pos.page} of ${total}`}
                 onClick={() => setPickerOpen((o) => !o)}
               >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-                  <rect x="4" y="4" width="6" height="6" />
-                  <rect x="14" y="4" width="6" height="6" />
-                  <rect x="4" y="14" width="6" height="6" />
-                  <rect x="14" y="14" width="6" height="6" />
-                </svg>
+                <GridIcon size={20} />
                 <span className={styles.pickerWide}>All pages</span>
-                <span className={styles.pickerNarrow}>
-                  Page {pos.page} <span className={styles.counterOf}>of {total}</span>
-                </span>
+                <span className={styles.pickerNarrow}>All</span>
               </button>
             </div>
           ) : (
             <span />
           )}
-          <button type="button" className={styles.navBtn} onClick={next} disabled={atEnd} aria-label={mode === "panel" ? "Next panel" : "Next page"}>
-            <ChevronRight />
+          <button type="button" className={styles.navBtn} onClick={next} disabled={finOpen || (atEnd && !finReady)} aria-label={mode === "panel" ? "Next panel" : "Next page"}>
+            <span>Next</span>
+            <ChevronRightIcon size={22} />
           </button>
         </footer>
       ) : null}

@@ -209,7 +209,9 @@ function measure(page) {
       zone: document.querySelector("[data-zone]")?.getAttribute("data-zone") ?? null,
       works: !!document.getElementById("works-h") && visible(document.getElementById("works-h")),
       next: !!document.getElementById("next-h") && visible(document.getElementById("next-h")),
-      chapter: Array.from(document.querySelectorAll("main h2")).filter(visible).map((h) => h.textContent.trim()),
+      // the "01 New volume" label is a paragraph (not a heading: the h1 "Add a book" is the first heading of the page)
+      chapter: Array.from(document.querySelectorAll("main p")).filter(visible).map((h) => h.textContent.trim()),
+      firstHeading: document.querySelector("main h1, main h2, main h3, main h4")?.tagName ?? null,
     };
   });
 }
@@ -650,6 +652,7 @@ async function runState(browser, state, theme, [w, h]) {
     if (state.name === "reading") check(m.statuses.some((s) => s.startsWith("Reading your PDF") || s.includes("Reading your PDF")), `${tag}: the zone is a status region`);
     check(m.works === (!phone || !["uploading", "reading"].includes(state.name)), `${tag}: "What works" ${m.works ? "shows" : "is hidden"} (phone hides it while a file goes up or is read)`);
     check(m.next === !phone, `${tag}: "What happens next" ${m.next ? "shows" : "is hidden"} (desktop only)`);
+    check(m.firstHeading === "H1", `${tag}: the first heading of the page is the h1 (${m.firstHeading})`);
     check(m.chapter.includes("New volume") === !phone, `${tag}: the "01 New volume" banner is ${phone ? "absent" : "there"} (${JSON.stringify(m.chapter)})`);
     if (phone) {
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));

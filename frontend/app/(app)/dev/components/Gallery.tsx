@@ -24,18 +24,15 @@ import {
   IconButton,
   Mark,
   Meter,
-  MomentBand,
   Notice,
   NumberField,
   OfflineBanner,
   PageFrame,
   ResultLine,
-  RunCard,
   SegmentedControl,
   Sfx,
   Skeleton,
   Starburst,
-  StatusBand,
   StatusLine,
   StepList,
   Switch,
@@ -44,7 +41,6 @@ import {
   Tooltip,
   Wordmark,
   motifs,
-  shelfBandExamples,
 } from "@/components/ui";
 import type { SegmentState, StarburstProps } from "@/components/ui";
 import styles from "./gallery.module.css";
@@ -187,7 +183,6 @@ export function Gallery() {
   const svgs = usePageSvgs();
   const { pref, setPref, resolved, toggle } = useTheme();
   const [seg, setSeg] = useState("two");
-  const [momentKey, setMomentKey] = useState(0);
   const [checked, setChecked] = useState(true);
   const [beats, setBeats] = useState(false);
   const [mode, setMode] = useState("page");
@@ -359,21 +354,6 @@ export function Gallery() {
         </div>
       </Section>
 
-      <Section n={10} title="Status band" note="The band under a cover, 160 px wide, 14 px words: solid ink (drawn), a striped bar (progress), heavy outline on the warning tint (needs you), dashed (not started or stopped), sun section tint (plan to review).">
-        <div className={styles.bands}>
-          {shelfBandExamples().map((b) => (
-            <div key={b.key} className={styles.band}>
-              <Cap>{b.key}</Cap>
-              <StatusBand family={b.family} text={b.text} fraction={b.fraction} />
-            </div>
-          ))}
-          <div className={styles.band}>
-            <Cap>plan_review</Cap>
-            <StatusBand family="review" text="Plan ready to review" />
-          </div>
-        </div>
-      </Section>
-
       <Section n={11} title="Estimate" note="Always a range, always an estimate, never a bill. With tab it is the design B estimate block; without it, it sits in a card.">
         <div className={`${styles.grid} ${styles.g2}`}>
           <EstimatePanel tab="Estimate" rows={ESTIMATE_ROWS} basis="Estimates, not a bill." detail="The estimate comes from measured runs of the same models. Real time depends on how busy MiniMax is." />
@@ -383,57 +363,17 @@ export function Gallery() {
         </div>
       </Section>
 
-      <Section n={12} title="Run card" note="A layout shell with slots: a panel with a kicker and a Dela headline. The book page decides what goes in each slot.">
+      <Section n={12} title="Result lines" note="After a run: what it took and what it cost, set against the estimate from before. The marker is at 2% and 98% of the bar in the last two.">
         <div className={`${styles.grid} ${styles.g2}`}>
-          <RunCard
-            eyebrow="Parsed, not drawn yet"
-            headline="Before you start"
-            strip={<EstimatePanel rows={ESTIMATE_ROWS} basis="Estimate at MiniMax-M3 rates, not a bill." />}
-            actions={<Button variant="primary" iconStart={<I.PencilIcon />}>Generate manga</Button>}
-            notes="MiniMax reads the book's text and plans the pages; PanelSummary draws them."
-          />
-          <RunCard
-            eyebrow="Drawing, before page 1"
-            headline="Drawing pages 1, 2, 3 and 4 of 16"
-            steps={<StepList steps={[{ label: "Reading the book" }, { label: "Planning the pages" }, { label: "Drawing the pages" }]} current={2} />}
-            strip={<ToneStrip segments={FOUR_AT_ONCE} />}
-            time="0 pages drawn of 16 · Running for 3 min 12 s. Page 1 comes first. This page updates itself."
-            actions={<><Button variant="primary" disabled why="Available when page 1 is drawn">Page 1 not drawn yet</Button><Button iconStart={<I.StopIcon />}>Stop drawing</Button></>}
-          />
-          <RunCard
-            eyebrow="Complete"
-            headline="All 18 pages are drawn"
-            strip={<div className={`${styles.grid} ${styles.g2}`}><ResultLine title="Took 7 min 08 s" actual={428} low={300} high={3480} actualLabel="7 min 08 s" lowLabel="5 min" highLabel="58 min" note="The sky band is the estimate from before the run." /><ResultLine title="About $0.46, not a bill" actual={0.46} low={0.33} high={0.75} actualLabel="$0.46" lowLabel="$0.33" highLabel="$0.75" /></div>}
-            actions={<Button variant="primary" iconStart={<I.BookIcon />}>Start reading</Button>}
-          />
-          <RunCard
-            eyebrow="Completed with failures"
-            headline="Finished, but 2 pages are missing"
-            notice={<Notice tone="needs" inCard title="16 of 18 pages are drawn. 2 pages could not be drawn.">Pages 9 and 14 are missing.</Notice>}
-            strip={<ToneStrip segments={FINISHED} />}
-            actions={<><Button variant="primary" iconStart={<I.BookIcon />}>Start reading</Button><Button iconStart={<I.RetryIcon />}>Retry failed pages</Button></>}
-            notes="The pages that are drawn stay as they are."
-          />
-          <RunCard
-            eyebrow="Over the limit"
-            headline="This book is too large to draw"
-            notice={<Notice tone="needs" inCard title="This book has 150 PDF pages. PanelSummary can adapt books up to 75 PDF pages in one run.">You can still read the PDF here. Longer books are planned for a later version.</Notice>}
-            actions={<><Button disabled why="Off, because the book is over the limit">Generate manga</Button><Button variant="primary" href="/upload">Add a shorter book</Button><TextLink href="/">Back to your shelf</TextLink></>}
-          />
+          <div className={styles.col}>
+            <ResultLine title="Took 7 min 08 s" actual={428} low={300} high={3480} actualLabel="7 min 08 s" lowLabel="5 min" highLabel="58 min" note="The sky band is the estimate from before the run." />
+            <ResultLine title="About $0.46, not a bill" actual={0.46} low={0.33} high={0.75} actualLabel="$0.46" lowLabel="$0.33" highLabel="$0.75" />
+          </div>
           <div className={styles.col}>
             <Cap>result lines (actual at 2% and 98%)</Cap>
             <ResultLine title="Took 6 min 04 s" actual={304} low={300} high={3480} actualLabel="6 min 04 s" lowLabel="5 min" highLabel="58 min" />
             <ResultLine title="About $0.74, not a bill" actual={0.74} low={0.33} high={0.75} actualLabel="$0.74" lowLabel="$0.33" highLabel="$0.75" />
           </div>
-        </div>
-      </Section>
-
-      <Section n={13} title="The page 1 moment" note="Sun yellow, used once: PAGE 1 IS READY! pops once (240 ms; a fade with reduced motion), the orange button sits under it, then the line (a polite live region). Press Replay.">
-        <div className={styles.col}>
-          <MomentBand key={momentKey} actions={<Button variant="primary" size="lg" iconStart={<I.BookIcon />}>Read it now</Button>}>
-            Page 1 is ready. Read it now while the rest is drawn.
-          </MomentBand>
-          <div className={styles.row}><Button size="sm" iconStart={<I.RetryIcon />} onClick={() => setMomentKey((k) => k + 1)}>Replay</Button></div>
         </div>
       </Section>
 
@@ -519,7 +459,7 @@ export function Gallery() {
       <Section n={20} title="Icons" note="The design B icons: a 24 grid, a 2.4 line, round caps, drawn in currentColor. Icons with no design B twin keep the v0.2 20 grid.">
         <div className={styles.icons}>
           {Object.entries(I)
-            .filter(([n]) => n.endsWith("Icon") || n === "PanelMark")
+            .filter(([n]) => n.endsWith("Icon"))
             .map(([name, Cmp]) => {
               const C = Cmp as (p: object) => ReactNode;
               return (

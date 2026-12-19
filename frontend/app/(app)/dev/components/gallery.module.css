@@ -12,8 +12,6 @@
 .cap { display: block; margin: 0 0 8px; font-size: 14px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--app-ink2); }
 .cell { min-width: 0; }
 .rows { margin: 0; padding: 0; list-style: none; }
-.bands { display: flex; flex-wrap: wrap; gap: 20px 24px; }
-.band { width: 160px; }
 .frames { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 24px; }
 .f120 { width: 120px; }
 .f96 { width: 96px; }

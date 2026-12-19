@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { clamp01, formatCount, formatDuration, formatDurationRange, formatPercent, formatUsd, formatUsdRange, meterParts, pluralize, rangePosition, rangeSide } from "./format";
-import { drawnFraction, familyForTone, shelfBandExamples } from "./statusBandLogic";
 import { stepStates } from "./steps";
 
 describe("format", () => {
@@ -50,26 +49,6 @@ describe("format", () => {
     expect(over.overBy).toBe(3500);
     expect(over.fill + over.over).toBeCloseTo(1);
     expect(meterParts(5, 0)).toMatchObject({ fill: 0, isOver: false });
-  });
-});
-
-describe("status band logic", () => {
-  it("maps tones to the four families", () => {
-    expect(familyForTone("ink")).toBe("drawn");
-    expect(familyForTone("pencil")).toBe("progress");
-    expect(familyForTone("redpen")).toBe("needs");
-    expect(familyForTone("quiet")).toBe("outline");
-  });
-  it("lists every shelf state of the design with a family", () => {
-    const all = shelfBandExamples();
-    expect(all.length).toBe(17); // the 15 states of section 4, with the 1-page and the no-plan variants
-    expect(new Set(all.map((a) => a.family))).toEqual(new Set(["drawn", "progress", "needs", "outline"]));
-    expect(all.find((a) => a.key === "drawing")?.fraction).toBeCloseTo(0.375);
-  });
-  it("computes the drawn fraction", () => {
-    expect(drawnFraction(6, 16)).toBe(0.375);
-    expect(drawnFraction(0, 0)).toBeUndefined();
-    expect(drawnFraction(20, 10)).toBe(1);
   });
 });
 

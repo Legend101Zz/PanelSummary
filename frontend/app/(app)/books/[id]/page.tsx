@@ -41,6 +41,7 @@ import { ContinueNext, PartsList } from "@/components/book/Parts";
 import { About, Contents } from "@/components/book/ContentsAbout";
 import { RunPanel, runLiveLine, type Pending, type RunState } from "@/components/book/RunPanel";
 import { PhoneBarContent } from "@/components/book/PhoneBarContent";
+import { BookNotFound } from "@/components/shelf/NotFoundScreen";
 import { phoneBar } from "@/components/book/phoneBar";
 import { bookPageState } from "@/components/book/pageState";
 import {
@@ -341,17 +342,7 @@ export default function BookPage() {
   // ---- whole-page states -------------------------------------------------------------
   if (loadError && !book) {
     if (loadError.kind === "notfound") {
-      return (
-        <main id="main" className={styles.main}>
-          <div className={styles.missing}>
-            <h1 className={styles.missingTitle}>This book is not on your shelf.</h1>
-            <p>Check the link, or open the book from your shelf.</p>
-            <Button variant="primary" size="md" href="/">
-              Go to your shelf
-            </Button>
-          </div>
-        </main>
-      );
+      return <BookNotFound />;
     }
     return (
       <main id="main" className={styles.main}>

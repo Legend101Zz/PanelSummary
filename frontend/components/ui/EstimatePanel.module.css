@@ -30,7 +30,7 @@
 .list dt { font-size: 16px; color: var(--app-ink2); }
 .list dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 /* "Estimates, not a bill.": under a dotted rule. */
-.basis { margin: 10px 0 0; padding-top: 8px; border-top: 2px dotted var(--app-ink2); font-size: 14px; font-weight: 700; line-height: 1.45; color: var(--app-ink2); }
+.basis { margin: 10px 0 0; padding-top: 8px; border-top: 2px dotted var(--app-ink2); font-size: 16px; font-weight: 700; line-height: 1.45; color: var(--app-ink2); }
 .detail { margin-top: 2px; }
 @media (max-width: 479px) {
   .list { grid-template-columns: 1fr; gap: 0; }

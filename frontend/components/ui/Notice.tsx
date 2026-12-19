@@ -15,7 +15,7 @@ export interface NoticeProps {
   children?: ReactNode;
   /** Technical detail: shown behind a "Technical detail" disclosure. */
   detail?: ReactNode;
-  /** Inside a card: full width, square corners (RunCard does this for its `notice` slot). */
+  /** Inside a card: full width, square corners (set it where a notice sits at the top of a card). */
   inCard?: boolean;
   role?: "alert" | "status";
   className?: string;

@@ -18,6 +18,11 @@ describe("ChapterLabel", () => {
     expect(out).not.toContain("<h2");
     expect(out).toContain("font-size:18px");
   });
+  it("can be a plain paragraph (not a heading), with the same title class", () => {
+    const out = renderToStaticMarkup(createElement(ChapterLabel, { as: "p", number: "01", children: "New volume" }));
+    expect(out).toMatch(/<p[^>]*>New volume<\/p>/);
+    expect(out).not.toMatch(/<h[1-6]/);
+  });
   it("hides the sky slash from assistive technology", () => {
     const out = renderToStaticMarkup(createElement(ChapterLabel, { number: "05", children: "Model and key" }));
     expect(out).toMatch(/aria-hidden="true"/);

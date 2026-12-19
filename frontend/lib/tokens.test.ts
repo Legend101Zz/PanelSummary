@@ -1,4 +1,5 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -52,6 +53,42 @@ function contrast(a: string, b: string): number {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 }
+
+/** Files under `dir` (css, ts, tsx, svg; not tokens.css, not tests) that mention one of the names; "path: name" each, path from the repo root. */
+function bridgeHits(dir: string, names: string[]): string[] {
+  const hits: string[] = [];
+  const repo = resolve(__dirname, "../..");
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = resolve(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(css|tsx?|svg)$/.test(e.name) && e.name !== "tokens.css" && !/\.test\.tsx?$/.test(e.name)) {
+        const text = readFileSync(p, "utf8");
+        for (const n of names) if (new RegExp(`${n}(?![a-z0-9-])`).test(text)) hits.push(`${p.slice(repo.length + 1)}: ${n}`);
+      }
+    }
+  };
+  walk(dir);
+  return hits;
+}
+
+describe("the bridge scan", () => {
+  it("finds a name in a nested file of a folder it is given, and not a longer name", () => {
+    const dir = mkdtempSync(resolve(tmpdir(), "bridge-scan-"));
+    try {
+      mkdirSync(resolve(dir, "deep"));
+      writeFileSync(resolve(dir, "deep", "a.ts"), 'const c = "var(--app-text)";\n');
+      writeFileSync(resolve(dir, "b.css"), ".x { color: var(--app-text-fancy); }\n");
+      const found = bridgeHits(dir, ["--app-text"]).map((h) => h.split(": ")[1]);
+      expect(found).toEqual(["--app-text"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("the page renderer is in the scan: its folder exists and is read", () => {
+    expect(readdirSync(resolve(__dirname, "../../packages/manga-render/src")).length).toBeGreaterThan(0);
+  });
+});
 
 describe("design B colour tokens", () => {
   it("light values", () => {
@@ -120,13 +157,39 @@ describe("design B colour tokens", () => {
     }
   });
 
-  it("bridge is one marked block", () => {
-    expect(raw.split("BRIDGE: v0.2 names").length - 1).toBe(1);
+  it("the PDF viewer's dark room has the same declarations as the two dark blocks", () => {
+    const room = block(".app-reading-room");
+    expect(room).toEqual(darkAttr);
+    expect(room).toEqual(darkMedia);
   });
 
-  it("bridge covers every v0.2 name still used under app/ and components/", () => {
-    const bridge = block(":root, .app-reading-room");
-    const defined = new Set<string>([...Object.keys(light), ...Object.keys(bridge)]);
+  it("no bridge", () => {
+    // the v0.2 names that were declared only in the bridge block (Task 2) and have no meaning in design B
+    const bridgeNames = [
+      "--app-bg", "--app-surface", "--app-surface-2", "--app-text", "--app-text-2", "--app-line-strong",
+      "--app-action-hover", "--app-action-pressed", "--app-action-wash", "--app-action-wash-2", "--app-on-fill",
+      "--app-track", "--app-done", "--app-needs-you", "--app-moment", "--app-tone", "--app-seg-drawn",
+      "--app-seg-wait-tone", "--app-note", "--app-on-note", "--app-page-edge", "--app-skeleton", "--app-font",
+      "--app-moment-ease", "--app-focus-on-moment", "--app-leading-body", "--app-tracking-body",
+      "--app-tracking-heading", "--app-numbers", "--app-space-1", "--app-space-2", "--app-space-3",
+      "--app-space-4", "--app-space-5", "--app-space-6", "--app-space-7", "--app-space-8", "--app-space-10",
+      "--app-space-12", "--app-space-14", "--app-space-16", "--app-space-18", "--app-space-24", "--app-gutter",
+      "--app-max", "--app-target", "--app-radius-mark", "--app-radius-range", "--app-radius-sm",
+      "--app-radius-input", "--app-radius-cover", "--app-radius-control", "--app-radius-card",
+      "--app-radius-full", "--app-line-hair", "--app-line-seg", "--app-line-control", "--app-line-error",
+      "--app-line-now", "--app-focus-width", "--app-focus-offset", "--app-moment-duration",
+    ];
+    expect(raw).not.toContain("BRIDGE");
+    // no declaration of one in tokens.css either (it would be a bridge by another name)
+    for (const n of bridgeNames) expect(code, `${n} declared in tokens.css`).not.toMatch(new RegExp(`${n}\\s*:`));
+    // the app, and the page renderer (read only: this test never writes there)
+    const roots = ["../app", "../components", "../lib", "../public", "../../packages/manga-render/src"].map((r) => resolve(__dirname, r));
+    const hits = roots.flatMap((r) => bridgeHits(r, bridgeNames));
+    expect(hits).toEqual([]);
+  });
+
+  it("every --app-* name used under app/ and components/ is declared in tokens.css", () => {
+    const defined = new Set<string>([...Object.keys(light), ...Object.keys(block(".app-reading-room"))]);
     const used = new Set<string>();
     const walk = (dir: string) => {
       for (const e of readdirSync(dir, { withFileTypes: true })) {

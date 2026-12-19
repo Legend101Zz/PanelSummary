@@ -3,12 +3,11 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Features } from "@/lib/features";
+import { APP_VERSION } from "@/lib/version";
 import { Button, FeedIcon, Mark, PlusIcon, SettingsIcon, ShelfIcon, Wordmark } from "@/components/ui";
 import type { NavId } from "./nav";
 import { currentNav, railItems } from "./nav";
 import styles from "./shell.module.css";
-
-export const APP_VERSION = "v0.4";
 
 export interface RailAccount {
   name: string;

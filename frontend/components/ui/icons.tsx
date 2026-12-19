@@ -168,20 +168,3 @@ export const ChevronDownIcon = make(<path d="M5 7.5l5 5 5-5" />);
 export const ChevronUpIcon = make(<path d="M5 12.5l5-5 5 5" />);
 /** Three dots in a row. The loading dots use a wider line so they read as dots. */
 export const DotsIcon = make(<path d="M4 10v.01M10 10v.01M16 10v.01" />, { line: 3.4 });
-/** Step marks (v0.2). The step list now draws its own marks: a tick, a pencil, an empty dashed square. */
-export const StepNowIcon = make(
-  <>
-    <circle cx="10" cy="10" r="7.4" />
-    <path d="M8.6 7.2v5.6l4.4-2.8z" />
-  </>,
-);
-export const StepNextIcon = make(<circle cx="10" cy="10" r="7.4" />);
-/** The v0.2 wordmark's mark (the old header, now removed). The design B mark is `Mark` in Mark.tsx. */
-export function PanelMark({ width = 14, height = 20 }: { width?: number; height?: number }) {
-  return (
-    <svg width={width} height={height} viewBox="0 0 18 26" fill="none" stroke="currentColor" strokeWidth={2.6} aria-hidden="true" focusable="false">
-      <rect x="1" y="1" width="16" height="24" />
-      <path d="M1 10h16M9 10v15M1 18h8" />
-    </svg>
-  );
-}

@@ -48,40 +48,7 @@
   font-display: block;
 }
 
-/* Interface faces, self-hosted (SIL OFL 1.1): Shippori Mincho B1 for titles,
-   Zen Kaku Gothic New for everything else. Latin subsets only. */
-@font-face {
-  font-family: "Shippori Mincho B1";
-  src: url("/fonts/ui/ShipporiMinchoB1-600-latin.woff2") format("woff2");
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "Shippori Mincho B1";
-  src: url("/fonts/ui/ShipporiMinchoB1-600-latin-ext.woff2") format("woff2");
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: "Shippori Mincho B1";
-  src: url("/fonts/ui/ShipporiMinchoB1-700-latin.woff2") format("woff2");
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "Shippori Mincho B1";
-  src: url("/fonts/ui/ShipporiMinchoB1-700-latin-ext.woff2") format("woff2");
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
+/* Interface face, self-hosted (SIL OFL 1.1): Zen Kaku Gothic New for the interface and the reader. Latin subsets only. */
 @font-face {
   font-family: "Zen Kaku Gothic New";
   src: url("/fonts/ui/ZenKakuGothicNew-400-latin.woff2") format("woff2");
@@ -169,7 +136,6 @@
   --on-graphite: #ecebe6;
   --on-graphite-2: #a9abaf;
 
-  --font-title: "Shippori Mincho B1", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif;
   --font-ui: "Zen Kaku Gothic New", "Hiragino Sans", "Helvetica Neue", Arial, sans-serif;
 
   --page-ratio: 1000 / 1500;
@@ -327,101 +293,6 @@ svg {
   background: var(--redpen-wash);
 }
 
-.btn-quiet {
-  border-color: transparent;
-  padding: 0 10px;
-  font-weight: 500;
-  text-decoration: underline;
-  text-decoration-color: var(--rule);
-  text-underline-offset: 4px;
-}
-.btn-quiet:hover {
-  background: transparent;
-  text-decoration-color: currentColor;
-}
-
-.text-link {
-  color: var(--ink);
-  text-decoration: underline;
-  text-decoration-color: var(--rule);
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 3px;
-}
-.text-link:hover {
-  text-decoration-color: currentColor;
-}
-
-/* ------------------------------------------------------------ app header */
-
-.site-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 20px var(--gutter);
-}
-
-.wordmark {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 10px;
-  font-family: var(--font-title);
-  font-weight: 700;
-  font-size: 21px;
-  letter-spacing: 0.01em;
-  text-decoration: none;
-  color: var(--ink);
-}
-.wordmark-mark {
-  width: 14px;
-  height: 21px;
-  align-self: center;
-  border: 2px solid var(--ink);
-  background:
-    linear-gradient(var(--ink), var(--ink)) 0 58% / 100% 2px no-repeat,
-    linear-gradient(var(--ink), var(--ink)) 55% 0 / 2px 58% no-repeat;
-}
-
-.page-main {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 8px var(--gutter) 96px;
-}
-
-.page-title {
-  font-family: var(--font-title);
-  font-weight: 700;
-  font-size: clamp(30px, 5vw, 48px);
-  line-height: 1.1;
-  letter-spacing: -0.005em;
-  text-wrap: balance;
-}
-
-.section-title {
-  font-family: var(--font-title);
-  font-weight: 700;
-  font-size: 24px;
-  line-height: 1.2;
-}
-
-.muted {
-  color: var(--ink-2);
-}
-
-.notice {
-  padding: 14px 16px;
-  border-left: 3px solid var(--redpen);
-  background: var(--redpen-wash);
-  color: var(--ink);
-  font-size: 15px;
-}
-.notice-pencil {
-  border-left-color: var(--pencil);
-  background: var(--pencil-wash);
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -438,11 +309,4 @@ svg {
 body:has(.app-root) {
   background: var(--app-paper);
   color: var(--app-ink);
-}
-
-/* v0.2 gutter: 40 px, 16 px below 768 px (--app-gutter is declared in tokens.css). */
-@media (max-width: 767px) {
-  .app-root {
-    --app-gutter: 16px;
-  }
 }
