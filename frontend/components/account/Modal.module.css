@@ -1,5 +1,5 @@
-/* The sign-in dialog and sheet (design notes components.md section 13; frames B4SignIn and B4SignInPhone).
-   The layer sits above the tab bar (z-index 30) and the picked-up volume. */
+/* The one dialog and sheet of the app's accounts (design notes components.md section 13; frames B4SignIn and B4SignInPhone): the sign-in
+   dialog and the handle dialog both stand in it. The layer sits above the tab bar (z-index 30) and the picked-up volume. */
 .scrim { position: fixed; inset: 0; z-index: 100; background: var(--app-scrim); }
 .dialog {
   position: fixed;
