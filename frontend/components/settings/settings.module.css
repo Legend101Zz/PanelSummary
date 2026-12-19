@@ -72,8 +72,7 @@
 .body p { margin: 0; }
 .sub { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .subTitle { margin: 0; font-size: 18px; line-height: 1.3; font-weight: 800; }
-.soft { font-size: 14px; line-height: 1.4; color: var(--app-ink2); }
-/* An explanatory sentence: 16 px, secondary ink. 14 px (.soft) is only for short labels. */
+/* An explanatory sentence: 16 px, secondary ink. */
 .hint { font-size: 16px; line-height: 1.5; color: var(--app-ink2); }
 .strong { font-weight: 700; }
 

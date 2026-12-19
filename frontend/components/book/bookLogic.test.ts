@@ -11,7 +11,6 @@ import {
   mangaRanges,
   seriesRanges,
   pageCounts,
-  pagesSummary,
   queuedDrawKind,
   runningSeconds,
   scopeOf,
@@ -57,10 +56,6 @@ describe("pages", () => {
   const pages = [pg(1, "accepted"), pg(2, "accepted"), pg(3, "drawing"), pg(4, "pending"), pg(5, "pending"), pg(6, "failed")];
   it("counts pages, with waiting pages that have no row yet", () => {
     expect(pageCounts(pages, 8)).toEqual({ drawn: 2, failed: 1, drawing: 1, waiting: 4, total: 8 });
-  });
-  it("says a repeated state once", () => {
-    expect(pagesSummary(pages, 6)).toBe("2 of 6 pages ready. Page 6 could not be drawn. Page 3 is drawing. Pages 4 and 5 are waiting.");
-    expect(pagesSummary([pg(1, "accepted"), pg(2, "pending"), pg(3, "pending"), pg(4, "pending")], 4)).toBe("1 of 4 pages ready. Pages 2 to 4 are waiting.");
   });
   it("groups pages by section and finds manga ranges", () => {
     const p = [pg(1, "accepted", "s1"), pg(2, "accepted", "s1"), pg(3, "accepted", "s2")];

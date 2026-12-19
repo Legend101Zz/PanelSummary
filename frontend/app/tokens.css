@@ -214,5 +214,5 @@
    --board #eceeef  --board-deep #dfe3e5  --sheet #fbfaf6  --ink #141414  --ink-2 #464a4f  --ink-3 #62666c
    --rule #c9ced1  --pencil #69b7dd  --pencil-wash #dcedf6  --pencil-ink #1b6590  --redpen #c22e21
    --redpen-wash #f6e2df  --graphite #26272a  --graphite-2 #333438  --graphite-3 #45474c
-   --on-graphite #ecebe6  --on-graphite-2 #a9abaf  --font-title  --font-ui  --page-ratio 1000 / 1500
+   --on-graphite #ecebe6  --on-graphite-2 #a9abaf  --font-ui  --page-ratio 1000 / 1500
    --ease cubic-bezier(0.2, 0.7, 0.2, 1)  --gutter clamp(16px, 4vw, 48px) */

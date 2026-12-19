@@ -2,31 +2,10 @@ import { describe, expect, it } from "vitest";
 import { STAND_INS_NOTE, STAND_INS_TITLE, standInDetail, usedWords } from "./words";
 import { detailText } from "./api";
 import { CONTINUE_CHOOSE, CONTINUE_CHOOSE_DONE, CONTINUE_CHOOSE_LEGEND, CONTINUE_LEAD, CONTINUE_TITLE, PARTS_NOTE, PARTS_TITLE, continueLabel, partLabel, partStatusWord } from "./words";
-import { DRAWING_AGAIN, DRAWING_STARTING, UNKNOWN_PAGE_REASON, stoppedLine, stoppedNote, bookFacts, failedStageLine, moneyRange, plainReason, readableReason, providerStopHeadline, providerStopLines, scopeLabel, shelfStatus, stageLine, readButton } from "./words";
-import { FALLBACK_LIMITS, addBookLede, limitItems, limitsSentence, limitsSettingsLine, notPdfText, readSummary, sampleEstimateSentence, sampleLandingSentence, sampleRealSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
+import { DRAWING_AGAIN, DRAWING_STARTING, UNKNOWN_PAGE_REASON, stoppedLine, stoppedNote, bookFacts, failedStageLine, moneyRange, plainReason, readableReason, providerStopLines, scopeLabel, stageLine, readButton } from "./words";
+import { FALLBACK_LIMITS, limitItems, limitsSentence, limitsSettingsLine, notPdfText, readSummary, sampleLandingSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
 
 describe("words", () => {
-  it("shows completed_with_failures in the red tone", () => {
-    const b: any = { status: "parsed", latest_edition: { status: "completed_with_failures", page_total: 16, pages_accepted: 15 } };
-    const s = shelfStatus(b);
-    expect(s.tone).toBe("redpen");
-    expect(s.text).toContain("1 missing");
-  });
-  it("says on the shelf that MiniMax stopped the drawing", () => {
-    const b: any = { status: "parsed", latest_edition: { status: "failed", page_total: 22, pages_accepted: 5, provider_stop: { code: "PROVIDER_LIMIT" } } };
-    expect(shelfStatus(b).text).toBe("MiniMax limit reached, 5 of 22 drawn");
-    b.latest_edition.provider_stop = null;
-    expect(shelfStatus(b).text).toBe("Drawing stopped");
-  });
-  it("drops the page count when no page is planned", () => {
-    const b: any = { status: "parsed", latest_edition: { status: "failed", page_total: 0, pages_accepted: 0, provider_stop: { code: "PROVIDER_LIMIT" } } };
-    expect(shelfStatus(b).text).toBe("MiniMax limit reached");
-  });
-  it("words the book-page headline for each stop code", () => {
-    expect(providerStopHeadline("PROVIDER_LIMIT")).toBe("Drawing stopped: MiniMax usage limit reached");
-    expect(providerStopHeadline("PROVIDER_AUTH")).toBe("Drawing stopped: MiniMax refused the key");
-    expect(providerStopHeadline("PROVIDER_UNAVAILABLE")).toBe("Drawing stopped: MiniMax not answering");
-  });
   it("maps a token limit to a plain sentence", () => {
     expect(plainReason("token limit hit").plain).toMatch(/ran out of room/);
   });
@@ -55,13 +34,7 @@ describe("words", () => {
     expect(plainReason("page 14290 broke").plain).not.toMatch(/busy/);
     expect(plainReason("HTTP 429").plain).toMatch(/busy/);
   });
-  it("says manga pages on the cover band for a complete edition", () => {
-    const b: any = { status: "parsed", latest_edition: { status: "complete", page_total: 18, pages_accepted: 18 } };
-    expect(shelfStatus(b).text).toBe("18 manga pages");
-  });
-  it("words an edition that waits for a plan review, on the shelf and in the stage line", () => {
-    const b: any = { status: "parsed", latest_edition: { status: "awaiting_plan_review", page_total: 16, pages_accepted: 0 } };
-    expect(shelfStatus(b)).toEqual({ text: "Plan ready to review", tone: "quiet" });
+  it("words an edition that waits for a plan review in the stage line", () => {
     expect(stageLine("awaiting_plan_review", [], 16)).toBe("The plan is ready: 16 pages");
     expect(stageLine("awaiting_plan_review", [], 1)).toBe("The plan is ready: 1 page");
   });
@@ -114,9 +87,6 @@ describe("U1 copy", () => {
     expect(limitsSentence(FALLBACK_LIMITS)).toBe("A PDF with selectable text, in English, up to 60 MB, 75 PDF pages and 17,500 words.");
     expect(limitItems({ max_pdf_size_mb: 10, max_pdf_pages: 5, max_source_words: 1000 })[2]).toBe("Up to 10 MB");
   });
-  it("says sections, not chapters, on Add a book", () => {
-    expect(addBookLede(60)).toBe("Choose a PDF with selectable text, up to 60 MB. It is uploaded to your PanelSummary server, which reads its text and finds its sections.");
-  });
   it("words the upload errors with a next step", () => {
     expect(notPdfText("notes.txt")).toBe("notes.txt is not a PDF. Choose a .pdf file.");
     expect(tooLargeText("big.pdf", 72 * 1048576, 60)).toBe("big.pdf is 72 MB. The limit is 60 MB.");
@@ -142,11 +112,6 @@ describe("U1 copy", () => {
     };
     const pre: any = { estimated_manga_pages: { low: 11, high: 18 }, estimated_minutes: { first_page: { low: 2, high: 31 }, total: { low: 5, high: 58 } }, estimated_cost_usd: { low: 0.33, high: 0.75 } };
     const f = sampleRunFacts(edition, pre);
-    expect(sampleEstimateSentence(f)).toBe("Before the run, the estimate was 11 to 18 manga pages, page 1 in 2 to 31 min, all pages in 5 to 58 min and $0.33 to $0.75.");
-    expect(sampleRealSentence(f)).toBe("The real run made 18 pages: the first page drawn after 3 min 47 s, all pages after 7 min 08 s and an estimated $0.46 (not a bill).");
-    const withPage1 = sampleRunFacts({ ...edition, timings: { ...edition.timings, page_1_at: "2026-10-09T10:11:37.478000+00:00" } }, null);
-    expect(sampleRealSentence(withPage1)).toContain("page 1 after 3 min 58 s");
-    expect(sampleEstimateSentence(withPage1)).toBeNull();
     expect(sampleLandingSentence("Four Tales", 4, 22, f)).toBe("Four Tales: 4 sections, 22 PDF pages, 18 manga pages, drawn in 7 min 08 s. The estimate before the run was 5 to 58 min.");
   });
   it("words the limits of Settings", () => {
@@ -161,14 +126,6 @@ describe("Gate 1 fix wave copy", () => {
     expect(w.splitNextStep(w.withNextStep("FileDataError: x"))).toEqual({ title: "The PDF could not be read. The file may be damaged.", next: "Choose another PDF." });
     expect(w.splitNextStep("The server answered 502. Try again in a moment.")).toEqual({ title: "The server answered 502.", next: "Try again in a moment." });
     expect(w.splitNextStep("Something else")).toEqual({ title: "Something else", next: null });
-  });
-  it("marks the failed limit on its own chip", async () => {
-    const w = await import("./words");
-    expect(w.limitChips(w.FALLBACK_LIMITS).every((c) => !c.failed)).toBe(true);
-    const size = w.limitChips(w.FALLBACK_LIMITS, { limit: "size", fileMb: 72 });
-    expect(size[2]).toEqual({ text: "Up to 60 MB (this file: 72 MB)", failed: true });
-    expect(size.filter((c) => c.failed)).toHaveLength(1);
-    expect(w.limitChips(w.FALLBACK_LIMITS, { limit: "scan" })[0]).toEqual({ text: "Selectable text, not a scan (this file: a scan)", failed: true });
   });
   it("shows the thinking level that is sent", async () => {
     const w = await import("./words");

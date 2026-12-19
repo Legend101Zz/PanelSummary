@@ -1,68 +1,8 @@
 /** Plain-language wording for statuses, shared by the shelf, book page and reader. */
 import type { Features } from "./features";
-import type { Book, EditionDetail, EditionScope, EditionPageSummary, EditionStatus, Fidelity, LibraryBook, Preflight, ProviderStop, Range, TextKind } from "./api";
+import type { Book, EditionDetail, EditionScope, EditionPageSummary, EditionStatus, Fidelity, Preflight, ProviderStop, Range, TextKind } from "./api";
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-
-export type Tone = "pencil" | "ink" | "redpen" | "quiet";
-
-/** Short status for the obi band on a cover. */
-export function shelfStatus(book: LibraryBook): { text: string; tone: Tone } {
-  if (book.status === "failed") return { text: "Couldn't read this PDF", tone: "redpen" };
-  if (book.status !== "parsed") return { text: "Reading the PDF", tone: "pencil" };
-  const e = book.latest_edition;
-  if (!e) return { text: "Not drawn yet", tone: "quiet" };
-  switch (e.status) {
-    case "queued":
-      return { text: "Starting", tone: "pencil" };
-    case "understanding":
-      return { text: "Reading the book", tone: "pencil" };
-    case "planning":
-      return { text: "Planning pages", tone: "pencil" };
-    case "awaiting_plan_review":
-      // Family "Not started" (outline band, tone quiet): nothing is drawn and nothing failed. "Needs you"
-      // has the problem icon and the red tone in SCREENS-AND-STATES, which would call a plan a fault.
-      return { text: "Plan ready to review", tone: "quiet" };
-    case "drawing":
-      return { text: `${e.pages_accepted} of ${e.page_total} pages drawn`, tone: "pencil" };
-    case "complete":
-      return { text: plural(e.page_total, "manga page"), tone: "ink" };
-    case "completed_with_failures": {
-      const missing = Math.max(0, e.page_total - e.pages_accepted);
-      return { text: `${e.pages_accepted} of ${e.page_total} drawn, ${missing} missing`, tone: "redpen" };
-    }
-    case "cancelled":
-      return { text: e.page_total ? `Stopped at ${e.pages_accepted} of ${e.page_total} pages` : "Stopped before drawing", tone: "quiet" };
-    case "failed":
-      if (e.provider_stop) {
-        const why = providerStopShort(e.provider_stop.code);
-        return { text: e.page_total ? `${why}, ${e.pages_accepted} of ${e.page_total} drawn` : why, tone: "redpen" };
-      }
-      return { text: "Drawing stopped", tone: "redpen" };
-  }
-}
-
-/** A short plain reason for a provider stop, for the shelf band and the status line. */
-export function providerStopShort(code: string | null | undefined): string {
-  switch (code) {
-    case "PROVIDER_LIMIT":
-      return "MiniMax limit reached";
-    case "PROVIDER_AUTH":
-      return "MiniMax refused the key";
-    default:
-      return "MiniMax not answering";
-  }
-}
-
-/** The book-page headline for a provider stop. */
-export function providerStopHeadline(code: string | null | undefined): string {
-  switch (code) {
-    case "PROVIDER_LIMIT":
-      return "Drawing stopped: MiniMax usage limit reached";
-    default:
-      return `Drawing stopped: ${providerStopShort(code)}`;
-  }
-}
 
 export function stageLine(status: EditionStatus, pages: EditionPageSummary[], total: number, opts?: { keyPointsLeftOut?: number }): string {
   switch (status) {
@@ -333,11 +273,6 @@ export const EMPTY_SHELF_HEADING = "Your first volume goes here";
 export const EMPTY_SHELF_LINE = "Add a book and we draw it as a manga. It stands on this shelf when it’s done.";
 export const EMPTY_SHELF_LINE_SHORT = "Add a book and we draw it as a manga.";
 
-export function addBookLede(maxMb: number): string {
-  return `Choose a PDF with selectable text, up to ${maxMb} MB. It is uploaded to your PanelSummary server, which reads its text and finds its sections.`;
-}
-export const ADD_BOOK_NOTE = "Nothing is drawn yet. You start the manga from the book's page when you are ready.";
-
 export const OFFLINE_SENTENCE = "Can't reach the PanelSummary server. Check that it is running (./start.sh).";
 
 export function notPdfText(name: string): string {
@@ -399,24 +334,7 @@ export function sampleRunFacts(
   };
 }
 
-const money = (n: number) => `$${n.toFixed(2)}`;
 const minRange = (r: Range) => `${Math.max(1, Math.round(r.low))} to ${Math.max(1, Math.round(r.high))} min`;
-
-/** The estimate before the run and the real run, side by side (first run) or as one sentence (landing). */
-export function sampleEstimateSentence(f: SampleRunFacts): string | null {
-  if (!f.estimate) return null;
-  const e = f.estimate;
-  return `Before the run, the estimate was ${Math.round(e.pages.low)} to ${Math.round(e.pages.high)} manga pages, page 1 in ${minRange(e.firstPageMin)}, all pages in ${minRange(e.totalMin)} and ${money(e.costUsd.low)} to ${money(e.costUsd.high)}.`;
-}
-
-export function sampleRealSentence(f: SampleRunFacts): string {
-  const parts: string[] = [];
-  if (f.firstPageSeconds !== null) parts.push(f.firstIsPage1 ? `page 1 after ${formatElapsed(f.firstPageSeconds)}` : `the first page drawn after ${formatElapsed(f.firstPageSeconds)}`);
-  if (f.totalSeconds !== null) parts.push(`all pages after ${formatElapsed(f.totalSeconds)}`);
-  if (f.costUsd !== null) parts.push(`an estimated ${money(f.costUsd)} (not a bill)`);
-  const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] ?? "";
-  return `The real run made ${plural(f.pages, "page")}${list ? `: ${list}` : ""}.`;
-}
 
 /** The landing's sample sentence: "{title}: 4 tales ..." The tale count is the section count of the book. */
 export function sampleLandingSentence(title: string, sections: number, pdfPages: number, f: SampleRunFacts): string {
@@ -500,16 +418,6 @@ export const serverAnsweredText = (status: number) => `The server answered ${sta
 
 export type FailedLimit = { limit: "size"; fileMb: number } | { limit: "scan" };
 
-/** The five limit chips of the drop zone. The one that failed carries what is true of this file, in the same chip. */
-export function limitChips(limits: LimitValues = FALLBACK_LIMITS, failed?: FailedLimit | null): { text: string; failed: boolean }[] {
-  const items = limitItems(limits);
-  return items.map((text, i) => {
-    if (failed?.limit === "scan" && i === 0) return { text: `${text} (this file: a scan)`, failed: true };
-    if (failed?.limit === "size" && i === 2) return { text: `${text} (this file: ${failed.fileMb} MB)`, failed: true };
-    return { text, failed: false };
-  });
-}
-
 /**
  * What the worker SENDS as the thinking level. The Flash model cannot turn thinking off, so "off" is sent as "low".
  * Any other model gets the level as it was asked.
@@ -517,7 +425,6 @@ export function limitChips(limits: LimitValues = FALLBACK_LIMITS, failed?: Faile
 export function thinkingSent(model: string, asked: string): string {
   return asked === "off" && /flash/i.test(model) ? "low" : asked;
 }
-export const AFTER_UPLOAD = "PanelSummary reads the text and finds the sections. Then the book's page opens by itself.";
 
 // ---------------------------------------------------------------------------
 // v0.4 Add a book in the B look (design notes upload-reader-misc.md, section (a)).
