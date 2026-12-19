@@ -482,7 +482,9 @@
   max-width: 48px;
   min-width: 44px;
 }
-/* many pages: a picture of the book (not a control) beside the picker button */
+/* many pages: a picture of the book (not a control) beside the picker button. It is rendered only when it fits
+   (stripFits() in picker.ts counts .seg min-width 2px and this 3px gap, so keep them equal). The overflow and
+   pointer-events lines are a safety net: a wrong measurement can never paint over the buttons or catch their taps. */
 .strip {
   display: flex;
   flex: 1 1 auto;
@@ -491,6 +493,8 @@
   gap: 3px;
   min-width: 0;
   height: 44px;
+  overflow: hidden;
+  pointer-events: none;
 }
 .seg {
   position: relative;

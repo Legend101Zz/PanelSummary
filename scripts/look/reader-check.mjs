@@ -16,6 +16,11 @@
 // Previous returns to the last page. At 1440, 1366 and 1280 wide the page ticks (as many as the rule ticksAreButtons allows, made with
 // copies in the page for the measuring) must not pass the left edge of the "All pages" button, and must be 44 px wide with no gap.
 // The page's own shadow root must not inherit the bars' font-variant-numeric (it stays normal).
+// A "long manga" case (60 pages, and 16): the script rewrites the GET RESPONSES for the edition and its pages (never a request) so the
+// reader believes the edition is longer (the real pages repeat with new page numbers). On a phone (390x844 and 360x740, light) the bottom bar's
+// Previous, All pages and Next must each be the topmost thing at their own centre, no page-strip segment may lie outside the strip or over
+// those buttons, and the top bar must say "of 60". At 1440x900 the 60-page strip must be shown and inside its box. The 60-page phone
+// picture is saved as reader-60-pages-390x844-light.png.
 // Never presses "Retry failed pages", "Resume drawing" or any other paid control (it only counts them: at most one copy of each).
 // Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser, counted, and fails the run.
 import { createRequire } from "node:module";
@@ -89,7 +94,7 @@ const readerUrl = (n) => `${WEB}/books/${bookId}/read?edition=${edition.id}&page
 /** The paper of the manga page, per theme: it must be the same in both. */
 const pagePaper = new Map();
 
-async function openContext(theme, w, h) {
+async function openContext(theme, w, h, longTotal = 0) {
   const ctx = await browser.newContext({
     viewport: { width: w, height: h },
     colorScheme: theme,
@@ -110,6 +115,32 @@ async function openContext(theme, w, h) {
     }
     return route.continue();
   });
+  // The long-manga case only: rewrite two GET RESPONSES. This route is added AFTER the abort rule above and only matches GET
+  // requests for the edition and its pages; anything else (every write included) falls through to the abort rule.
+  if (longTotal) {
+    const isEditionGet = (u) => new RegExp(`^${API.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/editions/${edition.id}(/pages/\\d+)?(\\?.*)?$`).test(u);
+    await ctx.route(
+      (url) => isEditionGet(url.href),
+      async (route) => {
+        const req = route.request();
+        if (req.method() !== "GET") return route.fallback();
+        const u = new URL(req.url());
+        const m = u.pathname.match(/\/pages\/(\d+)$/);
+        if (m) {
+          // page N of the long edition: a real page (the real pages repeat), with the number N
+          const n = Number(m[1]);
+          const real = ((n - 1) % total) + 1;
+          const res = await route.fetch({ url: `${u.origin}/editions/${edition.id}/pages/${real}${u.search}` });
+          const body = await res.json();
+          return route.fulfill({ response: res, json: { ...body, page_number: n } });
+        }
+        const res = await route.fetch();
+        const body = await res.json();
+        const pages = Array.from({ length: longTotal }, (_, i) => ({ ...body.pages[i % body.pages.length], page_number: i + 1 }));
+        return route.fulfill({ response: res, json: { ...body, page_total: longTotal, pages } });
+      },
+    );
+  }
   await ctx.addInitScript((t) => {
     try {
       localStorage.setItem("ps-theme", t);
@@ -479,7 +510,110 @@ async function tickRun(w, h, theme) {
   }
 }
 
+/** What each long-manga run saw: { tag, strip shown }. */
+const longSeen = [];
+/** The long manga: the bottom bar's middle with `n` pages (the responses are rewritten, see openContext). */
+async function longRun(w, h, theme, n, { shotName = "" } = {}) {
+  const tag = `long ${n} pages ${w}x${h} ${theme}`;
+  const { ctx, page, errors } = await openContext(theme, w, h, n);
+  try {
+    if (!(await openReader(page, Math.ceil(n / 2), tag))) return;
+    const r = await page.evaluate(() => {
+      const foot = document.querySelector("footer");
+      const find = (re) => Array.from(foot.querySelectorAll("button")).find((b) => re.test(`${b.getAttribute("aria-label") ?? ""} ${b.textContent}`));
+      const buttons = {
+        Previous: find(/^previous/i),
+        "All pages": find(/^all pages/i),
+        Next: find(/^next/i),
+      };
+      const chip = Array.from(foot.querySelectorAll("button")).find((b) => /whole page|read size/i.test(b.textContent));
+      const top = {};
+      for (const [name, el] of Object.entries(buttons)) {
+        if (!el) {
+          top[name] = null;
+          continue;
+        }
+        const b = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+        top[name] = !!hit && (hit === el || el.contains(hit));
+      }
+      const rects = Object.values(buttons).concat(chip ? [chip] : []).filter(Boolean).map((el) => el.getBoundingClientRect());
+      const strip = foot.querySelector('[role="img"]');
+      const sr = strip ? strip.getBoundingClientRect() : null;
+      const segs = strip ? Array.from(strip.children).map((c) => c.getBoundingClientRect()) : [];
+      const hits = (a, b) => a.left < b.right - 0.01 && a.right > b.left + 0.01 && a.top < b.bottom - 0.01 && a.bottom > b.top + 0.01;
+      const fr = foot.getBoundingClientRect();
+      return {
+        found: Object.fromEntries(Object.entries(buttons).map(([k, v]) => [k, !!v])),
+        top,
+        chip: !!chip,
+        strip: !!strip,
+        stripW: sr ? sr.width : 0,
+        segCount: segs.length,
+        segsOutside: sr ? segs.filter((g) => g.left < sr.left - 0.5 || g.right > sr.right + 0.5 || g.top < sr.top - 0.5 || g.bottom > sr.bottom + 0.5).length : 0,
+        segsOverButtons: segs.filter((g) => rects.some((b) => hits(g, b))).length,
+        stripOverButtons: sr ? rects.filter((b) => hits(sr, b)).length : 0,
+        footerOverflow: foot.scrollWidth - foot.clientWidth,
+        footerRight: fr.right,
+        vw: window.innerWidth,
+        stripPointerEvents: strip ? getComputedStyle(strip).pointerEvents : null,
+        segW: segs.length ? Math.min(...segs.map((g) => g.width)) : 0,
+        text: document.body.innerText,
+      };
+    });
+    for (const k of ["Previous", "All pages", "Next"]) {
+      check(r.found[k], `${tag}: the "${k}" button is there`);
+      check(r.top[k] === true, `${tag}: "${k}" is the topmost element at its own centre`);
+    }
+    check(new RegExp(`Page \\d+ of ${n}\\b`).test(r.text), `${tag}: the page counter says "of ${n}"`);
+    check(r.segsOutside === 0, `${tag}: no strip segment lies outside the strip's box (${r.segsOutside})`);
+    check(r.segsOverButtons === 0 && r.stripOverButtons === 0, `${tag}: the strip and its segments are not over Previous, All pages, Next or the Whole page chip (${r.segsOverButtons} / ${r.stripOverButtons})`);
+    check(r.footerOverflow <= 0, `${tag}: the bottom bar does not overflow sideways (${r.footerOverflow})`);
+    if (r.strip) {
+      check(r.segCount === n, `${tag}: the strip has one segment per page (${r.segCount})`);
+      check(r.segW >= 1.99, `${tag}: every segment is at least 2 px wide (${r.segW.toFixed(2)})`);
+      check(r.stripPointerEvents === "none", `${tag}: the strip catches no taps (pointer-events ${r.stripPointerEvents})`);
+    }
+    info(`${tag}: ${r.strip ? `strip shown, ${Math.round(r.stripW)} px wide` : "no strip (it does not fit; the top bar says the page)"}; Whole page chip ${r.chip ? "in" : "not in"} the bar`);
+    longSeen.push({ tag, strip: r.strip, chip: r.chip });
+    if (shotName) await shot(page, shotName);
+    check(errors.length === 0, `${tag}: no console errors (${errors.slice(0, 2).join(" | ").slice(0, 160)})`);
+  } catch (e) {
+    fail(`${tag}: the script stopped: ${String(e).slice(0, 300)}`);
+  } finally {
+    await ctx.close();
+  }
+}
+
 for (const [w, h] of sizes) for (const theme of ["light", "dark"]) await runFor(w, h, theme);
+{
+  await longRun(390, 844, "light", 60, { shotName: "reader-60-pages-390x844-light" });
+  await longRun(360, 740, "light", 60);
+  await longRun(390, 664, "light", 60);
+  await longRun(390, 844, "light", 16);
+  await longRun(360, 740, "light", 16);
+  await longRun(390, 664, "light", 16);
+  await longRun(1440, 900, "light", 60);
+  // a tablet: the "Whole page" chip is in the bar beside All pages (it never is on a phone), so the strip's box is smaller
+  await longRun(700, 600, "light", 22);
+  await longRun(700, 600, "light", 60);
+  // the 1440 case must show the strip, inside its box; the 16-page phone cases show it too (it fits there)
+  const shown = longSeen;
+  for (const [t, want] of [["long 60 pages 1440x900", true], ["long 16 pages 390x844", true], ["long 16 pages 360x740", true]]) {
+    const hit = shown.find((x) => x.tag.startsWith(t));
+    check(!!hit && hit.strip === want, `${t}: the strip is ${want ? "shown" : "hidden"}`);
+  }
+  {
+    const hit = shown.find((x) => x.tag.startsWith("long 22 pages 700x600"));
+    check(!!hit && hit.chip === true && hit.strip === true, "long 22 pages 700x600: the Whole page chip is in the bar and the strip still fits beside it");
+    const hit60 = shown.find((x) => x.tag.startsWith("long 60 pages 700x600"));
+    check(!!hit60 && hit60.chip === true && hit60.strip === false, "long 60 pages 700x600: the chip is in the bar and the strip is not shown");
+  }
+  for (const t of ["long 60 pages 390x844", "long 60 pages 360x740", "long 60 pages 390x664"]) {
+    const hit = shown.find((x) => x.tag.startsWith(t));
+    check(!!hit && hit.strip === false, `${t}: no strip (60 pages do not fit a phone's bar)`);
+  }
+}
 for (const w of [1440, 1366, 1280]) for (const theme of ["light", "dark"]) await tickRun(w, 800, theme);
 await browser.close();
 

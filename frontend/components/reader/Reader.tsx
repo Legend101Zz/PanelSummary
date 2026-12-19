@@ -34,7 +34,7 @@ import { PAGE, chipBesidePage, maxZoom, overflows, panelCam, restScale, scrollSt
 import { canShowFin } from "./fin";
 import { Fin } from "./FinView";
 import { PagePicker } from "./PagePicker";
-import { groupPages, pageLabel, ticksAreButtons } from "./picker";
+import { CHIP_BTN_W, groupPages, pageLabel, stripFits, ticksAreButtons } from "./picker";
 import { SourceDrawer } from "./SourceDrawer";
 import { transcript } from "./transcript";
 import { useStageGestures } from "./gestures";
@@ -698,8 +698,8 @@ export function Reader({ bookId }: { bookId: string }) {
                     );
                   })}
                 </ol>
-              ) : (
-                // too many pages for 44 px buttons: a picture of the book; the picker is the control
+              ) : stripFits(midW - PICKER_BTN_W - (chipInBar ? CHIP_BTN_W : 0), total) ? (
+                // too many pages for 44 px buttons: a picture of the book, only when it fits; the picker is the control
                 <div className={styles.strip} role="img" aria-label={finOpen ? `All ${total} pages read` : `Page ${pos.page} of ${total}`}>
                   {Array.from({ length: total }, (_, i) => {
                     const n = i + 1;
@@ -714,7 +714,7 @@ export function Reader({ bookId }: { bookId: string }) {
                     );
                   })}
                 </div>
-              )}
+              ) : null}
               {chipInBar ? (
                 <button type="button" className={styles.pickerBtn} aria-pressed={view === "whole"} onClick={toggleView}>
                   <PageIcon />

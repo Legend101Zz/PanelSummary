@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { columns, groupPages, moveIndex, pageLabel, ticksAreButtons, wrapIndex } from "./picker";
+import { CHIP_BTN_W, SEG_GAP, SEG_MIN, columns, groupPages, moveIndex, pageLabel, stripFits, ticksAreButtons, wrapIndex } from "./picker";
 import { MAX_FIT_MULTIPLE, READ_SCALE, fitScale, maxZoom, overflows, PAGE, restScale, scrollStep, zoomCam } from "./camera";
 
 describe("pageLabel", () => {
@@ -48,6 +48,53 @@ describe("grid", () => {
     expect(ticksAreButtons(700, 12)).toBe(true);
     expect(ticksAreButtons(294, 10)).toBe(false);
     expect(ticksAreButtons(1200, 60)).toBe(false);
+  });
+});
+
+describe("stripFits", () => {
+  it("the numbers are the ones in reader.module.css (.seg min-width 2px, .strip gap 3px)", () => {
+    expect(SEG_MIN).toBe(2);
+    expect(SEG_GAP).toBe(3);
+  });
+  it("the chip takes 152 px: a tablet middle of 402 px holds 22 pages beside the chip and the picker, not 24", () => {
+    expect(CHIP_BTN_W).toBe(152);
+    expect(stripFits(402 - 140 - CHIP_BTN_W, 22)).toBe(true);
+    expect(stripFits(402 - 140 - CHIP_BTN_W, 24)).toBe(false);
+  });
+  it("fits a short manga and not a long one in a phone-sized box", () => {
+    expect(stripFits(180, 8)).toBe(true);
+    expect(stripFits(180, 60)).toBe(false);
+  });
+  it("needs 5 px a page, less 3: the boundary", () => {
+    // 36 pages need 5 * 36 - 3 = 177 px
+    expect(stripFits(177, 36)).toBe(true);
+    expect(stripFits(176.9, 36)).toBe(false);
+    expect(stripFits(178, 36)).toBe(true);
+    expect(stripFits(180, 37)).toBe(false);
+    expect(stripFits(182, 37)).toBe(true);
+    expect(stripFits(2, 1)).toBe(true);
+    expect(stripFits(1.9, 1)).toBe(false);
+  });
+  it("shows 140 pages in a desktop-sized box", () => {
+    expect(stripFits(1440 - 140 - 140, 140)).toBe(true);
+    expect(stripFits(696, 140)).toBe(false);
+    expect(stripFits(697, 140)).toBe(true);
+  });
+  it("is false without a width or without pages", () => {
+    expect(stripFits(0, 8)).toBe(false);
+    expect(stripFits(-20, 8)).toBe(false);
+    expect(stripFits(Number.NaN, 8)).toBe(false);
+    expect(stripFits(500, 0)).toBe(false);
+  });
+  it("whenever the ticks are buttons (44 px a page), a strip would fit too, so the bar never has to choose the strip over buttons", () => {
+    for (const total of [1, 5, 10, 12, 30, 60, 140]) {
+      for (const width of [0, 100, 294, 440, 700, 1200, 1440, 6200]) {
+        if (ticksAreButtons(width, total)) {
+          // 44 px a page is always room for a 5 px a page strip too: the Reader picks buttons first
+          expect(stripFits(width, total)).toBe(true);
+        }
+      }
+    }
   });
 });
 
