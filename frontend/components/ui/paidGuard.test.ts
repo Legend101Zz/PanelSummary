@@ -571,13 +571,14 @@ describe("createSampler: one loop for every paid button on the page", () => {
 
 // ---- the gate: the button's line and its remembered refusal ------------------------------------------------------------
 
-/** A stand-in for the button: a timer queue and the line it shows. */
+/** A stand-in for the button: a timer queue, the line it shows, and how often the line was said again. */
 function fakeGate() {
   const timers = new Map<number, { at: number; run: () => void }>();
   let id = 1;
   // the tests press first at 1000: the clock starts there
   let t = 1000;
   const lines: boolean[] = [];
+  let said = 0;
   const host: GateHost = {
     later: (run, ms) => {
       const k = id++;
@@ -588,10 +589,16 @@ function fakeGate() {
       timers.delete(k as number);
     },
     line: (shown) => lines.push(shown),
+    sayAgain: () => {
+      said++;
+    },
   };
   return {
     host,
     lines,
+    get said() {
+      return said;
+    },
     get timers() {
       return timers.size;
     },
@@ -662,6 +669,54 @@ describe("createPaidGate: what the button does with a press, its line and its re
     expect(g.press(30_400, 29_800, null)).toBe(true);
     expect(f.lines).toEqual([true, false, true, false]);
     expect(g.refusedAt()).toBeNull();
+  });
+
+  it("a bare click refused because the button moved since, while the line still shows: the line's 6 s start again from it", () => {
+    const f = fakeGate();
+    const g = createPaidGate(f.host);
+    // settled at 0; a bare click at 1000: refused, the line shows until 7000
+    expect(g.press(1000, 0, null)).toBe(false);
+    // the button moved at 6000; a bare click at 6900, the line still up: refused, and this refusal is the remembered one
+    f.advance(6900);
+    expect(g.press(6900, 6000, null)).toBe(false);
+    expect(g.refusedAt()).toBe(6900);
+    expect(f.timers).toBe(1);
+    // the first refusal's 6 s are over at 7000: the line stays, it shows 6 s from the refusal at 6900
+    f.advance(7000);
+    expect(g.shown()).toBe(true);
+    expect(f.lines).toEqual([true]);
+    f.advance(6900 + PAID_LINE_MS - 1);
+    expect(g.shown()).toBe(true);
+    f.advance(12_900);
+    expect(g.shown()).toBe(false);
+    expect(f.lines).toEqual([true, false]);
+    expect(f.timers).toBe(0);
+    expect(g.refusedAt()).toBe(6900);
+  });
+
+  it("that refusal is said again to assistive technology; a refusal that keeps the time is not, and a line that comes back speaks by showing", () => {
+    const f = fakeGate();
+    const g = createPaidGate(f.host);
+    // the first refusal: the line shows, and showing it is what speaks
+    expect(g.press(1000, 0, null)).toBe(false);
+    expect(f.lines).toEqual([true]);
+    expect(f.said).toBe(0);
+    // too soon after it: refused, the time is kept, nothing new to say
+    f.advance(1200);
+    expect(g.press(1200, 0, null)).toBe(false);
+    expect(g.refusedAt()).toBe(1000);
+    expect(f.said).toBe(0);
+    // moved at 6000, a bare click at 6900 while the line shows: a new refusal, said again once (the line is not hidden and
+    // shown again: it stays on screen)
+    f.advance(6900);
+    expect(g.press(6900, 6000, null)).toBe(false);
+    expect(f.said).toBe(1);
+    expect(f.lines).toEqual([true]);
+    // the line goes at 12 900; moved at 29 800, a bare click at 30 000: the line comes back (that speaks), no "again"
+    f.advance(30_000);
+    expect(g.press(30_000, 29_800, null)).toBe(false);
+    expect(f.lines).toEqual([true, false, true]);
+    expect(f.said).toBe(1);
   });
 
   it("a press taken while the line shows clears the line at once and its timer", () => {

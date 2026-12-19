@@ -2,10 +2,11 @@
  * The press guard of the book page's paid buttons (a press starts a model run that costs money). A paid button can appear,
  * or move, under a finger that was aiming at something else; a press is taken only when it began on the button itself at
  * least PAID_GUARD_MS after the button last appeared, moved or changed size. A refused press shows "Press again to ..." for
- * 6 s, and the guard remembers the refusal until a press is taken: the next press 400 ms after the refusal, on a settled
- * button, is taken (line still shown or not); a bare click only if the button has not moved since the refusal (else that
- * click is the refusal remembered now), so nobody is locked out. The shelf's pick-up dialog has its
- * own guard (components/shelf/pickup.ts); this one is generic, with its own clock: when the button last settled.
+ * 6 s from the refusal, and the guard remembers the refusal until a press is taken: the next press 400 ms after the
+ * refusal, on a settled button, is taken (line still shown or not); a bare click only if the button has not moved since the
+ * refusal (else that click is the refusal remembered now, and the line shows 6 s from it), so nobody is locked out. The
+ * shelf's pick-up dialog has its own guard (components/shelf/pickup.ts); this one is generic, with its own clock: when the
+ * button last settled.
  * Pure: no DOM, no React. The browser side is in PaidButton.tsx.
  */
 
@@ -286,6 +287,8 @@ export interface GateHost {
   clear(id: unknown): void;
   /** Show (true) or hide (false) the "Press again" line. */
   line(shown: boolean): void;
+  /** The line shows and a new refusal set its time: say the line again, so assistive technology hears that refusal. */
+  sayAgain(): void;
 }
 
 export interface Gate {
@@ -303,9 +306,12 @@ export interface Gate {
 
 /**
  * One paid button's gate: paidPress with the button's remembered refusal, and its line. A refused press shows the line for
- * PAID_LINE_MS (a press refused while it shows keeps it and its time); a taken press hides it at once. When the line goes,
- * the refusal stays: the next press 400 ms after it, on a settled button, is taken however late it comes. Only a taken press
- * (or the button going for good) forgets it.
+ * PAID_LINE_MS from the refusal that set the remembered time. A press refused while the line shows either keeps that time
+ * (too soon after it, or the button still settling: the line, its timer and its words stay as they are) or sets a new one
+ * (a bare click after the button moved since the remembered refusal): then the line shows PAID_LINE_MS from this refusal,
+ * and it is said again (host.sayAgain), so a screen reader hears that this press was refused too. A taken press hides the
+ * line at once. When the line goes, the refusal stays: the next press 400 ms after it, on a settled button, is taken however
+ * late it comes. Only a taken press (or the button going for good) forgets it.
  */
 export function createPaidGate(host: GateHost): Gate {
   let lineAt: number | null = null;
@@ -320,10 +326,19 @@ export function createPaidGate(host: GateHost): Gate {
     shown = false;
     host.line(false);
   }
+  /** The line goes PAID_LINE_MS from now (the refusal that set its time): one timer. */
+  function clearLater() {
+    if (timer !== null) host.clear(timer);
+    timer = host.later(() => {
+      timer = null;
+      hide();
+    }, PAID_LINE_MS);
+  }
 
   return {
     press(now, settledAt, startedAt) {
       if (gone) return false;
+      const before = lineAt;
       const v = paidPress(now, settledAt, startedAt, lineAt);
       lineAt = v.lineAt;
       if (v.accept) {
@@ -333,10 +348,11 @@ export function createPaidGate(host: GateHost): Gate {
       if (!shown) {
         shown = true;
         host.line(true);
-        timer = host.later(() => {
-          timer = null;
-          hide();
-        }, PAID_LINE_MS);
+        clearLater();
+      } else if (lineAt !== before) {
+        // a new refusal while the line shows (the button moved since the remembered one): its 6 s, and the line said again
+        clearLater();
+        host.sayAgain();
       }
       return false;
     },

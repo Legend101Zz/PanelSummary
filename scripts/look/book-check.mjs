@@ -1,8 +1,8 @@
 // Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh`, then seed a state (README-local.md).
 // Then, from the repo root: `node scripts/look/book-check.mjs <label> <bookId> --expect <state> [--choose] [--arrive] [--reduced]`.
 // Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_OUT (screenshots; default the temp dir), SEED_BOOKS_DIR (REQUIRED with
-// --arrive and --transition, which reseed the fixture: the folder of the three PDFs frontend/scripts/seed-fixture.ts parses;
-// it is passed to the seed, and the script stops with one line when it is not set).
+// --arrive, --transition and --guard, which reseed the fixture: the folder of the three PDFs frontend/scripts/seed-fixture.ts
+// parses; it is passed to the seed, and the script stops with one line when it is not set).
 //
 // Opens the book page at 1440x900 and three phones (390x844, 390x664 = an iPhone with Safari's bars showing, 360x740), light
 // and dark, takes a viewport and a full-page screenshot of each, and checks: the page shows the expected state
@@ -58,8 +58,9 @@
 //      exactly ONE request;
 //  (f) a remembered refusal vouches for a bare click only while the button has not moved since: a bare click is refused,
 //      the button moves (in the page, a layout shift: the top of <main> grows 48 px; in the phone bar, the screen grows
-//      56 px, as when a phone's address bar goes away), 1 s after the move a bare click: NO request, and the line; the
-//      next bare click, 450 ms later: exactly ONE request.
+//      56 px, as when a phone's address bar goes away), 1 s after the move a bare click: NO request, and the line (still up
+//      from the first refusal) is said again: the button's status region gets it as new text; the next bare click, 450 ms
+//      later: exactly ONE request.
 // It reseeds and reloads after every press. --steady: (a) only, for 10 s, a turned-off button allowed (the reading book's
 // page polls and renders again every 2 s). --cost (with --guard complete --expect finished --beats): the GET of the edition
 // is rewritten to 140 drawn pages, so "Show page beats" puts 140 "Draw this page again" buttons on the page; it reports what
@@ -1735,6 +1736,21 @@ if (guard) {
           if (moved) {
             await page.waitForFunction((t) => performance.now() > t + 1000, moved.t, { timeout: 5000, polling: 50 });
             const dp2 = (await paidButton(page, t.name))?.dp ?? "not there";
+            // the line from the first refusal still shows: the button's own status region must say it again (new text in it,
+            // as a polite live region speaks), not stay as it was
+            const watching = await page.evaluate((src) => {
+              const re = new RegExp(src);
+              const label = (b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").replace(/\s+/g, " ").trim();
+              const b = Array.from(document.querySelectorAll("button[data-paid]")).find((x) => x.getClientRects().length && re.test(label(x)));
+              const status = (el) => (el?.nextElementSibling?.getAttribute("role") === "status" ? el.nextElementSibling : null);
+              const region = status(b) ?? status(b?.parentElement);
+              window.__paidSaid = { before: (region?.textContent ?? "").trim(), added: [] };
+              if (!region) return false;
+              new MutationObserver((ms) => {
+                for (const m of ms) for (const n of m.addedNodes) window.__paidSaid.added.push((n.textContent ?? "").trim());
+              }).observe(region, { childList: true, subtree: true });
+              return true;
+            }, nameSrc(t.name));
             const from2 = attempts.length;
             const t2 = await bare();
             await page.waitForTimeout(450);
@@ -1743,6 +1759,11 @@ if (guard) {
             check(
               tried2.length === 0 && L.lines.length > 0,
               `${tag} (f): a bare click ${Math.round(t2 - moved.t)} ms after the move (data-paid ${dp2}), the button having moved since the refusal: sends nothing (${tried2.join(" | ") || "none"}), and the line shows (${L.lines.map((l) => `"${l.text}"`).join(", ") || "none"})`,
+            );
+            const said = await page.evaluate(() => window.__paidSaid);
+            check(
+              watching && /^Press again to /.test(said.before) && said.added.some((x) => /^Press again to /.test(x)),
+              `${tag} (f): that refusal is said again: the button's status region, which said "${said.before}" before it, got the line again as new text (${said.added.map((x) => `"${x}"`).join(", ") || "nothing new"})`,
             );
             const from3 = attempts.length;
             const t3 = await bare();

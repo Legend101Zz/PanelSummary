@@ -36,8 +36,9 @@ server. There are three exceptions to read about, and all are on purpose:
     seconds after that refusal the line has gone and the next bare click is taken: exactly ONE attempt (the guard
     remembers the refusal); (f) a bare click is refused, then the button moves (in the page a layout shift, the
     top of `<main>` 48 px taller; in the phone bar the screen 56 px taller): a bare click 1 second after the move
-    gives NO attempt and the line (a remembered refusal does not vouch for a button that moved since), and the next
-    bare click, 450 ms later, exactly ONE attempt. It reseeds after every press. `--steady`
+    gives NO attempt and the line (a remembered refusal does not vouch for a button that moved since); the line, still up
+    from the first refusal, is said again (the button's status region gets it as new text); the next bare click, 450 ms
+    later, exactly ONE attempt. It reseeds after every press. `--steady`
     runs (a) only, for 10 seconds, and allows a turned-off button (the reading book's Generate manga, whose page
     polls every 2 seconds). `--cost` puts 140 "Draw this page again" buttons on the page (by rewriting a GET),
     reports what one frame of the guard costs, and checks that its loop stops while the tab is hidden and when no

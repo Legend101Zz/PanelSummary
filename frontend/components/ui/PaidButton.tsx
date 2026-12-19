@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from "react";
 import { Button, type ButtonProps } from "./Button";
 import { cx } from "./cx";
@@ -126,11 +126,12 @@ export interface PaidButtonProps extends Omit<ButtonProps, "href"> {
  * (paidGuard.ts). A press is taken only when it began on this button (its own primary pointerdown, or its own fresh Enter
  * or Space; a held key's repeats are swallowed) at least 400 ms after the button last moved on the screen and on the page,
  * appeared or changed size (a scroll is not a move). Otherwise nothing is sent and the line `again` shows: under the
- * button, or in a PaidLineSlot around it. The line goes when a press is taken, when the button goes away, or after 6 s;
- * the refusal is remembered until a press is taken (or the button unmounts), so the next press 400 ms after it, on a
- * settled button, is taken, even after the line has gone (some screen readers press with a bare click). A bare click is
- * taken that way only if the button has not moved since the refusal; if it has, that click is refused and is the refusal
- * remembered now, so the next bare click 400 ms later is taken.
+ * button, or in a PaidLineSlot around it. The line goes when a press is taken, when the button goes away, or 6 s after the
+ * refusal (a new refusal while it shows, after the button moved, shows it 6 s from then and says it again); the refusal is
+ * remembered until a press is taken (or the button unmounts), so the next press 400 ms after it, on a settled button, is
+ * taken, even after the line has gone (some screen readers press with a bare click). A bare click is taken that way only if
+ * the button has not moved since the refusal; if it has, that click is refused and is the refusal remembered now, so the
+ * next bare click 400 ms later is taken.
  * `data-paid` on the <button> says "wait" until the button has been still for 400 ms, then "ready" (tools wait for it).
  * The server render and the first client render are the same: "wait", no line. An off button (disabled or loading) has no
  * click handler at all (the kit Button drops it), so the guard is never asked and the button does nothing, as before.
@@ -157,6 +158,8 @@ export function PaidButton({ again, onClick, onPointerDown, onPointerCancel, onP
   const [ready, setReady] = useState(false);
   /** The line shows here: under the button, or after its row ("end"); null: not shown here. */
   const [line, setLine] = useState<"under" | "end" | null>(null);
+  /** How often a new refusal had the line said again while it showed: the key of the words in the status region. */
+  const [said, setSaid] = useState(0);
 
   /** The gate shows or hides the line: here (placed from the container's layout), and in the slot around it if any. */
   const showLine = (show: boolean) => {
@@ -210,6 +213,7 @@ export function PaidButton({ again, onClick, onPointerDown, onPointerCancel, onP
       later: (run, ms) => setTimeout(run, ms),
       clear: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
       line: (show) => showRef.current(show),
+      sayAgain: () => setSaid((n) => n + 1),
     });
     elRef.current = buttonBefore(regionRef.current);
     const w: Watched = { rect: () => layoutRect(elRef.current), settle: (at) => settleRef.current(at) };
@@ -293,9 +297,11 @@ export function PaidButton({ again, onClick, onPointerDown, onPointerCancel, onP
         onClick={click}
       />
       {/* The line's live region: always here (a live region must be in place before it speaks), empty and taking no room
-          until a press is refused. In a slot it stays out of sight; the slot shows the words. */}
+          until a press is refused. In a slot it stays out of sight; the slot shows the words. A new refusal while the line
+          shows (gate.sayAgain) gives the words a new key: React puts them in as new text, and a polite region says new
+          text, the same words again included. The words on the screen do not change. */}
       <span ref={regionRef} role="status" className={cx(styles.line, (line === null || slot !== null) && styles.hidden, line === "end" && slot === null && styles.end)}>
-        {line !== null ? again : ""}
+        {line !== null ? <Fragment key={said}>{again}</Fragment> : ""}
       </span>
     </>
   );
