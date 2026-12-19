@@ -88,6 +88,10 @@
   .root { --app-tabbar-h: calc(74px + env(safe-area-inset-bottom, 0px)); }
   .rail { display: none; }
   .content { padding-bottom: calc(var(--app-tabbar-h) + var(--app-bar-h, 0px)); }
+  /* A control that takes keyboard focus scrolls into view above the fixed bars: the tab bar and, on the book page, its bar above it
+     (WCAG 2.4.11). --app-bar-h is set on <html> by BottomBar; --app-tabbar-h only exists on .root, so its expression is repeated here.
+     :where() gives this no weight, so a screen's own scroll-padding (Settings) wins. No change at rest: it only moves scrollIntoView. */
+  :global(html):where(:has(.root)) { scroll-padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px) + var(--app-bar-h, 0px)); }
   .tabbar {
     position: fixed;
     left: 0;

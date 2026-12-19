@@ -19,6 +19,8 @@
 //   orange        at most one button, link or [role=button] with the orange action fill (rgb(242, 107, 29), the --app-action token)
 //                 per screen (hidden ones are not counted; decorative shapes are not buttons and are not counted; the component
 //                 gallery shows every state of every part on one page and is not held to it)
+//   focus         at 390x664 on the shelf and on each book page, every Tab stop (the browser has scrolled it into view) is clear of
+//                 the fixed tab bar and of the book page's bottom bar; only Tab is pressed, never Enter or Space
 //   console       no page error and no console error (failed loads of a 404 route are let by)
 //
 // SAFETY. Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser, counted, and fails the
@@ -308,6 +310,75 @@ for (const theme of ["light", "dark"]) {
     await ctx.close();
   }
 }
+
+/**
+ * Focus under the fixed bars (WCAG 2.4.11): Tab through the page at 390x664 (a phone with Safari's bars showing) and, at every
+ * stop, the focused box must not touch a fixed box in the lower half of the viewport (the tab bar, the bottom bar) that does not
+ * contain it. Only Tab is pressed: nothing is activated.
+ */
+async function focusUnderBars(slug, path) {
+  const label = `${slug} 390x664 focus`;
+  const ctx = await newContext(390, 664, "light", "dark");
+  const page = await ctx.newPage();
+  try {
+    await page.goto(WEB + path, { waitUntil: "load", timeout: 30000 });
+    await page.waitForSelector("main", { timeout: 15000 });
+  } catch (e) {
+    fail(`${label}: did not load (${String(e).slice(0, 80)})`);
+    await ctx.close();
+    return;
+  }
+  await settle(page);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const seen = new Set();
+  const covered = [];
+  let stops = 0;
+  for (let i = 0; i < 400; i++) {
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(60);
+    const r = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body || el === document.documentElement) return { body: true };
+      // a control inside a fixed bar is always on screen: nothing scrolls it under a bar (the bars' own layout is book-check's)
+      for (let e = el; e && e !== document.documentElement; e = e.parentElement) if (getComputedStyle(e).position === "fixed") return { fixed: true, key: "fixed|" + (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 40) };
+      const b = el.getBoundingClientRect();
+      const name = (el.getAttribute("aria-label") || el.textContent || el.tagName).trim().replace(/\s+/g, " ").slice(0, 40);
+      const key = el.tagName + "|" + name + "|" + Math.round(b.left) + "|" + Math.round(b.top + scrollY);
+      const bars = Array.from(document.querySelectorAll("body *"))
+        .filter((e) => {
+          if (e.contains(el)) return false;
+          const cs = getComputedStyle(e);
+          if (cs.position !== "fixed" || cs.display === "none" || cs.visibility === "hidden") return false;
+          const q = e.getBoundingClientRect();
+          return q.height > 0 && q.width > 0 && q.top >= innerHeight / 2 && q.bottom <= innerHeight + 1;
+        })
+        .map((e) => {
+          const q = e.getBoundingClientRect();
+          return { name: String(e.className).split(" ")[0].slice(0, 30) || e.tagName, top: q.top, bottom: q.bottom, left: q.left, right: q.right };
+        });
+      return { key, name, tag: el.tagName, top: b.top, bottom: b.bottom, left: b.left, right: b.right, empty: b.width === 0 || b.height === 0, bars };
+    });
+    if (r.body) {
+      if (stops > 0) break; // focus left the page: the cycle is done
+      continue;
+    }
+    if (seen.has(r.key)) break;
+    seen.add(r.key);
+    if (r.fixed || r.empty) continue;
+    stops++;
+    for (const bar of r.bars) {
+      const overlapY = Math.min(r.bottom, bar.bottom) - Math.max(r.top, bar.top);
+      const overlapX = Math.min(r.right, bar.right) - Math.max(r.left, bar.left);
+      if (overlapY > 1 && overlapX > 0) covered.push(`"${r.name}" (${r.tag}, ${Math.round(r.top)}..${Math.round(r.bottom)}) under ${bar.name} (${Math.round(bar.top)}..${Math.round(bar.bottom)}), ${Math.round(overlapY)} px`);
+    }
+  }
+  check(stops >= 3, `${label}: Tab reached ${stops} controls`);
+  check(covered.length === 0, `${label}: no focused control is under a fixed bar${covered.length ? ": " + covered.slice(0, 6).join("; ") : ""}`);
+  await ctx.close();
+}
+
+await focusUnderBars("shelf", "/");
+for (const id of bookIds) await focusUnderBars(`book-${id.slice(0, 8)}`, `/books/${id}`);
 
 await browser.close();
 console.log(`\nscreens written to ${OUT}`);

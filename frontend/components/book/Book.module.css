@@ -35,7 +35,7 @@
 /* the big orange buttons of the frames: Generate manga, Read it now */
 .cta { min-height: 60px; padding: 0 30px; font-size: 19px; }
 .cta svg { width: 22px; height: 22px; }
-.soft { margin: 0; font-size: 14px; line-height: 1.45; color: var(--app-ink2); max-width: 40em; }
+.soft { margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); max-width: 40em; }
 .note { margin: 0; font-size: 16px; line-height: 1.5; color: var(--app-ink2); max-width: 40em; }
 .kick { margin: 0; font-size: 14px; font-weight: 700; line-height: 20px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--app-ink2); }
 .mono { margin: 6px 0 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 14px; overflow-wrap: anywhere; }

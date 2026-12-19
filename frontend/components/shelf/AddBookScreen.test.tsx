@@ -39,6 +39,11 @@ describe("Add a book, the first view (/upload)", () => {
     expect(html).toContain("New volume");
   });
 
+  it("the first heading of the page is the h1: the New volume label is not a heading", () => {
+    expect(html.match(/<h[1-6][ >]/)?.[0]).toBe("<h1 ");
+    expect(html).toMatch(/<p[^>]*>New volume<\/p>/);
+  });
+
   it("says the drop words for a desktop and for a phone", () => {
     expect(html).toContain("Drop a PDF here");
     expect(html).toContain("Add a PDF");

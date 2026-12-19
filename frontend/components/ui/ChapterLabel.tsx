@@ -9,8 +9,8 @@ export interface ChapterLabelProps {
   children: ReactNode;
   /** Font size in px: 24 style sheet, 22 desktop app (default), 20 desktop dialog, 18 phone, 16 phone loading. */
   size?: 16 | 18 | 20 | 22 | 24;
-  /** The heading level. Default h2. */
-  as?: "h2" | "h3";
+  /** The heading level (default h2), or "p": a label that is not a heading (a screen whose h1 comes after it). */
+  as?: "h2" | "h3" | "p";
   /** An id on the heading, for aria-labelledby. */
   id?: string;
   className?: string;

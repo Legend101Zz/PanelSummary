@@ -51,7 +51,7 @@ checks. PASS means every check held and zero writes were attempted. Any FAIL lin
 
 | Script | What it checks | How to run (seed this state first) |
 |---|---|---|
-| `shots.mjs` | A full-page picture of every screen at 390 and 1440 px, light and dark. Checks the first paint colour, sideways overflow, the test hooks (Generate manga, Retry failed pages, the file input, Sources and its drawer), and at most one orange control per screen. | `node scripts/look/shots.mjs --fixture --out <dir>` (state `done`, or `complete`). Other books: `--book <id>`. |
+| `shots.mjs` | A full-page picture of every screen at 390 and 1440 px, light and dark. Checks the first paint colour, sideways overflow, the test hooks (Generate manga, Retry failed pages, the file input, Sources and its drawer), at most one orange control per screen, and (at 390 by 664, with only Tab pressed) that no fixed bar covers a control that takes Tab focus. | `node scripts/look/shots.mjs --fixture --out <dir>` (state `done`, or `complete`). Other books: `--book <id>`. |
 | `all-screens.mjs` | One steady screenshot of every screen (animations off), for a before and after comparison. | `node scripts/look/all-screens.mjs <dir>` (state `done`) |
 | `compare-shots.mjs` | Compares two folders of pictures pixel by pixel. | `node scripts/look/compare-shots.mjs <before> <after> [--diff <dir>]` |
 | `book-check.mjs` | The book page in each state: the right buttons, nothing overlaps, the phone bar and tab bar, state changes under a fixed finger position. | `node scripts/look/book-check.mjs <label> <bookId> --expect <state>` (see the head of the file for `--choose`, `--arrive`, `--transition`) |

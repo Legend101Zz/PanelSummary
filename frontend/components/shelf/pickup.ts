@@ -99,11 +99,13 @@ export function resumePress(
   lineAt: number | null,
   t: PickupTimings,
 ): { accept: boolean; lineAt: number | null } {
+  const fresh = startedAt !== null && now - startedAt <= RESUME_MARK_MS ? startedAt : null;
   if (lineAt !== null) {
-    const ok = now - lineAt >= RESUME_GUARD_MS && !resumeTooSoon(now, clock, t);
+    // judged by when the press BEGAN (a bare click has no start: its click time)
+    const at = fresh ?? now;
+    const ok = at - lineAt >= RESUME_GUARD_MS && !resumeTooSoon(at, clock, t);
     return ok ? { accept: true, lineAt: null } : { accept: false, lineAt };
   }
-  const fresh = startedAt !== null && now - startedAt <= RESUME_MARK_MS ? startedAt : null;
   if (fresh !== null && resumeArmed(fresh, clock.resumeSince) && !resumeTooSoon(fresh, clock, t)) return { accept: true, lineAt: null };
   return { accept: false, lineAt: now };
 }

@@ -13,9 +13,7 @@
   background-color: var(--app-paper);
   background-image: radial-gradient(circle, var(--app-dot) 1.15px, transparent 1.7px);
   background-size: 8px 8px;
-  color: var(--app-ink);
   font-family: var(--app-font-ui);
-  font-variant-numeric: tabular-nums;
   line-height: 1.5;
 }
 
@@ -46,6 +44,7 @@
   margin: 0;
   font-size: 14px;
   color: var(--app-ink2);
+  font-variant-numeric: tabular-nums;
 }
 
 .copy {
@@ -58,6 +57,9 @@
   align-items: center;
   gap: 18px;
   text-align: center;
+  /* FIN's own text colour and figures live here, not on .fin: the last page's figure beside it inherits neither */
+  color: var(--app-ink);
+  font-variant-numeric: tabular-nums;
 }
 .burst {
   top: 40%;

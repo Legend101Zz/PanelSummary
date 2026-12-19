@@ -38,7 +38,7 @@ export function AddBookView({ flow, limits, offline, onRetry }: { flow: UploadFl
   return (
     <main id="main" className={styles.main} data-state={kind} data-busy={busy ? "" : undefined}>
       {offline ? <OfflineGate onRetry={onRetry} /> : null}
-      <ChapterLabel number="01" size={20} className={styles.chapter}>
+      <ChapterLabel number="01" size={20} as="p" className={styles.chapter}>
         New volume
       </ChapterLabel>
       <div className={styles.title}>
