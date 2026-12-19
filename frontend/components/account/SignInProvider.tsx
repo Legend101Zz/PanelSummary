@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import { useMe } from "@/lib/me";
 import { HandleDialog } from "./HandleDialog";
+import { shouldAskHandle } from "./handle";
 import { SignInDialog } from "./SignInDialog";
 import { nextForSignIn } from "./signin";
 
@@ -46,14 +47,16 @@ export function SignInProvider({ children }: { children?: ReactNode }) {
 
   // The first sign-in: a person the server has not welcomed yet is asked about their handle, once (Keep it, Save, Close and Esc all end it).
   const me = useMe();
-  const askHandle = me.status === "ready" && me.user !== null && !me.user.welcomed && typeof document !== "undefined";
+  // Closing it (Close, Esc, the scrim) is final for this page view, whatever the request that follows does: it comes back on the next load.
+  const [handleDismissed, setHandleDismissed] = useState(false);
+  const askHandle = shouldAskHandle(me.status, me.user, handleDismissed) && typeof document !== "undefined";
 
   const value = useMemo<SignInControl>(() => ({ open }), [open]);
   return (
     <SignInContext.Provider value={value}>
       {children}
       {shown ? createPortal(<SignInDialog next={shown.next} onClose={close} returnFocusTo={shown.opener} />, document.body) : null}
-      {askHandle && me.user ? createPortal(<HandleDialog user={me.user} refresh={me.refresh} />, document.body) : null}
+      {askHandle && me.user ? createPortal(<HandleDialog user={me.user} refresh={me.refresh} onDismiss={() => setHandleDismissed(true)} />, document.body) : null}
     </SignInContext.Provider>
   );
 }

@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ACCOUNT } from "@/lib/words";
-import { RESERVED_HANDLES, cleanHandle, formatHandleDate, handleProblem } from "./handle";
+import { ACCOUNT, handleChangeAgain } from "@/lib/words";
+import { HANDLE_PATTERN, RESERVED_HANDLES, cleanHandle, formatHandleDate, handleProblem, shouldAskHandle } from "./handle";
 
 describe("handleProblem (the server's table, test_handle_rules)", () => {
   it("refuses a handle that is too short, too long or has other characters", () => {
@@ -41,6 +41,23 @@ describe("cleanHandle (normalize_handle)", () => {
     expect(cleanHandle("  Sample_Owner")).toBe("sample_owner");
     expect(cleanHandle("@")).toBe("");
   });
+
+  it("strips exactly what Python's str.strip() strips (the characters str.isspace() is true for), no more, no less", () => {
+    // Python also strips these; JS trim() does not strip the first two groups' \x1c-\x1f and \x85
+    for (const c of ["\x1c", "\x1d", "\x1e", "\x1f", "\x85", "\xa0", "\u1680", "\u2000", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000", "\t", "\n", "\v", "\f", "\r", " "]) {
+      expect(cleanHandle(`${c}abc${c}`), JSON.stringify(c)).toBe("abc");
+      expect(cleanHandle(`${c}@Abc`), JSON.stringify(c)).toBe("abc");
+    }
+    // JS trim() strips the byte order mark, Python does not: it stays, and the handle is refused
+    expect(cleanHandle("\ufeffabc")).toBe("\ufeffabc");
+    expect(handleProblem(cleanHandle("\ufeffabc"))).toBe(ACCOUNT.handleLength);
+    // zero width space is not whitespace to Python either
+    expect(cleanHandle("\u200babc")).toBe("\u200babc");
+    // only the outer edges: a space inside stays
+    expect(cleanHandle(" a b ")).toBe("a b");
+    // the @ comes off once, after the strip, and nothing is stripped again after it
+    expect(cleanHandle("@ abc")).toBe(" abc");
+  });
 });
 
 describe("formatHandleDate", () => {
@@ -56,14 +73,29 @@ describe("formatHandleDate", () => {
   });
 });
 
+describe("shouldAskHandle", () => {
+  const user = { welcomed: false };
+  it("asks once the server has answered and the person is not welcomed yet", () => {
+    expect(shouldAskHandle("ready", user, false)).toBe(true);
+  });
+  it("does not ask for a welcomed person, a guest, an unknown state, or after it was closed on this page", () => {
+    expect(shouldAskHandle("ready", { welcomed: true }, false)).toBe(false);
+    expect(shouldAskHandle("ready", null, false)).toBe(false);
+    expect(shouldAskHandle("loading", user, false)).toBe(false);
+    expect(shouldAskHandle("offline", user, false)).toBe(false);
+    expect(shouldAskHandle("ready", user, true)).toBe(false);
+  });
+});
+
 describe("drift guard: the same rules as backend/app/accounts.py", () => {
   const here = dirname(fileURLToPath(import.meta.url));
   const source = readFileSync(resolve(here, "../../../backend/app/accounts.py"), "utf8");
 
-  it("has the same reserved words", () => {
+  it("has the same reserved words (Python comment lines inside the set do not count)", () => {
     const block = /RESERVED_HANDLES\s*=\s*frozenset\(\s*\{([\s\S]*?)\}\s*\)/.exec(source);
     expect(block, "RESERVED_HANDLES block not found").not.toBeNull();
-    const words = [...block![1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const code = block![1].split("\n").map((line) => line.replace(/#.*$/, "")).join("\n");
+    const words = [...code.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
     expect(words.length).toBeGreaterThan(20);
     expect([...RESERVED_HANDLES].sort()).toEqual([...new Set(words)].sort());
   });
@@ -74,7 +106,18 @@ describe("drift guard: the same rules as backend/app/accounts.py", () => {
     expect(sentence("_UNAVAILABLE_SENTENCE")).toBe(ACCOUNT.handleUnavailable);
   });
 
-  it("has the same pattern", () => {
-    expect(/_HANDLE\s*=\s*re\.compile\(r"\[a-z0-9_\]\{3,20\}"\)/.test(source)).toBe(true);
+  it("has the same pattern, read from the server's regex text", () => {
+    const pattern = /_HANDLE\s*=\s*re\.compile\(r"([^"]+)"\)/.exec(source)?.[1];
+    expect(pattern, "_HANDLE not found").toBeDefined();
+    expect(HANDLE_PATTERN).toBe(pattern);
+  });
+
+  it("has the same cooldown sentence, with the date as a placeholder", () => {
+    const body = /def _cooldown_sentence\([^)]*\)[^:]*:\s*return f"([^"]+)"/.exec(source)?.[1];
+    expect(body, "_cooldown_sentence not found").toBeDefined();
+    // the server writes the date as {day} {month name} {year}: three placeholders in a row
+    const server = body!.replace(/\{[^}]+\} \{[^}]+\} \{[^}]+\}/, "<date>");
+    expect(server).not.toMatch(/[{}]/);
+    expect(handleChangeAgain("<date>")).toBe(server);
   });
 });

@@ -9,6 +9,7 @@ import { Button, SignOutIcon } from "@/components/ui";
 import { GoogleButton } from "@/components/account/GoogleButton";
 import { cleanHandle, formatHandleDate, handleProblem } from "@/components/account/handle";
 import { saveError } from "@/components/account/saveError";
+import { afterSave } from "./saveRace";
 import { nextForSignIn } from "@/components/account/signin";
 import type { MeUser } from "@/lib/api";
 import { Saved } from "./Saved";
@@ -40,6 +41,7 @@ function Field({
   onBlur,
   status,
   autoComplete = "off",
+  identifier = false,
 }: {
   label: string;
   id: string;
@@ -52,6 +54,8 @@ function Field({
   /** The saved line (a live region), shown at the end of the label's row so the fields keep their spacing. */
   status?: ReactNode;
   autoComplete?: string;
+  /** A handle-like value: no capital letter or spelling help from the phone's keyboard. */
+  identifier?: boolean;
 }) {
   const errorId = `${id}-error`;
   return (
@@ -76,9 +80,9 @@ function Field({
           onChange={(e) => onChange(e.target.value)}
           onBlur={onBlur}
           autoComplete={autoComplete}
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
+          autoCapitalize={identifier ? "none" : undefined}
+          autoCorrect={identifier ? "off" : undefined}
+          spellCheck={identifier ? false : undefined}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
         />
@@ -98,23 +102,38 @@ function DisplayName({ user, refresh }: { user: MeUser; refresh: () => Promise<v
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const known = useRef(user.name); // the name the server has, as far as this field knows
+  const typed = useRef(value); // what the field holds right now, for a save that is still running
+  typed.current = value;
   const busy = useRef(false);
 
+  /** Saves the trimmed name when it differs from the server's. Typing during a save is kept and saved right after (never overwritten). */
   async function save(e?: FormEvent) {
     e?.preventDefault();
-    const name = value.trim();
-    if (name === known.current || busy.current) return;
+    if (busy.current) return; // the running save looks at the field again when it ends
     busy.current = true;
-    setSaved(false);
-    setError(null);
     try {
-      const fresh = await updateMe({ name });
-      known.current = fresh.name;
-      setValue(fresh.name);
-      setSaved(true);
-      await refresh();
-    } catch (err) {
-      setError(saveError(err));
+      for (;;) {
+        const name = typed.current.trim();
+        if (name === known.current) return;
+        setSaved(false);
+        setError(null);
+        let fresh: MeUser;
+        try {
+          fresh = await updateMe({ name });
+        } catch (err) {
+          setError(saveError(err));
+          return;
+        }
+        known.current = fresh.name;
+        const out = afterSave(typed.current.trim() === name, typed.current.trim() !== fresh.name);
+        if (out.adopt) {
+          typed.current = fresh.name;
+          setValue(fresh.name);
+        }
+        setSaved(out.saved);
+        await refresh();
+        if (!out.again) return;
+      }
     } finally {
       busy.current = false;
     }
@@ -146,6 +165,8 @@ function HandleField({ user, refresh }: { user: MeUser; refresh: () => Promise<v
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const typed = useRef(value); // what the field holds right now, for a save that is still running
+  typed.current = value;
   // The server sends a date only while it is still ahead.
   const again = formatHandleDate(user.handle_can_change_on);
 
@@ -164,8 +185,10 @@ function HandleField({ user, refresh }: { user: MeUser; refresh: () => Promise<v
     setError(null);
     try {
       const fresh = await updateMe({ handle });
-      setValue(fresh.handle);
-      setSaved(true);
+      // Newer typing is not overwritten, and not said to be saved. A handle is never sent again by itself (it has a 30-day wait).
+      const out = afterSave(cleanHandle(typed.current) === handle, false);
+      if (out.adopt) setValue(fresh.handle);
+      setSaved(out.saved);
       await refresh();
     } catch (err) {
       setError(saveError(err));
@@ -181,6 +204,7 @@ function HandleField({ user, refresh }: { user: MeUser; refresh: () => Promise<v
         id={id}
         value={value}
         prefix="@"
+        identifier
         disabled={again !== null}
         onChange={(v) => {
           setValue(v);

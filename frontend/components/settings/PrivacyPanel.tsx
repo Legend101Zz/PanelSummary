@@ -26,7 +26,8 @@ export function PrivacyPanel({ user, refresh }: { user: MeUser; refresh: () => P
     setSaved(false);
     setError(null);
     try {
-      await updateMe({ default_visibility: next ? "public" : "private" });
+      const fresh = await updateMe({ default_visibility: next ? "public" : "private" });
+      if (mine === latest.current) setShown(fresh.default_visibility === "public"); // what the server says, not what was asked
       await refresh(); // the rail foot and every other place follow the server's answer
       if (mine !== latest.current) return;
       setShown(null);

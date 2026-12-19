@@ -1,5 +1,6 @@
 import type { Features } from "@/lib/features";
 import type { MeUser } from "@/lib/api";
+import { ACCOUNT } from "@/lib/words";
 
 /** What the chapters need to know about the visitor: only whether someone is signed in. */
 export type ChaptersFor = { user: MeUser | null };
@@ -23,9 +24,9 @@ export function settingsChapters(f: Features, me: ChaptersFor): SettingsChapter[
   const list: { id: SettingsChapterId; title: string }[] = [
     { id: "reading", title: "Reading" },
     { id: "look", title: "Look" },
-    ...(f.accounts && me.user ? [{ id: "privacy" as const, title: "Privacy" }] : []),
+    ...(f.accounts && me.user ? [{ id: "privacy" as const, title: ACCOUNT.privacyTitle }] : []),
     { id: "drawing", title: "Drawing" },
-    ...(f.accounts ? [{ id: "account" as const, title: "Account" }] : []),
+    ...(f.accounts ? [{ id: "account" as const, title: ACCOUNT.accountTitle }] : []),
     { id: "about", title: "About" },
   ];
   return list.map((c, i) => ({ ...c, number: String(i + 1).padStart(2, "0") }));

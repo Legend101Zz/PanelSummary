@@ -133,6 +133,16 @@ describe("Account chapter", () => {
     expect(a).not.toContain("You can change your handle again");
   });
 
+  it("gives only the handle field the no-capital, no-spelling-help settings", () => {
+    const a = account(html(FEATURES, { ...GUEST, user: person }));
+    const inputs = [...a.matchAll(/<input[^>]*>/g)].map((m) => m[0]);
+    expect(inputs).toHaveLength(2);
+    expect(inputs[0]).toContain('value="Sample Reader"');
+    expect(inputs[0]).not.toMatch(/autoCapitalize|autoCorrect|spellCheck/i);
+    expect(inputs[1]).toContain('autoCapitalize="none"');
+    expect(inputs[1]).toContain('spellCheck="false"');
+  });
+
   it("turns Save handle off, with the date written beside it, while the 30 days have not passed", () => {
     const a = account(html(FEATURES, { ...GUEST, user: { ...person, handle_can_change_on: "2027-01-18" } }));
     expect(a).toContain("You can change your handle again on 18 January 2027.");

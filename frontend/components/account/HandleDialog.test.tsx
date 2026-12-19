@@ -5,7 +5,7 @@ import type { MeUser } from "@/lib/api";
 import { HandleDialog } from "./HandleDialog";
 
 const person: MeUser = { id: "u1", name: "Sample Reader", handle: "sample_reader", email: "reader@example.test", role: "member", default_visibility: "private", welcomed: false, handle_can_change_on: null };
-const html = () => renderToStaticMarkup(createElement(HandleDialog, { user: person, refresh: async () => {} })).replace(/&#x27;/g, "'");
+const html = () => renderToStaticMarkup(createElement(HandleDialog, { user: person, refresh: async () => {}, onDismiss: () => {} })).replace(/&#x27;/g, "'");
 
 describe("HandleDialog", () => {
   it("is a modal dialog with the title and the body words", () => {

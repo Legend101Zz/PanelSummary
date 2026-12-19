@@ -11,12 +11,24 @@ export const RESERVED_HANDLES: ReadonlySet<string> = new Set([
   "public", "private", "share", "saved", "make", "shelf", "read", "new",
 ]);
 
-const HANDLE = /^[a-z0-9_]{3,20}$/;
+/** The server's pattern, as text (`_HANDLE`); a test compares it with accounts.py. */
+export const HANDLE_PATTERN = "[a-z0-9_]{3,20}";
+const HANDLE = new RegExp(`^${HANDLE_PATTERN}$`);
+
+// Python's str.strip() with no argument removes the characters str.isspace() is true for. JS trim() differs (it also removes the byte
+// order mark, and leaves \x1c-\x1f and \x85), so the set is written out.
+const PY_SPACE = "\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+const STRIP = new RegExp(`^[${PY_SPACE}]+|[${PY_SPACE}]+$`, "g");
 
 /** What the server does before it looks at a handle: strip, drop one leading @, lowercase (normalize_handle). */
 export function cleanHandle(raw: string): string {
-  const handle = raw.trim();
+  const handle = raw.replace(STRIP, "");
   return (handle.startsWith("@") ? handle.slice(1) : handle).toLowerCase();
+}
+
+/** Whether the first-sign-in handle dialog is due: the server answered, the person is not welcomed, and it was not closed on this page view. */
+export function shouldAskHandle(status: "loading" | "ready" | "offline", user: { welcomed: boolean } | null, dismissed: boolean): boolean {
+  return status === "ready" && user !== null && !user.welcomed && !dismissed;
 }
 
 /** The sentence for a handle that cannot be taken, or null when it can (handle_problem). Give it a cleaned handle. */
