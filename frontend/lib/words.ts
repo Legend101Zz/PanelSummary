@@ -1,4 +1,5 @@
 /** Plain-language wording for statuses, shared by the shelf, book page and reader. */
+import type { Features } from "./features";
 import type { Book, EditionDetail, EditionScope, EditionPageSummary, EditionStatus, Fidelity, LibraryBook, Preflight, ProviderStop, Range, TextKind } from "./api";
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -757,4 +758,12 @@ export function partStatusWord(status: string, failed: number): string | null {
   if (status === "cancelled") return "Cancelled";
   if (status === "awaiting_plan_review") return "Waiting for your review";
   return "Drawing";
+}
+
+/**
+ * The sentence under the 404 title (and under "This book is not on your shelf."'s twin): only what is true today.
+ * Nothing can be made private while sharing is off, and nothing can be deleted yet, so the frame's reasons wait for `share`.
+ */
+export function notFoundLine(f: Features): string {
+  return f.share ? "The link may be old, or the manga was made private or deleted." : "The link may be old, or the address may be mistyped.";
 }

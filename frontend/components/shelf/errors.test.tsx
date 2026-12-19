@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { notFoundLine } from "@/lib/words";
 import GlobalError from "@/app/global-error";
 import { THEME_KEY } from "@/lib/theme";
 import { ErrorScreen } from "./ErrorScreen";
@@ -18,7 +19,7 @@ describe("NotFoundScreen (the 404)", () => {
   it("says the page is not here, in the words of the frame, in one h1", () => {
     expect(count(out, /<h1[ >]/g)).toBe(1);
     expect(out).toMatch(/<h1[^>]*>This page is not here\.<\/h1>/);
-    expect(out).toContain("The link may be old, or the manga was made private or deleted.");
+    expect(out).toContain("The link may be old, or the address may be mistyped.");
   });
 
   it("has one way back to the shelf, a link to /, and it is the one orange control", () => {
@@ -33,6 +34,15 @@ describe("NotFoundScreen (the 404)", () => {
     expect(out).toContain('aria-label="Main"');
     expect(out).toMatch(/<span aria-hidden="true"[^>]*><span[^>]*><\/span><span[^>]*><\/span><span[^>]*>HUH\?!<\/span><\/span>/);
     expect(text(out)).not.toContain("My shelf My shelf");
+  });
+});
+
+describe("notFoundLine (what is true today)", () => {
+  it("does not talk about private or deleted manga while sharing is off", () => {
+    expect(notFoundLine({ accounts: false, feed: false, share: false })).toBe("The link may be old, or the address may be mistyped.");
+  });
+  it("is the frame's sentence when sharing is on", () => {
+    expect(notFoundLine({ accounts: false, feed: false, share: true })).toBe("The link may be old, or the manga was made private or deleted.");
   });
 });
 
@@ -53,11 +63,11 @@ describe("ErrorScreen (the crash page)", () => {
   it("has the crash heading in one h1 and the sentence", () => {
     expect(count(out, /<h1[ >]/g)).toBe(1);
     expect(out).toMatch(/<h1[^>]*>Something broke on this page\.<\/h1>/);
-    expect(out).toContain("Your books and pages are safe.");
+    expect(out).toContain("Your books and pages are safe. Reload to try again.");
   });
 
-  it("has a Try again button (the one orange control) and a way to the shelf", () => {
-    expect(out).toMatch(/<button [^>]*type="button"[^>]*>(?:(?!<\/button>).)*Try again<\/span><\/button>/);
+  it("has a Reload button (the one orange control) and a way to the shelf", () => {
+    expect(out).toMatch(/<button [^>]*type="button"[^>]*>(?:(?!<\/button>).)*Reload<\/span><\/button>/);
     const main = out.slice(out.indexOf("<main"), out.indexOf("</main>"));
     expect(count(main, /class="[^"]*primary[^"]*"/g)).toBe(1);
     expect(main).toMatch(/<a [^>]*href="\/"[^>]*>(?:(?!<\/a>).)*Go to my shelf/);
@@ -77,13 +87,22 @@ describe("ErrorScreen (the crash page)", () => {
 });
 
 describe("global-error (the root layout crashed)", () => {
-  const out = renderToStaticMarkup(createElement(GlobalError, { error: new Error("boom") }));
+  const boom = new Error("boom");
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const out = renderToStaticMarkup(createElement(GlobalError, { error: boom }));
+  afterAll(() => logged.mockRestore());
+
+  it("still reports the error to the console, once", () => {
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(logged).toHaveBeenCalledWith(boom);
+  });
 
   it("renders its own html and body, with one h1", () => {
     expect(out.startsWith("<html")).toBe(true);
     expect(out).toContain("<body");
     expect(count(out, /<h1[ >]/g)).toBe(1);
     expect(out).toContain("Something broke on this page.");
+    expect(out).toContain("Your books and pages are safe. Reload to try again.");
   });
 
   it("carries the values of both themes inline, and follows the system and the stored choice", () => {
@@ -100,8 +119,8 @@ describe("global-error (the root layout crashed)", () => {
     expect(out).not.toContain('rel="stylesheet"');
   });
 
-  it("has the one orange Try again button and a plain link to the shelf", () => {
-    expect(out).toMatch(/<button [^>]*type="button"[^>]*>(?:(?!<\/button>).)*Try again/);
+  it("has the one orange Reload button and a plain link to the shelf", () => {
+    expect(out).toMatch(/<button [^>]*type="button"[^>]*>(?:(?!<\/button>).)*Reload/);
     expect(out).toMatch(/<a [^>]*href="\/"/);
   });
 });

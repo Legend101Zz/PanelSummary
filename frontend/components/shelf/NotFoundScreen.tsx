@@ -1,5 +1,6 @@
 import { FEATURES } from "@/lib/features";
 import { Button, FeedIcon, ShelfIcon } from "@/components/ui";
+import { notFoundLine } from "@/lib/words";
 import { PageShell } from "./PageShell";
 import { StateScreen } from "./StateScreen";
 
@@ -27,7 +28,7 @@ export function NotFoundScreen() {
           </>
         }
       >
-        The link may be old, or the manga was made private or deleted.
+        {notFoundLine(FEATURES)}
       </StateScreen>
     </PageShell>
   );

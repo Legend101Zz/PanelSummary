@@ -9,7 +9,7 @@
 //   2. /books/000000000000000000000000, a book that does not exist: the not-found state of the book page, in the same look.
 //   3. the crash page (error.tsx): reached WITHOUT any code path of its own in the app. The one GET of the book page (/books/{id})
 //      is answered with the real response whose "sections" is a number, so the page throws while it renders and Next shows its
-//      error boundary. One h1 "Something broke on this page.", one orange button "Try again", a link to /, the error id line.
+//      error boundary. One h1 "Something broke on this page.", one orange button "Reload", a link to /, the error id line.
 //   4. the loading views, with the API responses HELD in the script (every GET to the API waits until the script lets it go;
 //      nothing is aborted): the shelf and the book page. And /upload and /settings: their loading view is the neutral skeleton of
 //      the app group (app/(app)/loading.tsx), which Next shows only while the SERVER is still working on the page. These pages
@@ -47,9 +47,9 @@ const attempts = [];
 /**
  * The one request of this kind that the app does not make: Next's dev error overlay (it opens when the crash page is reached
  * in `next dev`) asks its own server for the source of a stack frame. It is aborted and counted like any other, and reported
- * as "info", not as a failure. A production build has no overlay. Any other request of this kind fails the run.
+ * as "info", not as a failure. A production build has no overlay. Only that exact request counts (POST, the origin of LOOK_URL, that exact path); any other request of this kind fails the run.
  */
-const DEV_OVERLAY = /^POST http:\/\/[^/]+\/__nextjs_original-stack-frames$/;
+const DEV_OVERLAY = { method: "POST", url: `${new URL(WEB).origin}/__nextjs_original-stack-frames` };
 const overlay = [];
 const fail = (m) => results.push("FAIL " + m);
 const info = (m) => results.push("info " + m);
@@ -90,7 +90,7 @@ async function openContext(w, h, { scheme, reduced = "no-preference" }) {
     const req = route.request();
     if (req.method() !== "GET" && req.method() !== "HEAD") {
       const what = `${req.method()} ${req.url()}`;
-      if (DEV_OVERLAY.test(what)) overlay.push(what);
+      if (req.method() === DEV_OVERLAY.method && req.url() === DEV_OVERLAY.url) overlay.push(what);
       else {
         attempts.push(what);
         fail(`a ${req.method()} was attempted (aborted): ${req.url()}`);
@@ -239,7 +239,7 @@ for (const theme of ["light", "dark"]) {
       const resp = await page.goto(`${WEB}/nope`, { waitUntil: "load", timeout: 60000 });
       check(resp?.status() === 404, `${tag}: HTTP status 404 (${resp?.status()})`);
       await page.waitForSelector("h1", { timeout: 20000 });
-      await checkState(page, errors, tag, theme, w, { h1: "This page is not here.", lead: "The link may be old, or the manga was made private or deleted.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `404-${size}`);
+      await checkState(page, errors, tag, theme, w, { h1: "This page is not here.", lead: "The link may be old, or the address may be mistyped.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `404-${size}`);
       await ctx.close();
     }
 
@@ -281,7 +281,7 @@ for (const theme of ["light", "dark"]) {
       check(bent >= 1 && reached, `${tag}: the error boundary showed (the book answer was bent ${bent} time(s))`);
       if (reached) {
         // the errors on the console are the point of this page: only the count is reported
-        const m = await checkState(page, [], tag, theme, w, { h1: "Something broke on this page.", lead: "Your books and pages are safe. Try again to reload the page.", primary: "button", primaryText: "Try again" }, `crash-${size}`);
+        const m = await checkState(page, [], tag, theme, w, { h1: "Something broke on this page.", lead: "Your books and pages are safe. Reload to try again.", primary: "button", primaryText: "Reload" }, `crash-${size}`);
         check(/If it keeps happening, it’s on our side\./.test(m.text) && !/TypeError|\bat \w+ \(|sections/.test(m.text), `${tag}: the quiet line is there and no error text or stack is on the page (${m.text.slice(-120)})`);
         check(m.links.some((l) => /issues\/new/.test(l.href)), `${tag}: the report link is kept`);
         info(`${tag}: console errors while it crashed: ${errors.length}`);
@@ -380,6 +380,11 @@ async function loadingCase({ name, w, h, theme, reduced, show, done, expectH1, a
     await page.waitForTimeout(250);
     const m = await measureLoading(page);
     const before = await layout(page);
+    if (optional && !SLOW && !(m.busy && before.busy)) {
+      // the quick server swapped the real screen in between the two reads: there is nothing steady to look at
+      info(`${tag}: the loading view was not seen (the server answered at once; see the header to slow the page down)`);
+      return;
+    }
     if (!reduced) await page.screenshot({ path: `${OUT}loading-${name}-${w}x${h}-${theme}.png` });
     if (!reduced) await page.screenshot({ path: `${OUT}loading-${name}-${w}x${h}-${theme}-full.png`, fullPage: true });
     check(m.busy, `${tag}: main is aria-busy`);

@@ -87,14 +87,14 @@ export default function GlobalError({ error }: { error: Error & { digest?: strin
               <b>KRAK!</b>
             </span>
             <h1 className="ge-h1">Something broke on this page.</h1>
-            <p className="ge-p">Your books and pages are safe. Try again to reload the page.</p>
+            <p className="ge-p">Your books and pages are safe. Reload to try again.</p>
             <div className="ge-actions">
               <button type="button" className="ge-btn ge-primary" onClick={() => window.location.reload()}>
                 <svg {...ICON}>
                   <path d="M20 11a8 8 0 1 0-2.3 5.7" />
                   <path d="M20 4v7h-7" />
                 </svg>
-                <span>Try again</span>
+                <span>Reload</span>
               </button>
               <a href="/" className="ge-btn">
                 <svg {...ICON}>
