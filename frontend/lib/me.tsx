@@ -1,0 +1,59 @@
+"use client";
+
+import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { getMe, type MeUser } from "@/lib/api";
+
+/** What the browser knows about who is signed in. `offline`: the server did not answer; then nobody is shown as signed in. */
+export type MeData = {
+  status: "loading" | "ready" | "offline";
+  user: MeUser | null;
+  signup: "owner" | "open";
+  google: boolean;
+  canMake: boolean;
+};
+export type MeState = MeData & { refresh: () => Promise<void> };
+
+const LOADING: MeData = { status: "loading", user: null, signup: "owner", google: false, canMake: false };
+
+/** Ask the server once. Never throws: a failed load is `offline` with no user. */
+export async function loadMe(): Promise<MeData> {
+  try {
+    const me = await getMe();
+    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make };
+  } catch {
+    return { ...LOADING, status: "offline" };
+  }
+}
+
+/** Loads on request and reports each answer. When two loads overlap, only the newest one reports. */
+export function meLoader(report: (state: MeData) => void) {
+  let latest = 0;
+  return {
+    async refresh(): Promise<void> {
+      const mine = ++latest;
+      const state = await loadMe();
+      if (mine === latest) report(state);
+    },
+  };
+}
+
+const MeContext = createContext<MeState>({ ...LOADING, refresh: async () => {} });
+
+/** Loads who is signed in once, when the page opens. `value` is for tests: it is used as it is and nothing is loaded. */
+export function MeProvider({ children, value }: { children?: ReactNode; value?: MeState }) {
+  const [data, setData] = useState<MeData>(LOADING);
+  const loader = useRef<ReturnType<typeof meLoader> | null>(null);
+  loader.current ??= meLoader(setData);
+  const refresh = useMemo(() => () => loader.current!.refresh(), []);
+
+  useEffect(() => {
+    if (value) return;
+    void refresh();
+  }, [value, refresh]);
+
+  const state = useMemo<MeState>(() => value ?? { ...data, refresh }, [value, data, refresh]);
+  return createElement(MeContext.Provider, { value: state }, children);
+}
+
+export const useMe = (): MeState => useContext(MeContext);
+export { MeContext };

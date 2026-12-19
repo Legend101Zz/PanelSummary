@@ -1,0 +1,109 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Me, MeUser } from "@/lib/api";
+
+vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), getMe: vi.fn() }));
+
+import { getMe } from "@/lib/api";
+import { MeProvider, loadMe, meLoader, useMe, type MeData, type MeState } from "@/lib/me";
+
+const getMeMock = vi.mocked(getMe);
+
+const owner: MeUser = {
+  id: "u1",
+  name: "Sample Owner",
+  handle: "sample_owner",
+  email: "owner@example.test",
+  role: "owner",
+  default_visibility: "public",
+  welcomed: true,
+  handle_can_change_on: null,
+};
+const ownerAnswer: Me = { user: owner, signup: "open", google: true, can_make: true };
+const guestAnswer: Me = { user: null, signup: "owner", google: false, can_make: false };
+
+// braces: a hook that returns a function is taken as its clean-up and would call the mock
+beforeEach(() => {
+  getMeMock.mockReset();
+});
+
+describe("loadMe", () => {
+  it("a guest answer is ready, with no user", async () => {
+    getMeMock.mockResolvedValue(guestAnswer);
+    expect(await loadMe()).toEqual({ status: "ready", user: null, signup: "owner", google: false, canMake: false });
+  });
+
+  it("an owner answer is ready, with the user and canMake true", async () => {
+    getMeMock.mockResolvedValue(ownerAnswer);
+    expect(await loadMe()).toEqual({ status: "ready", user: owner, signup: "open", google: true, canMake: true });
+  });
+
+  it("a rejected load is offline, with no user, and says nothing it did not learn", async () => {
+    getMeMock.mockRejectedValue(new Error("down"));
+    expect(await loadMe()).toEqual({ status: "offline", user: null, signup: "owner", google: false, canMake: false });
+  });
+});
+
+describe("the loader behind the provider", () => {
+  it("starts loading and loads once on start, again on refresh", async () => {
+    getMeMock.mockResolvedValue(guestAnswer);
+    const seen: MeData[] = [];
+    const loader = meLoader((state) => seen.push(state));
+    expect(getMeMock).not.toHaveBeenCalled();
+    await loader.refresh();
+    expect(getMeMock).toHaveBeenCalledTimes(1);
+    getMeMock.mockResolvedValue(ownerAnswer);
+    await loader.refresh();
+    expect(getMeMock).toHaveBeenCalledTimes(2);
+    expect(seen.map((s) => s.user?.handle ?? null)).toEqual([null, "sample_owner"]);
+    expect(seen[1].canMake).toBe(true);
+  });
+
+  it("after the load of a person fails, the person is gone (offline, user null)", async () => {
+    getMeMock.mockResolvedValueOnce(ownerAnswer).mockRejectedValueOnce(new Error("down"));
+    const seen: MeData[] = [];
+    const loader = meLoader((state) => seen.push(state));
+    await loader.refresh();
+    await loader.refresh();
+    expect(seen[1]).toMatchObject({ status: "offline", user: null });
+  });
+
+  it("the latest refresh wins when two overlap", async () => {
+    let first: (m: Me) => void = () => {};
+    getMeMock.mockImplementationOnce(() => new Promise<Me>((resolve) => (first = resolve)));
+    getMeMock.mockResolvedValueOnce(ownerAnswer);
+    const seen: MeData[] = [];
+    const loader = meLoader((state) => seen.push(state));
+    const slow = loader.refresh();
+    await loader.refresh();
+    first(guestAnswer);
+    await slow;
+    expect(seen).toHaveLength(1);
+    expect(seen[0].user?.handle).toBe("sample_owner");
+  });
+});
+
+describe("MeProvider and useMe", () => {
+  const Probe = () => {
+    const me = useMe();
+    return createElement("p", null, `${me.status}|${me.user?.handle ?? "nobody"}|${me.signup}|${me.google}|${me.canMake}`);
+  };
+
+  it("shows loading with safe defaults before the first answer (and loads nothing on the server)", () => {
+    const html = renderToStaticMarkup(createElement(MeProvider, null, createElement(Probe)));
+    expect(html).toContain("loading|nobody|owner|false|false");
+    expect(getMeMock).not.toHaveBeenCalled();
+  });
+
+  it("a value prop is used as it is and skips loading", () => {
+    const value: MeState = { status: "ready", user: owner, signup: "open", google: true, canMake: true, refresh: async () => {} };
+    const html = renderToStaticMarkup(createElement(MeProvider, { value }, createElement(Probe)));
+    expect(html).toContain("ready|sample_owner|open|true|true");
+    expect(getMeMock).not.toHaveBeenCalled();
+  });
+
+  it("outside a provider, useMe answers as a loading guest", () => {
+    expect(renderToStaticMarkup(createElement(Probe))).toContain("loading|nobody|owner|false|false");
+  });
+});

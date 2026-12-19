@@ -58,10 +58,11 @@ describe("AppShell", () => {
     expect(out).not.toContain("Dark theme");
   });
 
-  it("shows the account foot only when accounts are on", () => {
+  it("shows the account foot only when accounts are on (they are on in FEATURES from step 2)", () => {
     const account = { name: "Sample Reader", handle: "@sample" };
-    expect(render("/", FEATURES, account)).not.toContain("@sample");
-    expect(render("/", { ...FEATURES, accounts: true }, account)).toContain("@sample");
+    expect(FEATURES.accounts).toBe(true);
+    expect(render("/", { ...FEATURES, accounts: false }, account)).not.toContain("@sample");
+    expect(render("/", FEATURES, account)).toContain("@sample");
   });
 
   it("keeps the version line in the rail foot", () => {

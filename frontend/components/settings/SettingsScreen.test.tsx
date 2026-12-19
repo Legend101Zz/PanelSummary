@@ -22,13 +22,13 @@ describe("SettingsScreen", () => {
   });
 
   it("keeps the same four panels when accounts are on, because Privacy and Account have no content yet", () => {
-    const h = html({ ...FEATURES, accounts: true });
+    const h = html(FEATURES);
     expect(h).not.toContain('href="#privacy"');
     expect(h).not.toContain('href="#account"');
   });
 
   it("numbers what it shows 01 to 04 in order, with accounts off and on, in the contents and on the labels", () => {
-    for (const f of [FEATURES, { ...FEATURES, accounts: true }]) {
+    for (const f of [{ ...FEATURES, accounts: false }, FEATURES]) {
       const h = html(f);
       const nums = [...h.matchAll(/<span class="[^"]*tocNum[^"]*">(\d\d)<\/span>/g)].map((m) => m[1]);
       expect(nums).toEqual(["01", "02", "03", "04"]);
