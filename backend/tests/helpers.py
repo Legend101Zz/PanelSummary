@@ -30,3 +30,11 @@ async def make_user(role: str = "member", **fields):
     user = User(**values)
     await user.insert()
     return user
+
+
+async def sign_in(user) -> str:
+    """Start a session for a person; return the cookie token (only its hash is stored)."""
+    from app.documents import utcnow
+    from app.sessions import create_session
+
+    return await create_session(str(user.id), utcnow())

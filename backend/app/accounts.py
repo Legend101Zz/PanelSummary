@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from pymongo.errors import DuplicateKeyError
 
-from app.documents import User
+from app.documents import User, as_utc
 from app.settings import get_settings
 
 HANDLE_CHANGE_DAYS = 30
@@ -93,16 +93,11 @@ def role_for(email: str) -> Literal["owner", "member"]:
     return "owner" if owner and email.strip().lower() == owner else "member"
 
 
-def _utc(moment: datetime) -> datetime:
-    """A moment as timezone-aware UTC. MongoDB drivers may hand back naive datetimes: those are UTC."""
-    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
-
-
 def _change_allowed_on(user: User) -> date | None:
     """The UTC date from which the handle may change again (None: never changed). The whole day counts."""
     if user.handle_changed_at is None:
         return None
-    return (_utc(user.handle_changed_at) + timedelta(days=HANDLE_CHANGE_DAYS)).date()
+    return (as_utc(user.handle_changed_at) + timedelta(days=HANDLE_CHANGE_DAYS)).date()
 
 
 async def change_handle(user: User, raw: str, now: datetime) -> None:
@@ -113,11 +108,11 @@ async def change_handle(user: User, raw: str, now: datetime) -> None:
     if problem:
         raise HandleError(problem)
     allowed_on = _change_allowed_on(user)
-    if allowed_on is not None and _utc(now).date() < allowed_on:
+    if allowed_on is not None and as_utc(now).date() < allowed_on:
         raise HandleError(f"You can change your handle again on {allowed_on.day} {_MONTHS[allowed_on.month - 1]} {allowed_on.year}.")
     if await _handle_taken(handle):
         raise HandleError("This handle is taken.")
-    changed_at = _utc(now)
+    changed_at = as_utc(now)
     try:
         # Only these two fields are written, so a stale object never overwrites the rest of the person.
         await User.get_motor_collection().update_one({"_id": user.id}, {"$set": {"handle": handle, "handle_changed_at": changed_at}})
@@ -129,7 +124,7 @@ async def change_handle(user: User, raw: str, now: datetime) -> None:
 
 def user_view(user: User, now: datetime) -> dict:
     allowed_on = _change_allowed_on(user)
-    can_change_on = allowed_on.isoformat() if allowed_on is not None and _utc(now).date() < allowed_on else None
+    can_change_on = allowed_on.isoformat() if allowed_on is not None and as_utc(now).date() < allowed_on else None
     return {
         "id": str(user.id),
         "name": user.name,

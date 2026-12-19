@@ -18,11 +18,11 @@ import asyncio
 import copy
 import uuid
 
-import httpx
 import pytest
 from fastapi import Request
 
 from test_generate_journey import MONGO_URL, TOKEN, FakeWorker, _free_port, _make_pdf, _mongo_up, _serve
+from helpers import api_client
 
 pytestmark = pytest.mark.skipif(not _mongo_up(), reason="no MongoDB for the provider-stop test")
 
@@ -112,7 +112,7 @@ async def _scenario(tmp_path, monkeypatch, worker: RefusingWorker, body, *, conc
         try:
             pdf = tmp_path / "book.pdf"
             _make_pdf(pdf)
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api") as api:
+            async with api_client(app) as api:
                 up = (await api.post("/upload", files={"file": ("book.pdf", pdf.read_bytes(), "application/pdf")})).json()
                 book_id = up["book"]["id"]
                 await execute(await claim_job())  # parse

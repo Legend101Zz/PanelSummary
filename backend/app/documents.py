@@ -28,6 +28,11 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def as_utc(moment: datetime) -> datetime:
+    """A moment as timezone-aware UTC. MongoDB drivers may hand back naive datetimes: those are UTC."""
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
+
+
 BookStatus = Literal["uploaded", "parsing", "parsed", "failed"]
 EditionStatus = Literal[
     "queued",

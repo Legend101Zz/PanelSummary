@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import uuid
 
-import httpx
 
 from app.stand_ins import stand_ins
 from test_preflight import _env, needs_mongo
+from helpers import api_client
 
 UNDERSTANDING = {
     "title": "T",
@@ -78,8 +78,7 @@ def test_the_edition_view_carries_stand_ins(tmp_path, monkeypatch):
             base = {"title": "T", "author": "A", "logline": "L", "kind": "fiction", "sections": [], "claims": []}
             for edition, content in ((plain, {**base, "cast": [{"id": "c1", "name": "One", "role": "r"}]}), (reported, {**base, **UNDERSTANDING})):
                 await EditionArtifact(edition_id=str(edition.id), kind="understanding", schema_id="book-understanding.v1", content=content, content_hash="h", receipt={}).insert()
-            transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://api") as api:
+            async with api_client(app) as api:
                 none = (await api.get(f"/editions/{plain.id}")).json()
                 assert none["book"]["stand_ins"] == []
                 got = (await api.get(f"/editions/{reported.id}")).json()

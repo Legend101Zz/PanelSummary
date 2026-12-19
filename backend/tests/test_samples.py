@@ -16,6 +16,7 @@ from pathlib import Path
 import httpx
 
 from test_preflight import _env, needs_mongo
+from helpers import api_client
 
 SAMPLE_DIR = Path(__file__).resolve().parents[1] / "samples" / "andersen"
 SECRET_PATTERNS = [
@@ -81,7 +82,7 @@ def _run(monkeypatch, tmp_path, scenario):
 
         client_db = await init_db()
         try:
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api") as api:
+            async with api_client(app) as api:
                 await scenario(api)
         finally:
             await client_db.drop_database(db_name)
@@ -302,7 +303,7 @@ def test_seeder_makes_every_state_and_leaves_no_job_for_the_runner(tmp_path, mon
         try:
             # the runner finds nothing to claim: every active job holds a lease that never ends
             assert await claim_job() is None
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api") as api:
+            async with api_client(app) as api:
                 shelf = (await api.get("/books")).json()
                 from typing import get_args
 

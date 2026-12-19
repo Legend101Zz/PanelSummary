@@ -19,6 +19,7 @@ from app.api.library import router as library_router
 from app.api.status import router as status_router
 from app.api.samples import router as samples_router
 from app.db import close_db, init_db
+from app.origin import OriginCheckMiddleware
 from app.settings import get_settings
 
 logging.basicConfig(level=logging.INFO)
@@ -32,10 +33,15 @@ async def lifespan(_app: FastAPI):
     close_db()
 
 
-app = FastAPI(title="PanelSummary API", version="3.0.0", lifespan=lifespan)
+_docs = {} if get_settings().api_docs else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+app = FastAPI(title="PanelSummary API", version="3.0.0", lifespan=lifespan, **_docs)
+# The last middleware added is the outermost: CORS answers preflight requests and decorates every
+# response, then the Origin check refuses writes from other sites before any route runs.
+app.add_middleware(OriginCheckMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins_list,
+    allow_credentials=True,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
