@@ -27,6 +27,20 @@ describe("SettingsScreen", () => {
     expect(h).not.toContain('href="#account"');
   });
 
+  it("numbers what it shows 01 to 04 in order, with accounts off and on, in the contents and on the labels", () => {
+    for (const f of [FEATURES, { ...FEATURES, accounts: true }]) {
+      const h = html(f);
+      const nums = [...h.matchAll(/<span class="[^"]*tocNum[^"]*">(\d\d)<\/span>/g)].map((m) => m[1]);
+      expect(nums).toEqual(["01", "02", "03", "04"]);
+      const labels = [...h.matchAll(/<span class="[^"]*">(\d\d)<\/span><h2 id="(\w+)-title"/g)].map((m) => `${m[1]} ${m[2]}`);
+      expect(labels).toEqual(["01 reading", "02 look", "03 drawing", "04 about"]);
+    }
+  });
+
+  it("does not show a release line under the version", () => {
+    expect(html()).not.toMatch(/was released/);
+  });
+
   it("holds the choices that work today: theme radios, reading radios, the plan review switch", () => {
     const h = html();
     expect(h).toContain("Use the system setting");

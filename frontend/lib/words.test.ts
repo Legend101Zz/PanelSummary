@@ -291,12 +291,11 @@ describe("continue with the next section (M1)", () => {
 });
 
 describe("version text", () => {
-  it("names the version it is given and keeps the v0.2.0 release date", async () => {
+  it("names the version it is given", async () => {
     const w = await import("./words");
     const { APP_VERSION } = await import("./version");
     expect(APP_VERSION).toBe("v0.4");
     expect(w.settingsVersion(APP_VERSION)).toBe("PanelSummary v0.4");
-    expect(w.SETTINGS_RELEASED).toBe("Version 0.2.0 was released on 10 October 2026.");
   });
   it("confirms a saved choice in words", async () => {
     const w = await import("./words");

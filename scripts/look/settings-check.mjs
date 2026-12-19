@@ -280,6 +280,7 @@ for (const theme of ["light", "dark"]) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.locator("body").click({ position: { x: 1, y: 1 } });
     const walked = [];
+    const stripRings = [];
     for (let i = 0; i < 60; i++) {
       await page.keyboard.press("Tab");
       await page.waitForTimeout(60);
@@ -289,13 +290,30 @@ for (const theme of ["light", "dark"]) {
         const r = a.getBoundingClientRect();
         const tab = Array.from(document.querySelectorAll("nav")).find((n) => getComputedStyle(n).position === "fixed" && n.getClientRects().length);
         const probe = document.elementFromPoint(Math.min(innerWidth - 1, Math.max(0, r.left + Math.min(r.width / 2, 30))), Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2)));
-        return { text: (a.closest("label,a,button")?.textContent ?? a.tagName).trim().slice(0, 28), at: `${Math.round(r.top)}-${Math.round(r.bottom)} scroll ${Math.round(scrollY)} probe ${probe ? probe.tagName + "." + String(probe.className).slice(-14) : null}`, covered: !(probe && (probe === a || a.contains(probe) || probe.contains(a))), inView: r.top >= 0 && r.bottom <= innerHeight && r.height > 0, tabTop: tab ? tab.getBoundingClientRect().top : null, bottom: r.bottom };
+        // a contents link in the strip: its whole focus ring (3 px line + 3 px offset = 6 px) must lie inside what the scrolling list shows
+        const list = a.closest("nav[aria-label=Contents] ol");
+        let ring = null;
+        if (list && getComputedStyle(list).overflowX === "auto") {
+          const lr = list.getBoundingClientRect();
+          const box = { l: lr.left + list.clientLeft, t: lr.top + list.clientTop, r: lr.left + list.clientLeft + list.clientWidth, b: lr.top + list.clientTop + list.clientHeight };
+          const cs = getComputedStyle(a);
+          ring = { fits: r.left - 6 >= box.l && r.right + 6 <= box.r && r.top - 6 >= box.t && r.bottom + 6 <= box.b, css: `${cs.outlineWidth} ${cs.outlineStyle} offset ${cs.outlineOffset}`, gaps: `L${Math.round(r.left - 6 - box.l)} R${Math.round(box.r - r.right - 6)} T${Math.round(r.top - 6 - box.t)} B${Math.round(box.b - r.bottom - 6)}` };
+        }
+        return { ring, text: (a.closest("label,a,button")?.textContent ?? a.tagName).trim().slice(0, 28), at: `${Math.round(r.top)}-${Math.round(r.bottom)} scroll ${Math.round(scrollY)} probe ${probe ? probe.tagName + "." + String(probe.className).slice(-14) : null}`, covered: !(probe && (probe === a || a.contains(probe) || probe.contains(a))), inView: r.top >= 0 && r.bottom <= innerHeight && r.height > 0, tabTop: tab ? tab.getBoundingClientRect().top : null, bottom: r.bottom };
       });
       if (f.outside) {
         if (walked.length) break;
         continue;
       }
       walked.push(f);
+      if (f.ring) {
+        const n = walked.filter((x) => x.ring).length;
+        stripRings.push(f);
+        if (n === 1 || n === 4) await page.screenshot({ path: `${OUT}${w}x${h}-${theme}-strip-focus-${n === 1 ? "first" : "last"}.png`, clip: { x: 0, y: 0, width: w, height: Math.min(h, 170) } });
+      }
+    }
+    if (w < 1180) {
+      check(stripRings.length === 4 && stripRings.every((f) => f.ring.fits && f.ring.css === "3px solid offset 3px"), `${tag}: the focus ring of each contents link (first and last too) is 3 px solid, offset 3 px, and lies inside the strip (${stripRings.map((f) => f.ring.gaps).join("; ")})`);
     }
     const hidden = walked.filter((f) => f.covered || !f.inView || (f.tabTop !== null && f.bottom > f.tabTop));
     check(walked.length === 10 && hidden.length === 0, `${tag}: Tab reached ${walked.length} controls in main (4 contents links, 2 radio groups, the switch, 2 off buttons, the GitHub link) and none was covered by the sticky part or the tab bar${hidden.length ? " (" + hidden.map((f) => f.text + " " + f.at).join("; ") + ")" : ""}`);

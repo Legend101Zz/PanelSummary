@@ -24,3 +24,13 @@ export function settingsChapters(f: Features): SettingsChapter[] {
   ];
   return list.map((c, i) => ({ ...c, number: String(i + 1).padStart(2, "0") }));
 }
+
+/**
+ * The chapters the screen draws: the ones in `built`, numbered again from 01 in the order shown, so a missing panel leaves no gap
+ * in the numbers or the contents.
+ */
+export function shownChapters(f: Features, built: readonly SettingsChapterId[]): SettingsChapter[] {
+  return settingsChapters(f)
+    .filter((c) => built.includes(c.id))
+    .map((c, i) => ({ ...c, number: String(i + 1).padStart(2, "0") }));
+}

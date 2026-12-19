@@ -443,7 +443,6 @@ export const SETTINGS_COST = "Costs are estimates at MiniMax-M3 rates, because M
 export const SETTINGS_DATA = "On your computer, in MongoDB and the stored PDFs.";
 /** The version line of About. The version itself is APP_VERSION (lib/version.ts), the same text as the rail foot. */
 export const settingsVersion = (version: string): string => `PanelSummary ${version}`;
-export const SETTINGS_RELEASED = "Version 0.2.0 was released on 10 October 2026.";
 export const SETTINGS_CREDITS =
   "The interface is set in Dela Gothic One, Anton and Zen Kaku Gothic New. The manga lettering uses Comic Neue for balloons and captions and Bangers for sound effects. All of these fonts are under the SIL Open Font License. The sample texts are from Project Gutenberg.";
 export const REVIEW_PLAN_NOTE = "When this is on, PanelSummary shows the plan of the pages before it draws, and you press the button to start the drawing. It is off until you turn it on.";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { ReactNode } from "react";
+import type { FocusEvent, ReactNode } from "react";
 import { Button, ChapterLabel, CheckIcon, ExternalIcon, ProblemIcon, RetryIcon, Switch, cx } from "@/components/ui";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
 import { useServerStatus } from "@/components/shelf/useServerStatus";
@@ -28,7 +28,6 @@ import {
   SETTINGS_READING_LEGEND,
   SETTINGS_READING_PANELS,
   SETTINGS_READING_WHOLE,
-  SETTINGS_RELEASED,
   SETTINGS_SET_NOTE,
   SETTINGS_THEME_LEGEND,
   SETTINGS_THEME_NOTE,
@@ -38,7 +37,7 @@ import {
   settingsVersion,
   thinkingSent,
 } from "@/lib/words";
-import { settingsChapters } from "./chapters";
+import { shownChapters } from "./chapters";
 import type { SettingsChapterId } from "./chapters";
 import styles from "./settings.module.css";
 
@@ -112,6 +111,20 @@ function Fact({ label, ok, yes, no }: { label: string; ok: boolean; yes: string;
   );
 }
 
+/** The focus ring reaches 6 px out (3 px line, 3 px offset). A link that takes focus in the scrolling strip is brought in with that and 1 px more, so the strip never cuts its ring (scroll positions are whole pixels). */
+const RING = 7;
+function keepRingInView(e: FocusEvent<HTMLOListElement>) {
+  const list = e.currentTarget;
+  const link = e.target as HTMLElement;
+  if (list.scrollWidth <= list.clientWidth) return;
+  const l = list.getBoundingClientRect();
+  const r = link.getBoundingClientRect();
+  const left = l.left + list.clientLeft;
+  const right = left + list.clientWidth;
+  if (r.left - RING < left) list.scrollLeft -= left - (r.left - RING);
+  else if (r.right + RING > right) list.scrollLeft += r.right + RING - right;
+}
+
 export function SettingsScreen({ features = FEATURES }: { features?: Features }) {
   const { status, refresh } = useServerStatus();
   const { pref, setPref } = useTheme();
@@ -127,7 +140,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
   const reviewOn = review ?? status?.plan_review_default ?? false;
   const say = (chapter: keyof typeof saved, what: string) => setSaved((s) => ({ ...s, [chapter]: settingSaved(what) }));
 
-  const chapters = settingsChapters(features).filter((c) => BUILT.includes(c.id));
+  const chapters = shownChapters(features, BUILT);
 
   const panels: Record<string, ReactNode> = {
     reading: (
@@ -143,7 +156,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
             say("reading", READING_OPTIONS.find((o) => o.value === m)?.label ?? m);
           }}
         />
-        <p className={styles.soft}>{SETTINGS_BROWSER_ONLY}</p>
+        <p className={styles.hint}>{SETTINGS_BROWSER_ONLY}</p>
         <Saved text={saved.reading} />
       </>
     ),
@@ -159,7 +172,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
             say("look", THEME_OPTIONS.find((o) => o.value === p)?.label ?? p);
           }}
         />
-        <p className={styles.soft}>{SETTINGS_THEME_NOTE}</p>
+        <p className={styles.hint}>{SETTINGS_THEME_NOTE}</p>
         <Saved text={saved.look} />
       </>
     ),
@@ -174,12 +187,12 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
             say("drawing", `Review the plan before drawing, ${e.target.checked ? "on" : "off"}`);
           }}
         />
-        <p className={styles.soft}>{REVIEW_PLAN_NOTE}</p>
-        <p className={styles.soft}>{SETTINGS_BROWSER_ONLY}</p>
+        <p className={styles.hint}>{REVIEW_PLAN_NOTE}</p>
+        <p className={styles.hint}>{SETTINGS_BROWSER_ONLY}</p>
         <Saved text={saved.drawing} />
 
         <Sub title="Server status">
-          {status === undefined ? <p className={styles.soft}>Checking the server</p> : null}
+          {status === undefined ? <p className={styles.hint}>Checking the server</p> : null}
           {status === null ? (
             <dl className={styles.facts}>
               <Fact label="PanelSummary server" ok={false} yes="" no="Not reachable" />
@@ -195,7 +208,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
               )}
             </dl>
           ) : null}
-          <p className={styles.soft}>{SETTINGS_SET_NOTE}</p>
+          <p className={styles.hint}>{SETTINGS_SET_NOTE}</p>
           <DisabledAction label="Check again" icon={<RetryIcon size={20} />} />
         </Sub>
 
@@ -225,9 +238,9 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
               </table>
             </div>
           ) : (
-            <p className={styles.soft}>The models are shown when the server can be reached.</p>
+            <p className={styles.hint}>The models are shown when the server can be reached.</p>
           )}
-          <p className={styles.soft}>{SETTINGS_MODELS_NOTE}</p>
+          <p className={styles.hint}>{SETTINGS_MODELS_NOTE}</p>
           <DisabledAction label="Change models" />
         </Sub>
       </>
@@ -238,7 +251,6 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
           <p className={styles.strong} data-settings="version">
             {settingsVersion(APP_VERSION)}
           </p>
-          <p className={styles.soft}>{SETTINGS_RELEASED}</p>
           <a className={styles.ext} href={GITHUB_URL} rel="noopener noreferrer">
             {GITHUB_URL.replace(/^https:\/\//, "")}
             <ExternalIcon size={18} />
@@ -274,7 +286,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
           <p className={styles.kick} aria-hidden="true">
             Contents
           </p>
-          <ol className={styles.tocList}>
+          <ol className={styles.tocList} onFocus={keepRingInView}>
             {chapters.map((c) => (
               <li key={c.id}>
                 <a href={`#${c.id}`} className={styles.tocLink}>
