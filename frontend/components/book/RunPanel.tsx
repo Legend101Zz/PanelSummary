@@ -259,8 +259,12 @@ export function RunPanel(p: RunPanelProps) {
     else if (e.status === "drawing") current = drawIdx;
     else if (e.status === "queued") current = e.has_plan ? drawIdx : 0;
 
+    // a phone before page 1: Stop drawing comes first, directly under the hero, so it is in the first screen (also at
+    // 390x664) and high above where Resume drawing / Try again appear after a stop. Never in the bar (RunBar).
+    const phoneStop = p.narrow && !(page1Ready && p.canRead);
     return (
       <>
+        {phoneStop ? <div className={styles.actions}>{stopBtn}</div> : null}
         <div className={styles.panel}>
           {scope ? <p className={styles.kick}>{scope}</p> : null}
           <div className={styles.statusHead}>
@@ -286,10 +290,6 @@ export function RunPanel(p: RunPanelProps) {
             )}
             {stopBtn}
           </div>
-        ) : !(page1Ready && p.canRead) ? (
-          // a phone before page 1: Stop stays here, never in the bar, so a paid button that later fills the bar
-          // ("Draw the pages" after the plan) never takes the place of Stop (RunBar)
-          <div className={styles.actions}>{stopBtn}</div>
         ) : null}
         {keeps}
         {placeHint}
@@ -336,10 +336,11 @@ export function RunPanel(p: RunPanelProps) {
         {took !== null && took > 0 ? <p className={styles.soft}>Took {formatDuration(took)}.</p> : null}
       </>
     );
+    // a phone keeps its one read button in the bottom bar, which stays after the run (RunBar); the paid one stays here
     const actions = (
       <div className={styles.actions}>
         {resumeBtn("Resume drawing")}
-        {p.canRead ? read("secondary", readStopped) : null}
+        {p.canRead && !p.narrow ? read("secondary", readStopped) : null}
       </div>
     );
     // A phone puts the buttons right under the note and the strip under them (as the old page did), so Resume drawing is
@@ -370,9 +371,7 @@ export function RunPanel(p: RunPanelProps) {
     return (
       <>
         <RunNote role="alert" icon={<ProblemIcon />} title={title} detail={r.detail}>
-          <p>
-            {more.length ? `${more.join(" ")} ` : ""}Press Try again. If it fails again, wait a few minutes.
-          </p>
+          <p>{more.length ? `${more.join(" ")} Then press Try again.` : "Press Try again. If it fails again, wait a few minutes."}</p>
         </RunNote>
         <div className={styles.actions}>{resumeBtn("Try again")}</div>
         <p className={styles.soft}>No pages were drawn.</p>
@@ -449,10 +448,13 @@ export function RunPanel(p: RunPanelProps) {
   return (
     <>
       {partialNote}
-      <div className={styles.actions}>
-        {p.canRead ? read("primary", p.readLabel) : null}
-        {state === "partial" ? retryBtn : null}
-      </div>
+      {(p.canRead && !p.narrow) || state === "partial" ? (
+        // a phone: the read button is in the bottom bar (the orange main action there); Retry failed pages stays here
+        <div className={styles.actions}>
+          {p.canRead && !p.narrow ? read("primary", p.readLabel) : null}
+          {state === "partial" ? retryBtn : null}
+        </div>
+      ) : null}
       {footnote}
       {actionNotice}
       {placeHint}
@@ -511,8 +513,17 @@ function Summary({ edition: e, total, preflight, scope }: { edition: EditionDeta
   );
 }
 
+/** The bar's one line after a run: how it ended. */
+function barEndLine(state: RunState, e: EditionDetail, total: number, drawn: number): string {
+  if (e.status === "failed" && e.provider_stop) return `${providerStopLines(e.provider_stop).title}.`;
+  if (e.status === "failed") return `${failedStageLine(failedStage(e))}.`;
+  if (state === "stopped") return `${stoppedLine(drawn, total)}.`;
+  return `${stageLine(e.status, e.pages, total)}.`;
+}
+
 /**
- * The phone's bottom bar while the run is going (carried note 3): the buttons and one line of status, nothing taller.
+ * The phone's bottom bar while the run is going (carried note 3), and after it while there is something to read: the
+ * buttons and one line of status, nothing taller.
  * The PAGE 1 IS READY! burst stays in the page body. Before page 1 the bar holds the line and the turned-off button only:
  * Stop drawing stays in the page body until page 1 is ready (2d), because the bar's place is where "Draw the pages"
  * appears when a plan is ready, and a tap meant for Stop must never land on a paid button.
@@ -520,6 +531,7 @@ function Summary({ edition: e, total, preflight, scope }: { edition: EditionDeta
  */
 export function RunBar({
   edition: e,
+  state,
   canRead,
   readHref,
   readLabel,
@@ -528,6 +540,8 @@ export function RunBar({
   onStop,
 }: {
   edition: EditionDetail;
+  /** The page's state: after the run (stopped, partial, finished) the bar holds the read button only. */
+  state: RunState;
   canRead: boolean;
   readHref: string;
   readLabel: string;
@@ -539,6 +553,24 @@ export function RunBar({
   const drawn = e.pages.filter((x) => x.status === "accepted").length;
   const page1Ready = e.pages.some((x) => x.page_number === 1 && x.status === "accepted");
   const stopOff = stopping || pending === "cancel";
+  if (!isActive(e.status)) {
+    // The run has ended. The bar stays (the page shows it while there is something to read), with the same line and the
+    // same 44 px row, so its pixels stay the bar's and no body control takes the place of Read or Stop under a finger.
+    // It holds ONE free button, the read button, across the whole row; never a paid one (Resume drawing, Try again and
+    // Retry failed pages stay in the page body). Orange only where it is the state's main action (partial, finished).
+    return (
+      <>
+        <p className={styles.barStatus} aria-hidden="true">
+          {barEndLine(state, e, total, drawn)}
+        </p>
+        <div className={styles.barActions}>
+          <Button variant={state === "partial" || state === "finished" ? "primary" : "secondary"} size="sm" href={readHref}>
+            {readLabel}
+          </Button>
+        </div>
+      </>
+    );
+  }
   const count = total > 0 ? ` ${drawn} of ${total} drawn.` : "";
   const line = stopping ? "Stopping after the pages in progress." : page1Ready && canRead ? `Page 1 is ready.${count}` : `Page 1 comes first.${count}`;
   // the page's bar (Book.module.css .bar) holds these two: the line and the buttons

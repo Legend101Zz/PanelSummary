@@ -83,13 +83,50 @@ function panel(state: RunState, e: EditionDetail, over: Partial<RunPanelProps> =
   return renderToStaticMarkup(createElement(RunPanel, props));
 }
 
-function bar(e: EditionDetail, canRead: boolean) {
+function bar(e: EditionDetail, canRead: boolean, state: RunState = "drawing", readLabel = "Read it now") {
   return renderToStaticMarkup(
-    createElement(RunBar, { edition: e, canRead, readHref: `/books/${BOOK.id}/read?edition=${e.id}&page=1`, readLabel: "Read it now", stopping: false, pending: null, onStop: () => {} }),
+    createElement(RunBar, { edition: e, state, canRead, readHref: `/books/${BOOK.id}/read?edition=${e.id}&page=1`, readLabel, stopping: false, pending: null, onStop: () => {} }),
   );
 }
 
+const controls = (html: string) => html.match(/<(a|button)\b/g)?.length ?? 0;
+// the bar's one control is the free read link (a link to the reader), so it cannot be a paid button
+const onlyReadLink = (html: string) => controls(html) === 1 && !/<button\b/.test(html) && /<a\b[^>]*href="\/books\/[0-9a-f]+\/read\?edition=/.test(html);
+
+describe("the phone bar after a run ends (it stays, with one free button)", () => {
+  it("stopped: the line and the read button across the row; no Stop, no paid button; not orange (Resume drawing is)", () => {
+    const html = bar(edition("cancelled", [A, A, A, A, A, A, P, P]), true, "stopped", "Read the 6 drawn pages");
+    expect(html).toContain("Read the 6 drawn pages");
+    expect(html).toContain("Stopped at 6 of 8 pages.");
+    expect(html).not.toMatch(/Stop drawing|Stopping/);
+    expect(onlyReadLink(html)).toBe(true);
+    expect(controls(html)).toBe(1);
+    expect(html).not.toMatch(/class="[^"]*primary/);
+  });
+  it("provider stop and a failure with pages: the same one free button", () => {
+    const stop = { code: "PROVIDER_LIMIT", type: "rate_limit_error", message: "usage limit exceeded (2056)", stage: "drawing", page: 7 };
+    const ps = bar(edition("failed", [A, A, A, A, A, A, P, P], { provider_stop: stop } as unknown as Partial<EditionDetail>), true, "stopped", "Read the 6 drawn pages");
+    expect(onlyReadLink(ps)).toBe(true);
+    const fail = bar(edition("failed", [A, A, A, P], { error: "draw: boom" }), true, "stopped", "Read the 3 drawn pages");
+    expect(onlyReadLink(fail)).toBe(true);
+    expect(fail).toContain("Stopped with an error while drawing the pages.");
+  });
+  it("partial and finished: the read button is the orange main action", () => {
+    for (const [state, e] of [
+      ["partial", edition("completed_with_failures", [A, A, A, A, A, A, F, F])],
+      ["finished", edition("complete", [A, A])],
+    ] as [RunState, EditionDetail][]) {
+      const html = bar(e, true, state, "Start reading");
+      expect(html).toContain("Start reading");
+      expect(controls(html)).toBe(1);
+      expect(onlyReadLink(html)).toBe(true);
+      expect(html).toMatch(/class="[^"]*primary/);
+    }
+  });
+});
+
 describe("the phone run bar (Stop never shares the bar before page 1)", () => {
+
   it("before page 1: the line and the turned-off button only, no Stop drawing", () => {
     const html = bar(edition("drawing", [D, D, D, D, P, P, P, P]), false);
     expect(html).toContain("Page 1 not drawn yet");
@@ -111,9 +148,31 @@ describe("the phone run bar (Stop never shares the bar before page 1)", () => {
 });
 
 describe("RunPanel", () => {
-  it("phone, before page 1: Stop drawing stays in the page body", () => {
-    expect(panel("drawing", edition("drawing", [D, D, D, D, P, P, P, P]), { narrow: true })).toContain("Stop drawing");
-    expect(panel("drawing", edition("planning", [], { has_plan: false }), { narrow: true })).toContain("Stop drawing");
+  it("phone, before page 1: Stop drawing stays in the page body, first (directly under the hero, above the headline)", () => {
+    for (const e of [edition("drawing", [D, D, D, D, P, P, P, P]), edition("planning", [], { has_plan: false })]) {
+      const html = panel("drawing", e, { narrow: true });
+      expect(html).toContain("Stop drawing");
+      expect(html.indexOf("Stop drawing")).toBeLessThan(html.indexOf("<h2"));
+    }
+  });
+  it("phone, after the run: no read button in the body (it is in the bar); the paid buttons stay in the body", () => {
+    const stopped = panel("stopped", edition("cancelled", [A, A, A, A, A, A, P, P]), { narrow: true });
+    expect(stopped).toContain("Resume drawing");
+    expect(stopped).not.toContain("drawn pages");
+    const partial = panel("partial", edition("completed_with_failures", [A, A, A, A, A, A, F, F]), { narrow: true });
+    expect(partial).toMatch(/Retry failed/);
+    expect(partial).not.toContain("Start reading");
+    expect(panel("finished", edition("complete", [A, A]), { narrow: true })).not.toContain("Start reading");
+  });
+  it("desktop, after the run: the read button stays in the body", () => {
+    expect(panel("stopped", edition("cancelled", [A, A, A, A, A, A, P, P]))).toContain("Read the 6 drawn pages");
+    expect(panel("partial", edition("completed_with_failures", [A, A, A, A, A, A, F, F]))).toContain("Start reading");
+    expect(panel("finished", edition("complete", [A, A]))).toContain("Start reading");
+  });
+  it("run failed at the usage limit: the note names the button that is shown (Try again), never Resume", () => {
+    const html = panel("run-failed", edition("failed", [], { has_plan: false, error: "plan: insufficient_quota (2056)" })).replace(/<[^>]*>/g, " ");
+    expect(html).not.toMatch(/press Resume/i);
+    expect(html).toContain("Try again");
   });
   it("phone, page 1 ready: Stop drawing is in the bar, not in the body", () => {
     expect(panel("drawing", edition("drawing", [A, A, D, D, P, P, P, P]), { narrow: true })).not.toContain("Stop drawing");

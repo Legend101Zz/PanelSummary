@@ -73,9 +73,12 @@ function seed(state) {
 }
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
+// a desktop and three phones: 390x844, 390x664 (an iPhone with Safari's bars showing) and 360x740
 const sizes = [
   [1440, 900],
   [390, 844],
+  [390, 664],
+  [360, 740],
 ];
 
 async function openPage(theme, w, h) {
@@ -175,6 +178,14 @@ function measure(page) {
       tabbar: tabbar && visible(tabbar) ? rect(tabbar) : null,
       circle: circle && visible(circle) ? rect(circle) : null,
       barItems,
+      barCtl: bar ? Array.from(bar.querySelectorAll("a[href], button")).filter(visible).map((el) => (el.getAttribute("aria-label") ?? el.textContent).trim()) : [],
+      bodyRead: Array.from(document.querySelectorAll("main a[href], main button")).filter(
+        (el) => !el.closest("[data-bar]") && visible(el) && /^(Read the|Read it now|Start reading|Continue from page)/.test((el.getAttribute("aria-label") ?? el.textContent).trim()),
+      ).length,
+      stopBody: (() => {
+        const el = Array.from(document.querySelectorAll("main button")).find((b) => !b.closest("[data-bar]") && /^Stop drawing/.test(b.textContent.trim()));
+        return el && visible(el) ? rect(el) : null;
+      })(),
       stars: Array.from(document.querySelectorAll("main [aria-hidden=true]")).filter((el) => /PAGE 1/.test(el.textContent)).length,
       starAnims: Array.from(document.querySelectorAll("main [aria-hidden=true]"))
         .filter((el) => /PAGE 1/.test(el.textContent))
@@ -268,6 +279,52 @@ function scrollToActions(page) {
   });
 }
 
+/**
+ * Who gets a tap at each point of the screen now: the name of the topmost ENABLED link or button there (or null), on a
+ * grid every 2 px. Boxes over-report near shapes that are not rectangles (the round Make circle stands 3 px up over the
+ * bar's foot), so a box overlap is confirmed point by point: a point counts only if a tap there went to the other control
+ * just before AND goes to the paid control now.
+ */
+const GRID = 2;
+function ownership(page) {
+  return page.evaluate((step) => {
+    const name = (el) => (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+    const cols = Math.ceil(innerWidth / step);
+    const rows = Math.ceil(innerHeight / step);
+    const names = [];
+    const at = new Map();
+    const grid = new Array(cols * rows).fill(-1);
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const el = document.elementFromPoint(i * step + step / 2, j * step + step / 2)?.closest("a[href], button");
+        if (!el || el.disabled === true || el.getAttribute("aria-disabled") === "true") continue;
+        const n = name(el);
+        if (!at.has(n)) {
+          at.set(n, names.length);
+          names.push(n);
+        }
+        grid[j * cols + i] = at.get(n);
+      }
+    }
+    return { cols, names, grid };
+  }, GRID);
+}
+
+/** The pixels (about) in a box where a tap went to `was` before and goes to `now` after. */
+function sharedTaps(before, after, box, was, now) {
+  const w = before.names.indexOf(was);
+  const n = after.names.indexOf(now);
+  if (w < 0 || n < 0) return 0;
+  let count = 0;
+  for (let j = Math.floor(box.y / GRID); j * GRID < box.b; j++) {
+    for (let i = Math.floor(box.x / GRID); i * GRID < box.r; i++) {
+      const k = j * before.cols + i;
+      if (before.grid[k] === w && after.grid[k] === n) count++;
+    }
+  }
+  return count * GRID * GRID;
+}
+
 const boxText = (b) => `${b.label} [x${Math.round(b.x)}-${Math.round(b.r)}, y${Math.round(b.y)}-${Math.round(b.b)}]`;
 // the shared pixels of two boxes; edges that only touch (less than a pixel either way, sub-pixel layout) share none
 const area = (a, b) => {
@@ -276,59 +333,92 @@ const area = (a, b) => {
   return w >= 1 && h >= 1 ? w * h : 0;
 };
 
+/** The bottom bar's box now (viewport pixels), or null when the page has none. */
+const barBoxOf = (page) =>
+  page.evaluate(() => {
+    const b = document.querySelector("[data-bar]")?.parentElement;
+    if (!b || !b.getClientRects().length) return null;
+    const r = b.getBoundingClientRect();
+    return { x: r.left, y: r.top, r: r.right, b: r.bottom };
+  });
+
 if (transition) {
   const [from, to] = transition.split(":");
   if (!from || !to || !expectFrom) throw new Error("--transition <from>:<to> needs --expect-from <state> and --expect <state>");
   for (const theme of ["light", "dark"]) {
     for (const [w, h] of sizes) {
       const phone = w <= 820;
-      for (const where of ["top", "actions"]) {
-        const tag = `${w}-${theme}-${where}`;
-        if (from !== "-") seed(from);
-        const { ctx, page, errors } = await openPage(theme, w, h);
-        if (!(await load(page, tag))) {
-          await ctx.close();
-          continue;
-        }
-        await hideDev(page);
-        await page.waitForFunction((s) => document.querySelector("main")?.getAttribute("data-state") === s, expectFrom, { timeout: 20000 }).catch(() => {});
-        await page.waitForTimeout(800);
+      // one page per scroll position, all open at once in the old state; ONE change (a reseed, or the toggle pressed in
+      // each page without scrolling it) reaches them all, so each is measured at the scroll it had when the state changed
+      const offsets = phone ? [0, 150, 300, 450, "actions"] : [0, "actions"];
+      if (from !== "-") seed(from);
+      const ctxs = [];
+      const views = [];
+      for (const off of offsets) {
+        const tag = `${w}x${h}-${theme}-${off}`;
+        const opened = await openPage(theme, w, h);
+        ctxs.push(opened.ctx);
+        if (!(await load(opened.page, tag))) continue;
+        views.push({ ...opened, off, tag });
+      }
+      for (const v of views) {
+        await hideDev(v.page);
+        await v.page.waitForFunction((s) => document.querySelector("main")?.getAttribute("data-state") === s, expectFrom, { timeout: 20000 }).catch(() => {});
+      }
+      await views[0]?.page.waitForTimeout(800);
+      for (const v of views) {
         if (beatsOn) {
-          await page.getByRole("switch", { name: "Show page beats" }).or(page.getByLabel("Show page beats")).first().click();
-          await page.waitForTimeout(500);
+          await v.page.getByRole("switch", { name: "Show page beats" }).or(v.page.getByLabel("Show page beats")).first().click();
+          await v.page.waitForTimeout(400);
         }
-        const was = await page.evaluate(() => document.querySelector("main")?.getAttribute("data-state"));
-        check(was === expectFrom, `${tag}: before the change the page shows "${expectFrom}" (${was})`);
-        let aimed = null;
-        if (where === "actions") {
-          aimed = await scrollToActions(page);
-          await page.waitForTimeout(300);
-        }
-        const before = (await reachable(page)).filter((c) => !c.disabled);
-        await page.screenshot({ path: `${OUT}${label}-before-${tag}.png` });
-        if (to === "choose") {
-          await page.getByRole("button", { name: "Draw only part of the book" }).click();
-        } else {
-          seed(to);
-        }
-        await page.waitForFunction((s) => document.querySelector("main")?.getAttribute("data-state") === s, expect, { timeout: 20000 }).catch(() => {});
-        await page.waitForTimeout(1200);
+        const was = await v.page.evaluate(() => document.querySelector("main")?.getAttribute("data-state"));
+        check(was === expectFrom, `${v.tag}: before the change the page shows "${expectFrom}" (${was})`);
+        if (v.off === "actions") v.aimed = await scrollToActions(v.page);
+        else await v.page.evaluate((y) => window.scrollTo(0, y), v.off);
+        await v.page.waitForTimeout(250);
+        v.scrollBefore = await v.page.evaluate(() => Math.round(scrollY));
+        v.before = (await reachable(v.page)).filter((c) => !c.disabled);
+        v.barBefore = await barBoxOf(v.page);
+        v.own = await ownership(v.page);
+        if (v.off === 0 || v.off === "actions") await v.page.screenshot({ path: `${OUT}${label}-before-${v.tag}.png` });
+      }
+      if (to === "choose") {
+        for (const v of views) await v.page.evaluate(() => Array.from(document.querySelectorAll("main button")).find((b) => b.textContent.trim() === "Draw only part of the book")?.click());
+      } else {
+        seed(to);
+      }
+      for (const v of views) {
+        await v.page.waitForFunction((s) => document.querySelector("main")?.getAttribute("data-state") === s, expect, { timeout: 25000 }).catch(() => {});
+      }
+      await views[0]?.page.waitForTimeout(1200);
+      for (const v of views) {
+        const { page, tag } = v;
         const now = await page.evaluate(() => document.querySelector("main")?.getAttribute("data-state"));
         check(now === expect, `${tag}: after the change the page shows "${expect}" (${now})`);
+        const scrollAfter = await page.evaluate(() => Math.round(scrollY));
         const after = await reachable(page);
-        await page.screenshot({ path: `${OUT}${label}-after-${tag}.png` });
+        const barAfter = await barBoxOf(page);
+        const ownAfter = await ownership(page);
+        if (v.off === 0 || v.off === "actions") await page.screenshot({ path: `${OUT}${label}-after-${tag}.png` });
+        const before = v.before;
         const paidAfter = after.filter((c) => c.paid);
         const hits = [];
         for (const pb of paidAfter) {
           for (const ob of before) {
             if (ob.label === pb.label) continue;
             const a = area(pb, ob);
-            if (a > 0) hits.push({ pb, ob, a });
+            if (a <= 0) continue;
+            // a box overlap counts where a tap went to the other control just before and goes to the paid one now
+            const ov = { x: Math.max(pb.x, ob.x), r: Math.min(pb.r, ob.r), y: Math.max(pb.y, ob.y), b: Math.min(pb.b, ob.b) };
+            const shared = pb.disabled ? a : sharedTaps(v.own, ownAfter, ov, ob.label, pb.label);
+            if (shared > 0) hits.push({ pb, ob, a: shared });
+            else info(`${tag}: "${pb.label}"'s box meets "${ob.label}"'s (${Math.round(a)} px²), but no point there went to "${ob.label}" before and goes to "${pb.label}" now (point by point, every ${GRID} px)`);
           }
         }
         const enabledHits = hits.filter((x) => !x.pb.disabled);
         const offHits = hits.filter((x) => x.pb.disabled);
-        const summary = `${tag}${aimed ? ` (scrolled to "${aimed.slice(0, 30)}")` : ""}: before ${before.length ? before.map(boxText).join("; ") : "no enabled control"} | paid after ${
+        const where = `scroll ${v.scrollBefore}${scrollAfter !== v.scrollBefore ? `->${scrollAfter}` : ""}${v.aimed ? ` (old action row "${v.aimed.slice(0, 24)}")` : ""}`;
+        const summary = `${tag} [${where}]: before ${before.length ? before.filter((c) => !/^(My shelf|You|Make your own manga|PanelSummary|Settings|Feed)/.test(c.label)).map(boxText).join("; ") || "only the shelf / tab links" : "no enabled control"} | paid after ${
           paidAfter.length ? paidAfter.map((p) => `${boxText(p)}${p.disabled ? " (off)" : ""}`).join("; ") : "none in view"
         }`;
         const verdict = enabledHits.length
@@ -336,14 +426,22 @@ if (transition) {
           : "no paid control lies on another control's pixels";
         if (phone) check(enabledHits.length === 0, `${summary} => ${verdict}`);
         else info(`${summary} => ${verdict}`);
+        for (const x of offHits) info(`${tag}: turned-off "${x.pb.label}" lies on "${x.ob.label}" (${Math.round(x.a)} px²); a tap on it does nothing`);
+        // a bar that is there before and after keeps its box, so it still covers its old band
+        if (phone && v.barBefore && barAfter) {
+          const same = ["x", "y", "r", "b"].every((k) => Math.abs(v.barBefore[k] - barAfter[k]) < 0.5);
+          check(same, `${tag}: the bottom bar keeps its box (before y${Math.round(v.barBefore.y)}-${Math.round(v.barBefore.b)}, after y${Math.round(barAfter.y)}-${Math.round(barAfter.b)})`);
+        } else if (phone) {
+          info(`${tag}: bottom bar ${v.barBefore ? `y${Math.round(v.barBefore.y)}-${Math.round(v.barBefore.b)}` : "none"} before, ${barAfter ? `y${Math.round(barAfter.y)}-${Math.round(barAfter.b)}` : "none"} after`);
+        }
         // any scroll: a body control at page y [docY, docB] sits on a bar control's pixels [A.y, A.b] when the page is
         // scrolled by s with docY - s < A.b and docB - s > A.y, and the spot is not covered after the change
-        if (where === "top") {
+        if (v.off === 0) {
           const anywhere = await paidInBody(page);
-          const barBefore = before.filter((c) => c.inBar);
+          const barCtl = before.filter((c) => c.inBar);
           const risks = [];
           for (const pb of anywhere.paid.filter((c) => !c.disabled)) {
-            for (const ob of barBefore) {
+            for (const ob of barCtl) {
               if (ob.label === pb.label) continue;
               if (Math.min(pb.r, ob.r) - Math.max(pb.x, ob.x) < 1 || ob.b > anywhere.cover) continue;
               const lo = Math.max(0, pb.docY - ob.b + 1);
@@ -351,19 +449,18 @@ if (transition) {
               if (hi >= lo) risks.push(`"${pb.label}" on "${ob.label}" when scrolled ${Math.round(lo)}-${Math.round(hi)} px`);
             }
           }
-          info(`${tag}: any scroll: ${barBefore.length ? (risks.length ? risks.join("; ") : "no paid control in the body can be under the bar's old controls at any scroll") : "the bar held no enabled control before"}`);
+          info(`${tag}: any scroll: ${barCtl.length ? (risks.length ? risks.join("; ") : "no paid control in the body can be under the bar's old controls at any scroll") : "the bar held no enabled control before"}`);
         }
-        for (const x of offHits) info(`${tag}: turned-off "${x.pb.label}" lies on "${x.ob.label}" (${Math.round(x.a)} px²); a tap on it does nothing`);
-        check(errors.length === 0, `${tag}: no console errors ${errors.join(" | ").slice(0, 400)}`);
-        await ctx.close();
+        check(v.errors.length === 0, `${tag}: no console errors ${v.errors.join(" | ").slice(0, 400)}`);
       }
+      for (const c of ctxs) await c.close();
     }
   }
 }
 
 for (const theme of transition ? [] : ["light", "dark"]) {
   for (const [w, h] of sizes) {
-    const tag = `${w}-${theme}${reduced ? "-reduced" : ""}`;
+    const tag = `${w}x${h}-${theme}${reduced ? "-reduced" : ""}`;
     if (arrive) seed("drawing-start");
     const { ctx, page, errors } = await openPage(theme, w, h);
     if (!(await load(page, tag))) {
@@ -415,7 +512,25 @@ for (const theme of transition ? [] : ["light", "dark"]) {
       check(m.barItems.length > 0, `${tag}: the bar holds ${m.barItems.map((i) => `"${i.text}"`).join(", ")}`);
       // before page 1 Stop stays in the page body: the bar's place is where "Draw the pages" appears when a plan is ready
       const texts = m.barItems.map((i) => i.text);
-      if (texts.some((t) => t.startsWith("Page 1 not drawn yet"))) check(!texts.some((t) => t.startsWith("Stop")), `${tag}: before page 1 the bar holds no Stop (${texts.join(" | ")})`);
+      if (texts.some((t) => t.startsWith("Page 1 not drawn yet"))) {
+        check(!texts.some((t) => t.startsWith("Stop")), `${tag}: before page 1 the bar holds no Stop (${texts.join(" | ")})`);
+        // ... and Stop drawing is in the page body, in the first screen (above the bar, at the top of the page)
+        check(!!m.stopBody && m.stopBody.b <= Math.min(m.bar.y, m.tabbar ? m.tabbar.y : h) + 0.5, `${tag}: before page 1 Stop drawing is in the first screen (${m.stopBody ? `y${Math.round(m.stopBody.y)}-${Math.round(m.stopBody.b)}` : "not shown"}; bar top ${Math.round(m.bar.y)})`);
+      }
+    }
+    if (w <= 820) {
+      // the run states: the bar is there (the fixture's runs all have pages to read) and never holds a paid button
+      if (["drawing", "ready1", "stopped", "partial", "finished"].includes(expect)) {
+        check(!!m.bar, `${tag}: the bottom bar is there in ${expect}`);
+        const paidInBar = m.barCtl.filter((t) => PAID.test(t));
+        check(paidInBar.length === 0, `${tag}: the bar holds no paid button (${m.barCtl.join(" | ") || "nothing"})`);
+      }
+      // after the run: ONE free button in the bar (the read button), and no second read button in the body
+      if (["stopped", "partial", "finished"].includes(expect)) {
+        check(m.barCtl.length === 1 && /^(Read the|Start reading|Continue from page)/.test(m.barCtl[0] ?? ""), `${tag}: after the run the bar holds one button, the read button (${m.barCtl.join(" | ") || "nothing"})`);
+        check(m.bodyRead === 0, `${tag}: no second read button in the body (${m.bodyRead})`);
+      }
+      if (expect === "run-failed") check(!m.bar, `${tag}: no bar when there is nothing to read (run failed before any page)`);
     }
     if (expect === "ready1") check(m.stars >= 1, `${tag}: the PAGE 1 IS READY! burst is in the page body (${m.stars})`);
     if (reduced && expect === "ready1") check(m.starAnims.length === 0, `${tag}: the PAGE 1 IS READY! burst does not move with reduced motion (${m.starAnims.join(",") || "no animation"})`);

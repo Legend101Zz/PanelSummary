@@ -142,7 +142,8 @@ export function PlanReview({
 export function PlanReviewBarButton({ pending, onApprove }: { pending: Pending; onApprove: () => void }) {
   const busy = pending === "approve";
   return (
-    <Button variant="primary" size="lg" fullWidth onClick={onApprove} loading={busy} disabled={pending === "cancel"}>
+    // sm (44 px), as the run bar's buttons: the bar keeps one height from the plan to the drawing, so it covers one band
+    <Button variant="primary" size="sm" fullWidth onClick={onApprove} loading={busy} disabled={pending === "cancel"}>
       {busy ? "Starting" : "Draw the pages"}
     </Button>
   );

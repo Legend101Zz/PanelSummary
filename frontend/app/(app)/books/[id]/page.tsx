@@ -412,8 +412,10 @@ export default function BookPage() {
       : null;
 
   // On a phone the bottom bar holds the buttons and one line of status: while choosing (the ONE Generate button),
-  // while the plan waits (Draw the pages), and while the run is going (read and stop). Everywhere else the buttons are in the page.
-  const runBar = narrow && !!edition && active && !awaiting;
+  // while the plan waits (Draw the pages), while the run is going (read and stop) and, once there is something to read,
+  // after the run too (the read button only): the bar never goes away under a finger that meant Read or Stop, so a paid
+  // button in the body can never take their place. Everywhere else the buttons are in the page.
+  const runBar = narrow && !!edition && !awaiting && !!runState && (active || canRead);
   const showBar = narrow && (choosing || !!(edition && awaiting) || runBar);
   const generateInBar = narrow && choosing;
   // in the phone bar the live total right above Generate already says why it is off ("No section chosen", "500 words over
@@ -527,7 +529,18 @@ export default function BookPage() {
     );
   }
 
-  const barReadLabel = lastRead !== null && lastRead > 1 ? readLabel : pageState === "ready1" ? "Read it now" : "Read the drawn pages";
+  const barReadLabel =
+    lastRead !== null && lastRead > 1
+      ? readLabel
+      : pageState === "ready1"
+        ? "Read it now"
+        : active
+          ? "Read the drawn pages"
+          : pageState === "stopped"
+            ? acceptedCount === 1
+              ? "Read the drawn page"
+              : `Read the ${acceptedCount} drawn pages`
+            : readLabel;
 
   // The page's one polite live region. It is there from the first paint and only its text changes, so a change (page 1
   // is ready, the plan is ready, the run stopped) is announced once. The headings and the phone bar's line are not live.
@@ -594,7 +607,7 @@ export default function BookPage() {
                 <PlanReviewBarButton pending={pending} onApprove={approve} />
               </>
             ) : edition ? (
-              <RunBar edition={edition} canRead={canRead} readHref={readHref} readLabel={barReadLabel} stopping={stopping} pending={pending} onStop={stop} />
+              <RunBar edition={edition} state={runState ?? "drawing"} canRead={canRead} readHref={readHref} readLabel={barReadLabel} stopping={stopping} pending={pending} onStop={stop} />
             ) : null}
           </div>
         </BottomBar>

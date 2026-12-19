@@ -96,6 +96,8 @@ describe("words", () => {
     // `what` is the sentence without the pages kept (a phone shows the pages in the strip under the buttons)
     expect(limit.what).toBe("MiniMax says the usage limit is reached (the plan limit or a short rate limit). Nothing more was sent, so nothing more was spent.");
     expect(limit.plain.startsWith(limit.what)).toBe(true);
+    // a failure reason names no button: each place that shows it names its own (Try again, Resume drawing, ...)
+    expect(plainReason("insufficient_quota (2056)").plain).not.toMatch(/press/i);
     expect(providerStopLines({ code: "PROVIDER_AUTH" }).next).toBe("Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.");
     expect(providerStopLines({ code: "PROVIDER_UNAVAILABLE" }).next).toBe("Wait a few minutes. Then press Resume drawing.");
   });

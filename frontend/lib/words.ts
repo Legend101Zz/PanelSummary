@@ -226,7 +226,8 @@ export function providerStopLines(stop: ProviderStop, pendingPages = 0): Provide
 }
 
 const FAILURE_REASONS: [RegExp, string][] = [
-  [/usage limit|credits|token plan|insufficient_quota|\(2056\)/i, "The MiniMax plan has reached its usage limit. Wait for it to reset or add credits, then press Resume."],
+  // a reason names no button: each place that shows it names the button it shows
+  [/usage limit|credits|token plan|insufficient_quota|\(2056\)/i, "The MiniMax plan has reached its usage limit. Wait for it to reset, or add credits."],
   [/token limit|cut off|max_tokens/i, "The model ran out of room before it finished this page."],
   [/max_submits|rejected on every|every submit/i, "Each version of this page that the model wrote failed the page checks."],
   [/did not fit|overflow|balloon|lettering/i, "The text did not fit on the page."],
