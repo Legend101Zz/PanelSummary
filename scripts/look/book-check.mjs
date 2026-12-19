@@ -12,7 +12,7 @@
 // circle covers none of its buttons or its status line; on a phone the bar is there in drawing, ready1, stopped, partial and
 // finished and holds no paid button, after a run it holds one button (the read button) and the body no second one, before
 // page 1 it holds no Stop and Stop drawing is in the first screen; every link to the reader has the shape
-// /books/{id}/read?edition=...&page=...; no console errors.
+// /books/{id}/read?edition=...&page=...; every line of an estimate's text lies inside the estimate's frame; no console errors.
 // --choose presses the quiet "Draw only part of the book" first (it opens the chooser: no request is made).
 // --arrive seeds --state drawing-start, opens the page, then seeds --state drawing: page 1 arrives while the page is open
 // (the PAGE 1 IS READY! moment). It reseeds before every page it opens. With --reduced the burst must not move.
@@ -72,7 +72,8 @@
 // chooser's right column (sticky) sticks while the page scrolls; it also scrolls on, step by step, past the point where the
 // column lets go and reports whether that frame restarted the clock.
 // --line (the plain state checks): after the checks, a bare element.click() on every enabled paid button in view shows its
-// line (refused: nothing is sent), and the line checks of (d) run at every size and theme.
+// line (refused: nothing is sent), and the line checks of (d) run at every size and theme. With --choose it first ticks
+// the first section, which shows the chooser's estimate (in the narrow right column on a desktop), and checks its frame.
 // Safety, before the first press in --guard, --line and the transition proof: the API must list only the fixture's books (the
 // run stops otherwise), and a probe POST from the page must be aborted and counted by the route below (the run stops
 // otherwise). Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted; a
@@ -1679,6 +1680,39 @@ if (guard) {
   }
 }
 
+/**
+ * The estimate panel's words stay inside its frame: every line of text of each visible estimate (a <dl> in a framed box
+ * whose words say "estimate") lies within the box's inner edges. A narrow column (the desktop chooser) once pushed the
+ * values past the frame.
+ */
+async function estimateInBox(page, tag) {
+  const r = await page.evaluate(() => {
+    const past = [];
+    let panels = 0;
+    for (const dl of document.querySelectorAll("main dl")) {
+      const panel = dl.closest("section") ?? dl.parentElement;
+      if (!panel || !panel.getClientRects().length || !/estimate/i.test(`${panel.getAttribute("aria-label") ?? ""} ${panel.textContent ?? ""}`)) continue;
+      panels++;
+      const pr = panel.getBoundingClientRect();
+      const cs = getComputedStyle(panel);
+      const left = pr.left + parseFloat(cs.borderLeftWidth);
+      const right = pr.right - parseFloat(cs.borderRightWidth);
+      const walker = document.createTreeWalker(dl, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (!(n.textContent ?? "").trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        for (const b of range.getClientRects()) {
+          if (b.width && (b.right > right + 0.5 || b.left < left - 0.5)) past.push(`"${n.textContent.trim().slice(0, 24)}" x${Math.round(b.left)}-${Math.round(b.right)} (frame x${Math.round(left)}-${Math.round(right)})`);
+        }
+      }
+    }
+    return { panels, past };
+  });
+  if (r.panels) check(r.past.length === 0, `${tag}: the estimate's words stay inside its frame (${r.panels} estimate${r.past.length ? `; past it: ${r.past.join("; ")}` : ""})`);
+  return r.panels;
+}
+
 if (lineMode) await assertFixture();
 
 for (const theme of transition || guard ? [] : ["light", "dark"]) {
@@ -1764,6 +1798,7 @@ for (const theme of transition || guard ? [] : ["light", "dark"]) {
     if (reduced && expect === "ready1") check(m.starAnims.length === 0, `${tag}: the PAGE 1 IS READY! burst does not move with reduced motion (${m.starAnims.join(",") || "no animation"})`);
     await page.screenshot({ path: `${OUT}${label}-${tag}.png` });
     await page.screenshot({ path: `${OUT}${label}-${tag}-full.png`, fullPage: true });
+    await estimateInBox(page, tag);
     if (lineMode) {
       // the line-shown variant: one bare click on every enabled paid button (refused: no press began on it, and no line
       // showed before, so the guard cannot take it), then the line checks
@@ -1772,6 +1807,9 @@ for (const theme of transition || guard ? [] : ["light", "dark"]) {
       if (choose) {
         await page.locator("main input[type=checkbox]").first().check();
         await page.waitForTimeout(600);
+        // with a section chosen the chooser shows its estimate, in the narrow right column on a desktop
+        if (!(await estimateInBox(page, `${tag} chosen`))) fail(`${tag} chosen: no estimate after choosing a section`);
+        await page.screenshot({ path: `${OUT}${label}-${tag}-chosen.png` });
       }
       const names = await page.evaluate(() =>
         Array.from(document.querySelectorAll("button[data-paid]"))
