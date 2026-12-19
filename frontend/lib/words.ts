@@ -510,6 +510,84 @@ export function thinkingSent(model: string, asked: string): string {
 export const AFTER_UPLOAD = "PanelSummary reads the text and finds the sections. Then the book's page opens by itself.";
 
 // ---------------------------------------------------------------------------
+// v0.4 Add a book in the B look (design notes upload-reader-misc.md, section (a)).
+// ---------------------------------------------------------------------------
+
+export const ADD_BOOK_LEDE = "Give us a PDF and we draw it as a black-and-white manga.";
+
+export type WorksIcon = "file" | "book" | "upload" | "pages";
+
+/** "What works": the facts a PDF must meet, with the limits of the server. `soft` is the quiet second line. */
+export function whatWorks(limits: LimitValues = FALLBACK_LIMITS): { icon: WorksIcon; bold: string; soft?: string }[] {
+  return [
+    { icon: "file", bold: "A PDF with text you can select", soft: "Not a scan or photos of pages." },
+    { icon: "book", bold: "In English", soft: "Other languages come later." },
+    { icon: "upload", bold: `Up to ${limits.max_pdf_size_mb} MB` },
+    { icon: "pages", bold: `Up to ${limits.max_pdf_pages} PDF pages and ${limits.max_source_words.toLocaleString("en-US")} words`, soft: "A longer book is fine: you choose the sections to draw." },
+  ];
+}
+
+/** "What happens next" (desktop only). */
+export const WHAT_HAPPENS_NEXT: { bold: string; soft: string }[] = [
+  { bold: "We read your PDF", soft: "Takes a few seconds. The book page opens by itself." },
+  { bold: "You check the estimate", soft: "Pages, time and cost, before anything is drawn." },
+  { bold: "We draw it", soft: "You can read page 1 while the rest is drawn." },
+];
+
+/** Reading your PDF: the steps after "Uploaded". */
+export const READING_STEP_NOW = "Finding the text…";
+export const READING_STEP_WAITING = "Waiting to read the PDF";
+export const READING_STEP_NEXT = "Counting sections and words";
+export const READING_NOTE = "When it’s read, the book page opens by itself.";
+
+/** "3.1 MB" for a file size; a file under 1 MB is shown in KB. */
+export function fileSizeText(bytes: number): string {
+  return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+/** "3.1 MB · 1.9 MB sent" under the file name while a file goes up. */
+export function uploadSentText(bytes: number, fraction: number): string {
+  const sent = Math.min(1, Math.max(0, fraction)) * bytes;
+  return `${fileSizeText(bytes)} · ${fileSizeText(sent)} sent`;
+}
+
+export type UploadProblemKind = "too-large" | "no-text" | "not-pdf" | "other";
+export interface UploadProblem {
+  kind: UploadProblemKind;
+  /** The heading: what is wrong, in one line. */
+  title: string;
+  /** One sentence about this file. */
+  what: string;
+  /** What to do, one sentence. Null when the button says it already. */
+  todo: string | null;
+}
+
+const WORD_FILES: Record<string, string> = { docx: "a Word file", doc: "a Word file", txt: "a text file", rtf: "a text file", epub: "an e-book file", png: "a picture", jpg: "a picture", jpeg: "a picture" };
+
+/**
+ * The three errors of the upload screen (too large, no text, not a PDF) and the rest, as the frames word them.
+ * `message` and `next` are what useUploadFlow sets on an error phase; `failed` says which limit the file broke.
+ */
+export function uploadProblem(p: { fileName?: string; message: string; next: string | null; failed: FailedLimit | null }): UploadProblem {
+  const name = p.fileName?.trim() || null;
+  if (p.failed?.limit === "size") {
+    return { kind: "too-large", title: "This PDF is too large", what: p.message, todo: "Save a smaller copy, for example without the pictures, or split the book into parts. Then add it again." };
+  }
+  if (p.failed?.limit === "scan") {
+    return {
+      kind: "no-text",
+      title: "We couldn’t find any text",
+      what: `${name ?? "This PDF"} looks like photos of pages, so there is no text to read.`,
+      todo: "Use a PDF where you can select the text, or run this one through a text recognition (OCR) tool first.",
+    };
+  }
+  if (/ is not a PDF\.?$/.test(p.message)) {
+    const ext = name?.split(".").pop()?.toLowerCase() ?? "";
+    return { kind: "not-pdf", title: "This file is not a PDF", what: WORD_FILES[ext] && name ? `${name} is ${WORD_FILES[ext]}.` : p.message, todo: "Save it as a PDF, then add it again." };
+  }
+  return { kind: "other", title: "We couldn’t add this PDF", what: p.message, todo: p.next && p.next !== "Choose another PDF." ? p.next : null };
+}
+
+// ---------------------------------------------------------------------------
 // Release prep: server status when the drawing service is the replay worker.
 // ---------------------------------------------------------------------------
 

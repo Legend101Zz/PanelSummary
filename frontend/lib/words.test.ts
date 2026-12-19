@@ -296,3 +296,34 @@ describe("version text", () => {
     expect(w.SETTINGS_VERSION).toBe("PanelSummary v0.3. Version 0.2.0 was released on 10 October 2026.");
   });
 });
+
+describe("Add a book in the B look", () => {
+  it("lists what works with the limits of the server", async () => {
+    const w = await import("./words");
+    const items = w.whatWorks({ max_pdf_size_mb: 10, max_pdf_pages: 5, max_source_words: 1000 });
+    expect(items.map((i) => i.bold)).toEqual(["A PDF with text you can select", "In English", "Up to 10 MB", "Up to 5 PDF pages and 1,000 words"]);
+    expect(items.map((i) => i.icon)).toEqual(["file", "book", "upload", "pages"]);
+  });
+
+  it("writes a file size and the sent part of it", async () => {
+    const w = await import("./words");
+    expect(w.uploadSentText(3250585, 0.62)).toBe("3.1 MB · 1.9 MB sent");
+    expect(w.fileSizeText(2048)).toBe("2 KB");
+    expect(w.uploadSentText(1048576, 2)).toBe("1.0 MB · 1.0 MB sent");
+  });
+
+  it("words the three upload errors of the frames, and the rest", async () => {
+    const w = await import("./words");
+    const large = w.uploadProblem({ fileName: "big.pdf", message: "big.pdf is 84 MB. The limit is 60 MB.", next: "Choose a PDF of 60 MB or less.", failed: { limit: "size", fileMb: 84 } });
+    expect(large).toMatchObject({ kind: "too-large", title: "This PDF is too large", what: "big.pdf is 84 MB. The limit is 60 MB." });
+    const scan = w.uploadProblem({ fileName: "scan.pdf", message: "The PDF has no extractable text.", next: "Use a PDF with selectable text.", failed: { limit: "scan" } });
+    expect(scan).toMatchObject({ kind: "no-text", title: "We couldn’t find any text", what: "scan.pdf looks like photos of pages, so there is no text to read." });
+    const word = w.uploadProblem({ fileName: "notes.docx", message: w.notPdfText("notes.docx").replace(" Choose a .pdf file.", ""), next: "Choose a .pdf file.", failed: null });
+    expect(word).toMatchObject({ kind: "not-pdf", title: "This file is not a PDF", what: "notes.docx is a Word file.", todo: "Save it as a PDF, then add it again." });
+    expect(w.uploadProblem({ fileName: "a.xyz", message: "a.xyz is not a PDF.", next: "Choose a .pdf file.", failed: null }).what).toBe("a.xyz is not a PDF.");
+    const other = w.uploadProblem({ fileName: "a.pdf", message: "The server answered 502.", next: "Try again in a moment.", failed: null });
+    expect(other).toMatchObject({ kind: "other", what: "The server answered 502.", todo: "Try again in a moment." });
+    // a damaged file: the button already says "Choose another PDF"
+    expect(w.uploadProblem({ fileName: "a.pdf", message: "The PDF could not be read. The file may be damaged.", next: "Choose another PDF.", failed: null }).todo).toBeNull();
+  });
+});

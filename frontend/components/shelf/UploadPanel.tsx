@@ -1,57 +1,69 @@
 "use client";
 
 import { useEffect, useState, type Ref } from "react";
-import { ArrowRightIcon, Button, Card, CheckIcon, CloseIcon, DropZone, Meter, Notice, PageFrame, RetryIcon, StepList, cx, formatPercent } from "@/components/ui";
+import { ArrowRightIcon, Burst, Button, CloseIcon, DropZone, FileIcon, Meter, Notice, PageFrame, ProblemIcon, RetryIcon, Sfx, StepList, cx, formatPercent } from "@/components/ui";
 import { CoverSvg, useFirstPage } from "@/components/CoverArt";
 import { listBooks, type LibraryBook } from "@/lib/api";
 import { useNow } from "@/lib/hooks";
-import { ALREADY_ON_SHELF, UPLOAD_SLOW_TEXT, limitChips, plural, type LimitValues } from "@/lib/words";
+import { ALREADY_ON_SHELF, READING_NOTE, READING_STEP_NEXT, READING_STEP_NOW, READING_STEP_WAITING, UPLOAD_SLOW_TEXT, fileSizeText, limitsSentence, plural, uploadProblem, uploadSentText, type LimitValues } from "@/lib/words";
 import type { UploadFlow } from "./useUploadFlow";
-import styles from "./shelf.module.css";
+import styles from "./add.module.css";
 
-/** The drop zone while nothing runs. While a file goes up, it is the three-step progress card with a cancel. */
-export function UploadPanel({ flow, limits, title, className }: { flow: UploadFlow; limits?: LimitValues; title?: string; className?: string }) {
+/**
+ * The page always holds exactly one file input (a test hook). While a file is being handled it is off, and it is out of
+ * the way of a keyboard: the zone has no "Choose a PDF" then.
+ */
+function SpareInput() {
+  return <input className={styles.sr} type="file" accept="application/pdf,.pdf" disabled tabIndex={-1} aria-hidden="true" />;
+}
+
+/** The zone while nothing runs (idle, and an error). While a file goes up or is read, it is the busy zone; a book that is already there has its own. */
+export function UploadPanel({ flow, limits, limitsLine = true, className, title }: { flow: UploadFlow; limits?: LimitValues; /** The limits in one sentence under the zone. Add a book has its own "What works" panel and turns it off. */ limitsLine?: boolean; title?: string; className?: string }) {
   const { phase } = flow;
   if (phase.kind === "idle" || phase.kind === "error") {
-    const failed = phase.kind === "error" ? phase.failed : null;
+    const problem = phase.kind === "error" && !phase.offline ? uploadProblem({ fileName: phase.file?.name, message: phase.message, next: phase.next, failed: phase.failed }) : null;
     return (
-      <DropZone
-        // the zone stays dashed in the error state (a solid card would read as another screen)
-        className={cx(styles.zoneDashed, className)}
-        title={title}
-        subtitle="or choose it from your computer"
-        // the offline sentence is shown once, by the OfflineGate banner of the screen
-        error={
-          phase.kind === "error" && !phase.offline ? (
-            <>
-              <span className={styles.errTitle}>{phase.message}</span>
-              {phase.next ? <span className={styles.errNext}>{phase.next}</span> : null}
-            </>
-          ) : undefined
-        }
-        errorActions={
-          phase.kind === "error" && !phase.offline && phase.retry ? (
-            <Button variant="primary" size="md" iconStart={<RetryIcon size={20} />} onClick={flow.again}>
-              Try again
-            </Button>
-          ) : undefined
-        }
-        onFile={(file) => flow.start(file)}
-        hint={
-          <span className={cx(styles.limits, phase.kind === "error" && !phase.offline ? styles.limitsLeft : undefined)}>
-            {limitChips(limits, failed).map((c) => (
-              <span key={c.text} className={c.failed ? styles.chipFailed : styles.chip}>
-                {c.failed ? <CloseIcon size={14} /> : <CheckIcon size={14} />}
-                {c.text}
-              </span>
-            ))}
-          </span>
-        }
-      />
+      <div className={styles.zoneWrap}>
+        <DropZone
+          className={className}
+          title={title}
+          buttonLabel={problem ? "Choose another PDF" : undefined}
+          onFile={(file) => flow.start(file)}
+          // the offline sentence is shown once, by the OfflineGate banner of the screen
+          error={
+            problem ? (
+              <>
+                <div className={styles.errHead}>
+                  <span className={styles.hatch} aria-hidden="true">
+                    <ProblemIcon size={34} />
+                  </span>
+                  <Sfx text="?!" size={48} className={styles.wide} />
+                  <Sfx text="?!" size={38} className={styles.narrow} />
+                </div>
+                <h2 className={styles.errTitle}>{problem.title}</h2>
+                <p className={styles.errText}>{problem.what}</p>
+                {problem.todo ? (
+                  <p className={styles.errText}>
+                    <b>What to do:</b> {problem.todo}
+                  </p>
+                ) : null}
+              </>
+            ) : undefined
+          }
+          errorActions={
+            problem && phase.kind === "error" && phase.retry ? (
+              <Button variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={flow.again} data-main-action="">
+                Try again
+              </Button>
+            ) : undefined
+          }
+        />
+        {limitsLine ? <p className={styles.limitsLine}>{limitsSentence(limits)}</p> : null}
+      </div>
     );
   }
   if (phase.kind === "done" && phase.already) return <AlreadyOnShelf bookId={phase.bookId} onOther={flow.reset} className={className} />;
-  return <Progress flow={flow} className={className} />;
+  return <Busy flow={flow} className={className} />;
 }
 
 /** "Already on the shelf": one short line, the cover and "Open the book". No silent move. */
@@ -69,9 +81,12 @@ function AlreadyOnShelf({ bookId, onOther, className }: { bookId: string; onOthe
   const edition = book?.latest_edition;
   const { ref, svg } = useFirstPage(edition?.id, !!edition && edition.pages_accepted > 0);
   return (
-    <Card className={className}>
-      <div className={styles.already} ref={ref as unknown as Ref<HTMLDivElement>}>
-        <p className={styles.alreadyLine}>{ALREADY_ON_SHELF}</p>
+    <section className={cx(styles.zoneCard, className)} data-zone="already" ref={ref as unknown as Ref<HTMLElement>}>
+      <SpareInput />
+      <div className={styles.already}>
+        <p className={styles.alreadyLine} role="status">
+          {ALREADY_ON_SHELF}
+        </p>
         <div className={styles.alreadyRow}>
           <div className={styles.alreadyCover}>
             <PageFrame state={svg ? "drawn" : "blank"} variant="cover">
@@ -85,7 +100,7 @@ function AlreadyOnShelf({ bookId, onOther, className }: { bookId: string; onOthe
           </div>
         </div>
         <div className={styles.alreadyActions}>
-          <Button variant="primary" size="md" href={`/books/${bookId}`} iconEnd={<ArrowRightIcon size={20} />}>
+          <Button variant="primary" size="lg" href={`/books/${bookId}`} iconEnd={<ArrowRightIcon size={22} />} data-main-action="">
             Open the book
           </Button>
           <button type="button" className={styles.otherLink} onClick={onOther}>
@@ -93,45 +108,73 @@ function AlreadyOnShelf({ bookId, onOther, className }: { bookId: string; onOthe
           </button>
         </div>
       </div>
-    </Card>
+    </section>
   );
 }
 
-function Progress({ flow, className }: { flow: UploadFlow; className?: string }) {
+/**
+ * A file goes up, or the PDF is read. One live region for both (React keeps it between the two), so a change is announced.
+ * The percent and the sent size are hidden from a screen reader: the progress bar says them without a chatter.
+ */
+function Busy({ flow, className }: { flow: UploadFlow; className?: string }) {
   const phase = flow.phase;
   const now = useNow(1000, phase.kind === "reading");
   if (phase.kind === "idle" || phase.kind === "error") return null;
+  const uploading = phase.kind === "uploading";
   const reading = phase.kind === "reading";
-  const size = `${(phase.file.size / 1048576).toFixed(1)} MB`;
   const waiting = reading && (!phase.job || phase.job.status === "queued");
   const slow = reading && waiting && now - phase.since > 20000;
-  const pct = phase.kind === "uploading" ? formatPercent(phase.fraction) : "";
-  const steps = [
-    {
-      label: phase.kind === "uploading" ? `Uploading, ${pct}` : "Uploaded",
-      detail: phase.kind === "uploading" ? <Meter label="Upload" valueText={`${pct} of ${size}`} fraction={phase.fraction} /> : undefined,
-    },
-    {
-      label: phase.kind === "done" ? phase.summary : reading ? (waiting ? "Waiting to read the PDF" : phase.job?.message || "Reading the PDF") : "Read the text and find the sections",
-      detail: slow ? <Notice tone="wait">{UPLOAD_SLOW_TEXT}</Notice> : undefined,
-    },
-    { label: phase.kind === "done" ? "Opening the book" : "Open the book" },
-  ];
-  const current = phase.kind === "uploading" ? 0 : reading ? 1 : 2;
+  const name = phase.file.name;
+  const pct = uploading ? formatPercent(phase.fraction) : "";
+
   return (
-    <Card className={className}>
-      <div className={styles.progress} aria-live="polite">
-        <p className={styles.fileName}>{phase.file.name}</p>
-        <p className={styles.fileSize}>{size}</p>
-        <StepList steps={steps} current={current} numbered />
-        {phase.kind === "uploading" ? (
-          <Button variant="quiet" size="sm" onClick={flow.cancel}>
-            Cancel upload
+    <section className={cx(styles.zoneCard, uploading ? styles.zoneUp : styles.zoneRead, className)} data-zone={uploading ? "uploading" : "reading"} role="status">
+      <SpareInput />
+      {uploading ? (
+        <div className={styles.up}>
+          <div className={styles.upFile}>
+            <span className={styles.upTile} aria-hidden="true">
+              <FileIcon size={30} strokeWidth={2} />
+            </span>
+            <span className={styles.upName}>
+              <b className={styles.upBold}>{name}</b>
+              <span className={styles.soft} aria-hidden="true">
+                {uploadSentText(phase.file.size, phase.fraction)}
+              </span>
+            </span>
+          </div>
+          <p className={styles.upHead}>
+            <span>Uploading</span>
+            <span className={styles.percent} aria-hidden="true">
+              {pct}
+            </span>
+          </p>
+          <Meter bare label={`Uploading ${name}`} valueText={`${pct} of ${fileSizeText(phase.file.size)}`} fraction={phase.fraction} />
+          <Button variant="secondary" size="sm" className={styles.cancel} iconStart={<CloseIcon size={18} strokeWidth={3} />} accessibleName="Cancel upload" onClick={flow.cancel}>
+            Cancel
           </Button>
-        ) : (
-          <p className={styles.leave}>{phase.kind === "reading" ? "You can leave this page. The book stays on your shelf." : ""}</p>
-        )}
-      </div>
-    </Card>
+        </div>
+      ) : (
+        <>
+          <Burst size={1100} className={styles.readBurst} />
+          <div className={styles.read}>
+            <Sfx text="FLIP FLIP" size={30} tilt={-5} className={styles.wide} />
+            <Sfx text="FLIP FLIP" size={24} tilt={-5} className={styles.narrow} />
+            <p className={styles.readTitle}>Reading your PDF</p>
+            <StepList
+              className={styles.steps}
+              current={phase.kind === "done" ? 3 : 1}
+              steps={[
+                { label: "Uploaded" },
+                { label: phase.kind === "done" ? "Found the text" : waiting ? READING_STEP_WAITING : READING_STEP_NOW },
+                { label: phase.kind === "done" ? "Counted sections and words" : READING_STEP_NEXT },
+              ]}
+            />
+            {slow ? <Notice tone="wait">{UPLOAD_SLOW_TEXT}</Notice> : null}
+            <p className={styles.readNote}>{phase.kind === "done" ? `${phase.summary} Opening the book.` : READING_NOTE}</p>
+          </div>
+        </>
+      )}
+    </section>
   );
 }

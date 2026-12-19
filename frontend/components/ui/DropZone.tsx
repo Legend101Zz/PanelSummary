@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState } from "react";
 import type { DragEvent, ReactNode } from "react";
-import { FileIcon, ProblemIcon, UploadIcon } from "./icons";
+import { FileIcon, UploadIcon } from "./icons";
 import { Burst, Starburst } from "./Sfx";
 import { cx } from "./cx";
 import motifs from "./motifs.module.css";
@@ -11,34 +11,45 @@ import styles from "./DropZone.module.css";
 export interface DropZoneProps {
   /** Called with the first file, from a drop or from the chooser. `extra` is how many more files were dropped (they are ignored). */
   onFile: (file: File, info: { extra: number }) => void;
-  /** An error block at the top. It replaces the zone's text; the chooser stays in the page. */
+  /** The error layout of a screen, set inside the zone (role="alert"). The chooser stays in the page, after it. */
   error?: ReactNode;
   disabled?: boolean;
+  /** The title on a desktop; `phoneTitle` is the title on a phone ("Add a PDF"). */
   title?: string;
-  /** A quiet line under the title, before the button ("or choose it from your computer"). */
+  phoneTitle?: string;
+  /** The line under the title: "or" on a desktop, `phoneSubtitle` on a phone. */
   subtitle?: string;
+  phoneSubtitle?: string;
   buttonLabel?: string;
-  /** Buttons that come before "Choose a PDF" in the error state (a primary "Try again"). "Choose a PDF" then turns secondary. */
+  /** Buttons that come before the chooser in the error state (the orange "Try again"). The chooser then turns secondary. */
   errorActions?: ReactNode;
-  /** The hint under the button. Default says what a PDF must be. */
-  hint?: ReactNode;
   accept?: string;
   className?: string;
 }
 
-const DEFAULT_HINT = "Selectable text, not a scan. English. Up to 60 MB, 75 PDF pages and 17,500 words.";
-
 /**
- * The drop place (design B drop zone): a dashed ink edge on screen tone with faint speed lines, a tilted file tile
- * and the orange "Choose a PDF". A REAL <input type="file"> sits inside (visually hidden), so a click, a keyboard
- * press and a test script all use it. Drag-over: the edge turns solid, the zone fills with sky blue, lifts a little
- * and shouts DROP!, and the title says "Drop to add". Several files: the first is used and the zone says so.
+ * The drop place (design B drop zone): a thick dashed ink edge on screen tone with faint speed lines, a tilted file tile
+ * and the orange "Choose a PDF". A REAL <input type="file"> sits inside the label (visually hidden), so a click, a keyboard
+ * press and a test script all use it. Drag-over: the edge turns solid, the zone fills with sky blue, lifts a little and
+ * shouts DROP!. A browser does not tell the name of a file that is still being dragged, so the zone does not show one.
+ * Several files: the first is used and the zone says so. With `error` the zone holds the error layout of the screen.
  */
-export function DropZone({ onFile, error, disabled = false, title = "Drop a PDF here", subtitle, buttonLabel = "Choose a PDF", hint = DEFAULT_HINT, accept = "application/pdf", className, errorActions }: DropZoneProps) {
+export function DropZone({
+  onFile,
+  error,
+  disabled = false,
+  title = "Drop a PDF here",
+  phoneTitle = "Add a PDF",
+  subtitle = "or",
+  phoneSubtitle = "From your files. You can also drop one here.",
+  buttonLabel = "Choose a PDF",
+  accept = "application/pdf,.pdf",
+  className,
+  errorActions,
+}: DropZoneProps) {
   const [over, setOver] = useState(false);
   const [extra, setExtra] = useState(0);
   const depth = useRef(0);
-  const inputRef = useRef<HTMLInputElement>(null);
   const noteId = useId();
 
   const take = (files: FileList | File[] | null | undefined) => {
@@ -69,10 +80,10 @@ export function DropZone({ onFile, error, disabled = false, title = "Drop a PDF 
     take(e.dataTransfer?.files);
   };
 
+  const secondary = Boolean(error && errorActions);
   const chooser = (
-    <label className={cx(styles.choose, error && errorActions ? styles.chooseSecondary : undefined)} aria-disabled={disabled || undefined}>
+    <label className={cx(styles.choose, secondary && styles.chooseSecondary)} aria-disabled={disabled || undefined} data-main-action={secondary ? undefined : ""}>
       <input
-        ref={inputRef}
         className={styles.input}
         type="file"
         accept={accept}
@@ -83,7 +94,7 @@ export function DropZone({ onFile, error, disabled = false, title = "Drop a PDF 
           e.target.value = "";
         }}
       />
-      <UploadIcon size={20} />
+      <UploadIcon size={22} strokeWidth={2.4} />
       {buttonLabel}
     </label>
   );
@@ -92,40 +103,54 @@ export function DropZone({ onFile, error, disabled = false, title = "Drop a PDF 
       {`You dropped ${extra + 1} files. Only the first one is added.`}
     </p>
   ) : null;
+  const zone = over ? "over" : error ? "error" : "idle";
 
   return (
-    <div className={cx(styles.zone, !error && motifs.tone, over && styles.over, error ? styles.hasError : undefined, className)} onDragEnter={onDragEnter} onDragLeave={onDragLeave} onDragOver={onDragOver} onDrop={onDrop}>
-      {error ? (
+    <div className={cx(styles.zone, zone === "idle" && motifs.tone, zone === "over" && styles.over, zone === "error" && styles.hasError, className)} data-zone={zone} onDragEnter={onDragEnter} onDragLeave={onDragLeave} onDragOver={onDragOver} onDrop={onDrop}>
+      {/* The screen-reader line for a file over the zone. It is always in the page, so a change in it is announced. */}
+      <p className={styles.srv} role="status">
+        {over ? "A file is over the drop zone. Let go to add it. If you drop more than one, only the first is added." : ""}
+      </p>
+      {over ? (
         <>
-          <div className={styles.errorBlock} role="alert">
-            <ProblemIcon size={22} />
-            <span>{error}</span>
-          </div>
-          <div className={styles.errorBody}>
-            {errorActions ? (
-              <div className={styles.errorActions}>
-                {errorActions}
-                {chooser}
-              </div>
-            ) : (
-              chooser
-            )}
-            {extraNote}
-            <p className={styles.hint}>{hint}</p>
+          <Burst size={1100} />
+          <Starburst text="DROP!" colour="sky" size={44} width={250} height={170} pop className={styles.drop} />
+          <div className={styles.stack}>
+            <span className={cx(styles.tile, styles.tileOver)} aria-hidden="true">
+              <FileIcon size={56} strokeWidth={2} />
+            </span>
+            <p className={styles.title}>Let go to add it</p>
+            {/* the chooser (and its input) stays in the page while a file is over; only its look is gone */}
+            <div className={styles.gone}>{chooser}</div>
           </div>
         </>
+      ) : error ? (
+        <div className={styles.errorStack} role="alert">
+          {error}
+          <div className={styles.errorActions}>
+            {errorActions}
+            {chooser}
+          </div>
+          {extraNote}
+        </div>
       ) : (
         <>
-          <Burst size={1000} className={over ? undefined : styles.burstIdle} />
-          {over ? <Starburst text="DROP!" colour="sky" size={44} width={250} height={170} className={styles.drop} /> : null}
-          <span className={styles.tile} aria-hidden="true">
-            <FileIcon size={38} strokeWidth={2} />
-          </span>
-          <p className={styles.title}>{over ? "Drop to add" : title}</p>
-          {subtitle && !over ? <p className={styles.sub}>{subtitle}</p> : null}
-          {chooser}
-          {extraNote}
-          <p className={styles.hint}>{over ? "If you drop more than one file, only the first is added." : hint}</p>
+          <Burst size={1100} className={styles.burstIdle} />
+          <div className={styles.stack}>
+            <span className={styles.tile} aria-hidden="true">
+              <FileIcon size={48} strokeWidth={2} className={styles.tileIcon} />
+            </span>
+            <p className={styles.title}>
+              <span className={styles.wide}>{title}</span>
+              <span className={styles.narrow}>{phoneTitle}</span>
+            </p>
+            <p className={styles.sub}>
+              <span className={styles.wide}>{subtitle}</span>
+              <span className={styles.narrow}>{phoneSubtitle}</span>
+            </p>
+            {chooser}
+            {extraNote}
+          </div>
         </>
       )}
     </div>

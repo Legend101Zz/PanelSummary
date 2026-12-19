@@ -1,0 +1,480 @@
+// Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh` (README-local.md). From the repo root:
+//   node scripts/look/upload-check.mjs [label] [--upload] [--reduced] [--only state1,state2]
+// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_API (default http://127.0.0.1:8000), LOOK_OUT (screenshots; default the temp dir),
+//      LOOK_PDF (the PDF of --upload; default the Civil Disobedience PDF of the scratch folder).
+//
+// Opens /upload at 1440x900, 390x844 and 390x664, light and dark, in every state of the screen, takes a screenshot of each
+// (and, on a phone, one scrolled to the foot), and checks: no sideways scroll; exactly one input[type=file] in the DOM; the title
+// "Add a book" (one h1); a visible "Choose a PDF" / "Choose another PDF" control in the states that have it; at most one orange
+// control; every link, button and label at least 44 px; no text under 14 px; on a phone nothing is covered by the tab bar; the live
+// regions and roles of the state; no console errors. It also presses Tab, Enter and Space on the "Choose a PDF" control
+// (a file chooser must open) and reads its focus ring, and (with --reduced) checks that the DROP! burst does not pop.
+//
+// How each state is made, with no code path in the app for it:
+//   idle, drag, focus   the page as it is; the drag is dispatched in the page (dragenter with a DataTransfer).
+//   uploading           the page's XMLHttpRequest.send is wrapped in the page for the upload: it sends nothing and reports 62 %.
+//   reading             the one upload POST is answered by the script (the book id of the fixture and a job id), the job polls get "running".
+//   no-text             the same, and the job polls get "failed" with the parser's text.
+//   too-large, not-pdf  a small file made in the script (a sparse 84 MB file, a .docx): the page refuses them before any request.
+//   server-error        the one upload POST is answered with 502.   offline: the GET /status is aborted.
+//   already             the upload POST is answered with the fixture book as "parsed" (or the real answer with --upload).
+// Only with --upload: the PDF is really uploaded (the one POST to /upload is let through; nothing else): once as it is, once as a
+// copy with a few bytes added (a new book of the fixture database, parsed on this computer, no model call). The script stops at the book page.
+//
+// Every request that is not a GET or a HEAD is aborted before it leaves the browser, counted and reported, EXCEPT the POST to
+// {API}/upload while --upload is set and the state is a real upload. The route is on the context before any page exists.
+import { createRequire } from "node:module";
+import { copyFileSync, appendFileSync, mkdtempSync, mkdirSync, rmSync, truncateSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+const require = createRequire(new URL("../../package.json", import.meta.url));
+const { chromium } = require("playwright-core");
+
+const args = process.argv.slice(2);
+const label = args.find((a) => !a.startsWith("--") && args[args.indexOf(a) - 1] !== "--only") ?? "upload";
+const REAL = args.includes("--upload");
+const reduced = args.includes("--reduced");
+const onlyArg = args.indexOf("--only") >= 0 ? args[args.indexOf("--only") + 1] : null;
+const only = onlyArg ? new Set(onlyArg.split(",")) : null;
+const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
+const API = (process.env.LOOK_API ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
+const PDF = process.env.LOOK_PDF ?? "/Volumes/Mrigesh SSD/Book-Reel-scratch/books/civil-disobedience.pdf";
+const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
+mkdirSync(OUT, { recursive: true });
+const SCRATCH = mkdtempSync(join(tmpdir(), "upload-check-"));
+const FIXTURE_BOOK = "fa51abc2f62e287bf07874c3"; // Civil Disobedience, parsed, in the fixture seed
+const FAKE_BOOK = "0000000000000000000000a1";
+const FAKE_JOB = "0000000000000000000000b1";
+
+const results = [];
+const fail = (m) => results.push("FAIL " + m);
+const info = (m) => results.push("info " + m);
+const ok = (m) => results.push("ok   " + m);
+const check = (c, m) => (c ? ok(m) : fail(m));
+/** What the route did with the requests that would change something. */
+const net = { aborted: [], allowed: 0, simulated: 0, reachedNetwork: 0 };
+/** Requests the script answered itself: they are "finished" for the browser but never left it. */
+const answered = new WeakSet();
+
+const sizes = [
+  [1440, 900],
+  [390, 844],
+  [390, 664],
+];
+const themes = ["light", "dark"];
+
+const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "content-type": "application/json" };
+const json = (body, status = 200) => ({ status, headers: cors, body: JSON.stringify(body) });
+const bookBody = (id, status, error = null) => ({ id, title: "x", author: "", status, error, page_count: 0, word_count: 0, section_count: 0, parser: "pymupdf", parse_job_id: FAKE_JOB, created_at: "2026-12-19T00:00:00Z", sections: [] });
+const jobBody = (status, over = {}) => ({ id: FAKE_JOB, kind: "parse", status, stage: "parse", done: 0, total: 0, message: "", error: null, events: [], created_at: "2026-12-19T00:00:00Z", finished_at: null, ...over });
+
+/** A new context for one page. `sim` says what the script answers itself; everything else that changes something is aborted. */
+async function openPage(browser, theme, w, h, sim) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: reduced ? "reduce" : "no-preference", deviceScaleFactor: 1, serviceWorkers: "block" });
+  ctx.on("requestfinished", (req) => {
+    if (req.method() === "GET" || req.method() === "HEAD" || answered.has(req)) return;
+    net.reachedNetwork++;
+    const u = new URL(req.url());
+    if (!(REAL && sim.real && req.method() === "POST" && u.origin === API && u.pathname === "/upload")) fail(`a ${req.method()} reached the network: ${req.url()}`);
+  });
+  await ctx.route("**/*", async (route) => {
+    const req = route.request();
+    const m = req.method();
+    const u = new URL(req.url());
+    if (m === "GET" || m === "HEAD") {
+      if (sim.statusDown && u.pathname === "/status") return route.abort();
+      if (sim.job && /^\/jobs\//.test(u.pathname)) return route.fulfill(json(sim.job));
+      if (sim.book && u.pathname === `/books/${FAKE_BOOK}`) return route.fulfill(json(sim.book));
+      return route.continue();
+    }
+    const isUpload = m === "POST" && u.origin === API && u.pathname === "/upload";
+    if (isUpload && sim.upload) {
+      net.simulated++;
+      answered.add(req);
+      return route.fulfill(typeof sim.upload === "function" ? sim.upload() : sim.upload);
+    }
+    if (isUpload && REAL && sim.real) {
+      net.allowed++;
+      return route.continue();
+    }
+    net.aborted.push(`${m} ${req.url()}`);
+    return route.abort();
+  });
+  await ctx.addInitScript((t) => {
+    try {
+      localStorage.setItem("ps-theme", t);
+    } catch {}
+    // "uploading": the upload of the page is held at a fraction. Nothing is sent. (window.__hold is set by the script.)
+    const open = XMLHttpRequest.prototype.open;
+    const send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      this.__upload = String(url).endsWith("/upload");
+      return open.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+      if (this.__upload && typeof window.__hold === "number") {
+        const total = body instanceof FormData ? (body.get("file")?.size ?? 1000) : 1000;
+        const xhr = this;
+        setTimeout(() => xhr.upload.dispatchEvent(new ProgressEvent("progress", { lengthComputable: true, loaded: Math.round(total * window.__hold), total })), 30);
+        return;
+      }
+      return send.apply(this, arguments);
+    };
+  }, theme);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("console", (m) => {
+    if (m.type() === "error" && !/Failed to load resource|404|ERR_FAILED|net::/.test(m.text())) errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(String(e)));
+  return { ctx, page, errors };
+}
+
+const hideDev = (page) => page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
+
+/** Everything the checks read, in one pass over the page. */
+function measure(page) {
+  return page.evaluate(() => {
+    const visible = (el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2 || !el.getClientRects().length) return false;
+      const cs = getComputedStyle(el);
+      return cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0;
+    };
+    const main = document.querySelector("main");
+    const tabbar = document.querySelector('nav[aria-label="Tabs"]');
+    const tabTop = tabbar && visible(tabbar) ? tabbar.getBoundingClientRect().top : null;
+    const controls = Array.from(document.querySelectorAll("main a[href], main button, main label")).filter(visible);
+    const orange = Array.from(document.querySelectorAll("main *")).filter((el) => visible(el) && getComputedStyle(el).backgroundColor === "rgb(242, 107, 29)");
+    // the smallest text of the screen itself (text nodes whose element is visible; the rail and the tab bar are the shell's)
+    let minFont = 99;
+    let minFontText = "";
+    const walker = document.createTreeWalker(document.getElementById("app-content") ?? document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const t = n.textContent.trim();
+      const el = n.parentElement;
+      if (!t || !el || !visible(el) || el.closest("script,style,nextjs-portal")) continue;
+      const fs = parseFloat(getComputedStyle(el).fontSize);
+      if (fs < minFont) {
+        minFont = fs;
+        minFontText = t.slice(0, 40);
+      }
+    }
+    // everything a tap can reach in the viewport must not be under the tab bar
+    const covered = controls
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.bottom <= 0 || r.top >= innerHeight || (tabTop !== null && r.top >= tabTop)) return false;
+        const cx = Math.min(innerWidth - 1, Math.max(0, (r.left + r.right) / 2));
+        const cy = Math.min(tabTop !== null ? tabTop - 1 : innerHeight - 1, Math.max(0, (r.top + r.bottom) / 2));
+        const top = document.elementFromPoint(cx, cy);
+        return !(top && (top === el || el.contains(top) || top.contains(el)));
+      })
+      .map((el) => (el.textContent ?? "").trim().slice(0, 30));
+    const lastBottom = main ? Math.max(...Array.from(main.querySelectorAll("*")).filter((el) => visible(el) && !el.closest("[aria-hidden=true]")).map((el) => el.getBoundingClientRect().bottom), 0) : 0;
+    return {
+      scrollW: document.documentElement.scrollWidth,
+      vw: innerWidth,
+      inputs: document.querySelectorAll('input[type="file"]').length,
+      inputDisabled: document.querySelector('input[type="file"]')?.disabled ?? null,
+      inputAccept: document.querySelector('input[type="file"]')?.getAttribute("accept") ?? null,
+      h1: Array.from(document.querySelectorAll("h1")).map((h) => h.textContent.trim()),
+      choose: controls.filter((el) => /^Choose (a|another) PDF$/.test((el.textContent ?? "").trim())).map((el) => el.textContent.trim()),
+      orange: orange.map((el) => (el.textContent ?? "").trim().slice(0, 30)),
+      small: controls.filter((el) => Math.min(el.getBoundingClientRect().width, el.getBoundingClientRect().height) < 44).map((el) => `${(el.textContent ?? "").trim().slice(0, 24)} ${Math.round(el.getBoundingClientRect().width)}x${Math.round(el.getBoundingClientRect().height)}`),
+      minFont,
+      minFontText,
+      covered,
+      tabTop,
+      docH: document.documentElement.scrollHeight,
+      lastBottom,
+      alerts: document.querySelectorAll('[role="alert"]').length,
+      statuses: Array.from(document.querySelectorAll('[role="status"]')).map((el) => (el.textContent ?? "").trim().slice(0, 60)),
+      bars: Array.from(document.querySelectorAll('[role="progressbar"]')).map((el) => ({ label: el.getAttribute("aria-label"), now: el.getAttribute("aria-valuenow"), text: el.getAttribute("aria-valuetext") })),
+      text: document.body.innerText,
+      zone: document.querySelector("[data-zone]")?.getAttribute("data-zone") ?? null,
+      works: !!document.getElementById("works-h") && visible(document.getElementById("works-h")),
+      next: !!document.getElementById("next-h") && visible(document.getElementById("next-h")),
+      chapter: Array.from(document.querySelectorAll("main h2")).filter(visible).map((h) => h.textContent.trim()),
+    };
+  });
+}
+
+const file = (name, bytes, type = "application/pdf") => ({ name, mimeType: type, buffer: Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(bytes, 0x20)]) });
+
+/** The states. `make` brings the page to the state; `want` is text that must show; `choose` says whether the chooser must be visible. */
+const STATES = [
+  {
+    name: "idle",
+    choose: true,
+    want: ["Add a book", "Give us a PDF and we draw it as a black-and-white manga.", "What works", "A PDF with text you can select", "Up to 60 MB"],
+    make: async () => {},
+  },
+  {
+    name: "drag",
+    desktopOnly: true,
+    choose: false,
+    want: ["Let go to add it"],
+    make: async (page) => {
+      await page.evaluate(() => {
+        const zone = document.querySelector("[data-zone]");
+        const dt = new DataTransfer();
+        zone.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        zone.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      });
+      await page.waitForSelector('[data-zone="over"]');
+    },
+  },
+  {
+    name: "uploading",
+    choose: false,
+    want: ["Uploading", "62%", "3.1 MB · 1.9 MB sent", "four-tales.pdf", "Cancel"],
+    sim: () => ({}),
+    make: async (page) => {
+      await page.evaluate(() => (window.__hold = 0.62));
+      await page.setInputFiles('input[type="file"]', file("four-tales.pdf", 3250585 - 9));
+      await page.waitForSelector('[data-zone="uploading"] [role="progressbar"][aria-valuenow="62"]');
+    },
+  },
+  {
+    name: "reading",
+    choose: false,
+    want: ["Reading your PDF", "Uploaded", "Finding the text…", "Counting sections and words", "When it’s read, the book page opens by itself."],
+    sim: () => ({ upload: json({ book: bookBody(FAKE_BOOK, "uploaded"), job_id: FAKE_JOB, cached: false }), job: jobBody("running", { message: "Reading page 3 of 22" }) }),
+    make: async (page) => {
+      await page.setInputFiles('input[type="file"]', file("four-tales.pdf", 3250585 - 9));
+      await page.waitForSelector('[data-zone="reading"]');
+      await page.waitForFunction(() => document.body.innerText.includes("Finding the text"));
+    },
+  },
+  {
+    name: "too-large",
+    choose: true,
+    want: ["This PDF is too large", "four-tales-illustrated.pdf is 84 MB. The limit is 60 MB.", "What to do:", "Save a smaller copy, for example without the pictures, or split the book into parts. Then add it again."],
+    alert: true,
+    make: async (page) => {
+      const p = join(SCRATCH, "four-tales-illustrated.pdf");
+      writeFileSync(p, "%PDF-1.4\n");
+      truncateSync(p, 84 * 1048576);
+      await page.setInputFiles('input[type="file"]', p);
+      await page.waitForSelector('[role="alert"]');
+    },
+  },
+  {
+    name: "no-text",
+    choose: true,
+    want: ["We couldn’t find any text", "jataka-tales-scan.pdf looks like photos of pages, so there is no text to read.", "What to do:", "Use a PDF where you can select the text, or run this one through a text recognition (OCR) tool first."],
+    alert: true,
+    sim: () => ({
+      upload: json({ book: bookBody(FAKE_BOOK, "uploaded"), job_id: FAKE_JOB, cached: false }),
+      job: jobBody("failed", { error: "The PDF has no extractable text.", message: "The PDF has no extractable text." }),
+      book: bookBody(FAKE_BOOK, "failed", "The PDF has no extractable text."),
+    }),
+    make: async (page) => {
+      await page.setInputFiles('input[type="file"]', file("jataka-tales-scan.pdf", 4000));
+      await page.waitForSelector('[role="alert"]', { timeout: 15000 });
+    },
+  },
+  {
+    name: "not-pdf",
+    choose: true,
+    want: ["This file is not a PDF", "story-notes.docx is a Word file.", "What to do:", "Save it as a PDF, then add it again."],
+    alert: true,
+    make: async (page) => {
+      await page.setInputFiles('input[type="file"]', file("story-notes.docx", 2000, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
+      await page.waitForSelector('[role="alert"]');
+    },
+  },
+  {
+    name: "server-error",
+    choose: true,
+    want: ["We couldn’t add this PDF", "The server answered 502.", "Try again in a moment.", "Try again"],
+    alert: true,
+    sim: () => ({ upload: json({}, 502) }),
+    make: async (page) => {
+      await page.setInputFiles('input[type="file"]', file("four-tales.pdf", 4000));
+      await page.waitForSelector('[role="alert"]');
+    },
+  },
+  {
+    name: "offline",
+    choose: true,
+    want: ["Can't reach the PanelSummary server"],
+    alert: true, // the offline band is a role=alert of its own
+    sim: () => ({ statusDown: true }),
+    make: async (page) => {
+      await page.waitForFunction(() => document.body.innerText.includes("Can't reach the PanelSummary server"));
+    },
+  },
+  {
+    name: "already",
+    choose: false,
+    want: ["This book is already on your shelf.", "Open the book", "Choose a different PDF"],
+    sim: () => ({ upload: json({ book: bookBody(FIXTURE_BOOK, "parsed"), job_id: null, cached: true }) }),
+    make: async (page) => {
+      await page.setInputFiles('input[type="file"]', file("civil-disobedience.pdf", 4000));
+      await page.waitForSelector('[data-zone="already"]');
+      await page.waitForTimeout(600);
+    },
+  },
+];
+
+/** Tab, Enter and Space on "Choose a PDF": the chooser must open each time; the focus ring is read on the way. */
+async function keyboardCheck(browser) {
+  const { ctx, page } = await openPage(browser, "light", 1440, 900, {});
+  await page.goto(`${WEB}/upload`, { waitUntil: "load" });
+  await page.waitForSelector("main#main h1");
+  await hideDev(page);
+  let tabs = 0;
+  for (; tabs < 30; tabs++) {
+    await page.keyboard.press("Tab");
+    if (await page.evaluate(() => document.activeElement?.type === "file")) break;
+  }
+  check(tabs < 30, `keyboard: Tab reaches the file input of "Choose a PDF" (${tabs + 1} presses)`);
+  const ring = await page.evaluate(() => {
+    const label = document.activeElement?.closest("label");
+    const cs = label ? getComputedStyle(label) : null;
+    return cs ? { style: cs.outlineStyle, width: cs.outlineWidth, offset: cs.outlineOffset, color: cs.outlineColor } : null;
+  });
+  check(ring && ring.style === "solid" && ring.width === "3px" && ring.offset === "3px", `keyboard: the focus ring is 3px solid, offset 3px (${JSON.stringify(ring)})`);
+  await page.screenshot({ path: OUT + "focus__1440x900__light.png" });
+  for (const key of ["Enter", "Space"]) {
+    try {
+      await Promise.all([page.waitForEvent("filechooser", { timeout: 4000 }), page.keyboard.press(key)]);
+      ok(`keyboard: ${key} on "Choose a PDF" opens the file chooser`);
+    } catch {
+      fail(`keyboard: ${key} on "Choose a PDF" did not open the file chooser`);
+    }
+  }
+  // a click on the visible label opens it as well
+  try {
+    await Promise.all([page.waitForEvent("filechooser", { timeout: 4000 }), page.getByText("Choose a PDF", { exact: true }).click()]);
+    ok(`click on "Choose a PDF" opens the file chooser`);
+  } catch {
+    fail(`click on "Choose a PDF" did not open the file chooser`);
+  }
+  await ctx.close();
+}
+
+async function runState(browser, state, theme, [w, h]) {
+  const tag = `${state.name} ${w}x${h} ${theme}`;
+  if (state.desktopOnly && w < 800) return;
+  const sim = state.sim ? state.sim() : {};
+  const { ctx, page, errors } = await openPage(browser, theme, w, h, sim);
+  try {
+    await page.goto(`${WEB}/upload`, { waitUntil: "load", timeout: 45000 });
+    await page.waitForSelector("main#main h1", { timeout: 20000 });
+    await hideDev(page);
+    await page.waitForLoadState("networkidle").catch(() => {});
+    await state.make(page);
+    await page.waitForTimeout(350);
+    const m = await measure(page);
+    const phone = w <= 820;
+    const file = `${state.name}__${w}x${h}__${theme}.png`;
+    await page.screenshot({ path: OUT + file });
+    check(m.scrollW <= m.vw, `${tag}: no sideways scroll (${m.scrollW} <= ${m.vw})`);
+    check(m.inputs === 1, `${tag}: exactly one input[type=file] (${m.inputs})`);
+    check(m.inputAccept === "application/pdf,.pdf", `${tag}: the input accepts application/pdf,.pdf (${m.inputAccept})`);
+    check(m.h1.length === 1 && m.h1[0] === "Add a book", `${tag}: one h1, "Add a book" (${JSON.stringify(m.h1)})`);
+    if (state.choose) check(m.choose.length === 1, `${tag}: one visible "Choose a PDF" control (${JSON.stringify(m.choose)})`);
+    else check(m.choose.length === 0, `${tag}: no "Choose a PDF" control in this state (${JSON.stringify(m.choose)})`);
+    check(m.orange.length <= 1, `${tag}: at most one orange control (${JSON.stringify(m.orange)})`);
+    check(m.small.length === 0, `${tag}: every link, button and label is 44 px or more (${JSON.stringify(m.small)})`);
+    check(m.minFont >= 14, `${tag}: no text under 14 px (smallest ${m.minFont}px: "${m.minFontText}")`);
+    check(m.covered.length === 0, `${tag}: nothing is covered by the tab bar (${JSON.stringify(m.covered)})`);
+    for (const t of state.want) check(m.text.toLowerCase().includes(t.toLowerCase()), `${tag}: shows "${t}"`);
+    if (state.alert) check(m.alerts === 1, `${tag}: exactly one role=alert (${m.alerts})`);
+    else check(m.alerts === 0, `${tag}: no role=alert (${m.alerts})`);
+    if (state.name === "uploading") check(m.bars.length === 1 && m.bars[0].label === "Uploading four-tales.pdf" && m.bars[0].now === "62", `${tag}: one progress bar named by the file at 62 (${JSON.stringify(m.bars)})`);
+    if (state.name === "reading") check(m.statuses.some((s) => s.startsWith("Reading your PDF") || s.includes("Reading your PDF")), `${tag}: the zone is a status region`);
+    check(m.works === (!phone || !["uploading", "reading"].includes(state.name)), `${tag}: "What works" ${m.works ? "shows" : "is hidden"} (phone hides it while a file goes up or is read)`);
+    check(m.next === !phone, `${tag}: "What happens next" ${m.next ? "shows" : "is hidden"} (desktop only)`);
+    check(m.chapter.includes("New volume") === !phone, `${tag}: the "01 New volume" banner is ${phone ? "absent" : "there"} (${JSON.stringify(m.chapter)})`);
+    if (phone) {
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await page.waitForTimeout(150);
+      const b = await measure(page);
+      check(b.lastBottom <= b.tabTop + 0.5, `${tag}: at the foot, the last element ends above the tab bar (${Math.round(b.lastBottom)} <= ${Math.round(b.tabTop)})`);
+      await page.screenshot({ path: OUT + `${state.name}__${w}x${h}__${theme}__foot.png` });
+    }
+    if (state.name === "drag" && theme === "light" && w >= 1440) {
+      const anims = await page.evaluate(() => document.querySelector("[data-zone]").getAnimations({ subtree: true }).map((a) => a.animationName ?? "anim"));
+      if (reduced) check(!anims.some((n) => /pop/.test(n)), `${tag}: with reduced motion the DROP! burst does not pop (${JSON.stringify(anims)})`);
+      else info(`${tag}: animations on the zone: ${JSON.stringify(anims)}`);
+    }
+    check(errors.length === 0, `${tag}: no console errors (${errors.slice(0, 2).join(" | ")})`);
+  } catch (e) {
+    fail(`${tag}: ${String(e).split("\n")[0].slice(0, 200)}`);
+    await page.screenshot({ path: OUT + `${state.name}__${w}x${h}__${theme}__ERROR.png` }).catch(() => {});
+  } finally {
+    await ctx.close();
+  }
+}
+
+/** --upload: the real upload of the PDF (the one POST allowed). Once as it is, once as a copy with bytes added. Stops at the book page. */
+async function realUploads(browser) {
+  if (!existsSync(PDF)) return fail(`--upload: the PDF is not there: ${PDF}`);
+  const copy = join(SCRATCH, `look-copy-${Date.now()}.pdf`);
+  copyFileSync(PDF, copy);
+  appendFileSync(copy, `\n% added by upload-check ${Date.now()}\n`);
+  for (const [name, path, theme] of [
+    ["real-as-is", PDF, "light"],
+    ["real-copy", copy, "dark"],
+  ]) {
+    const { ctx, page, errors } = await openPage(browser, theme, 1440, 900, { real: true });
+    try {
+      await page.goto(`${WEB}/upload`, { waitUntil: "load" });
+      await page.waitForSelector("main#main h1");
+      await hideDev(page);
+      await page.waitForLoadState("networkidle").catch(() => {});
+      const post = page.waitForResponse((r) => r.request().method() === "POST" && r.url() === `${API}/upload`, { timeout: 60000 });
+      await page.setInputFiles('input[type="file"]', path);
+      await page.screenshot({ path: OUT + `${name}__start__1440x900__${theme}.png` }).catch(() => {});
+      const resp = await post;
+      const body = await resp.json().catch(() => null);
+      info(`${name}: POST /upload answered ${resp.status()} cached=${body?.cached} book status=${body?.book?.status}`);
+      // watch for the reading state (it can pass in a blink)
+      const seen = await page.waitForSelector('[data-zone="reading"]', { timeout: 2500 }).then(() => true).catch(() => false);
+      if (seen) await page.screenshot({ path: OUT + `${name}__reading__1440x900__${theme}.png` });
+      info(`${name}: the reading zone was ${seen ? "seen" : "not seen (too quick)"}`);
+      const where = await Promise.race([
+        page.waitForURL(/\/books\/[0-9a-f]{24}/, { timeout: 45000 }).then(() => "book-page"),
+        page.waitForSelector('[data-zone="already"]', { timeout: 45000 }).then(() => "already"),
+      ]);
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: OUT + `${name}__after__1440x900__${theme}.png` });
+      if (where === "already") {
+        const m = await measure(page);
+        check(m.text.includes("This book is already on your shelf."), `${name}: the real answer was "already on the shelf" and the screen says it`);
+      } else {
+        check(/\/books\/[0-9a-f]{24}$/.test(new URL(page.url()).pathname), `${name}: the page went to the book page (${new URL(page.url()).pathname}); the script stops here`);
+      }
+      check(errors.length === 0, `${name}: no console errors (${errors.slice(0, 2).join(" | ")})`);
+    } catch (e) {
+      fail(`${name}: ${String(e).split("\n")[0].slice(0, 200)}`);
+    } finally {
+      await ctx.close();
+    }
+  }
+}
+
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+try {
+  if (!only) await keyboardCheck(browser);
+  for (const state of STATES) {
+    if (only && !only.has(state.name)) continue;
+    for (const theme of themes) for (const size of sizes) await runState(browser, state, theme, size);
+  }
+  if (REAL && !only) await realUploads(browser);
+} finally {
+  await browser.close();
+  rmSync(SCRATCH, { recursive: true, force: true });
+}
+
+check(net.reachedNetwork === net.allowed, `the requests that reached the network and are not GET or HEAD: ${net.reachedNetwork}, allowed: ${net.allowed} (only POST ${API}/upload, only with --upload)`);
+info(`requests that change something: aborted ${net.aborted.length}, answered by the script ${net.simulated}, let through ${net.allowed}`);
+for (const a of net.aborted.slice(0, 10)) fail(`aborted: ${a}`);
+const bad = results.filter((r) => r.startsWith("FAIL"));
+console.log(results.join("\n"));
+console.log(`\n${bad.length ? "FAILED" : "PASSED"}: ${results.filter((r) => r.startsWith("ok")).length} ok, ${bad.length} failed. Screenshots: ${OUT}`);
+process.exit(bad.length ? 1 : 0);
