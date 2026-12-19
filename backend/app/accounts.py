@@ -30,6 +30,8 @@ _HANDLE = re.compile(r"[a-z0-9_]{3,20}")
 _WORD = re.compile(r"[A-Za-z0-9]+")
 _LENGTH_SENTENCE = "A handle has 3 to 20 characters: letters a to z, numbers and _."
 _UNAVAILABLE_SENTENCE = "This handle is not available."
+_FREE_HANDLE_TRIES = 50
+_FALLBACK_TRIES = 10
 _SEED_MAX = 16  # leaves room for up to 4 random digits inside the 20-character limit
 _MONTHS = (
     "January", "February", "March", "April", "May", "June",
@@ -83,11 +85,17 @@ async def free_handle(seed: str) -> str:
     if not await _handle_taken(seed):
         return seed
     base = seed[:_SEED_MAX]
-    while True:
+    for _ in range(_FREE_HANDLE_TRIES):
         digits = "".join(secrets.choice("0123456789") for _ in range(secrets.choice((2, 3, 4))))
         candidate = base + digits
         if not await _handle_taken(candidate):
             return candidate
+    # Every try was taken (a crowded seed): "reader" and six random digits, which is 12 characters and still checked.
+    for _ in range(_FALLBACK_TRIES):
+        candidate = "reader" + "".join(secrets.choice("0123456789") for _ in range(6))
+        if not await _handle_taken(candidate):
+            return candidate
+    raise RuntimeError("No free handle was found.")
 
 
 def role_for(email: str) -> Literal["owner", "member"]:
@@ -117,9 +125,11 @@ async def change_handle(user: User, raw: str, now: datetime) -> None:
     changed_at = as_utc(now)
     try:
         # Only these two fields are written, so a stale object never overwrites the rest of the person.
-        await User.get_motor_collection().update_one({"_id": user.id}, {"$set": {"handle": handle, "handle_changed_at": changed_at}})
+        result = await User.get_motor_collection().update_one({"_id": user.id}, {"$set": {"handle": handle, "handle_changed_at": changed_at}})
     except DuplicateKeyError:  # someone took it between the check and the write
         raise HandleError("This handle is taken.") from None
+    if result.matched_count == 0:  # the account was deleted meanwhile; the object is left as it was
+        raise HandleError("This account no longer exists.")
     user.handle = handle
     user.handle_changed_at = changed_at
 

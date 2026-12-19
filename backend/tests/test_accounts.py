@@ -7,6 +7,7 @@ database and are skipped if none is reachable.
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -354,3 +355,49 @@ def test_change_handle_writes_only_its_two_fields(tmp_path, monkeypatch):
         assert stored.handle == "sample_two" and stored.welcomed is True
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_change_handle_notices_a_deleted_account(tmp_path, monkeypatch):
+    async def scenario():
+        from app.documents import User
+
+        user = await make_user()
+        await User.get_motor_collection().delete_one({"_id": user.id})  # the account is gone
+        with pytest.raises(HandleError) as gone:
+            await change_handle(user, "sample_two", START)
+        assert gone.value.reason == "This account no longer exists."
+        assert user.handle == "sample" and user.handle_changed_at is None  # the object is left as it was
+        assert await User.find_all().count() == 0  # and nothing was brought back
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+def test_free_handle_stops_after_fifty_tries_and_falls_back(monkeypatch):
+    from app import accounts
+
+    asked = []
+
+    async def taken(handle):  # everything is taken except "reader" and six digits
+        asked.append(handle)
+        return not re.fullmatch(r"reader\d{6}", handle)
+
+    monkeypatch.setattr(accounts, "_handle_taken", taken)
+    handle = asyncio.run(free_handle("sample"))
+    assert re.fullmatch(r"reader\d{6}", handle) and len(handle) <= 20 and handle_problem(handle) is None
+    assert len(asked) <= 1 + 50 + 1  # the seed, fifty tries with digits, the fallback
+
+
+def test_free_handle_checks_the_fallback_too(monkeypatch):
+    from app import accounts
+
+    asked = []
+
+    async def taken(handle):  # the first 52 questions get "taken": the seed, 50 tries, one fallback
+        asked.append(handle)
+        return len(asked) <= 52
+
+    monkeypatch.setattr(accounts, "_handle_taken", taken)
+    handle = asyncio.run(free_handle("sample"))
+    assert re.fullmatch(r"reader\d{6}", handle) and len(asked) == 53 and asked[-1] == handle
+    assert all(re.fullmatch(r"reader\d{6}", name) for name in asked[-2:])  # both fallback tries were asked
