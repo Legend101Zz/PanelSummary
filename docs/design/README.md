@@ -6,7 +6,7 @@ This folder holds the design documents. The current look is the v0.4 "Weekly Sho
 
 ### What the look is
 
-The screens look like a page of a weekly manga magazine. Lines are hard and black (3 px). Shadows are flat and hard, with no blur. There are two themes: newsprint paper by day and night print by night. Each screen state has one orange main action. Sky blue is the calm second colour. Speed lines and halftone dots are decoration only. Manga pages always sit on white paper and are never restyled, in either theme.
+The screens look like a page of a weekly manga magazine. Lines are hard and black (3 px). Shadows are flat and hard, with no blur. There are two themes: newsprint paper by day and night print by night. Each screen state has one orange main action. Sky blue is the calm second colour. Speed lines and halftone dots are decoration only. The page paper is the same in both themes (`--app-page-paper`, an off-white) and is never restyled.
 
 ### Where the design lives
 
@@ -168,7 +168,7 @@ Source: `chat-log/RUN-LOG.md`, section "Open points for the owner". "Default" me
 | 1 | Choice 1 | Dark drawn segments #B4B5B8 instead of paper #ECEBE6 | Owner (11 October 2026): yes, grey #B4B5B8 (`app-seg-drawn`) |
 | 2 | 2a | A cover with no art: text on the sheet (Round 2a) or none (Choice 2, item 5) | Default 1 |
 | 3 | 2a | Two shorter band labels: "MiniMax: key refused", "MiniMax: no answer" | Default 7 (kept, listed below) |
-| 4 | 2a | Earlier frames not rebuilt from the new components; the ink focus ring in the yellow band is left for the build | Build task. `tokens.css` has `--app-focus-on-moment` |
+| 4 | 2a | Earlier frames not rebuilt from the new components; the ink focus ring in the yellow band is left for the build | Build task. `tokens.css` has `--app-focus-on-moment` (v0.2) |
 | 5 | 2b | The page 1 band moves to the bottom bar on a phone | Default 3 |
 | 6 | 2b | In the "Starting" frame no button holds "Generate manga" | Default 5 |
 | 7 | 2b | Designer copy: the Not found sentence, the No estimate line, run card B note | Default 7 (listed below) |

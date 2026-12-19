@@ -6,14 +6,28 @@ database. No script here draws a page or calls a model.
 
 ## The safety rule
 
-Every script blocks every request that is not a GET or a HEAD, to any host. The block is on the browser
-context before any page exists, so nothing can slip past it. A blocked request is counted, and the run fails.
-Each script that opens the app prints the count: it must say `0` (or "none attempted"). `compare-shots.mjs`
-opens no app, only two folders of pictures, so it prints no request count.
+Every script that opens the app sets a rule on the browser before any page opens. The rule aborts every
+request that is not a GET or a HEAD, to any host, and counts it. So no request that writes ever reaches the
+server. There are two exceptions to read about, and both are on purpose:
 
-No script presses a paid button. The paid buttons are: "Generate manga", "Draw the pages", "Resume drawing",
-"Try again" (on the book page), "Retry failed pages", "Continue with the next section" and "Draw page N again".
-Pressing "Sources" in the reader, picking a volume up on the shelf and "Draw only part of the book" are free.
+- `upload-check.mjs --upload` lets the one upload POST through. An upload is free: the book is parsed on this
+  computer and no model is called. Without `--upload`, the script answers that POST itself in some states
+  (the answer comes from the script, not from the server), and aborts every other request that writes.
+- `edge-check.mjs` presses "Resume drawing" on purpose, to test the shelf's press guard. The browser aborts
+  that request, so it never reaches the API. The run expects exactly the attempts its cases list, and it
+  fails on any other.
+
+For every other script the count must say `0` (or "none attempted"). `compare-shots.mjs` opens no app, only
+two folders of pictures, so it prints no request count. `errors-check.mjs` also lists, as "info", the aborted
+POSTs of Next's own dev error overlay, which the crash page opens in `next dev`. A few scripts reseed the
+fixture database with the seed script (`edge-check.mjs`, and `book-check.mjs` with `--arrive` or
+`--transition`). That is not a browser request. `reader-check.mjs` rewrites some GET responses (never a
+request) to make a long manga.
+
+No other script presses a paid button. The paid buttons are: "Generate manga", "Draw the pages", "Resume
+drawing", "Try again" (on the book page), "Retry failed pages", "Continue with the next section" and "Draw
+page N again". Pressing "Sources" in the reader, picking a volume up on the shelf and "Draw only part of the
+book" are free. Never copy `edge-check.mjs` as a template for a new check.
 
 ## Start the fixture stack
 
@@ -48,8 +62,9 @@ The states, for the Happy Prince book:
 `--with-unreadable` adds a third book that cannot be read. In every state but `empty`, the Civil Disobedience
 book is there, with no edition (the "before drawing" book).
 
-`shots.mjs --fixture` needs `done` (for the "Retry failed pages" check) or `complete`. With any other state it
-prints a FAIL line that says which state to seed. It also FAILs when the API cannot be read, or a book id is
+`shots.mjs --fixture` needs the book to be finished: `done` (the partial book, which has the "Retry failed pages" check) or
+`complete`. With any other state (`cancelled`, `drawing`, `provider-stop`, `failed`, `review`, `drawing-start` or `empty`) it prints a
+FAIL line that says to seed `done` or `complete`. It also FAILs when the API cannot be read, or a book id is
 not in the list, instead of skipping the checks, and it prints how many hook checks ran.
 
 Stop the stack when you are done, and check the ports are free:
@@ -74,7 +89,7 @@ checks. PASS means every check held and zero writes were attempted. Any FAIL lin
 | `pickup-check.mjs` | Picking a volume up on the shelf: one dialog, focus, Tab, Esc and putting it back. | `node scripts/look/pickup-check.mjs <label> <bookId>[,<bookId>]` (state `cancelled` shows Resume drawing) |
 | `edge-check.mjs` | Edge cases of the picked-up volume: polls, held keys, double taps, the press guard on Resume drawing. It reseeds the fixture itself. | `node scripts/look/edge-check.mjs` |
 | `upload-check.mjs` | `/upload` in every state: targets, text size, focus, the live regions. Without `--upload` nothing is uploaded. | `node scripts/look/upload-check.mjs [label]` |
-| `reader-check.mjs` | The reader: bars, Sources, the Page and Panels switch, FIN, the phone touch path. | `node scripts/look/reader-check.mjs <label> <bookId>` |
+| `reader-check.mjs` | The reader: bars, Sources, the Page and Panels switch, FIN, the phone touch path, and a long manga (60, 22 and 16 pages, made by rewriting GET responses): the page strip shows only when it fits. | `node scripts/look/reader-check.mjs <label> <bookId>` |
 | `settings-check.mjs` | `/settings`: chapters, contents links, the theme choice, the saved choices. | `node scripts/look/settings-check.mjs [label]` |
 | `errors-check.mjs` | The 404, the not-found book, the crash page and the loading views. | `node scripts/look/errors-check.mjs [label]` |
 

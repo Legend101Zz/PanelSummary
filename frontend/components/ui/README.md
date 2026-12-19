@@ -4,7 +4,7 @@ This file is the contract for the app screens. The screen tracks (shelf, Add a b
 
 The look is design B: newsprint paper, 3 px ink lines, hard offset shadows, square or 6 px corners. Orange (`--app-action`, always with `--app-on-action` lettering) is only the fill of the one main action of a screen. Sky blue is the second colour (on, now, chosen). Dela Gothic One (`--app-font-display`) for display, Anton (`--app-font-num`) for big numbers, Zen Kaku Gothic New (`--app-font-ui`) for the interface. The values come from the design B frames and notes, which are kept outside the repository. The token list and its rules are in `docs/design/README.md`.
 
-Look at every component in both themes at `/dev/components` (the gallery, in `app/(app)/dev/components/`). That page is only for development: a production build answers 404. Every component here uses only `--app-*` tokens, so a component looks right in both themes with no extra CSS.
+Look at every component in both themes at `/dev/components` (the gallery, in `app/(app)/dev/components/`). That page is only for development: a production build answers 404. Every component here uses only `--app-*` colour tokens (it may set local custom properties of its own), so a component looks right in both themes with no extra CSS.
 
 ## Rules for every screen
 

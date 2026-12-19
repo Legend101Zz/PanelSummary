@@ -18,7 +18,7 @@ a 20-minute timeout.
 
 | Job | What it runs |
 |---|---|
-| `backend (pytest)` | Python 3.12, a `mongo:7` service, `uv pip install -r backend/requirements.txt`, then `python -m pytest tests -q` in `backend/` with `TEST_MONGODB_URL=mongodb://127.0.0.1:27017`. |
+| `backend (pytest)` | Python 3.12, a `mongo:7` service, `uv pip install -r backend/requirements.txt`, then `python -m pytest tests -q` in `backend/` with `TEST_MONGODB_URL=mongodb://127.0.0.1:27017`, then the judge tool tests (stdlib only): `python3 -m unittest discover -s scripts/acceptance/judge` from the repository root. |
 | `typescript (tsc + vitest)` | Node 22.19.0, `pnpm install --frozen-lockfile`, then `npx tsc --noEmit && npx vitest run` in `packages/agent-runtime`, `packages/manga-render` and `apps/agent-worker`. |
 | `frontend (tsc + build)` | Node 22.19.0, `npm ci`, `npx tsc --noEmit`, `npm test` (the `vitest run` script), `npm run build` in `frontend/`. The tests include the token checks in `frontend/lib/tokens.test.ts`. |
 

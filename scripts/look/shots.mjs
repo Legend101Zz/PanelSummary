@@ -17,7 +17,8 @@
 //                 (not aria-hidden, not in a box meant to scroll sideways), as is the page itself; it does not trust scrollWidth
 //                 alone, which is blind where main clips
 //   the API       GET /books must answer and list every book asked for; with --fixture the "before drawing" book must have no edition
-//                 and the Happy Prince book drawn pages (seed --state done or complete), or the run FAILs. The number of hook checks
+//                 and the Happy Prince book must be finished: status completed_with_failures (seed --state done) or complete (seed
+//                 --state complete). Any other status FAILs with a line that names those two states. The number of hook checks
 //                 that ran (listed next) must equal the number expected, so a check cannot pass by being skipped
 //   the screens   the book page of a book with no edition has exactly one "Generate manga" button; a partial book has
 //                 "Retry failed pages"; /upload has an input[type=file]; the reader has a "Sources" button and, once it is clicked,
@@ -102,9 +103,13 @@ if (apiOk) {
     const civil = books.get(CIVIL);
     const happy = books.get(HAPPY);
     check(!!civil && !civil.latest_edition, `fixture: the "before drawing" book (Civil Disobedience) has no edition${civil?.latest_edition ? " (it has one: reseed the fixture)" : ""}`);
+    // --fixture needs the finished book: "done" (status completed_with_failures: the partial book, with "Retry failed pages") or
+    // "complete". Any other state (cancelled, drawing, provider-stop, failed, review ...) would skip the "Retry failed pages" check
+    // without a word, so it is a FAIL.
+    const st = happy?.latest_edition?.status;
     check(
-      !!happy?.latest_edition && (happy.latest_edition.pages_accepted ?? 0) > 0,
-      `fixture: the Happy Prince book has drawn pages (status ${happy?.latest_edition?.status ?? "no edition"}, ${happy?.latest_edition?.pages_accepted ?? 0} drawn): seed --state done or --state complete`,
+      st === "completed_with_failures" || st === "complete",
+      `fixture: the Happy Prince book must be finished, but its status is ${st ? `"${st}"` : "no edition"}: seed --state done (the partial book) or --state complete`,
     );
   }
 }
@@ -161,6 +166,7 @@ async function newContext(width, height, theme, systemScheme) {
     // the theme attribute and the ground (the lowest opaque box at the top right corner), sampled on the FIRST FRAME (from the
     // start of the document) and at DOMContentLoaded
     const sample = () => {
+      if (!document.documentElement) return null; // nothing to read yet: the check then FAILs, it cannot pass by being skipped
       const bg = (e) => getComputedStyle(e).backgroundColor;
       const opaque = (s) => !/rgba\(.*, 0\)$|transparent/.test(s);
       const stack = document.elementsFromPoint(innerWidth - 3, 3).filter((e) => e !== document.documentElement && e !== document.body);

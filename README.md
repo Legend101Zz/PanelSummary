@@ -84,8 +84,8 @@ estimates at MiniMax-M3 rates, not a bill.
 
 ### *Thirteen Jataka Tales*, Ellen C. Babbitt (1912)
 
-39 PDF pages → 28 manga pages, about $0.97. This book was sealed during the v0.3 build: the code was never tuned on it.
-The MiniMax usage limit stopped the run at page 18, and one "Resume drawing" press finished it.
+39 PDF pages → 28 manga pages, about $0.97. This book was sealed during the v0.3 build: the code was never tuned
+on it. The MiniMax usage limit stopped the run at page 18, and one "Resume drawing" press finished it.
 
 | "Why the Owl Is Not King of the Birds" | "The Foolish, Timid Rabbit" |
 |---|---|
