@@ -3,13 +3,15 @@
 import { useEffect, useRef } from "react";
 import { SvgPage } from "@/components/SvgPage";
 import { BookIcon, Burst, Button, ShelfIcon } from "@/components/ui";
-import { finLine } from "./fin";
+import { finLine, finSentence } from "./fin";
 import styles from "./fin.module.css";
 
 export interface FinProps {
   title: string;
-  /** The number of pages in the manga. */
+  /** The number of pages that were drawn (and so read). */
   pages: number;
+  /** The pages of the plan that were not drawn. */
+  missing: number;
   /** The last page as drawn (its persisted SVG), or null when that page was not drawn. */
   lastPageSvg: string | null;
   /** The book page: the one main action. */
@@ -22,7 +24,9 @@ export interface FinProps {
  * It fills the reading area and sits over the page, which stays where it was. A screen reader hears the heading:
  * focus moves to it when FIN opens (it is not a button, so nothing can be pressed by mistake).
  */
-export function Fin({ title, pages, lastPageSvg, bookHref }: FinProps) {
+export function Fin({ title, pages, missing, lastPageSvg, bookHref }: FinProps) {
+  // the last page of the plan, drawn or not
+  const lastPage = pages + missing;
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true });
@@ -32,10 +36,10 @@ export function Fin({ title, pages, lastPageSvg, bookHref }: FinProps) {
     <section className={styles.fin} aria-labelledby="fin-heading">
       {lastPageSvg ? (
         <figure className={styles.figure}>
-          <div className={styles.page} role="img" aria-label={`${title}, page ${pages}, the last page`}>
+          <div className={styles.page} role="img" aria-label={`${title}, page ${lastPage}, the last page`}>
             <SvgPage svg={lastPageSvg} decorative className={styles.art} />
           </div>
-          <figcaption className={styles.caption}>Page {pages}, the last page</figcaption>
+          <figcaption className={styles.caption}>Page {lastPage}, the last page</figcaption>
         </figure>
       ) : null}
       <div className={styles.copy}>
@@ -44,7 +48,7 @@ export function Fin({ title, pages, lastPageSvg, bookHref }: FinProps) {
           FIN
         </h1>
         <p className={styles.line}>{finLine(title, pages)}</p>
-        <p className={styles.read}>You read all {pages} {pages === 1 ? "page" : "pages"}.</p>
+        <p className={styles.read}>{finSentence(pages, missing)}</p>
         <div className={styles.actions}>
           <Button variant="primary" size="lg" href={bookHref} iconStart={<BookIcon size={22} />} className={styles.main}>
             Book page

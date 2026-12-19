@@ -11,6 +11,11 @@
 // focus on the heading; the URL does not change; Previous (key and button) returns to the last page. A stopped edition (cancelled,
 // provider-stop, drawing) shows no FIN, and Next on its last drawn page does what it did. The manga page's own paper is the same
 // in light and dark. With --reduced the FIN animation is the fade.
+// FIN counts the pages that were drawn: "You read all N pages." when none is missing, else "You read the N drawn pages. M pages are missing."
+// On a phone in panel mode: a tap in the middle hides the bars, taps on the right zone go on to the end, FIN opens WITH its bars and
+// Previous returns to the last page. At 1440, 1366 and 1280 wide the page ticks (as many as the rule ticksAreButtons allows, made with
+// copies in the page for the measuring) must not pass the left edge of the "All pages" button, and must be 44 px wide with no gap.
+// The page's own shadow root must not inherit the bars' font-variant-numeric (it stays normal).
 // Never presses "Retry failed pages", "Resume drawing" or any other paid control (it only counts them: at most one copy of each).
 // Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser, counted, and fails the run.
 import { createRequire } from "node:module";
@@ -47,6 +52,10 @@ const failedPages = [];
   const detail = await (await fetch(`${API}/editions/${edition.id}`)).json();
   for (const p of detail.pages) if (p.status === "failed") failedPages.push(p.page_number);
 }
+const drawn = (await (await fetch(`${API}/editions/${edition.id}`)).json()).pages.filter((p) => p.status === "accepted").length;
+const missing = total - drawn;
+const plural = (n) => `${n} ${n === 1 ? "page" : "pages"}`;
+const sentence = missing <= 0 ? `You read all ${plural(drawn)}.` : `You read the ${drawn} drawn ${drawn === 1 ? "page" : "pages"}. ${plural(missing)} ${missing === 1 ? "is" : "are"} missing.`;
 const expectFin = edition.status === "complete" || edition.status === "completed_with_failures";
 info(`edition ${edition.id}: status ${edition.status}, ${total} pages, failed ${JSON.stringify(failedPages)}, FIN expected: ${expectFin}`);
 
@@ -167,6 +176,13 @@ async function measure(page) {
       })(),
       drawer: !!document.getElementById("source-drawer"),
       active: document.activeElement ? { tag: document.activeElement.tagName, text: (document.activeElement.textContent ?? "").trim().slice(0, 30), inDrawer: !!document.activeElement.closest("#source-drawer") } : null,
+      shadowVariant: (() => {
+        for (const d of Array.from(document.querySelectorAll("div"))) {
+          const svg = d.shadowRoot?.querySelector("svg");
+          if (svg) return getComputedStyle(svg.querySelector("text") ?? svg).fontVariantNumeric;
+        }
+        return null;
+      })(),
       paper: (() => {
         for (const d of Array.from(document.querySelectorAll("div"))) {
           const svg = d.shadowRoot?.querySelector("svg");
@@ -207,6 +223,7 @@ async function runFor(w, h, theme) {
     check(m.sourcesBtn?.controls === "source-drawer", `${tag}: the Sources button has aria-controls="source-drawer"`);
     check(!m.drawer, `${tag}: no drawer before Sources is pressed`);
     check(m.small.length === 0, `${tag}: bars' targets are 44 px (${m.small.join("; ") || "all"})`);
+    check(m.shadowVariant === "normal", `${tag}: inside the manga page font-variant-numeric is normal (${m.shadowVariant})`);
     check(m.offscreen.length === 0, `${tag}: every control of the bars is on the screen (${m.offscreen.join("; ") || "all"})`);
     check(m.orange.length === 0, `${tag}: no orange in the reader (${m.orange.map((o) => o.text).join("; ") || "none"})`);
     if (m.paper) pagePaper.set(`${file}`, m.paper);
@@ -275,8 +292,9 @@ async function runFor(w, h, theme) {
       if (m.fin) {
         check(m.h1.includes("FIN"), `${tag}: the heading "FIN" is visible`);
         check(m.fin.focused, `${tag}: focus is on the FIN heading`);
-        check(m.fin.text.includes(`You read all ${total} pages.`), `${tag}: "You read all ${total} pages."`);
-        check(/ · \d+ pages · made by you/.test(m.fin.text), `${tag}: the line names the pages and "made by you"`);
+        check(m.fin.text.includes(sentence), `${tag}: the sentence is "${sentence}"`);
+        check(m.fin.text.includes(`· ${drawn} ${drawn === 1 ? "page" : "pages"} · made by you`), `${tag}: the line counts the ${drawn} drawn pages and says "made by you"`);
+        check(!/could not be drawn/.test(m.fin.text), `${tag}: FIN does not use the words of a failed page`);
         check(m.orange.length === 1 && m.orange[0].text === "Book page" && m.orange[0].href === `/books/${bookId}`, `${tag}: exactly one orange control, "Book page" to /books/{id} (${JSON.stringify(m.orange)})`);
         check(m.fin.links.some((l) => l.text === "My shelf" && l.href === "/"), `${tag}: a "My shelf" link to /`);
         check(!/\b(Share|Save|Next manga)\b/.test(m.text), `${tag}: no Share, Save or Next manga anywhere`);
@@ -307,6 +325,37 @@ async function runFor(w, h, theme) {
       await page.waitForTimeout(500);
       m = await measure(page);
       check(m.fin === null && page.url() === url0, `${tag}: the Previous button returns to the last page`);
+      // a phone in panel mode: the bars hidden by a tap in the middle; FIN brings them back
+      if (w < 700) {
+        if (await openReader(page, total, tag)) {
+          await chooseMode(page, "Panels");
+          await page.waitForTimeout(400);
+          await page.mouse.click(w / 2, h / 2);
+          await page.waitForTimeout(500);
+          check((await page.locator("header").count()) === 0, `${tag}: a tap in the middle hides the bars`);
+          let shown = false;
+          for (let i = 0; i < 16 && !shown; i++) {
+            await page.mouse.click(w - 30, h / 2);
+            await page.waitForTimeout(600);
+            shown = (await measure(page)).fin !== null;
+          }
+          m = await measure(page);
+          check(shown, `${tag}: taps on the right zone reach FIN`);
+          const prevBtn = page.getByRole("button", { name: /^Previous (page|panel)$/ }).first();
+          check((await prevBtn.count()) === 1 && (await prevBtn.isVisible()) && (await prevBtn.isEnabled()), `${tag}: FIN opened with its bars: Previous is visible and on`);
+          check(m.small.length === 0, `${tag}: the bars on FIN have 44 px targets (${m.small.join("; ") || "all"})`);
+          if (shown) {
+            await shot(page, `${file}-5b-fin-after-tap`);
+            await prevBtn.click();
+            await page.waitForTimeout(500);
+            m = await measure(page);
+            check(m.fin === null && page.url() === url0, `${tag}: Previous returns to the last page after the touch path`);
+          }
+          await chooseMode(page, "Page");
+          await page.keyboard.press("ArrowRight");
+          await page.waitForTimeout(500);
+        }
+      }
       // Home leaves FIN too
       await page.keyboard.press("ArrowRight");
       await page.waitForTimeout(400);
@@ -354,7 +403,64 @@ async function runFor(w, h, theme) {
   }
 }
 
+/** The page ticks: as many as ticksAreButtons (components/reader/picker.ts: width / total >= 44, width = the middle area - 140) allows. */
+async function tickRun(w, h, theme) {
+  const tag = `${w}x${h} ${theme} ticks`;
+  const { ctx, page } = await openContext(theme, w, h);
+  try {
+    if (!(await openReader(page, 1, tag))) return;
+    const r = await page.evaluate(() => {
+      const ol = document.querySelector('footer ol[aria-label="Pages"]');
+      if (!ol) return null;
+      const middle = ol.parentElement;
+      const picker = Array.from(document.querySelectorAll("footer button")).find((b) => (b.getAttribute("aria-label") ?? "").startsWith("All pages"));
+      const chip = Array.from(middle.querySelectorAll("button")).filter((b) => b !== picker && !ol.contains(b)).length;
+      const midW = middle.clientWidth;
+      const nMax = Math.floor((midW - 140) / 44); // ticksAreButtons(midW - 140, n) is true up to here
+      const lis = Array.from(ol.children);
+      const made = [];
+      while (ol.children.length < nMax) {
+        const c = lis[0].cloneNode(true);
+        c.removeAttribute("data-clone");
+        ol.appendChild(c);
+        made.push(c);
+      }
+      const last = ol.lastElementChild.getBoundingClientRect();
+      const pk = picker.getBoundingClientRect();
+      const first = ol.firstElementChild.querySelector("button").getBoundingClientRect();
+      const hit = document.elementFromPoint(pk.left + pk.width / 2, pk.top + pk.height / 2);
+      const out = {
+        midW,
+        nMax,
+        count: ol.children.length,
+        gap: getComputedStyle(ol).columnGap,
+        tickW: first.width,
+        lastRight: last.right,
+        pickerLeft: pk.left,
+        pickerHit: !!hit && (hit === picker || picker.contains(hit)),
+        olOverflow: ol.scrollWidth - ol.clientWidth,
+        chips: chip,
+      };
+      made.forEach((c) => c.remove());
+      return out;
+    });
+    if (!r) return fail(`${tag}: no page ticks as buttons`);
+    info(`${tag}: middle area ${Math.round(r.midW)} px, up to ${r.nMax} tick buttons (${r.chips} other button(s) beside All pages)`);
+    check(r.gap === "0px" || r.gap === "normal", `${tag}: no gap between the tick buttons (${r.gap})`);
+    check(r.tickW >= 43.99 && r.tickW <= 48.01, `${tag}: a tick button is 44 to 48 px wide (${r.tickW.toFixed(2)})`);
+    check(r.nMax * 44 <= r.midW - 140, `${tag}: ${r.nMax} ticks x 44 px fit in the ${Math.round(r.midW - 140)} px the rule counts`);
+    check(r.lastRight <= r.pickerLeft + 0.5, `${tag}: with ${r.count} ticks the last one ends at ${r.lastRight.toFixed(1)}, before All pages starts at ${r.pickerLeft.toFixed(1)}`);
+    check(r.olOverflow <= 0, `${tag}: the tick list does not overflow (${r.olOverflow})`);
+    check(r.pickerHit, `${tag}: a click on All pages reaches the button`);
+  } catch (e) {
+    fail(`${tag}: the script stopped: ${String(e).slice(0, 300)}`);
+  } finally {
+    await ctx.close();
+  }
+}
+
 for (const [w, h] of sizes) for (const theme of ["light", "dark"]) await runFor(w, h, theme);
+for (const w of [1440, 1366, 1280]) for (const theme of ["light", "dark"]) await tickRun(w, 800, theme);
 await browser.close();
 
 // the manga page keeps its paper in both themes

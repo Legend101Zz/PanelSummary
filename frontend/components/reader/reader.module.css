@@ -11,8 +11,17 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   background: var(--app-paper);
   color: var(--app-ink);
+}
+/* The type of the bars, the drawer, the chips and the not-drawn sheet. It is set on these and not on .reader,
+   so nothing new is inherited by the manga page (its shadow root keeps what it had: the page art does not change). */
+.topbar,
+.bottombar,
+.drawer,
+.viewTools,
+.stateText,
+.fatal {
   font-family: var(--app-font-ui);
-  font-variant-numeric: var(--app-numbers);
+  font-variant-numeric: tabular-nums;
   line-height: 1.5;
 }
 @media (max-width: 599px) {
@@ -21,8 +30,8 @@
   }
 }
 .reader :focus-visible {
-  outline: var(--app-focus-width) solid var(--app-focus);
-  outline-offset: var(--app-focus-offset);
+  outline: 3px solid var(--app-focus);
+  outline-offset: 3px;
 }
 
 /* ------------------------------------------------------------ the buttons of the bars
@@ -192,6 +201,10 @@
   .backLink:active {
     transform: none;
   }
+  .backLink svg {
+    width: 24px;
+    height: 24px;
+  }
   .title {
     flex: 1;
     font-size: 18px;
@@ -292,6 +305,8 @@
   -webkit-user-select: text;
   user-select: text;
 }
+/* The sheet is page paper in both themes. The night focus colour (--app-focus, #8FD3FA) is 1.5 : 1 on that paper and
+   would not be seen, so the ring inside the sheet is the fixed ink (the same 3 px, offset 3 px). */
 .stateSheet :focus-visible {
   outline-color: var(--app-fixed-ink);
 }
@@ -453,7 +468,9 @@
   display: flex;
   flex: 1 1 auto;
   justify-content: center;
-  gap: 3px;
+  /* no gap: the page ticks are 44 px buttons side by side, as ticksAreButtons() counts them. The 3 px between the
+     bars is the inset of the bar inside each button (::before, 1.5 px each side). */
+  gap: 0;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -551,6 +568,11 @@
 .tick:hover:not([aria-current="page"])::before {
   top: 16px;
   height: 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tick::before {
+    transition: none;
+  }
 }
 
 .pickerBtn {
@@ -738,14 +760,19 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px 20px 28px;
+  padding: 14px 20px 20px;
 }
 @media (max-width: 1023px) {
   .drawerHead {
     padding: 6px 10px 8px 0;
   }
   .drawerBody {
-    padding: 12px 16px 28px;
+    padding: 12px 16px 20px;
+  }
+  /* the bottom sheet banner is 18 px in the frame */
+  .bannerNum,
+  .drawerTitle {
+    font-size: 18px;
   }
 }
 .drawerIntro {

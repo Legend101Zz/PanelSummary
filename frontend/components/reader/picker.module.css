@@ -16,6 +16,9 @@
   max-height: min(60dvh, 560px);
   display: flex;
   flex-direction: column;
+  font-family: var(--app-font-ui);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
   background: var(--app-card);
   color: var(--app-ink);
   border: var(--app-border) solid var(--app-line);
@@ -84,7 +87,7 @@
   height: 44px;
   padding: 0;
   border: 2px solid var(--app-line);
-  border-radius: var(--app-radius-sm);
+  border-radius: var(--app-radius);
   background: var(--app-paper);
   color: var(--app-ink);
   font-family: var(--app-font-num);

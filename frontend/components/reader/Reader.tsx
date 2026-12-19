@@ -147,6 +147,9 @@ export function Reader({ bookId }: { bookId: string }) {
   }, [loadEdition]);
 
   const total = edition ? edition.page_total || edition.pages.length : 0;
+  // FIN needs a finished manga with at least one drawn page; it counts the pages that were drawn (read) and those that are missing
+  const drawnPages = edition ? edition.pages.filter((p) => p.status === "accepted").length : 0;
+  const finReady = canShowFin(edition?.status) && drawnPages > 0;
   const summary = edition?.pages.find((p) => p.page_number === pos.page);
   const current = loaded && loaded.n === pos.page ? loaded : null;
   const page = current?.page ?? null;
@@ -305,14 +308,15 @@ export function Reader({ bookId }: { bookId: string }) {
       return;
     }
     // Next on the last stop of a finished manga opens FIN; on any other last page it does nothing, as before
-    if (total > 0 && pos.page >= total && canShowFin(edition?.status)) {
+    if (total > 0 && pos.page >= total && finReady) {
       setZoom(REST);
       setDrawerOpen(false);
+      setChrome(true); // the bars come back with FIN: Previous is the way back on a touch screen
       setFinOpen(true);
       return;
     }
     goToPage(pos.page + 1, 0);
-  }, [mode, panels.length, panelIndex, pos.page, goToPage, total, edition?.status, setZoom]);
+  }, [mode, panels.length, panelIndex, pos.page, goToPage, total, finReady, setZoom]);
 
   const prev = useCallback(() => {
     if (finOpen) {
@@ -329,6 +333,10 @@ export function Reader({ bookId }: { bookId: string }) {
 
   // Any move to another page or panel (a tick, the picker, Home, End) ends FIN. When FIN closes, focus goes back to the reading area.
   useEffect(() => setFinOpen(false), [pos]);
+  // the manga is not finished any more (a run started again): there is no ending to show
+  useEffect(() => {
+    if (!finReady) setFinOpen(false);
+  }, [finReady]);
   const finWas = useRef(false);
   useEffect(() => {
     if (finWas.current && !finOpen) {
@@ -639,7 +647,7 @@ export function Reader({ bookId }: { bookId: string }) {
         </div>
 
         {finOpen ? (
-          <Fin title={bookTitle || "This manga"} pages={total} lastPageSvg={accepted && page ? page.svg : null} bookHref={bookHref} />
+          <Fin title={bookTitle || "This manga"} pages={drawnPages} missing={Math.max(0, total - drawnPages)} lastPageSvg={accepted && page ? page.svg : null} bookHref={bookHref} />
         ) : null}
 
         {drawerOpen ? (
@@ -730,7 +738,7 @@ export function Reader({ bookId }: { bookId: string }) {
           ) : (
             <span />
           )}
-          <button type="button" className={styles.navBtn} onClick={next} disabled={finOpen || (atEnd && !canShowFin(edition?.status))} aria-label={mode === "panel" ? "Next panel" : "Next page"}>
+          <button type="button" className={styles.navBtn} onClick={next} disabled={finOpen || (atEnd && !finReady)} aria-label={mode === "panel" ? "Next panel" : "Next page"}>
             <span>Next</span>
             <ChevronRightIcon size={22} />
           </button>

@@ -4,7 +4,11 @@ import { describe, expect, it } from "vitest";
 // "./FinView", not "./Fin": on a case-insensitive disk "./Fin" is fin.ts
 import { Fin } from "./FinView";
 
-const render = (pages = 18) => renderToStaticMarkup(createElement(Fin, { title: "Four Tales", pages, lastPageSvg: null, bookHref: "/books/abc" }));
+const render = (pages = 18, missing = 0) =>
+  renderToStaticMarkup(createElement(Fin, { title: "Four Tales", pages, missing, lastPageSvg: null, bookHref: "/books/abc" }));
+
+const BOOK_ICON = "M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3z"; // the open book of the kit
+const SHELF_ICON = "M5 4v15M10 4v15M14.5 5l4 14M3 20h18";
 
 describe("Fin", () => {
   it("shows FIN as a heading, the line and the count in words", () => {
@@ -16,19 +20,31 @@ describe("Fin", () => {
   it("says page for a one-page manga", () => {
     expect(render(1)).toContain("You read all 1 page.");
   });
+  it("counts the drawn pages when some are missing, without the words of a failed page", () => {
+    const out = render(6, 2);
+    expect(out).toContain("Four Tales · 6 pages · made by you");
+    expect(out).toContain("You read the 6 drawn pages. 2 pages are missing.");
+    expect(out).not.toContain("could not be drawn");
+  });
   it("has one link to the book page, named Book page, and a quiet My shelf link", () => {
     const out = render();
     const links = [...out.matchAll(/<a [^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/g)].map((m) => [m[1], m[2].replace(/<[^>]*>/g, "")]);
     expect(links.filter(([, t]) => t === "Book page")).toEqual([["/books/abc", "Book page"]]);
     expect(links.filter(([, t]) => t === "My shelf")).toEqual([["/", "My shelf"]]);
   });
+  it("puts the open-book icon on Book page and the shelf icon on My shelf", () => {
+    const out = render();
+    const link = (name: string) => out.match(new RegExp(`<a [^>]*>(?:(?!</a>).)*${name}`))?.[0] ?? "";
+    expect(link("Book page")).toContain(BOOK_ICON);
+    expect(link("My shelf")).toContain(SHELF_ICON);
+  });
   it("has no paid control, no Share, Save or Next manga", () => {
     const out = render();
     for (const w of ["Share", "Save", "Next manga", "Retry", "Resume", "Draw"]) expect(out).not.toContain(w);
     expect(out).not.toContain("<button");
   });
-  it("is hidden-decoration safe: the burst and the SFX are aria-hidden", () => {
-    const out = render();
-    expect(out).toMatch(/aria-hidden="true"/);
+  it("hides the speed-line burst from assistive technology", () => {
+    const burst = render().match(/<span[^>]*style="[^"]*width:900px[^"]*"[^>]*>/)?.[0] ?? "";
+    expect(burst).toContain('aria-hidden="true"');
   });
 });
