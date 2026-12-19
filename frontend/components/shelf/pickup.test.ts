@@ -56,6 +56,7 @@ const DRAWING_P1_UNKNOWN = book({ id: "self" }, edition("drawing", 38, 12));
 const DRAWING_NONE = book({ id: "self" }, edition("drawing", 38, 0));
 const PLANNING = book({ id: "self" }, edition("planning", 0, 0));
 const CANCELLED = book({ id: "prince" }, edition("cancelled", 56, 13));
+const CANCELLED_P1 = book({ id: "prince" }, edition("cancelled", 56, 13, { page_one_ready: true }));
 const CANCELLED_NONE = book({ id: "prince" }, edition("cancelled", 56, 0));
 const PROVIDER = book({ id: "prince" }, edition("failed", 56, 13, { provider_stop: { code: "PROVIDER_LIMIT" } }));
 const UNREADABLE = book({ id: "scan", title: "jataka-tales-scan.pdf", author: "", status: "failed" });
@@ -118,6 +119,56 @@ describe("readHref", () => {
   });
 });
 
+describe("volumeActions with a saved place", () => {
+  const EIGHT = book({ id: "four" }, edition("complete", 8, 8));
+  const today = volumeActions(EIGHT);
+
+  it("no saved place: exactly today's actions", () => {
+    expect(volumeActions(EIGHT)).toEqual([
+      { label: "Read", kind: "primary", href: "/books/four/read?edition=e1&page=1" },
+      { label: "Book page", kind: "secondary", href: "/books/four" },
+    ]);
+    expect(volumeActions(EIGHT, null)).toEqual(today);
+    expect(volumeActions(EIGHT, undefined)).toEqual(today);
+  });
+
+  it("saved page 5 of 8: Continue from page 5, then Start from page 1, then Book page", () => {
+    expect(volumeActions(EIGHT, 5)).toEqual([
+      { label: "Continue from page 5", kind: "primary", href: "/books/four/read?edition=e1&page=5" },
+      { label: "Start from page 1", kind: "secondary", href: "/books/four/read?edition=e1&page=1" },
+      { label: "Book page", kind: "secondary", href: "/books/four" },
+    ]);
+  });
+
+  it("the first and the last page of the book count as a saved place (2 and 8 of 8)", () => {
+    expect(volumeActions(EIGHT, 2)[0]).toMatchObject({ label: "Continue from page 2" });
+    expect(volumeActions(EIGHT, 8)[0]).toMatchObject({ label: "Continue from page 8", href: "/books/four/read?edition=e1&page=8" });
+  });
+
+  it.each([1, 0, 9, Number.NaN, -3, 2.5, Infinity])("a saved page of %s is no place: today's actions", (n) => {
+    expect(volumeActions(EIGHT, n)).toEqual(today);
+  });
+
+  it("a finished volume that is short of pages uses the edition's page total", () => {
+    expect(volumeActions(SHORT, 6)[0]).toMatchObject({ label: "Continue from page 6" });
+    expect(volumeActions(SHORT, 9)).toEqual(volumeActions(SHORT));
+  });
+
+  it("drawing and stopped volumes ignore the saved page", () => {
+    for (const b of [DRAWING, DRAWING_NONE, PLANNING, CANCELLED, CANCELLED_P1, CANCELLED_NONE, PROVIDER, UNREADABLE, NOT_DRAWN, PLAN, READING]) {
+      expect(volumeActions(b, 5)).toEqual(volumeActions(b));
+    }
+  });
+
+  it("stopped, page 1 not known drawn: Read the drawn pages goes to the book page", () => {
+    expect(volumeActions(CANCELLED).map((a) => [a.label, a.href])).toEqual([
+      ["Resume drawing", undefined],
+      ["Read the drawn pages", "/books/prince"],
+    ]);
+    expect(volumeActions(PROVIDER)[1].href).toBe("/books/prince");
+  });
+});
+
 describe("volumeActions", () => {
   const labels = (b: ShelfBook) => volumeActions(b).map((a) => a.label);
 
@@ -167,12 +218,15 @@ describe("volumeActions", () => {
     ]);
   });
 
-  it("stopped: Resume drawing is an action (no link); the drawn pages open in the reader", () => {
+  it("stopped: Resume drawing is an action (no link); the drawn pages open in the reader only when page 1 is known drawn, else the book page", () => {
     const [resume, read] = volumeActions(CANCELLED);
     expect(resume).toEqual({ label: "Resume drawing", kind: "primary", action: "resume" });
     expect(resume.href).toBeUndefined();
-    expect(read).toEqual({ label: "Read the drawn pages", kind: "secondary", href: "/books/prince/read?edition=e1&page=1" });
+    // the shelf does not read a stopped edition's pages: it cannot say page 1 is drawn, so the reader is not offered
+    expect(read).toEqual({ label: "Read the drawn pages", kind: "secondary", href: "/books/prince" });
     expect(volumeActions(PROVIDER)[0].action).toBe("resume");
+    // page 1 known drawn: the reader, as before
+    expect(volumeActions(CANCELLED_P1)[1]).toEqual({ label: "Read the drawn pages", kind: "secondary", href: "/books/prince/read?edition=e1&page=1" });
   });
 
   it("couldn't read: choose another PDF on the upload page; not drawn: the book page", () => {

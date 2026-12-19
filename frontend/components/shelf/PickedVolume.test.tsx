@@ -71,6 +71,16 @@ describe("PickedVolume", () => {
     expect(html).toMatch(/<button\b[^>]*>(?:(?!<\/button>).)*Put back<\/span><\/button>/);
   });
 
+  it("finished: the first render has no saved place (the place is read after mount), so it is the same on the server and the client", () => {
+    const html = render(BOOKS.finished);
+    expect(links(html)).toEqual([
+      ["/books/four/read?edition=e1&page=1", "Read"],
+      ["/books/four", "Book page"],
+    ]);
+    expect(html).not.toContain("Continue from page");
+    expect(html).not.toContain("Start from page 1");
+  });
+
   it("stopped: Resume drawing is a button, not a link", () => {
     const html = render(BOOKS.stopped);
     expect(html).toMatch(/<button\b[^>]*>(?:(?!<\/button>).)*Resume drawing<\/span><\/button>/);

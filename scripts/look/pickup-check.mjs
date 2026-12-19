@@ -1,5 +1,5 @@
 // Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh`, then seed a state (README-local.md).
-// Then: `node scripts/look/pickup-check.mjs <label> <bookId>[,<bookId>...] [--reduced] [--long] [--extras]` from the repo root.
+// Then: `node scripts/look/pickup-check.mjs <label> <bookId>[,<bookId>...] [--reduced] [--long] [--extras] [--saved[=N]]` from the repo root.
 // Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_OUT (screenshots; default the temp dir).
 //
 // Picks each volume up on the shelf at 1440x900 and 390x844, light and dark, and checks: one dialog, the cover in view (also
@@ -7,6 +7,10 @@
 // control, the slot kept, Esc / Put back / the scrim put it back with focus on the same spine. --long uses the 30-volume
 // shelf in /dev/components (last row). Never presses Resume drawing / Generate manga / Retry failed pages: every request
 // that is not a GET or a HEAD, to any host, is aborted before it leaves the browser, counted, and fails the run.
+// --saved[=N] (default 4; seed `complete` or `done`; the volume must be finished): the shelf's "Read" keeps the reader's place.
+// Without a saved place the primary is "Read" (page=1) and there is no "Start from page 1"; with the key
+// `ps:last-page:<edition>` = N (set before any page script runs) the primary is "Continue from page N" (page=N), "Start from
+// page 1" follows it and "Book page" is last; still one orange control, the cover in view, nothing hidden or overlapping.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +24,8 @@ const ids = (args[1] ?? "").split(",").filter(Boolean);
 const reduced = args.includes("--reduced");
 const long = args.includes("--long");
 const extras = args.includes("--extras");
+const savedArg = args.find((a) => a === "--saved" || a.startsWith("--saved="));
+const savedN = savedArg ? Number(savedArg.split("=")[1] ?? 4) : null;
 const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
@@ -37,7 +43,7 @@ const sizes = [
   [390, 844],
 ];
 
-async function openPage(theme, w, h) {
+async function openPage(theme, w, h, savedPlace = null) {
   const ctx = await browser.newContext({
     viewport: { width: w, height: h },
     colorScheme: theme,
@@ -64,6 +70,14 @@ async function openPage(theme, w, h) {
       localStorage.setItem("ps-theme", t);
     } catch {}
   }, theme);
+  if (savedPlace) {
+    // this browser's saved place in one edition (the reader's own key), there before the first script of any page
+    await ctx.addInitScript(([k, v]) => {
+      try {
+        localStorage.setItem(k, v);
+      } catch {}
+    }, [`ps:last-page:${savedPlace.edition}`, String(savedPlace.page)]);
+  }
   const page = await ctx.newPage();
   const errors = [];
   page.on("console", (m) => {
@@ -258,6 +272,82 @@ for (const theme of ["light", "dark"]) {
         s = await state(page);
         check(s.dialogs === 0 && s.overflow === "", `${slug}: Esc during the flight still puts it back cleanly`);
       }
+    }
+
+    if (savedN !== null) {
+      // ---- the shelf's Read keeps the reader's place (a finished volume only)
+      const actionsOf = (pg) =>
+        pg.evaluate(() => {
+          const d = document.querySelector('[role="dialog"]');
+          return Array.from(d?.querySelectorAll("[data-actions] a, [data-actions] button") ?? []).map((el) => {
+            const r = el.getBoundingClientRect();
+            return { text: el.textContent.trim(), href: el.getAttribute("href"), box: { x: r.left, y: r.top, r: r.right, b: r.bottom } };
+          });
+        });
+      const overlaps = (acts) => {
+        let n = 0;
+        for (let i = 0; i < acts.length; i++)
+          for (let j = i + 1; j < acts.length; j++) {
+            const a = acts[i].box, b = acts[j].box;
+            if (a.x < b.r - 0.5 && b.x < a.r - 0.5 && a.y < b.b - 0.5 && b.y < a.b - 0.5) n++;
+          }
+        return n;
+      };
+      let finished = 0;
+      for (const id of ids) {
+        const slug = `${label}-${id.slice(0, 6)}-${tag}`;
+        // without a saved place: "Read", page 1, no "Start from page 1"
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.locator(`[data-vol="${id}"]`).scrollIntoViewIfNeeded();
+        await pickUp(page, id, "click");
+        await page.waitForTimeout(reduced ? 300 : 900);
+        const plain = await actionsOf(page);
+        const primary = plain[0];
+        if (!primary || primary.text !== "Read") {
+          ok(`${slug}: saved place: not a finished volume (primary "${primary?.text}"), skipped`);
+          await page.keyboard.press("Escape");
+          await page.waitForTimeout(reduced ? 150 : 700);
+          continue;
+        }
+        finished++;
+        const edition = /[?&]edition=([^&]+)/.exec(primary.href ?? "")?.[1];
+        check(!!edition && /[?&]page=1$/.test(primary.href), `${slug}: no saved place: "Read" opens page 1 (${primary.href})`);
+        check(plain.map((a) => a.text).join("|") === "Read|Book page", `${slug}: no saved place: Read, Book page (${plain.map((a) => a.text).join(" | ")})`);
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(reduced ? 150 : 700);
+        if (!edition) continue;
+
+        // with a saved place, in a fresh browser context that has the key from its first script
+        const saved = await openPage(theme, w, h, { edition, page: savedN });
+        await saved.page.goto(WEB + "/", { waitUntil: "networkidle" }).catch(() => {});
+        await saved.page.waitForSelector("[data-stop]");
+        await hideDev(saved.page);
+        await saved.page.waitForTimeout(500);
+        await saved.page.locator(`[data-vol="${id}"]`).scrollIntoViewIfNeeded();
+        await pickUp(saved.page, id, "click");
+        await saved.page.waitForTimeout(reduced ? 300 : 900);
+        const acts = await actionsOf(saved.page);
+        const st = await state(saved.page);
+        const [first, second, third] = acts;
+        check(
+          first?.text === `Continue from page ${savedN}` && new RegExp(`[?&]edition=${edition}&page=${savedN}$`).test(first.href ?? ""),
+          `${slug}: saved place ${savedN}: primary reads "Continue from page ${savedN}" and opens page=${savedN} (${first?.text}, ${first?.href})`,
+        );
+        check(
+          second?.text === "Start from page 1" && /[?&]page=1$/.test(second.href ?? "") && third?.text === "Book page" && acts.length === 3,
+          `${slug}: saved place: then "Start from page 1" (page=1), then "Book page" (${acts.map((a) => a.text).join(" | ")})`,
+        );
+        check(st.dialogs === 1 && inside(st), `${slug}: saved place: one dialog, cover inside the viewport ${JSON.stringify(st.cover)}`);
+        check(st.primaries.length === 1 && st.primaries[0] === `Continue from page ${savedN}`, `${slug}: saved place: one orange control (${st.primaries.join(", ")})`);
+        check(st.hiddenFocusable === 0 && st.activeInDialog, `${slug}: saved place: nothing hidden, focus in the dialog ("${st.activeText}")`);
+        check(overlaps(acts) === 0 && acts.every((a) => a.box.x >= 0 && a.box.r <= w + 0.5 && a.box.b <= h + 0.5), `${slug}: saved place: the actions overlap nothing and fit the screen`);
+        await saved.page.screenshot({ path: `${OUT}${slug}-saved.png` });
+        await saved.page.keyboard.press("Escape");
+        await saved.page.waitForTimeout(reduced ? 150 : 700);
+        check(saved.errors.length === 0, `${slug}: saved place: no console errors ${saved.errors.join(" | ").slice(0, 300)}`);
+        await saved.ctx.close();
+      }
+      check(finished > 0, `${tag} ${label}: saved place: at least one finished volume was checked (${finished}); seed complete or done`);
     }
     check(errors.length === 0, `${tag} ${label}: no console errors ${errors.join(" | ").slice(0, 400)}`);
     await ctx.close();

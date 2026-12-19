@@ -23,6 +23,7 @@ import {
   cx,
 } from "@/components/ui";
 import { resumeEdition } from "@/lib/api";
+import { readPosition } from "@/lib/position";
 import {
   EASE_BACK,
   EASE_OUT,
@@ -280,8 +281,16 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // This browser's saved place in the finished volume. Read only after mount (the first render has no place, so the server
+  // markup and the first client render are the same), before paint; storage that throws gives no place.
+  const editionId = edition?.id ?? null;
+  const [savedPage, setSavedPage] = useState<number | null>(null);
+  useClientLayoutEffect(() => {
+    setSavedPage(editionId ? readPosition(editionId) : null);
+  }, [editionId]);
+
   const line = volumeLine(book);
-  const actions = volumeActions(book);
+  const actions = volumeActions(book, savedPage);
   const author = (book.author ?? "").trim() ? book.author : "";
 
   const putBack = useCallback(() => {
@@ -497,7 +506,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
   }
 
   const actionButton = (a: VolumeAction, i: number) => {
-    const Icon = ACTION_ICON[a.label] ?? ArrowRightIcon;
+    const Icon = ACTION_ICON[a.label] ?? (a.label.startsWith("Continue from page") ? BookIcon : ArrowRightIcon);
     const variant = a.kind === "primary" ? "primary" : "secondary";
     if (a.action === "resume") {
       return (
