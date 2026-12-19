@@ -177,6 +177,13 @@ def test_read_id_token_needs_a_verified_email_that_is_the_boolean_true(value):
     _refused(token(email_verified=value))
 
 
+@pytest.mark.parametrize("email", ["\u212aate@example.test", "k\u00fcnstler@example.test", " \u212aate@example.test ", "kate@exampl\u0435.test", "kate@example.test\u200b"])
+def test_an_email_that_is_not_plain_ascii_is_refused(email):
+    # "\u212a" (the Kelvin sign) lower-cases to a plain "k": it must never be folded into an ASCII address
+    _refused(token(email=email))
+    assert read(token(email=" Kate@example.test ")).email == "Kate@example.test"
+
+
 def test_read_id_token_needs_sub_and_email():
     for claim in ("sub", "email"):
         _refused(token(**{claim: ...}))
@@ -321,6 +328,26 @@ SAFE_NEXT = [
     ("\\\\example.test", "/"),
     (" /books", "/"),
     ("/%2F%2Fexample.test", "/%2F%2Fexample.test"),  # a percent sign is only text to the browser's router
+    # a "." or ".." segment can walk a browser out of the site's path ("/.//h" is "//h" once dots are removed)
+    ("/.//h", "/"),
+    ("/..//h", "/"),
+    ("/a/../b", "/"),
+    ("/./a", "/"),
+    ("/.", "/"),
+    ("/..", "/"),
+    ("/a/..", "/"),
+    ("/a/.?x=1", "/"),
+    ("/%2e%2e//h", "/"),  # also after percent-decoding once
+    ("/%2E%2E/h", "/"),
+    ("/a/%2e/b", "/"),
+    ("/a%2f..%2fb", "/"),
+    ("/books/a.b", "/books/a.b"),  # only whole segments count
+    ("/file.pdf", "/file.pdf"),
+    ("/a/.hidden", "/a/.hidden"),
+    ("/a/..b/c...", "/a/..b/c..."),
+    ("/a?x=/../y", "/a?x=/../y"),  # the query and the fragment are not the path
+    ("/a#/../y", "/a#/../y"),
+    ("/%252e%252e/x", "/%252e%252e/x"),  # decoded once only: "%2e%2e" is plain text
 ]
 
 

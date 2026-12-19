@@ -122,13 +122,12 @@ async def callback(
     try:
         await _finish(outcome, state, code, error, request.cookies.get(FLOW_COOKIE))
     except Exception as exc:  # whatever goes wrong, the person gets the plain "failed" answer
-        # Only the class name: the message or traceback may hold the code, a token or an address.
+        # One line, the class name only: the message or traceback may hold the code, a token or an address.
         log.warning("sign-in failed (%s)", type(exc).__name__)
         outcome.word, outcome.session_token = "failed", None
-    if outcome.word == "failed":
-        log.info("sign-in failed")
-    elif outcome.word == "closed":
-        log.info("sign-in closed")
+    else:
+        if outcome.word != "ok":
+            log.info("sign-in %s", outcome.word)
     path = outcome.next if outcome.word == "ok" else _with_signin(outcome.next, outcome.word)
     response = _redirect(get_settings().web_origin.rstrip("/") + path)
     response.delete_cookie(FLOW_COOKIE, **_flow_cookie_attributes())

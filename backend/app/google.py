@@ -16,7 +16,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 
 import httpx
 
@@ -112,6 +112,8 @@ def read_id_token(id_token: str, *, nonce: str, now: datetime) -> GoogleClaims:
     sub, email = payload.get("sub"), payload.get("email")
     if not isinstance(sub, str) or not sub or not isinstance(email, str) or not email.strip():
         raise GoogleError("The id token has no person in it.")
+    if not email.strip().isascii():  # str.lower() could fold a letter such as the Kelvin sign into a plain "k"
+        raise GoogleError("The email address is not plain ASCII.")
     name, picture = payload.get("name"), payload.get("picture")
     return GoogleClaims(
         sub=sub,
@@ -156,7 +158,7 @@ def safe_next(raw: Optional[str]) -> str:
     """Where to send the person after sign-in: a path on our own site, or "/".
 
     Allowed only: one leading "/", then no second "/", no backslash and no control character, at most
-    512 characters; and when parsed as an address it has no scheme and no host."""
+    512 characters; when parsed as an address it has no scheme and no host; and no "." or ".." segment."""
     if not isinstance(raw, str) or not _NEXT.fullmatch(raw):
         return "/"
     try:
@@ -165,4 +167,10 @@ def safe_next(raw: Optional[str]) -> str:
         return "/"
     if parts.scheme or parts.netloc:
         return "/"
+    # A "." or ".." segment can turn "/.//h" into "//h" in the browser. Whole segments only, on the path
+    # (before "?" and "#"), as written and after percent-decoding once.
+    path = re.split(r"[?#]", raw, maxsplit=1)[0]
+    for text in (path, unquote(path)):
+        if any(segment in (".", "..") for segment in text.split("/")):
+            return "/"
     return raw

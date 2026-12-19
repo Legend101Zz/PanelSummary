@@ -80,18 +80,44 @@ def test_the_role_follows_the_owner_setting(monkeypatch, tmp_path):
 
 
 @needs_mongo
-def test_the_email_is_kept_when_another_person_holds_the_new_one(monkeypatch, tmp_path):
+def test_an_email_that_stays_with_another_row_is_refused_and_nothing_is_written(monkeypatch, tmp_path):
     async def scenario():
         from app.documents import User
 
-        mine = await make_user("member", google_sub="sub-reader", email="reader@example.test", handle="mine")
-        await make_user("owner", email="new@example.test", handle="theirs", google_sub="sub-other")
-        result = await person(email="new@example.test", picture="https://example.test/fresh.png")
-        assert result.outcome == "ok" and result.user.id == mine.id
-        stored = await User.get(mine.id)
-        assert stored.email == "reader@example.test"  # kept
-        assert stored.picture_url == "https://example.test/fresh.png"  # the rest is still refreshed
-        assert len(await all_users()) == 2
+        owner = await make_user("owner", google_sub="sub-real-owner")  # owner@example.test
+        member = await make_user("member", google_sub="sub-x", handle="mine", picture_url="https://example.test/old.png")
+        # Google now says that sub-x has the owner's address (verified). That must not make sub-x an owner.
+        for mode in ("owner", "open"):
+            monkeypatch.setenv("SIGNUP_MODE", mode)
+            from app.settings import get_settings
+
+            get_settings.cache_clear()
+            result = await person(sub="sub-x", email="owner@example.test", picture="https://example.test/fresh.png")
+            assert result.outcome == "refused" and result.user is None
+            stored = await User.get(member.id)
+            assert stored.role == "member" and stored.email == "reader@example.test"
+            assert stored.picture_url == "https://example.test/old.png"  # nothing at all was written
+            assert stored.google_sub == "sub-x" and stored.handle == "mine"
+            assert [u.email for u in await all_users() if u.role == "owner"] == ["owner@example.test"]
+            assert (await User.get(owner.id)).google_sub == "sub-real-owner"
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_free_new_email_follows_google_and_the_role_follows_the_stored_email(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import User
+
+        row = await make_user("member", google_sub="sub-p", email="old@example.test", handle="pp")
+        up = await person(sub="sub-p", email="Owner@Example.Test")
+        stored = await User.get(row.id)
+        assert up.outcome == "ok" and stored.email == "owner@example.test" and stored.role == "owner" and up.user.role == "owner"
+        down = await person(sub="sub-p", email="other@example.test")  # demotion still works
+        stored = await User.get(row.id)
+        assert down.outcome == "ok" and stored.email == "other@example.test" and stored.role == "member"
+        same = await person(sub="sub-p", email="other@example.test")  # an unchanged email
+        assert same.outcome == "ok" and same.user.role == "member"
 
     _run(monkeypatch, tmp_path, scenario, SIGNUP_MODE="open")
 
@@ -124,6 +150,30 @@ def test_a_claimed_row_takes_the_google_name_only_when_its_own_is_empty(monkeypa
         result = await person(sub="sub-owner", email="owner@example.test", name="Google Owner")
         assert result.outcome == "ok"
         assert (await User.get(row.id)).name == "Google Owner"
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_row_that_gains_a_google_id_during_the_claim_is_not_taken_over(monkeypatch, tmp_path):
+    async def scenario():
+        from app import accounts
+        from app.documents import User
+
+        row = await make_user("owner")  # no google_sub yet
+        real = accounts._find_by_email
+
+        async def interleaved(email):  # the row is found without an id; then someone else's sign-in claims it
+            found = await real(email)
+            await User.get_motor_collection().update_one({"_id": found.id}, {"$set": {"google_sub": "sub-first"}})
+            return found
+
+        monkeypatch.setattr(accounts, "_find_by_email", interleaved)
+        result = await person(sub="sub-second", email="owner@example.test")
+        assert result.outcome == "refused" and result.user is None
+        stored = await User.get(row.id)
+        assert stored.google_sub == "sub-first"  # not overwritten: no row holds two identities
+        assert len(await all_users()) == 1
 
     _run(monkeypatch, tmp_path, scenario)
 

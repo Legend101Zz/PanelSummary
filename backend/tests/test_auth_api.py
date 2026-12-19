@@ -355,6 +355,31 @@ def test_next_comes_from_the_stored_flow_never_from_the_callback_query(monkeypat
 
 
 @needs_mongo
+def test_an_unsafe_next_in_the_stored_row_never_leaves_the_site(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import AuthFlow
+        from app.main import app
+
+        fake = FakeGoogle(monkeypatch)
+        fake.nonce = "n-1"
+        unsafe = ("//evil.example.test", "https://evil.example.test/", "/\\evil.example.test", "/.//evil.example.test", "evil", "", "/a\nb")
+        async with api_client(app) as api:
+            for number, raw in enumerate(unsafe):
+                for params, tail in (({}, "/"), ({"error": "access_denied"}, "/?signin=failed")):
+                    state, cookie = f"state-{number}-{len(params)}", f"cookie-{number}"
+                    await AuthFlow(
+                        id=state, flow_hash=hashlib.sha256(cookie.encode()).hexdigest(), code_verifier="v" * 64, nonce="n-1", next=raw
+                    ).insert()
+                    flow = Flow.__new__(Flow)  # only state and cookie are needed to call the callback
+                    flow.state, flow.cookie = state, cookie
+                    response = await finish(api, flow, params=params)
+                    assert_answer(response, tail)
+                    assert response.headers["location"].startswith(WEB + "/") and "evil" not in response.headers["location"]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_a_stranger_is_turned_away_in_owner_mode(monkeypatch, tmp_path):
     async def scenario():
         from app.main import app
@@ -644,18 +669,23 @@ def test_an_unexpected_exception_is_a_plain_failure_and_is_logged_by_class_only(
 
         caplog.set_level(logging.DEBUG)
         fake = FakeGoogle(monkeypatch)
+        seen = []
         for error in (RuntimeError("secret-detail owner@example.test"), KeyError("secret-detail"), ValueError("secret-detail"), httpx.ConnectError("secret-detail")):
             fake.error = error
+            caplog.clear()
             async with api_client(app) as api:
                 flow, response = await sign_in_with(api, fake, "/books/a?x=1")
             assert_answer(response, "/books/a?x=1&signin=failed")
+            ours = [record for record in caplog.records if record.name == "app.api.auth"]
+            assert len(ours) == 1, [record.getMessage() for record in ours]  # one line: class name and outcome together
+            assert ours[0].getMessage() == f"sign-in failed ({type(error).__name__})"
+            seen.extend(f"{record.getMessage()} {record.exc_text or ''}" for record in caplog.records if not record.getMessage().startswith("HTTP Request: GET http://api/"))
+            assert not any(record.exc_info for record in caplog.records if record.name.startswith("app")), "the traceback may hold request values"
             assert "ps_session" not in cookies_of(response)
         assert await users() == []
-        text = "\n".join(record.getMessage() for record in caplog.records if not record.getMessage().startswith("HTTP Request: GET http://api/"))
+        text = "\n".join(seen)
         assert "secret-detail" not in text and "owner@example.test" not in text
         assert "RuntimeError" in text and "KeyError" in text
-        for record in caplog.records:
-            assert not (record.exc_info and record.name.startswith("app")), "the traceback may hold request values"
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -745,10 +775,16 @@ def test_nothing_private_is_logged(monkeypatch, tmp_path, caplog):
         async def through_httpx(code, verifier, **_ignored):
             # The real function, with Google's answer from a mock transport: httpx logs this request itself.
             issued["code"], issued["verifier"] = code, verifier
-            body = {"id_token": fake_id_token(flow.nonce, **READER), "access_token": "tok-secret-access"}
+            body = {"id_token": raw_token(), "access_token": "tok-secret-access"}
             return await real_exchange(code, verifier, transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body)))
 
         real_exchange = google.exchange_code
+        token_text = {}
+
+        def raw_token():
+            token_text["id"] = fake_id_token(flow.nonce, **READER)
+            return token_text["id"]
+
         monkeypatch.setattr(google, "exchange_code", through_httpx)
         async with api_client(app) as api:
             flow = await begin(api, "/books/abc")
@@ -767,6 +803,7 @@ def test_nothing_private_is_logged(monkeypatch, tmp_path, caplog):
         for private in (
             "reader@example.test", "owner@example.test", "Sample Reader", "4/the-google-code", flow.state, flow.nonce,
             flow.cookie, verifier, session, "test-secret", "tok-secret-access", "sub-reader",
+            token_text["id"], *token_text["id"].split("."),
         ):  # fmt: skip
             assert private not in text, f"a log record holds {private[:6]}..."
 

@@ -169,16 +169,19 @@ def _gate(user: Optional[User]) -> SignInResult:
     return SignInResult("ok", user)
 
 
-async def _refresh(user: User, email: str, role: str, picture: Optional[str]) -> Optional[User]:
-    """A returning person: picture, role and (when free) email follow Google. Name and handle are theirs."""
-    changes: dict = {"role": role}
+async def _refresh(user: User, email: str, picture: Optional[str]) -> Optional[User]:
+    """A returning person: email, role and picture follow Google. Name and handle are theirs.
+
+    If another row already holds the new email, nothing is written and None comes back (a refusal, like
+    rule c): the role must never follow an address that this row does not have. The role is `role_for` of
+    the email that is stored once the update has gone through."""
+    changes: dict = {"role": role_for(email), "email": email}
     if picture is not None:
         changes["picture_url"] = picture
-    collection = User.get_motor_collection()
     try:
-        result = await collection.update_one({"_id": user.id}, {"$set": {**changes, "email": email}})
-    except DuplicateKeyError:  # another person holds the new email: keep the old one
-        result = await collection.update_one({"_id": user.id}, {"$set": changes})
+        result = await User.get_motor_collection().update_one({"_id": user.id}, {"$set": changes})
+    except DuplicateKeyError:  # the unique email index: another person holds this address
+        return None
     return await User.get(user.id) if result.matched_count else None
 
 
@@ -218,7 +221,7 @@ async def person_from_google(claims: GoogleClaims, now: datetime) -> SignInResul
         if user is not None and user.google_sub != claims.sub:
             return _REFUSED
     if user is not None:
-        return _gate(await _refresh(user, email, role, picture))
+        return _gate(await _refresh(user, email, picture))
     if get_settings().signup_mode != "open" and role != "owner":
         return _CLOSED
     name = _clean_name(claims.name)
