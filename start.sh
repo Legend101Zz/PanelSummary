@@ -23,6 +23,14 @@
 # ============================================================
 set -euo pipefail
 
+# The Google sign-in values go ONLY into the API process. Take them out of this script's environment before
+# anything is started (mongod, installs and the other services all inherit what is exported here), keep them
+# in plain shell variables, and hand them to the API alone further down. The Keychain fallback is further down too.
+SIGNIN_ID="${GOOGLE_CLIENT_ID:-}"
+SIGNIN_SECRET="${GOOGLE_CLIENT_SECRET:-}"
+SIGNIN_OWNER="${OWNER_EMAIL:-}"
+unset GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OWNER_EMAIL
+
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 DEV="$ROOT/.dev"
 LOGS="$DEV/logs"
@@ -138,20 +146,10 @@ unset MINIMAX_KEY
 # An environment value that is not empty wins; an empty or unset one is looked up in the Keychain.
 # Nothing here is echoed, logged or written to a file.
 keychain_value() { command -v security >/dev/null && security find-generic-password -s "$1" -w 2>/dev/null || true; }
-# Read into local names and take the originals out of the environment at once, so that the runner and the
-# web (which inherit this script's environment) never see them. Only the API's own env list below carries them.
-SIGNIN_ID="${GOOGLE_CLIENT_ID:-}"
-SIGNIN_SECRET="${GOOGLE_CLIENT_SECRET:-}"
-SIGNIN_OWNER="${OWNER_EMAIL:-}"
-unset GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OWNER_EMAIL
+# (The environment values were read and removed from the environment at the top of this script.)
 [[ -n "$SIGNIN_ID" ]] || SIGNIN_ID="$(keychain_value panelsummary_google_client_id)"
 [[ -n "$SIGNIN_SECRET" ]] || SIGNIN_SECRET="$(keychain_value panelsummary_google_client_secret)"
 [[ -n "$SIGNIN_OWNER" ]] || SIGNIN_OWNER="$(keychain_value panelsummary_owner_email)"
-if [[ -n "$SIGNIN_ID" && -n "$SIGNIN_SECRET" ]]; then
-  ok "Google sign-in: set up"
-else
-  ok "Google sign-in: not set up (no client id or secret)"
-fi
 SIGNUP_MODE="${SIGNUP_MODE:-open}"
 
 BACKEND_ENV=(MONGODB_URL="$MONGO_URL" DB_NAME="$DB_NAME" AGENT_WORKER_URL="http://127.0.0.1:$WORKER_PORT"
@@ -170,6 +168,16 @@ if ! port_busy "$API_PORT"; then
     start_service api "uvicorn app.main:app --host 127.0.0.1 --port $API_PORT" \
       env -C "$ROOT/backend" "${BACKEND_ENV[@]}" "${API_ENV[@]}" "$ROOT/backend/.venv/bin/uvicorn" app.main:app --host 127.0.0.1 --port "$API_PORT"
   )
+  # One plain line, never a value. It says what THIS start gave the API.
+  if [[ -z "$SIGNIN_ID" || -z "$SIGNIN_SECRET" ]]; then
+    ok "Google sign-in: not set up (no client id or secret)"
+  elif [[ -z "$SIGNIN_OWNER" ]]; then
+    ok "Google sign-in: set up, but no owner email (everyone signs in as a member)"
+  else
+    ok "Google sign-in: set up"
+  fi
+else
+  ok "API already running: sign-in settings unchanged (./stop.sh first to change them)"
 fi
 unset API_ENV SIGNIN_ID SIGNIN_SECRET SIGNIN_OWNER
 wait_url "http://127.0.0.1:$API_PORT/health" 60 || fail "API not healthy (see .dev/logs/api.log)"
