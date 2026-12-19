@@ -1,0 +1,74 @@
+# The look scripts
+
+These scripts open the running app in a real Chrome and check how it looks and behaves. They are for the
+"Weekly Shonen" look, light and dark. They run against a fixture stack: a local copy of the app with a made-up
+database. No script here draws a page or calls a model.
+
+## The safety rule
+
+Every script blocks every request that is not a GET or a HEAD, to any host. The block is on the browser
+context before any page exists, so nothing can slip past it. A blocked request is counted, and the run fails.
+Each script prints the count: it must say `0` (or "none attempted").
+
+No script presses a paid button. The paid buttons are: "Generate manga", "Draw the pages", "Resume drawing",
+"Try again" (on the book page), "Retry failed pages", "Continue with the next section" and "Draw page N again".
+Pressing "Sources" in the reader, picking a volume up on the shelf and "Draw only part of the book" are free.
+
+## Start the fixture stack
+
+Run these from the repository root. Port 3100 (web), 8000 (API), 8788 (agent worker) and 27018 (MongoDB) must
+be free. Never use port 3000.
+
+```zsh
+PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh
+```
+
+Seed one state. Each run wipes the fixture database and writes one state. Set `SEED_BOOKS_DIR` to the folder
+that holds the three fixture PDFs: `happy-prince-and-other-tales.pdf`, `civil-disobedience.pdf` and
+`happy-prince-two-tales.pdf`.
+
+```zsh
+export SEED_BOOKS_DIR=<the folder with the three PDFs>
+apps/agent-worker/node_modules/.bin/tsx frontend/scripts/seed-fixture.ts --storage "$PWD/storage" --state done
+```
+
+The states are `drawing`, `done`, `cancelled`, `complete` and `provider-stop`. `--with-unreadable` adds a third
+book that cannot be read. The Happy Prince book is in the chosen state. The Civil Disobedience book is always
+there, with no edition (the "before drawing" book).
+
+Stop the stack when you are done, and check the ports are free:
+
+```zsh
+./stop.sh
+for p in 3100 8000 8788 27018; do lsof -ti:$p -sTCP:LISTEN || echo "$p free"; done
+```
+
+## Run a script
+
+Run them from the repository root. Most read `LOOK_URL` (default `http://127.0.0.1:3100`), `LOOK_API`
+(default `http://127.0.0.1:8000`) and `LOOK_OUT` (where screenshots go). Each ends with a count of failed
+checks. PASS means every check held and zero writes were attempted. Any FAIL line makes the script exit with 1.
+
+| Script | What it checks | How to run (seed this state first) |
+|---|---|---|
+| `shots.mjs` | A full-page picture of every screen at 390 and 1440 px, light and dark. Checks the first paint colour, sideways overflow, the test hooks (Generate manga, Retry failed pages, the file input, Sources and its drawer), and at most one orange control per screen. | `node scripts/look/shots.mjs --fixture --out <dir>` (state `done`, or `complete`). Other books: `--book <id>`. |
+| `all-screens.mjs` | One steady screenshot of every screen (animations off), for a before and after comparison. | `node scripts/look/all-screens.mjs <dir>` (state `done`) |
+| `compare-shots.mjs` | Compares two folders of pictures pixel by pixel. | `node scripts/look/compare-shots.mjs <before> <after> [--diff <dir>]` |
+| `book-check.mjs` | The book page in each state: the right buttons, nothing overlaps, the phone bar and tab bar, state changes under a fixed finger position. | `node scripts/look/book-check.mjs <label> <bookId> --expect <state>` (see the head of the file for `--choose`, `--arrive`, `--transition`) |
+| `pickup-check.mjs` | Picking a volume up on the shelf: one dialog, focus, Tab, Esc and putting it back. | `node scripts/look/pickup-check.mjs <label> <bookId>[,<bookId>]` (state `cancelled` shows Resume drawing) |
+| `edge-check.mjs` | Edge cases of the picked-up volume: polls, held keys, double taps, the press guard on Resume drawing. It reseeds the fixture itself. | `node scripts/look/edge-check.mjs` |
+| `upload-check.mjs` | `/upload` in every state: targets, text size, focus, the live regions. Without `--upload` nothing is uploaded. | `node scripts/look/upload-check.mjs [label]` |
+| `reader-check.mjs` | The reader: bars, Sources, the Page and Panels switch, FIN, the phone touch path. | `node scripts/look/reader-check.mjs <label> <bookId>` |
+| `settings-check.mjs` | `/settings`: chapters, contents links, the theme choice, the saved choices. | `node scripts/look/settings-check.mjs [label]` |
+| `errors-check.mjs` | The 404, the not-found book, the crash page and the loading views. | `node scripts/look/errors-check.mjs [label]` |
+
+The Happy Prince book id is `1299c0bd0f84fc7722eeb820`, and its edition is `8bd807c518ebcbba9dc61bee`. The Civil
+Disobedience book id is `fa51abc2f62e287bf07874c3`. They stay the same after a reseed.
+
+## About the pictures
+
+`shots.mjs` takes full-page pictures. On a phone, the tab bar and the book page's bottom bar are fixed, so they
+show once, in the middle of a tall picture. That is how a full-page picture works. It is not a bug.
+
+The component gallery (`/dev/components`) only exists on a dev server. It is skipped on a production build.
+It shows every state of every part on one page, so it is not held to "one orange control".
