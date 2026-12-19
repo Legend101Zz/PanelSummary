@@ -86,7 +86,7 @@ class Flow:
         self.state = self.query["state"][0]
         self.nonce = self.query["nonce"][0]
         self.challenge = self.query["code_challenge"][0]
-        self.cookie = cookies_of(response)["ps_flow"].value
+        self.cookie = (cookies_of(response).get("__Host-ps_flow") or cookies_of(response)["ps_flow"]).value
 
 
 def cookies_of(response: httpx.Response) -> dict:
@@ -105,11 +105,11 @@ async def begin(api, next_path=None, prefix="/auth") -> Flow:
     return Flow(response)
 
 
-async def finish(api, flow: Flow, *, prefix="/auth", state=None, cookie=None, params=None):
+async def finish(api, flow: Flow, *, prefix="/auth", state=None, cookie=None, params=None, name="ps_flow"):
     query = {"state": flow.state if state is None else state, "code": "the-code"}
     query.update(params or {})
     query = {key: value for key, value in query.items() if value is not None}
-    headers = {"Cookie": f"ps_flow={flow.cookie if cookie is None else cookie}".encode("utf-8")}  # bytes: a test value may not be ASCII
+    headers = {"Cookie": f"{name}={flow.cookie if cookie is None else cookie}".encode("utf-8")}  # bytes: a test value may not be ASCII
     return await api.get(f"{prefix}/google/callback", params=query, headers=headers)
 
 
@@ -119,12 +119,12 @@ async def sign_in_with(api, fake: FakeGoogle, next_path=None, prefix="/auth") ->
     return flow, await finish(api, flow, prefix=prefix)
 
 
-def assert_answer(response, tail: str):
+def assert_answer(response, tail: str, flow_name: str = "ps_flow"):
     """The only kind of answer the callback gives: a 302 to our own site, with the flow cookie cleared."""
     assert response.status_code == 302, response.text
     location = response.headers["location"]
     assert location == WEB + tail, location
-    assert cookies_of(response)["ps_flow"]["max-age"] == "0"
+    assert cookies_of(response)[flow_name]["max-age"] == "0"
     assert response.content == b""
 
 
@@ -208,7 +208,32 @@ def test_the_flow_cookie_is_secure_when_the_setting_says_so(monkeypatch, tmp_pat
 
         async with api_client(app) as api:
             flow = await begin(api)
-        assert cookies_of(flow.response)["ps_flow"]["secure"]
+        morsel = cookies_of(flow.response)["__Host-ps_flow"]  # host-only name while cookies are Secure
+        assert morsel["secure"] and morsel["path"] == "/" and not morsel["domain"] and "ps_flow" not in cookies_of(flow.response)
+
+    _run(monkeypatch, tmp_path, scenario, COOKIE_SECURE="true")
+
+
+@needs_mongo
+def test_host_only_cookie_names_through_a_whole_sign_in(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        fake = FakeGoogle(monkeypatch)
+        async with api_client(app) as api:
+            flow = await begin(api)
+            fake.nonce = flow.nonce
+            plain = await finish(api, flow, name="ps_flow")  # the old name is not the flow cookie any more
+            assert_answer(plain, "/?signin=failed", flow_name="__Host-ps_flow")
+            assert "__Host-ps_session" not in cookies_of(plain)
+            flow = await begin(api)
+            fake.nonce = flow.nonce
+            done = await finish(api, flow, name="__Host-ps_flow")
+            assert_answer(done, "/", flow_name="__Host-ps_flow")
+            session = cookies_of(done)["__Host-ps_session"]
+            assert session["secure"] and session["path"] == "/" and not session["domain"] and session["httponly"]
+            assert "ps_session" not in cookies_of(done) and "ps_flow" not in cookies_of(done)
+            assert cookies_of(done)["__Host-ps_flow"]["max-age"] == "0"  # cleared under the same name
 
     _run(monkeypatch, tmp_path, scenario, COOKIE_SECURE="true")
 

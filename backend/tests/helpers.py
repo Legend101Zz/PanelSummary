@@ -18,9 +18,12 @@ _SAMPLE_PEOPLE = {
 
 def api_client(app, *, token: Optional[str] = None, origin: Optional[str] = ORIGIN) -> httpx.AsyncClient:
     """A client for the ASGI app: base ``http://api``, an ``Origin`` header unless ``origin`` is None,
-    and the ``ps_session`` cookie when a token is given."""
+    and the session cookie when a token is given, under the name the app expects with the settings in
+    force when this is called (``__Host-ps_session`` with secure cookies, else ``ps_session``)."""
+    from app.sessions import session_cookie_name
+
     headers = {"Origin": origin} if origin is not None else {}
-    cookies = {"ps_session": token} if token is not None else None
+    cookies = {session_cookie_name(): token} if token is not None else None
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api", headers=headers, cookies=cookies)
 
 

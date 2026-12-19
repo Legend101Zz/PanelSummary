@@ -197,14 +197,35 @@ def _set_cookie(monkeypatch, secure: str) -> list[str]:
         get_settings.cache_clear()
 
 
-@pytest.mark.parametrize("secure", ["true", "false"])
-def test_cookie_flags(monkeypatch, secure):
+COOKIE_NAMES = [("true", "__Host-ps_session"), ("false", "ps_session")]
+
+
+@pytest.mark.parametrize("secure, name", COOKIE_NAMES)
+def test_cookie_flags(monkeypatch, secure, name):
     set_text, clear_text = _set_cookie(monkeypatch, secure)
-    assert set_text.startswith("ps_session=abc;")
+    assert set_text.startswith(f"{name}=abc;")
     for text in (set_text, clear_text):
         assert "HttpOnly" in text and "SameSite=lax" in text and "Path=/" in text
         assert ("Secure" in text.replace("; ", ";").split(";")) == (secure == "true")
+        assert "domain" not in text.lower()  # a __Host- cookie must have no Domain
     assert "Max-Age=2592000" in set_text
-    # clearing uses the same attributes, so a browser really drops it
-    assert clear_text.startswith("ps_session=;") or clear_text.startswith('ps_session="";')
+    # clearing uses the same name and attributes, so a browser really drops it
+    assert clear_text.startswith(f"{name}=;") or clear_text.startswith(f'{name}="";')
     assert "Max-Age=0" in clear_text
+
+
+@pytest.mark.parametrize("secure, name", COOKIE_NAMES)
+def test_cookie_names_follow_the_setting_at_call_time(monkeypatch, secure, name):
+    from app.sessions import flow_cookie_name, session_cookie_name
+    from app.settings import get_settings
+
+    monkeypatch.setenv("COOKIE_SECURE", secure)
+    get_settings.cache_clear()
+    try:
+        assert session_cookie_name() == name
+        assert flow_cookie_name() == name.replace("ps_session", "ps_flow")
+        monkeypatch.setenv("COOKIE_SECURE", "false" if secure == "true" else "true")  # and again, after a change
+        get_settings.cache_clear()
+        assert session_cookie_name() != name
+    finally:
+        get_settings.cache_clear()

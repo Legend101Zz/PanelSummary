@@ -12,7 +12,7 @@ from typing import Optional
 from fastapi import HTTPException, Request
 
 from app.documents import User, utcnow
-from app.sessions import SESSION_COOKIE, session_user
+from app.sessions import session_cookie_name, session_user
 
 _CACHE = "session_user"
 
@@ -22,7 +22,7 @@ async def current_user(request: Request) -> Optional[User]:
     The answer is kept on the request, so a second call does no database work."""
     if hasattr(request.state, _CACHE):
         return getattr(request.state, _CACHE)
-    user = await session_user(request.cookies.get(SESSION_COOKIE), utcnow())
+    user = await session_user(request.cookies.get(session_cookie_name()), utcnow())
     setattr(request.state, _CACHE, user)
     return user
 

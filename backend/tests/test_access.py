@@ -97,6 +97,24 @@ def test_current_user_reads_the_cookie_and_never_raises(monkeypatch, tmp_path):
 
 
 @needs_mongo
+@pytest.mark.parametrize("secure, name, other", [("true", "__Host-ps_session", "ps_session"), ("false", "ps_session", "__Host-ps_session")])
+def test_only_the_cookie_name_of_the_setting_counts(monkeypatch, tmp_path, secure, name, other):
+    async def scenario():
+        member = await make_user("member")
+        token = await sign_in(member)
+        app = _probe()
+        async with api_client(app, token=token) as api:  # the helper sends the name this setting expects
+            assert (await api.get("/me")).json() == {"handle": "sample"}
+        for headers in ({"Cookie": f"{name}={token}"}, {"Cookie": f"{other}={token}"}, {"Cookie": f"{other}={token}; {name}=junk"}):
+            async with api_client(app) as api:
+                answer = (await api.get("/me", headers=headers)).json()
+            assert answer == ({"handle": "sample"} if headers["Cookie"].startswith(name) else {"handle": None}), headers
+        # the other site's cookie with a valid token is a guest: only the name of this setting is read
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", COOKIE_SECURE=secure)
+
+
+@needs_mongo
 def test_current_user_does_no_second_lookup_in_one_request(monkeypatch, tmp_path):
     async def scenario():
         import app.access as access

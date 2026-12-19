@@ -23,13 +23,12 @@ from starlette.responses import RedirectResponse
 
 from app import accounts, google
 from app.documents import AuthFlow, as_utc, utcnow
-from app.sessions import create_session, set_session_cookie
+from app.sessions import create_session, flow_cookie_name, set_session_cookie
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
 router = APIRouter()
 
-FLOW_COOKIE = "ps_flow"
 FLOW_SECONDS = 600
 _STATE_MAX = 200  # a real state is 43 characters
 
@@ -66,7 +65,7 @@ async def start(next_path: Optional[str] = Query(None, alias="next")):
         created_at=utcnow(),
     ).insert()
     response = _redirect(google.auth_url(state, challenge, nonce))
-    response.set_cookie(FLOW_COOKIE, flow_value, max_age=FLOW_SECONDS, **_flow_cookie_attributes())
+    response.set_cookie(flow_cookie_name(), flow_value, max_age=FLOW_SECONDS, **_flow_cookie_attributes())
     return response
 
 
@@ -120,7 +119,7 @@ async def callback(
 ):
     outcome = _Outcome()
     try:
-        await _finish(outcome, state, code, error, request.cookies.get(FLOW_COOKIE))
+        await _finish(outcome, state, code, error, request.cookies.get(flow_cookie_name()))
     except Exception as exc:  # whatever goes wrong, the person gets the plain "failed" answer
         # One line, the class name only: the message or traceback may hold the code, a token or an address.
         log.warning("sign-in failed (%s)", type(exc).__name__)
@@ -130,7 +129,7 @@ async def callback(
             log.info("sign-in %s", outcome.word)
     path = outcome.next if outcome.word == "ok" else _with_signin(outcome.next, outcome.word)
     response = _redirect(get_settings().web_origin.rstrip("/") + path)
-    response.delete_cookie(FLOW_COOKIE, **_flow_cookie_attributes())
+    response.delete_cookie(flow_cookie_name(), **_flow_cookie_attributes())
     if outcome.word == "ok" and outcome.session_token:
         set_session_cookie(response, outcome.session_token)
     return response

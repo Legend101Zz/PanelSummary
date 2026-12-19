@@ -18,9 +18,24 @@ from starlette.responses import Response
 from app.documents import Session, User, as_utc
 from app.settings import get_settings
 
-SESSION_COOKIE = "ps_session"
 SESSION_DAYS = 30
 _SLIDE_AFTER = timedelta(days=1)
+
+
+def _cookie_name(base: str) -> str:
+    """With Secure cookies the name starts with __Host-: a browser then keeps the cookie to this one host
+    and refuses to take it from any other host of the domain. (It needs Secure, Path=/ and no Domain; all
+    our cookies have that.) Plain http on a developer's machine cannot set such a cookie, so there the
+    name stays bare. The setting is read at call time."""
+    return f"__Host-{base}" if get_settings().cookie_secure else base
+
+
+def session_cookie_name() -> str:
+    return _cookie_name("ps_session")
+
+
+def flow_cookie_name() -> str:
+    return _cookie_name("ps_flow")
 
 
 def new_token() -> str:
@@ -78,7 +93,7 @@ async def end_all_sessions(user_id: str) -> None:
 
 def set_session_cookie(response: Response, token: str) -> None:
     response.set_cookie(
-        SESSION_COOKIE,
+        session_cookie_name(),
         token,
         max_age=SESSION_DAYS * 24 * 60 * 60,
         path="/",
@@ -91,7 +106,7 @@ def set_session_cookie(response: Response, token: str) -> None:
 def clear_session_cookie(response: Response) -> None:
     """Drop the cookie with the attributes it was set with, so the browser matches and removes it."""
     response.delete_cookie(
-        SESSION_COOKIE,
+        session_cookie_name(),
         path="/",
         secure=get_settings().cookie_secure,
         httponly=True,
