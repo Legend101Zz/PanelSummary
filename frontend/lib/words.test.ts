@@ -36,6 +36,13 @@ describe("words", () => {
     expect(r.detail).toBe("replay: page 7 is set to fail (FAIL_PAGES), call 2 of 2");
     expect(plainReason("odd text", "The model could not finish drawing the pages.").plain).toBe("The model could not finish drawing the pages.");
   });
+  it("never takes a crash recorded by the job runner for a readable sentence", () => {
+    // runner.py records a crash as "<ExceptionClass>: <message>"; it can start with a capital and end with a full stop
+    const raw = "RuntimeError: understanding failed after 2 attempts: the book understanding did not pass the checks: section s3 has no claims.";
+    const r = plainReason(raw, "The model could not finish reading the book.");
+    expect(r.plain).toBe("The model could not finish reading the book.");
+    expect(r.detail).toBe(raw);
+  });
   it("words a stopped run and a run that starts again", () => {
     expect(stoppedLine(3, 16)).toBe("Stopped at 3 of 16 pages");
     expect(stoppedLine(0, 16)).toBe("Stopped before drawing");
@@ -86,6 +93,11 @@ describe("words", () => {
     const limit = providerStopLines({ code: "PROVIDER_LIMIT", type: "rate_limit_error", message: "Token Plan usage limit reached" }, 11);
     expect(limit.plain).toContain("11 pages were not tried yet");
     expect(limit.detail).toBe("rate_limit_error: Token Plan usage limit reached");
+    // `what` is the sentence without the pages kept (a phone shows the pages in the strip under the buttons)
+    expect(limit.what).toBe("MiniMax says the usage limit is reached (the plan limit or a short rate limit). Nothing more was sent, so nothing more was spent.");
+    expect(limit.plain.startsWith(limit.what)).toBe(true);
+    // a failure reason names no button: each place that shows it names its own (Try again, Resume drawing, ...)
+    expect(plainReason("insufficient_quota (2056)").plain).not.toMatch(/press/i);
     expect(providerStopLines({ code: "PROVIDER_AUTH" }).next).toBe("Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.");
     expect(providerStopLines({ code: "PROVIDER_UNAVAILABLE" }).next).toBe("Wait a few minutes. Then press Resume drawing.");
   });
@@ -282,5 +294,38 @@ describe("version text", () => {
   it("names v0.3 and the v0.2.0 release date", async () => {
     const w = await import("./words");
     expect(w.SETTINGS_VERSION).toBe("PanelSummary v0.3. Version 0.2.0 was released on 10 October 2026.");
+  });
+});
+
+describe("Add a book in the B look", () => {
+  it("lists what works with the limits of the server", async () => {
+    const w = await import("./words");
+    const items = w.whatWorks({ max_pdf_size_mb: 10, max_pdf_pages: 5, max_source_words: 1000 });
+    expect(items.map((i) => i.bold)).toEqual(["A PDF with text you can select", "In English", "Up to 10 MB", "Up to 5 PDF pages and 1,000 words"]);
+    expect(items.map((i) => i.icon)).toEqual(["file", "book", "upload", "pages"]);
+  });
+
+  it("writes a file size and the sent part of it", async () => {
+    const w = await import("./words");
+    expect(w.uploadSentText(3250585, 0.62)).toBe("3.1 MB · 1.9 MB sent");
+    expect(w.fileSizeText(2048)).toBe("2 KB");
+    expect(w.uploadSentText(3250585, 0)).toBe("3.1 MB · 0 KB sent");
+    expect(w.fileSizeText(10)).toBe("1 KB");
+    expect(w.uploadSentText(1048576, 2)).toBe("1.0 MB · 1.0 MB sent");
+  });
+
+  it("words the three upload errors of the frames, and the rest", async () => {
+    const w = await import("./words");
+    const large = w.uploadProblem({ fileName: "big.pdf", message: "big.pdf is 84 MB. The limit is 60 MB.", next: "Choose a PDF of 60 MB or less.", failed: { limit: "size", fileMb: 84 } });
+    expect(large).toMatchObject({ kind: "too-large", title: "This PDF is too large", what: "big.pdf is 84 MB. The limit is 60 MB." });
+    const scan = w.uploadProblem({ fileName: "scan.pdf", message: "The PDF has no extractable text.", next: "Use a PDF with selectable text.", failed: { limit: "scan" } });
+    expect(scan).toMatchObject({ kind: "no-text", title: "We couldn’t find any text", what: "scan.pdf looks like photos of pages, so there is no text to read." });
+    const word = w.uploadProblem({ fileName: "notes.docx", message: w.notPdfText("notes.docx").replace(" Choose a .pdf file.", ""), next: "Choose a .pdf file.", failed: null });
+    expect(word).toMatchObject({ kind: "not-pdf", title: "This file is not a PDF", what: "notes.docx is a Word file.", todo: "Save it as a PDF, then add it again." });
+    expect(w.uploadProblem({ fileName: "a.xyz", message: "a.xyz is not a PDF.", next: "Choose a .pdf file.", failed: null }).what).toBe("a.xyz is not a PDF.");
+    const other = w.uploadProblem({ fileName: "a.pdf", message: "The server answered 502.", next: "Try again in a moment.", failed: null });
+    expect(other).toMatchObject({ kind: "other", what: "The server answered 502.", todo: "Try again in a moment." });
+    // a damaged file: the button already says "Choose another PDF"
+    expect(w.uploadProblem({ fileName: "a.pdf", message: "The PDF could not be read. The file may be damaged.", next: "Choose another PDF.", failed: null }).todo).toBeNull();
   });
 });

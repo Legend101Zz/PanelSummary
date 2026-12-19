@@ -5,8 +5,9 @@ import { useEffect, useState } from "react";
 import { loadPage, type EditionDetail, type EditionPageSummary } from "@/lib/api";
 import { useNearViewport } from "@/lib/hooks";
 import { SvgPage } from "@/components/SvgPage";
-import { Button, PageFrame, Skeleton, Switch } from "@/components/ui";
-import { groupBySection, mangaRanges, pagesSummary, pdfRange } from "./bookLogic";
+import { Button, ChapterLabel, PageFrame, Sfx, Skeleton, Switch, cx, motifs } from "@/components/ui";
+import { groupBySection, mangaRanges, pdfRange } from "./bookLogic";
+import type { BookPageState } from "./pageState";
 import styles from "./Book.module.css";
 
 function usePageSvg(editionId: string, page: EditionPageSummary) {
@@ -27,37 +28,70 @@ function usePageSvg(editionId: string, page: EditionPageSummary) {
 }
 
 const hrefFor = (bookId: string, editionId: string, n: number) => `/books/${bookId}/read?edition=${editionId}&page=${n}`;
+const two = (n: number) => String(n).padStart(2, "0");
 
-/** One page in the grid: the real page when drawn, a state frame otherwise. The state is said once above the grid, not on every cell. */
+/**
+ * One page slot (book-page.md section 3): a drawn page is a link "Read from page N"; the page drawing now is a sky slot with
+ * FWOOSH; a page not drawn yet is a dashed slot; a page that could not be drawn is a torn, hatched slot with "?!". It still
+ * opens the page in the reader, which says why and offers Retry failed pages.
+ */
 function PageCell({ bookId, editionId, page }: { bookId: string; editionId: string; page: EditionPageSummary }) {
   const { ref, svg } = usePageSvg(editionId, page);
   const n = page.page_number;
   const drawn = page.status === "accepted";
   const failed = page.status === "failed";
-  const state = drawn ? "drawn" : failed ? "failed" : page.status === "drawing" ? "drawing" : "waiting";
-  // An accepted page whose SVG has not loaded yet is a neutral loading tile, never the screentone of a waiting page.
-  const frame =
-    drawn && !svg ? (
-      <Skeleton shape="cover" />
-    ) : (
-      <PageFrame state={state} variant="thumbnail">
-        {drawn && svg ? <SvgPage svg={svg} decorative /> : null}
-      </PageFrame>
+  const drawing = page.status === "drawing";
+
+  if (drawn) {
+    return (
+      <li ref={ref} className={styles.cell}>
+        <Link href={hrefFor(bookId, editionId, n)} className={styles.cellLink} aria-label={`Read from page ${n}`}>
+          {svg ? (
+            <PageFrame state="drawn" variant="thumbnail">
+              <SvgPage svg={svg} decorative />
+            </PageFrame>
+          ) : (
+            <Skeleton shape="cover" />
+          )}
+        </Link>
+        <span className={styles.cellNum} aria-hidden="true">
+          {two(n)}
+        </span>
+      </li>
     );
-  const word = drawn ? "" : failed ? ", could not be drawn" : page.status === "drawing" ? ", drawing" : ", waiting";
+  }
+  if (failed) {
+    return (
+      <li ref={ref} className={styles.cell}>
+        <Link href={hrefFor(bookId, editionId, n)} className={styles.cellLink} aria-label={`Page ${n}, could not be drawn`}>
+          <span className={cx(styles.slot, styles.slotFailed, motifs.hatch)} aria-hidden="true">
+            <span className={styles.slotWords}>
+              <span className={styles.slotHuh}>?!</span>
+              Could not be drawn
+            </span>
+          </span>
+        </Link>
+        <span className={styles.cellNum} aria-hidden="true">
+          {two(n)}
+        </span>
+      </li>
+    );
+  }
   return (
     <li ref={ref} className={styles.cell}>
-      {drawn || failed ? (
-        <Link href={hrefFor(bookId, editionId, n)} className={styles.cellLink} aria-label={`Page ${n}${word}`}>
-          {frame}
-        </Link>
+      {drawing ? (
+        <span className={cx(styles.slot, styles.slotDrawing, motifs.tone)} role="img" aria-label={`Page ${n}, drawing now`}>
+          <span className={cx(motifs.burst, styles.slotBurst)} aria-hidden="true" />
+          <span className={styles.slotWords} aria-hidden="true">
+            <Sfx text="FWOOSH" size={16} />
+            Drawing now
+          </span>
+        </span>
       ) : (
-        <div className={styles.cellLink} role="img" aria-label={`Page ${n}${word}`}>
-          {frame}
-        </div>
+        <span className={cx(styles.slot, styles.slotWaiting)} role="img" aria-label={`Page ${n}, not drawn yet`} />
       )}
-      <span className={styles.cellNum} aria-hidden="true">
-        {n}
+      <span className={cx(styles.cellNum, styles.cellNumSoft)} aria-hidden="true">
+        {two(n)}
       </span>
     </li>
   );
@@ -95,19 +129,19 @@ function BeatRow({
     <li ref={ref} className={styles.beatRow}>
       <div className={styles.beatThumb}>
         {drawn || failed ? (
-          <Link href={hrefFor(bookId, editionId, n)} aria-label={`Page ${n}${failed ? ", could not be drawn" : ""}`}>
+          <Link href={hrefFor(bookId, editionId, n)} className={styles.cellLink} aria-label={drawn ? `Read from page ${n}` : `Page ${n}, could not be drawn`}>
             {thumb}
           </Link>
         ) : (
           thumb
         )}
-        <span className={styles.cellNum} aria-hidden="true">
-          {n}
+        <span className={cx(styles.cellNum, !drawn && styles.cellNumSoft)} aria-hidden="true">
+          {two(n)}
         </span>
       </div>
       <div className={styles.beatBody}>
         <p>{page.beat || "No beat was recorded for this page."}</p>
-        {!drawn && !failed ? <p className={styles.beatState}>{page.status === "drawing" ? "Drawing now." : "Waiting."}</p> : null}
+        {!drawn && !failed ? <p className={styles.beatState}>{page.status === "drawing" ? "Drawing now." : "Not drawn yet."}</p> : null}
         {failed ? <p className={styles.beatState}>This page could not be drawn.</p> : null}
         {drawn && canRedraw ? (
           <div className={styles.redraw}>
@@ -122,10 +156,30 @@ function BeatRow({
   );
 }
 
-/** D. The Pages grid. "Show page beats" turns it into a list with one beat for each page. */
+/** The hint beside the Pages label, per state (book-page.md section 3). */
+function hintOf(state: BookPageState, drawn: number, total: number): string {
+  switch (state) {
+    case "drawing":
+      return "Pages appear here as they are drawn. Pick one to start reading there.";
+    case "ready1":
+      return "Pages appear here as they are drawn.";
+    case "partial":
+    case "stopped":
+      return `${drawn} of ${total} drawn. Pick one to start reading there.`;
+    case "finished":
+      return "Pick one to start reading there.";
+    case "review":
+      return "The plan of the pages. They are drawn when you start the drawing.";
+    default:
+      return drawn > 0 ? `${drawn} of ${total} drawn.` : "";
+  }
+}
+
+/** D. The Pages section: the slashed "18 Pages" label, a hint, and the grid. "Show page beats" turns it into a list with one beat for each page. */
 export function PagesGrid({
   bookId,
   edition,
+  state,
   sectionTitles,
   canRedraw,
   redrawing,
@@ -133,6 +187,7 @@ export function PagesGrid({
 }: {
   bookId: string;
   edition: EditionDetail;
+  state: BookPageState;
   sectionTitles: Record<string, string>;
   canRedraw: boolean;
   redrawing: number | null;
@@ -141,14 +196,16 @@ export function PagesGrid({
   const [beats, setBeats] = useState(false);
   const total = edition.page_total || edition.pages.length;
   if (edition.pages.length === 0) return null;
+  const drawn = edition.pages.filter((p) => p.status === "accepted").length;
   const ranges = mangaRanges(edition.pages);
+  const hint = hintOf(state, drawn, total);
   return (
-    <section className={styles.block} aria-labelledby="pages-title">
-      <div className={styles.blockHead}>
-        <h2 id="pages-title" className={styles.blockTitle}>
+    <section className={styles.pages} aria-labelledby="pages-title">
+      <div className={styles.pagesHead}>
+        <ChapterLabel number={String(total)} id="pages-title" className={styles.pagesLabel}>
           Pages
-        </h2>
-        <p className={styles.blockMeta}>{pagesSummary(edition.pages, total)}</p>
+        </ChapterLabel>
+        {hint ? <p className={styles.pagesHint}>{hint}</p> : null}
         <div className={styles.beatSwitch}>
           <Switch label="Show page beats" checked={beats} onChange={(e) => setBeats(e.target.checked)} />
         </div>

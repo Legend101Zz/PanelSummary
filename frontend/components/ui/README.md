@@ -88,7 +88,7 @@ Board: Comp-Parts (Theme setting).
 
 ### Meter
 Board: DS-components (StepList, Meter, ResultLine).
-- Props: `label`, `valueText` (always shown), `value` and `limit` (a limit meter), or `fraction` (a progress bar), `note`.
+- Props: `label`, `valueText` (always shown), `value` and `limit` (a limit meter), or `fraction` (a progress bar), `note`, `bare` (only the bar: the screen sets the label and the value itself; `valueText` is read as the bar's value text).
 - A 3 px ink outline; the fill is sky with ink stripes and an ink edge. Over a limit the bar turns peach (`--app-warn-bg`), the ink edge marks the limit and the excess is hatched. Say the value and the excess in words. A progress value is in Anton.
 
 ### Tooltip
@@ -145,12 +145,12 @@ Board: Comp-RunCard.
 - Fixed to the bottom, with the safe-area padding of a phone.
 
 ### DropZone
-Board: Comp-Parts (Drop zone).
-- Props: `onFile(file, { extra })`, `error`, `disabled`, `title`, `buttonLabel`, `hint`, `accept`.
-- A real `<input type="file" accept="application/pdf">` is inside (visually hidden). A drop, a click on "Choose a PDF" and a test script all use it. The screen opens `/books/{id}` when the upload is done.
-- Idle: a 4 px dashed ink edge on screen tone with faint speed lines, a tilted file tile, and the orange "Choose a PDF" (the main action of the upload screen).
-- Drag over: the edge turns solid, sky soft fill, it lifts a little, a DROP! burst (hidden below 600 px) and "Drop to add". More than one file: the first is used and the zone says so.
-- `error` shows a warning-tint block at the top. The text and the chooser stay below it.
+Board: Comp-Parts (Drop zone), `B3UploadIdle`, `B3UploadDrag`.
+- Props: `onFile(file, { extra })`, `error` (the error layout of the screen, set inside the zone), `errorActions`, `disabled`, `title` / `phoneTitle`, `subtitle` / `phoneSubtitle`, `buttonLabel`, `accept` (default `application/pdf,.pdf`).
+- A real `<input type="file">` is inside the "Choose a PDF" label (visually hidden, still focusable). A drop, a click, Enter or Space on the label and a test script all use it. The screen opens `/books/{id}` when the upload is done.
+- Idle: a 4 px dashed ink edge on screen tone with faint speed lines, a tilted file tile, the title (Dela) and the orange "Choose a PDF" (the main action of the upload screen). A desktop and a phone wording are both in the page; the phone one shows at 820 px and below.
+- Drag over: the edge turns solid, sky soft fill, it lifts a little, a DROP! burst (hidden on a phone) and "Let go to add it". No file name: a browser does not tell it while the file is dragged. A status line (always in the page, empty until a file is over) says it for assistive technology. More than one file: the first is used and the zone says so.
+- `error`: the zone is a solid card with `role="alert"`; the chooser (and `errorActions`) stay below the error layout. The chooser is the orange action unless `errorActions` has one.
 
 ### OfflineBanner and StatusLine
 - `OfflineBanner` shows "Can't reach the PanelSummary server. Check that it is running (./start.sh)." in a full-width warning band with an ink rule. Props: `children` (to replace the text).

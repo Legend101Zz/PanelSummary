@@ -188,8 +188,10 @@ export function formatElapsed(totalSeconds: number): string {
 
 export interface ProviderStopLines {
   title: string;
-  /** What happened, in one sentence. */
+  /** What happened, with the pages kept. */
   plain: string;
+  /** What happened, without the pages kept (a phone shows them in the strip under the buttons). */
+  what: string;
   /** What to do next. */
   next: string;
   /** The provider's own words, for a person who wants them. */
@@ -200,33 +202,32 @@ export interface ProviderStopLines {
 export function providerStopLines(stop: ProviderStop, pendingPages = 0): ProviderStopLines {
   const kept = pendingPages > 0 ? ` The pages already drawn stay as they are, and ${plural(pendingPages, "page")} ${pendingPages === 1 ? "was" : "were"} not tried yet.` : " The pages already drawn stay as they are.";
   const detail = stop.message ? `${stop.type ? `${stop.type}: ` : ""}${stop.message}` : null;
+  const lines = (title: string, what: string, next: string): ProviderStopLines => ({ title, plain: what + kept, what, next, detail });
   switch (stop.code) {
     case "PROVIDER_LIMIT":
-      return {
-        title: "MiniMax stopped the drawing: usage limit reached",
-        plain: "MiniMax says the usage limit is reached (the plan limit or a short rate limit). Nothing more was sent, so nothing more was spent." + kept,
-        next: "Wait for the limit to reset, or add credits to the plan. Then press Resume drawing.",
-        detail,
-      };
+      return lines(
+        "MiniMax stopped the drawing: usage limit reached",
+        "MiniMax says the usage limit is reached (the plan limit or a short rate limit). Nothing more was sent, so nothing more was spent.",
+        "Wait for the limit to reset, or add credits to the plan. Then press Resume drawing.",
+      );
     case "PROVIDER_AUTH":
-      return {
-        title: "MiniMax did not accept the key or the plan",
-        plain: "MiniMax refused the request, so the drawing stopped. Nothing more was sent." + kept,
-        next: "Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.",
-        detail,
-      };
+      return lines(
+        "MiniMax did not accept the key or the plan",
+        "MiniMax refused the request, so the drawing stopped. Nothing more was sent.",
+        "Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.",
+      );
     default:
-      return {
-        title: "MiniMax was not answering",
-        plain: "MiniMax did not answer after several tries, so the drawing stopped. Nothing more was sent." + kept,
-        next: "Wait a few minutes. Then press Resume drawing.",
-        detail,
-      };
+      return lines(
+        "MiniMax was not answering",
+        "MiniMax did not answer after several tries, so the drawing stopped. Nothing more was sent.",
+        "Wait a few minutes. Then press Resume drawing.",
+      );
   }
 }
 
 const FAILURE_REASONS: [RegExp, string][] = [
-  [/usage limit|credits|token plan|insufficient_quota|\(2056\)/i, "The MiniMax plan has reached its usage limit. Wait for it to reset or add credits, then press Resume."],
+  // a reason names no button: each place that shows it names the button it shows
+  [/usage limit|credits|token plan|insufficient_quota|\(2056\)/i, "The MiniMax plan has reached its usage limit. Wait for it to reset, or add credits."],
   [/token limit|cut off|max_tokens/i, "The model ran out of room before it finished this page."],
   [/max_submits|rejected on every|every submit/i, "Each version of this page that the model wrote failed the page checks."],
   [/did not fit|overflow|balloon|lettering/i, "The text did not fit on the page."],
@@ -244,8 +245,8 @@ export const UNKNOWN_PAGE_REASON = "This page could not be drawn. The technical 
 export function plainReason(raw: string | null | undefined, unknown: string = UNKNOWN_PAGE_REASON): { plain: string; detail: string | null } {
   const text = (raw ?? "").trim();
   if (!text) return { plain: "No reason was recorded for this failure.", detail: null };
-  // already a full sentence that a person can read: keep it
-  if (text.length > 25 && /^[A-Z].*[.!?]$/.test(text)) return { plain: text, detail: null };
+  // already a full sentence that a person can read: keep it (a crash as the job runner records it, "RuntimeError: ...", is not one)
+  if (text.length > 25 && /^[A-Z].*[.!?]$/.test(text) && !/^\w+(Error|Exception):/.test(text)) return { plain: text, detail: null };
   for (const [re, plain] of FAILURE_REASONS) if (re.test(text)) return { plain, detail: text };
   return { plain: unknown, detail: text };
 }
@@ -507,6 +508,84 @@ export function thinkingSent(model: string, asked: string): string {
   return asked === "off" && /flash/i.test(model) ? "low" : asked;
 }
 export const AFTER_UPLOAD = "PanelSummary reads the text and finds the sections. Then the book's page opens by itself.";
+
+// ---------------------------------------------------------------------------
+// v0.4 Add a book in the B look (design notes upload-reader-misc.md, section (a)).
+// ---------------------------------------------------------------------------
+
+export const ADD_BOOK_LEDE = "Give us a PDF and we draw it as a black-and-white manga.";
+
+export type WorksIcon = "file" | "book" | "upload" | "pages";
+
+/** "What works": the facts a PDF must meet, with the limits of the server. `soft` is the quiet second line. */
+export function whatWorks(limits: LimitValues = FALLBACK_LIMITS): { icon: WorksIcon; bold: string; soft?: string }[] {
+  return [
+    { icon: "file", bold: "A PDF with text you can select", soft: "Not a scan or photos of pages." },
+    { icon: "book", bold: "In English", soft: "Other languages come later." },
+    { icon: "upload", bold: `Up to ${limits.max_pdf_size_mb} MB` },
+    { icon: "pages", bold: `Up to ${limits.max_pdf_pages} PDF pages and ${limits.max_source_words.toLocaleString("en-US")} words`, soft: "A longer book is fine: you choose the sections to draw." },
+  ];
+}
+
+/** "What happens next" (desktop only). */
+export const WHAT_HAPPENS_NEXT: { bold: string; soft: string }[] = [
+  { bold: "We read your PDF", soft: "Takes a few seconds. The book page opens by itself." },
+  { bold: "You check the estimate", soft: "Pages, time and cost, before anything is drawn." },
+  { bold: "We draw it", soft: "You can read page 1 while the rest is drawn." },
+];
+
+/** Reading your PDF: the steps after "Uploaded". */
+export const READING_STEP_NOW = "Finding the text…";
+export const READING_STEP_WAITING = "Waiting to read the PDF";
+export const READING_STEP_NEXT = "Counting sections and words";
+export const READING_NOTE = "When it’s read, the book page opens by itself.";
+
+/** "3.1 MB" for a file size; a file under 1 MB is shown in KB. */
+export function fileSizeText(bytes: number): string {
+  return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${bytes <= 0 ? 0 : Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+/** "3.1 MB · 1.9 MB sent" under the file name while a file goes up. */
+export function uploadSentText(bytes: number, fraction: number): string {
+  const sent = Math.min(1, Math.max(0, fraction)) * bytes;
+  return `${fileSizeText(bytes)} · ${fileSizeText(sent)} sent`;
+}
+
+export type UploadProblemKind = "too-large" | "no-text" | "not-pdf" | "other";
+export interface UploadProblem {
+  kind: UploadProblemKind;
+  /** The heading: what is wrong, in one line. */
+  title: string;
+  /** One sentence about this file. */
+  what: string;
+  /** What to do, one sentence. Null when the button says it already. */
+  todo: string | null;
+}
+
+const WORD_FILES: Record<string, string> = { docx: "a Word file", doc: "a Word file", txt: "a text file", rtf: "a text file", epub: "an e-book file", png: "a picture", jpg: "a picture", jpeg: "a picture" };
+
+/**
+ * The three errors of the upload screen (too large, no text, not a PDF) and the rest, as the frames word them.
+ * `message` and `next` are what useUploadFlow sets on an error phase; `failed` says which limit the file broke.
+ */
+export function uploadProblem(p: { fileName?: string; message: string; next: string | null; failed: FailedLimit | null }): UploadProblem {
+  const name = p.fileName?.trim() || null;
+  if (p.failed?.limit === "size") {
+    return { kind: "too-large", title: "This PDF is too large", what: p.message, todo: "Save a smaller copy, for example without the pictures, or split the book into parts. Then add it again." };
+  }
+  if (p.failed?.limit === "scan") {
+    return {
+      kind: "no-text",
+      title: "We couldn’t find any text",
+      what: `${name ?? "This PDF"} looks like photos of pages, so there is no text to read.`,
+      todo: "Use a PDF where you can select the text, or run this one through a text recognition (OCR) tool first.",
+    };
+  }
+  if (/ is not a PDF\.?$/.test(p.message)) {
+    const ext = name?.split(".").pop()?.toLowerCase() ?? "";
+    return { kind: "not-pdf", title: "This file is not a PDF", what: WORD_FILES[ext] && name ? `${name} is ${WORD_FILES[ext]}.` : p.message, todo: "Save it as a PDF, then add it again." };
+  }
+  return { kind: "other", title: "We couldn’t add this PDF", what: p.message, todo: p.next && p.next !== "Choose another PDF." ? p.next : null };
+}
 
 // ---------------------------------------------------------------------------
 // Release prep: server status when the drawing service is the replay worker.

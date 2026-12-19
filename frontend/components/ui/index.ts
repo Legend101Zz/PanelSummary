@@ -35,7 +35,7 @@ export { EstimatePanel } from "./EstimatePanel";
 export { Card } from "./Card";
 export { RunCard } from "./RunCard";
 export { BottomBar } from "./BottomBar";
-export { DropZone } from "./DropZone";
+export { DropZone, DropZoneError } from "./DropZone";
 export { OfflineBanner, OFFLINE_TEXT } from "./OfflineBanner";
 export { StatusLine } from "./StatusLine";
 export { SkipLink } from "./SkipLink";

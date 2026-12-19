@@ -24,7 +24,7 @@ export function NumberField({ label, hint, invalid = false, suffix, id, classNam
         {label}
       </label>
       <span className={styles.line}>
-        <input {...rest} id={inputId} type="number" inputMode="numeric" className={styles.input} aria-invalid={invalid || undefined} aria-describedby={hint ? hintId : undefined} />
+        <input {...rest} id={inputId} type="number" inputMode="numeric" className={styles.input} aria-invalid={invalid || undefined} aria-describedby={hint ? hintId : rest["aria-describedby"]} />
         {suffix ? <span className={styles.suffix}>{suffix}</span> : null}
       </span>
       {hint ? (

@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ApiError,
   approvePlan,
@@ -29,17 +29,20 @@ import {
 import { useMedia, useNow, usePoll } from "@/lib/hooks";
 import { continuePage, readPosition } from "@/lib/position";
 import { readReviewPlan } from "@/lib/prefs";
-import { bookFacts, readButton } from "@/lib/words";
-import { BottomBar, Button, Card, MomentBand, Notice, Skeleton, StepList, TextLink, PageFrame, RunCard } from "@/components/ui";
-import { SvgPage } from "@/components/SvgPage";
+import { readButton } from "@/lib/words";
+import { BottomBar, Button, Notice, PencilIcon, Skeleton, StepList, TextLink } from "@/components/ui";
+import { BookHero, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
-import { ChooseSections } from "@/components/book/ChooseSections";
-import { EstimateCard } from "@/components/book/EstimateCard";
-import { PlanReview, PlanReviewBarButton } from "@/components/book/PlanReview";
+import { ChoiceTotals, ChooseSections } from "@/components/book/ChooseSections";
+import { EstimateCard, UnreadableCard } from "@/components/book/EstimateCard";
+import { PlanReview } from "@/components/book/PlanReview";
 import { PagesGrid } from "@/components/book/PagesGrid";
 import { ContinueNext, PartsList } from "@/components/book/Parts";
 import { About, Contents } from "@/components/book/ContentsAbout";
-import { MOMENT_TEXT, RunPanel, WAIT_FOR_PAGE_1, type Pending } from "@/components/book/RunPanel";
+import { RunPanel, runLiveLine, type Pending, type RunState } from "@/components/book/RunPanel";
+import { PhoneBarContent } from "@/components/book/PhoneBarContent";
+import { phoneBar } from "@/components/book/phoneBar";
+import { bookPageState } from "@/components/book/pageState";
 import {
   actionErrorText,
   continueBody,
@@ -58,7 +61,8 @@ type LoadError = { kind: "notfound" | "error"; offline: boolean } | null;
 
 export default function BookPage() {
   const { id: bookId } = useParams<{ id: string }>();
-  const narrow = useMedia("(max-width: 767px)");
+  // A phone: 820 px and below, where the app shows its tab bar (the phone layout of the design).
+  const narrow = useMedia("(max-width: 820px)");
   const [book, setBook] = useState<BookDetail | null>(null);
   const [edition, setEdition] = useState<EditionDetail | null>(null);
   const [editionsLoaded, setEditionsLoaded] = useState(false);
@@ -351,8 +355,8 @@ export default function BookPage() {
     }
     return (
       <main id="main" className={styles.main}>
-        <div className={styles.backRow}>
-          <TextLink href="/" kind="back">Your shelf</TextLink>
+        <div>
+          <TextLink href="/" kind="back">My shelf</TextLink>
         </div>
         <div className={styles.loadError}>
           <Notice tone="needs" role="alert" title="The book could not be loaded.">
@@ -360,11 +364,10 @@ export default function BookPage() {
               ? "Can’t reach the PanelSummary server. Check that it is running (./start.sh), then try again."
               : "Check that the PanelSummary server is running (./start.sh), then try again."}
           </Notice>
-          <div className={styles.buttonRow}>
+          <div className={styles.actions}>
             <Button variant="primary" size="md" onClick={() => { setLoadError(null); loadBook(); loadEdition().catch(() => setEditionsLoaded(true)); }}>
               Try again
             </Button>
-            <TextLink href="/">Back to your shelf</TextLink>
           </div>
         </div>
       </main>
@@ -390,166 +393,189 @@ export default function BookPage() {
   });
   const generateOff = offReason !== null;
 
+  const pageConcurrency = status?.limits.page_concurrency ?? null;
+  const page1Ready = page1?.status === "accepted";
+
+  // ---- which state the page shows (design B, book-page.md section 6) ----------------------------------------
+  // The PDF is still being read: bookPageState has no such state, so it is not asked (carried note 1).
+  // The page-1 moment: page 1 was drawn while this page was open (as the animated band was before).
+  const firstPageJustArrived = initialReady.current === false && page1Ready;
+  const pageState: HeroState = reading
+    ? "reading"
+    : unreadable
+      ? "unreadable"
+      : book.status === "parsed" && !editionsLoaded
+        ? "loading"
+        : bookPageState(book, edition, { choosing: chooserOpen, firstPageJustArrived });
+  const runState: RunState | null =
+    edition && !awaiting && (pageState === "drawing" || pageState === "ready1" || pageState === "stopped" || pageState === "partial" || pageState === "finished" || pageState === "run-failed")
+      ? pageState
+      : null;
+
+  // The phone bar (phoneBar, tested in phoneBar.test.ts): what it holds in each state, and where the ONE Generate button is.
+  const bar = phoneBar({ narrow, state: pageState, hasEdition: !!edition, awaiting, active, canRead });
+  const generateInBar = bar.generate === "bar";
+  // in the phone bar the live total right above Generate already says why it is off ("No section chosen", "500 words over
+  // the limit."), so the button points at it instead of adding a line under itself (the bar stays about 150 px tall)
+  const reasonInTotals = generateInBar && !!limits && (choiceIncomplete || !!overLimit);
+
   const generateButton = (
     <Button
       key="gen"
       variant="primary"
       size="lg"
+      className={styles.cta}
+      iconStart={<PencilIcon size={22} />}
       fullWidth={narrow}
       loading={pending === "generate"}
       accessibleName={pending === "generate" ? "Generate manga: starting" : undefined}
       disabled={generateOff}
-      why={generateOff ? offReason : undefined}
+      why={generateOff && !reasonInTotals ? offReason : undefined}
+      aria-describedby={generateOff && reasonInTotals ? "choice-total" : undefined}
       onClick={generate}
     >
       {pending === "generate" ? "Starting" : "Generate manga"}
     </Button>
   );
 
-  const showBar = narrow && (showEstimate || unreadable || reading || awaiting || (!!edition && active));
-  const pageConcurrency = status?.limits.page_concurrency ?? null;
-  const page1Ready = page1?.status === "accepted";
+  const openChooser = () => {
+    chose.current = true;
+    setChooserOpen(true);
+    setChoice({ ...WHOLE_BOOK, mode: book.sections.length > 1 ? "sections" : "range" });
+  };
+
+  // ---- the body of the state ---------------------------------------------------------------------------------
+  let body: ReactNode = null;
+  if (pageState === "loading") {
+    body = (
+      <div className={styles.skRows} aria-hidden="true">
+        <Skeleton shape="line" width="50%" height={26} />
+        <Skeleton shape="line" width="70%" height={20} />
+        <Skeleton shape="line" width="60%" height={20} />
+      </div>
+    );
+  } else if (pageState === "reading") {
+    body = (
+      <>
+        <div className={styles.panel}>
+          <h2 className={styles.headline}>Reading the PDF</h2>
+          <StepList
+            className={styles.steps}
+            steps={[
+              { label: "Uploaded" },
+              { label: "Read the text and find the sections", detail: book.status === "parsing" ? "This can take a minute for a long book." : undefined },
+              { label: "Open the book" },
+            ]}
+            current={1}
+          />
+          <p className={styles.note}>The estimate and Generate are ready when the PDF is read. This page updates itself.</p>
+        </div>
+        {bar.generate === "body" ? <div className={styles.actions}>{generateButton}</div> : null}
+      </>
+    );
+  } else if (pageState === "unreadable") {
+    body = <UnreadableCard book={book} />;
+  } else if (showEstimate) {
+    body = (
+      <EstimateCard
+        book={book}
+        preflight={preflight}
+        scope={scope}
+        limits={limits}
+        wholeBlocked={wholeBlocked && scope === null}
+        chooserOpen={chooserOpen}
+        refusal={refusal}
+        button={bar.generate === "body" ? generateButton : null}
+        chooser={chooserOpen ? <ChooseSections book={book} choice={choice} onChange={setChoice} wholeBlocked={wholeBlocked} /> : null}
+        // a phone: the live total sits in the bottom bar above Generate (2b phone), not in the body
+        totals={chooserOpen && !narrow ? <ChoiceTotals book={book} choice={choice} limits={limits} /> : null}
+        toggle={
+          chooserOpen ? null : (
+            <Button variant="quiet" size="sm" className={styles.chooseToggle} onClick={openChooser}>
+              Draw only part of the book
+            </Button>
+          )
+        }
+      />
+    );
+  } else if (edition && awaiting) {
+    body = <PlanReview book={book} edition={edition} pending={pending} actionError={actionError} narrow={narrow} onApprove={approve} onStop={stopFromReview} />;
+  } else if (edition && runState) {
+    body = (
+      <RunPanel
+        bookId={bookId}
+        book={book}
+        edition={edition}
+        state={runState}
+        now={now}
+        stopping={stopping}
+        pending={pending}
+        readHref={readHref}
+        readLabel={readLabel}
+        lastRead={lastRead}
+        readHint={readHint}
+        canRead={canRead}
+        narrow={narrow}
+        resultPreflight={resultPreflight}
+        actionError={actionError}
+        pageConcurrency={pageConcurrency}
+        onStop={stop}
+        onResume={() => resume("resume")}
+        onRetry={() => resume("retry")}
+      />
+    );
+  }
+
+  const barReadLabel =
+    lastRead !== null && lastRead > 1
+      ? readLabel
+      : pageState === "ready1"
+        ? "Read it now"
+        : active
+          ? "Read the drawn pages"
+          : pageState === "stopped"
+            ? acceptedCount === 1
+              ? "Read the drawn page"
+              : `Read the ${acceptedCount} drawn pages`
+            : readLabel;
+
+  // The page's one polite live region. It is there from the first paint and only its text changes, so a change (page 1
+  // is ready, the plan is ready, the run stopped) is announced once. The headings and the phone bar's line are not live.
+  const liveLine =
+    pageState === "reading"
+      ? "Reading the PDF"
+      : edition && awaiting
+        ? runLiveLine("review", edition, stopping)
+        : edition && runState
+          ? runLiveLine(runState, edition, stopping)
+          : "";
+  // The Pages section is for drawn pages (frames: drawing, ready1, partial, finished; kept in stopped, which has pages to
+  // read). The plan review lists its pages in the plan; a run that failed before any page has none.
+  const showPages = !!edition && pageState !== "unreadable" && pageState !== "review" && !(pageState === "run-failed" && edition.pages.length === 0);
 
   return (
-    <main id="main" className={styles.main}>
-      <div className={styles.backRow}>
-        <TextLink href="/" kind="back">Your shelf</TextLink>
-      </div>
+    <main id="main" className={styles.main} data-state={pageState}>
+      <p className="sr-only" role="status">
+        {liveLine}
+      </p>
+      <BookHero book={book} edition={edition} state={pageState} coverSvg={coverSvg}>
+        {body}
+        {edition && !awaiting && parts && showParts(parts.parts) ? <PartsList bookId={bookId} parts={parts} /> : null}
+        {edition && !awaiting && !active && parts?.can_continue ? (
+          <ContinueNext bookId={bookId} parts={parts} pending={continuing} refusal={continueRefusal} narrow={narrow} onContinue={continueWith} />
+        ) : null}
+        {!edition && actionError ? (
+          <Notice tone="needs" role="alert">
+            {actionError}
+          </Notice>
+        ) : null}
+      </BookHero>
 
-      <div className={styles.top} data-live={!!edition && active && !awaiting ? "true" : undefined}>
-        <div className={styles.text}>
-          <h1 className={styles.title}>{book.title}</h1>
-          {book.author ? <p className={styles.author}>{book.author}</p> : null}
-          <p className={styles.facts}>{book.status === "parsed" ? bookFacts(book) : book.status === "failed" ? "PDF: no text found" : "Reading the PDF"}</p>
-        </div>
-        {edition?.book?.logline ? <p className={styles.logline}>{edition.book.logline}</p> : null}
-
-        <div className={styles.cover}>
-          <PageFrame state={coverSvg ? "drawn" : "blank"} variant="cover">
-            {coverSvg ? <SvgPage svg={coverSvg} decorative /> : null}
-          </PageFrame>
-          {reading ? <p className={styles.coverBand}>Reading the PDF</p> : null}
-          {unreadable ? <p className={styles.coverBandNeeds}>Couldn&apos;t read this PDF</p> : null}
-        </div>
-
-        <div className={styles.console}>
-          {!editionsLoaded && book.status === "parsed" ? (
-            <Card as="section">
-              <div className={styles.skRows}>
-                <Skeleton shape="line" width="40%" height={30} />
-                <Skeleton shape="line" width="100%" height={20} />
-                <Skeleton shape="line" width="100%" height={20} />
-              </div>
-            </Card>
-          ) : null}
-
-          {reading ? (
-            <RunCard
-              headline="Reading the PDF"
-              steps={
-                <StepList
-                  steps={[
-                    { label: "Uploaded" },
-                    { label: "Read the text and find the sections", detail: book.status === "parsing" ? "This can take a minute for a long book." : undefined },
-                    { label: "Open the book" },
-                  ]}
-                  current={1}
-                />
-              }
-              actions={narrow ? undefined : generateButton}
-              notes={<p>The estimate and Generate are ready when the PDF is read. This page updates itself.</p>}
-            />
-          ) : null}
-
-          {unreadable || showEstimate ? (
-            <EstimateCard
-              book={book}
-              preflight={preflight}
-              scope={scope}
-              limits={limits}
-              wholeBlocked={wholeBlocked && scope === null}
-              chooserOpen={chooserOpen}
-              unreadable={unreadable}
-              refusal={refusal}
-              button={narrow ? null : generateButton}
-              chooser={
-                unreadable ? null : chooserOpen ? (
-                  <ChooseSections
-                    book={book}
-                    choice={choice}
-                    onChange={setChoice}
-                    limits={limits}
-                    wholeBlocked={wholeBlocked}
-                    leadText={
-                      wholeBlocked && limits && whole
-                        ? `This book has ${book.page_count.toLocaleString()} PDF pages and ${book.word_count.toLocaleString()} words. One run can take up to ${limits.max_pdf_pages.toLocaleString()} PDF pages and ${limits.max_source_words.toLocaleString()} words, so choose a part of it.`
-                        : undefined
-                    }
-                  />
-                ) : (
-                  <div className={styles.chooseToggle}>
-                    <Button
-                      variant="quiet"
-                      size="sm"
-                      onClick={() => {
-                        chose.current = true;
-                        setChooserOpen(true);
-                        setChoice({ ...WHOLE_BOOK, mode: book.sections.length > 1 ? "sections" : "range" });
-                      }}
-                    >
-                      Draw only part of the book
-                    </Button>
-                  </div>
-                )
-              }
-            />
-          ) : null}
-
-          {edition && awaiting ? (
-            <PlanReview book={book} edition={edition} pending={pending} actionError={actionError} narrow={narrow} onApprove={approve} onStop={stopFromReview} />
-          ) : null}
-
-          {edition && !awaiting ? (
-            <RunPanel
-              bookId={bookId}
-              book={book}
-              edition={edition}
-              now={now}
-              stopping={stopping}
-              pending={pending}
-              readHref={readHref}
-              readLabel={readLabel}
-              readHint={readHint}
-              canRead={canRead}
-              animateMoment={initialReady.current === false}
-              narrow={narrow}
-              resultPreflight={resultPreflight}
-              actionError={actionError}
-              pageConcurrency={pageConcurrency}
-              onStop={stop}
-              onResume={() => resume("resume")}
-              onRetry={() => resume("retry")}
-            />
-          ) : null}
-
-          {edition && !awaiting && parts && showParts(parts.parts) ? <PartsList bookId={bookId} parts={parts} /> : null}
-
-          {edition && !awaiting && !active && parts?.can_continue ? (
-            <ContinueNext bookId={bookId} parts={parts} pending={continuing} refusal={continueRefusal} narrow={narrow} onContinue={continueWith} />
-          ) : null}
-
-          {!edition && actionError ? (
-            <Notice tone="needs" role="alert">
-              {actionError}
-            </Notice>
-          ) : null}
-        </div>
-      </div>
-
-      {edition ? (
+      {edition && showPages ? (
         <PagesGrid
           bookId={bookId}
           edition={edition}
+          state={pageState === "reading" || pageState === "loading" ? "drawing" : pageState}
           sectionTitles={sectionTitles}
           canRedraw={!active && !awaiting}
           redrawing={redrawing}
@@ -562,46 +588,27 @@ export default function BookPage() {
         {edition && !active && !awaiting && edition.pages_accepted + edition.pages_failed > 0 ? <About edition={edition} /> : null}
       </div>
 
-      {showBar ? (
-        <>
-          <BottomBar>
-            {reading || unreadable || showEstimate ? (
-              generateButton
-            ) : awaiting ? (
-              <PlanReviewBarButton pending={pending} onApprove={approve} />
-            ) : page1Ready && canRead ? (
-              <MomentBandSlot href={readHref} label={readLabel} animate={initialReady.current === false} stopping={stopping} onStop={stop} />
-            ) : (
-              <>
-                <p className={styles.barText}>{WAIT_FOR_PAGE_1}</p>
-                <Button variant="primary" size="lg" fullWidth disabled>
-                  Page 1 not drawn yet
-                </Button>
-              </>
-            )}
-          </BottomBar>
-        </>
+      {bar.show && bar.kind !== "none" ? (
+        <BottomBar narrowOnly={false}>
+          <div className={styles.bar} data-bar="true">
+            <PhoneBarContent
+              kind={bar.kind}
+              book={book}
+              edition={edition}
+              choice={choice}
+              limits={limits}
+              generateButton={generateButton}
+              pending={pending}
+              onApprove={approve}
+              runState={runState}
+              readHref={readHref}
+              readLabel={barReadLabel}
+              stopping={stopping}
+              onStop={stop}
+            />
+          </div>
+        </BottomBar>
       ) : null}
     </main>
-  );
-}
-
-function MomentBandSlot({ href, label, animate, stopping, onStop }: { href: string; label: string; animate: boolean; stopping: boolean; onStop: () => void }) {
-  return (
-    <MomentBand
-      animate={animate}
-      actions={
-        <div className={styles.barActions}>
-          <Button variant="primary" size="sm" fullWidth href={href}>
-            {label}
-          </Button>
-          <Button variant="secondary" size="sm" fullWidth onClick={onStop} disabled={stopping}>
-            {stopping ? "Stopping" : "Stop drawing"}
-          </Button>
-        </div>
-      }
-    >
-      {MOMENT_TEXT}
-    </MomentBand>
   );
 }

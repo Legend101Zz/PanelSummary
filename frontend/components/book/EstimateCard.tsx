@@ -3,12 +3,10 @@
 import type { ReactNode } from "react";
 import type { BookDetail, EditionScope, Preflight } from "@/lib/api";
 import { preflightLines } from "@/lib/words";
-import { Card, EstimatePanel, Notice, TextLink, formatCount } from "@/components/ui";
+import { Button, EstimatePanel, Notice, ProblemIcon, Skeleton, TextLink, UploadIcon, formatCount } from "@/components/ui";
 import { drawsLine } from "./bookLogic";
+import { RunNote } from "./RunNote";
 import styles from "./Book.module.css";
-
-export const GENERATE_LINE =
-  "MiniMax reads the book’s text and plans the pages; PanelSummary draws them. Pages appear here as they are drawn, and you can start reading as soon as the first one is ready.";
 
 /** The detail behind "How the estimate is made": the long basis text from the server, in plain words. */
 function basisDetail(basis: string | undefined) {
@@ -18,8 +16,9 @@ function basisDetail(basis: string | undefined) {
 }
 
 /**
- * State A: parsed, not drawn yet. The estimate (A), the limit note and the line under Generate.
- * `chooser` is the 6A control, shown above the estimate. `button` is the ONE Generate button (null on a phone: it sits in the bottom bar).
+ * 2a and 2b: parsed, not drawn yet. The estimate, the ONE Generate button and, when choosing, the sections beside the
+ * totals. `button` is that button (null on a phone while choosing: it sits in the bottom bar). `chooser` is the section
+ * list, `totals` the live total of the choice, `toggle` the quiet "Draw only part of the book".
  */
 export function EstimateCard({
   book,
@@ -27,11 +26,12 @@ export function EstimateCard({
   scope,
   limits,
   chooser,
+  totals,
+  toggle,
   button,
   refusal,
   wholeBlocked,
   chooserOpen,
-  unreadable,
 }: {
   book: BookDetail;
   /** undefined = not asked yet; null = no estimate for this book (the panel is hidden, Generate still works). */
@@ -39,11 +39,12 @@ export function EstimateCard({
   scope: EditionScope | null | undefined;
   limits: { max_pdf_pages: number; max_source_words: number } | null;
   chooser: ReactNode;
+  totals: ReactNode;
+  toggle: ReactNode;
   button: ReactNode;
   refusal: string | null;
   wholeBlocked: boolean;
   chooserOpen: boolean;
-  unreadable: boolean;
 }) {
   const l = preflight ? preflightLines(preflight) : null;
   const scoped = scope !== null && scope !== undefined;
@@ -57,74 +58,85 @@ export function EstimateCard({
     : [];
   const inside = preflight?.within_limits !== false;
 
-  if (unreadable) {
+  const estimate =
+    l && inside ? (
+      <EstimatePanel
+        className={styles.estimate}
+        tab={chooserOpen ? "Estimate for your choice" : "Estimate"}
+        rows={rows}
+        basis={preflight?.estimated_cost_usd.basis_short ?? "Estimates, not a bill."}
+        detail={basisDetail(preflight?.estimated_cost_usd.basis)}
+      />
+    ) : preflight === null ? (
+      <p className={styles.note}>There is no estimate for this book, so the time and the cost are known only after the run.</p>
+    ) : l && !inside && scoped ? (
+      <p className={styles.note}>{preflight?.blocking_reasons.join(" ")}</p>
+    ) : preflight === undefined && !(chooserOpen && scope === undefined) ? (
+      <div className={styles.skRows} aria-hidden="true">
+        <Skeleton shape="line" width="60%" height={20} />
+        <Skeleton shape="line" width="80%" height={20} />
+        <Skeleton shape="line" width="50%" height={20} />
+      </div>
+    ) : null;
+
+  const refusalNote = refusal ? (
+    <Notice tone="needs" title="Generate did not start." role="alert">
+      {refusal}
+    </Notice>
+  ) : null;
+
+  if (!chooserOpen) {
     return (
-      <Card as="section">
-        <h2 className={styles.cardTitle}>This PDF could not be read</h2>
-        <Notice tone="needs" title="This PDF could not be read." role="alert">
-          {book.error ?? "The PDF has no extractable text."} Use a PDF with selectable text.
-        </Notice>
-        <div className={styles.buttonRow}>
-          {button}
-          <TextLink href="/upload" kind="inline">Add a different PDF</TextLink>
-          <TextLink href="/" kind="secondary">Back to your shelf</TextLink>
-        </div>
-      </Card>
+      <div className={styles.before}>
+        {estimate}
+        {button}
+        {toggle}
+        {refusalNote}
+      </div>
     );
   }
 
   return (
-    <Card as="section" className={styles.estimateCard}>
-      {chooserOpen ? chooser : null}
-      <div className={styles.estimateBody}>
-        <div className={styles.estLeft}>
-        {l && inside ? (
-          <>
-            <h2 className={styles.cardTitle}>Before you start</h2>
-            <EstimatePanel
-              rows={rows}
-              basis={preflight?.estimated_cost_usd.basis_short ?? "Estimates, not a bill."}
-              detail={basisDetail(preflight?.estimated_cost_usd.basis)}
-            />
-            {limits && !wholeBlocked && !scoped ? (
-              <p className={styles.limitNote}>
-                This version adapts books up to {formatCount(limits.max_pdf_pages)} PDF pages and {formatCount(limits.max_source_words)} words. This book is inside the limit.
-              </p>
-            ) : null}
-            {scoped ? <p className={styles.drawsLine}>{drawsLine(book, scope)}</p> : null}
-          </>
-        ) : preflight === null ? (
-          <>
-            <h2 className={styles.cardTitle}>Ready to draw</h2>
-            <p className={styles.limitNote}>There is no estimate for this book, so the time and the cost are known only after the run.</p>
-          </>
-        ) : l && !inside && scoped ? (
-          <>
-            <h2 className={styles.cardTitle}>Before you start</h2>
-            <p className={styles.limitNote}>{preflight?.blocking_reasons.join(" ")}</p>
-          </>
-        ) : null}
-
-        {wholeBlocked && !scoped ? (
-          <p className={styles.limitNote}>
-            You can still read the PDF here. <TextLink href="/upload">Add a shorter book</TextLink> or go back to your <TextLink href="/">shelf</TextLink>.
-          </p>
-        ) : null}
-
+    <>
+      {wholeBlocked && limits ? (
+        <p className={styles.intro}>
+          <b>This book is longer than one manga.</b> Choose the sections to draw, up to {formatCount(limits.max_source_words)} words and{" "}
+          {formatCount(limits.max_pdf_pages)} PDF pages in all.
+        </p>
+      ) : null}
+      <div className={styles.chooseGrid}>
+        <div className={styles.chooseLeft}>{chooser}</div>
+        <div className={styles.chooseRight}>
+          {totals}
+          {estimate}
+          {scoped ? <p className={styles.drawsLine}>{drawsLine(book, scope)}</p> : null}
+          {button}
+          {wholeBlocked && !scoped ? (
+            <p className={styles.soft}>
+              You can still read the PDF here. <TextLink href="/upload">Add a shorter book</TextLink> or go back to <TextLink href="/">My shelf</TextLink>.
+            </p>
+          ) : null}
+          {refusalNote}
         </div>
-
-        <div className={styles.estRight}>
-          <div className={styles.buttonRow}>{button}</div>
-          {!wholeBlocked ? <p className={styles.generateLine}>{GENERATE_LINE}</p> : null}
-        </div>
-
-        {refusal ? (
-          <Notice tone="needs" title="Generate did not start." role="alert" className={styles.refusal}>
-            {refusal}
-          </Notice>
-        ) : null}
       </div>
-      {chooserOpen ? null : chooser}
-    </Card>
+    </>
+  );
+}
+
+/** 2g, the PDF could not be read: what happened, what to do, and the way to another PDF. Nothing was drawn. */
+export function UnreadableCard({ book }: { book: BookDetail }) {
+  return (
+    <>
+      <RunNote role="alert" icon={<ProblemIcon />} title="We couldn’t read this PDF.">
+        <p>{book.error ?? "The PDF has no text we can select."}</p>
+        <p>Add a copy where you can select the text, or run this one through a text recognition (OCR) tool first.</p>
+      </RunNote>
+      <div className={styles.actions}>
+        <Button variant="primary" size="lg" href="/upload" iconStart={<UploadIcon size={22} />}>
+          Choose another PDF
+        </Button>
+      </div>
+      <p className={styles.soft}>Nothing was drawn, so nothing was spent.</p>
+    </>
   );
 }
