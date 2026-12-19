@@ -432,6 +432,8 @@ describe("a resume press must begin on the button (pointerdown or a fresh Enter 
     const line = 10_300;
     // began 300 ms after the line, clicked 450 ms after it: the start was inside the window, so refused (line kept)
     expect(resumePress(line + 450, clock, line + 300, line, t)).toEqual({ accept: false, lineAt: line });
+    // the boundary: began 399 ms after the line is refused, 400 ms is taken
+    expect(resumePress(line + 420, clock, line + 399, line, t)).toEqual({ accept: false, lineAt: line });
     // began exactly 400 ms after the line, clicked 20 ms later: taken
     expect(resumePress(line + 420, clock, line + 400, line, t)).toEqual({ accept: true, lineAt: null });
     // a bare click with no recorded start 450 ms after the line: taken, as before

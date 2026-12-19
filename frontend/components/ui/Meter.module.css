@@ -32,6 +32,6 @@
   background-color: var(--app-warn-bg);
   background-image: repeating-linear-gradient(-45deg, var(--app-ink2) 0 2px, transparent 2px 8px);
 }
-.note { margin: 6px 0 0; font-size: 14px; line-height: 1.4; color: var(--app-ink2); }
+.note { margin: 6px 0 0; font-size: 16px; line-height: 1.4; color: var(--app-ink2); }
 .noteOver { font-size: 16px; color: var(--app-ink); font-weight: 700; }
 .bare { margin-top: 0; }

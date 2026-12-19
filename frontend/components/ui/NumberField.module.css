@@ -26,5 +26,5 @@
 .input:disabled { color: var(--app-ink2); border-style: dashed; cursor: not-allowed; }
 .suffix { font-size: 16px; color: var(--app-ink2); }
 .hint { display: flex; align-items: center; gap: 8px; font-size: 16px; line-height: 1.4; font-weight: 700; color: var(--app-ink); }
-.hintPlain { font-size: 14px; font-weight: 500; color: var(--app-ink2); }
+.hintPlain { font-size: 16px; font-weight: 500; color: var(--app-ink2); }
 .bad { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: var(--app-ink); color: var(--app-paper); }

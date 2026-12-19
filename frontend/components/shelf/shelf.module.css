@@ -95,16 +95,15 @@
   .head .intro,
   .head .keys,
   .head .introSk { display: none; }
-  .head .limitsLine { order: 3; flex: 1 1 100%; padding-bottom: 10px; font-size: 14px; }
+  .head .limitsLine { order: 3; flex: 1 1 100%; padding-bottom: 10px; }
   .head .limitsSk { order: 3; flex: 1 1 100%; height: 40px; margin-bottom: 10px; }
   .head .addButton { min-height: 44px; padding: 0 14px; font-size: 16px; box-shadow: 3px 3px 0 var(--app-shadow); }
-  .tapHint { display: block; margin: 14px 0 0; text-align: center; font-size: 14px; color: var(--app-ink2); }
+  .tapHint { display: block; margin: 14px 0 0; text-align: center; font-size: 16px; color: var(--app-ink2); }
 
   .emptyMain { gap: 16px; padding: 2px 8px 20px; }
   .emptyMain > .h1 { display: flex; align-items: center; min-height: 64px; margin-bottom: -12px; padding: 0 6px; }
   .emptyMain > .statusLine,
   .emptyMain > .limitsLine { padding: 0 6px; }
-  .emptyMain > .limitsLine { font-size: 14px; }
   .emptyIntro { display: flex; flex-direction: column; gap: 10px; padding: 0 6px; }
   .emptyIntro .emptyHeading { font-size: 24px; }
   .emptyIntro .emptyLine { font-size: 16px; }

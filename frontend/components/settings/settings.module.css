@@ -100,7 +100,7 @@
 .radio input:focus-visible { outline: none; }
 
 /* "Saved: Dark." A check mark and a word. The element is always there (a live region), empty until a choice is saved. */
-.saved { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 14px; font-weight: 700; color: var(--app-ink2); }
+.saved { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 16px; font-weight: 700; color: var(--app-ink2); }
 .saved svg { flex: none; }
 
 /* Server status and models */

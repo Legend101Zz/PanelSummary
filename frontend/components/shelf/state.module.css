@@ -42,7 +42,7 @@
 .text { position: relative; margin: 0; font-size: 20px; line-height: 1.45; }
 .actions { position: relative; display: flex; flex-wrap: wrap; gap: 14px; align-self: stretch; }
 .actions > * { min-height: 56px; }
-.soft { position: relative; margin: 0; font-size: 14px; line-height: 1.5; color: var(--app-ink2); overflow-wrap: anywhere; }
+.soft { position: relative; margin: 0; font-size: 16px; line-height: 1.5; color: var(--app-ink2); overflow-wrap: anywhere; }
 .soft a { color: inherit; font-size: inherit; }
 
 /* The crash page: a torn page behind the box, to the right (a torn edge on both sides, hatched, the card colour). */

@@ -31,7 +31,7 @@
 .option + .option { border-left: var(--app-border) solid var(--app-line); }
 .input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
 .row { display: inline-flex; align-items: center; gap: 6px; }
-.reason { font-size: 14px; font-weight: 500; line-height: 1.3; color: var(--app-ink2); }
+.reason { font-size: 16px; font-weight: 500; line-height: 1.3; color: var(--app-ink2); }
 .chosen { background: var(--app-ink); color: var(--app-paper); }
 .off { color: var(--app-ink2); cursor: not-allowed; }
 .option:has(.input:focus-visible) { z-index: 1; outline: 3px solid var(--app-focus); outline-offset: 3px; }

@@ -193,7 +193,7 @@ function Busy({ flow, className }: { flow: UploadFlow; className?: string }) {
             </span>
             <span className={styles.upName}>
               <b className={styles.upBold}>{name}</b>
-              <span className={styles.soft} aria-hidden="true">
+              <span className={styles.sent} aria-hidden="true">
                 {uploadSentText(phase.file.size, phase.fraction)}
               </span>
             </span>

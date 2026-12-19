@@ -332,7 +332,7 @@
   font-weight: 700;
 }
 .detail {
-  font-size: 14px;
+  font-size: 16px;
   color: var(--app-pencil);
   overflow-wrap: anywhere;
 }
@@ -390,8 +390,9 @@
 .viewHint {
   margin: 0;
   max-width: 150px;
-  font-size: 14px;
+  font-size: 16px;
   line-height: 1.35;
+  text-wrap: balance; /* 16 px wraps to three lines in 150 px: no single word alone on the last line */
   text-align: right;
   color: var(--app-ink2);
 }
@@ -777,7 +778,7 @@
 }
 .drawerIntro {
   margin: 0;
-  font-size: 14px;
+  font-size: 16px;
   color: var(--app-ink2);
 }
 .drawerNote {
