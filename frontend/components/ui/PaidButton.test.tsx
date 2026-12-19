@@ -10,12 +10,20 @@ const AGAIN = "Press again to generate the manga.";
 
 describe("PaidButton's props (checked by tsc: the test files ending in .tsx are type-checked)", () => {
   it("take no href: a paid button is a <button>, never a link", () => {
-    type HasHref = "href" extends keyof PaidButtonProps ? true : false;
-    const hasHref: HasHref = false;
+    // href is there only as `never`: nothing but undefined fits it
+    type Href = PaidButtonProps["href"];
+    const onlyUndefined: [Href] extends [undefined] ? true : false = true;
     // @ts-expect-error a paid button takes no href
     const props: PaidButtonProps = { again: AGAIN, children: "Generate manga", href: "/elsewhere" };
-    expect(hasHref).toBe(false);
+    expect(onlyUndefined).toBe(true);
     expect(props.again).toBe(AGAIN);
+  });
+
+  it("take no href through a spread of the kit Button's props either (the kit would render a link, with no guard)", () => {
+    const kit: ButtonProps = { children: "Generate manga", href: "/elsewhere" };
+    // @ts-expect-error a paid button takes no href, also when it comes in a spread of ButtonProps
+    const spread = <PaidButton {...kit} again={AGAIN} />;
+    expect(isValidElement(spread)).toBe(true);
   });
 });
 const html = (props: PaidButtonProps) => renderToStaticMarkup(createElement(PaidButton, props));
@@ -63,7 +71,8 @@ describe("PaidButton (static render: the server render and the first client rend
   });
 
   it("the button's markup is exactly the kit Button's, with data-paid", () => {
-    const props: ButtonProps = { variant: "primary", size: "lg", className: "cta", fullWidth: true, children: "Generate manga" };
+    // the kit's props without href: what a paid button takes (a spread of ButtonProps itself is refused, see above)
+    const props: Omit<ButtonProps, "href"> = { variant: "primary", size: "lg", className: "cta", fullWidth: true, children: "Generate manga" };
     const out = html({ ...props, again: AGAIN });
     const kit = renderToStaticMarkup(createElement(Button, { ...props, "data-paid": "wait" } as ButtonProps));
     expect(out.startsWith(kit)).toBe(true);

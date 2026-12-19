@@ -114,6 +114,9 @@ export function PaidLineCover({ line, children }: { line: string | null; childre
 
 /** A paid button is always a <button>: the kit Button's `href` (a link that looks like a button) is not one of its props. */
 export interface PaidButtonProps extends Omit<ButtonProps, "href"> {
+  /** Never: with an href the kit renders a link, which has no click for the guard to judge. `never` (not only the Omit)
+   *  also refuses an href that comes in a spread of ButtonProps. */
+  href?: never;
   /** The line a refused press shows, "Press again to ..." (lib/words.ts, PAID_AGAIN). */
   again: string;
 }
