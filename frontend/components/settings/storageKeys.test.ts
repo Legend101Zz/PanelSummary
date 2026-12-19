@@ -41,23 +41,47 @@ describe("the keys Settings writes", () => {
   });
 });
 
+/** Source text without comments, so a name that only a comment or a string mentions is not a call. */
+const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+/**
+ * Is `callee(` in the source, as a call: `name(` with any space or line breaks before the bracket, and (for a call that passes
+ * a first argument) `firstArg` right after it, again with any whitespace. An import list or a comment does not count.
+ */
+function calls(text: string, callee: string, firstArg?: string): boolean {
+  const arg = firstArg ? `\\s*${firstArg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b` : "";
+  return new RegExp(`(?<![\\w$.])${callee}\\s*\\(${arg}`).test(code(text));
+}
+
+describe("the matcher of these tests", () => {
+  it("takes a call, with any whitespace or line breaks, and not an import or a comment", () => {
+    expect(calls("savePreference(READER_MODE_PREF, m)", "savePreference", "READER_MODE_PREF")).toBe(true);
+    expect(calls("savePreference (\n  READER_MODE_PREF,\n  m)", "savePreference", "READER_MODE_PREF")).toBe(true);
+    expect(calls("savePreference(\"reader-mode\", m)", "savePreference", "READER_MODE_PREF")).toBe(false);
+    expect(calls('import { writeReviewPlan } from "@/lib/prefs";', "writeReviewPlan")).toBe(false);
+    expect(calls("// writeReviewPlan(true)\nconst x = 1", "writeReviewPlan")).toBe(false);
+    expect(calls("/* readReviewPlan() */", "readReviewPlan")).toBe(false);
+    expect(calls("lib.readReviewPlan()", "readReviewPlan")).toBe(false);
+    expect(calls("const r = readReviewPlan() ?? d", "readReviewPlan")).toBe(true);
+  });
+});
+
 describe("Settings, the reader and the book page use the same constants", () => {
-  it("Settings takes the reader mode key and the plan review functions from lib/prefs, with no key written out", () => {
+  it("Settings saves the reader mode under READER_MODE_PREF and writes the plan review with writeReviewPlan, with no key written out", () => {
     const s = src("components/settings/SettingsScreen.tsx");
-    expect(s).toMatch(/READER_MODE_PREF[\s\S]*from "@\/lib\/prefs"/);
-    expect(s).toMatch(/readReviewPlan[\s\S]*writeReviewPlan[\s\S]*from "@\/lib\/prefs"/);
+    expect(calls(s, "savePreference", "READER_MODE_PREF")).toBe(true);
+    expect(calls(s, "writeReviewPlan")).toBe(true);
     expect(s).not.toMatch(/["']reader-mode["']|["']ps-review-plan["']|ps:pref:/);
   });
-  it("the reader saves and reads its mode under the same constant", () => {
+  it("the reader resolves its mode and saves it under the same constant", () => {
     const r = src("components/reader/Reader.tsx");
-    expect(r).toContain('import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs"');
-    expect(r).toContain("readPreference(READER_MODE_PREF)");
-    expect(r).toContain("savePreference(READER_MODE_PREF,");
+    expect(calls(r, "resolveReaderMode")).toBe(true);
+    expect(calls(r, "readPreference", "READER_MODE_PREF")).toBe(true);
+    expect(calls(r, "savePreference", "READER_MODE_PREF")).toBe(true);
     expect(r).not.toMatch(/["']reader-mode["']/);
   });
   it("the book page reads the plan review choice with readReviewPlan", () => {
     const b = src("app/(app)/books/[id]/page.tsx");
-    expect(b).toContain('import { readReviewPlan } from "@/lib/prefs"');
+    expect(calls(b, "readReviewPlan")).toBe(true);
     expect(b).not.toMatch(/ps-review-plan/);
   });
 });

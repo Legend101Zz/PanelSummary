@@ -43,6 +43,26 @@ const info = (msg) => results.push("info " + msg);
 const ok = (msg) => results.push("ok   " + msg);
 const check = (cond, msg) => (cond ? ok(msg) : fail(msg));
 
+/** The paid controls (they start or redo a drawing run): the script never clicks one, by element or by coordinates. */
+const PAID_LABEL = /generate manga|draw the pages|resume drawing|try again|retry failed pages|continue with the next section|draw (this )?page \d* ?again/i;
+/**
+ * A click by coordinates (the phone touch path taps zones, not elements). Before it, the element under the point is looked up:
+ * a button, link or [role=button] whose text or label is a paid one is NOT clicked and fails the run with a clear line.
+ * Returns false when nothing was clicked.
+ */
+async function clickAt(page, x, y, tag) {
+  const under = await page.evaluate(([px, py]) => {
+    const c = document.elementFromPoint(px, py)?.closest("button, a, [role=button]");
+    return c ? `${c.getAttribute("aria-label") ?? ""} ${c.textContent ?? ""}`.trim().replace(/\s+/g, " ").slice(0, 80) : null;
+  }, [x, y]);
+  if (under !== null && PAID_LABEL.test(under)) {
+    fail(`${tag}: the click at (${Math.round(x)}, ${Math.round(y)}) would land on a paid control ("${under}"): NOT clicked`);
+    return false;
+  }
+  await page.mouse.click(x, y);
+  return true;
+}
+
 const editions = await (await fetch(`${API}/books/${bookId}/editions`)).json();
 const edition = editions[0];
 if (!edition) throw new Error("the book has no edition");
@@ -330,12 +350,12 @@ async function runFor(w, h, theme) {
         if (await openReader(page, total, tag)) {
           await chooseMode(page, "Panels");
           await page.waitForTimeout(400);
-          await page.mouse.click(w / 2, h / 2);
+          await clickAt(page, w / 2, h / 2, tag);
           await page.waitForTimeout(500);
           check((await page.locator("header").count()) === 0, `${tag}: a tap in the middle hides the bars`);
           let shown = false;
           for (let i = 0; i < 16 && !shown; i++) {
-            await page.mouse.click(w - 30, h / 2);
+            if (!(await clickAt(page, w - 30, h / 2, tag))) break;
             await page.waitForTimeout(600);
             shown = (await measure(page)).fin !== null;
           }

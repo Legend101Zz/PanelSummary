@@ -1,9 +1,10 @@
 // Compares two folders of PNGs with the same file names, pixel by pixel, and prints the number of differing pixels per pair.
-//   node scripts/look/compare-shots.mjs <folderBefore> <folderAfter> [--diff <folder>]
+//   node scripts/look/compare-shots.mjs <folderBefore> <folderAfter> [--diff <folder>] [--allow <name-part>[,<name-part>...]]
 // A pixel differs when any of its four channels differs at all (no tolerance). Images are decoded by Chrome (playwright-core,
 // already a dev dependency) and compared through a canvas, so no image library is needed. A missing file or a size change counts
 // as a difference. Exit code 1 when anything differs, 0 when every pair is identical. --diff writes a red-on-grey PNG per pair
-// that differs.
+// that differs. --allow: a pair whose file name contains one of the parts may differ (it is printed with "allowed" and does not
+// count); any other difference exits 1.
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -13,9 +14,15 @@ const { chromium } = require("playwright-core");
 const args = process.argv.slice(2);
 const diffAt = args.indexOf("--diff");
 const diffDir = diffAt >= 0 ? resolve(args[diffAt + 1]) : null;
-const dirs = args.filter((a, i) => !a.startsWith("--") && (diffAt < 0 || i !== diffAt + 1)).map((d) => resolve(d));
+const allowAt = args.indexOf("--allow");
+const allowed = allowAt >= 0 ? (args[allowAt + 1] ?? "").split(",").filter(Boolean) : [];
+if (allowAt >= 0 && (!args[allowAt + 1] || args[allowAt + 1].startsWith("--") || !allowed.length)) {
+  console.error("--allow needs one or more name parts, separated by commas");
+  process.exit(2);
+}
+const dirs = args.filter((a, i) => !a.startsWith("--") && (diffAt < 0 || i !== diffAt + 1) && (allowAt < 0 || i !== allowAt + 1)).map((d) => resolve(d));
 if (dirs.length !== 2) {
-  console.error("usage: compare-shots.mjs <folderBefore> <folderAfter> [--diff <folder>]");
+  console.error("usage: compare-shots.mjs <folderBefore> <folderAfter> [--diff <folder>] [--allow <name-part>[,<name-part>...]]");
   process.exit(2);
 }
 const [A, B] = dirs;
@@ -83,29 +90,37 @@ const compare = (a64, b64, wantDiff) =>
   );
 
 let differing = 0;
+let allowedDiffs = 0;
 const rows = [];
+const isAllowed = (n) => allowed.some((part) => n.includes(part));
+/** A pair differs: it counts, unless its name is on the allowed list (then it is printed as allowed). */
+const differs = (n, text) => {
+  if (isAllowed(n)) {
+    allowedDiffs++;
+    return `${text} (allowed)`;
+  }
+  differing++;
+  return text;
+};
 for (const n of names) {
   const pa = join(A, n);
   const pb = join(B, n);
   if (!existsSync(pa) || !existsSync(pb)) {
-    rows.push([n, existsSync(pa) ? "only in " + A.split("/").pop() : "only in " + B.split("/").pop()]);
-    differing++;
+    rows.push([n, differs(n, existsSync(pa) ? "only in " + A.split("/").pop() : "only in " + B.split("/").pop())]);
     continue;
   }
   const r = await compare(readFileSync(pa).toString("base64"), readFileSync(pb).toString("base64"), !!diffDir);
   if (r.diff < 0) {
-    rows.push([n, `size changed ${r.sizeA.join("x")} -> ${r.sizeB.join("x")}`]);
-    differing++;
+    rows.push([n, differs(n, `size changed ${r.sizeA.join("x")} -> ${r.sizeB.join("x")}`)]);
+  } else if (r.diff > 0) {
+    rows.push([n, differs(n, String(r.diff))]);
+    if (diffDir && r.png) writeFileSync(join(diffDir, n), Buffer.from(r.png, "base64"));
   } else {
-    rows.push([n, String(r.diff)]);
-    if (r.diff > 0) {
-      differing++;
-      if (diffDir && r.png) writeFileSync(join(diffDir, n), Buffer.from(r.png, "base64"));
-    }
+    rows.push([n, "0"]);
   }
 }
 await browser.close();
 const w = Math.max(...rows.map((r) => r[0].length));
 for (const [n, v] of rows) console.log(n.padEnd(w) + "  " + v);
-console.log(`\n${names.length} pairs compared, ${differing} differ`);
+console.log(`\n${names.length} pairs compared, ${differing + allowedDiffs} differ${allowed.length ? ` (${allowedDiffs} allowed, ${differing} not)` : ""}`);
 process.exit(differing ? 1 : 0);

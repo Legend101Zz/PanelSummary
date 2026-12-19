@@ -19,14 +19,15 @@
 // --transition <from>:<to> --expect-from <state> (with --expect <state>): the geometric check of one state change with the
 // page open, at every size and theme. It seeds <from> (or uses what is seeded when <from> is "-") and opens one page per
 // scroll position (phones: 0, 150, 300, 450 px and the old state's action row just above the bar; desktop: 0 and the action
-// row). In each it records the box of every enabled control a tap can reach (topmost at its centre, clipped to what the
-// bottom bar and the tab bar leave visible) and who gets a tap at each point (every 2 px). Then ONE change reaches all the
+// row). In each it records who gets a tap at each point (every 2 px: the enabled button, link, input, label, [role=button] or
+// [role=switch] that is topmost there) and the box of every enabled control a tap can reach. Then ONE change reaches all the
 // pages: it seeds <to> (or, when <to> is "choose", presses "Draw only part of the book" in each page by script, which does
 // not scroll it), so each page is measured at the scroll it had when the state changed. It fails when a PAID control of the
 // new state (Generate manga, Draw the pages, Resume drawing, Try again, Retry failed pages, Continue with the next section,
-// Draw this page again) lies on pixels that belonged to a DIFFERENT enabled control just before: a box overlap, confirmed
-// point by point (a tap there went to the other control before and goes to the paid one now). On a phone (<= 820 px) an
-// overlap fails the run, and a bottom bar that is there before and after must keep its box; on a desktop it is "info".
+// Draw this page again) owns ANY sampled point that a DIFFERENT enabled control owned just before (a tap there went to the
+// other control before and goes to the paid one now); the loop is over the sampled points themselves, so an input or a label
+// counts as the old owner too. Box overlaps are printed as "info" lines. On a phone (<= 820 px) such a point fails the run, and
+// a bottom bar that is there before and after must keep its box; on a desktop it is "info".
 // It also reports ("info", "any scroll") every paid control in the page body that some other scroll position would put on
 // the pixels of a control the phone bar held just before. --beats switches "Show page beats" on first (its "Draw this page
 // again" buttons appear when a run ends).
@@ -297,34 +298,74 @@ function scrollToActions(page) {
 }
 
 /**
- * Who gets a tap at each point of the screen now: the name of the topmost ENABLED link or button there (or null), on a
- * grid every 2 px. Boxes over-report near shapes that are not rectangles (the round Make circle stands 3 px up over the
- * bar's foot), so a box overlap is confirmed point by point: a point counts only if a tap there went to the other control
- * just before AND goes to the paid control now.
+ * Who gets a tap at each point of the screen now: the name of the topmost ENABLED control there (a button, link, input, label,
+ * [role=button] or [role=switch]; or null), on a grid every 2 px, with whether that control is a paid one. The check of a state
+ * change loops this grid directly: a point whose owner after is a PAID control and whose owner before was a different enabled
+ * control is a failure (a tap meant for the old control would start a paid run). Boxes over-report near shapes that are not
+ * rectangles (the round Make circle stands 3 px up over the bar's foot), which is why the grid, not the boxes, decides.
  */
 const GRID = 2;
+const OWNER = "a[href], button, input, label, [role=button], [role=switch]";
 function ownership(page) {
-  return page.evaluate((step) => {
-    const name = (el) => (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
-    const cols = Math.ceil(innerWidth / step);
-    const rows = Math.ceil(innerHeight / step);
-    const names = [];
-    const at = new Map();
-    const grid = new Array(cols * rows).fill(-1);
-    for (let j = 0; j < rows; j++) {
-      for (let i = 0; i < cols; i++) {
-        const el = document.elementFromPoint(i * step + step / 2, j * step + step / 2)?.closest("a[href], button");
-        if (!el || el.disabled === true || el.getAttribute("aria-disabled") === "true") continue;
-        const n = name(el);
-        if (!at.has(n)) {
-          at.set(n, names.length);
-          names.push(n);
+  return page.evaluate(
+    ([step, paidSrc, sel]) => {
+      const paid = new RegExp(paidSrc);
+      const text = (el) => (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+      const name = (el) => {
+        const t = text(el);
+        if (t) return t;
+        // an input has no text of its own: the label that names it, else its kind
+        const l = el.labels?.[0];
+        return (l ? text(l) : "") || `${el.tagName.toLowerCase()}${el.type ? `[${el.type}]` : ""}`;
+      };
+      const disabled = (el) => {
+        if (el.disabled === true || el.getAttribute("aria-disabled") === "true") return true;
+        // a label for a disabled input does nothing
+        return el.tagName === "LABEL" && el.control?.disabled === true;
+      };
+      const cols = Math.ceil(innerWidth / step);
+      const rows = Math.ceil(innerHeight / step);
+      const names = [];
+      const paids = [];
+      const at = new Map();
+      const grid = new Array(cols * rows).fill(-1);
+      for (let j = 0; j < rows; j++) {
+        for (let i = 0; i < cols; i++) {
+          const el = document.elementFromPoint(i * step + step / 2, j * step + step / 2)?.closest(sel);
+          if (!el || disabled(el)) continue;
+          const n = name(el);
+          if (!at.has(n)) {
+            at.set(n, names.length);
+            names.push(n);
+            paids.push(paid.test(n));
+          }
+          grid[j * cols + i] = at.get(n);
         }
-        grid[j * cols + i] = at.get(n);
       }
-    }
-    return { cols, names, grid };
-  }, GRID);
+      return { cols, names, paids, grid };
+    },
+    [GRID, PAID.source, OWNER],
+  );
+}
+
+/**
+ * Every sampled point where the owner after is a PAID control and the owner before was a different enabled control:
+ * [{ was, now, px }] by pair (px = about how many pixels).
+ */
+function gridHits(before, after) {
+  const pairs = new Map();
+  for (let k = 0; k < after.grid.length; k++) {
+    const n = after.grid[k];
+    const w = before.grid[k];
+    if (n < 0 || w < 0 || !after.paids[n]) continue;
+    if (before.names[w] === after.names[n]) continue;
+    const key = `${before.names[w]}\u0000${after.names[n]}`;
+    pairs.set(key, (pairs.get(key) ?? 0) + GRID * GRID);
+  }
+  return Array.from(pairs, ([key, px]) => {
+    const [was, now] = key.split("\u0000");
+    return { was, now, px };
+  });
 }
 
 /** The pixels (about) in a box where a tap went to `was` before and goes to `now` after. */
@@ -432,14 +473,15 @@ if (transition) {
             else info(`${tag}: "${pb.label}"'s box meets "${ob.label}"'s (${Math.round(a)} px²), but no point there went to "${ob.label}" before and goes to "${pb.label}" now (point by point, every ${GRID} px)`);
           }
         }
-        const enabledHits = hits.filter((x) => !x.pb.disabled);
+        // the verdict: the sampled grid itself (every point's owner before and after), not the boxes above, which only inform
+        const enabledHits = gridHits(v.own, ownAfter);
         const offHits = hits.filter((x) => x.pb.disabled);
         const where = `scroll ${v.scrollBefore}${scrollAfter !== v.scrollBefore ? `->${scrollAfter}` : ""}${v.aimed ? ` (old action row "${v.aimed.slice(0, 24)}")` : ""}`;
         const summary = `${tag} [${where}]: before ${before.length ? before.filter((c) => !/^(My shelf|You|Make your own manga|PanelSummary|Settings|Feed)/.test(c.label)).map(boxText).join("; ") || "only the shelf / tab links" : "no enabled control"} | paid after ${
           paidAfter.length ? paidAfter.map((p) => `${boxText(p)}${p.disabled ? " (off)" : ""}`).join("; ") : "none in view"
         }`;
         const verdict = enabledHits.length
-          ? `a paid control lies on another control's pixels: ${enabledHits.map((x) => `"${x.pb.label}" on "${x.ob.label}" (${Math.round(x.a)} px²)`).join(", ")}`
+          ? `a paid control lies on another control's pixels: ${enabledHits.map((x) => `"${x.now}" where "${x.was}" was (${x.px} px²)`).join(", ")}`
           : "no paid control lies on another control's pixels";
         if (phone) check(enabledHits.length === 0, `${summary} => ${verdict}`);
         else info(`${summary} => ${verdict}`);
