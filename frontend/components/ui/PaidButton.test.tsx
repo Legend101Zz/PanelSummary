@@ -7,6 +7,17 @@ import type { ButtonProps } from "./Button";
 import { PaidButton, PaidLineCover, PaidLineSlot, PaidLineText, type PaidButtonProps } from "./PaidButton";
 
 const AGAIN = "Press again to generate the manga.";
+
+describe("PaidButton's props (checked by tsc: the test files ending in .tsx are type-checked)", () => {
+  it("take no href: a paid button is a <button>, never a link", () => {
+    type HasHref = "href" extends keyof PaidButtonProps ? true : false;
+    const hasHref: HasHref = false;
+    // @ts-expect-error a paid button takes no href
+    const props: PaidButtonProps = { again: AGAIN, children: "Generate manga", href: "/elsewhere" };
+    expect(hasHref).toBe(false);
+    expect(props.again).toBe(AGAIN);
+  });
+});
 const html = (props: PaidButtonProps) => renderToStaticMarkup(createElement(PaidButton, props));
 const text = (markup: string) => markup.replace(/<[^>]+>/g, "");
 

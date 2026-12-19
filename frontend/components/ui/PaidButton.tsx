@@ -112,7 +112,8 @@ export function PaidLineCover({ line, children }: { line: string | null; childre
 
 // ---- the button -----------------------------------------------------------------------------------------------------------
 
-export interface PaidButtonProps extends ButtonProps {
+/** A paid button is always a <button>: the kit Button's `href` (a link that looks like a button) is not one of its props. */
+export interface PaidButtonProps extends Omit<ButtonProps, "href"> {
   /** The line a refused press shows, "Press again to ..." (lib/words.ts, PAID_AGAIN). */
   again: string;
 }
