@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import re
 import secrets
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Literal
+from typing import Literal, Optional
 
 from pymongo.errors import DuplicateKeyError
 
 from app.documents import User, as_utc
+from app.google import GoogleClaims
 from app.settings import get_settings
 
 HANDLE_CHANGE_DAYS = 30
@@ -120,6 +122,114 @@ async def change_handle(user: User, raw: str, now: datetime) -> None:
         raise HandleError("This handle is taken.") from None
     user.handle = handle
     user.handle_changed_at = changed_at
+
+
+@dataclass(frozen=True)
+class SignInResult:
+    """What a Google sign-in comes to.
+
+    outcome "ok": `user` is the person and may get a session.
+    outcome "closed": signup is closed for this person (nobody is created; an existing row is kept as it is).
+    outcome "refused": this Google person may not use this account (the email belongs to another Google id)."""
+
+    outcome: Literal["ok", "closed", "refused"]
+    user: Optional[User] = None
+
+
+_CLOSED = SignInResult("closed")
+_REFUSED = SignInResult("refused")
+_NAME_MAX = 40
+_HANDLE_TRIES = 4  # the first try and three retries
+
+
+async def _find_by_sub(sub: str) -> Optional[User]:
+    return await User.find_one(User.google_sub == sub)
+
+
+async def _find_by_email(email: str) -> Optional[User]:
+    return await User.find_one(User.email == email)
+
+
+def _gate(user: Optional[User]) -> SignInResult:
+    """In signup mode "owner" only the owner gets a session; anyone else found is turned away, kept as is."""
+    if user is None:
+        return _REFUSED
+    if get_settings().signup_mode == "owner" and user.role != "owner":
+        return _CLOSED
+    return SignInResult("ok", user)
+
+
+async def _refresh(user: User, email: str, role: str, picture: Optional[str]) -> Optional[User]:
+    """A returning person: picture, role and (when free) email follow Google. Name and handle are theirs."""
+    changes: dict = {"role": role}
+    if picture is not None:
+        changes["picture_url"] = picture
+    collection = User.get_motor_collection()
+    try:
+        result = await collection.update_one({"_id": user.id}, {"$set": {**changes, "email": email}})
+    except DuplicateKeyError:  # another person holds the new email: keep the old one
+        result = await collection.update_one({"_id": user.id}, {"$set": changes})
+    return await User.get(user.id) if result.matched_count else None
+
+
+async def _claim(user: User, claims: GoogleClaims, role: str, picture: Optional[str]) -> Optional[User]:
+    """The owner row made before any sign-in takes the Google id."""
+    changes: dict = {"google_sub": claims.sub, "role": role}
+    if picture is not None:
+        changes["picture_url"] = picture
+    if not user.name.strip():
+        changes["name"] = _clean_name(claims.name)
+    try:
+        # the filter makes it one-way: a row that got a Google id in the meantime is not taken over
+        result = await User.get_motor_collection().update_one({"_id": user.id, "google_sub": None}, {"$set": changes})
+    except DuplicateKeyError:
+        return None
+    return await User.get(user.id) if result.matched_count else None
+
+
+def _clean_name(raw: str) -> str:
+    return (raw or "").strip()[:_NAME_MAX].strip() or "Reader"
+
+
+async def person_from_google(claims: GoogleClaims, now: datetime) -> SignInResult:
+    """Who a verified Google sign-in is: found, claimed, created, or turned away. See SignInResult.
+
+    In this order: (a) a person with this Google id; (b) the owner row with this email and no Google id;
+    (c) an email that belongs to another Google id is refused, never merged; (d) a new person, when signup
+    is open or this is the owner; (e) otherwise closed. (f) In signup mode "owner" only the owner gets in."""
+    email = claims.email.strip().lower()
+    role = role_for(email)
+    picture = claims.picture
+    user = await _find_by_sub(claims.sub)
+    if user is None:
+        user = await _find_by_email(email)
+        if user is not None and user.google_sub is None:
+            return _gate(await _claim(user, claims, role, picture))
+        if user is not None and user.google_sub != claims.sub:
+            return _REFUSED
+    if user is not None:
+        return _gate(await _refresh(user, email, role, picture))
+    if get_settings().signup_mode != "open" and role != "owner":
+        return _CLOSED
+    name = _clean_name(claims.name)
+    for attempt in range(_HANDLE_TRIES):
+        created = User(
+            google_sub=claims.sub, email=email, name=name, picture_url=picture,
+            handle=await free_handle(handle_seed(name)), role=role, welcomed=False, created_at=as_utc(now),
+        )  # fmt: skip
+        try:
+            await created.insert()
+        except DuplicateKeyError:
+            won = await _find_by_sub(claims.sub)  # two first sign-ins at once: the other one made the row
+            if won is not None:
+                return _gate(won)
+            if await _find_by_email(email) is not None:
+                return _REFUSED
+            if attempt == _HANDLE_TRIES - 1:
+                raise  # the handle clashed every time
+            continue  # the handle was taken in the meantime: ask for another
+        return _gate(created)
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def user_view(user: User, now: datetime) -> dict:

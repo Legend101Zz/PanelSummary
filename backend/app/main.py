@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.auth import router as auth_router
 from app.api.editions import router as editions_router
 from app.api.library import router as library_router
 from app.api.status import router as status_router
@@ -23,6 +24,9 @@ from app.origin import OriginCheckMiddleware
 from app.settings import get_settings
 
 logging.basicConfig(level=logging.INFO)
+# The database driver's own command log (DEBUG) quotes every query, with the emails, states and tokens in
+# them. Whatever level the root logger is given, that stays off.
+logging.getLogger("pymongo").setLevel(logging.WARNING)
 
 
 @asynccontextmanager
@@ -53,6 +57,9 @@ app.include_router(library_router)
 app.include_router(editions_router)
 app.include_router(status_router)
 app.include_router(samples_router)
+# Both addresses answer: the web site reaches the API as /api/... behind its proxy, local tools as /auth/...
+app.include_router(auth_router, prefix="/auth")
+app.include_router(auth_router, prefix="/api/auth")
 
 
 @app.get("/health")
