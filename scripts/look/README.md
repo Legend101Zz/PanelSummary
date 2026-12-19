@@ -10,8 +10,9 @@ Every script that opens the app sets a rule on the browser before any page opens
 request that is not a GET or a HEAD, to any host, and counts it. So no request that writes ever reaches the
 server. There are two exceptions to read about, and both are on purpose:
 
-- `upload-check.mjs --upload` lets the one upload POST through. An upload is free: the book is parsed on this
-  computer and no model is called. Without `--upload`, the script answers that POST itself in some states
+- `upload-check.mjs --upload` lets the upload POST through, and nothing else. It uploads twice: the PDF as it
+  is, and a copy with a few bytes added. An upload is free: the book is parsed on this computer and no model
+  is called. Without `--upload`, the script answers that POST itself in some states
   (the answer comes from the script, not from the server), and aborts every other request that writes.
 - `edge-check.mjs` presses "Resume drawing" on purpose, to test the shelf's press guard. The browser aborts
   that request, so it never reaches the API. The run expects exactly the attempts its cases list, and it
@@ -21,8 +22,9 @@ For every other script the count must say `0` (or "none attempted"). `compare-sh
 two folders of pictures, so it prints no request count. `errors-check.mjs` also lists, as "info", the aborted
 POSTs of Next's own dev error overlay, which the crash page opens in `next dev`. A few scripts reseed the
 fixture database with the seed script (`edge-check.mjs`, and `book-check.mjs` with `--arrive` or
-`--transition`). That is not a browser request. `reader-check.mjs` rewrites some GET responses (never a
-request) to make a long manga.
+`--transition`). That is not a browser request. Some scripts change or answer GET responses, never a request
+that writes: `reader-check.mjs` (to make a long manga), `edge-check.mjs`, `errors-check.mjs` and
+`upload-check.mjs`.
 
 No other script presses a paid button. The paid buttons are: "Generate manga", "Draw the pages", "Resume
 drawing", "Try again" (on the book page), "Retry failed pages", "Continue with the next section" and "Draw

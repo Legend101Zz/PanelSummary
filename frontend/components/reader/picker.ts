@@ -84,7 +84,7 @@ export function ticksAreButtons(width: number, total: number): boolean {
 export const SEG_MIN = 2;
 export const SEG_GAP = 3;
 
-/** The "Whole page" chip in the bottom bar (only from 700 px wide, never on a phone) is 143.2 px wide in Chrome, plus the 8 px gap
+/** The "Whole page" chip in the bottom bar (when the page scrolls and the chip has no room beside it) is at most 143.2 px wide in Chrome, plus the 8 px gap
  *  of `.middle`: 152 with room to spare. The picker button's own 132 px + 8 px gap is PICKER_BTN_W in Reader.tsx. */
 export const CHIP_BTN_W = 152;
 
