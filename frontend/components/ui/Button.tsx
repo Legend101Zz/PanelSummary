@@ -31,6 +31,11 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   fullWidth?: boolean;
 }
 
+/** The data-* attributes of a button (test hooks): the only extra attributes a link button keeps. */
+function dataAttributes(rest: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(rest).filter(([k]) => k.startsWith("data-")));
+}
+
 /**
  * Design B buttons: primary (orange, ink lettering: the one main action of a screen), secondary (card),
  * quiet (underlined, no frame). A 3 px ink outline and a hard shadow; pressed drops the shadow.
@@ -68,7 +73,7 @@ export function Button({
   let el: ReactElement;
   if (href && !off) {
     el = (
-      <Link href={href} className={cls} aria-label={accessibleName} aria-current={ariaCurrent}>
+      <Link href={href} className={cls} aria-label={accessibleName} aria-current={ariaCurrent} {...dataAttributes(rest)}>
         {inner}
       </Link>
     );

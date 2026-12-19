@@ -75,6 +75,9 @@ describe("Add a book, each state of the zone", () => {
     expect(html).not.toContain("Choose a PDF");
     expect(html).not.toContain("data-main-action");
     expect(inputs(html)).toHaveLength(1);
+    // one live region, in the page before the words change; it says the file and never the percent
+    const status = html.match(/<p[^>]*role="status"[^>]*>([^<]*)<\/p>/g) ?? [];
+    expect(status.some((s) => s.includes("Uploading four-tales.pdf") && !s.includes("62"))).toBe(true);
   });
 
   it("reading: FLIP FLIP, the three steps with their words, and the line about the book page", () => {
@@ -143,6 +146,8 @@ describe("Add a book, each state of the zone", () => {
     expect(html).toContain("This book is already on your shelf.");
     expect(html).toContain("Open the book");
     expect(html).toContain('href="/books/1299c0bd0f84fc7722eeb820"');
+    expect(html).toMatch(/<a[^>]*data-main-action/);
+    expect(html).toMatch(/<p[^>]*role="status"[^>]*>This book is already on your shelf\.<\/p>/);
     expect(inputs(html)).toHaveLength(1);
   });
 });

@@ -81,6 +81,26 @@
 .choose[aria-disabled="true"] { background: var(--app-card); color: var(--app-ink2); border-style: dashed; box-shadow: none; cursor: not-allowed; }
 .extra { margin: 0; font-size: 16px; font-weight: 700; }
 
+/* The error layout (DropZoneError): the lettering has a desktop size and a phone size. */
+.errHead { display: flex; align-items: center; gap: 14px; }
+.hatch {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  box-sizing: border-box;
+  border: var(--app-border) solid var(--app-line);
+  background-color: var(--app-warn-bg);
+  background-image: repeating-linear-gradient(-45deg, var(--app-dot) 0 2px, transparent 2px 8px);
+  color: var(--app-ink);
+}
+.errTitle { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 34px; line-height: 1.15; letter-spacing: 0.005em; }
+.errText { margin: 0; font-size: 18px; line-height: 1.45; overflow-wrap: anywhere; }
+/* the more specific selector wins over the kit's own display of the lettering */
+.errHead > .errNarrow { display: none; }
+
 /* The error: a solid card (the layout inside is the screen's). It still takes a dropped file. */
 .hasError { border-style: solid; align-items: stretch; text-align: left; }
 .errorStack { display: flex; flex-direction: column; gap: 16px; max-width: 560px; align-self: center; width: 100%; }
@@ -101,6 +121,12 @@
   .choose { width: 100%; min-height: 56px; font-size: 18px; }
   .errorActions .choose { min-height: 56px; }
   .errorStack { max-width: 340px; gap: 12px; }
+  .errHead > .errWide { display: none; }
+  .errHead > .errNarrow { display: inline-block; }
+  .hatch { width: 52px; height: 52px; }
+  .hatch svg { width: 28px; height: 28px; }
+  .errTitle { font-size: 26px; }
+  .errText { font-size: 16px; }
   .errorActions > * { width: 100%; }
   /* the narrow screens have no DROP! burst: it would cover the words */
   .over .drop { display: none; }

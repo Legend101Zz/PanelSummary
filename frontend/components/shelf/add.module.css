@@ -83,27 +83,7 @@
 .read > .steps > li > span:first-child { width: 30px; height: 30px; }
 .readNote { margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); }
 .wide { display: inline-block; }
-.narrow { display: none; }
-
-/* an error: the layout inside the zone (the zone is in DropZone.module.css) */
-.errHead { display: flex; align-items: center; gap: 14px; }
-.hatch {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 64px;
-  height: 64px;
-  box-sizing: border-box;
-  border: var(--app-border) solid var(--app-line);
-  background-color: var(--app-warn-bg);
-  background-image: repeating-linear-gradient(-45deg, var(--app-dot) 0 2px, transparent 2px 8px);
-  color: var(--app-ink);
-}
-.errTitle { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 34px; line-height: 1.15; letter-spacing: 0.005em; }
-.errText { margin: 0; font-size: 18px; line-height: 1.45; overflow-wrap: anywhere; }
-/* the two lettering sizes of ?! and FLIP FLIP: the desktop one and the phone one (the more specific selector wins over the kit's own display) */
-.errHead > .narrow, .read > .narrow { display: none; }
+.read > .narrow { display: none; }
 
 /* already on the shelf */
 .already { display: flex; flex-direction: column; gap: 18px; align-items: flex-start; width: 100%; max-width: 560px; text-align: left; }
@@ -167,11 +147,7 @@
   .read > .steps { font-size: 16px; }
   .readNote { font-size: 14px; }
   .wide { display: none; }
-  .errHead > .wide, .read > .wide { display: none; }
-  .errHead > .narrow, .read > .narrow { display: inline-block; }
-  .hatch { width: 52px; height: 52px; }
-  .hatch svg { width: 28px; height: 28px; }
-  .errTitle { font-size: 26px; }
-  .errText { font-size: 16px; }
+  .read > .wide { display: none; }
+  .read > .narrow { display: inline-block; }
   .alreadyLine { font-size: 24px; }
 }

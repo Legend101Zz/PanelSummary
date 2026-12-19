@@ -542,7 +542,7 @@ export const READING_NOTE = "When it’s read, the book page opens by itself.";
 
 /** "3.1 MB" for a file size; a file under 1 MB is shown in KB. */
 export function fileSizeText(bytes: number): string {
-  return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${bytes <= 0 ? 0 : Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 /** "3.1 MB · 1.9 MB sent" under the file name while a file goes up. */
 export function uploadSentText(bytes: number, fraction: number): string {

@@ -1,14 +1,17 @@
 // Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh` (README-local.md). From the repo root:
 //   node scripts/look/upload-check.mjs [label] [--upload] [--reduced] [--only state1,state2]
 // Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_API (default http://127.0.0.1:8000), LOOK_OUT (screenshots; default the temp dir),
-//      LOOK_PDF (the PDF of --upload; default the Civil Disobedience PDF of the scratch folder).
+//      LOOK_PDF (REQUIRED with --upload, not used without it: the path of the PDF to upload for real; a book that is parsed locally,
+//      no model call. The script stops with one line if it is missing or the file is not there).
 //
 // Opens /upload at 1440x900, 390x844 and 390x664, light and dark, in every state of the screen, takes a screenshot of each
 // (and, on a phone, one scrolled to the foot), and checks: no sideways scroll; exactly one input[type=file] in the DOM; the title
 // "Add a book" (one h1); a visible "Choose a PDF" / "Choose another PDF" control in the states that have it; at most one orange
 // control; every link, button and label at least 44 px; no text under 14 px; on a phone nothing is covered by the tab bar; the live
-// regions and roles of the state; no console errors. It also presses Tab, Enter and Space on the "Choose a PDF" control
-// (a file chooser must open) and reads its focus ring, and (with --reduced) checks that the DROP! burst does not pop.
+// regions and roles of the state; no console errors (only the failed loads the script causes itself are let by). It also presses Tab, Enter and Space on the "Choose a PDF" control
+// (a file chooser must open) and reads its focus ring; it checks where focus goes when the zone changes under a keyboard user
+// (an error: the main action; Cancel: back to "Choose a PDF"; never taken from somewhere else), and that Cancel and then choosing
+// a file again work; and (with --reduced) checks that the DROP! burst does not pop.
 //
 // How each state is made, with no code path in the app for it:
 //   idle, drag, focus   the page as it is; the drag is dispatched in the page (dragenter with a DataTransfer).
@@ -16,7 +19,8 @@
 //   reading             the one upload POST is answered by the script (the book id of the fixture and a job id), the job polls get "running".
 //   no-text             the same, and the job polls get "failed" with the parser's text.
 //   too-large, not-pdf  a small file made in the script (a sparse 84 MB file, a .docx): the page refuses them before any request.
-//   server-error        the one upload POST is answered with 502.   offline: the GET /status is aborted.
+//   server-error        the one upload POST is answered with 502 and no body; server-detail: with 400 and FastAPI's {"detail": "..."}.
+//   offline             the GET /status is aborted.
 //   already             the upload POST is answered with the fixture book as "parsed" (or the real answer with --upload).
 // Only with --upload: the PDF is really uploaded (the one POST to /upload is let through; nothing else): once as it is, once as a
 // copy with a few bytes added (a new book of the fixture database, parsed on this computer, no model call). The script stops at the book page.
@@ -38,7 +42,11 @@ const onlyArg = args.indexOf("--only") >= 0 ? args[args.indexOf("--only") + 1] :
 const only = onlyArg ? new Set(onlyArg.split(",")) : null;
 const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
 const API = (process.env.LOOK_API ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
-const PDF = process.env.LOOK_PDF ?? "/Volumes/Mrigesh SSD/Book-Reel-scratch/books/civil-disobedience.pdf";
+const PDF = process.env.LOOK_PDF ?? "";
+if (REAL && (!PDF || !existsSync(PDF))) {
+  console.error(`--upload needs LOOK_PDF=<path of a PDF that exists>${PDF ? ` (not found: ${PDF})` : ""}`);
+  process.exit(2);
+}
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
 const SCRATCH = mkdtempSync(join(tmpdir(), "upload-check-"));
@@ -123,8 +131,12 @@ async function openPage(browser, theme, w, h, sim) {
   }, theme);
   const page = await ctx.newPage();
   const errors = [];
+  // only the failed loads that the script itself causes are let by: the aborted GET /status (offline) and the answers it gives with a status
+  const expected = sim.expectConsole ?? null;
   page.on("console", (m) => {
-    if (m.type() === "error" && !/Failed to load resource|404|ERR_FAILED|net::/.test(m.text())) errors.push(m.text());
+    if (m.type() !== "error") return;
+    if (expected && expected.test(m.text())) return;
+    errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(String(e)));
   return { ctx, page, errors };
@@ -290,7 +302,20 @@ const STATES = [
     choose: true,
     want: ["We couldn’t add this PDF", "The server answered 502.", "Try again in a moment.", "Try again"],
     alert: true,
-    sim: () => ({ upload: json({}, 502) }),
+    sim: () => ({ upload: json({}, 502), expectConsole: /Failed to load resource: the server responded with a status of 502/ }),
+    make: async (page) => {
+      await page.setInputFiles('input[type="file"]', file("four-tales.pdf", 4000));
+      await page.waitForSelector('[role="alert"]');
+    },
+  },
+  {
+    name: "server-detail",
+    choose: true,
+    want: ["We couldn’t add this PDF", "The PDF could not be read. The file may be damaged."],
+    absent: ["What to do:", "FileDataError", "That file is not a PDF"],
+    alert: true,
+    // the real shape of a FastAPI error: {"detail": "..."} (backend/app/api/library.py)
+    sim: () => ({ upload: json({ detail: "That file is not a PDF" }, 400), expectConsole: /Failed to load resource: the server responded with a status of 400/ }),
     make: async (page) => {
       await page.setInputFiles('input[type="file"]', file("four-tales.pdf", 4000));
       await page.waitForSelector('[role="alert"]');
@@ -301,7 +326,7 @@ const STATES = [
     choose: true,
     want: ["Can't reach the PanelSummary server"],
     alert: true, // the offline band is a role=alert of its own
-    sim: () => ({ statusDown: true }),
+    sim: () => ({ statusDown: true, expectConsole: /Failed to load resource: net::ERR_FAILED/ }),
     make: async (page) => {
       await page.waitForFunction(() => document.body.innerText.includes("Can't reach the PanelSummary server"));
     },
@@ -356,6 +381,90 @@ async function keyboardCheck(browser) {
   await ctx.close();
 }
 
+/** Where focus goes when the zone changes under a keyboard user, and Cancel. All with the simulated upload: nothing is sent. */
+async function flowChecks(browser) {
+  const active = (page) => page.evaluate(() => ({ tag: document.activeElement?.tagName, type: document.activeElement?.type ?? null, text: (document.activeElement?.closest("label,button,a")?.textContent ?? document.activeElement?.textContent ?? "").trim().slice(0, 40), inMain: !!document.activeElement?.closest("main") }));
+  const tabToInput = async (page) => {
+    for (let i = 0; i < 30; i++) {
+      await page.keyboard.press("Tab");
+      if (await page.evaluate(() => document.activeElement?.type === "file")) return true;
+    }
+    return false;
+  };
+  const open = async (sim) => {
+    const o = await openPage(browser, "light", 1440, 900, sim);
+    await o.page.goto(`${WEB}/upload`, { waitUntil: "load" });
+    await o.page.waitForSelector("main#main h1");
+    await hideDev(o.page);
+    await o.page.waitForLoadState("networkidle").catch(() => {});
+    return o;
+  };
+
+  // 1. a file chosen by keyboard that the page refuses: focus goes to "Choose another PDF" (the orange main action)
+  {
+    const { ctx, page, errors } = await open({});
+    check(await tabToInput(page), "focus: Tab reaches the file input");
+    await page.setInputFiles('input[type="file"]', file("story-notes.docx", 2000, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
+    await page.waitForSelector('[role="alert"]');
+    await page.waitForTimeout(150);
+    const a = await active(page);
+    check(a.type === "file" && /Choose another PDF/.test(a.text), `focus: after an error, focus is on "Choose another PDF" (${JSON.stringify(a)})`);
+    check(errors.length === 0, `focus: no console errors (${errors.join(" | ")})`);
+    await ctx.close();
+  }
+  // 2. focus is somewhere else (a link of the rail): the error does not take it
+  {
+    const { ctx, page } = await open({});
+    await page.focus("nav a, aside a");
+    const before = await active(page);
+    await page.setInputFiles('input[type="file"]', file("story-notes.docx", 2000, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
+    await page.waitForSelector('[role="alert"]');
+    await page.waitForTimeout(150);
+    const a = await active(page);
+    check(a.tag === "A" && !a.inMain && a.text === before.text, `focus: focus that was outside the zone stays there (${JSON.stringify(a)})`);
+    await ctx.close();
+  }
+  // 3. keyboard: choose (held upload) -> focus on Cancel; Enter on Cancel -> idle, focus back on "Choose a PDF"; choose again works
+  {
+    const { ctx, page, errors } = await open({});
+    await page.evaluate(() => (window.__hold = 0.62));
+    check(await tabToInput(page), "cancel: Tab reaches the file input");
+    await page.setInputFiles('input[type="file"]', file("four-tales.pdf", 3250585 - 9));
+    await page.waitForSelector('[data-zone="uploading"] [role="progressbar"][aria-valuenow="62"]');
+    await page.waitForTimeout(150);
+    let a = await active(page);
+    check(a.tag === "BUTTON" && /Cancel/.test(a.text), `cancel: while a file goes up, focus is on Cancel (${JSON.stringify(a)})`);
+    const during = await page.evaluate(() => ({ inputs: document.querySelectorAll('input[type="file"]').length, status: Array.from(document.querySelectorAll('[role="status"]')).map((e) => e.textContent.trim()).filter(Boolean) }));
+    check(during.inputs === 1, `cancel: one input while uploading (${during.inputs})`);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('[data-zone="idle"]');
+    await page.waitForTimeout(150);
+    a = await active(page);
+    check(a.type === "file" && /Choose a PDF/.test(a.text), `cancel: after Cancel, focus is back on "Choose a PDF" (${JSON.stringify(a)})`);
+    const idle = await page.evaluate(() => ({ inputs: document.querySelectorAll('input[type="file"]').length, disabled: document.querySelector('input[type="file"]')?.disabled, text: document.body.innerText.includes("Drop a PDF here") }));
+    check(idle.inputs === 1 && idle.disabled === false && idle.text, `cancel: the idle zone is back with one enabled input (${JSON.stringify(idle)})`);
+    await page.setInputFiles('input[type="file"]', file("four-tales.pdf", 3250585 - 9));
+    await page.waitForSelector('[data-zone="uploading"] [role="progressbar"][aria-valuenow="62"]', { timeout: 5000 }).then(
+      () => ok("cancel: choosing a file again works (the simulated upload starts again)"),
+      () => fail("cancel: choosing a file again did not start the upload"),
+    );
+    check(errors.length === 0, `cancel: no console errors (${errors.join(" | ")})`);
+    await ctx.close();
+  }
+  // 4. Cancel with the mouse (focus was not in the zone before the click on a non-focus-keeping target is not needed): the click itself puts focus on Cancel
+  {
+    const { ctx, page } = await open({});
+    await page.evaluate(() => (window.__hold = 0.62));
+    await page.setInputFiles('input[type="file"]', file("four-tales.pdf", 3250585 - 9));
+    await page.waitForSelector('[data-zone="uploading"]');
+    await page.getByRole("button", { name: "Cancel upload" }).click();
+    await page.waitForSelector('[data-zone="idle"]');
+    const inputs = await page.evaluate(() => document.querySelectorAll('input[type="file"]').length);
+    check(inputs === 1, `cancel: a click on Cancel returns to the idle zone (inputs ${inputs})`);
+    await ctx.close();
+  }
+}
+
 async function runState(browser, state, theme, [w, h]) {
   const tag = `${state.name} ${w}x${h} ${theme}`;
   if (state.desktopOnly && w < 800) return;
@@ -382,10 +491,12 @@ async function runState(browser, state, theme, [w, h]) {
     check(m.small.length === 0, `${tag}: every link, button and label is 44 px or more (${JSON.stringify(m.small)})`);
     check(m.minFont >= 14, `${tag}: no text under 14 px (smallest ${m.minFont}px: "${m.minFontText}")`);
     check(m.covered.length === 0, `${tag}: nothing is covered by the tab bar (${JSON.stringify(m.covered)})`);
+    for (const t of state.absent ?? []) check(!m.text.includes(t), `${tag}: does not show "${t}"`);
     for (const t of state.want) check(m.text.toLowerCase().includes(t.toLowerCase()), `${tag}: shows "${t}"`);
     if (state.alert) check(m.alerts === 1, `${tag}: exactly one role=alert (${m.alerts})`);
     else check(m.alerts === 0, `${tag}: no role=alert (${m.alerts})`);
     if (state.name === "uploading") check(m.bars.length === 1 && m.bars[0].label === "Uploading four-tales.pdf" && m.bars[0].now === "62", `${tag}: one progress bar named by the file at 62 (${JSON.stringify(m.bars)})`);
+    if (state.name === "uploading") check(m.statuses.some((t) => t === "Uploading four-tales.pdf") && !m.statuses.some((t) => /\d%/.test(t)), `${tag}: the one live region says the upload and never a percent (${JSON.stringify(m.statuses)})`);
     if (state.name === "reading") check(m.statuses.some((s) => s.startsWith("Reading your PDF") || s.includes("Reading your PDF")), `${tag}: the zone is a status region`);
     check(m.works === (!phone || !["uploading", "reading"].includes(state.name)), `${tag}: "What works" ${m.works ? "shows" : "is hidden"} (phone hides it while a file goes up or is read)`);
     check(m.next === !phone, `${tag}: "What happens next" ${m.next ? "shows" : "is hidden"} (desktop only)`);
@@ -461,6 +572,7 @@ async function realUploads(browser) {
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   if (!only) await keyboardCheck(browser);
+  if (!only) await flowChecks(browser);
   for (const state of STATES) {
     if (only && !only.has(state.name)) continue;
     for (const theme of themes) for (const size of sizes) await runState(browser, state, theme, size);

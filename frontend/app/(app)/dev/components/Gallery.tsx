@@ -19,6 +19,7 @@ import {
   Checkbox,
   Disclosure,
   DropZone,
+  DropZoneError,
   EstimatePanel,
   IconButton,
   Mark,
@@ -440,8 +441,8 @@ export function Gallery() {
         <div className={`${styles.grid} ${styles.g2}`}>
           <div><Cap>idle (drag a file over it)</Cap><DropZone onFile={() => undefined} title="Add a PDF" subtitle="From your files. You can also drop one here." /></div>
           <div className={styles.col}>
-            <div><Cap>error</Cap><DropZone onFile={() => undefined} error="notes.txt is not a PDF. Choose a .pdf file." /></div>
-            <div><Cap>error with Try again</Cap><DropZone onFile={() => undefined} error="The upload stopped: the server did not answer." errorActions={<Button variant="primary" iconStart={<I.RetryIcon />}>Try again</Button>} /></div>
+            <div><Cap>error</Cap><DropZone onFile={() => undefined} error={<DropZoneError title="This file is not a PDF" what="story-notes.docx is a Word file." todo="Save it as a PDF, then add it again." />} /></div>
+            <div><Cap>error with Try again</Cap><DropZone onFile={() => undefined} error={<DropZoneError title="We couldn’t add this PDF" what="The server answered 502." todo="Try again in a moment." />} errorActions={<Button variant="primary" iconStart={<I.RetryIcon />}>Try again</Button>} /></div>
             <div><Cap>off</Cap><DropZone onFile={() => undefined} disabled /></div>
           </div>
         </div>

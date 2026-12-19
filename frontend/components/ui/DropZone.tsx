@@ -2,8 +2,8 @@
 
 import { useId, useRef, useState } from "react";
 import type { DragEvent, ReactNode } from "react";
-import { FileIcon, UploadIcon } from "./icons";
-import { Burst, Starburst } from "./Sfx";
+import { FileIcon, ProblemIcon, UploadIcon } from "./icons";
+import { Burst, Sfx, Starburst } from "./Sfx";
 import { cx } from "./cx";
 import motifs from "./motifs.module.css";
 import styles from "./DropZone.module.css";
@@ -154,5 +154,30 @@ export function DropZone({
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * The error layout of the zone (design B upload errors): a hatched warning tile, the "?!" lettering, a Dela title,
+ * one sentence about the file and, when there is one, "What to do:". Pass it as the `error` of a DropZone.
+ */
+export function DropZoneError({ title, what, todo }: { title: string; what: string; todo?: string | null }) {
+  return (
+    <>
+      <div className={styles.errHead}>
+        <span className={styles.hatch} aria-hidden="true">
+          <ProblemIcon size={34} />
+        </span>
+        <Sfx text="?!" size={48} className={styles.errWide} />
+        <Sfx text="?!" size={38} className={styles.errNarrow} />
+      </div>
+      <h2 className={styles.errTitle}>{title}</h2>
+      <p className={styles.errText}>{what}</p>
+      {todo ? (
+        <p className={styles.errText}>
+          <b>What to do:</b> {todo}
+        </p>
+      ) : null}
+    </>
   );
 }

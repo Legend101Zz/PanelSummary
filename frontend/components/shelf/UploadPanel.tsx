@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, type Ref } from "react";
-import { ArrowRightIcon, Burst, Button, CloseIcon, DropZone, FileIcon, Meter, Notice, PageFrame, ProblemIcon, RetryIcon, Sfx, StepList, cx, formatPercent } from "@/components/ui";
+import { useEffect, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react";
+import { ArrowRightIcon, Burst, Button, CloseIcon, DropZone, DropZoneError, FileIcon, Meter, Notice, PageFrame, RetryIcon, Sfx, StepList, cx, formatPercent } from "@/components/ui";
 import { CoverSvg, useFirstPage } from "@/components/CoverArt";
 import { listBooks, type LibraryBook } from "@/lib/api";
 import { useNow } from "@/lib/hooks";
@@ -17,53 +17,97 @@ function SpareInput() {
   return <input className={styles.sr} type="file" accept="application/pdf,.pdf" disabled tabIndex={-1} aria-hidden="true" />;
 }
 
+/** The words the page's one polite live region says for a phase. The region is always in the page, so a change in it is announced; the percent never is. */
+function announcement(phase: UploadFlow["phase"]): string {
+  if (phase.kind === "uploading") return `Uploading ${phase.file.name}`;
+  if (phase.kind === "reading") return `Reading your PDF. ${!phase.job || phase.job.status === "queued" ? READING_STEP_WAITING : READING_STEP_NOW}`;
+  if (phase.kind === "done") return phase.already ? ALREADY_ON_SHELF : `${phase.summary} Opening the book.`;
+  return "";
+}
+
+/**
+ * Keeps a keyboard user's place when the zone changes under them (a file chosen, Cancel, an error). Only when focus was inside
+ * the panel before the change: focus goes to the orange main action, or to the one control of a busy zone. Never from elsewhere.
+ */
+function useKeepFocus(box: RefObject<HTMLDivElement | null>, key: string) {
+  const inside = useRef(false);
+  const first = useRef(true);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const onIn = () => {
+      inside.current = true;
+    };
+    const onOut = (e: FocusEvent) => {
+      if (e.relatedTarget instanceof Node) {
+        inside.current = el.contains(e.relatedTarget);
+        return;
+      }
+      // focus went nowhere: the person clicked away (the element is still here), or the zone changed and removed it
+      const lost = e.target as Node;
+      setTimeout(() => {
+        if (lost.isConnected) inside.current = false;
+      }, 0);
+    };
+    el.addEventListener("focusin", onIn);
+    el.addEventListener("focusout", onOut);
+    return () => {
+      el.removeEventListener("focusin", onIn);
+      el.removeEventListener("focusout", onOut);
+    };
+  }, [box]);
+  useLayoutEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const el = box.current;
+    if (!el || !inside.current || el.contains(document.activeElement)) return;
+    const main = el.querySelector<HTMLElement>("[data-main-action]");
+    const target = main?.matches("label") ? main.querySelector<HTMLElement>("input:not(:disabled)") : (main ?? el.querySelector<HTMLElement>("[data-focus-first]"));
+    target?.focus();
+  }, [box, key]);
+}
+
 /** The zone while nothing runs (idle, and an error). While a file goes up or is read, it is the busy zone; a book that is already there has its own. */
 export function UploadPanel({ flow, limits, limitsLine = true, className, title }: { flow: UploadFlow; limits?: LimitValues; /** The limits in one sentence under the zone. Add a book has its own "What works" panel and turns it off. */ limitsLine?: boolean; title?: string; className?: string }) {
   const { phase } = flow;
-  if (phase.kind === "idle" || phase.kind === "error") {
-    const problem = phase.kind === "error" && !phase.offline ? uploadProblem({ fileName: phase.file?.name, message: phase.message, next: phase.next, failed: phase.failed }) : null;
-    return (
-      <div className={styles.zoneWrap}>
-        <DropZone
-          className={className}
-          title={title}
-          buttonLabel={problem ? "Choose another PDF" : undefined}
-          onFile={(file) => flow.start(file)}
-          // the offline sentence is shown once, by the OfflineGate banner of the screen
-          error={
-            problem ? (
-              <>
-                <div className={styles.errHead}>
-                  <span className={styles.hatch} aria-hidden="true">
-                    <ProblemIcon size={34} />
-                  </span>
-                  <Sfx text="?!" size={48} className={styles.wide} />
-                  <Sfx text="?!" size={38} className={styles.narrow} />
-                </div>
-                <h2 className={styles.errTitle}>{problem.title}</h2>
-                <p className={styles.errText}>{problem.what}</p>
-                {problem.todo ? (
-                  <p className={styles.errText}>
-                    <b>What to do:</b> {problem.todo}
-                  </p>
-                ) : null}
-              </>
-            ) : undefined
-          }
-          errorActions={
-            problem && phase.kind === "error" && phase.retry ? (
-              <Button variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={flow.again} data-main-action="">
-                Try again
-              </Button>
-            ) : undefined
-          }
-        />
-        {limitsLine ? <p className={styles.limitsLine}>{limitsSentence(limits)}</p> : null}
-      </div>
-    );
-  }
-  if (phase.kind === "done" && phase.already) return <AlreadyOnShelf bookId={phase.bookId} onOther={flow.reset} className={className} />;
-  return <Busy flow={flow} className={className} />;
+  const box = useRef<HTMLDivElement>(null);
+  useKeepFocus(box, phase.kind + (phase.kind === "error" ? phase.message : ""));
+  const idleOrError = phase.kind === "idle" || phase.kind === "error";
+  const problem = phase.kind === "error" && !phase.offline ? uploadProblem({ fileName: phase.file?.name, message: phase.message, next: phase.next, failed: phase.failed }) : null;
+  return (
+    <div className={styles.zoneWrap} ref={box}>
+      {/* one polite live region for the busy zones, mounted before its words change */}
+      <p className={styles.sr} role="status">
+        {announcement(phase)}
+      </p>
+      {idleOrError ? (
+        <>
+          <DropZone
+            className={className}
+            title={title}
+            buttonLabel={problem ? "Choose another PDF" : undefined}
+            onFile={(file) => flow.start(file)}
+            // the offline sentence is shown once, by the OfflineGate banner of the screen
+            error={problem ? <DropZoneError title={problem.title} what={problem.what} todo={problem.todo} /> : undefined}
+            errorActions={
+              problem && phase.kind === "error" && phase.retry ? (
+                <Button variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={flow.again} data-main-action="">
+                  Try again
+                </Button>
+              ) : undefined
+            }
+          />
+          {limitsLine ? <p className={styles.limitsLine}>{limitsSentence(limits)}</p> : null}
+        </>
+      ) : phase.kind === "done" && phase.already ? (
+        <AlreadyOnShelf bookId={phase.bookId} onOther={flow.reset} className={className} />
+      ) : (
+        <Busy flow={flow} className={className} />
+      )}
+    </div>
+  );
 }
 
 /** "Already on the shelf": one short line, the cover and "Open the book". No silent move. */
@@ -84,9 +128,7 @@ function AlreadyOnShelf({ bookId, onOther, className }: { bookId: string; onOthe
     <section className={cx(styles.zoneCard, className)} data-zone="already" ref={ref as unknown as Ref<HTMLElement>}>
       <SpareInput />
       <div className={styles.already}>
-        <p className={styles.alreadyLine} role="status">
-          {ALREADY_ON_SHELF}
-        </p>
+        <p className={styles.alreadyLine}>{ALREADY_ON_SHELF}</p>
         <div className={styles.alreadyRow}>
           <div className={styles.alreadyCover}>
             <PageFrame state={svg ? "drawn" : "blank"} variant="cover">
@@ -113,8 +155,8 @@ function AlreadyOnShelf({ bookId, onOther, className }: { bookId: string; onOthe
 }
 
 /**
- * A file goes up, or the PDF is read. One live region for both (React keeps it between the two), so a change is announced.
- * The percent and the sent size are hidden from a screen reader: the progress bar says them without a chatter.
+ * A file goes up, or the PDF is read. The live region of the page (above) announces the change; the percent and the sent size
+ * are hidden from a screen reader: the progress bar says them without a chatter.
  */
 function Busy({ flow, className }: { flow: UploadFlow; className?: string }) {
   const phase = flow.phase;
@@ -128,7 +170,7 @@ function Busy({ flow, className }: { flow: UploadFlow; className?: string }) {
   const pct = uploading ? formatPercent(phase.fraction) : "";
 
   return (
-    <section className={cx(styles.zoneCard, uploading ? styles.zoneUp : styles.zoneRead, className)} data-zone={uploading ? "uploading" : "reading"} role="status">
+    <section className={cx(styles.zoneCard, uploading ? styles.zoneUp : styles.zoneRead, className)} data-zone={uploading ? "uploading" : "reading"}>
       <SpareInput />
       {uploading ? (
         <div className={styles.up}>
@@ -150,7 +192,7 @@ function Busy({ flow, className }: { flow: UploadFlow; className?: string }) {
             </span>
           </p>
           <Meter bare label={`Uploading ${name}`} valueText={`${pct} of ${fileSizeText(phase.file.size)}`} fraction={phase.fraction} />
-          <Button variant="secondary" size="sm" className={styles.cancel} iconStart={<CloseIcon size={18} strokeWidth={3} />} accessibleName="Cancel upload" onClick={flow.cancel}>
+          <Button variant="secondary" size="sm" className={styles.cancel} data-focus-first="" iconStart={<CloseIcon size={18} strokeWidth={3} />} accessibleName="Cancel upload" onClick={flow.cancel}>
             Cancel
           </Button>
         </div>

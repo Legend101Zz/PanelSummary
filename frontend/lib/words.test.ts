@@ -309,6 +309,8 @@ describe("Add a book in the B look", () => {
     const w = await import("./words");
     expect(w.uploadSentText(3250585, 0.62)).toBe("3.1 MB · 1.9 MB sent");
     expect(w.fileSizeText(2048)).toBe("2 KB");
+    expect(w.uploadSentText(3250585, 0)).toBe("3.1 MB · 0 KB sent");
+    expect(w.fileSizeText(10)).toBe("1 KB");
     expect(w.uploadSentText(1048576, 2)).toBe("1.0 MB · 1.0 MB sent");
   });
 
