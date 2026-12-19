@@ -78,6 +78,9 @@
 // --line (the plain state checks): after the checks, a bare element.click() on every enabled paid button in view shows its
 // line (refused: nothing is sent), and the line checks of (d) run at every size and theme. With --choose it first ticks
 // the first section, which shows the chooser's estimate (in the narrow right column on a desktop), and checks its frame.
+// --no-limits (with --choose --line): the GETs of the book's preflight and of the server status answer 503, so the page has
+// no limits: no estimate, no live total, and on a phone the bar holds Generate manga alone. The line checks then prove the
+// bar keeps its box when Generate's line shows there too.
 // Safety, before the first press in --guard, --line and the transition proof: the API must list only the fixture's books (the
 // run stops otherwise), and a probe POST from the page must be aborted and counted by the route below (the run stops
 // otherwise). Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted; a
@@ -119,11 +122,14 @@ const withReading = args.includes("--with-reading");
 // --long-chooser (with --scroll, choose): the book GET gets 24 more sections, so the chooser's right column sticks
 const scrollMode = args.includes("--scroll");
 const longChooser = args.includes("--long-chooser");
+// --no-limits (the plain checks, with --choose): the preflight and the server status GETs fail, so the page has no limits
+// and the chooser no live total (see the head)
+const noLimits = args.includes("--no-limits");
 const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
 const API = process.env.LOOK_API ?? "http://127.0.0.1:8000";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
-if (!/^[0-9a-f]{24}$/.test(bookId)) throw new Error("usage: book-check.mjs <label> <bookId> --expect <state> [--choose] [--arrive] [--reduced] [--line] | --guard <seed state> [--beats] [--cost] [--continue] [--steady] [--scroll [--long-chooser]]");
+if (!/^[0-9a-f]{24}$/.test(bookId)) throw new Error("usage: book-check.mjs <label> <bookId> --expect <state> [--choose] [--arrive] [--reduced] [--line] [--no-limits] | --guard <seed state> [--beats] [--cost] [--continue] [--steady] [--scroll [--long-chooser]]");
 if (!expect) throw new Error("--expect <state> is required");
 // --arrive, --transition and --guard reseed the fixture; the seed parses three PDFs from SEED_BOOKS_DIR (frontend/scripts/seed-fixture.ts)
 const reseeds = arrive || !!guard || (!!transition && !(transition.split(":")[0] === "-" && transition.split(":")[1] === "choose"));
@@ -1790,6 +1796,18 @@ async function estimateInBox(page, tag) {
 
 if (lineMode) await assertFixture();
 
+if (noLimits) {
+  // the GETs that give the page its limits answer 503 (getPreflight and getStatus give null): no live total, no estimate
+  const api = API.replace(/[.]/g, "\\.");
+  rewrites = async (ctx) => {
+    await ctx.route(new RegExp(`^${api}/(books/${bookId}/preflight|status)(\\?.*)?$`), (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: "look: no limits" }) })
+        : route.fallback(),
+    );
+  };
+}
+
 for (const theme of transition || guard ? [] : ["light", "dark"]) {
   for (const [w, h] of sizes) {
     const tag = `${w}x${h}-${theme}${reduced ? "-reduced" : ""}`;
@@ -1882,8 +1900,13 @@ for (const theme of transition || guard ? [] : ["light", "dark"]) {
       if (choose) {
         await page.locator("main input[type=checkbox]").first().check();
         await page.waitForTimeout(600);
-        // with a section chosen the chooser shows its estimate, in the narrow right column on a desktop
-        if (!(await estimateInBox(page, `${tag} chosen`))) fail(`${tag} chosen: no estimate after choosing a section`);
+        // with a section chosen the chooser shows its estimate, in the narrow right column on a desktop (with no limits
+        // there is none, and on a phone the bar holds Generate manga alone: no live total)
+        const panels = await estimateInBox(page, `${tag} chosen`);
+        if (noLimits) {
+          const total = await page.locator("#choice-total").count();
+          check(panels === 0 && total === 0, `${tag} chosen, no limits: no estimate (${panels}) and no live total (${total})`);
+        } else if (!panels) fail(`${tag} chosen: no estimate after choosing a section`);
         await page.screenshot({ path: `${OUT}${label}-${tag}-chosen.png` });
       }
       const names = await page.evaluate(() =>

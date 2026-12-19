@@ -30,9 +30,9 @@
 .text { font-size: 16px; font-weight: 400; color: var(--app-ink2); }
 
 /* PaidLineCover: the line over its content, which keeps its box (hidden while the line shows, still read by assistive
-   technology), so a bar of fixed height stays as tall as it was. */
-.cover { position: relative; }
-.cover:empty { display: none; }
+   technology), so a bar of fixed height stays as tall as it was. With nothing to cover (no live total) it keeps one line's
+   room, empty, so the line can show there and the bar keeps its box then too. */
+.cover { position: relative; min-height: calc(16px * 1.4); }
 .cover[data-line] > :not(.coverLine) { opacity: 0; }
 .coverLine {
   position: absolute;
@@ -44,5 +44,5 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* nothing to cover (no live total): the line is the content */
+/* nothing to cover (no live total): the line is the content, in the room the cover keeps (one line: 16 px x 1.4) */
 .coverLine:only-child { position: static; display: block; }

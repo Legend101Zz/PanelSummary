@@ -68,7 +68,8 @@ fixture database with the seed script (`edge-check.mjs`, and `book-check.mjs` wi
 `--guard`). That is not a browser request. Some scripts change or answer GET responses, never a request
 that writes: `reader-check.mjs` (to make a long manga), `edge-check.mjs`, `errors-check.mjs`,
 `upload-check.mjs`, and `book-check.mjs` with `--cost` (140 drawn pages), `--continue` (a next section, which
-the fixture cannot reach by itself) or `--long-chooser` (24 more sections in the book GET).
+the fixture cannot reach by itself), `--long-chooser` (24 more sections in the book GET) or `--no-limits` (the
+preflight and server status GETs answer 503, so the chooser has no live total).
 
 No other script presses a paid button. The paid buttons are: "Generate manga", "Draw the pages", "Resume
 drawing", "Try again" (on the book page), "Retry failed pages", "Continue with the next section" and "Draw
