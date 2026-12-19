@@ -1233,3 +1233,50 @@ def test_profile_refuses_a_name_the_database_cannot_store(monkeypatch, tmp_path,
         assert (await stored(user)).model_dump() == before
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_signin_piece_in_next_never_reaches_the_person_after_a_good_sign_in(monkeypatch, tmp_path):
+    # `next` is chosen by whoever made the link: a good sign-in must not end on a page that says it failed.
+    async def scenario():
+        from app.main import app
+
+        fake = FakeGoogle(monkeypatch, **OWNER)
+        async with api_client(app) as api:
+            for prefix in _PREFIXES:
+                for given, expected in (
+                    ("/books/a?signin=failed&x=1", "/books/a?x=1"),
+                    ("/books/a?x=1&signin=closed#top", "/books/a?x=1#top"),
+                    ("/?signin=failed", "/"),
+                    ("/?signin=failed&signin=closed", "/"),
+                    ("/books/a?x=1", "/books/a?x=1"),
+                    ("/books/a#signin=failed", "/books/a#signin=failed"),  # a fragment is not the query
+                ):
+                    flow = await begin(api, given, prefix)
+                    fake.nonce = flow.nonce
+                    response = await finish(api, flow, prefix=prefix)
+                    assert_answer(response, expected)
+                    assert cookies_of(response)["ps_session"].value  # and the person is signed in
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_failed_sign_in_carries_exactly_one_signin_piece(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        FakeGoogle(monkeypatch, **OWNER)
+        async with api_client(app) as api:
+            for given, expected in (
+                ("/books/a?signin=failed&x=1", "/books/a?x=1&signin=failed"),
+                ("/books/a?signin=ok&signin=closed&x=1", "/books/a?x=1&signin=failed"),
+                ("/?signin=failed", "/?signin=failed"),
+                ("/books/a?x=1#top", "/books/a?x=1&signin=failed#top"),
+            ):
+                flow = await begin(api, given)
+                response = await finish(api, flow, params={"error": "access_denied", "code": None})
+                assert_answer(response, expected)
+                assert response.headers["location"].count("signin=") == 1
+
+    _run(monkeypatch, tmp_path, scenario)

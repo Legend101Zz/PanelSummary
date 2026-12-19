@@ -84,13 +84,16 @@ class _Outcome:
     session_token: Optional[str] = None
 
 
-def _with_signin(path: str, word: str) -> str:
-    """Add signin=<word> to the query of a path (kept before a fragment, replacing an earlier signin)."""
+def _with_signin(path: str, word: Optional[str]) -> str:
+    """Take every signin=... piece out of the query of a path (the fragment and other pieces stay), then add
+    signin=<word> when there is a word. `next` comes from a link anyone can make, so a piece in it is never
+    trusted: after a good sign-in (no word) none is left, after any other outcome exactly one is."""
     path, hash_, fragment = path.partition("#")
     path, question, query = path.partition("?")
     pieces = [piece for piece in query.split("&") if piece and not piece.startswith("signin=")]
-    pieces.append(f"signin={word}")
-    return f"{path}?{'&'.join(pieces)}{hash_}{fragment}"
+    if word is not None:
+        pieces.append(f"signin={word}")
+    return f"{path}?{'&'.join(pieces)}{hash_}{fragment}" if pieces else f"{path}{hash_}{fragment}"
 
 
 async def _finish(outcome: _Outcome, state: Optional[str], code: Optional[str], error: Optional[str], flow_cookie: Optional[str]) -> None:
@@ -135,7 +138,7 @@ async def callback(
     else:
         if outcome.word != "ok":
             log.info("sign-in %s", outcome.word)
-    path = outcome.next if outcome.word == "ok" else _with_signin(outcome.next, outcome.word)
+    path = _with_signin(outcome.next, None if outcome.word == "ok" else outcome.word)
     response = _redirect(get_settings().web_origin.rstrip("/") + path)
     response.delete_cookie(flow_cookie_name(), **_flow_cookie_attributes())
     if outcome.word == "ok" and outcome.session_token:

@@ -23,6 +23,9 @@ RESERVED_HANDLES = frozenset(
     {
         "owner", "admin", "panelsummary", "me", "you", "settings", "feed", "upload", "books",
         "api", "auth", "welcome", "dev", "about", "help", "support",
+        "null", "undefined", "signin", "signout", "signup", "login", "logout", "account", "privacy", "staff",
+        "team", "official", "mod", "moderator", "system", "root", "panel_summary", "guest", "anonymous",
+        "public", "private", "share", "saved", "make", "shelf", "read", "new",
     }
 )  # fmt: skip
 

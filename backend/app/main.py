@@ -57,7 +57,9 @@ app.include_router(library_router)
 app.include_router(editions_router)
 app.include_router(status_router)
 app.include_router(samples_router)
-# Both addresses answer: the web site reaches the API as /api/... behind its proxy, local tools as /auth/...
+# Both addresses answer, and both are needed. In production nginx strips "/api/", so requests arrive here as
+# /auth/... . On the local stack there is no proxy, so the browser (and Google's registered local redirect,
+# http://localhost:8000/api/auth/google/callback) arrives as /api/auth/... . Do not drop either mount.
 app.include_router(auth_router, prefix="/auth")
 app.include_router(auth_router, prefix="/api/auth")
 

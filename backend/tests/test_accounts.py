@@ -52,12 +52,13 @@ def _run(monkeypatch, tmp_path, scenario, **env):
             await scenario()
         finally:
             await client_db.drop_database(db_name)
+            db_module.close_db()
 
     try:
         asyncio.run(wrapper())
     finally:
         get_settings.cache_clear()
-        db_module._client = None
+        db_module.close_db()
 
 
 # --- settings ---
@@ -108,6 +109,11 @@ def test_handle_rules():
     assert handle_problem("admin") == "This handle is not available."
     assert all(handle_problem(word) for word in RESERVED_HANDLES)  # none of them can be taken
     assert handle_problem("owner") == handle_problem("support") == "This handle is not available."
+    for word in ("null", "undefined", "signin", "signout", "login", "privacy", "staff", "moderator", "system", "root", "panel_summary", "guest", "anonymous", "public", "private", "share", "saved", "make", "shelf", "read", "new", "mod", "team", "official", "account", "signup", "logout"):
+        assert handle_problem(word) == "This handle is not available.", word
+    assert "reader" not in RESERVED_HANDLES  # the fallback seed that handle_seed and free_handle hand out
+    assert not {"sample", "sample_owner"} & RESERVED_HANDLES  # the test people
+    assert handle_problem("reader") is None and handle_problem("sample") is None and handle_problem("sample_owner") is None
     assert handle_problem("sample_1") is None
     assert handle_problem("a" * 20) is None
     assert normalize_handle(" @Sample ") == "sample"
@@ -123,6 +129,28 @@ def test_handle_seed():
     long = handle_seed("a" * 40)
     assert long == "a" * 16
     assert handle_problem(handle_seed("Mary-Jane O'Neil the Third")) is None
+
+
+def test_handle_seed_never_hands_out_a_reserved_word():
+    for name in ("Admin", "Root", "Null", "NULL", "Undefined", "  Guest ", "Panel Summary", "panel_summary", "System!", "Read", "New"):
+        seed = handle_seed(name)
+        assert seed not in RESERVED_HANDLES and handle_problem(seed) is None, name
+    for word in RESERVED_HANDLES:
+        assert handle_seed(word) not in RESERVED_HANDLES
+        assert handle_seed(word.title()) not in RESERVED_HANDLES
+
+
+@needs_mongo
+def test_free_handle_never_returns_a_reserved_word(tmp_path, monkeypatch):
+    async def scenario():
+        for name in ("Admin", "Root", "Null", "root", "null", "Staff", "panel_summary"):
+            for seed in (name, handle_seed(name)):
+                handle = await free_handle(seed)
+                assert handle not in RESERVED_HANDLES and handle_problem(handle) is None, seed
+        for word in RESERVED_HANDLES:
+            assert await free_handle(word) not in RESERVED_HANDLES
+
+    _run(monkeypatch, tmp_path, scenario)
 
 
 def test_role_for(monkeypatch):

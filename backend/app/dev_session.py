@@ -3,6 +3,10 @@
 It makes (or finds) one of two sample people and starts a session for them, then writes the cookie token
 to a private file. It exists so a test browser or script can be signed in without Google.
 
+The file is JSON: ``role``, ``token``, ``handle``, and ``cookie``, the name of the session cookie this
+server expects (``ps_session`` on local http, ``__Host-ps_session`` when COOKIE_SECURE is on), so no script
+has to guess it.
+
 It refuses unless ALL of these hold: the switch ``DEV_SESSIONS=1`` is set; the database address is
 ``mongodb://`` with exactly one plain host, ``127.0.0.1`` or ``localhost`` (a port is fine); the address has
 no user name or password; and it has no options (nothing after a ``?``). The check runs before any
@@ -27,7 +31,7 @@ from typing import Literal, Mapping, Optional
 from app.accounts import free_handle
 from app.db import close_db, init_db
 from app.documents import User, utcnow
-from app.sessions import create_session, session_user
+from app.sessions import create_session, session_cookie_name, session_user
 from app.settings import get_settings
 
 Role = Literal["owner", "member"]
@@ -115,7 +119,7 @@ async def _run(role: Role, out: Path) -> str:
         user = await session_user(token, utcnow())
         if user is None:  # pragma: no cover - the session was just made
             raise RuntimeError("The new session was not found.")
-        _write_private(out, json.dumps({"role": role, "token": token, "handle": user.handle}) + "\n")
+        _write_private(out, json.dumps({"role": role, "token": token, "handle": user.handle, "cookie": session_cookie_name()}) + "\n")
         return user.handle
     finally:
         close_db()

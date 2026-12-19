@@ -192,7 +192,7 @@ def _fresh_settings(monkeypatch):
 
     yield
     get_settings.cache_clear()
-    db_module._client = None
+    db_module.close_db()
 
 
 def _block_database(monkeypatch):
@@ -218,7 +218,7 @@ def _main_env(monkeypatch, tmp_path, db_name, url=None, **extra):
     from app.settings import get_settings
 
     get_settings.cache_clear()
-    db_module._client = None
+    db_module.close_db()
 
 
 def _drop(db_name):
@@ -233,7 +233,7 @@ def _drop(db_name):
     finally:
         client.close()
         get_settings.cache_clear()
-        db_module._client = None
+        db_module.close_db()
 
 
 @needs_mongo
@@ -247,7 +247,8 @@ def test_the_file_is_private_and_the_line_has_no_token(monkeypatch, tmp_path, ca
         assert main(["owner", "--out", str(out)]) == 0
         captured = capsys.readouterr()
         data = json.loads(out.read_text(encoding="utf-8"))
-        assert set(data) == {"role", "token", "handle"}
+        assert set(data) == {"role", "token", "handle", "cookie"}
+        assert data["cookie"] == "ps_session"  # plain http: the bare name
         assert data["role"] == "owner" and data["handle"] == "sample_owner" and len(data["token"]) >= 43
         assert stat.S_IMODE(out.stat().st_mode) == 0o600
         assert data["token"] not in captured.out and data["token"] not in captured.err
@@ -262,6 +263,21 @@ def test_the_file_is_private_and_the_line_has_no_token(monkeypatch, tmp_path, ca
         again = json.loads(out.read_text(encoding="utf-8"))
         assert again["role"] == "member" and again["handle"] == "sample" and again["token"] != data["token"]
         assert stat.S_IMODE(out.stat().st_mode) == 0o600
+    finally:
+        _drop(db_name)
+
+
+@needs_mongo
+def test_the_file_names_the_cookie_the_server_expects(monkeypatch, tmp_path, capsys):
+    from app.dev_session import main
+
+    db_name = f"ps_devmain_{uuid.uuid4().hex[:8]}"
+    _main_env(monkeypatch, tmp_path, db_name, DEV_SESSIONS="1", COOKIE_SECURE="true")
+    out = tmp_path / "session.json"
+    try:
+        assert main(["owner", "--out", str(out)]) == 0
+        capsys.readouterr()
+        assert json.loads(out.read_text(encoding="utf-8"))["cookie"] == "__Host-ps_session"
     finally:
         _drop(db_name)
 

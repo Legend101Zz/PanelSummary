@@ -65,9 +65,10 @@ def run_scenario(monkeypatch, tmp_path, scenario, *, prefix: str = "ps_test", **
             await scenario()
         finally:
             await client_db.drop_database(db_name)
+            db_module.close_db()  # close the client, not just forget it (else: ResourceWarning, unclosed MongoClient)
 
     try:
         asyncio.run(wrapper())
     finally:
         get_settings.cache_clear()
-        db_module._client = None
+        db_module.close_db()
