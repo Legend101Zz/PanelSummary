@@ -1,27 +1,35 @@
 // Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh`, then seed a state (README-local.md).
 // Then, from the repo root: `node scripts/look/book-check.mjs <label> <bookId> --expect <state> [--choose] [--arrive] [--reduced]`.
-// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_OUT (screenshots; default the temp dir).
+// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_OUT (screenshots; default the temp dir), SEED_BOOKS_DIR (REQUIRED with
+// --arrive and --transition, which reseed the fixture: the folder of the three PDFs frontend/scripts/seed-fixture.ts parses;
+// it is passed to the seed, and the script stops with one line when it is not set).
 //
-// Opens the book page at 1440x900 and 390x844, light and dark, takes a viewport and a full-page screenshot of each, and
-// checks: the page shows the expected state (main[data-state]); no sideways scroll; exactly one visible button with
-// "Generate manga" in the states that have it (before, choose, and reading, where it is off) and none in the others; at most one orange control;
-// "Retry failed pages" and the words "could not be drawn" when pages are missing (partial); on a phone the bottom bar sits
-// above the tab bar and the raised Make circle covers none of its buttons or its status line; every link to the reader has
-// the shape /books/{id}/read?edition=...&page=...; no console errors.
+// Opens the book page at 1440x900 and three phones (390x844, 390x664 = an iPhone with Safari's bars showing, 360x740), light
+// and dark, takes a viewport and a full-page screenshot of each, and checks: the page shows the expected state
+// (main[data-state]); no sideways scroll; exactly one visible button with "Generate manga" in the states that have it (before,
+// choose, and reading, where it is off) and none in the others; at most one orange control; "Retry failed pages" and the words
+// "could not be drawn" when pages are missing (partial); on a phone the bottom bar sits above the tab bar and the raised Make
+// circle covers none of its buttons or its status line; on a phone the bar is there in drawing, ready1, stopped, partial and
+// finished and holds no paid button, after a run it holds one button (the read button) and the body no second one, before
+// page 1 it holds no Stop and Stop drawing is in the first screen; every link to the reader has the shape
+// /books/{id}/read?edition=...&page=...; no console errors.
 // --choose presses the quiet "Draw only part of the book" first (it opens the chooser: no request is made).
 // --arrive seeds --state drawing-start, opens the page, then seeds --state drawing: page 1 arrives while the page is open
 // (the PAGE 1 IS READY! moment). It reseeds before every page it opens. With --reduced the burst must not move.
 // --transition <from>:<to> --expect-from <state> (with --expect <state>): the geometric check of one state change with the
-// page open. It seeds <from> (or uses what is seeded when <from> is "-"), opens the page, records the box of every enabled
-// control a tap can reach (topmost at its centre, clipped to what the bottom bar and the tab bar leave visible), then seeds
-// <to> (or, when <to> is "choose", presses "Draw only part of the book") and waits for the new state. It fails when a PAID
-// control of the new state (Generate manga, Draw the pages, Resume drawing, Try again, Retry failed pages, Continue with the
-// next section, Draw this page again) lies on pixels that belonged to a DIFFERENT enabled control just before: a tap meant
-// for that control would start a paid run. Checked at the top of the page and with the old state's action row in view
-// (just above the bar). On a phone (<= 820 px) an overlap fails the run; on a desktop it is reported as "info".
-// It also reports ("info", "any scroll") every paid control in the page body that some other scroll position would put
-// on the pixels of a control the phone bar held just before (the bar goes away when a run ends, and what was under it
-// shows). --beats switches "Show page beats" on first (its "Draw this page again" buttons appear when a run ends).
+// page open, at every size and theme. It seeds <from> (or uses what is seeded when <from> is "-") and opens one page per
+// scroll position (phones: 0, 150, 300, 450 px and the old state's action row just above the bar; desktop: 0 and the action
+// row). In each it records the box of every enabled control a tap can reach (topmost at its centre, clipped to what the
+// bottom bar and the tab bar leave visible) and who gets a tap at each point (every 2 px). Then ONE change reaches all the
+// pages: it seeds <to> (or, when <to> is "choose", presses "Draw only part of the book" in each page by script, which does
+// not scroll it), so each page is measured at the scroll it had when the state changed. It fails when a PAID control of the
+// new state (Generate manga, Draw the pages, Resume drawing, Try again, Retry failed pages, Continue with the next section,
+// Draw this page again) lies on pixels that belonged to a DIFFERENT enabled control just before: a box overlap, confirmed
+// point by point (a tap there went to the other control before and goes to the paid one now). On a phone (<= 820 px) an
+// overlap fails the run, and a bottom bar that is there before and after must keep its box; on a desktop it is "info".
+// It also reports ("info", "any scroll") every paid control in the page body that some other scroll position would put on
+// the pixels of a control the phone bar held just before. --beats switches "Show page beats" on first (its "Draw this page
+// again" buttons appear when a run ends).
 // Never presses Generate manga / Resume drawing / Keep drawing / Retry failed pages / Draw the pages / Stop drawing / Delete:
 // every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser, counted, and fails the run.
 import { createRequire } from "node:module";
@@ -53,6 +61,12 @@ const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), la
 mkdirSync(OUT, { recursive: true });
 if (!/^[0-9a-f]{24}$/.test(bookId)) throw new Error("usage: book-check.mjs <label> <bookId> --expect <state> [--choose] [--arrive] [--reduced]");
 if (!expect) throw new Error("--expect <state> is required");
+// --arrive and --transition reseed the fixture; the seed parses three PDFs from SEED_BOOKS_DIR (frontend/scripts/seed-fixture.ts)
+const reseeds = arrive || (!!transition && !(transition.split(":")[0] === "-" && transition.split(":")[1] === "choose"));
+if (reseeds && !process.env.SEED_BOOKS_DIR) {
+  console.error("book-check: --arrive and --transition reseed the fixture: set SEED_BOOKS_DIR to the folder of the seed's three PDFs (see frontend/scripts/seed-fixture.ts)");
+  process.exit(2);
+}
 
 const results = [];
 /** Requests that would change something (not GET / HEAD), to any host: each one was aborted before the network. */
@@ -66,7 +80,8 @@ const check = (cond, msg) => (cond ? ok(msg) : fail(msg));
 function seed(state) {
   const r = spawnSync(join(REPO, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(REPO, "storage"), "--state", state], {
     cwd: REPO,
-    env: { ...process.env, _ZO_DOCTOR: "0" },
+    // SEED_BOOKS_DIR goes through to the seed with the rest of the environment
+    env: { ...process.env, _ZO_DOCTOR: "0", SEED_BOOKS_DIR: process.env.SEED_BOOKS_DIR },
     encoding: "utf8",
   });
   if (r.status !== 0) throw new Error(`seed ${state} failed: ${r.stderr.slice(0, 400)}`);

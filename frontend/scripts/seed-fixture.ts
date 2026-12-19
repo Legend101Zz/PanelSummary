@@ -2,9 +2,15 @@
  * Seed the disposable fixture database for frontend work.
  *
  *   export _ZO_DOCTOR=0
+ *   export SEED_BOOKS_DIR=<folder with the three PDFs below>
  *   # from the repository root:
  *   apps/agent-worker/node_modules/.bin/tsx frontend/scripts/seed-fixture.ts \
  *     --storage <dir> [--state drawing|drawing-start|done|cancelled|complete|provider-stop|review|failed|empty] [--with-unreadable] [--with-reading]
+ *
+ * SEED_BOOKS_DIR (required for every state but "empty", which writes no book): the folder that holds the three PDFs the
+ * fixture parses, by these names: happy-prince-and-other-tales.pdf, civil-disobedience.pdf, happy-prince-two-tales.pdf
+ * (the public-domain texts, made into PDFs outside this repository). The seed stops with one line when the variable is
+ * not set or a file is not there.
  *
  * What it writes (mongodb://127.0.0.1:27018/ps_frontend_fixture only; the
  * Python side refuses anything else):
@@ -44,6 +50,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { isAcceptable, renderPage } from "../../packages/manga-render/src/index.ts";
 import type { MangaPageSpec, SourceRef } from "../../packages/manga-render/src/contracts.ts";
@@ -52,9 +59,25 @@ import { BOOK, PAGES, PLAN, UNDERSTANDING } from "../../packages/manga-render/te
 const REPO = path.resolve(__dirname, "../..");
 const PYTHON = path.join(REPO, "backend/.venv/bin/python");
 const HELPER = path.join(__dirname, "seed_fixture_db.py");
-const HAPPY_PRINCE_PDF = "/Volumes/Mrigesh SSD/Book-Reel-scratch/books/happy-prince-and-other-tales.pdf";
-const CIVIL_PDF = "/Volumes/Mrigesh SSD/Book-Reel-scratch/books/civil-disobedience.pdf";
-const TWO_TALES_PDF = "/Volumes/Mrigesh SSD/Book-Reel-scratch/books/happy-prince-two-tales.pdf";
+/** The three PDFs the fixture parses, by file name, in the folder SEED_BOOKS_DIR. */
+const BOOK_FILES = { prince: "happy-prince-and-other-tales.pdf", civil: "civil-disobedience.pdf", twoTales: "happy-prince-two-tales.pdf" } as const;
+
+/** The paths of the three PDFs, from SEED_BOOKS_DIR. Stops the seed with one line when the variable is unset or a file is missing. */
+function bookPaths(): Record<keyof typeof BOOK_FILES, string> {
+  const names = Object.values(BOOK_FILES).join(", ");
+  const dir = process.env.SEED_BOOKS_DIR;
+  if (!dir) {
+    console.error(`seed-fixture: set SEED_BOOKS_DIR to the folder that holds ${names}`);
+    process.exit(2);
+  }
+  const paths = Object.fromEntries(Object.entries(BOOK_FILES).map(([k, f]) => [k, path.resolve(dir, f)])) as Record<keyof typeof BOOK_FILES, string>;
+  const missing = Object.values(paths).filter((f) => !existsSync(f));
+  if (missing.length) {
+    console.error(`seed-fixture: SEED_BOOKS_DIR must hold ${names}; not found: ${missing.map((f) => path.basename(f)).join(", ")} (in ${path.resolve(dir)})`);
+    process.exit(2);
+  }
+  return paths;
+}
 
 const STATES = ["drawing", "drawing-start", "done", "cancelled", "complete", "provider-stop", "review", "failed", "empty"] as const;
 type State = (typeof STATES)[number];
@@ -170,6 +193,7 @@ function main() {
     return;
   }
 
+  const { prince: HAPPY_PRINCE_PDF, civil: CIVIL_PDF, twoTales: TWO_TALES_PDF } = bookPaths();
   // "complete" is the book as the fixture can really draw it: the 6 rendered pages, no page 7 or 8.
   const sixPagesOnly = state === "complete";
   const prince = JSON.parse(python(["parse", HAPPY_PRINCE_PDF])) as Parsed;
