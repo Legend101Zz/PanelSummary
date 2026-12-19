@@ -61,7 +61,8 @@ which parts of the book it adapts, and the reader can show them.
   redraws only those pages. Nothing accepted is paid for twice. If MiniMax stops a run (for example at a usage
   limit), the run card says so and "Resume drawing" continues it later.
 - **A reader made for manga.** Page mode on a desktop, panel-by-panel mode on a phone, a page picker for long books,
-  and a light and a dark theme.
+  and a light and a dark theme. The app screens use the v0.4 "Weekly Shonen" look: hard black lines, flat
+  shadows and one orange main action ([`docs/design/README.md`](docs/design/README.md)).
 - **Runs on your computer.** Your books and pages stay in a local database. Only the book text and page previews go
   to MiniMax, through the worker. The app makes no other third-party request and has no telemetry.
 - **Low cost.** A whole book cost about $0.70 to $2.00 in the v0.3 runs (estimates at MiniMax-M3 rates, not a bill).
@@ -149,6 +150,8 @@ stand-in instead ([#81](https://github.com/Legend101Zz/PanelSummary/issues/81)).
 as European towns ([#122](https://github.com/Legend101Zz/PanelSummary/issues/122)).
 
 ## The app
+
+The screenshots in this section show the v0.2 look. The v0.4 look replaced it.
 
 | The first run | The shelf |
 |---|---|
@@ -386,7 +389,7 @@ In replay mode the first-run status line and Settings say "Replay worker: no Min
     Space, swipe, tap zones, zoom and reduced motion work. The page number is in the URL.
 11. **Sources.** The Sources drawer lists what the page conveys, each panel's PDF pages (links to
     the source viewer), and every line with its fidelity label.
-12. **Settings.** Choose a light, dark or system theme. Settings also shows the server status, the
+12. **Settings.** Choose a light, dark or system theme (it is kept in this browser and applied before the page shows). Settings also shows the server status, the
     models, the limits, what leaves the computer, and the plan review switch.
 13. **The sample.** "Read the sample" on the first run installs the built-in edition "Four Tales by
     Hans Christian Andersen" (18 pages, public-domain text). It makes no model call. It is a real
@@ -459,7 +462,7 @@ frontend/           Next.js: app screens in app/(app), reader and PDF viewer in 
 scripts/acceptance/ live journey, run export, test books and the quality judge harness
 scripts/fixtures/   state seeder (seed_states.py) and the saved runs for the replay worker
 .github/workflows/  CI (ci.yml) and the manual live lane (live-journey.yml)
-docs/               decisions.md, METRICS.md (every release), design/ (v0.2 design), v0.2/ and v0.3/ (track notes),
+docs/               decisions.md, METRICS.md (every release), design/ (v0.4 look, v0.2 design), v0.2/ and v0.3/ (track notes),
                     launch/ (release notes), rebuild/ (evidence), images/v0.2/ (README screenshots),
                     images/examples/ (README example pages)
 ```

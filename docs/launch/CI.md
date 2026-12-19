@@ -9,8 +9,8 @@ public. Every fact here comes from `ci.yml` and `live-journey.yml` at the commit
 
 | When | Rule |
 |---|---|
-| Pull request | Into `release/v0.1`, `release/v0.2` or `main` |
-| Push | To `release/v0.1` or `release/v0.2` |
+| Pull request | Into `release/v0.1`, `release/v0.2`, `release/v0.3`, `release/v0.4` or `main` |
+| Push | To `release/v0.1`, `release/v0.2`, `release/v0.3`, `release/v0.4` or `main` |
 | Manual | `workflow_dispatch` (works only after the file is on the default branch, see below) |
 
 A new push to the same pull request or branch cancels the run that is still going. Every job has
@@ -20,7 +20,7 @@ a 20-minute timeout.
 |---|---|
 | `backend (pytest)` | Python 3.12, a `mongo:7` service, `uv pip install -r backend/requirements.txt`, then `python -m pytest tests -q` in `backend/` with `TEST_MONGODB_URL=mongodb://127.0.0.1:27017`. |
 | `typescript (tsc + vitest)` | Node 22.19.0, `pnpm install --frozen-lockfile`, then `npx tsc --noEmit && npx vitest run` in `packages/agent-runtime`, `packages/manga-render` and `apps/agent-worker`. |
-| `frontend (tsc + build)` | Node 22.19.0, `npm ci`, `npx tsc --noEmit`, `npm run build` in `frontend/`. |
+| `frontend (tsc + build)` | Node 22.19.0, `npm ci`, `npx tsc --noEmit`, `npm test` (the `vitest run` script), `npm run build` in `frontend/`. The tests include the token checks in `frontend/lib/tokens.test.ts`. |
 
 To get the same result on your Mac, use the commands in the "Verify" section of `README.md`.
 

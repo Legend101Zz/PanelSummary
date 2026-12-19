@@ -1,3 +1,6 @@
+> Note: this document describes the v0.2 design. The v0.4 "Weekly Shonen" look replaced its typefaces, tokens and screens.
+> See `docs/design/README.md` and the v0.4 spec (`docs/superpowers/specs/2026-12-18-v04-manga-site-design.md`).
+
 # PanelSummary: screens and states
 
 This file lists every screen, every state and the copy. It started as the checklist for the design. The design is finished (round 4b). Now it is the checklist for the v0.2 build. The design frames are the source of truth for the look; this file is the source of truth for states, copy and test hooks. See `docs/design/README.md` for the frames.

@@ -1,35 +1,109 @@
-# PanelSummary v0.2 design
+# PanelSummary design
 
-This folder holds the finished v0.2 redesign as documents. The design was made in Claude Design (rounds 1 to 4b, 9 to 10 October 2026). The frames are on the SSD, not in this repository. This folder has no UI code.
+This folder holds the design documents. The current look is the v0.4 "Weekly Shonen" look, described first. The v0.2 design is kept below as history.
+
+## v0.4: the Weekly Shonen look
+
+### What the look is
+
+The screens look like a page of a weekly manga magazine. Lines are hard and black (3 px). Shadows are flat and hard, with no blur. There are two themes: newsprint paper by day and night print by night. Each screen state has one orange main action. Sky blue is the calm second colour. Speed lines and halftone dots are decoration only. Manga pages always sit on white paper and are never restyled, in either theme.
+
+### Where the design lives
+
+- The spec is in the repository: [`docs/superpowers/specs/2026-12-18-v04-manga-site-design.md`](../superpowers/specs/2026-12-18-v04-manga-site-design.md). Section 6.1 is the look (step 1). The build has four steps: the look, accounts, the feed with your own key, and sharing.
+- The design frames and the build notes are kept outside the repository. Do not commit them.
+- The tokens are in [`tokens.css`](tokens.css). `frontend/app/tokens.css` is a byte copy. The test `frontend/lib/tokens.test.ts` fails if the two differ.
+- The shared parts are in `frontend/components/ui/`. See its [README](../../frontend/components/ui/README.md).
+
+### Fonts
+
+All three are self-hosted (no font service) and licensed under the SIL Open Font License 1.1. The files and the licence texts are in `frontend/public/fonts/ui/`.
+
+| Use | Font | Token | Licence file |
+|---|---|---|---|
+| Display: titles, 24 px and up | Dela Gothic One | `--app-font-display` | `OFL-DelaGothicOne.txt` |
+| Numbers: counters, page numbers | Anton | `--app-font-num` | `OFL-Anton.txt` |
+| Interface: all other text | Zen Kaku Gothic New (weights 400, 500, 700, 900) | `--app-font-ui` | `OFL-ZenKakuGothicNew.txt` |
+
+The lettering inside manga pages uses Bangers and Comic Neue (`frontend/public/fonts/`). That did not change.
+
+### Tokens
+
+Every token starts with `--app-`. The file has a light set on `:root`, and a dark set that is written twice with the same values: under `:root[data-theme="dark"]` (the person chose Dark) and under `prefers-color-scheme: dark` for `:root:not([data-theme="light"])` (System, and the system is dark).
+
+| Group | Names | Changes with the theme |
+|---|---|---|
+| Surface and ink | `--app-paper`, `--app-card`, `--app-tint-sky`, `--app-tint-sun`, `--app-ink`, `--app-ink2`, `--app-line`, `--app-shadow`, `--app-sk`, `--app-sheen`, `--app-scrim`, `--app-warn-bg` | Yes |
+| Action and accent | `--app-action` (orange), `--app-on-action`, `--app-sky`, `--app-sky-soft`, `--app-sun`, `--app-focus` | Yes (`--app-action` and `--app-sun` keep their value) |
+| Decoration | `--app-dot`, `--app-speed` | Yes |
+| Shelf | `--app-wall`, `--app-plank`, `--app-grain`, `--app-lamp`, `--app-lampdisp`, `--app-glow` | Yes (the lamp and the glow show only at night) |
+| Fixed colour | `--app-page-paper`, `--app-spine-green`, `--app-spine-sky`, `--app-spine-sun`, `--app-spine-ink`, `--app-spine-cream`, `--app-fixed-ink`, `--app-blank`, `--app-pencil` | No |
+| Type | `--app-font-ui`, `--app-font-display`, `--app-font-num` | No |
+| Border and radius | `--app-border` (3px), `--app-radius` (6px) | No |
+| Motion | `--app-ease`, `--app-ease-back` | No |
+
+There are no tokens for shadow size or for spacing. A shadow takes its colour from `--app-shadow`. Its offset (6 px on a card, 3 px on a small button) is written in the component's CSS. `--app-bar-h` is not in `tokens.css`: the `BottomBar` component sets it while the page runs.
+
+The reader follows the theme like the other screens. Only the PDF viewer ignores it and always uses the dark values (the class `.app-reading-room`). The older reader tokens (for example `--board` and `--sheet`) stay in `frontend/app/globals.css` under their old names. `tokens.css` does not redefine them, and the test guards that.
+
+### Rules
+
+- Sentences are 16 px or more. Secondary labels are 14 px or more.
+- Touch targets are 44 px or more.
+- The focus ring is `3px solid var(--app-focus)` with a 3 px offset.
+- Every motion has a `prefers-reduced-motion` path: a fade, or no motion.
+- Orange is only for the one main action. It always carries ink lettering (`--app-on-action`), because white on orange has a contrast of only 3.0. Orange is never used for text.
+- Sun yellow is only for the "PAGE 1 IS READY!" moment. Spines are never orange.
+- Colour is never the only signal. Every state also has an icon and a word.
+- Components use only `--app-*` tokens and never write a colour.
+
+### Themes
+
+There are three choices: Light, Dark and "Use the system setting" (the default). They are set in Settings, chapter "Look". The choice is saved in this browser only, in `localStorage` under the key `ps-theme`. Light and Dark store their name. System removes the key.
+
+A small script in the `<head>` of `frontend/app/layout.tsx` reads the key and sets `data-theme` on `<html>` before the first paint, so the page never flashes the wrong theme. With System there is no attribute, and `tokens.css` follows `prefers-color-scheme`. The code is in `frontend/lib/theme.ts` and `frontend/lib/useTheme.ts`.
+
+### Feature flags
+
+The flags are in `frontend/lib/features.ts`. All three are `false` in step 1, so the parts that need them stay out of the page.
+
+| Flag | What it will switch on | Step |
+|---|---|---|
+| `accounts` | Sign-in, the avatar and handle at the foot of the rail, and the Privacy and Account chapters in Settings. | 2 |
+| `feed` | The Feed link in the rail and on the phone tab bar, and "Go to the feed" on the 404 page. | 3 |
+| `share` | Sharing a volume (the share menu). Today it only changes one sentence on the 404 page. | 4 |
+
+### How to check the look
+
+Open the component gallery at `/dev/components` in a development server (a production build answers 404). It shows every shared component in light and dark. To check whole screens in a real browser, see [`scripts/look/README.md`](../../scripts/look/README.md).
+
+---
+
+## v0.2 design (history)
+
+Everything below describes the v0.2 design. The v0.4 look replaced its typefaces, tokens and screens. Keep it as a record. Where it disagrees with the section above, the section above is right.
+
+This folder holds the finished v0.2 redesign as documents. The design was made in Claude Design (rounds 1 to 4b, 9 to 10 October 2026). The v0.2 frames are kept outside the repository. This folder has no UI code.
 
 | File | What it is |
 |---|---|
 | `PRODUCT.md` | Who uses PanelSummary, what it does, the terms, the limits and the owner decisions. |
 | `DESIGN.md` | The design system: colours, type, layout, shapes, components, do and don't. The YAML front matter holds the token values. |
-| `tokens.css` | The normative token file. The UI foundation imports it. |
+| `tokens.css` | The normative token file. The UI foundation imports it. Since v0.4 it holds the v0.4 tokens (see above). |
 | `SCREENS-AND-STATES.md` | Every screen, every state, the copy, the test hooks and the build notes. |
 | `PAGES.md` | The real Andersen page beats. Use these as test data. Never invent beats. |
 
 The root files `PRODUCT.md` and `DESIGN.md` are symbolic links to the two files here. The impeccable tool reads the root files. The links keep both copies the same.
 
-## Where the frames are
+### Where the frames are
 
-The frames are on the SSD. Do not commit them or the zips.
+The v0.2 design exports (the round 4b frames, the kit of inputs, the chat replies and the run log) are kept outside the repository. Do not commit them or the zips.
 
-- Final design (round 4b, 62 standalone pages): `/Volumes/Mrigesh SSD/Book-Reel-scratch/design-v02/from-claude-design/round-4b/round-4b/`
-- The zip of it: `/Volumes/Mrigesh SSD/Book-Reel-scratch/design-v02/from-claude-design/round-4b.zip`
-- Kit (inputs to the design, real manga page PNGs in `manga-pages/`): `/Volumes/Mrigesh SSD/Book-Reel-scratch/design-v02/kit/`
-- Chat replies and the run log: `/Volumes/Mrigesh SSD/Book-Reel-scratch/design-v02/from-claude-design/chat-log/`
+### Open the prototype offline
 
-## Open the prototype offline
+The click-through prototype is part of the v0.2 design exports, which are kept outside the repository. It needs no server and no network.
 
-1. Mount the SSD.
-2. Open this file in Chrome: `/Volumes/Mrigesh SSD/Book-Reel-scratch/design-v02/from-claude-design/round-4b/round-4b/0-prototype/Prototype.html`
-3. Open `index.html` in the same folder to see the list of every board.
-
-No server and no network are needed. Do not use `localhost` for the app pages (Chrome has a saved zoom for it). Use `http://127.0.0.1:<port>`.
-
-## Frame folder to screen
+### Frame folder to screen
 
 Folders are under `round-4b/round-4b/`.
 
@@ -49,13 +123,13 @@ Folders are under `round-4b/round-4b/`.
 
 The landing page frames show the showcase variant too. v0.2 builds the local variant only.
 
-## Decisions
+### Decisions
 
 The design decided these. Do not open them again.
 
-- Light theme from direction F: ground #F4F5F0, white cards, ink outlines, one blue action #2F43D9, mint for done #5CC6A0, coral for needs-you #EE6A45 (a fill only), yellow #F7DD5A only for the page 1 moment.
-- Dark theme is the reader's graphite reading room: ground #26272A, cards #2E2F33, text #ECEBE6. No near-black and no pure white.
-- One family: Bricolage Grotesque, self-hosted, with tabular figures for every time and cost.
+- (v0.2; replaced in v0.4, see above) Light theme from direction F: ground #F4F5F0, white cards, ink outlines, one blue action #2F43D9, mint for done #5CC6A0, coral for needs-you #EE6A45 (a fill only), yellow #F7DD5A only for the page 1 moment.
+- (v0.2; replaced in v0.4, see above) Dark theme is the reader's graphite reading room: ground #26272A, cards #2E2F33, text #ECEBE6. No near-black and no pure white.
+- One family: Bricolage Grotesque, self-hosted, with tabular figures for every time and cost. (v0.2; replaced in v0.4, see above: Dela Gothic One, Anton and Zen Kaku Gothic New.)
 - Signature move: the tone strip (one segment for each planned page).
 - Theme setting: Light, Dark or "Use the system setting". The default is the system setting.
 - Routes: the shelf is at `/`. The first run replaces the empty shelf at `/`. The landing page is at `/welcome`. Settings is at `/settings`.
@@ -67,7 +141,7 @@ Owner decisions of 10 October 2026:
 - Ship the built-in sample manga: the Andersen edition from the v0.1 final journey ("Four Tales by Hans Christian Andersen", 18 manga pages). The first run shows "Or read the sample first". The landing page shows "Read a sample" next to the drop zone. The sample is built, so it carries no "needs backend" mark.
 - The live spend cap for v0.2 is $50.
 
-## Defaults applied to open design points
+### Defaults applied to open design points
 
 | # | Point | Default applied | Where |
 |---|---|---|---|
@@ -83,9 +157,9 @@ Owner decisions of 10 October 2026:
 | 10 | Landing GitHub link | https://github.com/Legend101Zz/PanelSummary | `SCREENS-AND-STATES.md` section 2 |
 | 11 | Build notes | Kept as build tasks: `NEXT_TELEMETRY_DISABLED=1` in `start.sh`, and "BookReel v0.1" to "PanelSummary" in `backend/app/preflight.py`. A separate track does the code. | `SCREENS-AND-STATES.md` section 11 |
 
-Other build notes: `tokens.css` expects the font file at `/fonts/BricolageGrotesque-VF.woff2`. Put `.app-root` on the app layout and never on the reader. The PDF viewer uses `.app-reading-room`.
+Other build notes: (v0.2; replaced in v0.4, see above) `tokens.css` expected the font file at `/fonts/BricolageGrotesque-VF.woff2`; it now loads the fonts in `/fonts/ui/`. Put `.app-root` on the app layout and never on the reader. The PDF viewer uses `.app-reading-room`.
 
-## The open points from the design run, and how each one ended
+### The open points from the design run, and how each one ended
 
 Source: `chat-log/RUN-LOG.md`, section "Open points for the owner". "Default" means a default above. "Owner" means an owner decision of 10 October 2026. "Open" means nobody has decided.
 
@@ -122,7 +196,7 @@ Source: `chat-log/RUN-LOG.md`, section "Open points for the owner". "Default" me
 | 30 | 2d | Contents shows manga page ranges only after planning | Kept as designed; recorded in `SCREENS-AND-STATES.md` §6 E |
 | 29 | after 4b | Claude's open questions in the chat, the HTML export that failed, no handoff file | Not needed. The zip has every board as a standalone page |
 
-## Copy waiting for owner approval
+### Copy waiting for owner approval
 
 Keep this copy in the build. The owner has not approved it yet. The exact words are in the frames and in `SCREENS-AND-STATES.md` (marked **[suggested]**).
 
@@ -139,7 +213,7 @@ Keep this copy in the build. The owner has not approved it yet. The exact words 
 
 **Accepted by default in v0.3 (#94).** The owner has not answered the copy questions in #94, so the default applies: the shipped copy stays as it is, including every line of the list above (the opening phrase, the Not found, crash and tab-title lines, the No estimate line, "Four pages are drawn at the same time.", "MiniMax: key refused", "MiniMax: no answer", the first-run and sample sentences and the new `lib/words.ts` lines). The same default keeps "sections" in the scope label. Track U1, 2026-10-14.
 
-## Answered owner questions
+### Answered owner questions
 
 1. In the dark theme, should drawn tone-strip segments be grey #B4B5B8 instead of paper #ECEBE6? **Yes** (owner, 11 October 2026).
 2. In the dark theme, should waiting tone-strip segments be outline-only with no dots? (A drawing segment next to a waiting one is under 3:1 by colour alone.) **Yes** (owner, 11 October 2026).
