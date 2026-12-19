@@ -4,7 +4,7 @@
  */
 import { ApiError } from "@/lib/api";
 import { actionErrorText } from "@/components/book/bookLogic";
-import { stageLine } from "@/lib/words";
+import { readButton, stageLine } from "@/lib/words";
 import { finishedShort, gettingReady, spineColour, spineState, type ShelfBook, type SpineColour } from "./spine";
 
 export interface PickupTimings {
@@ -178,18 +178,40 @@ const drawn = (book: ShelfBook) => book.latest_edition?.pages_accepted ?? 0;
 const pageOneReady = (book: ShelfBook) => book.latest_edition?.page_one_ready === true;
 
 /**
+ * The saved place the shelf may offer: a whole page from 2 to the edition's page total (the book page's rule, minus its check
+ * that the page is drawn: a finished volume has drawn its pages). Anything else is no place.
+ */
+function savedPlace(book: ShelfBook, saved: number | null | undefined): number | null {
+  const total = book.latest_edition?.page_total ?? 0;
+  if (saved === null || saved === undefined || !Number.isInteger(saved) || saved < 2 || saved > total) return null;
+  return saved;
+}
+
+/**
  * What the picked-up volume offers, the primary first (B7; Keep private and Saved wait for later steps). "Put back" is
  * not in the list: the dialog always adds it. "Read page 1" only when page 1 itself is drawn. "Read the drawn pages" opens
- * page 1: the shelf does not read a stopped edition's pages, so it cannot know the first drawn one.
+ * page 1 only when page 1 is known to be drawn; the shelf does not read a stopped edition's pages, so it cannot know the
+ * first drawn one, and otherwise the link goes to the book page. A finished volume reads from `savedPage` (this browser's
+ * saved place, read by the dialog on the client) when that is a page from 2 to the page total, as "Continue from page N"
+ * with "Start from page 1" beside it; with no saved place, or one that is out of range, it reads from page 1.
  */
-export function volumeActions(book: ShelfBook): VolumeAction[] {
+export function volumeActions(book: ShelfBook, savedPage?: number | null): VolumeAction[] {
   const page = `/books/${book.id}`;
   switch (spineState(book)) {
-    case "finished":
+    case "finished": {
+      const place = savedPlace(book, savedPage);
+      if (place !== null) {
+        return [
+          { label: readButton(place).label, kind: "primary", href: readHref(book, place) },
+          { label: "Start from page 1", kind: "secondary", href: readHref(book, 1) },
+          { label: "Book page", kind: "secondary", href: page },
+        ];
+      }
       return [
         { label: "Read", kind: "primary", href: readHref(book, 1) },
         { label: "Book page", kind: "secondary", href: page },
       ];
+    }
     case "drawing":
       return [
         { label: "See progress", kind: "primary", href: page },
@@ -198,7 +220,7 @@ export function volumeActions(book: ShelfBook): VolumeAction[] {
     case "stopped":
       return [
         { label: "Resume drawing", kind: "primary", action: "resume" },
-        ...(drawn(book) > 0 ? [{ label: "Read the drawn pages", kind: "secondary" as const, href: readHref(book, 1) }] : []),
+        ...(drawn(book) > 0 ? [{ label: "Read the drawn pages", kind: "secondary" as const, href: pageOneReady(book) ? readHref(book, 1) : page }] : []),
       ];
     case "unreadable":
       return [{ label: "Choose another PDF", kind: "primary", href: "/upload" }];

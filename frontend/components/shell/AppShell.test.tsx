@@ -32,7 +32,7 @@ describe("AppShell", () => {
     const out = render();
     expect(out).not.toContain("Feed");
     expect(out).not.toContain('href="/feed"');
-    expect(out).not.toContain("@mrigesh");
+    expect(out).not.toContain("@sample");
   });
 
   it("shows Feed in both bars when the flag is on, and the tab grid counts the tabs", () => {
@@ -59,9 +59,9 @@ describe("AppShell", () => {
   });
 
   it("shows the account foot only when accounts are on", () => {
-    const account = { name: "Mrigesh", handle: "@mrigesh" };
-    expect(render("/", FEATURES, account)).not.toContain("@mrigesh");
-    expect(render("/", { ...FEATURES, accounts: true }, account)).toContain("@mrigesh");
+    const account = { name: "Sample Reader", handle: "@sample" };
+    expect(render("/", FEATURES, account)).not.toContain("@sample");
+    expect(render("/", { ...FEATURES, accounts: true }, account)).toContain("@sample");
   });
 
   it("keeps the version line in the rail foot", () => {

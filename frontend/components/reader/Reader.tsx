@@ -537,7 +537,7 @@ export function Reader({ bookId }: { bookId: string }) {
       {chrome ? (
         <header className={styles.topbar}>
           <div className={styles.topRow}>
-            <Link href={bookHref} className={styles.backLink} aria-label="Back to the book page">
+            <Link href={bookHref} className={styles.backLink} aria-label={`Back to ${bookTitle || "the book page"}`}>
               <ArrowLeftIcon size={22} />
             </Link>
             <p className={styles.title}>{bookTitle}</p>

@@ -185,7 +185,8 @@ async function runJourney() {
     await page.getByRole("button", { name: "Generate manga" }).waitFor({ timeout: 5 * 60_000 });
     await shot(page, "01-book-parsed");
 
-    // 2. Generate.
+    // 2. Generate. A paid button takes a press only once it has been still for 400 ms (the press guard): wait for that.
+    await page.locator('button[data-paid="ready"]', { hasText: "Generate manga" }).waitFor({ timeout: 60_000 });
     await page.getByRole("button", { name: "Generate manga" }).click();
     for (;;) {
       const list = await api(`/books/${bookId}/editions`);

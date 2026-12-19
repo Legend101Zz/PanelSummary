@@ -4,6 +4,8 @@ export { cx } from "./cx";
 export * from "./format";
 export { Button } from "./Button";
 export type { ButtonProps, ButtonSize, ButtonVariant } from "./Button";
+export { PaidButton, PaidLineSlot, PaidLineText, PaidLineCover } from "./PaidButton";
+export type { PaidButtonProps } from "./PaidButton";
 export { TextLink } from "./TextLink";
 export type { TextLinkKind, TextLinkProps } from "./TextLink";
 export { IconButton } from "./IconButton";

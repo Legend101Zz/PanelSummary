@@ -1,8 +1,8 @@
 "use client";
 
 import type { BookDetail, EditionDetail } from "@/lib/api";
-import { readableReason, scopeLabel, stageLine } from "@/lib/words";
-import { Button, Disclosure, EstimatePanel, Notice, PencilIcon, StepList, formatCount, formatUsd } from "@/components/ui";
+import { PAID_AGAIN, readableReason, scopeLabel, stageLine } from "@/lib/words";
+import { Button, Disclosure, EstimatePanel, Notice, PaidButton, PencilIcon, StepList, formatCount, formatUsd } from "@/components/ui";
 import type { Pending } from "./RunPanel";
 import styles from "./Book.module.css";
 
@@ -58,9 +58,9 @@ export function PlanReview({
       ) : null}
       <div className={styles.actions}>
         {narrow ? null : (
-          <Button variant="primary" size="lg" iconStart={<PencilIcon size={22} />} onClick={onApprove} loading={busy} disabled={pending === "cancel"}>
+          <PaidButton again={PAID_AGAIN.draw} variant="primary" size="lg" iconStart={<PencilIcon size={22} />} onClick={onApprove} loading={busy} disabled={pending === "cancel"}>
             {busy ? "Starting" : "Draw the pages"}
-          </Button>
+          </PaidButton>
         )}
         <Button variant="secondary" size="sm" className={styles.keepSize} onClick={onStop} loading={pending === "cancel"} disabled={busy}>
           {pending === "cancel" ? "Stopping" : "Stop"}
@@ -143,8 +143,8 @@ export function PlanReviewBarButton({ pending, onApprove }: { pending: Pending; 
   const busy = pending === "approve";
   return (
     // sm (44 px), as the run bar's buttons: the bar keeps one height from the plan to the drawing, so it covers one band
-    <Button variant="primary" size="sm" fullWidth onClick={onApprove} loading={busy} disabled={pending === "cancel"}>
+    <PaidButton again={PAID_AGAIN.draw} variant="primary" size="sm" fullWidth onClick={onApprove} loading={busy} disabled={pending === "cancel"}>
       {busy ? "Starting" : "Draw the pages"}
-    </Button>
+    </PaidButton>
   );
 }

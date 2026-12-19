@@ -18,7 +18,7 @@
 .panel { flex: 0 0 96px; width: 96px; border: 2px solid var(--app-line); border-radius: 3px; overflow: hidden; background: var(--app-blank); }
 .lines { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: 16px; line-height: 1.4; min-width: 0; }
 .lines li { display: flex; flex-direction: column; gap: 2px; }
-.meta { font-size: 13px; font-weight: 700; color: var(--app-ink2); }
+.meta { font-size: 14px; font-weight: 700; color: var(--app-ink2); }
 .leader { display: block; width: 100%; height: 44px; margin: -4px 0 -6px; color: var(--app-ink); overflow: visible; }
 .pdfCol { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .from { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; font-size: 16px; font-weight: 700; }

@@ -1,6 +1,6 @@
 /** Plain-language wording for statuses, shared by the shelf, book page and reader. */
 import type { Features } from "./features";
-import type { Book, EditionDetail, EditionScope, EditionPageSummary, EditionStatus, Fidelity, Preflight, ProviderStop, Range, TextKind } from "./api";
+import type { Book, EditionScope, EditionPageSummary, EditionStatus, Fidelity, Preflight, ProviderStop, Range, TextKind } from "./api";
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -56,16 +56,6 @@ export function stoppedNote(drawn: number, total: number): string {
 export function listNumbers(ns: number[]): string {
   if (ns.length <= 1) return ns.join("");
   return `${ns.slice(0, -1).join(", ")} and ${ns[ns.length - 1]}`;
-}
-
-export function editionSummary(edition: EditionDetail): string {
-  const failed = edition.pages.filter((p) => p.status === "failed").length;
-  const ready = edition.pages.filter((p) => p.status === "accepted").length;
-  const total = edition.page_total || edition.pages.length;
-  if (!total) return "";
-  const parts = [`${ready} of ${plural(total, "page")} ready`];
-  if (failed) parts.push(`${plural(failed, "page")} could not be drawn`);
-  return `${parts.join(". ")}.`;
 }
 
 export function bookFacts(book: Book): string {
@@ -219,18 +209,6 @@ export function preflightLines(p: Preflight) {
     total: minutesRange(p.estimated_minutes.total),
     cost: moneyRange(p.estimated_cost_usd),
   };
-}
-
-/**
- * The backend writes the preflight cost basis as one text. When the edition policy uses models other
- * than the measured one, it adds a second part that starts with "The current policy uses". Show that
- * part as its own note, so the reader sees that the numbers were measured on another model.
- */
-export function splitCostBasis(basis: string | null | undefined): { basis: string; modelNote: string | null } {
-  const text = (basis ?? "").trim();
-  const at = text.indexOf("The current policy uses");
-  if (at < 0) return { basis: text.replace(/\.*$/, ""), modelNote: null };
-  return { basis: text.slice(0, at).trim().replace(/\.*$/, ""), modelNote: text.slice(at).trim() };
 }
 
 // ---------------------------------------------------------------------------
@@ -650,6 +628,20 @@ export const CONTINUE_LEAD = "The next part keeps the same cast, the same looks 
 export const CONTINUE_CHOOSE = "Choose other sections";
 export const CONTINUE_CHOOSE_DONE = "Use the next section";
 export const CONTINUE_CHOOSE_LEGEND = "Sections after the last part";
+
+/**
+ * The line a paid button shows when it refuses a press (components/ui/PaidButton.tsx): the press began too soon after the
+ * button appeared or moved, or did not begin on it. The next press is taken.
+ */
+export const PAID_AGAIN = {
+  generate: "Press again to generate the manga.",
+  draw: "Press again to draw the pages.",
+  resume: "Press again to resume drawing.",
+  tryAgain: "Press again to try again.",
+  retry: "Press again to retry the failed pages.",
+  continueNext: "Press again to continue with the next section.",
+  redraw: "Press again to draw this page again.",
+} as const;
 
 /** The label of the Continue button: one section by its title, or a count. Never "Generate manga". */
 export function continueLabel(titles: string[]): string {

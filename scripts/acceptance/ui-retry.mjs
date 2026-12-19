@@ -25,6 +25,8 @@ const failed = (await (await fetch(`${API}/editions/${before[0].id}`)).json()).p
 console.log("failed pages before retry:", failed.join(", ") || "none");
 const btn = page.getByRole("button", { name: /retry failed pages/i });
 console.log("retry buttons:", await btn.count());
+// a paid button takes a press only once it has been still for 400 ms (the press guard): wait for that
+await page.locator('button[data-paid="ready"]', { hasText: /retry failed pages/i }).first().waitFor({ timeout: 60_000 });
 await btn.first().click();
 const t0 = Date.now();
 for (;;) {

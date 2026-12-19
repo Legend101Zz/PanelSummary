@@ -50,6 +50,16 @@ Board: `10-design-system/DS-components` (Button), `2-components/Comp-Parts`.
 - Labels never wrap.
 - Rule: `primary` is the one orange action of a screen state. Use `secondary` for the others and `quiet` for a low-key action.
 
+### PaidButton
+A button whose press starts a paid model run (on the book page: Generate manga, Draw the pages, Resume drawing, Try again, Retry failed pages, Continue with the next section, Draw this page again). The kit `Button` behind a press guard (`paidGuard.ts`): the same props and the same look, but no `href` (a paid button is always a `<button>`, never a link), plus `again`, the line a refused press shows (`lib/words.ts`, `PAID_AGAIN`).
+- A press is taken only when it began on this button (its own pointerdown, or its own fresh Enter or Space) at least 400 ms after the button last appeared, changed size or moved. It has moved only when both its box on the screen and its box on the page changed: a scroll moves one of them only (a button in the page's flow on the screen, a fixed or stuck one on the page), so a scroll is not a move. Otherwise nothing is sent and "Press again to ..." shows. A held key never presses again and again.
+- The line shows for 6 s (it goes sooner when a press is taken or the button goes away). A new refusal while it shows (a bare click after the button moved) shows it 6 s from then and says it again to assistive technology. The refusal is remembered until a press is taken or the button unmounts: the next press 400 ms after it, on a settled button, is taken, even after the line has gone. A bare click (no press began on the button: some screen readers, or a stray touch) is taken that way only if the button has not moved since the refusal; if it has, the click is refused and becomes the remembered refusal, so the next bare click 400 ms later is taken. So nobody is locked out, however slowly they press.
+- `data-paid` on the `<button>` is `wait` until the button has been still for 400 ms, then `ready`. Scripts and acceptance tests wait for `ready` before they press. The server render is `wait` with no line.
+- The line: a polite status region (`role="status"`) right after the button, always there and empty until a press is refused. It shows under the button (in a row of buttons, after the row), 16 px, soft ink, never orange. Where there is no room under the button, wrap it in `PaidLineSlot` and show the line in a place of its own: `PaidLineText` in a status line of fixed height (the phone bottom bar), `PaidLineCover` over a live total that must keep its box (with nothing to cover, it keeps one line's room, so the bar keeps its box then too), or in place of a note beside the button.
+- One sampler for every paid button on the page: one animation-frame loop, only while one is mounted and the tab is visible; back on view every clock starts again.
+- Off and busy are the kit `Button`'s: no click handler, nothing to guard.
+- No `href`: the kit renders a link for it, which has no click handler of its own, so the guard would never be asked. A paid action is a button.
+
 ### TextLink
 Board: DS-components (TextLink), `4-round-2a/Shell`.
 - Props: `href`, `kind` (`inline`, `nav`, `back`, `secondary`), `current` (nav only), `menuRow` (nav only, 56 px row).
@@ -173,6 +183,7 @@ The design B icons are line icons on a 24 x 24 grid, a 2.4 line, round caps and 
 | `format.ts` | `formatDuration`, `formatDurationRange`, `formatUsd`, `formatUsdRange`, `formatCount`, `pluralize`, `formatPercent`, `rangePosition`, `meterParts`. |
 | `toneStripLogic.ts` | Segment states from page lists, the text alternative, the summary line, columns. |
 | `steps.ts` | Step states. |
+| `paidGuard.ts` | The paid press guard: `paidPress` (take or refuse a press), `nextSettledAt` (the button's clock, from its screen and page boxes), `isHeldKey`, the one shared sampler, `createPaidGate` (one button's line and remembered refusal). |
 | `lib/theme.ts`, `lib/useTheme.ts` | Theme choice, storage, the blocking script, the hook. |
 
 ## Known limits
