@@ -15,10 +15,10 @@ export function AppShell({ children, features = FEATURES }: { children: ReactNod
   return (
     <div className={`app-root ${styles.root}`}>
       <SkipLink />
-      <SignInNotice />
       <SideRail features={features} />
       <TabBar features={features} />
       <div id="app-content" className={styles.content}>
+        <SignInNotice placement="content" />
         {children}
       </div>
     </div>

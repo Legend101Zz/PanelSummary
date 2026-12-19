@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentNext, signinResult, withoutSigninParam } from "./signin";
+import { MAX_NEXT_LENGTH, currentNext, nextForSignIn, noticeAfterMove, signinResult, withoutSigninParam } from "./signin";
 
 describe("currentNext", () => {
   it("drops the signin piece and keeps the rest", () => {
@@ -86,5 +86,42 @@ describe("withoutSigninParam", () => {
     expect(withoutSigninParam("/r?edition=&signin=failed&page=3&%73ignin=closed")).toBe("/r?edition=&page=3");
     expect(withoutSigninParam("/r?edition=&page=3")).toBe("/r?edition=&page=3");
     expect(withoutSigninParam("/r?xsignin=1&x=signin=1")).toBe("/r?xsignin=1&x=signin=1");
+  });
+});
+
+describe("noticeAfterMove (the notice is said once)", () => {
+  const shown = { result: "closed" as const, at: "/" };
+  it("keeps the notice while the person stays on the page it was shown on", () => {
+    expect(noticeAfterMove(shown, "/")).toBe(shown);
+  });
+  it("drops it as soon as the path differs, so coming back does not show it again", () => {
+    expect(noticeAfterMove(shown, "/books/a")).toBeNull();
+    // the same call a second time, now on the old path, finds nothing: the state was cleared by the first
+    let state: typeof shown | null = shown;
+    for (const path of ["/books/a", "/"]) state = noticeAfterMove(state, path);
+    expect(state).toBeNull();
+  });
+  it("has nothing to drop when nothing is shown", () => {
+    expect(noticeAfterMove(null, "/x")).toBeNull();
+  });
+  it("compares the path only, a null path (no router yet) counts as a path of its own", () => {
+    expect(noticeAfterMove({ result: "failed", at: null }, null)).toEqual({ result: "failed", at: null });
+    expect(noticeAfterMove({ result: "failed", at: null }, "/")).toBeNull();
+  });
+});
+
+describe("nextForSignIn (the server takes a next of at most 512 characters)", () => {
+  it("is the current page when it is short enough", () => {
+    expect(nextForSignIn("/books/a", "?x=1&signin=failed")).toBe("/books/a?x=1");
+    const exactly = "/p?q=" + "a".repeat(MAX_NEXT_LENGTH - "/p?q=".length);
+    expect(exactly.length).toBe(MAX_NEXT_LENGTH);
+    expect(nextForSignIn("/p", "?q=" + "a".repeat(MAX_NEXT_LENGTH - "/p?q=".length))).toBe(exactly);
+  });
+  it("falls back to the path alone when the page with its query is longer", () => {
+    expect(nextForSignIn("/books/a", "?q=" + "a".repeat(600))).toBe("/books/a");
+    expect(nextForSignIn("/p", "?q=" + "a".repeat(MAX_NEXT_LENGTH - "/p?q=".length + 1))).toBe("/p");
+  });
+  it("falls back to / when even the path is too long", () => {
+    expect(nextForSignIn("/" + "a".repeat(600), "")).toBe("/");
   });
 });

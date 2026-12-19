@@ -53,3 +53,21 @@ export function withoutSigninParam(href: string): string {
   const rest = pieces(beforeHash.slice(qAt + 1)).filter((p) => !isSignin(p));
   return base + (rest.length > 0 ? `?${rest.join("&")}` : "") + hash;
 }
+
+/** The longest `next` the server takes (it sends the person to `/` for a longer one). */
+export const MAX_NEXT_LENGTH = 512;
+
+/** The page to come back to, kept short enough for the server: the path alone when path and query are too long, `/` when even the path is. */
+export function nextForSignIn(pathname: string, search: string): string {
+  const full = currentNext(pathname, search);
+  if (full.length <= MAX_NEXT_LENGTH) return full;
+  return pathname.length <= MAX_NEXT_LENGTH ? pathname : "/";
+}
+
+/** The sign-in notice as the page holds it: what to say, and the path it was shown on. */
+export type ShownNotice = { result: "closed" | "failed"; at: string | null } | null;
+
+/** The notice is said once: it is gone as soon as the path differs from the one it was shown on, and stays gone when the person comes back. */
+export function noticeAfterMove<T extends ShownNotice>(shown: T, pathname: string | null): T | null {
+  return shown && shown.at !== pathname ? null : shown;
+}

@@ -14,7 +14,7 @@ export default function ReaderLayout({ children }: { children: React.ReactNode }
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <SignInNotice />
+      <SignInNotice placement="reader" />
       {children}
     </>
   );

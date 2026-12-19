@@ -1,13 +1,17 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { SignInDialog } from "./SignInDialog";
-import { currentNext } from "./signin";
+import { nextForSignIn } from "./signin";
 
 export interface SignInControl {
-  /** Open the sign-in dialog (the sheet on a phone). Without a provider it does nothing. */
-  open: () => void;
+  /**
+   * Open the sign-in dialog (the sheet on a phone). Pass the control that was pressed (`e.currentTarget`): focus goes back to it
+   * on close even where a click does not focus a button (Safari). Without one, the focused element is used. Without a provider it does nothing.
+   */
+  open: (opener?: HTMLElement | null) => void;
 }
 
 const SignInContext = createContext<SignInControl>({ open: () => {} });
@@ -20,16 +24,23 @@ export function SignInProvider({ children }: { children?: ReactNode }) {
   const [shown, setShown] = useState<{ next: string; opener: HTMLElement | null } | null>(null);
   const openRef = useRef(false);
 
-  const open = useCallback(() => {
+  const open = useCallback((opener?: HTMLElement | null) => {
     if (openRef.current) return;
     openRef.current = true;
     const active = document.activeElement;
-    setShown({ next: currentNext(window.location.pathname, window.location.search), opener: active instanceof HTMLElement && active !== document.body ? active : null });
+    // an event passed by mistake (onClick={signIn.open}) is not an element: fall back to the focused one
+    const from = opener instanceof HTMLElement ? opener : active instanceof HTMLElement && active !== document.body ? active : null;
+    setShown({ next: nextForSignIn(window.location.pathname, window.location.search), opener: from });
   }, []);
   const close = useCallback(() => {
     openRef.current = false;
     setShown(null);
   }, []);
+
+  // The dialog belongs to the page it was opened on: a move to another path (Back, Forward, a link) closes it, so its cleanup
+  // (inert, scroll lock, focus) runs and the next dialog gets the new address.
+  const pathname = usePathname();
+  useEffect(() => close(), [pathname, close]);
 
   const value = useMemo<SignInControl>(() => ({ open }), [open]);
   return (

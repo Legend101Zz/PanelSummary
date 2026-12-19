@@ -63,7 +63,7 @@ export function SideRail({ features }: { features: Features }) {
         {guest ? (
           <div className={styles.guest}>
             <p className={styles.guestLine}>{SIGN_IN.railGuest}</p>
-            <Button fullWidth iconStart={<PersonIcon size={20} />} onClick={signIn.open}>
+            <Button fullWidth iconStart={<PersonIcon size={20} />} onClick={(e) => signIn.open(e.currentTarget)}>
               {SIGN_IN.railButton}
             </Button>
           </div>
