@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from helpers import api_client, make_user, run_scenario
+from helpers import api_client, make_user, run_scenario, sign_in
 from test_preflight import needs_mongo
 
 WEB = "http://localhost:3100"
@@ -833,3 +833,384 @@ def test_nothing_private_is_logged(monkeypatch, tmp_path, caplog):
             assert private not in text, f"a log record holds {private[:6]}..."
 
     _run(monkeypatch, tmp_path, scenario, SIGNUP_MODE="open")
+
+
+# --- who am I, profile, sign out (task 4) ---
+
+_NO_GOOGLE = {"GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": ""}
+_NAME_SENTENCE = "A name has 1 to 40 characters."
+_LENGTH_SENTENCE = "A handle has 3 to 20 characters: letters a to z, numbers and _."
+_PREFIXES = ("/auth", "/api/auth")
+
+
+async def stored(user):
+    from app.documents import User
+
+    return await User.get(user.id)
+
+
+@needs_mongo
+def test_me_for_a_guest(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        async with api_client(app) as api:
+            for prefix in _PREFIXES:
+                response = await api.get(f"{prefix}/me")
+                assert response.status_code == 200
+                assert response.json() == {"user": None, "signup": "owner", "google": False, "can_make": False}
+                assert response.headers["cache-control"] == "no-store"
+                assert "set-cookie" not in response.headers
+
+    _run(monkeypatch, tmp_path, scenario, **_NO_GOOGLE)
+
+
+@needs_mongo
+def test_me_for_the_owner(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("owner")
+        token = await sign_in(user)
+        async with api_client(app, token=token) as api:
+            for prefix in _PREFIXES:
+                response = await api.get(f"{prefix}/me")
+                assert response.status_code == 200
+                body = response.json()
+                assert body["can_make"] is True and body["signup"] == "owner" and body["google"] is True
+                assert body["user"]["email"] == "owner@example.test"
+                assert body["user"]["role"] == "owner" and body["user"]["handle"] == "sample_owner"
+                assert body["user"]["id"] == str(user.id)
+                assert response.headers["cache-control"] == "no-store"
+                cookie = cookies_of(response)["ps_session"]
+                assert cookie.value == token and cookie["max-age"] == str(30 * 24 * 60 * 60)
+                assert cookie["httponly"] and cookie["path"] == "/" and cookie["samesite"].lower() == "lax"
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_me_reports_the_stored_role_not_the_owner_setting(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member", email="owner@example.test")  # the owner address, but stored as a member
+        async with api_client(app, token=await sign_in(user)) as api:
+            body = (await api.get("/auth/me")).json()
+        assert body["user"]["role"] == "member" and body["can_make"] is False
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_me_for_a_member(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member")
+        async with api_client(app, token=await sign_in(user)) as api:
+            response = await api.get("/auth/me")
+        body = response.json()
+        assert body["can_make"] is False and body["user"]["role"] == "member"
+        assert body["user"]["handle"] == "sample" and body["user"]["welcomed"] is False
+        assert body["signup"] == "open"
+        assert response.headers["cache-control"] == "no-store"
+
+    _run(monkeypatch, tmp_path, scenario, SIGNUP_MODE="open")
+
+
+@needs_mongo
+def test_me_with_a_dead_cookie_is_a_guest(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        gone = await make_user("member")
+        gone_token = await sign_in(gone)
+        await gone.delete()  # a session whose person no longer exists
+        for token in ("not-a-token", "", "x" * 5000, gone_token):
+            async with api_client(app, token=token) as api:
+                response = await api.get("/auth/me")
+            assert response.status_code == 200, token
+            assert response.json()["user"] is None and response.json()["can_make"] is False
+            assert response.headers["cache-control"] == "no-store"
+            assert "set-cookie" not in response.headers
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_profile_changes(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member")
+        async with api_client(app, token=await sign_in(user)) as api:
+            for prefix in _PREFIXES:
+                response = await api.post(
+                    f"{prefix}/me", json={"name": "  Kit Reader  ", "default_visibility": "private", "welcomed": True}
+                )
+                assert response.status_code == 200, response.text
+                view = response.json()
+                assert view["name"] == "Kit Reader" and view["default_visibility"] == "private" and view["welcomed"] is True
+                assert view["handle"] == "sample" and view["role"] == "member" and view["email"] == "reader@example.test"
+                row = await stored(user)
+                assert (row.name, row.default_visibility, row.welcomed, row.handle) == ("Kit Reader", "private", True, "sample")
+                assert row.handle_changed_at is None
+                assert (await api.get(f"{prefix}/me")).json()["user"] == view
+                reset = await api.post(f"{prefix}/me", json={"default_visibility": "public", "welcomed": False})
+                assert reset.json()["default_visibility"] == "public" and reset.json()["welcomed"] is False
+                assert reset.json()["name"] == "Kit Reader"  # a field left out is left alone
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_profile_with_nothing_in_it_changes_nothing(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member")
+        before = (await stored(user)).model_dump()
+        async with api_client(app, token=await sign_in(user)) as api:
+            for body in ({}, {"name": None, "handle": None, "default_visibility": None, "welcomed": None}):
+                response = await api.post("/auth/me", json=body)
+                assert response.status_code == 200 and response.json()["handle"] == "sample"
+                assert response.json()["welcomed"] is False
+        assert (await stored(user)).model_dump() == before
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("name", ["", "   ", "\t \n", "x" * 41, "bad\x07name", "two\nlines", "tab\tinside", "a\x7fb", "nul\x00"])
+def test_profile_refuses_a_bad_name(monkeypatch, tmp_path, name):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member")
+        async with api_client(app, token=await sign_in(user)) as api:
+            response = await api.post("/auth/me", json={"name": name, "default_visibility": "private", "welcomed": True})
+        assert response.status_code == 422 and response.json() == {"detail": _NAME_SENTENCE}
+        row = await stored(user)
+        assert (row.name, row.default_visibility, row.welcomed) == ("Sample Reader", "public", False)  # nothing was written
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_profile_name_limits(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member")
+        async with api_client(app, token=await sign_in(user)) as api:
+            assert (await api.post("/auth/me", json={"name": "x" * 40})).json()["name"] == "x" * 40
+            assert (await api.post("/auth/me", json={"name": " é " + "y" * 37 + " "})).json()["name"] == "é " + "y" * 37
+            assert (await api.post("/auth/me", json={"name": "A"})).json()["name"] == "A"
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_profile_handle_change_marks_the_person_welcomed(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member")
+        async with api_client(app, token=await sign_in(user)) as api:
+            response = await api.post("/auth/me", json={"handle": "  @Kit_Reader ", "name": "Kit"})
+        assert response.status_code == 200, response.text
+        view = response.json()
+        assert view["handle"] == "kit_reader" and view["name"] == "Kit" and view["welcomed"] is True
+        assert view["handle_can_change_on"] is not None
+        row = await stored(user)
+        assert row.handle == "kit_reader" and row.welcomed is True and row.handle_changed_at is not None
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_profile_keeping_the_same_handle_still_marks_welcomed(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member")
+        async with api_client(app, token=await sign_in(user)) as api:
+            response = await api.post("/auth/me", json={"handle": "@Sample"})
+        assert response.status_code == 200 and response.json()["welcomed"] is True
+        row = await stored(user)
+        assert row.handle == "sample" and row.welcomed is True
+        assert row.handle_changed_at is None  # keeping it is not a change, so the free first change is still there
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_profile_handle_rules_reach_the_person(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member")
+        await make_user("owner")
+        async with api_client(app, token=await sign_in(user)) as api:
+            first = await api.post("/auth/me", json={"handle": "first_pick"})
+            assert first.status_code == 200
+            changed_at = (await stored(user)).handle_changed_at
+            allowed = (changed_at + timedelta(days=30)).date()
+            sentence = f"You can change your handle again on {allowed.day} {allowed.strftime('%B')} {allowed.year}."
+            second = await api.post("/auth/me", json={"handle": "second_pick", "name": "Should Not Land"})
+            assert second.status_code == 422 and second.json() == {"detail": sentence}
+            row = await stored(user)
+            assert (row.handle, row.name) == ("first_pick", "Sample Reader")
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize(
+    ("handle", "sentence"),
+    [
+        ("ab", _LENGTH_SENTENCE),
+        ("has space", _LENGTH_SENTENCE),
+        ("x" * 21, _LENGTH_SENTENCE),
+        ("Café_x", _LENGTH_SENTENCE),
+        ("admin", "This handle is not available."),
+        ("@Sample_Owner", "This handle is taken."),
+    ],
+)
+def test_profile_refused_handle_writes_nothing(monkeypatch, tmp_path, handle, sentence):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member")
+        await make_user("owner")
+        before = (await stored(user)).model_dump()
+        async with api_client(app, token=await sign_in(user)) as api:
+            response = await api.post(
+                "/auth/me", json={"handle": handle, "name": "Should Not Land", "default_visibility": "private", "welcomed": True}
+            )
+        assert response.status_code == 422 and response.json() == {"detail": sentence}
+        assert (await stored(user)).model_dump() == before
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_profile_bad_name_and_good_handle_write_nothing(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member")
+        before = (await stored(user)).model_dump()
+        async with api_client(app, token=await sign_in(user)) as api:
+            response = await api.post("/auth/me", json={"handle": "new_one", "name": ""})
+        assert response.status_code == 422 and response.json() == {"detail": _NAME_SENTENCE}
+        assert (await stored(user)).model_dump() == before  # the good handle was not written either
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_profile_needs_a_session(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member")
+        gone_token = await sign_in(user)
+        await user.delete()
+        for token in (None, "not-a-token", gone_token):
+            async with api_client(app, token=token) as api:
+                for prefix in _PREFIXES:
+                    response = await api.post(f"{prefix}/me", json={"name": "Nobody"})
+                    assert response.status_code == 401 and response.json() == {"detail": "Sign in first."}
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_profile_refuses_unknown_fields(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member")
+        async with api_client(app, token=await sign_in(user)) as api:
+            for body in ({"role": "owner"}, {"email": "other@example.test"}, {"name": "Kit", "free_pages_used": 0}, {"id": "1"}):
+                response = await api.post("/auth/me", json=body)
+                assert response.status_code == 422, body
+            assert (await api.post("/auth/me", json={"default_visibility": "friends"})).status_code == 422
+            assert (await api.post("/auth/me", json={"welcomed": "maybe"})).status_code == 422
+        row = await stored(user)
+        assert (row.role, row.email, row.name) == ("member", "reader@example.test", "Sample Reader")
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_sign_out_makes_the_cookie_useless(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import Session
+        from app.main import app
+
+        user = await make_user("member")
+        token, other_token = await sign_in(user), await sign_in(user)
+        async with api_client(app, token=token) as api:
+            assert (await api.get("/auth/me")).json()["user"] is not None
+            response = await api.post("/auth/signout")
+            assert response.status_code == 200 and response.json() == {"ok": True}
+            cleared = cookies_of(response)["ps_session"]
+            assert cleared["max-age"] == "0" and cleared.value == "" and cleared["path"] == "/"
+        async with api_client(app, token=token) as old:  # the browser that still holds the old token
+            assert (await old.get("/auth/me")).json()["user"] is None
+            assert (await old.post("/api/auth/me", json={"name": "Late"})).status_code == 401
+        async with api_client(app, token=other_token) as other:  # another device stays signed in
+            assert (await other.get("/auth/me")).json()["user"] is not None
+        assert await Session.find_all().count() == 1
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_sign_out_as_a_guest_gives_the_same_answer(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        for token in (None, "not-a-token"):
+            async with api_client(app, token=token) as api:
+                for prefix in _PREFIXES:
+                    response = await api.post(f"{prefix}/signout")
+                    assert response.status_code == 200 and response.json() == {"ok": True}
+                    assert cookies_of(response)["ps_session"]["max-age"] == "0"
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_sign_out_needs_an_allowed_origin(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import Session
+        from app.main import app
+
+        user = await make_user("member")
+        token = await sign_in(user)
+        async with api_client(app, token=token, origin="https://evil.example.test") as api:
+            assert (await api.post("/auth/signout")).status_code == 403
+        assert await Session.find_all().count() == 1  # the session survived
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_secure_cookies_use_the_host_prefixed_name(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("owner")
+        token = await sign_in(user)
+        async with api_client(app, token=token) as api:
+            me = await api.get("/auth/me")
+            assert me.json()["user"]["id"] == str(user.id)
+            assert cookies_of(me)["__Host-ps_session"].value == token
+            out = await api.post("/auth/signout")
+            assert cookies_of(out)["__Host-ps_session"]["max-age"] == "0"
+
+    _run(monkeypatch, tmp_path, scenario, COOKIE_SECURE="true")

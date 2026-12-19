@@ -13,17 +13,26 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Optional
+from typing import Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict
 from starlette.responses import RedirectResponse
 
-from app import accounts, google
-from app.documents import AuthFlow, as_utc, utcnow
-from app.sessions import create_session, flow_cookie_name, set_session_cookie
+from app import access, accounts, google
+from app.documents import AuthFlow, User, as_utc, utcnow
+from app.sessions import (
+    clear_session_cookie,
+    create_session,
+    end_session,
+    flow_cookie_name,
+    session_cookie_name,
+    set_session_cookie,
+)
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -133,3 +142,87 @@ async def callback(
     if outcome.word == "ok" and outcome.session_token:
         set_session_cookie(response, outcome.session_token)
     return response
+
+
+# --- who am I, profile, sign out ---
+
+_NAME_MAX = 40
+_NAME_SENTENCE = "A name has 1 to 40 characters."
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+@router.get("/me")
+async def me(request: Request, response: Response) -> dict:
+    """Who is asking. A guest, or a dead cookie, is `user: null` (never an error). A signed-in person gets
+    the session cookie sent again, so its 30 days run from today."""
+    user = await access.current_user(request)
+    settings = get_settings()
+    response.headers["Cache-Control"] = "no-store"
+    token = request.cookies.get(session_cookie_name())
+    if user is not None and token:
+        set_session_cookie(response, token)
+    return {
+        "user": accounts.user_view(user, utcnow()) if user is not None else None,
+        "signup": settings.signup_mode,
+        "google": settings.google_configured,
+        "can_make": access.can_make(user),
+    }
+
+
+class ProfileBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = None
+    handle: Optional[str] = None
+    default_visibility: Optional[Literal["public", "private"]] = None
+    welcomed: Optional[bool] = None
+
+
+def _clean_name(raw: str) -> str:
+    name = raw.strip()
+    if not name or len(name) > _NAME_MAX or _CONTROL.search(name):
+        raise HTTPException(status_code=422, detail=_NAME_SENTENCE)
+    return name
+
+
+@router.post("/me")
+async def update_profile(body: ProfileBody, request: Request, response: Response) -> dict:
+    """Change the name, handle, default visibility or welcomed flag. Every field is checked before anything
+    is written, so a refused one leaves the person exactly as they were."""
+    user = access.require_user(await access.current_user(request))
+    response.headers["Cache-Control"] = "no-store"
+    now = utcnow()
+    name = _clean_name(body.name) if body.name is not None else None
+    handle = accounts.normalize_handle(body.handle) if body.handle is not None else None
+    if handle is not None:
+        problem = accounts.handle_problem(handle)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
+        try:
+            await accounts.change_handle(user, handle, now)
+        except accounts.HandleError as error:
+            raise HTTPException(status_code=422, detail=error.reason) from None
+    changes: dict = {}
+    if name is not None:
+        changes["name"] = name
+    if body.default_visibility is not None:
+        changes["default_visibility"] = body.default_visibility
+    if body.welcomed is not None:
+        changes["welcomed"] = body.welcomed
+    if handle is not None:
+        changes["welcomed"] = True  # choosing a handle is what the welcome step asks for
+    if changes:
+        await User.get_motor_collection().update_one({"_id": user.id}, {"$set": changes})
+    fresh = await User.get(user.id)
+    if fresh is None:  # the account was deleted meanwhile
+        raise HTTPException(status_code=401, detail="Sign in first.")
+    return accounts.user_view(fresh, now)
+
+
+@router.post("/signout")
+async def sign_out(request: Request, response: Response) -> dict:
+    """End this browser's session and drop the cookie. A guest gets the same answer."""
+    await end_session(request.cookies.get(session_cookie_name()))
+    clear_session_cookie(response)
+    response.headers["Cache-Control"] = "no-store"
+    return {"ok": True}
