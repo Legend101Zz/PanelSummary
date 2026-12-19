@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from pymongo.errors import DuplicateKeyError
@@ -65,16 +65,26 @@ def handle_seed(name: str) -> str:
     return seed
 
 
+async def _handle_taken(handle: str) -> bool:
+    return await User.find_one(User.handle == handle) is not None
+
+
 async def free_handle(seed: str) -> str:
-    """The seed if nobody has it, else the seed with 2 to 4 random digits, until one is free."""
+    """A handle nobody has: the seed, or the seed with 2 to 4 random digits, always 3 to 20 characters.
+
+    The seed is normalised first. A seed that is not a valid handle (too short, too long, characters
+    outside a-z 0-9 _, reserved) is replaced by "reader". When digits are added the seed is cut to 16
+    characters, so the result still fits in 20."""
+    seed = normalize_handle(seed)
     if handle_problem(seed):
         seed = "reader"
-    if not await User.find_one(User.handle == seed):
+    if not await _handle_taken(seed):
         return seed
+    base = seed[:_SEED_MAX]
     while True:
         digits = "".join(secrets.choice("0123456789") for _ in range(secrets.choice((2, 3, 4))))
-        candidate = seed + digits
-        if not await User.find_one(User.handle == candidate):
+        candidate = base + digits
+        if not await _handle_taken(candidate):
             return candidate
 
 
@@ -88,10 +98,11 @@ def _utc(moment: datetime) -> datetime:
     return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
 
 
-def _change_allowed_from(user: User) -> datetime | None:
+def _change_allowed_on(user: User) -> date | None:
+    """The UTC date from which the handle may change again (None: never changed). The whole day counts."""
     if user.handle_changed_at is None:
         return None
-    return _utc(user.handle_changed_at) + timedelta(days=HANDLE_CHANGE_DAYS)
+    return (_utc(user.handle_changed_at) + timedelta(days=HANDLE_CHANGE_DAYS)).date()
 
 
 async def change_handle(user: User, raw: str, now: datetime) -> None:
@@ -101,24 +112,24 @@ async def change_handle(user: User, raw: str, now: datetime) -> None:
     problem = handle_problem(handle)
     if problem:
         raise HandleError(problem)
-    allowed_from = _change_allowed_from(user)
-    if allowed_from is not None and _utc(now) < allowed_from:
-        raise HandleError(f"You can change your handle again on {allowed_from.day} {_MONTHS[allowed_from.month - 1]} {allowed_from.year}.")
-    if await User.find_one(User.handle == handle):
+    allowed_on = _change_allowed_on(user)
+    if allowed_on is not None and _utc(now).date() < allowed_on:
+        raise HandleError(f"You can change your handle again on {allowed_on.day} {_MONTHS[allowed_on.month - 1]} {allowed_on.year}.")
+    if await _handle_taken(handle):
         raise HandleError("This handle is taken.")
-    previous = (user.handle, user.handle_changed_at)
-    user.handle = handle
-    user.handle_changed_at = _utc(now)
+    changed_at = _utc(now)
     try:
-        await user.save()
-    except DuplicateKeyError:  # someone took it between the check and the save
-        user.handle, user.handle_changed_at = previous
+        # Only these two fields are written, so a stale object never overwrites the rest of the person.
+        await User.get_motor_collection().update_one({"_id": user.id}, {"$set": {"handle": handle, "handle_changed_at": changed_at}})
+    except DuplicateKeyError:  # someone took it between the check and the write
         raise HandleError("This handle is taken.") from None
+    user.handle = handle
+    user.handle_changed_at = changed_at
 
 
 def user_view(user: User, now: datetime) -> dict:
-    allowed_from = _change_allowed_from(user)
-    can_change_on = allowed_from.date().isoformat() if allowed_from is not None and _utc(now) < allowed_from else None
+    allowed_on = _change_allowed_on(user)
+    can_change_on = allowed_on.isoformat() if allowed_on is not None and _utc(now).date() < allowed_on else None
     return {
         "id": str(user.id),
         "name": user.name,

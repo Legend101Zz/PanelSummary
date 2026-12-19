@@ -31,6 +31,8 @@ from test_preflight import _env, needs_mongo
 
 LENGTH_SENTENCE = "A handle has 3 to 20 characters: letters a to z, numbers and _."
 START = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+DAY_29_LATE = datetime(2027, 1, 18, 23, 59, tzinfo=timezone.utc)
+DAY_30_START = datetime(2027, 1, 19, 0, 0, tzinfo=timezone.utc)
 
 
 def _run(monkeypatch, tmp_path, scenario, **env):
@@ -58,7 +60,15 @@ def _run(monkeypatch, tmp_path, scenario, **env):
 # --- settings ---
 
 
-def test_sign_in_settings_defaults():
+SIGN_IN_VARIABLES = (
+    "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI", "WEB_ORIGIN",
+    "OWNER_EMAIL", "SIGNUP_MODE", "COOKIE_SECURE", "API_DOCS",
+)  # fmt: skip
+
+
+def test_sign_in_settings_defaults(monkeypatch):
+    for name in SIGN_IN_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
     s = Settings(_env_file=None)
     assert s.google_client_id == "" and s.google_client_secret == ""
     assert s.google_redirect_uri == "http://localhost:8000/api/auth/google/callback"
@@ -70,6 +80,20 @@ def test_sign_in_settings_defaults():
     assert s.google_configured is False
     assert Settings(_env_file=None, google_client_id="id").google_configured is False
     assert Settings(_env_file=None, google_client_id="id", google_client_secret="secret").google_configured is True
+
+
+def test_sign_in_settings_read_the_environment(monkeypatch):
+    for name in SIGN_IN_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("COOKIE_SECURE", "false")
+    monkeypatch.setenv("API_DOCS", "true")
+    monkeypatch.setenv("SIGNUP_MODE", "open")
+    monkeypatch.setenv("OWNER_EMAIL", "owner@example.test")
+    s = Settings(_env_file=None)
+    assert s.cookie_secure is False
+    assert s.api_docs is True
+    assert s.signup_mode == "open"
+    assert s.owner_email == "owner@example.test"
 
 
 # --- pure rules ---
@@ -160,6 +184,30 @@ def test_free_handle_skips_a_taken_one(tmp_path, monkeypatch):
 
 
 @needs_mongo
+def test_free_handle_always_fits_and_is_free(tmp_path, monkeypatch):
+    async def scenario():
+        from app.documents import User
+
+        assert await free_handle("a" * 20) == "a" * 20  # a free seed of 20 is returned as it is
+        await make_user(email="x20@example.test", handle="a" * 20)
+        handle = await free_handle("a" * 20)  # taken: cut so that the digits still fit in 20
+        assert len(handle) <= 20 and handle_problem(handle) is None and handle.startswith("a" * 16)
+        assert await free_handle(" @Fresh_Name ") == "fresh_name"  # the seed is normalised first
+        for bad in ("naïve", "ab", "admin", "Has Space"):  # a seed that cannot be a handle becomes "reader"
+            assert await free_handle(bad) == "reader"
+        await make_user(email="r@example.test", handle="reader")
+        for number in range(200):
+            seed = ("a" * 20, "reader", "Sample", "x" * 17, "naïve")[number % 5]
+            handle = await free_handle(seed)
+            assert len(handle) <= 20 and handle_problem(handle) is None
+            assert await User.find_one(User.handle == handle) is None
+            if number % 2 == 0:  # keep taking them, so later calls meet many taken handles
+                await make_user(email=f"n{number}@example.test", handle=handle)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_two_users_cannot_share_a_handle_or_an_email(tmp_path, monkeypatch):
     async def scenario():
         await make_user()
@@ -219,12 +267,13 @@ def test_change_handle(tmp_path, monkeypatch):
             with pytest.raises(HandleError) as same_day:
                 await change_handle(person, "sample_three", START)
             assert same_day.value.reason == "You can change your handle again on 19 January 2027."
-            with pytest.raises(HandleError) as day_29:
-                await change_handle(person, "sample_three", START + timedelta(days=29, hours=23))
+            with pytest.raises(HandleError) as day_29:  # 23:59 on day 29 is still too early
+                await change_handle(person, "sample_three", DAY_29_LATE)
             assert day_29.value.reason == "You can change your handle again on 19 January 2027."
         assert (await User.get(user.id)).handle == "sample_two"
 
-        day_30 = START + timedelta(days=30)
+        assert user_view(stored, DAY_29_LATE)["handle_can_change_on"] == "2027-01-19"
+        day_30 = DAY_30_START  # the whole day counts: 00:00 on day 30 is allowed
         assert user_view(stored, day_30)["handle_can_change_on"] is None
         with pytest.raises(HandleError) as taken:
             await change_handle(stored, "sample_owner", day_30)
@@ -246,9 +295,62 @@ def test_change_handle(tmp_path, monkeypatch):
     _run(monkeypatch, tmp_path, scenario)
 
 
-def test_change_handle_accepts_a_naive_date_read_back(monkeypatch):
+@needs_mongo
+def test_change_handle_accepts_naive_dates(tmp_path, monkeypatch):
     # A driver that is not told to return aware datetimes gives naive ones: they are UTC.
-    from app.documents import User
+    async def scenario():
+        from app.documents import User
 
-    user = User.model_construct(handle="sample", handle_changed_at=datetime(2026, 12, 20, 12, 0), id=None)
-    assert user_view(user, START)["handle_can_change_on"] == "2027-01-19"
+        user = await make_user()
+        user.handle_changed_at = datetime(2026, 12, 20, 12, 0)  # naive
+        assert user_view(user, DAY_29_LATE.replace(tzinfo=None))["handle_can_change_on"] == "2027-01-19"
+        with pytest.raises(HandleError) as early:
+            await change_handle(user, "sample_two", DAY_29_LATE.replace(tzinfo=None))  # naive now too
+        assert early.value.reason == "You can change your handle again on 19 January 2027."
+        await change_handle(user, "sample_two", DAY_30_START.replace(tzinfo=None))
+        assert user.handle == "sample_two"
+        assert (await User.get(user.id)).handle == "sample_two"
+        assert user_view(user, DAY_30_START.replace(tzinfo=None))["handle_can_change_on"] == "2027-02-18"
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_change_handle_race_is_a_plain_refusal(tmp_path, monkeypatch):
+    async def scenario():
+        from app import accounts
+        from app.documents import User
+
+        user = await make_user()
+        await make_user("owner")  # already holds "sample_owner"
+
+        async def missed(handle):  # the check runs before the other person's save: it finds nothing
+            return False
+
+        monkeypatch.setattr(accounts, "_handle_taken", missed)
+        with pytest.raises(HandleError) as lost:
+            await change_handle(user, "sample_owner", START)
+        assert lost.value.reason == "This handle is taken."
+        assert (await User.get(user.id)).handle == "sample"
+        assert (await User.get(user.id)).handle_changed_at is None
+        assert user.handle == "sample" and user.handle_changed_at is None
+
+        await change_handle(user, "sample_two", START)  # a free handle still works through the same path
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_change_handle_writes_only_its_two_fields(tmp_path, monkeypatch):
+    async def scenario():
+        from app.documents import User
+
+        stale = await make_user()
+        other = await User.get(stale.id)
+        other.welcomed = True
+        await other.save()
+        await change_handle(stale, "sample_two", START)  # `stale` still says welcomed=False
+        stored = await User.get(stale.id)
+        assert stored.handle == "sample_two" and stored.welcomed is True
+
+    _run(monkeypatch, tmp_path, scenario)
