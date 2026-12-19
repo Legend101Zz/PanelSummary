@@ -48,6 +48,7 @@ describe("the API client sends the session", () => {
 describe("signInUrl", () => {
   it("encodes the page to come back to", () => {
     expect(signInUrl("/books/a?x=1")).toBe(`${API_URL}/auth/google/start?next=%2Fbooks%2Fa%3Fx%3D1`);
-    expect(signInUrl("/books/a?x=1").endsWith("next=%2Fbooks%2Fa%3Fx%3D1")).toBe(true);
+    expect(signInUrl("/")).toBe(`${API_URL}/auth/google/start?next=%2F`);
+    expect(signInUrl("/books/a?x=1").startsWith(`${API_URL}/auth/google/start?next=`)).toBe(true);
   });
 });

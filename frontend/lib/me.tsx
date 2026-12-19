@@ -37,6 +37,13 @@ export function meLoader(report: (state: MeData) => void) {
   };
 }
 
+/** Run `run` the first time only for this flag. A ref keeps its value across React StrictMode's dev remount, so an effect that uses this loads once per provider. */
+export function startOnce(flag: { current: boolean }, run: () => void): void {
+  if (flag.current) return;
+  flag.current = true;
+  run();
+}
+
 const MeContext = createContext<MeState>({ ...LOADING, refresh: async () => {} });
 
 /** Loads who is signed in once, when the page opens. `value` is for tests: it is used as it is and nothing is loaded. */
@@ -46,9 +53,10 @@ export function MeProvider({ children, value }: { children?: ReactNode; value?: 
   loader.current ??= meLoader(setData);
   const refresh = useMemo(() => () => loader.current!.refresh(), []);
 
+  const started = useRef(false);
   useEffect(() => {
     if (value) return;
-    void refresh();
+    startOnce(started, () => void refresh());
   }, [value, refresh]);
 
   const state = useMemo<MeState>(() => value ?? { ...data, refresh }, [value, data, refresh]);

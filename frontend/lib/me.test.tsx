@@ -6,7 +6,7 @@ import type { Me, MeUser } from "@/lib/api";
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), getMe: vi.fn() }));
 
 import { getMe } from "@/lib/api";
-import { MeProvider, loadMe, meLoader, useMe, type MeData, type MeState } from "@/lib/me";
+import { MeProvider, loadMe, meLoader, startOnce, useMe, type MeData, type MeState } from "@/lib/me";
 
 const getMeMock = vi.mocked(getMe);
 
@@ -81,6 +81,25 @@ describe("the loader behind the provider", () => {
     await slow;
     expect(seen).toHaveLength(1);
     expect(seen[0].user?.handle).toBe("sample_owner");
+  });
+});
+
+describe("startOnce", () => {
+  it("runs the first time and never again for the same flag (a StrictMode remount keeps the flag)", () => {
+    const flag = { current: false };
+    const run = vi.fn();
+    startOnce(flag, run);
+    startOnce(flag, run);
+    startOnce(flag, run);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(flag.current).toBe(true);
+  });
+
+  it("another flag (another provider) runs again", () => {
+    const run = vi.fn();
+    startOnce({ current: false }, run);
+    startOnce({ current: false }, run);
+    expect(run).toHaveBeenCalledTimes(2);
   });
 });
 

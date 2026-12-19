@@ -105,3 +105,112 @@ def test_the_rows_are_what_the_server_writes_and_reads(seed, monkeypatch, tmp_pa
         assert set(seeded) == set(made) and set(seeded_session) == set(made_session)
 
     run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_fixseed", COOKIE_SECURE="false")
+
+
+# --- the insert path itself (sync pymongo, a throwaway database on the test MongoDB) ---
+
+
+def _run_insert(seed, monkeypatch, tmp_path, *, db_name, as_fixture):
+    """Run `insert` with an empty shelf against the test MongoDB. With as_fixture the seed is told that this
+    database is THE fixture one (its checks read the module's names when they run); the token file goes to tmp_path."""
+    from test_preflight import MONGO_URL
+
+    target = tmp_path / ".dev" / "fixture-sessions.json"
+    monkeypatch.setenv("MONGODB_URL", MONGO_URL)
+    monkeypatch.setenv("DB_NAME", db_name)
+    monkeypatch.setattr(seed, "SESSIONS_FILE", target)
+    if as_fixture:
+        monkeypatch.setattr(seed, "FIXTURE_URL", MONGO_URL)
+        monkeypatch.setattr(seed, "FIXTURE_DB", db_name)
+    seed.insert({"storage_dir": str(tmp_path / "storage"), "books": []})
+    return target
+
+
+def _drop(db_name):
+    from pymongo import MongoClient
+
+    from test_preflight import MONGO_URL
+
+    client = MongoClient(MONGO_URL)
+    try:
+        client.drop_database(db_name)
+    finally:
+        client.close()
+
+
+@needs_mongo
+def test_insert_writes_the_token_file_and_the_rows_it_names(seed, monkeypatch, tmp_path, capsys):
+    import uuid
+
+    from pymongo import MongoClient
+
+    from bson import ObjectId
+
+    from app.sessions import token_id
+    from test_preflight import MONGO_URL
+
+    db_name = f"ps_fixseed_{uuid.uuid4().hex[:8]}"
+    try:
+        target = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=True)
+        capsys.readouterr()
+        assert stat.S_IMODE(os.stat(target).st_mode) == 0o600
+        written = json.loads(target.read_text())
+        assert set(written) == {"cookie", "owner", "member"} and written["cookie"] == "ps_session"
+
+        client = MongoClient(MONGO_URL, tz_aware=True)
+        try:
+            db = client[db_name]
+            for role, handle in (("owner", "sample_owner"), ("member", "sample")):
+                session = db["sessions"].find_one({"_id": token_id(written[role])})
+                person = db["users"].find_one({"_id": ObjectId(session["user_id"])})
+                assert (person["handle"], person["role"], person["welcomed"]) == (handle, role, True)
+            assert db["users"].count_documents({}) == 2 and db["sessions"].count_documents({}) == 2
+        finally:
+            client.close()
+
+        # a second run makes fresh tokens, rewrites the file (also when it was loosened) and keeps two rows each
+        target.chmod(0o644)
+        again = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=True)
+        capsys.readouterr()
+        rewritten = json.loads(again.read_text())
+        assert rewritten["owner"] != written["owner"] and rewritten["member"] != written["member"]
+        assert stat.S_IMODE(os.stat(again).st_mode) == 0o600
+        client = MongoClient(MONGO_URL)
+        try:
+            assert client[db_name]["sessions"].count_documents({}) == 2 and client[db_name]["users"].count_documents({}) == 2
+        finally:
+            client.close()
+    finally:
+        _drop(db_name)
+
+
+@needs_mongo
+def test_insert_into_a_launch_t5_database_writes_no_token_file(seed, monkeypatch, tmp_path, capsys):
+    import uuid
+
+    from pymongo import MongoClient
+
+    from test_preflight import MONGO_URL
+
+    db_name = f"launch_t5_{uuid.uuid4().hex[:8]}"
+    try:
+        target = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=False)
+        capsys.readouterr()
+        assert not target.exists() and not target.parent.exists()
+        client = MongoClient(MONGO_URL)
+        try:
+            assert client[db_name]["users"].count_documents({}) == 2  # the people are there, the file is not
+        finally:
+            client.close()
+    finally:
+        _drop(db_name)
+
+
+def test_insert_still_refuses_any_other_database(seed, monkeypatch, tmp_path):
+    target = tmp_path / ".dev" / "fixture-sessions.json"
+    monkeypatch.setattr(seed, "SESSIONS_FILE", target)
+    monkeypatch.setenv("MONGODB_URL", "mongodb://127.0.0.1:27028")
+    monkeypatch.setenv("DB_NAME", "panelsummary")
+    with pytest.raises(SystemExit):
+        seed.insert({"storage_dir": str(tmp_path), "books": []})
+    assert not target.exists()
