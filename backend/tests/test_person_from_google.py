@@ -370,3 +370,31 @@ def test_a_member_claim_of_a_row_without_google_id_is_closed_in_owner_mode(monke
         assert (await all_users())[0].id == row.id
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_google_name_with_control_characters_and_a_lone_surrogate_is_stored_cleaned(monkeypatch, tmp_path):
+    async def scenario():
+        from app.accounts import valid_name
+        from app.documents import User
+
+        first = await person(sub="s1", email="a@example.test", name="  Ka\x07te\ud83d Reader\x7f ")
+        assert first.user.name == "Kate Reader" and (await User.get(first.user.id)).name == "Kate Reader"
+        only_bad = await person(sub="s2", email="b@example.test", name="\x00\ud800\x1f")
+        assert only_bad.user.name == "Reader"
+        for result in (first, only_bad):  # whatever is stored passes the profile rule
+            assert valid_name((await User.get(result.user.id)).name) == result.user.name
+
+    _run(monkeypatch, tmp_path, scenario, SIGNUP_MODE="open")
+
+
+@needs_mongo
+def test_a_claimed_row_with_an_empty_name_takes_a_cleaned_google_name(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import User
+
+        row = await make_user("owner", name="  ", handle="sample_owner")
+        await person(sub="sub-owner", email="owner@example.test", name="Own\x07er\ud83d")
+        assert (await User.get(row.id)).name == "Owner"
+
+    _run(monkeypatch, tmp_path, scenario)

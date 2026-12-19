@@ -1214,3 +1214,22 @@ def test_secure_cookies_use_the_host_prefixed_name(monkeypatch, tmp_path):
             assert cookies_of(out)["__Host-ps_session"]["max-age"] == "0"
 
     _run(monkeypatch, tmp_path, scenario, COOKIE_SECURE="true")
+
+
+@needs_mongo
+@pytest.mark.parametrize("escaped", ["ab\\ud83dc", "\\udc00", "x\\ud800", "\\ud83d"])
+def test_profile_refuses_a_name_the_database_cannot_store(monkeypatch, tmp_path, escaped):
+    # A browser's JSON.stringify sends a half emoji as a lone surrogate escape. The refusal must come before
+    # anything is written: the good handle must not land, and the free handle change must not be burnt.
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("member")
+        before = (await stored(user)).model_dump()
+        raw = ('{"handle": "new_handle", "name": "' + escaped + '"}').encode("ascii")
+        async with api_client(app, token=await sign_in(user)) as api:
+            response = await api.post("/auth/me", content=raw, headers={"Content-Type": "application/json"})
+        assert response.status_code == 422 and response.json() == {"detail": _NAME_SENTENCE}
+        assert (await stored(user)).model_dump() == before
+
+    _run(monkeypatch, tmp_path, scenario)

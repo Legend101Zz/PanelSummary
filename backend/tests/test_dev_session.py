@@ -36,7 +36,6 @@ def _refusal(url, environ=ON):
         "mongodb://localhost:27028",
         "mongodb://localhost",
         "mongodb://localhost:27028/panelsummary",
-        "mongodb://127.0.0.1:27017/?directConnection=true",
     ],
 )
 def test_a_local_database_with_the_switch_is_allowed(url):
@@ -105,6 +104,22 @@ def test_refused_for_a_list_of_hosts(url):
 
 @pytest.mark.parametrize(
     "url",
+    [
+        "mongodb://127.0.0.1:27017/?replicaSet=x",
+        "mongodb://localhost/db?directConnection=false",
+        "mongodb://localhost:27028/?directConnection=true",
+        "mongodb://127.0.0.1:27017/db?authSource=admin&tls=false",
+        "mongodb://127.0.0.1/?",
+        "mongodb://127.0.0.1?replicaSet=x",
+    ],
+)
+def test_refused_for_a_database_with_options(url):
+    sentence = _refusal(url)
+    assert sentence and "\n" not in sentence
+
+
+@pytest.mark.parametrize(
+    "url",
     ["mongodb+srv://localhost", "mongodb+srv://127.0.0.1", "MONGODB://127.0.0.1", "http://127.0.0.1:27017", "127.0.0.1:27017", "tcp://localhost"],
 )
 def test_refused_for_another_kind_of_address(url):
@@ -167,6 +182,29 @@ def test_a_taken_sample_handle_gets_another(monkeypatch, tmp_path):
         assert row.handle != "sample" and row.handle.startswith("sample")
 
     run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_devsession", COOKIE_SECURE="false")
+
+
+@pytest.fixture(autouse=True)
+def _fresh_settings(monkeypatch):
+    """No test leaves a cached Settings (or a database client) behind for the next one."""
+    from app import db as db_module
+    from app.settings import get_settings
+
+    yield
+    get_settings.cache_clear()
+    db_module._client = None
+
+
+def _block_database(monkeypatch):
+    """Any attempt to open a database connection fails the test."""
+    from app import db as db_module
+
+    def no_connection(*_args, **_kwargs):
+        raise AssertionError("the database was touched before the check")
+
+    monkeypatch.setattr("app.dev_session.init_db", no_connection, raising=False)
+    monkeypatch.setattr(db_module, "init_db", no_connection)
+    monkeypatch.setattr(db_module, "AsyncIOMotorClient", no_connection)
 
 
 def _main_env(monkeypatch, tmp_path, db_name, url=None, **extra):
@@ -266,10 +304,10 @@ def test_the_token_in_the_file_signs_in(monkeypatch, tmp_path, capsys):
         ("mongodb://db.example.test:27017", {"DEV_SESSIONS": "1"}),
         ("mongodb+srv://localhost", {"DEV_SESSIONS": "1"}),
         ("mongodb://127.0.0.1:27017,db.example.test", {"DEV_SESSIONS": "1"}),
+        ("mongodb://127.0.0.1:27017/?replicaSet=x", {"DEV_SESSIONS": "1"}),
     ],
 )
 def test_a_refusal_is_one_plain_line_exit_2_and_no_connection(monkeypatch, tmp_path, capsys, url, extra):
-    from app import db as db_module
     from app.dev_session import main
 
     _main_env(monkeypatch, tmp_path, f"ps_devmain_{uuid.uuid4().hex[:8]}", url=url)
@@ -277,12 +315,7 @@ def test_a_refusal_is_one_plain_line_exit_2_and_no_connection(monkeypatch, tmp_p
     for key, value in extra.items():
         monkeypatch.setenv(key, value)
 
-    def no_connection(*_args, **_kwargs):
-        raise AssertionError("the database was touched before the check")
-
-    monkeypatch.setattr("app.dev_session.init_db", no_connection, raising=False)
-    monkeypatch.setattr(db_module, "init_db", no_connection)
-    monkeypatch.setattr(db_module, "AsyncIOMotorClient", no_connection)
+    _block_database(monkeypatch)
     out = tmp_path / "session.json"
     assert main(["owner", "--out", str(out)]) == 2
     captured = capsys.readouterr()
@@ -296,6 +329,7 @@ def test_a_refusal_does_not_make_the_folder(monkeypatch, tmp_path, capsys):
 
     _main_env(monkeypatch, tmp_path, "ps_devmain_unused", url="mongodb://db.example.test:27017")
     monkeypatch.delenv("DEV_SESSIONS", raising=False)
+    _block_database(monkeypatch)
     out = tmp_path / "folder" / "session.json"
     assert main(["owner", "--out", str(out)]) == 2
     capsys.readouterr()

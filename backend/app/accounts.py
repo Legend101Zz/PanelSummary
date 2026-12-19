@@ -26,6 +26,11 @@ RESERVED_HANDLES = frozenset(
     }
 )  # fmt: skip
 
+NAME_MAX = 40
+NAME_SENTENCE = "A name has 1 to 40 characters."
+# Control characters, and lone surrogates (half an emoji, which a browser can send and no database can store).
+_BAD_NAME_CHARACTER = re.compile("[\x00-\x1f\x7f\ud800-\udfff]")
+
 _HANDLE = re.compile(r"[a-z0-9_]{3,20}")
 _WORD = re.compile(r"[A-Za-z0-9]+")
 _LENGTH_SENTENCE = "A handle has 3 to 20 characters: letters a to z, numbers and _."
@@ -43,6 +48,22 @@ class HandleError(Exception):
     def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
+
+
+def valid_name(raw: str) -> str | None:
+    """THE name rule, for the profile: the trimmed name when it has 1 to 40 characters and none of them is a
+    control character or a lone surrogate; otherwise None (the caller says NAME_SENTENCE)."""
+    name = raw.strip()
+    if not name or len(name) > NAME_MAX or _BAD_NAME_CHARACTER.search(name):
+        return None
+    return name
+
+
+def clean_name(raw: Optional[str]) -> str:
+    """A name from Google, made to pass `valid_name`: bad characters are dropped first, then the name is
+    trimmed and cut to 40 characters. Nothing left means "Reader"."""
+    name = _BAD_NAME_CHARACTER.sub("", raw or "").strip()[:NAME_MAX].strip()
+    return name or "Reader"
 
 
 def normalize_handle(raw: str) -> str:
@@ -110,6 +131,10 @@ def _change_allowed_on(user: User) -> date | None:
     return (as_utc(user.handle_changed_at) + timedelta(days=HANDLE_CHANGE_DAYS)).date()
 
 
+def _cooldown_sentence(allowed_on: date) -> str:
+    return f"You can change your handle again on {allowed_on.day} {_MONTHS[allowed_on.month - 1]} {allowed_on.year}."
+
+
 async def change_handle(user: User, raw: str, now: datetime) -> None:
     handle = normalize_handle(raw)
     if handle == user.handle:
@@ -119,17 +144,28 @@ async def change_handle(user: User, raw: str, now: datetime) -> None:
         raise HandleError(problem)
     allowed_on = _change_allowed_on(user)
     if allowed_on is not None and as_utc(now).date() < allowed_on:
-        raise HandleError(f"You can change your handle again on {allowed_on.day} {_MONTHS[allowed_on.month - 1]} {allowed_on.year}.")
+        raise HandleError(_cooldown_sentence(allowed_on))
     if await _handle_taken(handle):
         raise HandleError("This handle is taken.")
     changed_at = as_utc(now)
     try:
         # Only these two fields are written, so a stale object never overwrites the rest of the person.
-        result = await User.get_motor_collection().update_one({"_id": user.id}, {"$set": {"handle": handle, "handle_changed_at": changed_at}})
+        # The filter holds the change date this check was made on: if another change landed since, nothing
+        # matches, and two changes sent at once cannot both pass the 30-day rule.
+        result = await User.get_motor_collection().update_one(
+            {"_id": user.id, "handle_changed_at": user.handle_changed_at},
+            {"$set": {"handle": handle, "handle_changed_at": changed_at}},
+        )
     except DuplicateKeyError:  # someone took it between the check and the write
         raise HandleError("This handle is taken.") from None
-    if result.matched_count == 0:  # the account was deleted meanwhile; the object is left as it was
-        raise HandleError("This account no longer exists.")
+    if result.matched_count == 0:
+        row = await User.get(user.id)
+        if row is None:  # the account was deleted meanwhile; the object is left as it was
+            raise HandleError("This account no longer exists.")
+        allowed_on = _change_allowed_on(row)  # another change won: this person is now inside the 30 days
+        if allowed_on is not None and as_utc(now).date() < allowed_on:
+            raise HandleError(_cooldown_sentence(allowed_on))
+        raise HandleError("Your account just changed. Try again.")
     user.handle = handle
     user.handle_changed_at = changed_at
 
@@ -148,7 +184,6 @@ class SignInResult:
 
 _CLOSED = SignInResult("closed")
 _REFUSED = SignInResult("refused")
-_NAME_MAX = 40
 _HANDLE_TRIES = 4  # the first try and three retries
 
 
@@ -191,17 +226,13 @@ async def _claim(user: User, claims: GoogleClaims, role: str, picture: Optional[
     if picture is not None:
         changes["picture_url"] = picture
     if not user.name.strip():
-        changes["name"] = _clean_name(claims.name)
+        changes["name"] = clean_name(claims.name)
     try:
         # the filter makes it one-way: a row that got a Google id in the meantime is not taken over
         result = await User.get_motor_collection().update_one({"_id": user.id, "google_sub": None}, {"$set": changes})
     except DuplicateKeyError:
         return None
     return await User.get(user.id) if result.matched_count else None
-
-
-def _clean_name(raw: str) -> str:
-    return (raw or "").strip()[:_NAME_MAX].strip() or "Reader"
 
 
 async def person_from_google(claims: GoogleClaims, now: datetime) -> SignInResult:
@@ -224,7 +255,7 @@ async def person_from_google(claims: GoogleClaims, now: datetime) -> SignInResul
         return _gate(await _refresh(user, email, picture))
     if get_settings().signup_mode != "open" and role != "owner":
         return _CLOSED
-    name = _clean_name(claims.name)
+    name = clean_name(claims.name)
     for attempt in range(_HANDLE_TRIES):
         created = User(
             google_sub=claims.sub, email=email, name=name, picture_url=picture,

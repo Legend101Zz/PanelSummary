@@ -13,7 +13,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
-import re
 import secrets
 from dataclasses import dataclass
 from datetime import timedelta
@@ -146,11 +145,6 @@ async def callback(
 
 # --- who am I, profile, sign out ---
 
-_NAME_MAX = 40
-_NAME_SENTENCE = "A name has 1 to 40 characters."
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-
-
 @router.get("/me")
 async def me(request: Request, response: Response) -> dict:
     """Who is asking. A guest, or a dead cookie, is `user: null` (never an error). A signed-in person gets
@@ -178,10 +172,10 @@ class ProfileBody(BaseModel):
     welcomed: Optional[bool] = None
 
 
-def _clean_name(raw: str) -> str:
-    name = raw.strip()
-    if not name or len(name) > _NAME_MAX or _CONTROL.search(name):
-        raise HTTPException(status_code=422, detail=_NAME_SENTENCE)
+def _checked_name(raw: str) -> str:
+    name = accounts.valid_name(raw)
+    if name is None:
+        raise HTTPException(status_code=422, detail=accounts.NAME_SENTENCE)
     return name
 
 
@@ -192,7 +186,7 @@ async def update_profile(body: ProfileBody, request: Request, response: Response
     user = access.require_user(await access.current_user(request))
     response.headers["Cache-Control"] = "no-store"
     now = utcnow()
-    name = _clean_name(body.name) if body.name is not None else None
+    name = _checked_name(body.name) if body.name is not None else None
     handle = accounts.normalize_handle(body.handle) if body.handle is not None else None
     if handle is not None:
         problem = accounts.handle_problem(handle)

@@ -3,9 +3,14 @@
 It makes (or finds) one of two sample people and starts a session for them, then writes the cookie token
 to a private file. It exists so a test browser or script can be signed in without Google.
 
-It refuses unless the switch ``DEV_SESSIONS=1`` is set AND the database is a single plain host on this
-machine with no user name or password. The check runs before any database connection is made, so a
-mistake can never put a session into a shared or real database. The token is never printed.
+It refuses unless ALL of these hold: the switch ``DEV_SESSIONS=1`` is set; the database address is
+``mongodb://`` with exactly one plain host, ``127.0.0.1`` or ``localhost`` (a port is fine); the address has
+no user name or password; and it has no options (nothing after a ``?``). The check runs before any
+database connection is made, and the token is never printed.
+
+What the check cannot see: a tunnel that makes a local port lead to another machine, and running the tool
+on a server whose own database listens locally without a password. Use it on a developer's machine, with
+a database you can lose.
 """
 
 from __future__ import annotations
@@ -44,13 +49,16 @@ def check_allowed(mongodb_url: str, environ: Mapping[str, str]) -> None:
     """Raise ``DevSessionRefused`` unless this is clearly a local test setup.
 
     All of these must hold: the switch DEV_SESSIONS is exactly "1"; the address starts with
-    ``mongodb://`` (not ``mongodb+srv``); the part before the first "/" is exactly one host, 127.0.0.1 or
-    localhost, with an optional port. That one pattern also refuses a user name or password (any "@"),
-    a list of hosts (a ","), and anything odd such as "?" or "#" before the path."""
+    ``mongodb://`` (not ``mongodb+srv``); there is no "?" anywhere (options such as replicaSet let the
+    driver follow other hosts); the part before the first "/" is exactly one host, 127.0.0.1 or localhost,
+    with an optional port. That one pattern also refuses a user name or password (any "@"), a list of
+    hosts (a ","), and anything odd such as "#" before the path."""
     if environ.get("DEV_SESSIONS") != "1":
         raise DevSessionRefused("Test sessions are off: set DEV_SESSIONS=1 to turn them on.")
     if not mongodb_url.startswith(_SCHEME):
         raise DevSessionRefused("Test sessions need a plain mongodb:// database address.")
+    if "?" in mongodb_url:
+        raise DevSessionRefused("Test sessions do not accept database options: remove everything from the ? on.")
     authority = mongodb_url[len(_SCHEME) :].split("/", 1)[0]
     if not _LOCAL_HOST.fullmatch(authority):
         raise DevSessionRefused(

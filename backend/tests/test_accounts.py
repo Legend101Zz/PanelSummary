@@ -19,12 +19,14 @@ from app.accounts import (
     RESERVED_HANDLES,
     HandleError,
     change_handle,
+    clean_name,
     free_handle,
     handle_problem,
     handle_seed,
     normalize_handle,
     role_for,
     user_view,
+    valid_name,
 )
 from app.settings import Settings
 from helpers import make_user
@@ -304,6 +306,7 @@ def test_change_handle_accepts_naive_dates(tmp_path, monkeypatch):
 
         user = await make_user()
         user.handle_changed_at = datetime(2026, 12, 20, 12, 0)  # naive
+        await User.get_motor_collection().update_one({"_id": user.id}, {"$set": {"handle_changed_at": user.handle_changed_at}})
         assert user_view(user, DAY_29_LATE.replace(tzinfo=None))["handle_can_change_on"] == "2027-01-19"
         with pytest.raises(HandleError) as early:
             await change_handle(user, "sample_two", DAY_29_LATE.replace(tzinfo=None))  # naive now too
@@ -401,3 +404,89 @@ def test_free_handle_checks_the_fallback_too(monkeypatch):
     handle = asyncio.run(free_handle("sample"))
     assert re.fullmatch(r"reader\d{6}", handle) and len(asked) == 53 and asked[-1] == handle
     assert all(re.fullmatch(r"reader\d{6}", name) for name in asked[-2:])  # both fallback tries were asked
+
+
+# --- the one name rule ---
+
+_BAD_NAMES = ["", "   ", "\t \n", "x" * 41, "bad\x07name", "two\nlines", "a\x7fb", "nul\x00", "ab\ud83dc", "\udc00", "x\ud800"]
+
+
+@pytest.mark.parametrize("raw", _BAD_NAMES)
+def test_valid_name_refuses_what_the_profile_refuses(raw):
+    assert valid_name(raw) is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("Kit", "Kit"), ("  Kit Reader  ", "Kit Reader"), ("x" * 40, "x" * 40), (" \u00e9 " + "y" * 37 + " ", "\u00e9 " + "y" * 37), ("\U0001f600 ok", "\U0001f600 ok")],
+)
+def test_valid_name_gives_the_trimmed_name(raw, expected):
+    assert valid_name(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("  Sample Reader  ", "Sample Reader"),
+        ("Ka\x07te\ud83d Reader\x7f", "Kate Reader"),
+        ("two\nlines\x00", "twolines"),
+        ("\x00\x01  ", "Reader"),
+        ("\ud800\udfff", "Reader"),
+        ("", "Reader"),
+        (None, "Reader"),
+        ("A" * 39 + "\x07" + "B" * 5, "A" * 39 + "B"),  # the bad character goes before the cut
+        ("Abcdefghij " * 6, ("Abcdefghij " * 6)[:40].strip()),
+    ],
+)
+def test_clean_name_for_a_google_name(raw, expected):
+    assert clean_name(raw) == expected
+    assert valid_name(clean_name(raw)) == clean_name(raw)  # a stored name always passes the profile rule
+
+
+@needs_mongo
+def test_change_handle_loses_a_race_with_another_change(tmp_path, monkeypatch):
+    # Two changes sent at once both read "never changed". The one that writes second must be refused with
+    # the cooldown sentence, and only one change is stored.
+    async def scenario():
+        from app import accounts
+        from app.documents import User
+
+        user = await make_user()
+        real = accounts._handle_taken
+
+        async def interleaved(handle):
+            taken = await real(handle)
+            await User.get_motor_collection().update_one(  # the other request's change lands now
+                {"_id": user.id}, {"$set": {"handle": "racer", "handle_changed_at": START}}
+            )
+            return taken
+
+        monkeypatch.setattr(accounts, "_handle_taken", interleaved)
+        with pytest.raises(HandleError) as lost:
+            await change_handle(user, "sample_two", START + timedelta(minutes=1))
+        assert lost.value.reason == "You can change your handle again on 19 January 2027."
+        row = await User.get(user.id)
+        assert (row.handle, row.handle_changed_at) == ("racer", START)  # only the first change is stored
+        assert user.handle == "sample" and user.handle_changed_at is None  # the object is left as it was
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_change_handle_lost_race_with_a_delete_says_the_account_is_gone(tmp_path, monkeypatch):
+    async def scenario():
+        from app import accounts
+        from app.documents import User
+
+        user = await make_user()
+
+        async def interleaved(handle):
+            await User.get_motor_collection().delete_one({"_id": user.id})
+            return False
+
+        monkeypatch.setattr(accounts, "_handle_taken", interleaved)
+        with pytest.raises(HandleError) as gone:
+            await change_handle(user, "sample_two", START)
+        assert gone.value.reason == "This account no longer exists."
+
+    _run(monkeypatch, tmp_path, scenario)
