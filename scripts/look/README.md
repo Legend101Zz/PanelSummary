@@ -20,7 +20,7 @@ server. There are three exceptions to read about, and all are on purpose:
   that request, so it never reaches the API. The run expects exactly the attempts its cases list, and it
   fails on any other.
 - `book-check.mjs` presses the book page's paid buttons on purpose, to test their press guard, in three
-  modes: `--guard`, `--line` and the proof part of `--transition`. Before the first press it reads
+  modes: `--guard` (with or without `--scroll`), `--line` and the proof part of `--transition`. Before the first press it reads
   `GET /books` and stops (exit 1) unless the API lists only the fixture's books, and the page sends a probe
   POST that the rule must abort (it stops otherwise). Every press is aborted by the rule like any other write.
   The cases:
@@ -32,11 +32,20 @@ server. There are three exceptions to read about, and all are on purpose:
     `element.click()` from the page: NO attempt, and the line (with the line shown it checks the layout: the
     button and the phone bar keep their boxes, the line is 16 px, not orange, on no control), then a second bare
     click, as a screen reader presses: exactly ONE attempt; (e) Enter held down, then Space held down, on the
-    focused button: exactly ONE attempt each; focus by Tab is no press. It reseeds after every press. `--steady`
+    focused button: exactly ONE attempt each; focus by Tab is no press; then, as a slow screen reader user, 6.3
+    seconds after that refusal the line has gone and the next bare click is taken: exactly ONE attempt (the guard
+    remembers the refusal). It reseeds after every press. `--steady`
     runs (a) only, for 10 seconds, and allows a turned-off button (the reading book's Generate manga, whose page
     polls every 2 seconds). `--cost` puts 140 "Draw this page again" buttons on the page (by rewriting a GET),
     reports what one frame of the guard costs, and checks that its loop stops while the tab is hidden and when no
     paid button is left.
+  - `--guard ... --scroll`: a scroll is not a move. For each paid button, the page scrolls by the mouse wheel,
+    and within 100 ms of its last scrolled frame one real press: exactly ONE attempt, and `data-paid` never left
+    "ready". That covers a button in the page's flow, the phone bar (fixed) and, with `--long-chooser`, the
+    chooser's stuck column (sticky; the book GET gets 24 more sections so the column sticks). In review on a phone
+    it also makes the screen 56 px taller, as a phone's address bar does when it goes away: the bar moves on the
+    screen, a move, so a press right after is refused and the next one is taken. With `--long-chooser` it also
+    reports whether the frame where the stuck column lets go restarted the clock.
   - `--line` (with the plain checks): one bare click on every enabled paid button (the guard always refuses a
     first bare click), then the line checks of (d), at every size and theme. A line pushes down what is below
     it, as any line of text would: a paid button below another button's line moves (its clock starts again),
@@ -53,8 +62,8 @@ POSTs of Next's own dev error overlay, which the crash page opens in `next dev`.
 fixture database with the seed script (`edge-check.mjs`, and `book-check.mjs` with `--arrive`, `--transition` or
 `--guard`). That is not a browser request. Some scripts change or answer GET responses, never a request
 that writes: `reader-check.mjs` (to make a long manga), `edge-check.mjs`, `errors-check.mjs`,
-`upload-check.mjs`, and `book-check.mjs` with `--cost` (140 drawn pages) or `--continue` (a next section, which
-the fixture cannot reach by itself).
+`upload-check.mjs`, and `book-check.mjs` with `--cost` (140 drawn pages), `--continue` (a next section, which
+the fixture cannot reach by itself) or `--long-chooser` (24 more sections in the book GET).
 
 No other script presses a paid button. The paid buttons are: "Generate manga", "Draw the pages", "Resume
 drawing", "Try again" (on the book page), "Retry failed pages", "Continue with the next section" and "Draw
@@ -156,6 +165,8 @@ node scripts/look/book-check.mjs guard-failed $H --guard failed --expect run-fai
 node scripts/look/book-check.mjs guard-continue $H --guard complete --expect finished --continue
 node scripts/look/book-check.mjs guard-reading bdb96b664a9ad530bf66e4fb --guard done --expect reading --with-reading --steady
 node scripts/look/book-check.mjs guard-cost $H --guard complete --expect finished --beats --cost
+node scripts/look/book-check.mjs scroll-review $H --guard review --expect review --scroll
+node scripts/look/book-check.mjs scroll-choose $C --guard done --expect choose --choose --scroll --long-chooser
 ```
 
 The transition `drawing:cancelled` with `--beats` puts the paid "Draw page 1 again" where the "Show page beats"

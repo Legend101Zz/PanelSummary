@@ -53,13 +53,24 @@
 //      on no control and not covered, at most one orange control, no sideways scroll; a screenshot of it. Then, as a screen
 //      reader presses, a second bare click with the line up and the button still: exactly ONE request, to its endpoint;
 //  (e) the keyboard on the focused, ready button: Enter held down (6 repeats): exactly ONE request; Space the same; focus
-//      that arrives by Tab is no press (a bare click after it: NO request, and the line).
+//      that arrives by Tab is no press (a bare click after it: NO request, and the line). Then, as a slow screen reader
+//      user: 6.3 s after that refusal the line has gone, and the next bare click is taken (the refusal is remembered):
+//      exactly ONE request.
 // It reseeds and reloads after every press. --steady: (a) only, for 10 s, a turned-off button allowed (the reading book's
 // page polls and renders again every 2 s). --cost (with --guard complete --expect finished --beats): the GET of the edition
 // is rewritten to 140 drawn pages, so "Show page beats" puts 140 "Draw this page again" buttons on the page; it reports what
 // one frame of the guard's one sampler costs (performance.now() around its loop), checks that scrolling through the whole
 // page restarts no clock, that the loop stops while the tab is hidden and every clock starts again when it is visible, and
 // that the loop stops when no paid button is left.
+// --scroll (with --guard): a scroll is not a move. For each paid button at 1440x900 light and 390x844 dark, the page scrolls
+// by the mouse wheel and, within 100 ms of its last scrolled frame, one real press: exactly ONE request (taken), and
+// data-paid never left "ready". In the phone bar (fixed) and in the chooser's stuck column (sticky) the button's box on the
+// page moves with the scroll and its box on the screen does not; in the page's flow it is the other way round. In review on
+// a phone it also makes the screen 56 px taller, as a phone's address bar does when it goes away: the fixed bar moves on
+// the screen and on the page, a move, so a real press right after is refused (the line) and the next one, 450 ms later, is
+// taken. --long-chooser (with --scroll, --guard done --expect choose --choose): the book GET gets 24 more sections, so the
+// chooser's right column (sticky) sticks while the page scrolls; it also scrolls on, step by step, past the point where the
+// column lets go and reports whether that frame restarted the clock.
 // --line (the plain state checks): after the checks, a bare element.click() on every enabled paid button in view shows its
 // line (refused: nothing is sent), and the line checks of (d) run at every size and theme.
 // Safety, before the first press in --guard, --line and the transition proof: the API must list only the fixture's books (the
@@ -99,11 +110,15 @@ const continueMode = args.includes("--continue");
 // page polls and renders again every 2 s); --with-reading seeds the book whose PDF is still being read
 const steady = args.includes("--steady");
 const withReading = args.includes("--with-reading");
+// --scroll (with --guard): a scroll is not a move: scroll, then a real press within 100 ms (see the head);
+// --long-chooser (with --scroll, choose): the book GET gets 24 more sections, so the chooser's right column sticks
+const scrollMode = args.includes("--scroll");
+const longChooser = args.includes("--long-chooser");
 const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
 const API = process.env.LOOK_API ?? "http://127.0.0.1:8000";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
-if (!/^[0-9a-f]{24}$/.test(bookId)) throw new Error("usage: book-check.mjs <label> <bookId> --expect <state> [--choose] [--arrive] [--reduced] [--line] | --guard <seed state> [--beats] [--cost] [--continue]");
+if (!/^[0-9a-f]{24}$/.test(bookId)) throw new Error("usage: book-check.mjs <label> <bookId> --expect <state> [--choose] [--arrive] [--reduced] [--line] | --guard <seed state> [--beats] [--cost] [--continue] [--steady] [--scroll [--long-chooser]]");
 if (!expect) throw new Error("--expect <state> is required");
 // --arrive, --transition and --guard reseed the fixture; the seed parses three PDFs from SEED_BOOKS_DIR (frontend/scripts/seed-fixture.ts)
 const reseeds = arrive || !!guard || (!!transition && !(transition.split(":")[0] === "-" && transition.split(":")[1] === "choose"));
@@ -1018,6 +1033,222 @@ async function openGuarded(theme, w, h, tag, { press } = {}) {
   return { ...opened, okLoad: true };
 }
 
+/** Where a paid button sits: in a fixed bar, in a sticky box (and where that box sticks), or in the page's flow. */
+function placeOf(page, name) {
+  return page.evaluate((src) => {
+    const re = new RegExp(src);
+    const label = (b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").replace(/\s+/g, " ").trim();
+    const b = Array.from(document.querySelectorAll("button[data-paid]")).find((x) => x.getClientRects().length && re.test(label(x)));
+    if (!b) return null;
+    let fixed = false;
+    let sticky = null;
+    for (let el = b; el; el = el.parentElement) {
+      const pos = getComputedStyle(el).position;
+      if (pos === "fixed") fixed = true;
+      if (pos === "sticky" && !sticky) sticky = el;
+    }
+    const r = b.getBoundingClientRect();
+    return {
+      kind: fixed ? "fixed" : sticky ? "sticky" : "flow",
+      docY: r.top + scrollY,
+      stickyDoc: sticky ? sticky.getBoundingClientRect().top + scrollY : null,
+      stickyTop: sticky ? parseFloat(getComputedStyle(sticky).top) || 0 : null,
+      room: document.documentElement.scrollHeight - innerHeight,
+    };
+  }, nameSrc(name));
+}
+
+/** Waits for the page to scroll and then stand still for two frames; returns the paid button's box and the last scroll time. */
+function settleScroll(page, name, y0) {
+  return page.evaluate(
+    async ([src, y0]) => {
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      for (let i = 0; i < 60 && scrollY === y0; i++) await frame();
+      let last = scrollY;
+      let still = 0;
+      for (let i = 0; i < 120 && still < 2; i++) {
+        await frame();
+        still = scrollY === last ? still + 1 : 0;
+        last = scrollY;
+      }
+      const re = new RegExp(src);
+      const label = (b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").replace(/\s+/g, " ").trim();
+      const b = Array.from(document.querySelectorAll("button[data-paid]")).find((x) => x.getClientRects().length && re.test(label(x)));
+      const r = b?.getBoundingClientRect();
+      return r
+        ? { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2, top: r.top, docY: r.top + scrollY, scrollY, lastScroll: window.__lookScroll.last, scrolls: window.__lookScroll.n, dp: b.getAttribute("data-paid") }
+        : null;
+    },
+    [nameSrc(name), y0],
+  );
+}
+
+/**
+ * --scroll: a scroll is not a move. The page scrolls by the mouse wheel; within 100 ms of its last scrolled frame, one real
+ * press on the paid button: exactly ONE attempt (taken), and data-paid never left "ready". In the phone bar (fixed) and in
+ * the stuck chooser column (sticky) the button's box on the page moved with the scroll: under the old rule (page coordinates
+ * only) its clock restarted on every frame and this press was refused.
+ */
+async function scrollProof(t, w, h, theme, size) {
+  const nm = typeof t.name === "string" ? t.name : t.name.source;
+  const tag = `${size} "${nm}" scroll`;
+  const g = await openGuarded(theme, w, h, tag);
+  try {
+    if (!g.okLoad) return;
+    const { page } = g;
+    await page.evaluate(() => {
+      window.__lookScroll = { last: 0, n: 0 };
+      addEventListener("scroll", () => {
+        window.__lookScroll.last = performance.now();
+        window.__lookScroll.n++;
+      }, { passive: true, capture: true });
+    });
+    await waitReady(page, t.name);
+    const at = await placeOf(page, t.name);
+    if (!at) return fail(`${tag}: the button is not on the page`);
+    // put it where a wheel scroll keeps it in view: fixed, anywhere; sticky, just past the point where it sticks; in the flow,
+    // low on the screen (the scroll then moves it up)
+    const dy = at.kind === "flow" ? 200 : 300;
+    const start = at.kind === "fixed" ? 0 : at.kind === "sticky" ? at.stickyDoc - at.stickyTop + 40 : Math.max(0, at.docY - 0.7 * h);
+    await page.evaluate((y) => scrollTo(0, y), Math.round(start));
+    await page.waitForTimeout(150);
+    const ready = await waitReady(page, t.name);
+    const b0 = await paidButton(page, t.name);
+    const y0 = await page.evaluate(() => scrollY);
+    if (at.room < y0 + dy) info(`${tag}: the page has ${Math.round(at.room - y0)} px left to scroll (asked ${dy})`);
+    const flips0 = await page.evaluate(() => window.__paid.state.flips.length);
+    const downs0 = await page.evaluate(() => window.__paid.state.downs.length);
+    const from = attempts.length;
+    await page.mouse.move(Math.round(w * 0.3), Math.round(h * 0.35));
+    await page.mouse.wheel(0, dy);
+    const s1 = await settleScroll(page, t.name, y0);
+    if (!s1) return fail(`${tag}: the button went away during the scroll`);
+    await page.mouse.click(s1.x, s1.y);
+    await page.waitForTimeout(600);
+    const tried = triedSince(from);
+    if (tried.length === 1) expected.push(tried[0]);
+    const down = await page.evaluate((k) => window.__paid.state.downs.slice(k)[0] ?? null, downs0);
+    // the changes of data-paid from the scroll to the press (a taken press makes the button busy after it: not counted)
+    const flips = await page.evaluate(
+      ([k, src, until]) => window.__paid.state.flips.slice(k).filter((f) => new RegExp(src).test(f.label) && f.t <= until),
+      [flips0, nameSrc(t.name), down ? down.t : Infinity],
+    );
+    const gap = down ? Math.round(down.t - s1.lastScroll) : null;
+    const scrolled = Math.round(s1.scrollY - y0);
+    const viewMoved = b0 ? Math.round(s1.top - b0.y) : null;
+    const docMoved = b0 ? Math.round(s1.docY - b0.docY) : null;
+    const facts = `${at.kind}; scrolled ${scrolled} px in ${s1.scrolls} scroll events; its box moved ${viewMoved} px on the screen, ${docMoved} px on the page; press ${gap} ms after the last scrolled frame (data-paid ${down?.dp ?? "-"}); data-paid changes ${flips.length}`;
+    if (at.kind === "sticky") check(Math.abs(viewMoved ?? 99) <= 0.5 && Math.abs(docMoved ?? 0) >= 100, `${tag}: the column is stuck while the page scrolls (${facts})`);
+    if (at.kind === "fixed") check(Math.abs(viewMoved ?? 99) <= 0.5 && Math.abs(docMoved ?? 0) >= 100, `${tag}: the bar stays put while the page scrolls under it (${facts})`);
+    check(
+      ready && scrolled >= 100 && gap !== null && gap < 100 && down?.dp === "ready" && flips.length === 0 && tried.length === 1 && isTo(tried[0], t.path),
+      `${tag}: a real press right after a scroll is taken: exactly one request, to ${t.path} (aborted): ${tried.join(" | ") || "none"} (${facts})`,
+    );
+    if (at.kind !== "flow") info(`${tag}: under the old rule (page coordinates only) the box moved ${docMoved} px on the page in this scroll, so the clock restarted and this press was refused`);
+    await page.screenshot({ path: `${OUT}${label}-scroll-${size}-${nm.replace(/[^A-Za-z0-9]+/g, "-")}.png` });
+    check(g.errors.length === 0, `${tag}: no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+  } finally {
+    await g.ctx.close();
+  }
+}
+
+/**
+ * --scroll, phone review: a phone's address bar comes and goes as the page scrolls, and the screen changes height with it.
+ * Here the screen grows by 56 px (as when the bar goes away): the fixed bar moves on the screen and on the page, so the rule
+ * counts a move: one restart. A real press right after it is refused (the line); the next one, 450 ms later, is taken.
+ */
+async function addressBarProof(t, w, h, theme, size) {
+  const nm = typeof t.name === "string" ? t.name : t.name.source;
+  const tag = `${size} "${nm}" address bar`;
+  const g = await openGuarded(theme, w, h, tag);
+  try {
+    if (!g.okLoad) return;
+    const { page } = g;
+    await waitReady(page, t.name);
+    const b0 = await paidButton(page, t.name);
+    const flips0 = await page.evaluate(() => window.__paid.state.flips.length);
+    const from = attempts.length;
+    await page.setViewportSize({ width: w, height: h + 56 });
+    const r = await page.evaluate(async (src) => {
+      const re = new RegExp(src);
+      const label = (b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").replace(/\s+/g, " ").trim();
+      const find = () => Array.from(document.querySelectorAll("button[data-paid]")).find((x) => x.getClientRects().length && re.test(label(x)));
+      await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      const b = find();
+      const rr = b.getBoundingClientRect();
+      return { x: (rr.left + rr.right) / 2, y: (rr.top + rr.bottom) / 2, top: rr.top, dp: b.getAttribute("data-paid") };
+    }, nameSrc(t.name));
+    await page.mouse.click(r.x, r.y);
+    await page.waitForTimeout(450);
+    const tried1 = triedSince(from);
+    const L = await lines(page);
+    const from2 = attempts.length;
+    await page.mouse.click(r.x, r.y);
+    await page.waitForTimeout(600);
+    const tried2 = triedSince(from2);
+    if (tried2.length === 1) expected.push(tried2[0]);
+    const flips = await page.evaluate(([k, src]) => window.__paid.state.flips.slice(k).filter((f) => new RegExp(src).test(f.label)).map((f) => f.dp), [flips0, nameSrc(t.name)]);
+    const moved = b0 ? Math.round(r.top - b0.y) : null;
+    check(
+      tried1.length === 0 && L.lines.length > 0 && tried2.length === 1 && isTo(tried2[0], t.path),
+      `${tag}: the screen grows 56 px: the bar moves ${moved} px on the screen, data-paid ${r.dp} then ${flips.join(" -> ") || "no change"}; a real press right after: refused (${tried1.length}, the line: ${L.lines.length > 0}); 450 ms later: exactly one request, to ${t.path} (aborted): ${tried2.join(" | ") || "none"}`,
+    );
+    check(g.errors.length === 0, `${tag}: no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+  } finally {
+    await g.ctx.close();
+  }
+}
+
+/**
+ * --scroll --long-chooser, the desktop chooser: the page scrolls on, step by step, past the point where the stuck column
+ * lets go and scrolls away. Reports whether the frame that crosses that point restarted the clock (it changes both boxes).
+ */
+async function letGoProof(t, w, h, theme, size) {
+  const nm = typeof t.name === "string" ? t.name : t.name.source;
+  const tag = `${size} "${nm}" lets go`;
+  const g = await openGuarded(theme, w, h, tag);
+  try {
+    if (!g.okLoad) return;
+    const { page } = g;
+    await waitReady(page, t.name);
+    const at = await placeOf(page, t.name);
+    if (at?.kind !== "sticky") return info(`${tag}: not in a sticky box (${at?.kind ?? "not there"})`);
+    // just past the point where it sticks (the jump there may restart the clock: wait for it to settle again)
+    await page.evaluate((y) => scrollTo(0, y), Math.round(at.stickyDoc - at.stickyTop + 40));
+    await page.waitForTimeout(150);
+    await waitReady(page, t.name);
+    const flips0 = await page.evaluate(() => window.__paid.state.flips.length);
+    const steps = await page.evaluate(async (src) => {
+      const re = new RegExp(src);
+      const label = (b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").replace(/\s+/g, " ").trim();
+      const b = Array.from(document.querySelectorAll("button[data-paid]")).find((x) => x.getClientRects().length && re.test(label(x)));
+      const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const top0 = b.getBoundingClientRect().top;
+      const out = [];
+      for (let i = 0; i < 80; i++) {
+        scrollBy(0, 37);
+        await frame();
+        const top = b.getBoundingClientRect().top;
+        out.push({ y: scrollY, top: Math.round(top * 10) / 10, dp: b.getAttribute("data-paid") });
+        if (top < top0 - 150) break;
+      }
+      return out;
+    }, nameSrc(t.name));
+    const flips = await page.evaluate(([k, src]) => window.__paid.state.flips.slice(k).filter((f) => new RegExp(src).test(f.label)).map((f) => `${f.dp}@${Math.round(f.t)}`), [flips0, nameSrc(t.name)]);
+    const stuck = steps.filter((s, i) => i > 0 && Math.abs(s.top - steps[0].top) <= 0.5).length;
+    const crossing = steps.findIndex((s, i) => i > 0 && s.top < steps[i - 1].top - 0.5);
+    const cross = crossing >= 0 ? steps[crossing] : null;
+    const prev = crossing > 0 ? steps[crossing - 1] : null;
+    info(
+      `${tag}: scrolled ${steps.length} steps of 37 px; stuck for ${stuck}; the crossing step: screen top ${prev?.top} -> ${cross?.top} (moved ${cross && prev ? Math.round((cross.top - prev.top) * 10) / 10 : "?"} px on the screen, ${cross && prev ? Math.round((cross.top + cross.y - prev.top - prev.y) * 10) / 10 : "?"} px on the page); data-paid changes: ${flips.join(", ") || "none"}`,
+    );
+    check(steps.length > 2 && crossing > 0, `${tag}: the column stuck, then let go (${steps.length} steps, crossing at step ${crossing})`);
+    check(g.errors.length === 0, `${tag}: no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+  } finally {
+    await g.ctx.close();
+  }
+}
+
 if (guard) {
   await assertFixture();
   // the book's newest edition in this state (none before a run: Generate manga's endpoint needs none)
@@ -1057,6 +1288,19 @@ if (guard) {
         if (route.request().method() !== "GET") return route.fallback();
         const n = Number(new URL(route.request().url()).pathname.split("/").pop());
         return route.continue({ url: `${API}/editions/${editionId}/pages/${((n - 1) % 6) + 1}` });
+      });
+    };
+  }
+  if (longChooser) {
+    // 24 more sections in the book GET: the chooser's list grows past its right column, so that column (sticky) sticks
+    rewrites = async (ctx) => {
+      await ctx.route(new RegExp(`^${API.replace(/[.]/g, "\\.")}/books/${bookId}(\\?.*)?$`), async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const resp = await route.fetch();
+        const b = await resp.json();
+        const last = b.sections[b.sections.length - 1];
+        for (let i = 1; i <= 24; i++) b.sections.push({ id: `look-extra-${i}`, title: `Extra section ${i}`, page_start: last.page_end, page_end: last.page_end, word_count: 100 });
+        return route.fulfill({ response: resp, json: b });
       });
     };
   }
@@ -1138,6 +1382,14 @@ if (guard) {
         check(g.errors.length === 0, `${tag}: no console errors ${g.errors.join(" | ").slice(0, 400)}`);
       }
       await g.ctx.close();
+      continue;
+    }
+    if (scrollMode) {
+      for (const t of targets) {
+        await scrollProof(t, w, h, theme, size);
+        if (expect === "review" && w <= 820) await addressBarProof(t, w, h, theme, size);
+        if (longChooser && w > 820) await letGoProof(t, w, h, theme, size);
+      }
       continue;
     }
     for (const t of targets) {
@@ -1381,11 +1633,30 @@ if (guard) {
             await page.keyboard.press("Shift+Tab");
             await page.keyboard.press("Tab");
             const focused = await page.evaluate(() => document.activeElement?.getAttribute("data-paid") ?? null);
-            await page.evaluate(() => document.activeElement?.click());
+            const t1 = await page.evaluate(() => {
+              document.activeElement?.click();
+              return performance.now();
+            });
             await page.waitForTimeout(600);
             const tried = triedSince(from);
             const L = await lines(page);
             check(!!focused && tried.length === 0 && L.lines.length > 0, `${tag} (e Tab): focus by Tab (data-paid ${focused ?? "not focused"}) is no press: the bare click after it sends nothing (${tried.length}) and shows the line (${L.lines.map((l) => `"${l.text}"`).join(", ") || "none"})`);
+            // a slow screen reader user: the line goes after 6 s, the refusal is remembered, and the next bare click is taken
+            await page.waitForFunction((t) => performance.now() > t + 6300, t1, { timeout: 10000, polling: 100 });
+            const gone = await lines(page);
+            const saying = await page.evaluate(() => Array.from(document.querySelectorAll('[role="status"]')).filter((el) => /^Press again to /.test((el.textContent ?? "").trim())).length);
+            check(gone.lines.length === 0 && saying === 0, `${tag} (e later): 6 s after the refusal the line has gone (shown ${gone.lines.length}, status regions saying it ${saying})`);
+            const from2 = attempts.length;
+            const t2 = await page.evaluate((src) => {
+              const re = new RegExp(src);
+              const label = (b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").replace(/\s+/g, " ").trim();
+              Array.from(document.querySelectorAll("button[data-paid]")).find((x) => x.getClientRects().length && re.test(label(x)))?.click();
+              return performance.now();
+            }, nameSrc(t.name));
+            await page.waitForTimeout(600);
+            const tried2 = triedSince(from2);
+            if (tried2.length === 1) expected.push(tried2[0]);
+            check(tried2.length === 1 && isTo(tried2[0], t.path), `${tag} (e later): the next bare click, ${Math.round(t2 - t1)} ms after the refusal (the line gone), is taken: exactly one request, to ${t.path} (aborted): ${tried2.join(" | ") || "none"}`);
           } else {
             const focused = await focusIt(page);
             await page.keyboard.down(key);

@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from "react";
 import { Button, type ButtonProps } from "./Button";
 import { cx } from "./cx";
-import { createSampler, isHeldKey, linePlace, PAID_GUARD_MS, PAID_LINE_MS, paidPress, translateOf, type Sampler, type SamplerCost, type Watched } from "./paidGuard";
+import { createPaidGate, createSampler, isHeldKey, linePlace, PAID_GUARD_MS, translateOf, type Gate, type Sampler, type SamplerCost, type Watched } from "./paidGuard";
 import styles from "./PaidButton.module.css";
 
 // The server render (and the static tests) have no layout: the button is measured on the client only.
@@ -120,10 +120,11 @@ export interface PaidButtonProps extends ButtonProps {
 /**
  * A button whose press starts a paid model run: the kit Button, unchanged in look and props, behind the press guard
  * (paidGuard.ts). A press is taken only when it began on this button (its own primary pointerdown, or its own fresh Enter
- * or Space; a held key's repeats are swallowed) at least 400 ms after the button last appeared, moved or changed size.
- * Otherwise nothing is sent and the line `again` shows: under the button, or in a PaidLineSlot around it; the next press
- * 400 ms after the line is taken, bare or not (some screen readers press with a bare click). The line clears when a press
- * is taken, when the button goes away, or after 6 s.
+ * or Space; a held key's repeats are swallowed) at least 400 ms after the button last moved on the screen and on the page,
+ * appeared or changed size (a scroll is not a move). Otherwise nothing is sent and the line `again` shows: under the
+ * button, or in a PaidLineSlot around it. The line goes when a press is taken, when the button goes away, or after 6 s;
+ * the refusal is remembered until a press is taken (or the button unmounts), so the next press 400 ms after it, on a
+ * settled button, is taken, bare or not, even after the line has gone (some screen readers press with a bare click).
  * `data-paid` on the <button> says "wait" until the button has been still for 400 ms, then "ready" (tools wait for it).
  * The server render and the first client render are the same: "wait", no line. An off button (disabled or loading) has no
  * click handler at all (the kit Button drops it), so the guard is never asked and the button does nothing, as before.
@@ -140,46 +141,33 @@ export function PaidButton({ again, onClick, onPointerDown, onPointerCancel, onP
   const watchRef = useRef<Watched | null>(null);
   /** Where and when the current press began on the button; one click uses it. Per button: a new button starts with none. */
   const markRef = useRef<{ el: EventTarget; at: number } | null>(null);
-  /** When the line appeared (null: not shown); shownRef: the line is up (here or in the slot). */
-  const lineAtRef = useRef<number | null>(null);
+  /** The button's gate (paidGuard.ts createPaidGate): its line and its remembered refusal. Made when it mounts. */
+  const gateRef = useRef<Gate | null>(null);
+  /** The line is up (here or in the slot). */
   const shownRef = useRef(false);
   const readyRef = useRef(false);
-  /** The one timer that flips data-paid, and the one that clears the line (and the line time it was set for). */
+  /** The one timer that flips data-paid. */
   const readyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const lineTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const lineTimerFor = useRef<number | null>(null);
   const [ready, setReady] = useState(false);
   /** The line shows here: under the button, or after its row ("end"); null: not shown here. */
   const [line, setLine] = useState<"under" | "end" | null>(null);
 
-  const hideLine = () => {
-    clearTimeout(lineTimer.current);
-    lineTimer.current = undefined;
-    lineTimerFor.current = null;
-    lineAtRef.current = null;
-    if (!shownRef.current) return;
-    shownRef.current = false;
-    setLine(null);
-    slotRef.current?.(null);
-  };
-  const hideRef = useRef(hideLine);
-  hideRef.current = hideLine;
-
-  const showLine = (lineAt: number) => {
-    if (!shownRef.current) {
-      shownRef.current = true;
-      const box = regionRef.current?.parentElement;
-      const cs = box ? getComputedStyle(box) : null;
-      setLine(cs ? linePlace(cs.display, cs.flexDirection) : "under");
-      slotRef.current?.(againRef.current);
+  /** The gate shows or hides the line: here (placed from the container's layout), and in the slot around it if any. */
+  const showLine = (show: boolean) => {
+    if (show === shownRef.current) return;
+    shownRef.current = show;
+    if (!show) {
+      setLine(null);
+      slotRef.current?.(null);
+      return;
     }
-    // it clears PAID_LINE_MS after it appeared (a press refused again keeps the line and its time)
-    if (lineTimerFor.current !== lineAt) {
-      clearTimeout(lineTimer.current);
-      lineTimerFor.current = lineAt;
-      lineTimer.current = setTimeout(() => hideRef.current(), Math.max(0, lineAt + PAID_LINE_MS - performance.now()));
-    }
+    const box = regionRef.current?.parentElement;
+    const cs = box ? getComputedStyle(box) : null;
+    setLine(cs ? linePlace(cs.display, cs.flexDirection) : "under");
+    slotRef.current?.(againRef.current);
   };
+  const showRef = useRef(showLine);
+  showRef.current = showLine;
 
   /** The clock changed (paidGuard.ts createSampler): data-paid is "wait" until the button has been still for 400 ms. */
   const onSettle = (at: number | null) => {
@@ -189,9 +177,9 @@ export function PaidButton({ again, onClick, onPointerDown, onPointerCancel, onP
       readyRef.current = false;
       setReady(false);
     }
-    // not on the page: the button has gone away, and so does its line
+    // not on the page: the line goes (the refusal is remembered)
     if (at === null) {
-      hideLine();
+      gateRef.current?.away();
       return;
     }
     const flip = () => {
@@ -212,6 +200,11 @@ export function PaidButton({ again, onClick, onPointerDown, onPointerCancel, onP
   // Watched from the moment it is on the page (the clock starts now), until it unmounts. Its marks, its line and its timers
   // are its own: none outlives it, and a button that mounts in its place starts with none.
   useClientLayoutEffect(() => {
+    gateRef.current = createPaidGate({
+      later: (run, ms) => setTimeout(run, ms),
+      clear: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+      line: (show) => showRef.current(show),
+    });
     elRef.current = buttonBefore(regionRef.current);
     const w: Watched = { rect: () => layoutRect(elRef.current), settle: (at) => settleRef.current(at) };
     watchRef.current = w;
@@ -220,9 +213,9 @@ export function PaidButton({ again, onClick, onPointerDown, onPointerCancel, onP
       unwatch();
       watchRef.current = null;
       clearTimeout(readyTimer.current);
-      clearTimeout(lineTimer.current);
+      gateRef.current?.dispose();
+      gateRef.current = null;
       markRef.current = null;
-      lineAtRef.current = null;
       // its line goes with it, where a slot shows it (this button's own state is not touched any more)
       if (shownRef.current) slotRef.current?.(null);
       shownRef.current = false;
@@ -273,15 +266,12 @@ export function PaidButton({ again, onClick, onPointerDown, onPointerCancel, onP
     const m = markRef.current;
     markRef.current = null;
     const startedAt = m && m.el === e.currentTarget ? m.at : null;
-    const verdict = paidPress(now, settledAt, startedAt, lineAtRef.current);
-    lineAtRef.current = verdict.lineAt;
-    if (!verdict.accept) {
-      // nothing is sent: "Press again to ..."
+    const gate = gateRef.current;
+    if (!gate || !gate.press(now, settledAt, startedAt)) {
+      // nothing is sent: "Press again to ..." (the gate shows the line)
       e.preventDefault();
-      showLine(verdict.lineAt as number);
       return;
     }
-    hideLine();
     onClick?.(e);
   };
 

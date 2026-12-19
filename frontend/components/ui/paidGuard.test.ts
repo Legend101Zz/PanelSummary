@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  createPaidGate,
   createSampler,
   isHeldKey,
   linePlace,
@@ -10,6 +11,8 @@ import {
   paidPress,
   translateOf,
   type Box,
+  type Boxes,
+  type GateHost,
   type SamplerHost,
   type Watched,
 } from "./paidGuard";
@@ -68,6 +71,23 @@ describe("paidPress: a press is taken only when it began on the button, 400 ms a
     expect(paidPress(1805, 1000, 1800, second.lineAt)).toEqual({ accept: true, lineAt: null });
   });
 
+  it("a refusal is remembered after its line has gone: the next bare click, even 20 s later, is taken on a settled button", () => {
+    // refused at 10 000; the line shows 6 s and goes; the refusal stays (lineAt) until a press is taken
+    expect(paidPress(10_000, 0, null, null)).toEqual({ accept: false, lineAt: 10_000 });
+    expect(paidPress(30_000, 0, null, 10_000)).toEqual({ accept: true, lineAt: null });
+  });
+
+  it("a remembered refusal does not beat the settled clock: moved at +19 800, a bare click at +20 000 is refused, at +20 300 taken", () => {
+    expect(paidPress(30_000, 29_800, null, 10_000)).toEqual({ accept: false, lineAt: 10_000 });
+    expect(paidPress(30_300, 29_800, null, 10_000)).toEqual({ accept: true, lineAt: null });
+  });
+
+  it("a press that begins 100 ms after a move is refused, however old the remembered refusal", () => {
+    for (const lineAt of [10_000, 1, 29_000]) {
+      expect(paidPress(30_150, 30_000, 30_100, lineAt)).toEqual({ accept: false, lineAt });
+    }
+  });
+
   it("a press that began before the button appeared or moved is refused (it was aimed at what was there)", () => {
     expect(paidPress(5050, 5000, 4990, null)).toEqual({ accept: false, lineAt: 5050 });
     expect(paidPress(5050, 5000, 4000, null)).toEqual({ accept: false, lineAt: 5050 });
@@ -108,56 +128,106 @@ describe("paidPress: a press is taken only when it began on the button, 400 ms a
   });
 });
 
-describe("nextSettledAt: the button's clock (when it last appeared, moved or changed size, in document coordinates)", () => {
-  const box: Box = { x: 100, y: 800, w: 240, h: 56 };
+describe("nextSettledAt: the button's clock (when it last appeared, moved or changed size)", () => {
+  // A button's two boxes: in the viewport, and in the document (the viewport box plus the page's scroll).
+  const at = (viewTop: number, scrollY: number, o: { left?: number; w?: number; h?: number } = {}): Boxes => {
+    const x = o.left ?? 100;
+    const w = o.w ?? 240;
+    const h = o.h ?? 56;
+    return { view: { x, y: viewTop, w, h }, doc: { x, y: viewTop + scrollY, w, h } };
+  };
 
-  it("the first box starts the clock", () => {
-    expect(nextSettledAt(null, box, 1000)).toEqual({ at: 1000, box });
+  it("the first boxes start the clock (the button appeared)", () => {
+    const b = at(800, 0);
+    expect(nextSettledAt(null, b, 1000)).toEqual({ at: 1000, view: b.view, doc: b.doc });
   });
 
-  it("the same box keeps the clock (the same object: nothing to tell the button)", () => {
-    const prev = { at: 1000, box };
-    expect(nextSettledAt(prev, { ...box }, 5000)).toBe(prev);
-    // within half a pixel on every side is the same box
-    expect(nextSettledAt(prev, { x: 100.4, y: 799.6, w: 240.1, h: 55.9 }, 5000)).toBe(prev);
+  it("the same boxes keep the clock (the same object: nothing to tell the button), within half a pixel on every side", () => {
+    const prev = nextSettledAt(null, at(800, 0), 1000)!;
+    expect(nextSettledAt(prev, at(800, 0), 5000)).toBe(prev);
+    const near: Boxes = { view: { x: 100.4, y: 799.6, w: 240.1, h: 55.9 }, doc: { x: 100.4, y: 799.6, w: 240.1, h: 55.9 } };
+    expect(nextSettledAt(prev, near, 5000)).toBe(prev);
   });
 
-  it("a 1 px move restarts it", () => {
-    const prev = { at: 1000, box };
-    expect(nextSettledAt(prev, { ...box, y: 801 }, 5000)).toEqual({ at: 5000, box: { ...box, y: 801 } });
-    expect(nextSettledAt(prev, { ...box, x: 99 }, 5000)).toEqual({ at: 5000, box: { ...box, x: 99 } });
+  it("a scroll with a button in the page's flow: the viewport box moves, the document box does not: the clock is kept", () => {
+    let s = nextSettledAt(null, at(800, 0), 1000)!;
+    for (let y = 30; y <= 300; y += 30) s = nextSettledAt(s, at(800 - y, y), 1000 + y)!;
+    expect(s.at).toBe(1000);
   });
 
-  it("a size change restarts it (a label that makes the button wider)", () => {
-    const prev = { at: 1000, box };
-    expect(nextSettledAt(prev, { ...box, w: 200 }, 5000)).toEqual({ at: 5000, box: { ...box, w: 200 } });
-    expect(nextSettledAt(prev, { ...box, h: 60 }, 5000)).toEqual({ at: 5000, box: { ...box, h: 60 } });
+  it("a scroll under a fixed button (the phone bar): the document box moves, the viewport box does not: the clock is kept", () => {
+    let s = nextSettledAt(null, at(700, 0), 1000)!;
+    for (let y = 30; y <= 900; y += 30) s = nextSettledAt(s, at(700, y), 1000 + y)!;
+    expect(s.at).toBe(1000);
   });
 
-  it("drift is measured from the box the clock started with, so many small moves add up to a move", () => {
-    let s = nextSettledAt(null, box, 0)!;
-    for (let i = 1; i <= 3; i++) s = nextSettledAt(s, { ...box, y: box.y + 0.3 * i }, i)!;
-    // 0.3, 0.6 (> 0.5 from the start): restarted at 2; then 0.9 is 0.3 from the new start
+  it("a sticky button that lets go mid-scroll: stuck (document box moves) then scrolling away (viewport box moves): the clock is kept", () => {
+    // stuck at top 20 while the page scrolls from 0 to 400; at 400 its block ends and it scrolls away with the page
+    let s = nextSettledAt(null, at(20, 0), 1000)!;
+    for (let y = 40; y <= 400; y += 40) s = nextSettledAt(s, at(20, y), 1000 + y)!;
+    for (let y = 440; y <= 800; y += 40) s = nextSettledAt(s, at(20 - (y - 400), y), 1000 + y)!;
+    expect(s.at).toBe(1000);
+  });
+
+  it("the one frame that crosses the point where a sticky button lets go changes both boxes: a move (one restart)", () => {
+    // 380 -> 420 in one frame: stuck until 400 (document +20), then away (viewport -20). From the boxes alone that is a
+    // layout shift during a scroll, and the rule takes the safe side.
+    const s = nextSettledAt(null, at(20, 380), 1000)!;
+    expect(nextSettledAt(s, at(0, 420), 1100)!.at).toBe(1100);
+  });
+
+  it("a layout shift (both boxes move) restarts the clock", () => {
+    const s = nextSettledAt(null, at(800, 0), 1000)!;
+    expect(nextSettledAt(s, at(801, 0), 5000)!.at).toBe(5000);
+    expect(nextSettledAt(s, at(800, 0, { left: 99 }), 5000)!.at).toBe(5000);
+  });
+
+  it("a size change restarts the clock, even under a scroll, even on a fixed button", () => {
+    const s = nextSettledAt(null, at(800, 0), 1000)!;
+    expect(nextSettledAt(s, at(800, 0, { w: 200 }), 5000)!.at).toBe(5000);
+    expect(nextSettledAt(s, at(800, 0, { h: 60 }), 5000)!.at).toBe(5000);
+    // fixed: the viewport box keeps its place, the page scrolled; the label grew by 30 px
+    expect(nextSettledAt(s, at(800, 300, { w: 270 }), 5000)!.at).toBe(5000);
+  });
+
+  it("a layout shift in the same frame as a scroll (both boxes change) restarts the clock", () => {
+    const s = nextSettledAt(null, at(800, 0), 1000)!;
+    // the page scrolled by 300 and the button was pushed down 20 px on the page in the same frame
+    expect(nextSettledAt(s, at(800 - 300 + 20, 300), 5000)!.at).toBe(5000);
+  });
+
+  it("small moves add up: 0.3 px a frame in both boxes is a move at the second frame", () => {
+    let s = nextSettledAt(null, at(800, 0), 0)!;
+    for (let i = 1; i <= 3; i++) s = nextSettledAt(s, at(800 + 0.3 * i, 0), i)!;
+    // 0.3, 0.6 (> 0.5 from the kept boxes): restarted at 2; then 0.9 is 0.3 from the new ones
     expect(s.at).toBe(2);
   });
 
-  it("scrolling the page is not a move: the viewport box changes, the document box does not", () => {
-    const prev = { at: 1000, box };
-    const viewport = { top: 800 - 0, left: 100 };
-    const scrolled = { top: viewport.top - 300, left: viewport.left }; // the page scrolled by 300 px
-    const doc = (top: number, left: number, scrollY: number): Box => ({ x: left, y: top + scrollY, w: 240, h: 56 });
-    expect(nextSettledAt(prev, doc(viewport.top, viewport.left, 0), 2000)).toBe(prev);
-    expect(nextSettledAt(prev, doc(scrolled.top, scrolled.left, 300), 2000)).toBe(prev);
+  it("small moves add up during a scroll too: a button in the flow that creeps 0.3 px a frame while the page scrolls", () => {
+    let s = nextSettledAt(null, at(800, 0), 0)!;
+    for (let i = 1; i <= 3; i++) s = nextSettledAt(s, at(800 - 10 * i + 0.3 * i, 10 * i), i)!;
+    expect(s.at).toBe(2);
+  });
+
+  it("a phone's address bar going away while the page scrolls moves the fixed bar on the screen: a move (one restart)", () => {
+    // the bar sits at the bottom of the screen: the screen grew by 56 px, so the bar is 56 px lower, and the page scrolled
+    const s = nextSettledAt(null, at(700, 0), 1000)!;
+    expect(nextSettledAt(s, at(756, 60), 1200)!.at).toBe(1200);
   });
 
   it("not on the page clears the clock", () => {
-    expect(nextSettledAt({ at: 1000, box }, null, 5000)).toBeNull();
+    expect(nextSettledAt(nextSettledAt(null, at(800, 0), 1000), null, 5000)).toBeNull();
     expect(nextSettledAt(null, null, 5000)).toBeNull();
   });
 
-  it("back from a hidden tab: the sampler forgets the clock (prev null), so even the same box starts it again", () => {
-    // a hidden tab's layout may have changed while no frame ran: every clock restarts when the tab is visible again
-    expect(nextSettledAt(null, box, 9000)).toEqual({ at: 9000, box });
+  it("back from a hidden tab: the sampler forgets the clock (prev null), so even the same boxes start it again", () => {
+    const b = at(800, 0);
+    expect(nextSettledAt(null, b, 9000)).toEqual({ at: 9000, view: b.view, doc: b.doc });
+  });
+
+  it("a Box is x, y, w, h", () => {
+    const b: Box = { x: 1, y: 2, w: 3, h: 4 };
+    expect(Object.keys(b)).toEqual(["x", "y", "w", "h"]);
   });
 });
 
@@ -302,6 +372,23 @@ describe("createSampler: one loop for every paid button on the page", () => {
     expect(b.told).toEqual([0, 32]);
   });
 
+  it("a fixed button (the phone bar) while the page scrolls under it: kept, and the button is told nothing", () => {
+    const f = fakeHost();
+    const s = createSampler(f.host);
+    const b = fakeButton({ left: 16, top: 700, width: 358, height: 44 });
+    s.watch(b.watched);
+    for (let i = 1; i <= 20; i++) {
+      f.scroll.y = 40 * i;
+      f.tick(16 * i);
+    }
+    expect(b.told).toEqual([0]);
+    expect(s.sample(b.watched, 400)).toBe(0);
+    // then it moves on the screen (both boxes change): restarted
+    b.rect = { left: 16, top: 650, width: 358, height: 44 };
+    f.tick(500);
+    expect(b.told).toEqual([0, 500]);
+  });
+
   it("a button that leaves the page is told null; when it comes back its clock starts again", () => {
     const f = fakeHost();
     const s = createSampler(f.host);
@@ -393,5 +480,137 @@ describe("createSampler: one loop for every paid button on the page", () => {
     expect(c.lastMs).toBeGreaterThanOrEqual(0);
     expect(c.maxMs).toBeGreaterThanOrEqual(c.lastMs);
     expect(c.totalMs).toBeGreaterThanOrEqual(c.maxMs);
+  });
+});
+
+// ---- the gate: the button's line and its remembered refusal ------------------------------------------------------------
+
+/** A stand-in for the button: a timer queue and the line it shows. */
+function fakeGate() {
+  const timers = new Map<number, { at: number; run: () => void }>();
+  let id = 1;
+  // the tests press first at 1000: the clock starts there
+  let t = 1000;
+  const lines: boolean[] = [];
+  const host: GateHost = {
+    later: (run, ms) => {
+      const k = id++;
+      timers.set(k, { at: t + ms, run });
+      return k;
+    },
+    clear: (k) => {
+      timers.delete(k as number);
+    },
+    line: (shown) => lines.push(shown),
+  };
+  return {
+    host,
+    lines,
+    get timers() {
+      return timers.size;
+    },
+    /** Move the clock to `to`, running every timer that is due on the way. */
+    advance(to: number) {
+      for (;;) {
+        const due = [...timers.entries()].filter(([, v]) => v.at <= to).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        t = due[1].at;
+        timers.delete(due[0]);
+        due[1].run();
+      }
+      t = to;
+    },
+  };
+}
+
+describe("createPaidGate: what the button does with a press, its line and its remembered refusal", () => {
+  it("the line text clears after PAID_LINE_MS, while the next bare click is still taken (the refusal is remembered)", () => {
+    const f = fakeGate();
+    const g = createPaidGate(f.host);
+    // settled at 0; a bare click at 1000: refused, the line shows
+    expect(g.press(1000, 0, null)).toBe(false);
+    expect(f.lines).toEqual([true]);
+    expect(g.shown()).toBe(true);
+    // 6 s later the line text is gone, the refusal is not
+    f.advance(1000 + PAID_LINE_MS - 1);
+    expect(g.shown()).toBe(true);
+    f.advance(1000 + PAID_LINE_MS);
+    expect(f.lines).toEqual([true, false]);
+    expect(g.shown()).toBe(false);
+    expect(g.refusedAt()).toBe(1000);
+    // a screen reader's next bare click, 20 s later: taken, and the memory is used up
+    f.advance(21_000);
+    expect(g.press(21_000, 0, null)).toBe(true);
+    expect(g.refusedAt()).toBeNull();
+    expect(f.lines).toEqual([true, false]);
+    // so the bare click after that is refused again, with the line
+    expect(g.press(22_000, 0, null)).toBe(false);
+    expect(f.lines).toEqual([true, false, true]);
+  });
+
+  it("a press refused while the line shows keeps the line and its 6 s (one timer)", () => {
+    const f = fakeGate();
+    const g = createPaidGate(f.host);
+    expect(g.press(1000, 0, null)).toBe(false);
+    f.advance(1200);
+    expect(g.press(1200, 0, null)).toBe(false);
+    expect(f.timers).toBe(1);
+    expect(f.lines).toEqual([true]);
+    f.advance(7000);
+    expect(f.lines).toEqual([true, false]);
+  });
+
+  it("a press refused after the line went (the button had moved): the line shows again for 6 s; the refusal keeps its first time", () => {
+    const f = fakeGate();
+    const g = createPaidGate(f.host);
+    expect(g.press(1000, 0, null)).toBe(false);
+    f.advance(30_000);
+    // moved at 29 800: a bare click at 30 000 is refused, the line comes back
+    expect(g.press(30_000, 29_800, null)).toBe(false);
+    expect(f.lines).toEqual([true, false, true]);
+    expect(g.refusedAt()).toBe(1000);
+    f.advance(30_300);
+    expect(g.press(30_300, 29_800, null)).toBe(true);
+    expect(f.lines).toEqual([true, false, true, false]);
+  });
+
+  it("a press taken while the line shows clears the line at once and its timer", () => {
+    const f = fakeGate();
+    const g = createPaidGate(f.host);
+    g.press(1000, 0, null);
+    expect(g.press(1500, 0, 1450)).toBe(true);
+    expect(f.lines).toEqual([true, false]);
+    expect(f.timers).toBe(0);
+  });
+
+  it("the button is not on the page: the line goes, the refusal is remembered", () => {
+    const f = fakeGate();
+    const g = createPaidGate(f.host);
+    g.press(1000, 0, null);
+    g.away();
+    expect(f.lines).toEqual([true, false]);
+    expect(f.timers).toBe(0);
+    expect(g.refusedAt()).toBe(1000);
+    g.away();
+    expect(f.lines).toEqual([true, false]);
+  });
+
+  it("unmounted: every timer goes and nothing more is shown or hidden", () => {
+    const f = fakeGate();
+    const g = createPaidGate(f.host);
+    g.press(1000, 0, null);
+    g.dispose();
+    expect(f.timers).toBe(0);
+    expect(g.refusedAt()).toBeNull();
+    f.advance(60_000);
+    expect(f.lines).toEqual([true]);
+  });
+
+  it("a press taken with no refusal before it shows nothing", () => {
+    const f = fakeGate();
+    const g = createPaidGate(f.host);
+    expect(g.press(1000, 0, 990)).toBe(true);
+    expect(f.lines).toEqual([]);
+    expect(f.timers).toBe(0);
   });
 });
