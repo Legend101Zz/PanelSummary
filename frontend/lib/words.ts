@@ -666,3 +666,18 @@ export function partStatusWord(status: string, failed: number): string | null {
 export function notFoundLine(f: Features): string {
   return f.share ? "The link may be old, or the manga was made private or deleted." : "The link may be old, or the address may be mistyped.";
 }
+
+/** Sign-in: the dialog and sheet, the rail foot for a guest, and the notices after a sign-in that did not finish. */
+export const SIGN_IN = {
+  burst: "HI!",
+  title: "Sign in to keep your shelf",
+  body: "Sign in to keep your own shelf of manga.",
+  button: "Continue with Google",
+  smallPrint: "We use your Google name, photo and email. We never post to your Google account.",
+  railGuest: "Read as a guest. Sign in to keep your own shelf.",
+  railButton: "Sign in",
+  /** The server refused: only the owner may sign in for now. */
+  closed: "Sign-in for everyone opens soon.",
+  /** The sign-in did not finish (Google or the server). */
+  failed: "Sign-in did not work. Try again.",
+} as const;

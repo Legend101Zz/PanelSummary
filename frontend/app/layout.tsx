@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./tokens.css";
+import { SignInProvider } from "@/components/account/SignInProvider";
 import { MeProvider } from "@/lib/me";
 import { THEME_SCRIPT } from "@/lib/theme";
 
@@ -44,7 +45,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         ))}
       </head>
       <body>
-        <MeProvider>{children}</MeProvider>
+        <MeProvider>
+          <SignInProvider>{children}</SignInProvider>
+        </MeProvider>
       </body>
     </html>
   );

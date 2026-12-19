@@ -3,25 +3,29 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Features } from "@/lib/features";
+import { useMe } from "@/lib/me";
 import { APP_VERSION } from "@/lib/version";
-import { Button, FeedIcon, Mark, PlusIcon, SettingsIcon, ShelfIcon, Wordmark } from "@/components/ui";
+import { SIGN_IN } from "@/lib/words";
+import { useSignIn } from "@/components/account/SignInProvider";
+import { Button, FeedIcon, Mark, PersonIcon, PlusIcon, SettingsIcon, ShelfIcon, Wordmark } from "@/components/ui";
 import type { NavId } from "./nav";
 import { currentNav, railItems } from "./nav";
 import styles from "./shell.module.css";
-
-export interface RailAccount {
-  name: string;
-  handle: string;
-}
 
 const ICONS: Record<NavId, typeof ShelfIcon> = { feed: FeedIcon, shelf: ShelfIcon, make: PlusIcon, settings: SettingsIcon };
 
 /**
  * The desktop left rail (821 px and up): the logo, the pages, the plain "Make your own manga" button, and a quiet foot.
- * The foot holds the version, and (only when accounts are on) the avatar and handle.
+ * The foot holds the version and, when accounts are on, who is signed in (initial, name, handle) or, for a guest where anyone may
+ * sign in, one sentence and the Sign in button. While we do not know who this is (loading, or the server did not answer) and
+ * where sign-in is not open or not set up, it shows nothing about people.
  */
-export function SideRail({ features, account }: { features: Features; account?: RailAccount }) {
+export function SideRail({ features }: { features: Features }) {
   const cur = currentNav(usePathname());
+  const me = useMe();
+  const signIn = useSignIn();
+  const user = features.accounts && me.status === "ready" ? me.user : null;
+  const guest = features.accounts && me.status === "ready" && !me.user && me.signup === "open" && me.google;
   return (
     <aside className={styles.rail}>
       <Link href="/" className={styles.home} aria-label="PanelSummary, home">
@@ -45,15 +49,23 @@ export function SideRail({ features, account }: { features: Features; account?: 
       </Button>
       <div className={styles.grow} />
       <div className={styles.foot}>
-        {features.accounts && account ? (
+        {user ? (
           <div className={styles.account}>
             <div aria-hidden="true" className={styles.avatar}>
-              {account.name.slice(0, 1).toUpperCase()}
+              {(Array.from(user.name.trim())[0] ?? Array.from(user.handle)[0] ?? "?").toUpperCase()}
             </div>
             <div className={styles.who}>
-              <div className={styles.name}>{account.name}</div>
-              <div className={styles.handle}>{account.handle}</div>
+              <div className={styles.name}>{user.name}</div>
+              <div className={styles.handle}>@{user.handle}</div>
             </div>
+          </div>
+        ) : null}
+        {guest ? (
+          <div className={styles.guest}>
+            <p className={styles.guestLine}>{SIGN_IN.railGuest}</p>
+            <Button fullWidth iconStart={<PersonIcon size={20} />} onClick={signIn.open}>
+              {SIGN_IN.railButton}
+            </Button>
           </div>
         ) : null}
         <p className={styles.version}>PanelSummary {APP_VERSION}</p>

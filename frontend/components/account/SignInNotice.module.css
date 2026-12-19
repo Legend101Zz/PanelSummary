@@ -1,0 +1,4 @@
+/* The sign-in notice floats at the top of the page, above the tab bar's and the rail's layers, and takes no room in the page. */
+.slot { position: fixed; z-index: 90; top: 12px; left: 0; right: 0; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
+.box { display: flex; align-items: flex-start; gap: 12px; width: 100%; max-width: 640px; pointer-events: auto; }
+.notice { flex: 1 1 auto; min-width: 0; box-shadow: 4px 4px 0 var(--app-shadow); }
