@@ -75,8 +75,9 @@
 // taken. --long-chooser (with --scroll, --guard done --expect choose --choose): the book GET gets 24 more sections, so the
 // chooser's right column (sticky) sticks while the page scrolls; it also scrolls on, step by step, past the point where the
 // column lets go and reports whether that frame restarted the clock.
-// --line (the plain state checks): after the checks, a bare element.click() on every enabled paid button in view shows its
-// line (refused: nothing is sent), and the line checks of (d) run at every size and theme. With --choose it first ticks
+// --line (the plain state checks): after the checks, a bare element.click() on every enabled paid button on the page (in
+// view or not: each line is scrolled into view to be checked) shows its line (refused: nothing is sent), and the line checks
+// of (d) run at every size and theme. With --choose it first ticks
 // the first section, which shows the chooser's estimate (in the narrow right column on a desktop), and checks its frame.
 // --no-limits (with --choose --line): the GETs of the book's preflight and of the server status answer 503, so the page has
 // no limits: no estimate, no live total, and on a phone the bar holds Generate manga alone. The line checks then prove the

@@ -5,6 +5,10 @@ import type { BookDetail, EditionDetail, EditionPageSummary, EditionStatus, Page
 import { isActive } from "@/lib/api";
 import { phoneBar } from "./phoneBar";
 import { RunBar, RunPanel, runLiveLine, type RunPanelProps, type RunState } from "./RunPanel";
+import paidStyles from "@/components/ui/PaidButton.module.css";
+
+/** PaidButton's own line region while it shows nothing: empty and hidden (PaidButton.module.css: line, hidden). */
+const EMPTY_PAID_LINE = `<span role="status" class="${paidStyles.line} ${paidStyles.hidden}"></span>`;
 
 const BOOK: BookDetail = {
   id: "1299c0bd0f84fc7722eeb820",
@@ -252,8 +256,16 @@ describe("runLiveLine (the page's one polite live region)", () => {
       ["partial", edition("completed_with_failures", [A, A, F, F])],
       ["finished", edition("complete", [A, A])],
     ] as [RunState, EditionDetail][]) {
-      // a paid button's "Press again" region (PaidButton) is empty until a press of it is refused: it announces no run change
-      expect(panel(state, e).replace(/<span role="status" class="[^"]*"><\/span>/g, "")).not.toContain('role="status"');
+      // a paid button's own "Press again" region (PaidButton: its line, hidden) is empty until a press of it is refused: it
+      // announces no run change. Only that exact region is taken out: any other status region still fails.
+      expect(panel(state, e).split(EMPTY_PAID_LINE).join("")).not.toContain('role="status"');
+    }
+  });
+  it("(the filter above takes out only PaidButton's own empty line region)", () => {
+    expect(EMPTY_PAID_LINE).toMatch(/^<span role="status" class="\S*line\S* \S*hidden\S*"><\/span>$/);
+    expect(panel("stopped", edition("cancelled", [A, A, P, P]))).toContain(EMPTY_PAID_LINE);
+    for (const other of ['<span role="status"></span>', '<span role="status" class="x"></span>', '<div role="status" class="x"></div>', `<span role="status" class="${paidStyles.line}"></span>`]) {
+      expect(other.split(EMPTY_PAID_LINE).join("")).toContain('role="status"');
     }
   });
 });
