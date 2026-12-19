@@ -6,38 +6,14 @@ reachable. The cookie test needs no database.
 
 from __future__ import annotations
 
-import asyncio
-import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from starlette.responses import Response
 
 from app.documents import as_utc
-from helpers import make_user
-from test_preflight import _env, needs_mongo
-
-
-def _run(monkeypatch, tmp_path, scenario, **env):
-    db_name = f"ps_sessions_{uuid.uuid4().hex[:8]}"
-    _env(monkeypatch, tmp_path, db_name, **env)
-    from app import db as db_module
-    from app.settings import get_settings
-
-    async def wrapper():
-        from app.db import init_db
-
-        client_db = await init_db()
-        try:
-            await scenario()
-        finally:
-            await client_db.drop_database(db_name)
-
-    try:
-        asyncio.run(wrapper())
-    finally:
-        get_settings.cache_clear()
-        db_module._client = None
+from helpers import make_user, run_scenario
+from test_preflight import needs_mongo
 
 
 def _now() -> datetime:
@@ -58,7 +34,7 @@ def test_a_session_finds_its_user(monkeypatch, tmp_path):
         assert await session_user(None, now) is None
         assert await session_user("", now) is None
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_sessions")
 
 
 @needs_mongo
@@ -75,7 +51,7 @@ def test_only_the_hash_is_stored(monkeypatch, tmp_path):
         assert token not in [value for value in stored.values() if isinstance(value, str)]
         assert await Session.get_motor_collection().count_documents({}) == 1
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_sessions")
 
 
 @needs_mongo
@@ -93,7 +69,7 @@ def test_an_expired_session_is_nobody(monkeypatch, tmp_path):
             token = await create_session(str(user.id), now)
             assert await session_user(token, now + after) is None
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_sessions")
 
 
 @needs_mongo
@@ -107,7 +83,39 @@ def test_a_session_of_a_deleted_user_is_nobody(monkeypatch, tmp_path):
         await user.delete()
         assert await session_user(token, now) is None
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_sessions")
+
+
+@needs_mongo
+def test_a_user_id_that_is_not_an_object_id_is_nobody(monkeypatch, tmp_path):
+    async def scenario():
+        from app.sessions import create_session, session_user
+
+        now = _now()
+        for bad in ("not-an-object-id", ""):
+            token = await create_session(bad, now)
+            assert await session_user(token, now) is None
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_sessions")
+
+
+@needs_mongo
+def test_a_database_failure_is_not_a_guest(monkeypatch, tmp_path):
+    async def scenario():
+        from app.sessions import create_session, session_user
+
+        user = await make_user("member")
+        now = _now()
+        token = await create_session(str(user.id), now)
+
+        async def broken(*_args, **_kwargs):
+            raise ConnectionError("the database went away")
+
+        monkeypatch.setattr("app.sessions.User.get", broken)
+        with pytest.raises(ConnectionError):
+            await session_user(token, now)
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_sessions")
 
 
 @needs_mongo
@@ -134,7 +142,7 @@ def test_the_session_slides_once_a_day(monkeypatch, tmp_path):
         assert as_utc(row.last_seen_at) == later
         assert as_utc(row.expires_at) == later + timedelta(days=SESSION_DAYS)
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_sessions")
 
 
 @needs_mongo
@@ -152,7 +160,7 @@ def test_sign_out_ends_one_session(monkeypatch, tmp_path):
         await end_session(None)  # nothing to end, no error
         await end_session("not-a-token")
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_sessions")
 
 
 @needs_mongo
@@ -169,7 +177,7 @@ def test_end_all_sessions(monkeypatch, tmp_path):
         assert [await session_user(token, now) for token in mine] == [None, None, None]
         assert await session_user(theirs, now) is not None
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_sessions")
 
 
 def _set_cookie(monkeypatch, secure: str) -> list[str]:

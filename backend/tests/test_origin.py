@@ -8,38 +8,18 @@ from __future__ import annotations
 
 import asyncio
 import importlib
-import uuid
 
 import pytest
 
-from helpers import ORIGIN, api_client
-from test_preflight import _env, needs_mongo
+from helpers import ORIGIN, api_client, run_scenario
+from test_preflight import needs_mongo
 
 REFUSAL = "This request did not come from the PanelSummary site."
 PDF = b"%PDF-1.4\n1 0 obj\n<< >>\nendobj\ntrailer\n<< >>\n%%EOF\n"
 
 
-def _run(monkeypatch, tmp_path, scenario, **env):
-    db_name = f"ps_origin_{uuid.uuid4().hex[:8]}"
-    _env(monkeypatch, tmp_path, db_name, **env)
-    from app import db as db_module
-    from app.settings import get_settings
-
-    async def wrapper():
-        from app.db import init_db
-        from app.main import app
-
-        client_db = await init_db()
-        try:
-            await scenario(app, tmp_path / "storage" / "pdfs")
-        finally:
-            await client_db.drop_database(db_name)
-
-    try:
-        asyncio.run(wrapper())
-    finally:
-        get_settings.cache_clear()
-        db_module._client = None
+def _pdf_dir(tmp_path):
+    return tmp_path / "storage" / "pdfs"
 
 
 async def _nothing_written(pdf_dir):
@@ -50,13 +30,19 @@ async def _nothing_written(pdf_dir):
     assert not pdf_dir.exists() or not any(pdf_dir.iterdir())
 
 
+def _run(monkeypatch, tmp_path, scenario):
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_origin")
+
+
 @needs_mongo
 def test_a_write_without_origin_is_refused(monkeypatch, tmp_path):
-    async def scenario(app, pdf_dir):
+    async def scenario():
+        from app.main import app
+
         async with api_client(app, origin=None) as api:
             refused = await api.post("/upload", files={"file": ("book.pdf", PDF, "application/pdf")})
         assert refused.status_code == 403 and refused.json() == {"detail": REFUSAL}
-        await _nothing_written(pdf_dir)
+        await _nothing_written(_pdf_dir(tmp_path))
         async with api_client(app) as api:  # the same request from our site goes through
             ok = await api.post("/upload", files={"file": ("book.pdf", PDF, "application/pdf")})
         assert ok.status_code == 200 and ok.json()["book"]["title"] == "book"
@@ -66,19 +52,40 @@ def test_a_write_without_origin_is_refused(monkeypatch, tmp_path):
 
 @needs_mongo
 def test_a_write_from_another_site_is_refused(monkeypatch, tmp_path):
-    async def scenario(app, pdf_dir):
+    async def scenario():
+        from app.main import app
+
         async with api_client(app, origin="https://example.test") as api:
             refused = await api.post("/upload", files={"file": ("book.pdf", PDF, "application/pdf")})
             assert refused.status_code == 403 and refused.json() == {"detail": REFUSAL}
             assert (await api.post("/books/xyz/editions")).status_code == 403  # every route, not only upload
-        await _nothing_written(pdf_dir)
+        await _nothing_written(_pdf_dir(tmp_path))
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "BREW"])
+@pytest.mark.parametrize("origin", [None, "null", "http://localhost:3100.example.test", "http://localhost:3100/", "HTTP://LOCALHOST:3100"])
+def test_every_write_method_needs_a_listed_origin(monkeypatch, tmp_path, method, origin):
+    async def scenario():
+        from app.main import app
+
+        async with api_client(app, origin=origin) as api:
+            # a known path with files, and an unknown path: the check comes before routing and before 404/405
+            refused = await api.request(method, "/upload", files={"file": ("book.pdf", PDF, "application/pdf")})
+            assert refused.status_code == 403 and refused.json() == {"detail": REFUSAL}
+            assert (await api.request(method, "/no-such-route")).status_code == 403
+        await _nothing_written(_pdf_dir(tmp_path))
 
     _run(monkeypatch, tmp_path, scenario)
 
 
 @needs_mongo
 def test_origin_is_read_from_the_settings_at_request_time(monkeypatch, tmp_path):
-    async def scenario(app, pdf_dir):
+    async def scenario():
+        from app.main import app
+
         monkeypatch.setenv("CORS_ORIGINS", "https://example.test")
         from app.settings import get_settings
 
@@ -93,7 +100,9 @@ def test_origin_is_read_from_the_settings_at_request_time(monkeypatch, tmp_path)
 
 @needs_mongo
 def test_reads_need_no_origin(monkeypatch, tmp_path):
-    async def scenario(app, pdf_dir):
+    async def scenario():
+        from app.main import app
+
         async with api_client(app, origin=None) as api:
             assert (await api.get("/books")).status_code == 200
             assert (await api.get("/health")).status_code == 200
@@ -103,7 +112,9 @@ def test_reads_need_no_origin(monkeypatch, tmp_path):
 
 @needs_mongo
 def test_the_preflight_request_passes(monkeypatch, tmp_path):
-    async def scenario(app, pdf_dir):
+    async def scenario():
+        from app.main import app
+
         async with api_client(app, origin=None) as api:
             response = await api.options(
                 "/upload",
@@ -117,8 +128,9 @@ def test_the_preflight_request_passes(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def reload_main():
-    """Rebuild ``app.main`` under the current environment; put the default app back afterwards."""
+def reload_main(monkeypatch):
+    """Rebuild ``app.main`` under the current environment. At the end the environment and the settings
+    cache are put back first, and only then is the default app built again, so no later test sees it."""
     import app.main
     from app.settings import get_settings
 
@@ -127,6 +139,7 @@ def reload_main():
         return importlib.reload(app.main)
 
     yield reload
+    monkeypatch.undo()
     get_settings.cache_clear()
     importlib.reload(app.main)
 
@@ -147,3 +160,19 @@ def test_docs_are_off_by_default(monkeypatch, reload_main):
 def test_docs_can_be_switched_on(monkeypatch, reload_main):
     monkeypatch.setenv("API_DOCS", "true")
     assert _paths(reload_main()) == [200, 200, 200]
+
+
+def test_the_docs_test_leaves_the_default_app_behind():
+    """Runs after the docs-on test (file order): the module-level app and the settings are back to default."""
+    import app.main
+    from app.settings import get_settings
+
+    assert get_settings().api_docs is False
+    assert app.main.app.docs_url is None and app.main.app.openapi_url is None
+
+
+def test_a_star_in_the_cors_origins_stops_the_app(monkeypatch, reload_main):
+    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:3100, *")
+    with pytest.raises(RuntimeError) as caught:
+        reload_main()
+    assert str(caught.value) == "CORS_ORIGINS must list exact origins, not *."

@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from beanie import PydanticObjectId
+from bson.errors import InvalidId
 from starlette.responses import Response
 
 from app.documents import Session, User, as_utc
@@ -52,9 +53,10 @@ async def session_user(token: Optional[str], now: datetime) -> Optional[User]:
     if session is None or as_utc(session.expires_at) <= now:
         return None
     try:
-        user = await User.get(PydanticObjectId(session.user_id))
-    except Exception:  # a user id that is not an object id belongs to nobody
+        user_id = PydanticObjectId(session.user_id)
+    except (InvalidId, TypeError, ValueError):  # a user id that is not an object id belongs to nobody
         return None
+    user = await User.get(user_id)  # outside the try: a database failure is an error, not a guest
     if user is None:
         return None
     if now - as_utc(session.last_seen_at) > _SLIDE_AFTER:

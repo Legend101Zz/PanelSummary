@@ -6,37 +6,13 @@ Built and tested here, enforced on routes in later tasks. Needs a MongoDB at $TE
 
 from __future__ import annotations
 
-import asyncio
-import uuid
 from datetime import timedelta
 
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
 
-from helpers import api_client, make_user, sign_in
-from test_preflight import _env, needs_mongo
-
-
-def _run(monkeypatch, tmp_path, scenario):
-    db_name = f"ps_access_{uuid.uuid4().hex[:8]}"
-    _env(monkeypatch, tmp_path, db_name)
-    from app import db as db_module
-    from app.settings import get_settings
-
-    async def wrapper():
-        from app.db import init_db
-
-        client_db = await init_db()
-        try:
-            await scenario()
-        finally:
-            await client_db.drop_database(db_name)
-
-    try:
-        asyncio.run(wrapper())
-    finally:
-        get_settings.cache_clear()
-        db_module._client = None
+from helpers import api_client, make_user, run_scenario, sign_in
+from test_preflight import needs_mongo
 
 
 def _status(call, *args) -> tuple[int, str]:
@@ -61,7 +37,7 @@ def test_the_rules_for_each_role(monkeypatch, tmp_path):
         assert _status(require_site_owner, None) == (401, "Sign in first.")
         assert _status(require_site_owner, member)[0] == 404
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access")
 
 
 @needs_mongo
@@ -76,7 +52,7 @@ def test_the_role_comes_from_the_stored_person_not_the_owner_setting(monkeypatch
         member = await make_user("member")  # their address is the OWNER_EMAIL, but they are stored as a member
         assert not is_site_owner(member)
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access")
 
 
 def _probe():
@@ -117,7 +93,7 @@ def test_current_user_reads_the_cookie_and_never_raises(monkeypatch, tmp_path):
         async with api_client(app, token=token) as api:
             assert (await api.get("/me")).json() == {"handle": None}
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access")
 
 
 @needs_mongo
@@ -142,4 +118,4 @@ def test_current_user_does_no_second_lookup_in_one_request(monkeypatch, tmp_path
             assert (await api.get("/twice")).json() == {"same": True, "handle": None}
         assert len(calls) == 2
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access")

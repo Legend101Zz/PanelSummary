@@ -33,6 +33,10 @@ async def lifespan(_app: FastAPI):
     close_db()
 
 
+if "*" in get_settings().cors_origins_list:
+    # Credentials are allowed, so the browser must be told exact origins; a star would let any site in.
+    raise RuntimeError("CORS_ORIGINS must list exact origins, not *.")
+
 _docs = {} if get_settings().api_docs else {"docs_url": None, "redoc_url": None, "openapi_url": None}
 app = FastAPI(title="PanelSummary API", version="3.0.0", lifespan=lifespan, **_docs)
 # The last middleware added is the outermost: CORS answers preflight requests and decorates every

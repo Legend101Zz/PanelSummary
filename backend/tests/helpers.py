@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import uuid
 from typing import Optional
 
 import httpx
@@ -38,3 +40,31 @@ async def sign_in(user) -> str:
     from app.sessions import create_session
 
     return await create_session(str(user.id), utcnow())
+
+
+def run_scenario(monkeypatch, tmp_path, scenario, *, prefix: str = "ps_test", **env) -> None:
+    """Run ``scenario()`` (an async function with no arguments) against a throwaway database.
+
+    The environment is set by ``test_preflight._env`` (random database, storage under ``tmp_path``, extra
+    variables as keywords), ``init_db()`` runs, and the database is dropped afterwards."""
+    from app import db as db_module
+    from app.settings import get_settings
+    from test_preflight import _env
+
+    db_name = f"{prefix}_{uuid.uuid4().hex[:8]}"
+    _env(monkeypatch, tmp_path, db_name, **env)
+
+    async def wrapper():
+        from app.db import init_db
+
+        client_db = await init_db()
+        try:
+            await scenario()
+        finally:
+            await client_db.drop_database(db_name)
+
+    try:
+        asyncio.run(wrapper())
+    finally:
+        get_settings.cache_clear()
+        db_module._client = None
