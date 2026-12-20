@@ -514,6 +514,7 @@ def test_a_reader_gets_the_reduced_views(monkeypatch, tmp_path):
         job = await GenerationJob.get(edition.job_id)
         job.events = [JobEvent(stage="drawing", message="page one")]
         job.error = "a job error"
+        job.message = "Page 2 attempt 1 failed: the plan's token limit is used up"  # the runner writes each event's text here too
         await job.save()
 
         urls = [f"/editions/{edition.id}", f"/books/{book.id}/editions", f"/jobs/{job.id}"]
@@ -537,7 +538,8 @@ def test_a_reader_gets_the_reduced_views(monkeypatch, tmp_path):
                         assert shown["status"] == "complete" and shown["page_total"] == 2 and shown["pages_accepted"] == 2  # the shape stays
                     if job_shown is not None:
                         assert job_shown["events"] == [] and job_shown["error"] is None, (who, url)
-                        assert job_shown["status"] == "succeeded"
+                        assert job_shown["message"] == "", (who, url)  # a string, as the shape says, with the failure text taken out
+                        assert job_shown["status"] == "succeeded" and job_shown["stage"] == "done", (who, url)  # the progress stays
 
         async with api_client(app, token=await sign_in(site_owner)) as api:
             for url in urls:
@@ -551,6 +553,7 @@ def test_a_reader_gets_the_reduced_views(monkeypatch, tmp_path):
                     assert set(shown["timings"]) == {"first_page_at"}, url
                 if job_shown is not None:
                     assert [e["message"] for e in job_shown["events"]] == ["page one"] and job_shown["error"] == "a job error", url
+                    assert job_shown["message"].startswith("Page 2 attempt 1 failed"), url
 
     _run(monkeypatch, tmp_path, scenario)
 

@@ -65,7 +65,7 @@ async def _reload(edition: Edition) -> Edition:
 
 
 def _job_dict(job: GenerationJob, *, full: bool) -> dict:
-    """A job as the pages show it. Someone who may not edit the book sees the progress only: no events, no error."""
+    """A job as the pages show it. Someone who may not edit the book sees the progress only: no events, no error, no message."""
     return {
         "id": str(job.id),
         "kind": job.kind,
@@ -73,7 +73,9 @@ def _job_dict(job: GenerationJob, *, full: bool) -> dict:
         "stage": job.stage,
         "done": job.done,
         "total": job.total,
-        "message": job.message,
+        # The runner writes the text of every event here too, failures included, so a reader gets progress from
+        # stage, done and total and an empty string (the field stays a string).
+        "message": job.message if full else "",
         "error": job.error if full else None,
         "cancel_requested": job.cancel_requested,
         "events": [{"at": e.at.isoformat(), "stage": e.stage, "message": e.message} for e in job.events[-30:]] if full else [],
