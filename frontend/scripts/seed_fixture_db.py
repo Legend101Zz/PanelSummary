@@ -11,7 +11,7 @@ Run with the backend venv, never directly against a real database:
 The target is the disposable MongoDB on 127.0.0.1:27018 / "ps_frontend_fixture", or
 a private "launch_t5*" database on another local port. Anything else is refused.
 
-Every book belongs to Sample Owner (`owner_id`, the id below); a book document may say `"visibility": "private"`, else it is
+A book may carry `pdf_extra` (a short text added after the end of its PDF, so the file's hash is new). Every book belongs to Sample Owner (`owner_id`, the id below); a book document may say `"visibility": "private"`, else it is
 public. A database seeded before accounts has the old unique index on `pdf_hash` alone: `insert` drops it (the server
 makes the (owner, hash) index when it starts).
 
@@ -206,6 +206,8 @@ def insert(payload: dict) -> None:
             raw = blank_pdf()
         else:
             raw = Path(book.pop("pdf_source")).read_bytes()
+            # a copy of a real PDF with a few bytes added after its end: the same pages, another hash (one book per PDF and person)
+            raw += book.pop("pdf_extra", "").encode("utf-8")
         pdf_hash = hashlib.sha256(raw).hexdigest()
         target = pdf_dir / f"{pdf_hash}.pdf"
         if not target.exists():

@@ -402,3 +402,35 @@ def test_every_fixture_book_belongs_to_sample_owner_and_the_old_pdf_index_goes(s
             client.close()
     finally:
         _drop(db_name)
+
+
+@needs_mongo
+def test_a_copy_of_a_pdf_with_extra_bytes_is_a_second_book_with_its_own_hash(seed, monkeypatch, tmp_path, capsys):
+    import uuid
+
+    from pymongo import MongoClient
+
+    from test_preflight import MONGO_URL
+
+    db_name = f"ps_fixseed_{uuid.uuid4().hex[:8]}"
+    try:
+        client = MongoClient(MONGO_URL, tz_aware=True)
+        try:
+            monkeypatch.setenv("MONGODB_URL", MONGO_URL)
+            monkeypatch.setenv("DB_NAME", db_name)
+            monkeypatch.setattr(seed, "SESSIONS_FILE", tmp_path / ".dev" / "fixture-sessions.json")
+            monkeypatch.setattr(seed, "FIXTURE_URL", MONGO_URL)
+            monkeypatch.setattr(seed, "FIXTURE_DB", db_name)
+            payload = _book_payload(tmp_path, private=False)
+            # book 2 is book 1's file with a marker added after its end
+            payload["books"][1]["pdf_source"] = payload["books"][0]["pdf_source"]
+            payload["books"][1]["pdf_extra"] = "\n% fixture copy: second\n"
+            seed.insert(payload)
+            capsys.readouterr()
+            rows = list(client[db_name]["library_books"].find().sort("title"))
+            assert len({r["pdf_hash"] for r in rows}) == 2
+            assert Path(rows[1]["pdf_path"]).read_bytes() == Path(rows[0]["pdf_path"]).read_bytes() + b"\n% fixture copy: second\n"
+        finally:
+            client.close()
+    finally:
+        _drop(db_name)
