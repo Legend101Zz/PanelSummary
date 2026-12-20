@@ -263,8 +263,29 @@ def test_a_guest_and_a_member_get_only_what_their_screens_need(tmp_path, monkeyp
 
 @needs_mongo
 def test_the_reduced_status_does_not_ask_the_worker(tmp_path, monkeypatch):
+    """Guests poll /status. The reduced answer must not ask the worker or read the runner, whatever the worker does
+    (a missing worker fails fast and would hide a call, so the calls themselves are counted)."""
+
     async def scenario(app):
-        body = await _status(app, "guest")  # nothing listens where the worker should be: the answer does not wait for it
-        assert body["api"] == "ok" and "worker" not in body
+        from app.api import status as status_module
+
+        calls = []
+
+        async def counted_worker(settings):
+            calls.append("worker")
+            return {"reachable": False, "key_set": False, "replay": False}
+
+        async def counted_runner(settings):
+            calls.append("runner")
+            return {"running": False, "last_seen": None}
+
+        monkeypatch.setattr(status_module, "worker_state", counted_worker)
+        monkeypatch.setattr(status_module, "runner_state", counted_runner)
+        for who in ("guest", "member"):
+            body = await _status(app, who)
+            assert body["api"] == "ok" and "worker" not in body, who
+        assert calls == [], f"the reduced status asked the inside of the server: {calls}"
+        await _status(app, "owner")  # the counters do count: the full answer asks both
+        assert sorted(calls) == ["runner", "worker"]
 
     _with_stack(tmp_path, monkeypatch, None, scenario)

@@ -594,3 +594,84 @@ def test_the_runner_sweeps_what_a_late_write_left_behind(monkeypatch, tmp_path):
         assert await _rows_of(kept, kept_edition) == before == EVERYTHING
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+SAMPLE_SENTENCE = "This account holds the site's sample book, so it can't be deleted here."
+
+
+async def _install_sample_as_owner(app) -> dict:
+    from helpers import owner_client
+
+    async with await owner_client(app) as api:
+        installed = await api.post("/samples/andersen")
+        assert installed.status_code == 200
+        return installed.json()
+
+
+def _the_address_moves_on(monkeypatch):
+    """The owner address changes and the API restarts: the settings are read again."""
+    from app.settings import get_settings
+
+    monkeypatch.setenv("OWNER_EMAIL", "new-owner@example.test")
+    get_settings.cache_clear()
+
+
+async def _the_old_owner_signs_in_again(user) -> None:
+    """What the next sign-in does to the old row: the stored role follows the address and drops to member."""
+    from app.documents import User
+
+    await User.get_motor_collection().update_one({"_id": user.id}, {"$set": {"role": "member"}})
+
+
+@needs_mongo
+def test_a_member_who_owns_the_installed_sample_cannot_delete_the_account(monkeypatch, tmp_path):
+    """Final review I-1: after an owner-address change the old row is a member that still owns the sample."""
+
+    async def scenario():
+        from app.documents import Edition, LibraryBook, User
+        from app.main import app
+
+        ids = await _install_sample_as_owner(app)
+        old_owner = await User.find_one(User.email == OWNER)
+        private = await _insert_book(old_owner, "private", title="a private book of the old owner")
+        _the_address_moves_on(monkeypatch)
+        await _the_old_owner_signs_in_again(old_owner)
+        old_owner = await User.get(old_owner.id)
+        assert old_owner.role == "member"
+
+        async with api_client(app, token=await sign_in(old_owner)) as api:
+            me = (await api.get("/auth/me")).json()
+            assert me["user"]["role"] == "member" and me["can_make"] is False
+            assert me["can_delete"] is False  # the control is not shown either
+            refused = await api.post("/auth/delete", json={"handle": "sample_owner"})
+            assert refused.status_code == 409 and refused.json() == {"detail": SAMPLE_SENTENCE}
+            # the guard comes before the handle check, as the owner-account one does
+            assert (await api.post("/auth/delete", json={"handle": "wrong"})).status_code == 409
+        assert await User.get(old_owner.id) is not None
+        assert await LibraryBook.get(ids["book_id"]) is not None and await LibraryBook.get(private.id) is not None
+        assert await Edition.get(ids["edition_id"]) is not None
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_sample_guard_is_for_the_sample_copy_only(monkeypatch, tmp_path):
+    """An ordinary member is not refused, with books of their own, or with their own upload of the sample's PDF."""
+
+    async def scenario():
+        from app.documents import LibraryBook, User
+        from app.main import app
+        from app.samples import sample_info
+
+        ids = await _install_sample_as_owner(app)
+        sample_hash = sample_info("andersen").pdf_hash
+        reader = await make_user("member")
+        own_copy = await _insert_book(reader, "private", title="my own upload of the same PDF", pdf_hash=sample_hash)
+        async with api_client(app, token=await sign_in(reader)) as api:
+            assert (await api.get("/auth/me")).json()["can_delete"] is True
+            deleted = await api.post("/auth/delete", json={"handle": "sample"})
+            assert deleted.status_code == 200 and deleted.json() == {"ok": True}
+        assert await User.get(reader.id) is None and await LibraryBook.get(own_copy.id) is None
+        assert await LibraryBook.get(ids["book_id"]) is not None  # the sample is untouched
+
+    _run(monkeypatch, tmp_path, scenario)

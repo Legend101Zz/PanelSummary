@@ -443,6 +443,9 @@ const overlaps = (a, b) => a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
 const HAS_GENERATE = new Set(["before", "choose", "reading"]);
 const READER = /^\/books\/[0-9a-f]{24}\/read\?edition=[0-9a-f]{24}&page=\d+$/;
 
+// The product's guard (PAID_GUARD_MS in frontend/components/ui/paidGuard.ts): a press this soon after a paid button appears is refused.
+const GUARD_MS = 400;
+
 // "Draw this page again" is named "Draw page N again" for a screen reader (its aria-label is what is read here)
 const PAID = /^(Generate manga|Draw the pages|Resume drawing|Try again|Retry failed pages|Continue with the next section|Draw this page again|Draw page \d+ again)/;
 
@@ -1561,9 +1564,13 @@ if (guard) {
               while (n && n.getAttribute("role") !== "status") n = n.nextElementSibling;
               return n ? n.textContent : null;
             }, nameSrc(t.name));
+            // `ms` runs from when the button first entered the page to the press. It includes this script's wait for the button
+            // to be reachable and the browser's own scheduling, so it grows with machine load and is not the product's speed. The
+            // proof that the press landed inside the guard is data-paid "wait" with nothing sent and the "Press again" line shown;
+            // `ms` is only bounded by the guard itself (100 ms inside it), so that a press that came after the guard cannot pass.
             const ms = down?.born != null ? Math.round(down.t - down.born) : null;
             check(
-              !!down && down.dp === "wait" && ms !== null && ms < 100 && tried1.length === 0 && !!want && L.lines.some((l) => l.text === want),
+              !!down && down.dp === "wait" && ms !== null && ms < GUARD_MS - 100 && tried1.length === 0 && !!want && L.lines.some((l) => l.text === want),
               `${tag} (c): a real press ${ms ?? "?"} ms after it appeared (data-paid ${down?.dp ?? "-"}) sends nothing (${tried1.length}) and shows "${want ?? "no line"}"`,
             );
             // 450 ms after the first press (the line's time): the next press is taken. If the button moved since (a layout

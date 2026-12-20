@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STAND_INS_NOTE, STAND_INS_TITLE, standInDetail, usedWords } from "./words";
+import { STAND_INS_NOTE, STAND_INS_TITLE, readerEnd, standInDetail, usedWords } from "./words";
 import { detailText } from "./api";
 import { CONTINUE_CHOOSE, CONTINUE_CHOOSE_DONE, CONTINUE_CHOOSE_LEGEND, CONTINUE_LEAD, CONTINUE_TITLE, PARTS_NOTE, PARTS_TITLE, continueLabel, partLabel, partStatusWord } from "./words";
 import { DRAWING_AGAIN, DRAWING_STARTING, UNKNOWN_PAGE_REASON, stoppedLine, stoppedNote, bookFacts, failedStageLine, moneyRange, plainReason, readableReason, providerStopLines, scopeLabel, stageLine, readButton } from "./words";
@@ -365,5 +365,24 @@ describe("words for a hosted site", () => {
     expect(madeByWho(true, null)).toBe("made by you");
     expect(madeByWho(false, "sample_owner")).toBe("made by @sample_owner");
     expect(madeByWho(false, null)).toBe("");
+  });
+});
+
+describe("readerEnd: the reader's dead ends say nothing of making to a visitor (final review m-4)", () => {
+  it("the maker keeps the words that say what to do next", () => {
+    expect(readerEnd("missing", true, false).lines).toEqual(["This edition does not exist."]);
+    expect(readerEnd("empty", true, false).lines).toEqual(["This book has no manga yet. Generate it from the book's page."]);
+  });
+  it("a visitor reads the same words as every other not-here page, and no word of making", () => {
+    expect(readerEnd("missing", false, false).lines).toEqual(["This manga is not here.", "Check the link, or go to your shelf."]);
+    expect(readerEnd("empty", false, false).lines).toEqual(["No manga to read yet."]);
+    for (const kind of ["missing", "empty", "load"] as const) {
+      const text = readerEnd(kind, false, false).lines.join(" ");
+      expect(text).not.toMatch(/Generate|Resume|Retry|draw|MiniMax|server is running/i);
+    }
+  });
+  it("a failed load says to check the server only where operator hints show", () => {
+    expect(readerEnd("load", true, true).lines.join(" ")).toContain("Check that the PanelSummary server is running.");
+    expect(readerEnd("load", false, false).lines.join(" ")).toContain("Try again in a minute.");
   });
 });

@@ -19,7 +19,8 @@ const WORKS_ICON: Record<WorksIcon, typeof FileIcon> = { file: FileIcon, book: B
 
 /**
  * /upload. Only the person who can make manga gets the upload screen (makeView): a guest where anyone may sign in gets the
- * sign-in dialog over one line, anyone else gets "Making your own manga opens soon". While we do not know who this is, nothing.
+ * sign-in dialog over one line, anyone else gets "Making your own manga opens soon". While we are still asking who this is, nothing.
+ * If the server did not answer, the page title, the offline band and a way to ask again (no making control: we do not know who this is).
  */
 export function AddBookScreen() {
   const me = useMe();
@@ -37,6 +38,7 @@ function UploadOffline({ refresh }: { refresh: () => Promise<void> | void }) {
   usePoll(refresh, 4000, true);
   return (
     <main id="main">
+      <h1 className={styles.h1}>Add a book</h1>
       <OfflineGate onRetry={() => void refresh()} />
     </main>
   );

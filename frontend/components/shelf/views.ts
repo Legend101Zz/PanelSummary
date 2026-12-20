@@ -36,3 +36,26 @@ export function bookView(book: Pick<BookAccess, "can_make" | "can_edit">): BookV
   if (book.can_edit) return "owner-no-make";
   return "visitor";
 }
+
+/** A load that failed: the sentence, and whether the server could not be reached at all (the offline band, with "Try again"). */
+export interface LoadError {
+  message: string;
+  offline: boolean;
+}
+
+/**
+ * What the one stand of public manga shows, for a guest (their own list is the public list) and for a member with no books
+ * (the public list is a second request). A list that failed to load is an error with no list: never an empty stand, which
+ * would say "No manga to read yet." about a site that has some. The failure of the person's own list shows too.
+ */
+export function publicStand<T>(
+  view: "guest" | "member-empty",
+  books: T[] | null,
+  publicBooks: T[] | null,
+  error: LoadError | null,
+  publicError: LoadError | null,
+): { list: T[] | null; error: LoadError | null; loading: boolean } {
+  const list = view === "guest" ? books : publicBooks;
+  const shown = error ?? (view === "member-empty" && list === null ? publicError : null);
+  return { list, error: shown, loading: list === null && !shown };
+}

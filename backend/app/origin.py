@@ -1,7 +1,8 @@
 """Writes must come from our own site.
 
 A request that is not GET, HEAD or OPTIONS has to carry an ``Origin`` header listed in the CORS origins,
-or it is refused before any route runs. The list is read per request, so a settings change applies at once.
+or it is refused before any route runs. The list comes from the settings, which are read once when the API starts,
+so a change to it needs a restart.
 A pure ASGI middleware: it never touches the body, so uploads stream as before.
 """
 

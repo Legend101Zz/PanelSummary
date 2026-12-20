@@ -13,7 +13,7 @@ import { usePickUp } from "./PickedVolume";
 import { Plank, ShelfLabel, Stand, StandFrame } from "./Stand";
 import type { ShelfBook } from "./spine";
 import { useServerStatus } from "./useServerStatus";
-import { makeView, shelfView } from "./views";
+import { makeView, publicStand, shelfView, type LoadError } from "./views";
 import stand from "./stand.module.css";
 import styles from "./shelf.module.css";
 
@@ -65,7 +65,9 @@ export function ShelfScreen() {
   const [books, setBooks] = useState<ShelfBook[] | null>(null);
   // the public list, for a signed-in person with no books of their own
   const [publicBooks, setPublicBooks] = useState<ShelfBook[] | null>(null);
-  const [error, setError] = useState<{ message: string; offline: boolean } | null>(null);
+  const [error, setError] = useState<LoadError | null>(null);
+  // the public list failed (it is a second request): shown as an error with "Try again", and asked again by the poll
+  const [publicError, setPublicError] = useState<LoadError | null>(null);
   const { status, refresh } = useServerStatus();
   const view = shelfView(me, books ?? []);
   // a guest has no shelf of their own: they get the public list. Nothing is asked before we know who this is.
@@ -85,8 +87,10 @@ export function ShelfScreen() {
   const loadPublic = useCallback(async () => {
     try {
       setPublicBooks(await withLiveEditions(await listBooks("public")));
-    } catch {
-      setPublicBooks([]);
+      setPublicError(null);
+    } catch (e) {
+      // not an empty list: that would say "No manga to read yet." about a site that has some
+      setPublicError({ message: SHELF_LOAD_ERROR, offline: e instanceof ApiError && e.status === 0 });
     }
   }, []);
 
@@ -99,8 +103,8 @@ export function ShelfScreen() {
     load();
   }, [load]);
   useEffect(() => {
-    if (view === "member-empty" && publicBooks === null) loadPublic();
-  }, [view, publicBooks, loadPublic]);
+    if (view === "member-empty" && publicBooks === null && !publicError) loadPublic();
+  }, [view, publicBooks, publicError, loadPublic]);
   useEffect(() => {
     if (books && scope === "mine") writeHadBooks(books.length > 0);
   }, [books, scope]);
@@ -110,10 +114,11 @@ export function ShelfScreen() {
   usePoll(
     () => {
       if (me.status === "offline") void me.refresh();
+      if (view === "member-empty" && publicError) void loadPublic();
       return load();
     },
     4000,
-    busy || !!error?.offline || me.status === "offline",
+    busy || !!error?.offline || !!publicError || me.status === "offline",
   );
 
   // the server cannot be reached and this browser never saw a book on the shelf: show the empty shelf with the offline band
@@ -123,11 +128,15 @@ export function ShelfScreen() {
   if (view === "maker" && books && books.length === 0) return <FirstRun status={status} onRefresh={refresh} canMake={canMake} />;
   if (unreachableFirstRun) return <FirstRun status={null} onRefresh={() => { refresh(); load(); }} canMake={canMake} />;
   if (view === "guest" || view === "member-empty") {
-    const list = view === "guest" ? books : publicBooks;
-    if (list === null && !error) return <ShelfLoading />;
+    const stand = publicStand(view, books, publicBooks, error, publicError);
+    if (stand.loading) return <ShelfLoading />;
+    const retry = () => {
+      void load();
+      if (view === "member-empty") void loadPublic();
+    };
     return (
       <>
-        <PublicShelf books={list} error={error} signedIn={view === "member-empty"} onRetry={load} onPick={pick} pickedId={pickedId} />
+        <PublicShelf books={stand.list} error={stand.error} signedIn={view === "member-empty"} onRetry={retry} onPick={pick} pickedId={pickedId} />
         {dialog}
       </>
     );

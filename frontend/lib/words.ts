@@ -703,6 +703,21 @@ export const NOT_HERE = {
   pdfGone: "The manga pages are still here.",
 } as const;
 
+/**
+ * The reader's dead ends. `load`: the manga could not be loaded; `missing`: no such edition (or one that is another book's, or
+ * private: a private one answers like a missing one); `empty`: the book has no edition. The maker's words say what to do next;
+ * a visitor's say nothing of making, and a missing edition reads like every other not-here page.
+ */
+export type ReaderEndKind = "load" | "missing" | "empty";
+export function readerEnd(kind: ReaderEndKind, canMake: boolean, hints: boolean): { lines: string[] } {
+  if (kind === "load") {
+    const way = hints ? "Check that the PanelSummary server is running." : "Try again in a minute.";
+    return { lines: [`The manga could not be loaded. ${way}`] };
+  }
+  if (kind === "missing") return { lines: canMake ? ["This edition does not exist."] : [NOT_HERE.title, NOT_HERE.hint] };
+  return { lines: [canMake ? "This book has no manga yet. Generate it from the book's page." : VISITOR.noManga] };
+}
+
 /** Sign-in: the dialog and sheet, the rail foot for a guest, and the notices after a sign-in that did not finish. */
 export const SIGN_IN = {
   burst: "HI!",
