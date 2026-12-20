@@ -1,0 +1,83 @@
+// Helpers that account-check.mjs and visitor-check.mjs share: the measuring of a screen, and the checks of a dialog.
+// Each check function returns its checks as [passed, message] pairs; the calling script feeds them to its own check().
+
+/** Text of the page as a reader sees it (hidden things are left out). */
+export const pageText = (page) => page.evaluate(() => document.body.innerText);
+
+/** How many of the elements `sel` names are on screen. */
+export const visibleCount = (page, sel) => page.locator(sel).evaluateAll((els) => els.filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden").length);
+
+/**
+ * One pass over a part of the page: sideways overflow, small targets, small text. `scope` is a CSS selector. `opts.labelLines` is a CSS
+ * selector for lines that the design sets as 14 px labels although they run to five words or more (a byline, a spine's title): their text size is
+ * not measured.
+ */
+export function audit(page, scope, opts = {}) {
+  return page.evaluate(([scope, labelLines]) => {
+    const root = document.querySelector(scope);
+    if (!root) return { missing: true };
+    const visible = (el) => {
+      if (!el.getClientRects().length) return false;
+      const cs = getComputedStyle(el);
+      return cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0;
+    };
+    const skip = (el) => !!el.closest("[aria-hidden=true],nextjs-portal,script,style");
+    const text = (el) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
+    const targets = Array.from(root.querySelectorAll("a[href],button,[role=button],input:not([type=hidden]):not([type=radio]):not([type=checkbox]),label")).filter(
+      (el) => visible(el) && !skip(el) && (el.tagName !== "LABEL" || !!el.querySelector("input[type=radio],input[type=checkbox]")),
+    );
+    const small = targets
+      .map((el) => ({ el, r: el.getBoundingClientRect() }))
+      .filter(({ r }) => Math.min(r.width, r.height) < 43.5)
+      .map(({ el, r }) => `${(text(el) || el.getAttribute("aria-label") || el.tagName).slice(0, 28)} ${Math.round(r.width)}x${Math.round(r.height)}`);
+    const under = [];
+    let seen = 0;
+    for (const el of root.querySelectorAll("*")) {
+      if (!visible(el) || skip(el) || (labelLines && el.closest(labelLines))) continue;
+      const own = Array.from(el.childNodes).filter((n) => n.nodeType === 3 && n.textContent.trim()).map((n) => n.textContent.trim()).join(" ");
+      if (!own) continue;
+      seen++;
+      const words = own.split(/\s+/).length;
+      const need = /[.!?]$/.test(own) || words >= 5 ? 16 : 14; // a sentence 16 px, a label 14 px
+      const fs = parseFloat(getComputedStyle(el).fontSize);
+      if (fs < need - 0.01) under.push(`${fs}px (needs ${need}) "${own.slice(0, 40)}"`);
+    }
+    return { missing: false, small, under, seen, targetCount: targets.length, pageWider: document.documentElement.scrollWidth > innerWidth, rootWider: root.scrollWidth > root.clientWidth + 1 };
+  }, [scope, opts.labelLines ?? null]);
+}
+
+
+/** The checks of one look at a screen: no sideways overflow, targets of 44 px, texts of 16 px (sentences) and 14 px (labels). `tag` names the screen. */
+export async function lookChecks(page, scope, tag, opts = {}) {
+  const a = await audit(page, scope, opts);
+  if (a.missing) return [[false, `${tag}: ${scope} is not on the page`]];
+  return [
+    [!a.pageWider && !a.rootWider, `${tag}: no sideways overflow`],
+    [a.small.length === 0, `${tag}: ${a.targetCount} targets, all at least 44 px${a.small.length ? " (too small: " + a.small.join("; ") + ")" : ""}`],
+    [a.under.length === 0, `${tag}: ${a.seen} texts, sentences at least 16 px and labels at least 14 px${a.under.length ? " (too small: " + a.under.join("; ") + ")" : ""}`],
+  ];
+}
+
+/** A dialog is open: focus went in, Tab and Shift+Tab stay in. */
+export async function focusInChecks(page, tag) {
+  const inside = () => page.evaluate(() => !!document.activeElement?.closest("[role=dialog]"));
+  const out = [[await inside(), `${tag}: focus went into the dialog`]];
+  const count = await page.evaluate(() => document.querySelectorAll("[role=dialog] :is(a[href],button:not([disabled]),input:not([disabled]))").length);
+  let stays = true;
+  for (let i = 0; i < count + 2; i++) {
+    await page.keyboard.press("Tab");
+    if (!(await inside())) stays = false;
+  }
+  for (let i = 0; i < count + 2; i++) {
+    await page.keyboard.press("Shift+Tab");
+    if (!(await inside())) stays = false;
+  }
+  out.push([stays, `${tag}: Tab and Shift+Tab stay inside the dialog (${count} controls)`]);
+  return out;
+}
+
+/** After a dialog closed: nothing inert, the page scrolls again. */
+export async function pageLiveChecks(page, tag) {
+  const s = await page.evaluate(() => ({ dialogs: document.querySelectorAll("[role=dialog]").length, inert: document.querySelectorAll("[inert]").length, lock: document.documentElement.style.overflow }));
+  return [[s.dialogs === 0 && s.inert === 0 && s.lock === "", `${tag}: the dialog is gone, nothing is inert, the page scrolls (dialogs ${s.dialogs}, inert ${s.inert}, overflow "${s.lock}")`]];
+}

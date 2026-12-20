@@ -19,6 +19,10 @@ server. There are four exceptions to read about, and all are on purpose:
 - `account-check.mjs` presses the handle dialog's Close, Keep it and Save and the Account chapter's Sign out on purpose, to see
   what each does on screen. The browser aborts those requests, so none reaches the API. The run expects exactly the attempts each
   case lists (method and path), and it fails on any other. It reads the Google link's address and never follows it.
+- `visitor-check.mjs` presses the owner's Keep private switch on purpose (both positions, on the book page), to see what it does
+  when the change is refused. The browser aborts the POST (`POST /books/<id>/visibility`), so none reaches the API; the script then
+  answers the next GET of the book in the browser (never a write) to show the other position. The run expects exactly those
+  attempts, and no guest or member case expects any write.
 - `edge-check.mjs` presses "Resume drawing" on purpose, to test the shelf's press guard. The browser aborts
   that request, so it never reaches the API. The run expects exactly the attempts its cases list, and it
   fails on any other.
@@ -92,7 +96,8 @@ API at `http://localhost:8000` (not `127.0.0.1`). Every script that opens the ap
 owner (`signInAs(context, "owner")` from `session.mjs`) right after it sets the abort rule and before its first page, so
 the screens show what the owner sees (the shelf, Settings with its Privacy and Account chapters, the rail foot with the
 owner's name). The seed writes the session tokens to `.dev/fixture-sessions.json` (never printed); seed first, or the
-script stops with one line that says so. `account-check.mjs` is the one that also looks as a guest and as the member.
+script stops with one line that says so. `account-check.mjs` and `visitor-check.mjs` are the ones that also look as a guest and as the member. `kit.mjs` holds what the two
+share (the measuring of a screen, the dialog checks).
 
 ## Start the fixture stack
 
@@ -129,6 +134,14 @@ The states, for the Happy Prince book:
 - `failed`: the run failed with an error.
 - `empty`: no books at all.
 
+`--with-visitor-books` adds the two books `visitor-check.mjs` needs, each a copy of the Happy Prince run with its own source, jobs, edition
+and pages (so it shows the same state as the Happy Prince book): **Private Fixture Tales**, a private book that has an edition and a job
+(its book, edition, job and reader addresses must be the "not here" screens for a guest and a member), and **Stopped Fixture Tales**, a
+public book whose run was stopped by the model service (a failed edition with a `provider_stop`, pages 1 to 6 drawn, 7 and 8 never tried).
+Their PDFs are the Happy Prince file with a few bytes added, so each has its own hash (one book per PDF and person). Without the flag the
+seed is what it was: the three books, so every other look script sees what it always saw. Seed with the flag for `visitor-check.mjs` only,
+and seed again without it for the other scripts (`upload-check.mjs --upload`, for one, counts the fixture's books).
+
 `--with-unreadable` adds a third book that cannot be read. In every state but `empty`, the Civil Disobedience
 book is there, with no edition (the "before drawing" book).
 
@@ -160,7 +173,8 @@ checks. PASS means every check held and zero writes were attempted. Any FAIL lin
 | `edge-check.mjs` | Edge cases of the picked-up volume: polls, held keys, double taps, the press guard on Resume drawing. It reseeds the fixture itself. | `node scripts/look/edge-check.mjs` |
 | `upload-check.mjs` | `/upload` in every state: targets, text size, focus, the live regions. Without `--upload` nothing is uploaded. | `node scripts/look/upload-check.mjs [label]` |
 | `reader-check.mjs` | The reader: bars, Sources, the Page and Panels switch, FIN, the phone touch path, and a long manga (60, 22 and 16 pages, made by rewriting GET responses): the page strip shows only when it fits. | `node scripts/look/reader-check.mjs <label> <bookId>` |
-| `account-check.mjs` | The account screens, as a guest, the owner and a member, at 1440 and 390 px, light and dark: the rail foot and tab bar, the sign-in dialog and sheet, Settings (Account, Privacy), the handle dialog, the two sign-in notices. No sideways scroll, targets, text sizes, focus inside a dialog and back, the Google link points at the API's `/auth/google/start`, and exactly the writes each case expects were attempted (all aborted). It never clicks "Continue with Google". | `node scripts/look/account-check.mjs [--out <dir>]` (state `done` or `complete`; the stack as started with sign-up open) |
+| `account-check.mjs` | The account screens, as a guest, the owner and a member, at 1440 and 390 px, light and dark: the rail foot and tab bar, the sign-in dialog and sheet, Settings (Account, Privacy), the handle dialog, the two sign-in notices, and the Back button after a notice (a full load of `?signin=closed` or `?signin=failed`, a client move, then Back shows the shelf, or the reader, at its clean address; run it again at every Next.js upgrade). No sideways scroll, targets, text sizes, focus inside a dialog and back, the Google link points at the API's `/auth/google/start`, and exactly the writes each case expects were attempted (all aborted). It never clicks "Continue with Google". | `node scripts/look/account-check.mjs [--out <dir>]` (state `done` or `complete`; the stack as started with sign-up open) |
+| `visitor-check.mjs` | What a person who did not make a book sees. As a guest and as a member (Sample Reader), at 1440 and 390 px, light and dark: the shelf's "Public manga" stand, the finished and the stopped volume picked up, a public book page and the stopped book's page, the reader (a drawn page with the Sources drawer open, the stopped book's pages, FIN), a private book's address (the book page, the reader and the source viewer are the same "not here" screen as an address that is not there, and say nothing of the book) and `/upload`. It fails on any of these texts, in any letter case: Generate manga, Draw the pages, Resume drawing, Retry failed pages, Draw this page again, Continue with the next section, PDF page, MiniMax, "plan ran out", "Drawing stopped with an error.", "Check that the backend is running", MINIMAX_API_KEY, ./start.sh; and on a file input, a Keep private switch or a paid button. At the network, the private book's book, edition, page, PDF and job addresses answer 404 for both (200 for the owner). As the owner: the book page with Keep private in both positions, the private book's own page, the picked-up finished volume. Same size, overflow and focus checks as `account-check.mjs`. | `node scripts/look/visitor-check.mjs [--out <dir>]` (seed `done` or `complete` **with `--with-visitor-books`**; the stack as started with sign-up open) |
 | `settings-check.mjs` | `/settings`: chapters, contents links, the theme choice, the saved choices. | `node scripts/look/settings-check.mjs [label]` |
 | `errors-check.mjs` | The 404, the not-found book, the crash page and the loading views. | `node scripts/look/errors-check.mjs [label]` |
 

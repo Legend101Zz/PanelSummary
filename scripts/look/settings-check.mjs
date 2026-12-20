@@ -357,7 +357,9 @@ for (const theme of ["light", "dark"]) {
     const flash = await page.evaluate(() => ({ ...window.__theme, now: document.documentElement.getAttribute("data-theme"), bg: getComputedStyle(document.body).backgroundColor }));
     check(flash.atBody === "dark" && flash.atDcl === "dark" && flash.now === "dark", `${tag}: a reload keeps Dark with no flash (attribute at body ${flash.atBody}, at DOMContentLoaded ${flash.atDcl}, bg ${flash.bg})`);
     await page.waitForSelector("main h1");
-    await page.waitForTimeout(250);
+    // the radios follow the saved choice once the page has hydrated: wait for that (up to 5 s) instead of a fixed 250 ms, which a slow
+    // machine misses; if Dark is never the checked option the check below still fails
+    await page.waitForFunction(() => document.querySelector('input[name="theme"][value="dark"]')?.checked === true, null, { timeout: 5000 }).catch(() => {});
     check((await radios()) === "light dark* system", `${tag}: after the reload Dark is still the checked option (${await radios()})`);
 
     // arrow keys move between the options as native radios do

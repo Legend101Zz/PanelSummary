@@ -1,0 +1,284 @@
+# Step 2 go-live: Google sign-in and ownership
+
+This page is for the person who runs the live server. It takes step 2 of v0.4 live: Google sign-in,
+an owner for every book, and "who sees what".
+
+Every step has a **Do**, a **Check** and an **Undo**. Do the steps in order. Do not skip one.
+
+It names settings only. No value is in this file: not a secret, not an email address, not a server
+address. Put the values in the server's environment file and nowhere else.
+
+## Decisions already made
+
+- `SIGNUP_MODE=open` at go-live. Anyone with a Google account can sign in and read the public manga.
+  Members cannot make manga in step 2. Only the owner can. The server refuses a member's upload, so a stranger who
+  signs in can read and nothing else.
+- `OWNER_EMAIL` is the owner's own Google address. It goes only into the server's environment file. It is
+  never written in the repository, in this page, in a ticket or in a chat.
+
+## Read this before you start
+
+1. **Nobody signs in before step 5.** The proxy has a write password on `/api/`. Until it is removed,
+   every account request that writes (the handle dialog sends one when it is closed) makes the
+   browser ask for a password. Do not tell anyone the site is open before step 5 is done.
+2. **Check the live site runs a production build.** The frontend's `Dockerfile` in this repository
+   starts `npm run dev`. If the live site is built from it, the site runs in development mode: slower,
+   with Next's debug overlay, and with pages that must not be live. Find out how the live frontend is
+   started. It must be `next build` and then `next start` (or the same thing under another name).
+   Fix that first. This is a check on the live server, not a code change.
+3. **There is no start-up check for production settings.** The server starts with whatever it is given,
+   also with the settings of a laptop (`localhost` addresses, for example). So check the settings by
+   hand, as step 3 says.
+4. **The page and the API must be on the same site.** On live, one host serves the page and
+   proxies `/api/` to the API. Keep it so. PDF page images are loaded as pictures, and the session
+   cookie is `SameSite=Lax`. If the API had its own host name, the pictures would not load for the maker.
+5. **The proxy must not cache `/api/`.** The JSON answers depend on the cookie (a guest, a member and
+   the owner get different answers from the same address). Make sure there is no `proxy_cache` on
+   `/api/`, in any block that applies to it.
+6. **The logs hold sign-in codes.** The proxy's access log and the API's access log record the sign-in
+   return address, with its one-use code and state. Keep both logs readable by the owner only
+   (also the rotated and compressed ones). Do not paste log lines into tickets or chats.
+
+## Step 1: Back up the database
+
+**Do**
+
+- Run `mongodump` on the live database. Write the dump to a folder that only the owner can read.
+  Dump at least `library_books`, and `users` if it exists.
+- Record the books that have no owner yet (all of them, on a v0.3 database). Save the output:
+
+  ```js
+  db.library_books.find({ owner_id: null }, { _id: 1, title: 1, pdf_hash: 1 })
+  ```
+
+  The undo of step 4 needs these ids.
+
+**Check**
+
+- The dump folder holds a file for `library_books`, and it is not empty.
+- The recorded list has as many books as the shelf shows.
+
+**Undo**
+
+- Nothing has changed yet. Delete the dump only when step 8 is done and everything works.
+
+## Step 2: Add the settings to the server's environment file
+
+**Do** Add these names, each with its value, to the environment file that the service reads. Use
+the same file for the API, the job runner and the migration command in step 4.
+
+| Setting | What goes in it |
+|---|---|
+| `GOOGLE_CLIENT_ID` | The id of the Google app. |
+| `GOOGLE_CLIENT_SECRET` | The secret of the Google app. Only in this file. |
+| `GOOGLE_REDIRECT_URI` | The public address of the sign-in callback: the live site's address, then `/api/auth/google/callback`. The Google app must list exactly this address. |
+| `WEB_ORIGIN` | The live site's address, with `https`, with no slash at the end. |
+| `OWNER_EMAIL` | The owner's own Google address, exactly as Google reports it. A different spelling is a different person. |
+| `SIGNUP_MODE` | `open`. |
+
+Also check these two, which exist already:
+
+- `CORS_ORIGINS` lists the live site's address, exactly. The API refuses a write from any other origin.
+- `COOKIE_SECURE` is not set to `false`, and `API_DOCS` is not set to `true`. Their defaults are right
+  for a live site (a Secure cookie; no `/docs`).
+
+In the Google app: add the callback address to its list of redirect addresses, and add the owner's
+Google account as a test user. The app stays in "Testing" until step 8.
+
+**Check**
+
+- The file is readable by the service's user and by nobody else.
+- List the names only (the part before `=`, never the values): all six are there, once each.
+- `OWNER_EMAIL` is the address that the owner signs in to Google with.
+
+**Undo** Take the new lines out of the file. Restart the service to make it forget them.
+
+## Step 3: Deploy
+
+**Do** Deploy the release the way the site is always deployed. Restart the API and the job runner. The
+start-up builds the new index on `(owner, PDF hash)` and keeps the old one. That is safe.
+
+**Check**
+
+- The site answers. `/api/health` says ok.
+- `/api/auth/me` (open it in a private window) says `user` is null, `signup` is `open` and `google` is true. If it says Google is not set up, the settings did not reach the API.
+- The settings are the live ones. The sign-in link in the sign-in dialog goes to the API's
+  `/api/auth/google/start` on the live host, not to `localhost`.
+- `/api/docs` answers 404.
+- `/dev/components` answers 404. A production build does that. A development server shows the component gallery.
+  If it shows, the site is not a production build: fix that now (see point 2 above).
+
+**Undo** Deploy the previous release again. Before step 4 the data is still v0.3's, so v0.3 runs on it. After step 4, read the undo of step 4.
+
+**Do step 4 now.** Do not wait. See "What a deploy without step 4 does" below.
+
+## Step 4: Migrate the database
+
+**Do** Run from `backend/`, with exactly the environment file the service uses (the same `MONGODB_URL`,
+`DB_NAME` and `OWNER_EMAIL`). A different file can send the books to a person who is not the owner.
+
+1. Dry run. It writes nothing.
+
+   ```sh
+   python -m app.migrate step2
+   ```
+
+2. Read the counts:
+
+   | Line | What to expect |
+   |---|---|
+   | `owner_user` | `created`. It is `exists` if the owner already signed in. Both are fine. |
+   | `books_given_owner` | The number of books on the shelf (the recorded list from step 1). |
+   | `books_left_public` | `1`: the sample. See below if it is `0`. |
+   | `books_made_private` | The other books. |
+   | `old_index_dropped` | `True`. |
+
+   - `books_left_public: 0` is not always a stop. If the owner installed the sample after the deploy, the sample
+     already has an owner, and 0 is right. Check:
+     `db.library_books.find({ pdf_hash: <the sample's hash> }, { owner_id: 1, visibility: 1 })`.
+     Stop only if the sample has no owner. That means the stored hash does not match the bundled manifest.
+   - **All zeros** mean the wrong `DB_NAME`. Stop. The dry run has made an empty database with indexes in it
+     (the dry run creates indexes). Drop that empty database, and look for the right settings.
+
+3. Apply:
+
+   ```sh
+   python -m app.migrate step2 --apply
+   ```
+
+   If it ends with exit code 2 and the word "lock", an earlier run was killed. Make sure no run is going, delete
+   `{ _id: "step2" }` from `migration_locks`, and run it again. Running it again is safe.
+
+**Check**
+
+- A second `--apply` prints `owner_user: exists`, three zeros and `old_index_dropped: False`.
+- `db.library_books.getIndexes()` shows `owner_id_1_pdf_hash_1` and no `pdf_hash_1`.
+- The books and the owner match. Compare the owner's row and the books:
+
+  ```js
+  db.users.find({ email: "<OWNER_EMAIL>" }, { _id: 1, role: 1 })
+  db.library_books.distinct("owner_id")
+  ```
+
+  The second answer must be exactly one value, and it must be the `_id` of the first. If it is not, the
+  migration ran with another `OWNER_EMAIL` than the service. Undo it (below) and run it again with the right file.
+- In a private window the guest shelf shows the sample. (Before the migration it showed nothing.)
+
+**Undo** There is no undo command. By hand:
+
+- Put the recorded ids back:
+
+  ```js
+  db.library_books.updateMany({ _id: { $in: [<the recorded ids>] } }, { $unset: { owner_id: "", visibility: "" } })
+  ```
+
+- Delete the owner's row if this run made it and it has no `google_sub` yet.
+- **Going back to the v0.3 code after `--apply`.** It works in step 2: every book belongs to the owner, so
+  no two books share a PDF hash, and v0.3 can build its one-per-PDF index again. It stops working the moment two
+  people hold one PDF (step 3 of v0.4 allows that). Then v0.3 cannot start. Remove the duplicates first.
+
+### What a deploy without step 4 does
+
+Nothing leaks. A book with no owner is private: only the owner sees it, and only after signing in. But:
+
+- The guest shelf has no sample until the migration runs. The public shelf needs an owner on the book.
+- The owner's upload of a PDF the library already holds fails with a server error (the old index is still there).
+  In this window the owner is the person who can hit it, not a member. Do not use the site before step 4 is done.
+- A visibility switch answers "ok" but does nothing for a book with no owner.
+
+So: deploy, then migrate at once, before the owner uses the site and before anyone else signs in.
+
+## Step 5: Open the API, and limit the sign-in start
+
+**Do** In the proxy's site file for the live site:
+
+1. Keep a copy of the file as it is now.
+2. Remove the write password (`auth_basic` and its user file) from the `/api/` block.
+3. Add a request limit on `/api/auth/google/start`. It is the one address a stranger can call without an
+   account, and each call makes a sign-in flow. A small limit is enough. For example:
+
+   ```nginx
+   limit_req_zone $binary_remote_addr zone=google_start:10m rate=10r/m;
+
+   location = /api/auth/google/start {
+       limit_req zone=google_start burst=5 nodelay;
+       limit_req_status 429;
+       # the same proxy lines as the /api/ block
+   }
+   ```
+
+4. Check that no `proxy_cache` applies to `/api/`.
+5. Test the file, then reload the proxy.
+
+**Check**
+
+- The proxy's own test of the file says it is fine.
+- A private window opens the site and the shelf with no password prompt. Pressing "Sign in" asks for nothing but Google.
+- Open `/api/auth/google/start` many times in a row: the first few redirect to Google, then it answers 429.
+- `/api/docs` still answers 404.
+
+**Undo** Put back the copy of the site file and reload the proxy. Be aware that the write password makes every sign-in
+fail again, so only do this if you also stop people from using the site.
+
+## Step 6: The owner signs in
+
+**Do** In a normal browser, open the site and sign in with the Google account of `OWNER_EMAIL`.
+
+The first sign-in opens a dialog for a handle. The migration gave the owner's row the handle `reader`, so public
+pages say "made by @reader" until a new handle is saved. **Pick your own handle** and press Save. "Keep it" keeps `@reader`.
+
+**Check**
+
+- "My shelf" shows all the old books. Each is private (a padlock), and the sample is public.
+- Settings has the owner's chapters (Server status, Models for each step) and no "Delete account…" button. It says that the
+  owner account can't be deleted here.
+- Open `/api/auth/me`: the user's `id` equals the `_id` of the migration's owner row (the `_id` from step 4) and the role is `owner`.
+- A book opens, and its page shows the controls to draw and the Keep private switch.
+
+**Undo** Sign out in Settings. If the owner row is wrong, see the undo of step 4. If `OWNER_EMAIL` was wrong, fix the
+file and **end all sessions** (below): the role is stored when someone signs in, and an old owner keeps it while their
+session lives.
+
+## Step 7: Check what a stranger sees
+
+**Do** In a private window (nobody signed in) open the site.
+
+**Check**
+
+- The shelf shows one stand, "Public manga", and only public books. No book that the owner made private is there.
+- A private book's address (use an id from the list in step 1) shows the same screen as an address that is not there:
+  the book page says "This manga is not here.", its reader says "This edition does not exist." and its source viewer
+  says "This page is not here." None names the book.
+- `/api/books/<a private book's id>` answers 404, and so do `/api/editions/<its edition id>` and `/api/jobs/<its job id>`.
+- `/api/docs` answers 404.
+- No screen shows a button to make, draw or retry, or the words "MiniMax", "PDF page" or "Check that the backend is running".
+- The sign-in dialog opens and "Continue with Google" goes to Google.
+
+**Undo** If a private book shows, set the book to private again in the owner's session, then find out why (is the
+migration done? is `proxy_cache` on?). If it cannot be fixed fast, set `SIGNUP_MODE=owner` and end all sessions.
+
+## Step 8: Put the Google app "In production"
+
+**Do** Only because `SIGNUP_MODE=open`. In the Google app's consent screen, change "Testing" to "In production".
+Until then only the listed test users can sign in. This step comes last because the delete-account button and the
+access checks must be live before a stranger can sign in. They are, in this release.
+
+**Check** Sign in from a second Google account in a private window. It sees "Public manga", no making controls and
+a "Delete account…" in Settings, and nothing of the owner's private books. (Delete that account again from
+Settings if it is only a test.)
+
+**Undo** Set the app back to "Testing". Only the listed test users can then sign in. If strangers must be
+shut out at once, also set `SIGNUP_MODE=owner` and end all sessions.
+
+## When a setting changes later
+
+- **`OWNER_EMAIL` changes.** The role is stored at sign-in and is not recomputed. The old owner keeps the owner role
+  while their session lives. **End all sessions** when `OWNER_EMAIL` changes. (In mongosh:
+  `db.sessions.deleteMany({})`. Everybody signs in again.)
+- **`SIGNUP_MODE` goes from `open` to `owner`.** End the members' sessions too, the same way. Members who are already
+  signed in keep their sessions otherwise.
+- **`OWNER_EMAIL` must always be the exact address Google reports.** Check it again whenever the owner moves to another account.
+- **Run the migration with the service's own environment file.** If its `OWNER_EMAIL` differs from the API's, the books go to
+  a row that is not the site owner. Then nobody but that row can edit them, and the sample stops being the sample.
+- Do not start the `live-journey` workflow on `release/v0.4` before this release is live. It needs the owner's session,
+  which the workflow now makes with the dev session tool. It spends real money.

@@ -18,10 +18,12 @@
 //   step; the owner has both of those and the line that the owner account can't be deleted here. The danger button is never pressed.)
 //   the member     the same screens; the handle dialog (GET /auth/me answered with welcomed false) with Close, Esc, the scrim, Keep it
 //                  and Save; and the handle's 30-day wait (handle_can_change_on in the answer)
+//   the Back button (the notice's router contract): a full load of /?signin=closed or ?signin=failed, a client move to the book page, then
+//                  Back must show the shelf at its clean address with no notice; the same for the reader and the PDF viewer (the owner's)
 // Per screen: no sideways scroll, every link, button and field at least 44 px, sentences at least 16 px and labels at least 14 px, and
 // in a dialog: focus goes in, Tab and Shift+Tab stay in, Esc closes, the page behind is live again and focus goes back to the
-// control that opened the sign-in dialog. The Google link is never pressed: its address is read, and its host must be the API's and
-// its path /auth/google/start.
+// control that opened the sign-in dialog. (The measuring and the dialog checks are in kit.mjs, shared with visitor-check.mjs.) The
+// Google link is never pressed: its address is read, and its host must be the API's and its path /auth/google/start.
 //
 // Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted. Pressing a control may
 // cause one (the handle dialog's Close sends welcomed: true in the background; Keep it, Save, Save handle, a privacy switch and Sign
@@ -34,6 +36,7 @@ import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
+import { audit, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -208,53 +211,14 @@ async function go(page, path) {
 
 const shot = (page, name, opts = {}) => page.screenshot({ path: `${OUT}${name}.png`, ...opts });
 
-// ---------------------------------------------------------------------------- the measuring
-/** One pass over a part of the page: sideways overflow, small targets, small text. `scope` is a CSS selector. */
-function audit(page, scope) {
-  return page.evaluate((scope) => {
-    const root = document.querySelector(scope);
-    if (!root) return { missing: true };
-    const visible = (el) => {
-      if (!el.getClientRects().length) return false;
-      const cs = getComputedStyle(el);
-      return cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0;
-    };
-    const skip = (el) => !!el.closest("[aria-hidden=true],nextjs-portal,script,style");
-    const text = (el) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
-    const targets = Array.from(root.querySelectorAll("a[href],button,[role=button],input:not([type=hidden]):not([type=radio]):not([type=checkbox]),label")).filter(
-      (el) => visible(el) && !skip(el) && (el.tagName !== "LABEL" || !!el.querySelector("input[type=radio],input[type=checkbox]")),
-    );
-    const small = targets
-      .map((el) => ({ el, r: el.getBoundingClientRect() }))
-      .filter(({ r }) => Math.min(r.width, r.height) < 43.5)
-      .map(({ el, r }) => `${(text(el) || el.getAttribute("aria-label") || el.tagName).slice(0, 28)} ${Math.round(r.width)}x${Math.round(r.height)}`);
-    const under = [];
-    let seen = 0;
-    for (const el of root.querySelectorAll("*")) {
-      if (!visible(el) || skip(el)) continue;
-      const own = Array.from(el.childNodes).filter((n) => n.nodeType === 3 && n.textContent.trim()).map((n) => n.textContent.trim()).join(" ");
-      if (!own) continue;
-      seen++;
-      const words = own.split(/\s+/).length;
-      const need = /[.!?]$/.test(own) || words >= 5 ? 16 : 14; // a sentence 16 px, a label 14 px
-      const fs = parseFloat(getComputedStyle(el).fontSize);
-      if (fs < need - 0.01) under.push(`${fs}px (needs ${need}) "${own.slice(0, 40)}"`);
-    }
-    return { missing: false, small, under, seen, targetCount: targets.length, pageWider: document.documentElement.scrollWidth > innerWidth, rootWider: root.scrollWidth > root.clientWidth + 1 };
-  }, scope);
-}
-
-/** Turns an audit into checks. `tag` names the screen. */
-async function checkLook(page, scope, tag) {
-  const a = await audit(page, scope);
-  if (a.missing) return fail(`${tag}: ${scope} is not on the page`);
-  check(!a.pageWider && !a.rootWider, `${tag}: no sideways overflow`);
-  check(a.small.length === 0, `${tag}: ${a.targetCount} targets, all at least 44 px${a.small.length ? " (too small: " + a.small.join("; ") + ")" : ""}`);
-  check(a.under.length === 0, `${tag}: ${a.seen} texts, sentences at least 16 px and labels at least 14 px${a.under.length ? " (too small: " + a.under.join("; ") + ")" : ""}`);
-}
-
-const visibleCount = (page, sel) => page.locator(sel).evaluateAll((els) => els.filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden").length);
-const pageText = (page) => page.evaluate(() => document.body.innerText);
+// ---------------------------------------------------------------------------- the measuring (shared with visitor-check.mjs: kit.mjs)
+const checkAll = (pairs) => pairs.forEach(([cond, msg]) => check(cond, msg));
+/** Turns a look at a screen into checks. `tag` names the screen. */
+const checkLook = async (page, scope, tag) => checkAll(await lookChecks(page, scope, tag));
+/** Focus goes in, Tab and Shift+Tab stay in. */
+const checkFocusIn = async (page, tag) => checkAll(await focusInChecks(page, tag));
+/** After a dialog closed: nothing inert, the page scrolls again. */
+const checkPageLive = async (page, tag) => checkAll(await pageLiveChecks(page, tag));
 
 /** The Google link of `root`: its host must be the API's, its path /auth/google/start, and next a path of this site. Never pressed. */
 async function checkGoogleLink(page, root, tag) {
@@ -271,29 +235,6 @@ async function checkGoogleLink(page, root, tag) {
   check(u.host === apiUrl.host && u.pathname === "/auth/google/start", `${tag}: the Google link goes to ${apiUrl.host}/auth/google/start (is ${u.host}${u.pathname})`);
   const next = u.searchParams.get("next") ?? "";
   check(next.startsWith("/") && !next.startsWith("//") && !next.includes("signin="), `${tag}: the link's next is a path on this site (${next})`);
-}
-
-/** Focus goes in, Tab and Shift+Tab stay in. */
-async function checkFocusIn(page, tag) {
-  const inside = () => page.evaluate(() => !!document.activeElement?.closest("[role=dialog]"));
-  check(await inside(), `${tag}: focus went into the dialog`);
-  const count = await page.evaluate(() => document.querySelectorAll("[role=dialog] :is(a[href],button:not([disabled]),input:not([disabled]))").length);
-  let stays = true;
-  for (let i = 0; i < count + 2; i++) {
-    await page.keyboard.press("Tab");
-    if (!(await inside())) stays = false;
-  }
-  for (let i = 0; i < count + 2; i++) {
-    await page.keyboard.press("Shift+Tab");
-    if (!(await inside())) stays = false;
-  }
-  check(stays, `${tag}: Tab and Shift+Tab stay inside the dialog (${count} controls)`);
-}
-
-/** After a dialog closed: nothing inert, the page scrolls again. */
-async function checkPageLive(page, tag) {
-  const s = await page.evaluate(() => ({ dialogs: document.querySelectorAll("[role=dialog]").length, inert: document.querySelectorAll("[inert]").length, lock: document.documentElement.style.overflow }));
-  check(s.dialogs === 0 && s.inert === 0 && s.lock === "", `${tag}: the dialog is gone, nothing is inert, the page scrolls (dialogs ${s.dialogs}, inert ${s.inert}, overflow "${s.lock}")`);
 }
 
 const chapterTitles = (page) => page.locator("main h2").allInnerTexts().then((l) => l.map((t) => t.trim()));
@@ -747,6 +688,83 @@ for (const [w, h] of SIZES) {
       }
       check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
       await ctx.close();
+    }
+  }
+}
+
+// ===================================================================== the sign-in notice and the Back button
+// The notice (?signin=closed or ?signin=failed) takes its words from the address and then cleans the address with a history call after
+// Next's own history patch has run. If a Next upgrade ever changes that order, Back would show the page that was left, with the right
+// address. So: a full load of the address with the notice, a client move to the book page, then Back must show the SHELF (not the
+// book page), the clean address, no notice, and Back from Settings must do the same. The reader (full load, then Sources, then the
+// PDF viewer, then Back) must show the READER. Run again at every Next.js upgrade. (The guest has no PDF link any more, so the
+// reader case is the owner's.)
+{
+  const HAPPY = "1299c0bd0f84fc7722eeb820";
+  const EDITION = "8bd807c518ebcbba9dc61bee";
+  const STATUS = "#app-content > [role=status]";
+  for (const [w, h] of SIZES) {
+    for (const kind of ["closed", "failed"]) {
+      const tg = (what) => `Back ${w}x${h} ?signin=${kind}: ${what}`;
+      {
+        const { ctx, page, errors } = await openContext(w, h, "light", "guest");
+        const rsc = [];
+        page.on("request", (r) => r.url().includes("_rsc") && rsc.push(r.url()));
+        await go(page, `/?signin=${kind}`);
+        const before = rsc.length;
+        await page.waitForTimeout(800);
+        check(rsc.length === before, tg(`the clean-up fetched nothing (RSC requests ${before} -> ${rsc.length})`));
+        check((await page.locator(STATUS).innerText()).includes("Sign-in"), tg("the notice is shown"));
+        const keys = await page.evaluate(() => (history.state ? Object.keys(history.state) : null));
+        check(!!keys && keys.includes("__NA"), tg(`history.state keeps Next's own key (${JSON.stringify(keys)})`));
+        check(!page.url().includes("signin"), tg("the address is clean"));
+        // a client move: pick the volume up, follow its Book page link
+        await page.locator(`[data-vol="${HAPPY}"]`).click();
+        await page.locator(`[role=dialog] a[href="/books/${HAPPY}"]`).first().click();
+        await page.waitForURL(`**/books/${HAPPY}`);
+        await page.waitForSelector("#main", { timeout: 20000 });
+        check((await page.locator(`[data-vol="${HAPPY}"]`).count()) === 0, tg("the book page is shown"));
+        await page.goBack();
+        await page.waitForTimeout(1200);
+        check(page.url() === `${WEB}/`, tg(`Back goes to the clean shelf address (${page.url().replace(WEB, "")})`));
+        check((await page.locator(`[data-vol="${HAPPY}"]`).count()) === 1, tg("after Back the SHELF is shown, not the book page"));
+        check((await page.locator(STATUS).innerText()) === "", tg("no notice after Back"));
+        // away to Settings and Back once more
+        await page.locator('a[href="/settings"]:visible').first().click();
+        await page.waitForURL("**/settings");
+        await page.goBack();
+        await page.waitForTimeout(800);
+        check(page.url() === `${WEB}/` && (await page.locator(`[data-vol="${HAPPY}"]`).count()) === 1, tg(`a second Back: the clean address and the shelf (${page.url().replace(WEB, "")})`));
+        await page.reload({ waitUntil: "load" });
+        await page.waitForTimeout(800);
+        check((await page.locator(STATUS).innerText()) === "" && !page.url().includes("signin"), tg("a reload does not repeat the notice"));
+        check(errors.length === 0, tg(`no console errors ${errors.join(" | ")}`));
+        await ctx.close();
+      }
+      {
+        // the reader: a full load with the notice, then Sources, then the PDF viewer (the maker's link), then Back
+        const { ctx, page, errors } = await openContext(w, h, "light", "owner");
+        const readUrl = `${WEB}/books/${HAPPY}/read?edition=${EDITION}&page=1`;
+        await goBare(page, `/books/${HAPPY}/read?edition=${EDITION}&page=1&signin=${kind}`, "button");
+        await page.waitForTimeout(900);
+        check((await page.locator("body > [role=status]").first().innerText()).includes("Sign-in"), tg("reader: the notice is shown"));
+        const keys = await page.evaluate(() => (history.state ? Object.keys(history.state) : null));
+        check(!!keys && keys.includes("__NA") && page.url() === readUrl, tg(`reader: the address is clean and history.state keeps Next's key (${page.url().replace(WEB, "")})`));
+        await page.getByRole("button", { name: "Sources", exact: true }).first().click();
+        await page.waitForSelector("#source-drawer", { timeout: 10000 });
+        await page.waitForTimeout(400);
+        await page.locator('#source-drawer a[href*="/source"]').first().click();
+        await page.waitForURL("**/source**");
+        await page.waitForTimeout(800);
+        check((await page.getByRole("button", { name: "Sources", exact: true }).count()) === 0, tg("reader: the PDF viewer is shown"));
+        await page.goBack();
+        await page.waitForTimeout(1500);
+        check(page.url().startsWith(readUrl) && !page.url().includes("signin"), tg(`reader: Back goes to the reader's clean address (${page.url().replace(WEB, "")})`));
+        check((await page.getByRole("button", { name: "Sources", exact: true }).count()) > 0, tg("reader: after Back the READER is shown (its Sources button)"));
+        check((await page.locator("body > [role=status]").first().innerText()) === "", tg("reader: no notice after Back"));
+        check(errors.length === 0, tg(`reader: no console errors ${errors.join(" | ")}`));
+        await ctx.close();
+      }
     }
   }
 }
