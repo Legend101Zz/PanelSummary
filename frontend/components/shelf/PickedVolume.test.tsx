@@ -248,6 +248,15 @@ describe("PickedVolume for a reader of someone else's book", () => {
     expect(stopped).toContain("13 pages to read.");
   });
 
+  it("a plan waiting for review is the maker's: a reader's badge and blank cover say not drawn yet", () => {
+    const plan = book({ id: "civil" }, edition("awaiting_plan_review", 12, 0));
+    expect(render(plan)).toContain("Plan ready to review");
+    const html = unescape(render(asReader(plan)));
+    expect(html).not.toContain("Plan ready to review");
+    // the badge and the blank cover each say it
+    expect(html.match(/Not drawn yet/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+
   it("names who made it on the cover", () => {
     expect(render({ ...asReader(BOOKS.finished), owner_handle: "sample_owner" })).toContain("@sample_owner");
     expect(render(BOOKS.finished)).not.toContain("@sample_owner");

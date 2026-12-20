@@ -55,6 +55,17 @@ describe("/welcome: the drop zone belongs to the person who can make manga", () 
   });
 });
 
+describe("/welcome: nothing jumps for the maker while we ask who this is", () => {
+  it("while loading, the upload panel's room is kept with no control in it", () => {
+    const html = page(ME({ status: "loading" }));
+    expect(html).toContain('data-reserve="upload"');
+    expect(fileInputs(html)).toHaveLength(0);
+  });
+  it("it is kept only while loading: the maker has the zone itself, a guest or a member their one line, an unanswered server a line", () => {
+    for (const me of [OWNER, ME({ signup: "open" }), ME({ user: MEMBER }), ME({ status: "offline" })]) expect(page(me)).not.toContain("data-reserve");
+  });
+});
+
 describe("Read a sample on /welcome", () => {
   it("the site owner's is a button (the install is a click, as before)", () => {
     const html = button(sample("post"));

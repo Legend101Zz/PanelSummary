@@ -16,7 +16,7 @@ import styles from "./shelf.module.css";
  * orange action "Make your own manga" (to /upload). A quiet "Or read the sample first" while the feed does not exist.
  * On a desktop the words stand on the shelf beside the slot; on a phone they come before the stand.
  */
-export function FirstRun({ status, onRefresh }: { status: ServerStatus | null | undefined; onRefresh: () => void }) {
+export function FirstRun({ status, onRefresh, canMake }: { status: ServerStatus | null | undefined; onRefresh: () => void; /** The person is the maker: only then does the shelf offer the orange "Make your own manga". */ canMake: boolean }) {
   const sample = useSample();
   return (
     <main id="main" className={styles.emptyMain}>
@@ -27,9 +27,11 @@ export function FirstRun({ status, onRefresh }: { status: ServerStatus | null | 
       <div className={styles.emptyIntro}>
         <p className={styles.emptyHeading}>{EMPTY_SHELF_HEADING}</p>
         <p className={styles.emptyLine}>{EMPTY_SHELF_LINE_SHORT}</p>
-        <Button href="/upload" variant="primary" fullWidth iconStart={<PlusIcon size={20} />}>
-          Make your own manga
-        </Button>
+        {canMake ? (
+          <Button href="/upload" variant="primary" fullWidth iconStart={<PlusIcon size={20} />}>
+            Make your own manga
+          </Button>
+        ) : null}
         <SampleCard sample={sample} />
       </div>
       <StandFrame>
@@ -53,9 +55,11 @@ export function FirstRun({ status, onRefresh }: { status: ServerStatus | null | 
               <div className={styles.emptyWords}>
                 <p className={styles.emptyHeading}>{EMPTY_SHELF_HEADING}</p>
                 <p className={styles.emptyLine}>{EMPTY_SHELF_LINE}</p>
-                <Button href="/upload" variant="primary" size="lg" iconStart={<PlusIcon size={22} />}>
-                  Make your own manga
-                </Button>
+                {canMake ? (
+                  <Button href="/upload" variant="primary" size="lg" iconStart={<PlusIcon size={22} />}>
+                    Make your own manga
+                  </Button>
+                ) : null}
                 <SampleCard sample={sample} />
               </div>
             </div>

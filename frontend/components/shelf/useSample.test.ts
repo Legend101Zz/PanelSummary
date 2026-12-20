@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SamplePreview } from "@/lib/api";
 import { factsFromPreview, sampleHref, sampleMode } from "./useSample";
+import { ANDERSEN_FACTS } from "./sampleFacts";
 
 const IDS = { book_id: "b1", edition_id: "e1" };
 
@@ -39,5 +40,15 @@ describe("factsFromPreview: the preview has no money", () => {
     expect(facts.costUsd).toBeNull();
     expect(facts.estimate?.costUsd).toBeNull();
     expect(facts.estimate?.totalMin).toEqual({ low: 5, high: 58 });
+  });
+});
+
+describe("ANDERSEN_FACTS: the fallback holds no money either", () => {
+  it("keeps the pages and the times, with no spend and no cost range", () => {
+    expect(ANDERSEN_FACTS.pages).toBe(18);
+    expect(ANDERSEN_FACTS.totalSeconds).not.toBeNull();
+    expect(ANDERSEN_FACTS.costUsd).toBeNull();
+    expect(ANDERSEN_FACTS.estimate?.costUsd).toBeNull();
+    expect(ANDERSEN_FACTS.estimate?.totalMin).toEqual({ low: 5, high: 58 });
   });
 });

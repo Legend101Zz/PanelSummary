@@ -32,6 +32,12 @@ function book(over: Partial<LibraryBook> = {}, ed: ShelfEdition | null = null): 
     parser: "pymupdf",
     parse_job_id: null,
     created_at: "2026-12-18T00:00:00Z",
+    owner_handle: "sample_owner",
+    visibility: "public",
+    mine: true,
+    can_edit: true,
+    can_make: true,
+    can_see_source: true,
     latest_edition: ed,
     ...over,
   };
@@ -103,6 +109,12 @@ describe("spineWord", () => {
     expect(spineWord(book({ status: "uploaded" }))).toBe("Reading the PDF");
     expect(spineWord(book({ status: "parsing" }))).toBe("Reading the PDF");
     expect(spineWord(book({}, edition("awaiting_plan_review")))).toBe("Plan ready to review");
+  });
+  it("a plan waiting for review is the maker's to see: anyone else gets the not-drawn word, on the spine tip and in its name", () => {
+    const visitor = book({ mine: false, can_edit: false, can_make: false, can_see_source: false }, edition("awaiting_plan_review"));
+    expect(spineWord(visitor)).toBe("Not drawn yet");
+    expect(spineLabel(visitor)).toContain("Not drawn yet.");
+    expect(spineLabel(visitor)).not.toContain("Plan ready");
   });
 });
 

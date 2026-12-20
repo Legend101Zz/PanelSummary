@@ -282,6 +282,22 @@ describe("Keep private in the run panel (B3BookFinishedPhone, B4ShareBook)", () 
     expect(kp).toBeGreaterThan(read);
     expect(summary).toBeGreaterThan(kp);
   });
+  it("finished with a saved place: Continue from page N, its hint, then Keep private, then the summary", () => {
+    const html = panel("finished", edition("complete", [A, A], { finished_at: "2026-12-18T00:12:00Z" }), {
+      canRead: true,
+      readLabel: "Continue from page 2",
+      readHint: "Your place is saved in this browser only.",
+      keepPrivate: KP,
+    });
+    const read = html.indexOf("Continue from page 2");
+    const hint = html.indexOf("Your place is saved in this browser only.");
+    const kp = html.indexOf("data-kp");
+    const summary = html.indexOf("Took ");
+    expect(read).toBeGreaterThan(-1);
+    expect(hint).toBeGreaterThan(read);
+    expect(kp).toBeGreaterThan(hint);
+    expect(summary).toBeGreaterThan(kp);
+  });
   it("finished on a phone (the read button is in the bar): it is the first thing in the body, before the summary", () => {
     const html = panel("finished", edition("complete", [A, A], { finished_at: "2026-12-18T00:12:00Z" }), { canRead: true, narrow: true, keepPrivate: KP });
     expect(html.indexOf("data-kp")).toBeGreaterThan(-1);

@@ -461,10 +461,11 @@ export function RunPanel(p: RunPanelProps) {
           {state === "partial" ? retryBtn : null}
         </div>
       ) : null}
-      {state === "finished" ? p.keepPrivate : null}
       {footnote}
       {actionNotice}
       {placeHint}
+      {/* after the line that belongs to "Continue from page N" (the place hint), before the run summary */}
+      {state === "finished" ? p.keepPrivate : null}
       <Summary edition={e} total={total} preflight={p.resultPreflight} scope={scope} />
       {failures}
     </>

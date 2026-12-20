@@ -90,7 +90,8 @@ export function spineWord(book: LibraryBook): string {
       return "Couldn’t read the PDF";
     case "not-drawn":
       if (book.status === "uploaded" || book.status === "parsing") return "Reading the PDF";
-      if (edition?.status === "awaiting_plan_review") return "Plan ready to review";
+      // the plan is the maker's to review: anyone else sees a book that is not drawn yet (VisitorBook treats review as "before")
+      if (edition?.status === "awaiting_plan_review" && book.can_make) return "Plan ready to review";
       return "Not drawn yet";
   }
 }

@@ -231,7 +231,8 @@ export function SampleButton({ sample }: { sample: Sample }) {
  * without a control.
  */
 export function MakeArea({ flow, limits }: { flow: UploadFlow; limits?: LimitValues }) {
-  const view = makeView(useMe());
+  const me = useMe();
+  const view = makeView(me);
   const signIn = useSignIn();
   if (view === "maker") return <UploadPanel flow={flow} limits={limits} />;
   if (view === "sign-in") {
@@ -245,6 +246,9 @@ export function MakeArea({ flow, limits }: { flow: UploadFlow; limits?: LimitVal
     );
   }
   if (view === "soon") return <p className={styles.body}>{VISITOR.soon}</p>;
+  // while the answer is on its way the maker's drop zone has its room already (no control in it), so nothing jumps when it mounts;
+  // when the server did not answer, no zone is coming and the place stays a line
+  if (me.status === "loading") return <div aria-hidden="true" className={`${styles.makeLine} ${styles.makeHold}`} data-reserve="upload" />;
   return <div aria-hidden="true" className={styles.makeLine} />;
 }
 

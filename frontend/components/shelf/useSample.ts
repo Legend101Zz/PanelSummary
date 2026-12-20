@@ -87,6 +87,8 @@ export function useSample() {
 
   const open = useCallback(
     async (opts: { page?: number; source?: number } = {}) => {
+      // only the site owner installs the sample: for everyone else this is never a POST, whoever calls it
+      if (mode !== "post") return;
       setOpening(true);
       setError(null);
       try {
@@ -97,7 +99,7 @@ export function useSample() {
         setError(e instanceof ApiError && e.status === 0 ? OFFLINE_SENTENCE : e instanceof ApiError ? `The sample could not be opened. ${e.message}` : "The sample could not be opened.");
       }
     },
-    [router],
+    [router, mode],
   );
 
   return {

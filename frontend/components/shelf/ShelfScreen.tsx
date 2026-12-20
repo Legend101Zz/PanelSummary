@@ -13,7 +13,7 @@ import { usePickUp } from "./PickedVolume";
 import { Plank, ShelfLabel, Stand, StandFrame } from "./Stand";
 import type { ShelfBook } from "./spine";
 import { useServerStatus } from "./useServerStatus";
-import { shelfView } from "./views";
+import { makeView, shelfView } from "./views";
 import stand from "./stand.module.css";
 import styles from "./shelf.module.css";
 
@@ -118,8 +118,10 @@ export function ShelfScreen() {
 
   // the server cannot be reached and this browser never saw a book on the shelf: show the empty shelf with the offline band
   const unreachableFirstRun = books === null && !!error?.offline && !readHadBooks();
-  if (view === "maker" && books && books.length === 0) return <FirstRun status={status} onRefresh={refresh} />;
-  if (unreachableFirstRun) return <FirstRun status={null} onRefresh={() => { refresh(); load(); }} />;
+  // the orange "Make your own manga" is the maker's only: an unreachable server shows it to nobody (we do not know who this is)
+  const canMake = makeView(me) === "maker";
+  if (view === "maker" && books && books.length === 0) return <FirstRun status={status} onRefresh={refresh} canMake={canMake} />;
+  if (unreachableFirstRun) return <FirstRun status={null} onRefresh={() => { refresh(); load(); }} canMake={canMake} />;
   if (view === "guest" || view === "member-empty") {
     const list = view === "guest" ? books : publicBooks;
     if (list === null && !error) return <ShelfLoading />;
