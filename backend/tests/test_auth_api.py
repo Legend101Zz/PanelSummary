@@ -858,7 +858,7 @@ def test_me_for_a_guest(monkeypatch, tmp_path):
             for prefix in _PREFIXES:
                 response = await api.get(f"{prefix}/me")
                 assert response.status_code == 200
-                assert response.json() == {"user": None, "signup": "owner", "google": False, "can_make": False}
+                assert response.json() == {"user": None, "signup": "owner", "google": False, "can_make": False, "can_delete": False}
                 assert response.headers["cache-control"] == "no-store"
                 assert "set-cookie" not in response.headers
 
@@ -878,6 +878,7 @@ def test_me_for_the_owner(monkeypatch, tmp_path):
                 assert response.status_code == 200
                 body = response.json()
                 assert body["can_make"] is True and body["signup"] == "owner" and body["google"] is True
+                assert body["can_delete"] is False
                 assert body["user"]["email"] == "owner@example.test"
                 assert body["user"]["role"] == "owner" and body["user"]["handle"] == "sample_owner"
                 assert body["user"]["id"] == str(user.id)
@@ -911,6 +912,8 @@ def test_me_says_member_for_a_stored_owner_whose_address_no_longer_matches(monke
         async with api_client(app, token=await sign_in(user)) as api:
             body = (await api.get("/auth/me")).json()
         assert body["user"]["role"] == "member" and body["can_make"] is False
+        # the stored role decides, as the delete route does: a row that was ever the owner's is not offered the deletion
+        assert body["can_delete"] is False
 
     _run(monkeypatch, tmp_path, scenario, OWNER_EMAIL="someone-else@example.test")
 
@@ -925,6 +928,7 @@ def test_me_for_a_member(monkeypatch, tmp_path):
             response = await api.get("/auth/me")
         body = response.json()
         assert body["can_make"] is False and body["user"]["role"] == "member"
+        assert body["can_delete"] is True
         assert body["user"]["handle"] == "sample" and body["user"]["welcomed"] is False
         assert body["signup"] == "open"
         assert response.headers["cache-control"] == "no-store"
@@ -945,6 +949,7 @@ def test_me_with_a_dead_cookie_is_a_guest(monkeypatch, tmp_path):
                 response = await api.get("/auth/me")
             assert response.status_code == 200, token
             assert response.json()["user"] is None and response.json()["can_make"] is False
+            assert response.json()["can_delete"] is False
             assert response.headers["cache-control"] == "no-store"
             assert "set-cookie" not in response.headers
 

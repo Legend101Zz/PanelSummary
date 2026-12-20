@@ -163,6 +163,8 @@ async def me(request: Request, response: Response) -> dict:
         "signup": settings.signup_mode,
         "google": settings.google_configured,
         "can_make": access.can_make(user),
+        # the delete route refuses a row whose STORED role is owner, whatever the owner address says now
+        "can_delete": user is not None and user.role != "owner",
     }
 
 
