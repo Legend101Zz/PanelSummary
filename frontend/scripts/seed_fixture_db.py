@@ -20,8 +20,8 @@ the two cookie tokens go to `.dev/fixture-sessions.json` at the repository root 
 the look scripts (scripts/look/session.mjs). The people and sessions are built from the backend's own code
 (`app.sessions`, `app.dev_session`), so the server can load them. A reseed keeps the two people and their two sessions (same ids, same tokens: the tokens in
 the file are reused when it holds both, else fresh ones are made and the file is written), so a browser that is signed in
-stays signed in across a reseed; every other user and session is removed. The sample sessions are never missing, not even
-for a moment: they are written (an upsert) before anything else is taken away.
+stays signed in across a reseed; every other user and session is removed first (a stranger holding a sample email or handle
+would stop the upsert), and the sample ids are never among what is removed, so a kept sample session is never missing.
 """
 
 from __future__ import annotations
@@ -228,16 +228,17 @@ def insert(payload: dict) -> None:
         for doc in payload.get(collection, []):
             put(collection, doc)
 
-    # The two sample people and their sessions: written first (an upsert by id, so each row is replaced in one step and is
-    # never missing), and only then is anything else taken away. The tokens in the file are reused when it holds both.
+    # The two sample people and their sessions. Every other person and session goes FIRST: a stranger that holds a sample email or
+    # handle would make the upsert fail (the unique indexes). The delete never matches the sample ids, so a sample session that is
+    # kept (the tokens in the file are reused when it holds both) is never missing, not even for a moment.
     kept = reusable_tokens(SESSIONS_FILE) if name == FIXTURE_DB else None  # a private launch_t5* database has no token file
     users, sessions, tokens = people_and_sessions(now, kept)
+    db["users"].delete_many({"_id": {"$nin": [row["_id"] for row in users]}})
+    db["sessions"].delete_many({"_id": {"$nin": [row["_id"] for row in sessions]}})
     for row in users:
         db["users"].replace_one({"_id": row["_id"]}, row, upsert=True)
     for row in sessions:
         db["sessions"].replace_one({"_id": row["_id"]}, row, upsert=True)
-    db["users"].delete_many({"_id": {"$nin": [row["_id"] for row in users]}})
-    db["sessions"].delete_many({"_id": {"$nin": [row["_id"] for row in sessions]}})
     counts["users"] = len(users)
     counts["sessions"] = len(sessions)
     if name == FIXTURE_DB:
