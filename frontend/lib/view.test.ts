@@ -172,7 +172,7 @@ const NAMES = ["VIEW_KEY", "VIEW_SCRIPT", "RememberedView", "parseView", "viewOf
 /** The one name each file outside view.ts may use. */
 const ALLOWED: Record<string, string> = { "lib/me.tsx": "rememberView", "lib/api.ts": "forgetView", "app/layout.tsx": "VIEW_SCRIPT" };
 const STRING_FORMS: [string, RegExp][] = [
-  ["the key or the attribute named in text", /ps-view|data-view/],
+  ["the key or the attribute named in text", /ps-view|data-view/i],
   ["a dataset read of view (dot or optional chaining)", /\bdataset\s*\??\.\s*view\b/],
   ["a dataset read of view (bracket)", /\bdataset\s*\??\.?\s*\[\s*['"`]view['"`]\s*\]/],
   ["a dataset read of view (destructuring)", /\{[^}]*\bview\b[^}]*\}\s*=\s*[^;]*\bdataset\b/],
@@ -188,14 +188,19 @@ const STRING_FORMS: [string, RegExp][] = [
 const VIEW_SELECTOR = /^:global\(html\[data-view="(?:maker|member|guest)"\]\)\s+\.[A-Za-z][A-Za-z0-9]*$/;
 const SPACE_ONLY = /^(?:min-height|height|display|grid-template-[a-z-]+|grid-auto-[a-z-]+)$/;
 
+/** CSS escapes undone, so `data\-view` and `\64 ata-view` read as `data-view`: `\` + 1 to 6 hex digits (+ one space) is that character, `\` + any other character is that character. */
+function unescapeCss(css: string): string {
+  return css.replace(/\\([0-9a-fA-F]{1,6})[ \t\n\r\f]?|\\([^\n])/g, (_, hex: string | undefined, ch: string | undefined) => (hex ? String.fromCodePoint(Math.min(parseInt(hex, 16) || 0xfffd, 0x10ffff)) : (ch as string)));
+}
+
 function cssProblems(rel: string, text: string): string[] {
   const found: string[] = [];
-  const css = text.replace(/\/\*[\s\S]*?\*\//g, "");
-  if (/ps-view/.test(css)) found.push(`${rel}: names the storage key`);
+  const css = unescapeCss(text.replace(/\/\*[\s\S]*?\*\//g, ""));
+  if (/ps-view/i.test(css)) found.push(`${rel}: names the storage key`);
   // `selector { body }` with no braces inside the body; an @media wrapper is skipped because its own body holds a brace
   for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const selectors = m[1].trim();
-    if (!/data-view/.test(selectors)) continue;
+    if (!/data-view/i.test(selectors)) continue;
     const parts = selectors.split(",").map((s) => s.trim());
     for (const part of parts) if (!VIEW_SELECTOR.test(part)) found.push(`${rel}: selector "${part}" is not :global(html[data-view="..."]) followed by one local class`);
     for (const decl of m[2].split(";")) {
@@ -204,9 +209,9 @@ function cssProblems(rel: string, text: string): string[] {
     }
   }
   // every mention of the attribute must have been in a rule we just checked
-  const mentions = (css.match(/data-view/g) ?? []).length;
+  const mentions = (css.match(/data-view/gi) ?? []).length;
   let checked = 0;
-  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) checked += (m[1].match(/data-view/g) ?? []).length;
+  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) checked += (m[1].match(/data-view/gi) ?? []).length;
   if (mentions !== checked) found.push(`${rel}: data-view outside a rule's selector`);
   return found;
 }
@@ -233,6 +238,7 @@ describe("only view.ts reads the remembered view", () => {
       `document.querySelector("html[data-view=maker]")`,
       `el.getAttribute('data-view')`,
       `el.getAttribute("data-view")`,
+      `el.getAttribute("DATA-VIEW")`,
       "el.getAttribute(`data-view`)",
       `const v = document.documentElement.dataset.view`,
       `const v = el.dataset?.view`,
@@ -301,6 +307,15 @@ describe("only view.ts reads the remembered view", () => {
       `:global(html[ data-view ="maker"]) .a { display: block; }`,
       `html[data-view^="m"] .a { display: block; }`,
       `.a { background: url("ps-view"); }`,
+      // attribute names match without regard to case, and a CSS escape names the same character
+      `:global(html[DATA-VIEW="maker"]) .a { display: block; content: "x"; }`,
+      `:global(html[Data-View="maker"]) .a { display: block; }`,
+      `:global(html[data\\-view="maker"]) .a { display: block; content: "x"; }`,
+      `:global(html[data\\2d view="maker"]) .a { display: block; content: "x"; }`,
+      `:global(html[\\64 ata-view="maker"]) .a { color: red; }`,
+      `html[DATA-VIEW=maker] .a { display: block; }`,
+      `.a { background: url("PS-VIEW"); }`,
+      `.a { background: url("ps\\-view"); }`,
     ];
     for (const css of bad) expect(problemsIn("components/x.module.css", css), css).not.toEqual([]);
   });

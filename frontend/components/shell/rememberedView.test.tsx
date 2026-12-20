@@ -76,7 +76,7 @@ function targetedClasses(): string[] {
         if (name !== "node_modules" && name !== ".next") walk(p);
       } else if (name.endsWith(".css")) {
         const css = readFileSync(p, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-        for (const m of css.matchAll(/data-view="[a-z]+"\]\)\s+\.([A-Za-z0-9]+)/g)) found.add(m[1]);
+        for (const m of css.matchAll(/data-view="[a-z]+"\]\)\s+\.([A-Za-z0-9]+)/gi)) found.add(m[1]);
       }
     }
   };
