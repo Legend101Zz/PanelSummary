@@ -311,6 +311,24 @@ for (const who of ["guest", "member"]) {
       check(shelf.includes("Public manga"), t('the shelf has the "Public manga" stand'));
       for (const id of [HAPPY, CIVIL, S]) check((await page.locator(vol(id)).count()) === 1, t(`the public book ${id.slice(0, 6)} is a volume on the stand`));
       check((await page.locator(vol(P)).count()) === 0 && !shelf.includes(PRIVATE_TITLE), t(`the private book is not on the shelf (${PRIVATE_TITLE})`));
+      // "Public manga" shows once on a phone (the h1 says it; the stand's plate stays out) and its h1 is one line on a desktop
+      if (w === 390) {
+        const shown = await page.evaluate(() =>
+          [...document.querySelectorAll("body *")].filter(
+            (e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim() === "Public manga",
+          ).length,
+        );
+        check(shown === 1, t(`"Public manga" is visible once (is ${shown})`));
+        check(!/\bMy shelf\b/.test(await pageText(page)), t('no "My shelf" anywhere on the shelf'));
+      }
+      if (w === 1440) {
+        const h1 = await page.evaluate(() => {
+          const el = document.querySelector("main h1");
+          const cs = el ? getComputedStyle(el) : null;
+          return el && cs ? { height: el.getBoundingClientRect().height, line: parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2 } : null;
+        });
+        check(h1 !== null && h1.height < 1.5 * h1.line, t(`the Public manga h1 is one line (height ${h1?.height}, line ${h1?.line})`));
+      }
       await visitorScreen(page, t("the shelf"), "main", `shelf-${sz}`);
 
       // ---- the finished volume and the stopped one, picked up

@@ -2,7 +2,8 @@
 
 import type { CSSProperties, ReactNode } from "react";
 import type { BookDetail, EditionDetail, LibraryBook } from "@/lib/api";
-import { bookFacts, madeByLine } from "@/lib/words";
+import { useCanMake } from "@/lib/me";
+import { bookFacts, kickerParts, shelfLabel } from "@/lib/words";
 import { Badge, Burst, CheckIcon, ClockIcon, CloseIcon, NotDrawnIcon, PauseIcon, PencilIcon, Skeleton, TextLink, formatCount } from "@/components/ui";
 import { heroTitleSize, inkedFraction } from "@/components/shelf/spine";
 import { stateBadge } from "./pageState";
@@ -65,7 +66,7 @@ function heroBadge(state: HeroState, edition: EditionDetail | null) {
 }
 
 /**
- * The top of the book page in every state (book-page.md sections 1 and 2): the "My shelf" back link, the volume with speed lines
+ * The top of the book page in every state (book-page.md sections 1 and 2): the shelf back link ("My shelf" for the maker, "Shelf" for everyone else), the volume with speed lines
  * behind it, the kicker, the title at its hero size, the state badge and the PDF line. The body of the state comes as children.
  * It holds no action of its own: the buttons of each state are the page's.
  */
@@ -84,12 +85,14 @@ export function BookHero({ book, edition, state, coverSvg, children, madeBy }: B
     book.status === "parsed" ? bookFacts(book) : book.status === "failed" && book.page_count > 0 ? `PDF: ${formatCount(book.page_count)} pages` : null;
   const titleStyle = { fontSize: heroTitleSize(book.title, false), "--title-phone": `${heroTitleSize(book.title, true)}px` } as CSSProperties;
   const author = book.author?.trim();
+  const canMake = useCanMake();
+  const kicker = madeBy ? kickerParts(author, madeBy.handle, false) : kickerParts(author, null, true);
 
   return (
     <div className={styles.top}>
       <div className={styles.back}>
         <TextLink href="/" kind="back">
-          My shelf
+          {shelfLabel(canMake)}
         </TextLink>
       </div>
       <div className={styles.hero} data-state={state}>
@@ -100,14 +103,21 @@ export function BookHero({ book, edition, state, coverSvg, children, madeBy }: B
         <div className={styles.info}>
           <p className={styles.kicker}>
             {madeBy ? (
-              <span>{madeByLine(author, madeBy.handle)}</span>
+              <span>
+                {kicker.lead}
+                {kicker.handle ? (
+                  <span className={styles.handle} data-part="handle">
+                    {kicker.handle}
+                  </span>
+                ) : null}
+              </span>
             ) : author ? (
               <>
-                <span className={styles.wide}>Book by {author} · made by you</span>
+                <span className={styles.wide}>{kicker.lead}</span>
                 <span className={styles.narrow}>By {author}</span>
               </>
             ) : (
-              <span>Made by you</span>
+              <span>{kicker.lead}</span>
             )}
           </p>
           <h1 className={styles.title} style={titleStyle}>

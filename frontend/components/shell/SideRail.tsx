@@ -27,6 +27,7 @@ export function SideRail({ features }: { features: Features }) {
   const signIn = useSignIn();
   const user = features.accounts && me.status === "ready" ? me.user : null;
   const make = makeSlot(me);
+  const canMake = me.status === "ready" && me.canMake;
   const guest = features.accounts && me.status === "ready" && !me.user && me.signup === "open" && me.google;
   return (
     <aside className={styles.rail}>
@@ -36,7 +37,7 @@ export function SideRail({ features }: { features: Features }) {
         <Wordmark size={12} />
       </Link>
       <nav aria-label="Main" className={styles.navlist}>
-        {railItems(features).map((item) => {
+        {railItems(features, canMake).map((item) => {
           const Icon = ICONS[item.id];
           return (
             <Link key={item.id} href={item.href} className={styles.nav} aria-current={cur === item.id ? "page" : undefined}>

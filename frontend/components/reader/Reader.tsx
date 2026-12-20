@@ -19,7 +19,8 @@ import { useMedia, usePoll, useReducedMotion } from "@/lib/hooks";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
-import { VISITOR, plainReason, plural, providerStopLines, readerEnd, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
+import { plainReason, plural, providerStopLines, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
+import { useCanMake } from "@/lib/me";
 import { SvgPage } from "@/components/SvgPage";
 import { Sheet } from "@/components/Paper";
 import { PageIcon, ZoomReset } from "@/components/Icons";
@@ -97,6 +98,7 @@ export function Reader({ bookId }: { bookId: string }) {
   const rig = useCameraRig();
   const reduced = useReducedMotion();
   const wide = useMedia("(min-width: 1024px)", true);
+  const canMake = useCanMake(); // the dead end's way back is "my shelf" for the maker only
 
   // After a client navigation Next.js focuses the first element, the "Skip to content" link. Move that focus to the main region. A direct load is left alone, so Tab from the top still reaches the skip link.
   const mainRef = useRef<HTMLDivElement>(null);
@@ -541,7 +543,7 @@ export function Reader({ bookId }: { bookId: string }) {
             <p key={line}>{line}</p>
           ))}
           <Link href={backToBook ? bookHref : "/"} className="btn btn-ink">
-            {backToBook ? "Back to the book" : VISITOR.backToShelf}
+            {backToBook ? "Back to the book" : shelfButton(canMake)}
           </Link>
         </div>
       </div>

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Job } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
-import { FALLBACK_LIMITS, SIGN_IN, VISITOR } from "@/lib/words";
+import { FALLBACK_LIMITS, SIGN_IN, VISITOR, shelfButton } from "@/lib/words";
 import { AddBookScreen, AddBookView } from "./AddBookScreen";
 import type { UploadFlow, UploadPhase } from "./useUploadFlow";
 
@@ -29,7 +29,7 @@ describe("/upload for a person who cannot make manga", () => {
   it("a member gets MakeSoon: the title, the way back, and no upload control", () => {
     const html = screenFor(ME({ user: MEMBER }));
     expect(html).toContain(`>${VISITOR.soon}</h1>`);
-    expect(html).toMatch(new RegExp(`<a[^>]*href="/"[^>]*>(?:(?!</a>).)*${VISITOR.backToShelf}`));
+    expect(html).toMatch(new RegExp(`<a[^>]*href="/"[^>]*>(?:(?!</a>).)*${shelfButton(false)}`));
     expect(inputs(html)).toHaveLength(0);
     expect(html).not.toContain("Choose a PDF");
     expect(html).not.toContain("Add a book");
@@ -39,7 +39,8 @@ describe("/upload for a person who cannot make manga", () => {
     const html = screenFor(ME({ signup: "open" }));
     expect(html).toContain(`>${VISITOR.signInToMake}</h1>`);
     expect(html).toContain(SIGN_IN.railButton);
-    expect(html).toContain(VISITOR.backToShelf);
+    expect(html).toContain("Go to the shelf");
+    expect(html).not.toContain("my shelf");
     expect(inputs(html)).toHaveLength(0);
     expect(html).not.toContain("Choose a PDF");
   });

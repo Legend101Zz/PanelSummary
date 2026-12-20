@@ -1,6 +1,9 @@
+"use client";
+
 import { FEATURES } from "@/lib/features";
+import { useCanMake } from "@/lib/me";
 import { Button, FeedIcon, ShelfIcon } from "@/components/ui";
-import { NOT_HERE, notFoundLine } from "@/lib/words";
+import { NOT_HERE, notFoundLine, notHereHint, shelfButton } from "@/lib/words";
 import { PageShell } from "./PageShell";
 import { StateScreen } from "./StateScreen";
 
@@ -10,6 +13,7 @@ import { StateScreen } from "./StateScreen";
  */
 export function NotFoundScreen() {
   const feed = FEATURES.feed;
+  const canMake = useCanMake();
   return (
     <PageShell>
       <StateScreen
@@ -23,7 +27,7 @@ export function NotFoundScreen() {
               </Button>
             ) : null}
             <Button href="/" variant={feed ? "secondary" : "primary"} size="lg" iconStart={<ShelfIcon size={22} />}>
-              Go to my shelf
+              {shelfButton(canMake)}
             </Button>
           </>
         }
@@ -39,17 +43,18 @@ export function NotFoundScreen() {
  * the book route (the frame is already there): the same page as the 404, with its own sentences. The one orange control is the way back to the shelf.
  */
 export function BookNotFound() {
+  const canMake = useCanMake();
   return (
     <StateScreen
       word="HUH?!"
       title={NOT_HERE.title}
       actions={
         <Button href="/" variant="primary" size="lg" iconStart={<ShelfIcon size={22} />}>
-          Go to my shelf
+          {shelfButton(canMake)}
         </Button>
       }
     >
-      {NOT_HERE.hint}
+      {notHereHint(canMake)}
     </StateScreen>
   );
 }

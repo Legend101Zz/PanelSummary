@@ -205,7 +205,8 @@ export interface PublicShelfProps {
 }
 
 /**
- * The shelf of a person who cannot make manga: one stand titled "Public manga", whose volumes open to Read and Book page.
+ * The shelf of a person who cannot make manga: one stand titled "Public manga" (the h1; the plate shows only on a wide screen),
+ * whose volumes open to Read and Book page. A member's page has the same heading as a guest's.
  * No Add a book, no limits, no keys to make. A signed-in member is told that making their own manga opens soon.
  */
 export function PublicShelf({ books, error, signedIn, onRetry, onPick, pickedId = null }: PublicShelfProps) {
@@ -224,8 +225,8 @@ export function PublicShelf({ books, error, signedIn, onRetry, onPick, pickedId 
           </Button>
         </div>
       ) : null}
-      <header className={styles.head}>
-        <h1 className={styles.h1}>{signedIn ? "My shelf" : VISITOR.publicTitle}</h1>
+      <header className={cx(styles.head, styles.publicHead)}>
+        <h1 className={cx(styles.h1, styles.publicH1)}>{VISITOR.publicTitle}</h1>
         {signedIn ? <p className={styles.soonLine}>{VISITOR.soon}</p> : null}
         {books && books.length > 0 ? (
           <div className={styles.keys}>
@@ -245,13 +246,13 @@ export function PublicShelf({ books, error, signedIn, onRetry, onPick, pickedId 
       </header>
       {books && books.length > 0 ? (
         <div className={styles.standCol}>
-          <Stand books={books} onPick={onPick} outId={pickedId} title={VISITOR.publicTitle} addSlot={false} />
+          <Stand books={books} onPick={onPick} outId={pickedId} title={VISITOR.publicTitle} addSlot={false} plate="wide" />
           <p className={styles.tapHint}>Tap a volume to pick it up.</p>
         </div>
       ) : null}
       {books && books.length === 0 ? (
         <div className={styles.standCol}>
-          <StandFrame>
+          <StandFrame plate="wide">
             <section aria-labelledby="shelf-public" className={stand.section}>
               <ShelfLabel id="shelf-public" title={VISITOR.publicTitle} />
               <div className={stand.emptyRow}>

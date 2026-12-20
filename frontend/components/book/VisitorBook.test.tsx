@@ -82,7 +82,7 @@ const STATES: [string, EditionDetail | null][] = [
 describe("VisitorBook", () => {
   it("the kicker says who wrote the book and who made it", () => {
     const html = unescape(render(edition("complete", [A, A])));
-    expect(html).toContain("Book by Oscar Wilde · made by @sample_owner");
+    expect(html.replace(/<[^>]*>/g, "")).toContain("Book by Oscar Wilde · made by @sample_owner");
     expect(html).not.toContain("made by you");
   });
 

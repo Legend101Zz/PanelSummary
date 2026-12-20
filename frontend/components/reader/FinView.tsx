@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useCanMake } from "@/lib/me";
+import { shelfLabel } from "@/lib/words";
 import { SvgPage } from "@/components/SvgPage";
 import { BookIcon, Burst, Button, ShelfIcon } from "@/components/ui";
 import { finLine, finSentence } from "./fin";
@@ -29,6 +31,7 @@ export interface FinProps {
 export function Fin({ title, pages, missing, lastPageSvg, bookHref, madeBy = null }: FinProps) {
   // the last page of the plan, drawn or not
   const lastPage = pages + missing;
+  const canMake = useCanMake();
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true });
@@ -57,7 +60,7 @@ export function Fin({ title, pages, missing, lastPageSvg, bookHref, madeBy = nul
           </Button>
         </div>
         <Button variant="quiet" size="sm" href="/" iconStart={<ShelfIcon size={20} />} className={styles.shelf}>
-          My shelf
+          {shelfLabel(canMake)}
         </Button>
       </div>
     </section>

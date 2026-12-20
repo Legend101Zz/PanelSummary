@@ -38,7 +38,7 @@
 /* The starburst with the sound word: 300 x 190 and 54 px on a desktop. */
 .star { position: relative; }
 
-.h1 { position: relative; margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 48px; line-height: 1.1; letter-spacing: 0.005em; overflow-wrap: break-word; }
+.h1 { position: relative; margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 48px; line-height: 1.1; letter-spacing: 0.005em; overflow-wrap: break-word; text-wrap: balance; }
 .text { position: relative; margin: 0; font-size: 20px; line-height: 1.45; }
 .actions { position: relative; display: flex; flex-wrap: wrap; gap: 14px; align-self: stretch; }
 .actions > * { min-height: 56px; }

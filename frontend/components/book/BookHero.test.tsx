@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookDetail, EditionDetail, EditionPageSummary, EditionStatus } from "@/lib/api";
+import { MeContext, type MeState } from "@/lib/me";
 import { BookHero, heroMadeBy, type HeroState } from "./BookHero";
 import { softHyphens } from "./Volume";
 
@@ -56,6 +57,13 @@ function edition(status: EditionStatus, total: number, accepted: number): Editio
 const render = (b: BookDetail, state: HeroState, e: EditionDetail | null = null) =>
   renderToStaticMarkup(createElement(BookHero, { book: b, edition: e, state, coverSvg: null }));
 
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {}, ...over });
+const renderFor = (me: MeState, b: BookDetail, madeBy?: { handle: string | null }) =>
+  renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(BookHero, { book: b, edition: null, state: "before", coverSvg: null, madeBy })));
+
+/** The kicker's words as a reader hears them: the handle's own span joins the sentence. */
+const kickerText = (html: string) => (html.match(/<p class="[^"]*kicker[^"]*">(.*?)<\/p>/)?.[1] ?? "").replace(/<[^>]*>/g, "");
+
 const ALL: HeroState[] = ["reading", "before", "choose", "review", "drawing", "ready1", "stopped", "partial", "finished", "unreadable", "run-failed"];
 
 describe("BookHero", () => {
@@ -88,10 +96,26 @@ describe("BookHero", () => {
     expect(render(book({ section_count: 1, page_count: 31, word_count: 9240 }), "before")).toContain("PDF: 31 pages, 1 section, 9,240 words");
   });
 
-  it("the back link says My shelf and goes to the shelf", () => {
-    const html = render(book(), "before");
+  it("the back link says My shelf for the maker and goes to the shelf", () => {
+    const html = renderFor(ME({ canMake: true }), book());
     expect(html).toMatch(/<a[^>]*href="\/"[^>]*>[\s\S]*?My shelf/);
     expect(html).not.toContain("Your shelf");
+  });
+
+  it("the back link says only Shelf to a visitor, and while we do not know who this is", () => {
+    for (const me of [ME({}), ME({ user: { id: "u", name: "A", handle: "a", email: "a@example.test", role: "member", default_visibility: "private", welcomed: true, handle_can_change_on: null } }), ME({ status: "loading", canMake: true })]) {
+      const html = renderFor(me, book({ mine: false, can_make: false, can_edit: false }), { handle: "sample_owner" });
+      expect(html).toMatch(/<a[^>]*href="\/"[^>]*>[\s\S]*?<span[^>]*>Shelf<\/span><\/a>/);
+      expect(html).not.toContain("My shelf");
+    }
+    expect(render(book(), "before")).not.toContain("My shelf"); // no provider: the server has not answered
+  });
+
+  it("the kicker keeps the handle apart, as typed, in its own part", () => {
+    const html = renderFor(ME({}), book({ mine: false }), { handle: "sample_owner" });
+    expect(html).toContain('data-part="handle">@sample_owner<');
+    expect(html).toContain("Book by Hans Christian Andersen · made by ");
+    expect(renderFor(ME({ canMake: true }), book())).not.toContain('data-part="handle"');
   });
 
   it("drawing: the count says 6 of 18 and the band is inked a third of the way up", () => {
@@ -140,13 +164,13 @@ describe("BookHero made-by on the maker page (the page passes heroMadeBy(book))"
     const b = book({ mine: false, owner_handle: "sample" });
     expect(heroMadeBy(b)).toEqual({ handle: "sample" });
     const html = maker(b);
-    expect(html).toContain("Book by Hans Christian Andersen · made by @sample");
+    expect(kickerText(html)).toBe("Book by Hans Christian Andersen · made by @sample");
     expect(html).not.toMatch(/made by you/i);
   });
 
   it("without an author it still names the maker, and never says you", () => {
     const html = maker(book({ mine: false, owner_handle: "sample", author: "" }));
-    expect(html).toContain("Made by @sample");
+    expect(kickerText(html)).toBe("Made by @sample");
     expect(html).not.toMatch(/by you/i);
   });
 });

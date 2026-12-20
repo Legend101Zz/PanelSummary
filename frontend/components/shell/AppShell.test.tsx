@@ -41,7 +41,7 @@ describe("AppShell", () => {
       const out = render("/", FEATURES, me);
       expect(out).not.toContain('href="/upload"');
       expect(out).not.toContain("Make your own manga");
-      expect(out).toContain("--tabs:2"); // My shelf and You; the grid has no empty column
+      expect(out).toContain("--tabs:2"); // Shelf and You; the grid has no empty column
     }
   });
 
@@ -55,6 +55,18 @@ describe("AppShell", () => {
       expect(out).toContain("--tabs:3");
     }
     expect(count(render("/", FEATURES, OWNER), /data-slot="make"/g)).toBe(0);
+  });
+
+  it("says My shelf in the rail and on the tab bar to the maker, and only Shelf to everyone else", () => {
+    const owner = render("/", FEATURES, OWNER);
+    expect(count(owner, /My shelf/g)).toBe(2);
+    for (const me of [GUEST, MEMBER, ME({ status: "loading" }), ME({ status: "offline" })]) {
+      const out = render("/", FEATURES, me);
+      expect(out).not.toContain("My shelf");
+      expect(count(out, /Shelf<\/(?:span|a)>/g)).toBe(2);
+    }
+    // the provider's default is "loading": no one is called the maker before the server has answered
+    expect(render()).not.toContain("My shelf");
   });
 
   it("shows no Feed while the feed flag is off, and no sign-in or account foot", () => {
@@ -72,7 +84,7 @@ describe("AppShell", () => {
   });
 
   it("marks the current page with aria-current in both bars", () => {
-    const out = render("/books/abc");
+    const out = render("/books/abc", FEATURES, OWNER);
     expect(count(out, /aria-current="page"/g)).toBe(2);
     expect(out).toMatch(/aria-current="page"[^>]*>(?:(?!<\/a>).)*My shelf/);
     expect(render("/upload", FEATURES, OWNER)).toMatch(/aria-current="page"[^>]*href="\/upload"|href="\/upload"[^>]*aria-current="page"/);
