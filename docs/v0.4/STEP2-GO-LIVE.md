@@ -45,7 +45,8 @@ address. Put the values in the server's environment file and nowhere else.
 
 - Run `mongodump` on the whole live database (the service's `MONGODB_URL` and `DB_NAME`), not on one collection. Step 4
   does more than set owners: it can make a user row, and it drops an index. Write the dump to a folder that only the
-  owner can read.
+  owner can read. Give the database address and password to `mongodump` with `--config <a file only you can read>`,
+  not on the command line: a command line stays in the shell history and shows in the list of running processes.
 - Record the books that have no owner yet (all of them, on a v0.3 database). Save the output:
 
   ```js
@@ -71,6 +72,10 @@ settings: the job runner never reads them and does not need them (it has no use 
 one). The migration command in step 4 needs `OWNER_EMAIL` and the database settings (`MONGODB_URL`, `DB_NAME`) and
 nothing from Google.
 
+If a deploy or ops script writes this file whole each time it runs, a line you add by hand is lost at its next run. Then
+add the six new names to that script too (and make it read the secret value the same way it reads the others). After any
+re-run of such a script, do the Check below again.
+
 | Setting | What goes in it |
 |---|---|
 | `GOOGLE_CLIENT_ID` | The id of the Google app. |
@@ -91,7 +96,9 @@ Google account as a test user. The app stays in "Testing" until step 8.
 
 **Check**
 
-- The file is readable by the service's user and by nobody else.
+- The file is owned by root and has mode 600 (systemd reads it before the service starts, so the service's user need not
+  read it). Or, if the service reads the file itself, only the service's user can read it. Nobody else can in either case.
+  Do not loosen the mode to fix something else: a secrets file that other people can read is the fault.
 - List the names only (the part before `=`, never the values): all six are there, once each.
 - `DEV_SESSIONS` is not set, in this file or in the service's environment. It turns on the tool that writes a sign-in
   session without Google. It must never be on in the live server.
@@ -112,7 +119,8 @@ start-up builds the new index on `(owner, PDF hash)` and keeps the old one. That
   `localhost`. That tests the front end's own build setting only.
 - The API's settings are the live ones. In a private window open `/api/auth/google/start`. It sends you to Google. Do not
   sign in. Read the address in the bar: its `redirect_uri` parameter must be the live callback (the live site, then
-  `/api/auth/google/callback`), not `localhost`. (This route is a GET, so the write password does not stop it before step 5.)
+  `/api/auth/google/callback`), not `localhost`. The address bar shows it URL-encoded (`%3A` for a colon, `%2F` for a
+  slash): read it with that in mind. (This route is a GET, so the write password does not stop it before step 5.)
   Close the window. A message that Google is not set up (503) means the Google settings did not reach the API.
   `WEB_ORIGIN` shows in step 6: after sign-in you must land on the live site.
 - `/api/docs` answers 404.
@@ -125,24 +133,38 @@ start-up builds the new index on `(owner, PDF hash)` and keeps the old one. That
 
 ## Step 4: Migrate the database
 
-**Do** Run from `backend/`, with the service's own Python (its virtual environment, or inside its container) and with
-the service's own environment file loaded into the command's environment, so that `MONGODB_URL`, `DB_NAME` and
-`OWNER_EMAIL` are the ones the API uses. For example, from a shell, in a subshell so that nothing stays set:
+**Do** Run the command from the backend folder, with the service's own Python and with the service's own environment
+file, so that `MONGODB_URL`, `DB_NAME` and `OWNER_EMAIL` are the ones the API uses. Without the file, the command quietly
+reads a `.env` file in the folder it runs from, which may hold another database's address. A different file can send the
+books to a person who is not the owner.
+
+The main way reads the file the way the service does (systemd reads it, as root, and no shell looks at the values), and
+runs as the service's user:
 
 ```sh
-( set -a; . <the service's environment file>; set +a; <the service's python> -m app.migrate step2 )
+sudo systemd-run --pipe --wait --collect \
+  -p EnvironmentFile=<env file> -p User=<service user> -p WorkingDirectory=<backend folder> \
+  <service python> -m app.migrate step2
 ```
 
-(If the service runs in a container, run the same command inside it, or give it the same environment file.) Do not
-turn on shell tracing: it would print the values. Without the file loaded, the command quietly reads a `backend/.env`
-in the folder it runs from, which may hold another database's address. A different file can send the books to a person
-who is not the owner. Every command below is run this way; `python` below means the service's own Python.
+Use the full path for `<service python>`. If the service's unit sets other settings itself, give the same ones with more
+`-p Environment=...` pieces. Do not turn on shell tracing. In the steps below, "the command" means this whole command, and
+the steps add to its end (`--apply`, for the apply step).
 
-1. Dry run. It writes nothing.
+A second way, only if your own shell may read the env file: load it in a subshell, so that nothing stays set.
 
-   ```sh
-   python -m app.migrate step2
-   ```
+```sh
+( set -a; . <env file>; set +a; <service python> -m app.migrate step2 )
+```
+
+The shell reads the file as code, systemd reads it as plain text. So use this way only if no value holds a space, a
+quote, a backslash, a backtick, or any of `$ ; & | ( ) < > #`. Such a character would be changed, or run, by the shell, and
+the command would see other settings than the service. Run it as the service's user, not as root, so that no file owned by
+root appears in the app folder.
+
+(If the service runs in a container, run the same command inside it, or give it the same environment file.)
+
+1. Dry run. It writes nothing. This is the command, with nothing added.
 
 2. Read the counts:
 
@@ -163,11 +185,7 @@ who is not the owner. Every command below is run this way; `python` below means 
    - **All zeros** mean the wrong `DB_NAME`. Stop. The dry run has made an empty database with indexes in it
      (the dry run creates indexes). Drop that empty database, and look for the right settings.
 
-3. Apply:
-
-   ```sh
-   python -m app.migrate step2 --apply
-   ```
+3. Apply. This is the command with `--apply` added at its end.
 
    If it ends with exit code 2 and the word "lock", an earlier run was killed. Make sure no run is going, delete
    `{ _id: "step2" }` from `migration_locks`, and run it again. Running it again is safe.
@@ -199,8 +217,8 @@ who is not the owner. Every command below is run this way; `python` below means 
 
 - Delete the owner's row if this run made it and it has no `google_sub` yet.
 - **Last resort**, if the hand undo does not work: stop the API and the job runner, restore the whole dump of step 1
-  with `mongorestore --drop` (the service's `MONGODB_URL`, `--nsInclude` for the database `DB_NAME`, then the dump
-  folder), and start them again. That puts back every collection the dump holds, the old index too. It also throws away
+  with `mongorestore --drop` (the service's `MONGODB_URL` given with `--config <a file only you can read>`, as in step 1,
+  `--nsInclude` for the database `DB_NAME`, then the dump folder), and start them again. That puts back every collection the dump holds, the old index too. It also throws away
   everything written since the dump (a new user, a new book, a session), and collections made since (`users`, `sessions`,
   `migration_locks`, `auth_flows`) stay unless the dump held them: drop those by hand. So use it only at once, before
   anyone has signed in.
@@ -279,11 +297,29 @@ pages say "made by @reader" until a new handle is saved. **Pick your own handle*
 - Open `/api/auth/me`: the user's `id` equals the `_id` of the migration's owner row (the `_id` from step 4) and the role is `owner`.
 - A book opens, and its page shows the controls to draw and the Keep private switch.
 
-**Undo** Sign out in Settings. If the owner row is wrong, see the undo of step 4. If `OWNER_EMAIL` was wrong, change the
-file, restart the API, and only then end all sessions, in that order (see "Changing a setting later" below). Why: the
-owner's power is worked out on every request, from the stored role **and** the signed-in address, which must still equal
-`OWNER_EMAIL`. So after the restart the old address loses the owner's power at once. The new owner's stored role only
-becomes `owner` at their next sign-in, so end the sessions to make that sign-in happen.
+**Undo** Sign out in Settings. If the owner row is wrong, see the undo of step 4.
+
+If `OWNER_EMAIL` was wrong (mistyped), do not only change the file. Step 4 gave every book to a row that has that wrong
+address, and the books stay with that row. Whoever holds that address could sign in, claim the row, and then own, publish
+and delete every book. Do these in order:
+
+1. Look at the wrong row: `db.users.find({ email: "<the wrong address, in lower case>" }, { _id: 1, google_sub: 1 })`.
+   If it has no `google_sub`, nobody has signed in with it: go on with item 2. If it has a `google_sub`, someone has: do
+   not delete the row. Move the books by hand instead, as in "Changing a setting later" below, from the wrong row to the
+   owner's own row (the one made when the owner signed in with their real account). Then go on with item 3.
+2. Undo step 4: put back the recorded ids with `updateMany`, and delete the wrong row, which has no `google_sub`.
+3. Change `OWNER_EMAIL` in the file to the right address.
+4. Restart the API.
+5. Do step 4 again: the dry run, then the apply. It finds the owner's own row (made when the owner signed in at the start of
+   this step) and uses it as it is, role included. The books now belong to it. (If you moved the books by hand in item 1,
+   the dry run counts none: that is right.)
+6. End the sessions (`db.sessions.deleteMany({})`).
+7. Sign in again, and repeat the Check of this step. The owner's stored role becomes `owner` at this sign-in.
+
+Why this order: the owner's power is worked out on every request, from the stored role **and** the signed-in address,
+which must still equal `OWNER_EMAIL`. So after the restart the old address loses the owner's power at once. The owner's
+stored role only becomes `owner` at their next sign-in, so end the sessions to make that sign-in happen. Ending them before
+the restart lets people sign straight back in under the old setting (see "Changing a setting later" below).
 
 ## Step 7: Check what a stranger sees
 
@@ -295,7 +331,8 @@ becomes `owner` at their next sign-in, so end the sessions to make that sign-in 
    db.editions.find({ book_id: "<that book's _id, as its 24-character text>" }, { _id: 1, job_id: 1 })
    ```
 
-   `_id` is the edition id and `job_id` is the job id. (If no old book has an edition, skip the two API checks that use them.)
+   `_id` is the edition id and `job_id` is the job id. mongosh prints them as `ObjectId("...")`: use the 24-character hex
+   inside the quotes. (If no old book has an edition, skip the two API checks that use them.)
 2. In a private window (nobody signed in) open the site.
 
 **Check**
@@ -310,9 +347,11 @@ becomes `owner` at their next sign-in, so end the sessions to make that sign-in 
 - On the shelf, on the book page and the reader of a book that is **not the sample**, and on `/upload`: no button to
   make, draw or retry, and none of the words "MiniMax", "PDF page" or "Check that the backend is running". The sample is a
   book too: no button to make, draw or retry shows there either. Only two places show these words, on purpose:
-  - Settings, then About, names MiniMax to everyone (the book text and a preview of each page go to MiniMax).
-  - The sample's "PDF page" links are open to everyone: in the reader's Sources drawer and the Contents of the sample,
-    and in the proof lines and thumbnails of `/welcome` while the sample is public.
+  - Settings, then About: it names MiniMax to everyone (the book text and a preview of each page go to MiniMax), and it
+    states the limits in PDF pages (how long a book may be).
+  - The sample's "PDF page" links, which are open to everyone: in the reader's Sources drawer and the Contents of the
+    sample, and in the sample section of `/welcome` (its proof lines and thumbnails, and the sentence that says how many PDF
+    pages the sample has), while the sample is public.
 
   These two are not leaks. A guest who sees the words anywhere else has found a leak.
 - The sign-in dialog opens and "Continue with Google" goes to Google.
@@ -351,7 +390,8 @@ shut out at once, also set `SIGNUP_MODE=owner` in the file, restart the API, che
 does not read `SIGNUP_MODE` or `OWNER_EMAIL`; if the service starts both as one unit, restart the unit.)
 So, for any change of `SIGNUP_MODE` or `OWNER_EMAIL`, always in this order:
 
-1. Change the file.
+1. Change the file. If a deploy or ops script writes that file, change the script too, or its next run puts the old value
+   back. After any re-run of such a script, repeat the Check of step 2: all six names are there, once each.
 2. Restart the API.
 3. Check `/api/auth/me` in a private window: `signup` shows the new value.
 4. Only then end the sessions. In mongosh: `db.sessions.deleteMany({})`. Everybody signs in again.
@@ -365,6 +405,25 @@ If you end the sessions before the restart, anyone who was just signed out can s
   signed-in address must still equal `OWNER_EMAIL`. So after the restart the old owner loses the owner's power at once, even
   with a live session. Ending all sessions is still needed, for another reason: the new owner's stored role becomes `owner`
   only at their next sign-in. Do the steps in the order above.
+  **The books do not move.** They stay with the old owner's row, so the new owner's shelf is empty (the new owner can
+  still open and edit them, but they are not "theirs"), and the sample stops being the sample. After the new owner has signed
+  in (item 5 above), move them by hand. Look up the two ids (use the 24-character hex inside `ObjectId("...")`):
+
+  ```js
+  db.users.find({ email: "<the old address, in lower case>" }, { _id: 1 })
+  db.users.find({ email: "<the new address, in lower case>" }, { _id: 1 })
+  ```
+
+  Then move the books, and check:
+
+  ```js
+  db.library_books.updateMany({ owner_id: "<the old row's hex id>" }, { $set: { owner_id: "<the new row's hex id>" } })
+  db.library_books.distinct("owner_id")
+  ```
+
+  The second answer must be exactly one value: the new row's id. The new owner's "My shelf" now shows the books.
+  **Do not delete the old account until its shelf is empty.** If it still owns books, its deletion takes them with it. The
+  server refuses to delete an account that still owns the installed sample, but not one that owns only other books.
 - **`SIGNUP_MODE` goes from `open` to `owner`.** The same order. Ending the sessions removes the members' sessions too;
   members who stay signed in keep their sessions otherwise.
 - **`OWNER_EMAIL` must always be the exact address Google reports.** Check it again whenever the owner moves to another account.
