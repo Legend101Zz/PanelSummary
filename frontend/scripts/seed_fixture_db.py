@@ -11,6 +11,10 @@ Run with the backend venv, never directly against a real database:
 The target is the disposable MongoDB on 127.0.0.1:27018 / "ps_frontend_fixture", or
 a private "launch_t5*" database on another local port. Anything else is refused.
 
+Every book belongs to Sample Owner (`owner_id`, the id below); a book document may say `"visibility": "private"`, else it is
+public. A database seeded before accounts has the old unique index on `pdf_hash` alone: `insert` drops it (the server
+makes the (owner, hash) index when it starts).
+
 Besides the books, `insert` writes two signed-in people (Sample Owner, Sample Reader) with a session each, and
 the two cookie tokens go to `.dev/fixture-sessions.json` at the repository root (mode 600, git-ignored), for
 the look scripts (scripts/look/session.mjs). The people and sessions are built from the backend's own code
@@ -37,6 +41,7 @@ SESSIONS_FILE = REPO / ".dev" / "fixture-sessions.json"
 # The fixture stack is always local http, so its session cookie has the plain name that the dev tool also
 # writes for local http (never the __Host- name that a secure server uses).
 FIXTURE_COOKIE = "ps_session"
+SAMPLE_OWNER_ID = "5a3b00000000000000000001"  # Sample Owner: `people_and_sessions` gives them this id
 COLLECTIONS = [
     "library_books",
     "book_sources",
@@ -169,6 +174,7 @@ def write_private(path: Path, text: str) -> None:
 def insert(payload: dict) -> None:
     from bson import ObjectId
     from pymongo import MongoClient
+    from pymongo.errors import OperationFailure
 
     url = os.environ.get("MONGODB_URL", FIXTURE_URL)
     name = os.environ.get("DB_NAME", FIXTURE_DB)
@@ -187,6 +193,12 @@ def insert(payload: dict) -> None:
     db = client[name]
     for collection in COLLECTIONS:
         db[collection].delete_many({})
+    # A fixture database from before accounts holds the old index (one book per PDF hash); with it two people could not
+    # hold the same PDF. The server makes the new one (owner, hash) when it starts. Only here: the target was checked above.
+    try:
+        db["library_books"].drop_index("pdf_hash_1")
+    except OperationFailure:  # no such index: a fresh database, or one that was seeded after this change
+        pass
 
     counts: dict[str, int] = {}
     for book in payload["books"]:
@@ -198,7 +210,9 @@ def insert(payload: dict) -> None:
         target = pdf_dir / f"{pdf_hash}.pdf"
         if not target.exists():
             target.write_bytes(raw)
-        book["doc"].update({"pdf_hash": pdf_hash, "pdf_path": str(target)})
+        # every book is Sample Owner's (their id is fixed); a document may ask to be private, the rest are public
+        book["doc"].update({"pdf_hash": pdf_hash, "pdf_path": str(target), "owner_id": SAMPLE_OWNER_ID})
+        book["doc"].setdefault("visibility", "public")
 
     def put(collection: str, doc: dict) -> None:
         doc = _dates(doc, now)

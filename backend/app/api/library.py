@@ -5,13 +5,16 @@ from __future__ import annotations
 import hashlib
 import re
 from pathlib import Path
+from typing import Optional
 
 import fitz
+from bson import ObjectId
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 
+from app import access
 from app.preflight import build_preflight
-from app.documents import BookSource, Edition, GenerationJob, LibraryBook, utcnow
+from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, utcnow
 from app.scope import ScopeError, page_words, resolve_scope
 from app.settings import get_settings
 
@@ -33,9 +36,10 @@ async def get_book_or_404(book_id: str) -> LibraryBook:
     return book
 
 
-def book_view(book: LibraryBook) -> dict:
-    from app.samples import sample_hashes  # local import: keeps this file's import block free of merge conflicts
-
+def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User]) -> dict:
+    """The book as the shelf and the book page show it. `viewer` is who asks (None: a guest) and `owner` the
+    person who owns the book (None: nobody, or not loaded; see `owners_of`)."""
+    is_sample = access.is_sample_book(book, owner)
     return {
         "id": str(book.id),
         "title": book.title,
@@ -48,8 +52,22 @@ def book_view(book: LibraryBook) -> dict:
         "parser": book.parser,
         "parse_job_id": book.parse_job_id,
         "created_at": book.created_at.isoformat(),
-        "is_sample": book.pdf_hash in sample_hashes(),
+        "is_sample": is_sample,
+        "owner_handle": owner.handle if owner is not None else None,
+        "visibility": "private" if access.is_private(book) else "public",
+        "mine": access.owns(book, viewer),
+        "can_edit": access.can_edit(book, viewer),
+        "can_make": access.can_start_run(book, viewer),
+        "can_see_source": access.can_see_source(book, viewer, is_sample=is_sample),
     }
+
+
+async def owners_of(books: list[LibraryBook]) -> dict[str, User]:
+    """The owners of these books in one query, by user id (a string). Books with no owner add nothing."""
+    ids = {ObjectId(book.owner_id) for book in books if book.owner_id and _OBJECT_ID.match(book.owner_id)}
+    if not ids:
+        return {}
+    return {str(user.id): user for user in await User.find({"_id": {"$in": list(ids)}}).to_list()}
 
 
 @router.post("/upload")
@@ -66,7 +84,7 @@ async def upload_pdf(file: UploadFile = File(...)) -> dict:
     pdf_hash = hashlib.sha256(content).hexdigest()
     existing = await LibraryBook.find_one(LibraryBook.pdf_hash == pdf_hash)
     if existing is not None and existing.status in ("parsed", "parsing", "uploaded"):
-        return {"book": book_view(existing), "job_id": existing.parse_job_id, "cached": True}
+        return {"book": book_view(existing, None, None), "job_id": existing.parse_job_id, "cached": True}
 
     settings.pdf_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = settings.pdf_dir / f"{pdf_hash}.pdf"
@@ -88,7 +106,7 @@ async def upload_pdf(file: UploadFile = File(...)) -> dict:
     existing.parse_job_id = str(job.id)
     existing.updated_at = utcnow()
     await existing.save()
-    return {"book": book_view(existing), "job_id": str(job.id), "cached": False}
+    return {"book": book_view(existing, None, None), "job_id": str(job.id), "cached": False}
 
 
 @router.get("/books")
@@ -96,7 +114,7 @@ async def list_books() -> list[dict]:
     books = await LibraryBook.find_all().sort("-created_at").to_list()
     out = []
     for book in books:
-        view = book_view(book)
+        view = book_view(book, None, None)
         latest = await Edition.find(Edition.book_id == str(book.id)).sort("-created_at").first_or_none()
         view["latest_edition"] = (
             {
@@ -118,7 +136,7 @@ async def list_books() -> list[dict]:
 @router.get("/books/{book_id}")
 async def get_book(book_id: str) -> dict:
     book = await get_book_or_404(book_id)
-    view = book_view(book)
+    view = book_view(book, None, None)
     source = await BookSource.find_one(BookSource.book_id == str(book.id))
     view["sections"] = (
         [

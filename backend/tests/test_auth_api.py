@@ -903,6 +903,19 @@ def test_me_reports_the_stored_role_not_the_owner_setting(monkeypatch, tmp_path)
 
 
 @needs_mongo
+def test_me_says_member_for_a_stored_owner_whose_address_no_longer_matches(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        user = await make_user("owner")  # stored as the owner, but the owner address is now someone else's
+        async with api_client(app, token=await sign_in(user)) as api:
+            body = (await api.get("/auth/me")).json()
+        assert body["user"]["role"] == "member" and body["can_make"] is False
+
+    _run(monkeypatch, tmp_path, scenario, OWNER_EMAIL="someone-else@example.test")
+
+
+@needs_mongo
 def test_me_for_a_member(monkeypatch, tmp_path):
     async def scenario():
         from app.main import app

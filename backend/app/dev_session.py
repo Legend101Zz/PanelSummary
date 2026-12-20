@@ -1,7 +1,8 @@
 """A signed-in session for local testing: ``python -m app.dev_session owner|member --out <file>``.
 
 It makes (or finds) one of two sample people and starts a session for them, then writes the cookie token
-to a private file. It exists so a test browser or script can be signed in without Google.
+to a private file. It exists so a test browser or script can be signed in without Google. The owner
+session counts as the site owner only on a server whose OWNER_EMAIL is the sample owner's address.
 
 The file is JSON: ``role``, ``token``, ``handle``, and ``cookie``, the name of the session cookie this
 server expects (``ps_session`` on local http, ``__Host-ps_session`` when COOKIE_SECURE is on), so no script

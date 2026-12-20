@@ -20,7 +20,7 @@
  *   fixture), page 7 failed with a reason, page 8 pending.
  * - "Civil Disobedience", parsed, with no edition yet.
  * - with --with-unreadable, a third book "jataka-tales-scan.pdf" (a PDF with no text layer): its
- *   status is "failed" with the backend's own reading error, and it has no edition.
+ *   status is "failed" with the backend's own reading error, and it has no edition. It is the one private book.
  * - with --with-reading, a book "happy-prince-two-tales.pdf" still being read: status "parsing", its parse job running under a
  *   far-future lease (a job runner never adopts it), no source, no edition. The book page shows "Reading the PDF".
  *
@@ -44,6 +44,8 @@
  * --state failed    the run failed before any page: the understanding step failed twice (as the job runner records a
  *                   crash: "RuntimeError: understanding failed after 2 attempts: ..."), no plan, no pages, job failed
  * --state empty     no books at all: the empty shelf (not combined with --with-unreadable)
+ *
+ * Every book belongs to Sample Owner (the database side sets `owner_id`); all are public except the unreadable scan.
  *
  * Every run wipes its eight collections first and uses stable ids, so a state replaces the
  * previous one and URLs survive a reseed. Nothing here calls a model.
@@ -684,6 +686,7 @@ function main() {
       section_count: 0,
       parser: "",
       parse_job_id: oid(`job:parse:${scanBookId}`),
+      visibility: "private", // the one private fixture book (the seed gives every book Sample Owner as owner)
       created_at: minutes(5),
       updated_at: minutes(4),
     },
@@ -713,6 +716,7 @@ function main() {
       original_filename: "happy-prince-two-tales.pdf",
       status: "parsing",
       error: null,
+      visibility: "public",
       parse_job_id: oid(`job:parse:${readingBookId}`),
       created_at: minutes(2),
       updated_at: minutes(2),

@@ -50,6 +50,10 @@ ALLOWED_PREFIXES = ("v02_", "fixture_")
 COLLECTIONS = ["library_books", "book_sources", "editions", "edition_artifacts", "edition_pages", "generation_jobs"]
 FAR_FUTURE = datetime(2099, 1, 1, tzinfo=timezone.utc)
 LEASE_OWNER = "fixture:static"  # nobody ever extends this lease; claim_job only takes expired ones
+# The books made here belong to Sample Owner (the id the frontend fixture seed also gives that person), and one is private.
+# The installed sample (09) goes through the real install code and has no owner. This database holds no people.
+SAMPLE_OWNER_ID = "5a3b00000000000000000001"
+PRIVATE_BOOK = "14-limit-no-plan"
 
 NO_SUBMISSION = {"code": "NO_SUBMISSION", "message": "finished without an accepted submission"}
 CUT_OFF = {"code": "NO_SUBMISSION", "message": "output cut off at the token limit without a submission"}
@@ -556,7 +560,7 @@ def main() -> None:
     db = client[args.db]
     for name in COLLECTIONS:
         db[name].drop()
-    db.library_books.create_index("pdf_hash", unique=True)
+    db.library_books.create_index([("owner_id", 1), ("pdf_hash", 1)], unique=True)
     db.book_sources.create_index("book_id", unique=True)
     db.edition_pages.create_index([("edition_id", 1), ("page_number", 1)], unique=True)
     db.edition_artifacts.create_index([("edition_id", 1), ("kind", 1)], unique=True)
@@ -586,6 +590,8 @@ def main() -> None:
             "section_count": 0,
             "parser": "",
             "parse_job_id": None,
+            "owner_id": SAMPLE_OWNER_ID,
+            "visibility": "private" if key == PRIVATE_BOOK else "public",
             "created_at": created,
             "updated_at": created,
         }

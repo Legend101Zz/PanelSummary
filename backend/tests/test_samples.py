@@ -328,6 +328,17 @@ def test_seeder_makes_every_state_and_leaves_no_job_for_the_runner(tmp_path, mon
                                 assert (await api.get(f"/editions/{edition['id']}/pages/{p['page_number']}")).json()["svg"]
                 over = next(b for b in shelf if b["title"].startswith("Sample: A Long Book"))
                 assert (await api.get(f"/books/{over['id']}/preflight")).json()["within_limits"] is False
+            # v0.4 step 2: the books made here are Sample Owner's and one is private; the installed sample has no owner
+            from app.documents import LibraryBook
+
+            rows = await LibraryBook.get_motor_collection().find({}).to_list(None)
+            made = [r for r in rows if r.get("owner_id") is not None]
+            assert len(made) == len(rows) - 1 and {r["owner_id"] for r in made} == {"5a3b00000000000000000001"}
+            assert [r["title"] for r in rows if r.get("visibility") == "private"] == ["Resistance to Civil Government"]
+            sample_row = next(r for r in rows if r.get("owner_id") is None)
+            assert sample_row["title"] == "Four Tales by Hans Christian Andersen"
+            indexes = await LibraryBook.get_motor_collection().index_information()
+            assert [v["key"] for v in indexes.values() if v.get("unique")] == [[("owner_id", 1), ("pdf_hash", 1)]]
         finally:
             await client_db.drop_database(db_name)
 
