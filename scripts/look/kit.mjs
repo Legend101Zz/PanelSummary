@@ -42,8 +42,24 @@ export function audit(page, scope, opts = {}) {
       const fs = parseFloat(getComputedStyle(el).fontSize);
       if (fs < need - 0.01) under.push(`${fs}px (needs ${need}) "${own.slice(0, 40)}"`);
     }
-    // a root that clips its sideways overflow (overflow-x: clip, as the 404 and the "opens soon" page do for their speed lines) shows nothing beyond its box: its scrollWidth is not a fault
-    return { missing: false, small, under, seen, targetCount: targets.length, pageWider: document.documentElement.scrollWidth > innerWidth, rootWider: getComputedStyle(root).overflowX !== "clip" && root.scrollWidth > root.clientWidth + 1 };
+    // A root that clips its sideways overflow (overflow-x: clip, as the book page, the 404 and the "opens soon" page do) hides what
+    // lies beyond its box, so its scrollWidth proves nothing: decorative speed lines (aria-hidden) may run past it. What must
+    // still fail is visible text or a control that is cut off, so for a clip root look at those: a descendant that is not
+    // aria-hidden, has text of its own or is a control, and ends past the root's right edge (or starts before its left edge).
+    let rootWider;
+    if (getComputedStyle(root).overflowX === "clip") {
+      const rr = root.getBoundingClientRect();
+      const left = rr.left + root.clientLeft;
+      const right = left + root.clientWidth;
+      const isControl = (el) => el.matches("a[href],button,[role=button],input:not([type=hidden]),select,textarea,label");
+      const hasText = (el) => Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim());
+      rootWider = Array.from(root.querySelectorAll("*")).some((el) => {
+        if (!visible(el) || skip(el) || !(isControl(el) || hasText(el))) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && (r.right > right + 1 || r.left < left - 1);
+      });
+    } else rootWider = root.scrollWidth > root.clientWidth + 1;
+    return { missing: false, small, under, seen, targetCount: targets.length, pageWider: document.documentElement.scrollWidth > innerWidth, rootWider };
   }, [scope, opts.labelLines ?? null]);
 }
 
