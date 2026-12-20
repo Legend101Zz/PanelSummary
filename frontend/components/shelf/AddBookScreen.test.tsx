@@ -60,6 +60,17 @@ describe("/upload for a person who cannot make manga", () => {
     expect(html).not.toContain("Try again");
   });
 
+  it("while loading, the page is a skeleton: aria-busy, data-skeleton=upload, one Loading line, a hidden box, and no input", () => {
+    const html = screenFor(ME({ status: "loading", signup: "open", canMake: true }));
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain('data-skeleton="upload"');
+    expect(html).not.toContain("<input");
+    expect(html).not.toMatch(/<(a|button)\b/);
+    expect((html.match(/role="status"/g) ?? []).length).toBe(1);
+    expect(html).toMatch(/<p[^>]*role="status"[^>]*class="sr-only"[^>]*>Loading<\/p>|<p[^>]*class="sr-only"[^>]*role="status"[^>]*>Loading<\/p>/);
+    expect(html).toMatch(/<div[^>]*aria-hidden="true"/);
+  });
+
   it("when the server did not answer the page shows the offline band and Try again, and still no upload control", () => {
     for (const over of [{ signup: "open" as const, canMake: true }, { signup: "owner" as const, canMake: false }]) {
       const html = screenFor(ME({ status: "offline", ...over }));

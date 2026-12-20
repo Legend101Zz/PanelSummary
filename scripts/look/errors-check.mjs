@@ -106,9 +106,11 @@ async function openContext(w, h, { scheme, reduced = "no-preference" }) {
     return route.continue();
   });
   await signInAs(ctx, "owner");
+  // the owner is a returning visitor: the browser remembers the maker's view, so the loading views are sized for it (as shift-check.mjs does)
   await ctx.addInitScript((t) => {
     try {
       localStorage.setItem("ps-theme", t);
+      localStorage.setItem("ps-view", "maker");
     } catch {}
   }, scheme);
   const page = await ctx.newPage();

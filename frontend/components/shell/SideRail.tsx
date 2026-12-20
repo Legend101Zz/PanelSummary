@@ -19,7 +19,8 @@ const ICONS: Record<NavId, typeof ShelfIcon> = { feed: FeedIcon, shelf: ShelfIco
  * make; its place stays empty while we do not know who this is), and a quiet foot.
  * The foot holds the version and, when accounts are on, who is signed in (initial, name, handle) or, for a guest where anyone may
  * sign in, one sentence and the Sign in button. While we do not know who this is (loading, or the server did not answer) and
- * where sign-in is not open or not set up, it shows nothing about people.
+ * where sign-in is not open or not set up, it shows nothing about people. While we do not know who this is it holds an empty room
+ * (aria-hidden, no control) that the stylesheet sizes for the remembered view, so the foot does not jump when the answer comes.
  */
 export function SideRail({ features }: { features: Features }) {
   const cur = currentNav(usePathname());
@@ -52,7 +53,7 @@ export function SideRail({ features }: { features: Features }) {
           Make your own manga
         </Button>
       ) : make === "empty" ? (
-        <span aria-hidden="true" className={styles.sidemakeSpace} data-slot="make" />
+        <span aria-hidden="true" className={styles.sideSlot} data-slot="make" />
       ) : null}
       <div className={styles.grow} />
       <div className={styles.foot}>
@@ -75,6 +76,7 @@ export function SideRail({ features }: { features: Features }) {
             </Button>
           </div>
         ) : null}
+        {features.accounts && me.status !== "ready" ? <div aria-hidden="true" className={styles.footRoom} data-reserve="foot" /> : null}
         <p className={styles.version}>PanelSummary {APP_VERSION}</p>
       </div>
     </aside>

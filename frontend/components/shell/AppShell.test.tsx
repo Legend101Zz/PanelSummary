@@ -23,6 +23,26 @@ const MEMBER = ME({ user: USER });
 const GUEST = ME({});
 const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
 
+describe("the tab bar's columns come from the grid, not from a count", () => {
+  it("sets no --tabs variable, whoever is asking", () => {
+    for (const me of [undefined, GUEST, MEMBER, OWNER, ME({ status: "loading" }), ME({ status: "offline" })]) expect(render("/", FEATURES, me)).not.toContain("--tabs");
+    expect(render("/", { ...FEATURES, feed: true }, OWNER)).not.toContain("--tabs");
+  });
+  it("the owner has the Make link and no empty slot; loading has the slot and no link", () => {
+    const owner = render("/", FEATURES, OWNER);
+    expect(owner).toContain('href="/upload"');
+    expect(owner).not.toContain('data-slot="make"');
+    const loading = render("/", FEATURES, ME({ status: "loading" }));
+    expect(loading).toContain('data-slot="make"');
+    expect(loading).not.toContain('href="/upload"');
+  });
+  it("while we ask who this is, the rail foot holds a room with nothing in it; it is gone once the answer is in", () => {
+    for (const status of ["loading", "offline"] as const) expect(render("/", FEATURES, ME({ status }))).toContain('data-reserve="foot"');
+    for (const me of [GUEST, MEMBER, OWNER]) expect(render("/", FEATURES, me)).not.toContain('data-reserve="foot"');
+    expect(render("/", { ...FEATURES, accounts: false }, ME({ status: "loading" }))).not.toContain('data-reserve="foot"');
+  });
+});
+
 describe("AppShell", () => {
   it("has one rail landmark (Main) and one tab bar landmark (Tabs)", () => {
     const out = render();
@@ -41,7 +61,7 @@ describe("AppShell", () => {
       const out = render("/", FEATURES, me);
       expect(out).not.toContain('href="/upload"');
       expect(out).not.toContain("Make your own manga");
-      expect(out).toContain("--tabs:2"); // Shelf and You; the grid has no empty column
+      expect(count(out, /data-slot="make"/g)).toBe(0); // Shelf and You: no empty column
     }
   });
 
@@ -52,7 +72,10 @@ describe("AppShell", () => {
       expect(out).not.toContain("Make your own manga");
       expect(out).toContain('data-slot="make"'); // the rail's place and the tab bar's column
       expect(count(out, /data-slot="make"/g)).toBe(2);
-      expect(out).toContain("--tabs:3");
+      // one in the tab bar, aria-hidden, holding no control
+      const bar = /<nav [^>]*aria-label="Tabs"[\s\S]*?<\/nav>/.exec(out)![0];
+      expect(count(bar, /data-slot="make"/g)).toBe(1);
+      expect(bar).toMatch(/<span[^>]*aria-hidden="true"[^>]*data-slot="make"[^>]*><\/span>|<span[^>]*data-slot="make"[^>]*aria-hidden="true"[^>]*><\/span>/);
     }
     expect(count(render("/", FEATURES, OWNER), /data-slot="make"/g)).toBe(0);
   });
@@ -79,8 +102,7 @@ describe("AppShell", () => {
   it("shows Feed in both bars when the flag is on, and the tab grid counts the tabs", () => {
     const out = render("/", { ...FEATURES, feed: true });
     expect(count(out, /href="\/feed"/g)).toBe(2);
-    expect(out).toContain("--tabs:4");
-    expect(render()).toContain("--tabs:3");
+    expect(count(out, /<nav [^>]*aria-label="Tabs"[\s\S]*?<\/nav>/g)).toBe(1);
   });
 
   it("marks the current page with aria-current in both bars", () => {

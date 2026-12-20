@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMe } from "@/lib/me";
 import { useSignIn } from "@/components/account/SignInProvider";
-import { Button, PageFrame, PersonIcon, TextLink } from "@/components/ui";
+import { Button, PageFrame, PersonIcon, Skeleton, TextLink } from "@/components/ui";
 import { CoverSvg } from "@/components/CoverArt";
 import { SvgPage } from "@/components/SvgPage";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
@@ -64,6 +64,17 @@ export function LandingScreen() {
               </div>
               <figcaption className={styles.cap}>
                 Manga page {hero.page} of the sample, {sample.title}
+              </figcaption>
+            </figure>
+          ) : sample.preview === undefined ? (
+            // while the sample's preview is on its way the hero's place is held (a framed page of the same shape and a caption of the same
+            // length, nothing readable), so the proof does not jump from the second column to the third when the page arrives
+            <figure className={styles.hero} aria-hidden="true" data-reserve="hero">
+              <div className={styles.heroPage}>
+                <Skeleton shape="block" className={styles.heroFill} />
+              </div>
+              <figcaption className={styles.cap} style={{ visibility: "hidden" }}>
+                Manga page 00 of the sample, {sample.title}
               </figcaption>
             </figure>
           ) : null}
@@ -207,8 +218,9 @@ type Sample = ReturnType<typeof useSample>;
  * copy's reader, and when there is no copy there is no control at all: never a button that could send a POST.
  */
 export function SampleButton({ sample }: { sample: Sample }) {
-  // while we ask who this is, the maker's button has its room already (a medium button is 48 px high), so nothing under it moves
-  if (sample.mode === "none") return sample.asking ? <div aria-hidden="true" data-reserve="sample" style={{ height: 48 }} /> : null;
+  // while we ask who this is, the place is an empty box with nothing in it. The stylesheet gives it the maker's button height (a medium
+  // button is 48 px) for the remembered maker view only: a guest or a member has no such button, so for them it takes no room.
+  if (sample.mode === "none") return sample.asking ? <div aria-hidden="true" className={styles.sampleRoom} data-reserve="sample" /> : null;
   const href = sample.hrefFor();
   return (
     <div>
@@ -227,8 +239,8 @@ export function SampleButton({ sample }: { sample: Sample }) {
 
 /**
  * The drop zone belongs to the person who can make manga (the same cases as /upload). A guest where anyone may sign in gets the
- * line and a sign-in button, anyone else the line that making opens soon. While we do not know who this is, the place stays
- * without a control.
+ * line and a sign-in button, anyone else the line that making opens soon. While we do not know who this is, the place is an empty,
+ * hidden room with no control.
  */
 export function MakeArea({ flow, limits }: { flow: UploadFlow; limits?: LimitValues }) {
   const me = useMe();
@@ -246,9 +258,19 @@ export function MakeArea({ flow, limits }: { flow: UploadFlow; limits?: LimitVal
     );
   }
   if (view === "soon") return <p className={styles.body}>{VISITOR.soon}</p>;
-  // while the answer is on its way the maker's panel has its room already (no control in it), so nothing jumps when it mounts;
-  // when the server did not answer, no panel is coming and the place stays a line
-  if (me.status === "loading") return <UploadPanelRoom limits={limits} />;
+  // while the answer is on its way the place is one box with nothing in it (no control, no word, hidden from a screen reader). The
+  // stylesheet sizes it for the view this browser last saw: the guest's sign-in block, the member's line, or the maker's panel room
+  // (shown inside). That is space only: what is drawn here still waits for the answer. When the server did not answer, no panel is
+  // coming and the place stays a line.
+  if (me.status === "loading") {
+    return (
+      <div className={styles.makeRoom} data-reserve="make" aria-hidden="true">
+        <div className={styles.makeRoomZone} aria-hidden="true">
+          <UploadPanelRoom limits={limits} />
+        </div>
+      </div>
+    );
+  }
   return <div aria-hidden="true" className={styles.makeLine} />;
 }
 

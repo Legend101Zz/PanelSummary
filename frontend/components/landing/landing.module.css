@@ -8,6 +8,20 @@
 .action > :nth-child(2) { align-self: stretch; }
 .sub { margin: 0; max-width: 34ch; font-size: 18px; line-height: 1.45; }
 .makeLine { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; min-height: 24px; }
+/* The make area while /auth/me is unanswered: an empty, hidden box the height of the block this browser last saw (the remembered view).
+   Measured on the fixture stack from the real blocks, at 390 and at 1440 (the same at both): the guest's sign-in block is 96.34 px (the
+   one-line sentence 26.34 + gap 14 + the 56 px Sign in button), the member's one line is 26.34 px. The maker's block is the upload
+   panel itself (zone, gap, limits line: 458.38 px at 390, 578.38 px at 1440), which is drawn inside as the panel's own room, so it has no
+   fixed height here. Only min-height and display change with the view. */
+.makeRoom { --make-guest: 96.34px; --make-member: 26.34px; min-height: var(--make-guest); }
+.makeRoomZone { display: none; }
+:global(html[data-view="member"]) .makeRoom { min-height: var(--make-member); }
+:global(html[data-view="maker"]) .makeRoom { min-height: 0; }
+:global(html[data-view="maker"]) .makeRoomZone { display: block; }
+/* "Read a sample" while /auth/me is unanswered: the maker's button is 48 px high (measured), the guest's and the member's view has none here. */
+.sampleRoom { display: none; }
+:global(html[data-view="maker"]) .sampleRoom { display: block; min-height: 48px; }
+.heroFill { width: 100%; height: 100%; }
 .small { margin: 0; font-size: 16px; line-height: 1.5; color: var(--app-ink2); max-width: 46ch; }
 .body { margin: 0; max-width: 62ch; font-size: 17px; line-height: 1.55; }
 

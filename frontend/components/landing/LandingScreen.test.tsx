@@ -61,8 +61,25 @@ describe("/welcome: nothing jumps for the maker while we ask who this is", () =>
     expect(html).toContain('data-reserve="upload"');
     expect(fileInputs(html)).toHaveLength(0);
   });
+  it("while loading, the make area is one hidden room: data-reserve=\"make\", no button, no link, no input", () => {
+    const html = page(ME({ status: "loading" }));
+    expect(html).toContain('data-reserve="make"');
+    const room = /<div[^>]*data-reserve="make"[\s\S]*?data-reserve="upload"[\s\S]*?<\/div><\/div><\/div>/.exec(html)?.[0] ?? "";
+    expect(room).toContain('aria-hidden="true"');
+    expect(room).not.toMatch(/<(button|a|input)\b/);
+    expect(html).not.toContain("<button"); // nothing on the loading page presses before the answer (the sample button's room is a div)
+  });
+  it("holds the hero's place while the sample's preview is on its way: an empty framed page and a hidden caption, nothing to read or press", () => {
+    const html = page(ME({ status: "loading" }));
+    const room = /<figure[^>]*data-reserve="hero"[\s\S]*?<\/figure>/.exec(html)?.[0] ?? "";
+    expect(room).toContain('aria-hidden="true"');
+    expect(room).toContain("visibility:hidden");
+    expect(room).not.toMatch(/<(a|button|input|img)\b/);
+  });
   it("it is kept only while loading: the maker has the zone itself, a guest or a member their one line, an unanswered server a line", () => {
-    for (const me of [OWNER, ME({ signup: "open" }), ME({ user: MEMBER }), ME({ status: "offline" })]) expect(page(me)).not.toContain("data-reserve");
+    for (const me of [OWNER, ME({ signup: "open" }), ME({ user: MEMBER }), ME({ status: "offline" })]) {
+      for (const room of ["make", "upload", "sample"]) expect(page(me)).not.toContain(`data-reserve="${room}"`);
+    }
   });
 });
 
