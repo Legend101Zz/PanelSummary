@@ -637,6 +637,53 @@ def test_a_reader_gets_the_reduced_views(monkeypatch, tmp_path):
 
 
 @needs_mongo
+def test_the_shelf_list_hides_what_the_reduced_views_hide(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import Totals
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        member = await _member()
+        book = await _insert_book(site_owner, "public", error="the pdf broke")
+        edition = await _insert_edition(
+            book,
+            status="failed",
+            totals=Totals(calls=3, cost_usd=0.42, input_tokens=900),
+            policy={"harness": "a-harness"},
+            error="the drawing broke",
+            provider_stop={"code": "PROVIDER_AUTH", "message": "the key was refused"},
+            timings={"first_page_at": "2026-01-01T00:00:00+00:00"},
+        )
+
+        async def shelf(token, scope):
+            async with api_client(app, token=token) as api:
+                answer = await api.get("/books", params={"scope": scope})
+            assert answer.status_code == 200
+            (shown,) = [b for b in answer.json() if b["id"] == str(book.id)]
+            return shown
+
+        for who, token in (("guest", None), ("member", await sign_in(member))):
+            for scope in ("public",):  # "mine" is empty for both: a guest has no shelf, the book is not the member's
+                shown = await shelf(token, scope)
+                latest = shown["latest_edition"]
+                assert latest["provider_stop"] is None, (who, scope)
+                assert shown["error"] is None, (who, scope)
+                assert latest["status"] == "failed" and latest["page_total"] == 2 and latest["pages_accepted"] == 2, (who, scope)  # the shape stays
+                # nothing of the reduced edition view's money, policy, error text or timings is on the shelf
+                assert set(latest) == {"id", "status", "page_total", "pages_accepted", "pages_failed", "provider_stop"}, (who, scope)
+                assert not {"totals", "policy", "timings", "events", "draw_estimate_usd"} & set(shown), (who, scope)
+                assert "0.42" not in str(shown) and "the key was refused" not in str(shown) and "the drawing broke" not in str(shown), (who, scope)
+
+        token = await sign_in(site_owner)
+        for scope in ("public", "mine"):
+            shown = await shelf(token, scope)
+            assert shown["latest_edition"]["provider_stop"] == {"code": "PROVIDER_AUTH"}, scope  # the maker still sees why
+            assert shown["error"] == "the pdf broke", scope
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_receipts_do_not_call_the_worker_for_a_stranger(monkeypatch, tmp_path):
     from app import worker_client
 

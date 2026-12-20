@@ -140,8 +140,11 @@ async def list_books(
                 "page_total": latest.page_total,
                 "pages_accepted": latest.pages_accepted,
                 "pages_failed": latest.pages_failed,
-                # Only the code: the shelf band says why the drawing stopped (D11).
-                "provider_stop": {"code": latest.provider_stop.get("code")} if latest.provider_stop else None,
+                # Only the code: the shelf band says why the drawing stopped (D11). Only for the people who may edit
+                # the book: the reader views carry no provider text, and neither does the shelf.
+                "provider_stop": {"code": latest.provider_stop.get("code")}
+                if latest.provider_stop and access.can_edit(book, user)
+                else None,
             }
             if latest
             else None
