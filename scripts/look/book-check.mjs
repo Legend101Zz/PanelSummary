@@ -866,6 +866,7 @@ if (transition) {
         for (const v of views) await v.page.evaluate(() => Array.from(document.querySelectorAll("main button")).find((b) => b.textContent.trim() === "Draw only part of the book")?.click());
       } else {
         seed(to);
+        if (views[0]) await ownerStill(views[0].page, views[0].tag);
       }
       for (const v of views) {
         await v.page.waitForFunction((s) => document.querySelector("main")?.getAttribute("data-state") === s, expect, { timeout: 25000 }).catch(() => {});
@@ -1864,6 +1865,7 @@ for (const theme of transition || guard ? [] : ["light", "dark"]) {
       check(before === "drawing", `${tag}: before page 1 arrives the page shows drawing (${before})`);
       await page.screenshot({ path: `${OUT}${label}-before-arrival-${tag}.png` });
       seed("drawing");
+      await ownerStill(page, tag);
       await page.waitForFunction(() => document.querySelector("main")?.getAttribute("data-state") === "ready1", null, { timeout: 20000 }).catch(() => {});
       await page.waitForTimeout(reduced ? 200 : 600);
     }

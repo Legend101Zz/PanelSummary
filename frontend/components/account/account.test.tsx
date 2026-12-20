@@ -122,15 +122,25 @@ describe("the notice after a sign-in that did not finish", () => {
 });
 
 describe("the provider", () => {
-  it("renders only its children at first (no dialog is made on the server) and gives useSignIn an open function", () => {
-    let control: { open: () => void } | null = null;
-    const Probe = (): ReactNode => {
-      control = useSignIn();
-      return createElement("p", null, "page");
+  it("renders only its children at first (no dialog is made on the server)", () => {
+    const Probe = (): ReactNode => createElement("p", null, "page");
+    expect(renderToStaticMarkup(createElement(SignInProvider, null, createElement(Probe)))).toBe("<p>page</p>");
+  });
+  it("gives useSignIn the provider's own open function, not the do-nothing one a page gets without a provider", () => {
+    const seen: { without?: () => void; within?: () => void } = {};
+    const Without = (): ReactNode => {
+      seen.without = useSignIn().open;
+      return null;
     };
-    const out = renderToStaticMarkup(createElement(SignInProvider, null, createElement(Probe)));
-    expect(out).toBe("<p>page</p>");
-    expect(typeof (control as { open: () => void } | null)?.open).toBe("function");
+    const Within = (): ReactNode => {
+      seen.within = useSignIn().open;
+      return null;
+    };
+    renderToStaticMarkup(createElement(Without));
+    renderToStaticMarkup(createElement(SignInProvider, null, createElement(Within)));
+    expect(typeof seen.without).toBe("function");
+    expect(typeof seen.within).toBe("function");
+    expect(seen.within).not.toBe(seen.without);
   });
   it("useSignIn().open does nothing without a provider", () => {
     let control: { open: () => void } | null = null;

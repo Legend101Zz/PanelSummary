@@ -47,7 +47,7 @@
  *
  * Every book belongs to Sample Owner (the database side sets `owner_id`); all are public except the unreadable scan.
  *
- * Every run wipes its eight collections first and uses stable ids, so a state replaces the
+ * Every run wipes its six collections first and uses stable ids, so a state replaces the
  * previous one and URLs survive a reseed. Nothing here calls a model.
  *
  * Every run (also "empty") also writes two signed-in people, "Sample Owner" (role owner, handle sample_owner) and

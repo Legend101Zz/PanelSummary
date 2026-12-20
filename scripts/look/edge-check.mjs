@@ -496,6 +496,7 @@ for (const [w, h] of [
 
   // (e) a held Enter: the first press picks the volume up, the repeats press nothing
   seed("complete");
+  await ownerStill(page, `${w} (e)`);
   await shelf(page);
   await page.evaluate((id) => document.querySelector(`[data-vol="${id}"]`).focus(), PRINCE);
   await holdEnter(page);
