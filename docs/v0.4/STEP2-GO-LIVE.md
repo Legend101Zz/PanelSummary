@@ -340,7 +340,7 @@ the restart lets people sign straight back in under the old setting (see "Changi
 - The shelf shows one stand, "Public manga", and only public books. No book that the owner made private is there.
 - A private book's address (use an id from the list in step 1) shows the same screen as an address that is not there:
   the book page says "This manga is not here.", its reader says "This manga is not here." (with "Check the link, or go to
-  your shelf." and a "Go to my shelf" link) and its source viewer says "This page is not here." None names the book.
+  the shelf." and a "Go to the shelf" link) and its source viewer says "This page is not here." None names the book.
 - `/api/books/<a private book's id>` answers 404, and so do `/api/editions/<its edition id>` and `/api/jobs/<its job id>`
   (the ids from the lookup above).
 - `/api/docs` answers 404.
@@ -417,27 +417,38 @@ If you end the sessions before the restart, anyone who was just signed out can s
 
   **Before the move, look for books that cannot move.** An owner may hold one copy of each PDF (a unique index on
   `owner_id` and `pdf_hash`). If the new owner already holds a copy of a PDF that the old row also holds, a plain move stops
-  at that book, and Mongo does not undo the books it had already moved. Find those books first:
+  at that book, and Mongo does not undo the books it had already moved. Find those books first. Run the find and the move
+  **in the same mongosh session**: the move needs the list `mine` that the find makes. (`var` lets you paste the block
+  again in the same session.)
 
   ```js
-  const mine = db.library_books.distinct("pdf_hash", { owner_id: "<the new row's hex id>" })
+  var mine = db.library_books.distinct("pdf_hash", { owner_id: "<the new row's hex id>" })
   db.library_books.find({ owner_id: "<the old row's hex id>", pdf_hash: { $in: mine } }, { title: 1 })
   ```
 
-  - If the second command prints nothing, run the move with this filter: `{ owner_id: "<the old row's hex id>" }`.
-  - If it prints books, those books stay with the old row. Run the move with this filter instead:
-    `{ owner_id: "<the old row's hex id>", pdf_hash: { $nin: mine } }`.
+  - **If the find prints nothing**, no book collides. Paste this to move every book:
 
-  Then move the books:
+    ```js
+    db.library_books.updateMany({ owner_id: "<the old row's hex id>" }, { $set: { owner_id: "<the new row's hex id>" } })
+    ```
 
-  ```js
-  db.library_books.updateMany(<the filter from above>, { $set: { owner_id: "<the new row's hex id>" } })
-  ```
+  - **If the find prints books**, those books stay with the old row. Paste this instead, in the same session, to move all the
+    others:
+
+    ```js
+    db.library_books.updateMany({ owner_id: "<the old row's hex id>", pdf_hash: { $nin: mine } }, { $set: { owner_id: "<the new row's hex id>" } })
+    ```
+
+    If mongosh says `mine` is not defined, you are in a new session: paste the two lines of the find again, then this block.
 
   **Check**
 
-  - The answer of `updateMany` shows `modifiedCount` more than `0`. If it is `0`, nothing moved: the old id is mistyped, or
-    it is wrapped in `ObjectId("...")`. `owner_id` is stored as plain text, so write the bare 24-character hex in quotes.
+  - The answer of `updateMany` shows `modifiedCount`. Read it like this:
+    - No book collided: `modifiedCount` more than `0` is right. `0` means nothing moved: the old id is mistyped, or it is
+      wrapped in `ObjectId("...")`, or the old row held no books. `owner_id` is stored as plain text, so write the bare
+      24-character hex in quotes.
+    - Some books collided: `modifiedCount` is the number of the old row's books minus the ones the find printed. `0` is
+      right only when the find printed every book of the old row. Otherwise it means the same mistakes as above.
   - `db.library_books.countDocuments({ owner_id: "<the old row's hex id>" })` shows `0`. If the find above printed books,
     it shows exactly that many instead.
   - In a signed-in window of the new owner, "My shelf" shows the books.
