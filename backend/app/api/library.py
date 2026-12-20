@@ -5,14 +5,16 @@ from __future__ import annotations
 import hashlib
 import re
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import fitz
 from bson import ObjectId
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel
 
 from app import access
+from app.access import current_user
 from app.preflight import build_preflight
 from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, utcnow
 from app.scope import ScopeError, page_words, resolve_scope
@@ -29,16 +31,12 @@ def _check_id(value: str) -> str:
     return value
 
 
-async def get_book_or_404(book_id: str) -> LibraryBook:
-    book = await LibraryBook.get(_check_id(book_id))
-    if book is None:
-        raise HTTPException(status_code=404, detail="Book not found")
-    return book
-
-
 def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User]) -> dict:
     """The book as the shelf and the book page show it. `viewer` is who asks (None: a guest) and `owner` the
-    person who owns the book (None: nobody, or not loaded; see `owners_of`)."""
+    person who owns the book (None: nobody, or not loaded; see `owners_of`). An `owner` who is not the book's
+    owner is ignored."""
+    if owner is not None and str(owner.id) != book.owner_id:
+        owner = None
     is_sample = access.is_sample_book(book, owner)
     return {
         "id": str(book.id),
@@ -71,7 +69,9 @@ async def owners_of(books: list[LibraryBook]) -> dict[str, User]:
 
 
 @router.post("/upload")
-async def upload_pdf(file: UploadFile = File(...)) -> dict:
+async def upload_pdf(file: UploadFile = File(...), user: Optional[User] = Depends(current_user)) -> dict:
+    user = access.require_maker(user)
+    me = str(user.id)
     settings = get_settings()
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
@@ -82,9 +82,10 @@ async def upload_pdf(file: UploadFile = File(...)) -> dict:
         raise HTTPException(status_code=400, detail="That file is not a PDF")
 
     pdf_hash = hashlib.sha256(content).hexdigest()
-    existing = await LibraryBook.find_one(LibraryBook.pdf_hash == pdf_hash)
+    # One person holds a PDF once; the same PDF from someone else is another book.
+    existing = await LibraryBook.find_one(LibraryBook.owner_id == me, LibraryBook.pdf_hash == pdf_hash)
     if existing is not None and existing.status in ("parsed", "parsing", "uploaded"):
-        return {"book": book_view(existing, None, None), "job_id": existing.parse_job_id, "cached": True}
+        return {"book": book_view(existing, user, user), "job_id": existing.parse_job_id, "cached": True}
 
     settings.pdf_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = settings.pdf_dir / f"{pdf_hash}.pdf"
@@ -97,24 +98,29 @@ async def upload_pdf(file: UploadFile = File(...)) -> dict:
             original_filename=file.filename,
             pdf_hash=pdf_hash,
             pdf_path=str(pdf_path),
+            owner_id=me,
+            visibility=user.default_visibility,
         )
         await existing.insert()
-    job = GenerationJob(kind="parse", book_id=str(existing.id), message="Waiting to read the PDF")
+    job = GenerationJob(kind="parse", book_id=str(existing.id), message="Waiting to read the PDF", started_by=me)
     await job.insert()
     existing.status = "uploaded"
     existing.error = None
     existing.parse_job_id = str(job.id)
     existing.updated_at = utcnow()
     await existing.save()
-    return {"book": book_view(existing, None, None), "job_id": str(job.id), "cached": False}
+    return {"book": book_view(existing, user, user), "job_id": str(job.id), "cached": False}
 
 
 @router.get("/books")
-async def list_books() -> list[dict]:
-    books = await LibraryBook.find_all().sort("-created_at").to_list()
+async def list_books(
+    scope: Literal["mine", "public"] = "mine", user: Optional[User] = Depends(current_user)
+) -> list[dict]:
+    books = await access.books_for(user, scope)
+    owners = await owners_of(books)
     out = []
     for book in books:
-        view = book_view(book, None, None)
+        view = book_view(book, user, owners.get(book.owner_id or ""))
         latest = await Edition.find(Edition.book_id == str(book.id)).sort("-created_at").first_or_none()
         view["latest_edition"] = (
             {
@@ -134,9 +140,9 @@ async def list_books() -> list[dict]:
 
 
 @router.get("/books/{book_id}")
-async def get_book(book_id: str) -> dict:
-    book = await get_book_or_404(book_id)
-    view = book_view(book, None, None)
+async def get_book(book_id: str, user: Optional[User] = Depends(current_user)) -> dict:
+    book = await access.book_for_read(book_id, user)
+    view = book_view(book, user, (await owners_of([book])).get(book.owner_id or ""))
     source = await BookSource.find_one(BookSource.book_id == str(book.id))
     view["sections"] = (
         [
@@ -154,6 +160,7 @@ async def get_book(book_id: str) -> dict:
 @router.get("/books/{book_id}/preflight")
 async def preflight(
     book_id: str,
+    user: Optional[User] = Depends(current_user),
     section_ids: str | None = Query(None, description="Comma-separated section ids, for example s1,s2"),
     page_from: int | None = Query(None),
     page_to: int | None = Query(None),
@@ -163,7 +170,7 @@ async def preflight(
     With ``section_ids`` or ``page_from`` and ``page_to`` the numbers are those of that scope
     (D19: the limits apply to the scope). Without them the numbers are those of the whole book.
     """
-    book = await get_book_or_404(book_id)
+    book = await access.book_for_read(book_id, user)
     if book.status != "parsed":
         raise HTTPException(status_code=409, detail="The book is not parsed yet, so it cannot be measured")
     if section_ids is None and page_from is None and page_to is None:
@@ -181,6 +188,10 @@ async def preflight(
     )
 
 
+# The page image depends on who asks (the source is for the maker, or everyone for a sample): never a shared cache.
+_PAGE_HEADERS = {"Cache-Control": "private, max-age=604800", "Vary": "Cookie"}
+
+
 def _pdf_path(book: LibraryBook) -> Path:
     path = Path(book.pdf_path)
     settings = get_settings()
@@ -191,26 +202,41 @@ def _pdf_path(book: LibraryBook) -> Path:
 
 
 @router.get("/books/{book_id}/pdf/info")
-async def pdf_info(book_id: str) -> dict:
-    book = await get_book_or_404(book_id)
+async def pdf_info(book_id: str, user: Optional[User] = Depends(current_user)) -> dict:
+    book = await access.book_for_read(book_id, user)
+    await access.require_source(book, user)
     with fitz.open(_pdf_path(book)) as doc:
         total = doc.page_count
     return {"book_id": book_id, "title": book.title, "total_pages": total}
 
 
 @router.get("/books/{book_id}/pdf/page/{page_num}")
-async def pdf_page(book_id: str, page_num: int, scale: float = 2.0):
+async def pdf_page(book_id: str, page_num: int, scale: float = 2.0, user: Optional[User] = Depends(current_user)):
     if page_num < 1 or not (0.5 <= scale <= 3.0):
         raise HTTPException(status_code=400, detail="Bad page or scale")
-    book = await get_book_or_404(book_id)
+    book = await access.book_for_read(book_id, user)
+    await access.require_source(book, user)
     settings = get_settings()
     cache = settings.cache_dir / str(book.id) / f"page-{page_num}-{scale:.1f}.png"
     if cache.is_file():
-        return FileResponse(cache, media_type="image/png", headers={"Cache-Control": "public, max-age=604800"})
+        return FileResponse(cache, media_type="image/png", headers=_PAGE_HEADERS)
     with fitz.open(_pdf_path(book)) as doc:
         if page_num > doc.page_count:
             raise HTTPException(status_code=404, detail="Page out of range")
         png = doc[page_num - 1].get_pixmap(matrix=fitz.Matrix(scale, scale)).tobytes("png")
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_bytes(png)
-    return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=604800"})
+    return Response(png, media_type="image/png", headers=_PAGE_HEADERS)
+
+
+class VisibilityBody(BaseModel):
+    visibility: Literal["public", "private"]
+
+
+@router.post("/books/{book_id}/visibility")
+async def set_visibility(book_id: str, body: VisibilityBody, user: Optional[User] = Depends(current_user)) -> dict:
+    book = await access.book_for_write(book_id, user)
+    book.visibility = body.visibility
+    book.updated_at = utcnow()
+    await book.save()
+    return book_view(book, user, (await owners_of([book])).get(book.owner_id or ""))

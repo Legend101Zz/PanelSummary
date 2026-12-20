@@ -16,7 +16,7 @@ from pathlib import Path
 import httpx
 
 from test_preflight import _env, needs_mongo
-from helpers import api_client
+from helpers import api_client, make_user, owner_client, sign_in
 
 SAMPLE_DIR = Path(__file__).resolve().parents[1] / "samples" / "andersen"
 SECRET_PATTERNS = [
@@ -72,7 +72,7 @@ def test_sample_matches_the_real_v01_run():
 
 def _run(monkeypatch, tmp_path, scenario):
     db_name = f"ps_samples_{uuid.uuid4().hex[:8]}"
-    _env(monkeypatch, tmp_path, db_name)
+    _env(monkeypatch, tmp_path, db_name, OWNER_EMAIL="owner@example.test")
     from app import db as db_module
     from app.settings import get_settings
 
@@ -82,7 +82,7 @@ def _run(monkeypatch, tmp_path, scenario):
 
         client_db = await init_db()
         try:
-            async with api_client(app) as api:
+            async with await owner_client(app) as api:
                 await scenario(api)
         finally:
             await client_db.drop_database(db_name)
@@ -286,7 +286,7 @@ def test_seeder_makes_every_state_and_leaves_no_job_for_the_runner(tmp_path, mon
     db_name = f"fixture_{uuid.uuid4().hex[:8]}"
     run = _seed(db_name, tmp_path / "storage", tmp_path / "out")
     assert run.returncode == 0, run.stderr[-800:]
-    _env(monkeypatch, tmp_path, db_name)
+    _env(monkeypatch, tmp_path, db_name, OWNER_EMAIL="owner@example.test")
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "storage"))
     from app import db as db_module
     from app.settings import get_settings
@@ -303,7 +303,9 @@ def test_seeder_makes_every_state_and_leaves_no_job_for_the_runner(tmp_path, mon
         try:
             # the runner finds nothing to claim: every active job holds a lease that never ends
             assert await claim_job() is None
-            async with api_client(app) as api:
+            # the seeder gave the books to Sample Owner (a fixed id) but made no person: make that person, then sign in
+            seeded_owner = await make_user("owner", id="5a3b00000000000000000001")
+            async with api_client(app, token=await sign_in(seeded_owner)) as api:
                 shelf = (await api.get("/books")).json()
                 from typing import get_args
 

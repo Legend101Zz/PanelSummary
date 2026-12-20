@@ -11,7 +11,7 @@ import importlib
 
 import pytest
 
-from helpers import ORIGIN, api_client, run_scenario
+from helpers import ORIGIN, api_client, owner_client, run_scenario
 from test_preflight import needs_mongo
 
 REFUSAL = "This request did not come from the PanelSummary site."
@@ -31,7 +31,7 @@ async def _nothing_written(pdf_dir):
 
 
 def _run(monkeypatch, tmp_path, scenario):
-    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_origin")
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_origin", OWNER_EMAIL="owner@example.test")
 
 
 @needs_mongo
@@ -43,7 +43,7 @@ def test_a_write_without_origin_is_refused(monkeypatch, tmp_path):
             refused = await api.post("/upload", files={"file": ("book.pdf", PDF, "application/pdf")})
         assert refused.status_code == 403 and refused.json() == {"detail": REFUSAL}
         await _nothing_written(_pdf_dir(tmp_path))
-        async with api_client(app) as api:  # the same request from our site goes through
+        async with await owner_client(app) as api:  # the same request from our site, signed in, goes through
             ok = await api.post("/upload", files={"file": ("book.pdf", PDF, "application/pdf")})
         assert ok.status_code == 200 and ok.json()["book"]["title"] == "book"
 
@@ -90,7 +90,7 @@ def test_origin_is_read_from_the_settings_at_request_time(monkeypatch, tmp_path)
         from app.settings import get_settings
 
         get_settings.cache_clear()
-        async with api_client(app, origin="https://example.test") as api:
+        async with await owner_client(app, origin="https://example.test") as api:
             assert (await api.post("/upload", files={"file": ("book.pdf", PDF, "application/pdf")})).status_code == 200
         async with api_client(app) as api:  # the default origin is no longer listed
             assert (await api.post("/upload", files={"file": ("other.pdf", PDF + b"x", "application/pdf")})).status_code == 403

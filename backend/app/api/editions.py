@@ -7,9 +7,9 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from app.api.library import _check_id, get_book_or_404
+from app.api.library import _check_id
 from app.continuation import ContinuationError, check_continue, parts_view
-from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, utcnow
+from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, utcnow
 from app.preflight import check_limits, draw_cost_range
 from app.scope import ScopeError, resolve_scope
 from app.settings import get_settings
@@ -17,6 +17,15 @@ from app.stand_ins import stand_ins
 from app import worker_client
 
 router = APIRouter()
+
+
+async def get_book_or_404(book_id: str) -> LibraryBook:
+    """Task 10 left this here for the editions routes, which still check nobody; Task 11 replaces it with the access loaders."""
+    book = await LibraryBook.get(_check_id(book_id))
+    if book is None:
+        raise HTTPException(status_code=404, detail="Book not found")
+    return book
+
 
 ACTIVE = ("queued", "understanding", "planning", "drawing")
 # The plan is ready and the job has ended. The runner is idle, so this is not an ACTIVE status,

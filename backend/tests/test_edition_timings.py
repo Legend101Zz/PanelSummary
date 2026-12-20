@@ -9,13 +9,13 @@ from datetime import datetime, timedelta, timezone
 from fastapi import Request
 
 from test_preflight import _env, needs_mongo
-from helpers import api_client
+from helpers import owner_client
 
 
 @needs_mongo
 def test_edition_view_returns_timings(tmp_path, monkeypatch):
     db_name = f"ps_timings_{uuid.uuid4().hex[:8]}"
-    _env(monkeypatch, tmp_path, db_name)
+    _env(monkeypatch, tmp_path, db_name, OWNER_EMAIL="owner@example.test")
 
     async def scenario():
         from app.db import init_db
@@ -36,7 +36,7 @@ def test_edition_view_returns_timings(tmp_path, monkeypatch):
             await Edition.get_motor_collection().update_one({"_id": full.id}, {"$set": {f"timings.{k}": v for k, v in stamps.items()}})
             fresh = Edition(book_id="b2")  # no milestone yet
             await fresh.insert()
-            async with api_client(app) as api:
+            async with await owner_client(app) as api:
                 body = (await api.get(f"/editions/{full.id}")).json()
                 assert set(body["timings"]) == set(stamps)
                 for key, value in stamps.items():
@@ -74,7 +74,7 @@ def test_page_1_at_is_stamped_when_page_1_is_accepted_not_the_first_page(tmp_pat
     port = journey._free_port()
     server = journey._serve(worker.app, port)
     db_name = f"ps_page1_{uuid.uuid4().hex[:8]}"
-    _env(monkeypatch, tmp_path, db_name, worker_port=port, PAGE_CONCURRENCY="3")
+    _env(monkeypatch, tmp_path, db_name, worker_port=port, PAGE_CONCURRENCY="3", OWNER_EMAIL="owner@example.test")
 
     async def scenario():
         from bson import ObjectId
@@ -88,7 +88,7 @@ def test_page_1_at_is_stamped_when_page_1_is_accepted_not_the_first_page(tmp_pat
         try:
             pdf = tmp_path / "book.pdf"
             journey._make_three_chapter_pdf(pdf)
-            async with api_client(app) as api:
+            async with await owner_client(app) as api:
                 await api.post("/upload", files={"file": ("book.pdf", pdf.read_bytes(), "application/pdf")})
                 await execute(await claim_job())
                 book_id = (await api.get("/books")).json()[0]["id"]
