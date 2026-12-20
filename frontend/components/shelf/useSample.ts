@@ -46,6 +46,24 @@ export function sampleMode(canMake: boolean, ids: SampleIds | null): SampleMode 
 }
 
 /**
+ * The mode before and after /auth/me answers: until it has said who this is, nothing is offered (no link, no button), whatever
+ * GET /samples said. A public copy's link must not come first.
+ */
+export function sampleModeFor(meStatus: string, canMake: boolean, ids: SampleIds | null): SampleMode {
+  return meStatus === "ready" ? sampleMode(canMake, ids) : "none";
+}
+
+/**
+ * Whether the row of "Read a sample" keeps its room (an empty hidden box of the button's size). Server request state only, never the
+ * remembered view: for everyone while GET /samples has not answered; once it has, only while /auth/me is still unanswered AND the answer
+ * gave a public copy (a button or link then comes). No public copy: the room is dropped.
+ */
+export function sampleRoomHeld(o: { listed: boolean; ids: SampleIds | null; meStatus: string }): boolean {
+  if (!o.listed) return true;
+  return o.ids !== null && o.meStatus === "loading";
+}
+
+/**
  * The built-in sample. It reads GET /samples/{id}/preview: nothing is installed when a screen opens, so the first run
  * still replaces the empty shelf. For the site owner, `open` installs the sample (safe to repeat, no model call) ONLY when
  * they click, then opens the reader at page 1 (or the PDF viewer, when `source` is given). For everyone else it is a link
@@ -57,6 +75,8 @@ export function useSample() {
   const hints = useOperatorHints();
   // the installed public copy: null until known, and when there is none
   const [ids, setIds] = useState<SampleIds | null>(null);
+  // GET /samples has answered (or failed): until then the row of "Read a sample" holds its room
+  const [listed, setListed] = useState(false);
   // undefined: loading, null: could not be read
   const [preview, setPreview] = useState<SamplePreview | null | undefined>(undefined);
   const [opening, setOpening] = useState(false);
@@ -77,15 +97,17 @@ export function useSample() {
     listSamples()
       .then((list) => {
         const mine = list.find((s) => s.id === ANDERSEN_SAMPLE_ID);
-        if (alive && mine?.installed && mine.book_id && mine.edition_id) setIds({ book_id: mine.book_id, edition_id: mine.edition_id });
+        if (!alive) return;
+        if (mine?.installed && mine.book_id && mine.edition_id) setIds({ book_id: mine.book_id, edition_id: mine.edition_id });
+        setListed(true);
       })
-      .catch(() => undefined);
+      .catch(() => alive && setListed(true));
     return () => {
       alive = false;
     };
   }, []);
 
-  const mode = sampleMode(me.status === "ready" && me.canMake, ids);
+  const mode = sampleModeFor(me.status, me.status === "ready" && me.canMake, ids);
 
   const open = useCallback(
     async (opts: { page?: number; source?: number } = {}) => {
@@ -116,6 +138,8 @@ export function useSample() {
     mode,
     /** We do not know yet who this is: the maker's "Read a sample" button may come, so a screen can keep its room. */
     asking: me.status === "loading",
+    /** The row keeps an empty room of the button's size: GET /samples has not answered, or it gave a copy and /auth/me has not. */
+    held: sampleRoomHeld({ listed, ids, meStatus: me.status }),
     /** A link to the sample's reader (or source), only when `mode` is "link"; null otherwise. */
     hrefFor: (opts: { page?: number; source?: number } = {}): string | null => (mode === "link" && ids ? sampleHref(ids, opts) : null),
     open,

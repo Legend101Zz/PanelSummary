@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SamplePreview } from "@/lib/api";
-import { factsFromPreview, sampleHref, sampleMode } from "./useSample";
+import { factsFromPreview, sampleHref, sampleMode, sampleModeFor, sampleRoomHeld } from "./useSample";
 import { ANDERSEN_FACTS } from "./sampleFacts";
 
 const IDS = { book_id: "b1", edition_id: "e1" };
@@ -13,6 +13,34 @@ describe("sampleMode: who may install the sample", () => {
   it("everyone else never posts: a link to the installed public copy, or nothing", () => {
     expect(sampleMode(false, IDS)).toBe("link");
     expect(sampleMode(false, null)).toBe("none");
+  });
+});
+
+describe("sampleModeFor: nothing is offered before /auth/me has answered", () => {
+  it("while we do not know who this is, a public copy gives no link and no button", () => {
+    expect(sampleModeFor("loading", false, IDS)).toBe("none");
+    expect(sampleModeFor("loading", true, IDS)).toBe("none");
+    expect(sampleModeFor("offline", false, IDS)).toBe("none");
+  });
+  it("once it has answered, it is sampleMode", () => {
+    expect(sampleModeFor("ready", false, IDS)).toBe("link");
+    expect(sampleModeFor("ready", false, null)).toBe("none");
+    expect(sampleModeFor("ready", true, null)).toBe("post");
+  });
+});
+
+describe("sampleRoomHeld: the row's room comes from the request state, never from the remembered view", () => {
+  it("is held for everyone while GET /samples has not answered", () => {
+    expect(sampleRoomHeld({ listed: false, ids: null, meStatus: "loading" })).toBe(true);
+    expect(sampleRoomHeld({ listed: false, ids: null, meStatus: "ready" })).toBe(true);
+  });
+  it("is dropped when the answer says there is no public copy", () => {
+    expect(sampleRoomHeld({ listed: true, ids: null, meStatus: "ready" })).toBe(false);
+    expect(sampleRoomHeld({ listed: true, ids: null, meStatus: "loading" })).toBe(false);
+  });
+  it("with a public copy it is held until /auth/me answers, then the button takes its place", () => {
+    expect(sampleRoomHeld({ listed: true, ids: IDS, meStatus: "loading" })).toBe(true);
+    expect(sampleRoomHeld({ listed: true, ids: IDS, meStatus: "ready" })).toBe(false);
   });
 });
 

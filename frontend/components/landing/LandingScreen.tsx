@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMe } from "@/lib/me";
 import { useSignIn } from "@/components/account/SignInProvider";
-import { Button, PageFrame, PersonIcon, Skeleton, TextLink } from "@/components/ui";
+import { Button, PageFrame, PersonIcon, Skeleton, TextLink, cx } from "@/components/ui";
 import { CoverSvg } from "@/components/CoverArt";
 import { SvgPage } from "@/components/SvgPage";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
@@ -220,7 +220,10 @@ type Sample = ReturnType<typeof useSample>;
 export function SampleButton({ sample }: { sample: Sample }) {
   // while we ask who this is, the place is an empty box with nothing in it. The stylesheet gives it the maker's button height (a medium
   // button is 48 px) for the remembered maker view only: a guest or a member has no such button, so for them it takes no room.
-  if (sample.mode === "none") return sample.asking ? <div aria-hidden="true" className={styles.sampleRoom} data-reserve="sample" /> : null;
+  // The same box is held for every view while GET /samples has not answered (the held class: the size comes from that request, not from the view).
+  if (sample.mode === "none") {
+    return sample.asking || sample.held ? <div aria-hidden="true" className={cx(styles.sampleRoom, sample.held && styles.sampleHeld)} data-reserve="sample" /> : null;
+  }
   const href = sample.hrefFor();
   return (
     <div>

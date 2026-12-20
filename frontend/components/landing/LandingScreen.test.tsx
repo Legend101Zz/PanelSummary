@@ -78,7 +78,15 @@ describe("/welcome: nothing jumps for the maker while we ask who this is", () =>
   });
   it("it is kept only while loading: the maker has the zone itself, a guest or a member their one line, an unanswered server a line", () => {
     for (const me of [OWNER, ME({ signup: "open" }), ME({ user: MEMBER }), ME({ status: "offline" })]) {
-      for (const room of ["make", "upload", "sample"]) expect(page(me)).not.toContain(`data-reserve="${room}"`);
+      for (const room of ["make", "upload"]) expect(page(me)).not.toContain(`data-reserve="${room}"`);
+    }
+  });
+  it("the sample's room is not the view's: while GET /samples has not answered (the server render) every person who gets no button has it, as a hidden box with no control (the maker's button waits for /auth/me alone)", () => {
+    for (const me of [ME({ signup: "open" }), ME({ user: MEMBER }), ME({ status: "loading" })]) {
+      const html = page(me);
+      const room = /<div[^>]*data-reserve="sample"[^>]*><\/div>/.exec(html)?.[0] ?? "";
+      expect(room, `no sample room for ${me.status}`).toContain('aria-hidden="true"');
+      expect(html).not.toContain("Read a sample");
     }
   });
 });
@@ -99,6 +107,28 @@ describe("SampleButton keeps the maker's room while we ask who this is", () => {
     expect(button({ ...sample("none"), asking: true } as Sample)).toContain('data-reserve="sample"');
     expect(button({ ...sample("none"), asking: false } as Sample)).toBe("");
     expect(button({ ...sample("none"), asking: true } as Sample)).not.toContain("<button");
+  });
+});
+
+describe("SampleButton holds the row's room for every view while GET /samples has not answered", () => {
+  it("is an empty hidden room with the held class, no link and no button, whoever is asking", () => {
+    const html = button({ ...sample("none"), asking: false, held: true } as Sample);
+    expect(html).toContain('data-reserve="sample"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("<a ");
+    expect(html).not.toContain("Read a sample");
+    expect(html).toMatch(/class="[^"]*sampleHeld[^"]*"/);
+  });
+  it("the remembered maker view alone does not hold it on its own (that is the stylesheet's view rule)", () => {
+    expect(button({ ...sample("none"), asking: true, held: false } as Sample)).not.toMatch(/sampleHeld/);
+  });
+  it("a public copy while /auth/me is asking draws no Read a sample", () => {
+    const html = button({ ...sample("none"), asking: true, held: true } as Sample);
+    expect(html).not.toContain("Read a sample");
+  });
+  it("is nothing at all once the answer says there is no copy", () => {
+    expect(button({ ...sample("none"), asking: false, held: false } as Sample)).toBe("");
   });
 });
 
