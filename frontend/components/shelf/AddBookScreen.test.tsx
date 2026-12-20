@@ -1,10 +1,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { Job } from "@/lib/api";
+import type { Job, LibraryBook } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
 import { FALLBACK_LIMITS, SIGN_IN, VISITOR, shelfButton } from "@/lib/words";
 import { AddBookScreen, AddBookView } from "./AddBookScreen";
+import { AlreadyText } from "./UploadPanel";
 import type { UploadFlow, UploadPhase } from "./useUploadFlow";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
@@ -214,5 +215,25 @@ describe("Add a book, each state of the zone", () => {
     expect(html).toMatch(/<a[^>]*data-main-action/);
     expect(html).toMatch(/<p[^>]*role="status"[^>]*>This book is already on your shelf\.<\/p>/);
     expect(inputs(html)).toHaveLength(1);
+  });
+});
+
+describe("the book that is already on the shelf", () => {
+  const text = (book: Partial<LibraryBook> | null) => unescape(renderToStaticMarkup(createElement(AlreadyText, { book: book as LibraryBook | null })));
+
+  it("shows the author as the spine does: what is in brackets is dropped", () => {
+    const html = text({ title: "The Happy Prince", author: "Oscar Wilde (1854-1900) [Project Gutenberg #902]", latest_edition: { page_total: 46 } as LibraryBook["latest_edition"] });
+    expect(html).toContain("The Happy Prince");
+    expect(html).toContain(">Oscar Wilde</p>");
+    expect(html).not.toContain("1854");
+    expect(html).not.toContain("Gutenberg");
+    expect(html).toContain("46 manga pages");
+  });
+
+  it("leaves the author line out when only a bracket is left, and says Your book before the list answers", () => {
+    const html = text({ title: "Notes", author: "(unknown)" });
+    expect(html.match(/<p/g)).toHaveLength(1);
+    expect(html).not.toContain("unknown");
+    expect(text(null)).toContain("Your book");
   });
 });

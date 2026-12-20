@@ -6,6 +6,7 @@ import { CoverSvg, useFirstPage } from "@/components/CoverArt";
 import { listBooks, type LibraryBook } from "@/lib/api";
 import { useNow } from "@/lib/hooks";
 import { ALREADY_ON_SHELF, READING_NOTE, READING_STEP_NEXT, READING_STEP_NOW, READING_STEP_WAITING, UPLOAD_SLOW_TEXT, fileSizeText, limitsSentence, plural, uploadProblem, uploadSentText, type LimitValues } from "@/lib/words";
+import { authorLine } from "./spine";
 import type { UploadFlow } from "./useUploadFlow";
 import styles from "./add.module.css";
 
@@ -138,6 +139,19 @@ export function UploadPanelRoom({ limits }: { limits?: LimitValues }) {
   );
 }
 
+/** The title, the author as the shelf shows it (no bracket) and the page count of the book that is already on the shelf. */
+export function AlreadyText({ book }: { book: LibraryBook | null }) {
+  const author = authorLine(book?.author ?? "");
+  const pages = book?.latest_edition?.page_total;
+  return (
+    <div className={styles.alreadyText}>
+      <p className={styles.alreadyTitle}>{book?.title ?? "Your book"}</p>
+      {author ? <p className={styles.alreadyMeta}>{author}</p> : null}
+      {pages ? <p className={styles.alreadyMeta}>{plural(pages, "manga page")}</p> : null}
+    </div>
+  );
+}
+
 /** "Already on the shelf": one short line, the cover and "Open the book". No silent move. */
 function AlreadyOnShelf({ bookId, onOther, className }: { bookId: string; onOther: () => void; className?: string }) {
   const [book, setBook] = useState<LibraryBook | null>(null);
@@ -163,11 +177,7 @@ function AlreadyOnShelf({ bookId, onOther, className }: { bookId: string; onOthe
               {svg ? <CoverSvg svg={svg} /> : null}
             </PageFrame>
           </div>
-          <div className={styles.alreadyText}>
-            <p className={styles.alreadyTitle}>{book?.title ?? "Your book"}</p>
-            {book?.author ? <p className={styles.alreadyMeta}>{book.author}</p> : null}
-            {edition?.page_total ? <p className={styles.alreadyMeta}>{plural(edition.page_total, "manga page")}</p> : null}
-          </div>
+          <AlreadyText book={book} />
         </div>
         <div className={styles.alreadyActions}>
           <Button variant="primary" size="lg" href={`/books/${bookId}`} iconEnd={<ArrowRightIcon size={22} />} data-main-action="">
