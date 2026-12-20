@@ -129,6 +129,12 @@ export interface ProviderStopLines {
   detail: string | null;
 }
 
+/**
+ * The phone bar's one line after a provider stop (it fits one line at 360 px). The maker's view only: the server sends
+ * no provider_stop to anyone who cannot edit the book, so a guest or member never gets a provider word.
+ */
+export const BAR_PROVIDER_STOP = "MiniMax stopped the drawing.";
+
 /** What a person who runs the site is told when the key is refused. Anyone else is not asked to fix a key. */
 export const PROVIDER_AUTH_OPERATOR_NEXT = "Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.";
 export const PROVIDER_AUTH_PLAIN_NEXT = "The drawing stopped on our side. Try again later.";

@@ -42,7 +42,8 @@ export function audit(page, scope, opts = {}) {
       const fs = parseFloat(getComputedStyle(el).fontSize);
       if (fs < need - 0.01) under.push(`${fs}px (needs ${need}) "${own.slice(0, 40)}"`);
     }
-    return { missing: false, small, under, seen, targetCount: targets.length, pageWider: document.documentElement.scrollWidth > innerWidth, rootWider: root.scrollWidth > root.clientWidth + 1 };
+    // a root that clips its sideways overflow (overflow-x: clip, as the 404 and the "opens soon" page do for their speed lines) shows nothing beyond its box: its scrollWidth is not a fault
+    return { missing: false, small, under, seen, targetCount: targets.length, pageWider: document.documentElement.scrollWidth > innerWidth, rootWider: getComputedStyle(root).overflowX !== "clip" && root.scrollWidth > root.clientWidth + 1 };
   }, [scope, opts.labelLines ?? null]);
 }
 

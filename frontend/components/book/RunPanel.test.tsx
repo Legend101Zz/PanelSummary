@@ -5,6 +5,7 @@ import type { BookDetail, EditionDetail, EditionPageSummary, EditionStatus, Page
 import { isActive } from "@/lib/api";
 import { phoneBar } from "./phoneBar";
 import { RunBar, RunPanel, runLiveLine, type RunPanelProps, type RunState } from "./RunPanel";
+import { BAR_PROVIDER_STOP } from "@/lib/words";
 import paidStyles from "@/components/ui/PaidButton.module.css";
 
 /** PaidButton's own line region while it shows nothing: empty and hidden (PaidButton.module.css: line, hidden). */
@@ -120,6 +121,28 @@ describe("the phone bar after a run ends (it stays, with one free button)", () =
     const fail = bar(edition("failed", [A, A, A, P], { error: "draw: boom" }), true, "stopped", "Read the 3 drawn pages");
     expect(onlyReadLink(fail)).toBe(true);
     expect(fail).toContain("Stopped with an error while drawing the pages.");
+  });
+  it("after a MiniMax stop the bar says one short line", () => {
+    const stop = { code: "PROVIDER_LIMIT", type: "rate_limit_error", message: "usage limit exceeded (2056)", stage: "drawing", page: 7 };
+    const e = edition("failed", [A, A, A, A, A, A, P, P], { provider_stop: stop } as unknown as Partial<EditionDetail>);
+    expect(BAR_PROVIDER_STOP).toBe("MiniMax stopped the drawing.");
+    const html = bar(e, true, "stopped", "Read the 6 drawn pages");
+    expect(html).toContain(`>${BAR_PROVIDER_STOP}<`);
+    expect(html).not.toContain("usage limit");
+    // the phone's body puts the buttons above the note, so Resume drawing sits well clear of the bar
+    const phone = panel("stopped", e, { narrow: true });
+    expect(phone.indexOf("Resume drawing")).toBeGreaterThan(-1);
+    expect(phone.indexOf("Resume drawing")).toBeLessThan(phone.indexOf("Nothing more was sent"));
+    // everywhere else the note still comes first
+    expect(panel("stopped", e).indexOf("Nothing more was sent")).toBeLessThan(panel("stopped", e).indexOf("Resume drawing"));
+    const plain = edition("cancelled", [A, A, A, A, A, A, P, P]);
+    const plainPhone = panel("stopped", plain, { narrow: true });
+    expect(plainPhone.indexOf("Resume drawing")).toBeGreaterThan(plainPhone.indexOf("You stopped"));
+  });
+  it("a reader's view of a stopped book never carries a provider word (the server withholds provider_stop; the bar also checks)", () => {
+    const stop = { code: "PROVIDER_LIMIT", type: "rate_limit_error", message: "usage limit exceeded (2056)", stage: "drawing", page: 7 };
+    const e = edition("failed", [A, A, A, A, A, A, P, P], { provider_stop: stop, reduced: true } as unknown as Partial<EditionDetail>);
+    expect(bar(e, true, "stopped", "Read the 6 drawn pages")).not.toMatch(/MiniMax/);
   });
   it("partial and finished: the read button is the orange main action", () => {
     for (const [state, e] of [

@@ -572,7 +572,10 @@ export function Reader({ bookId }: { bookId: string }) {
               )}
             </p>
           </div>
-          {finOpen ? null : (
+          {finOpen ? (
+            // FIN keeps the tools row's box (empty, no control), so the counter and the page strip stay where they were
+            <div className={styles.tools} aria-hidden="true" data-tools-empty="true" />
+          ) : (
             <div className={styles.tools}>
               <div className={styles.modes} role="group" aria-label="Reading mode">
                 <button type="button" className={styles.modeBtn} aria-pressed={mode === "page"} onClick={() => chooseMode("page")}>
