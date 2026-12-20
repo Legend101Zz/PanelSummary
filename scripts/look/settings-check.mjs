@@ -217,6 +217,8 @@ const SIZES = [
   [1024, 768],
   [390, 844],
   [390, 664],
+  [360, 740], // the narrowest phone: the six chapters may need a third row, and the sticky strip must still not cover a heading
+  [780, 1024], // a tablet below the 820 px break: the strip wraps here too
 ];
 
 // ---------------------------------------------------------------------------- 1. the screen at four sizes and two themes
@@ -259,6 +261,7 @@ for (const theme of ["light", "dark"]) {
       check(m.tocFlexWrap === "wrap" && m.tocOverflowX !== "auto" && m.tocOverflowX !== "scroll", `${tag}: the strip wraps and does not scroll (flex-wrap ${m.tocFlexWrap}, overflow-x ${m.tocOverflowX})`);
       check(m.tocBoxes.every((b) => b.left >= 0 && b.right <= m.vw), `${tag}: every contents link lies inside 0..${m.vw} (${m.tocBoxes.map((b) => `${b.text} ${Math.round(b.left)}-${Math.round(b.right)}`).join("; ")})`);
       check(rows <= 2, `${tag}: the strip takes at most two rows (${rows})`);
+      info(`${tag}: the strip takes ${rows} row${rows === 1 ? "" : "s"}`);
     }
     if (theme === "light" && w === 1440) info(`${tag}: text under 16 px (secondary text): ${[...new Set(m.under16)].join(" | ")}`);
 
@@ -311,7 +314,7 @@ for (const theme of ["light", "dark"]) {
         // a contents link in the strip: its whole focus ring (3 px line + 3 px offset = 6 px) must lie inside what the scrolling list shows
         const list = a.closest("nav[aria-label=Contents] ol");
         let ring = null;
-        if (list && getComputedStyle(list).overflowX === "auto") {
+        if (list && innerWidth < 1180) {
           const lr = list.getBoundingClientRect();
           const box = { l: lr.left + list.clientLeft, t: lr.top + list.clientTop, r: lr.left + list.clientLeft + list.clientWidth, b: lr.top + list.clientTop + list.clientHeight };
           const cs = getComputedStyle(a);
@@ -330,8 +333,9 @@ for (const theme of ["light", "dark"]) {
         if (n === 1 || n === CHAPTERS.length) await page.screenshot({ path: `${OUT}${w}x${h}-${theme}-strip-focus-${n === 1 ? "first" : "last"}.png`, clip: { x: 0, y: 0, width: w, height: Math.min(h, 170) } });
       }
     }
-    if (w < 1180 && !phone) {
-      check(stripRings.length === CHAPTERS.length && stripRings.every((f) => f.ring.fits && f.ring.css === "3px solid offset 3px"), `${tag}: the focus ring of each contents link (first and last too) is 3 px solid, offset 3 px, and lies inside the strip (${stripRings.map((f) => f.ring.gaps).join("; ")})`);
+    if (w < 1180) {
+      // a phone's strip wraps instead of scrolling, but its links still take the ring, and the list's padding must still hold it
+      check(stripRings.length === CHAPTERS.length && stripRings.every((f) => f.ring.fits && f.ring.css === "3px solid offset 3px"), `${tag}: the focus ring of each contents link (first and last too) is 3 px solid, offset 3 px, and lies inside the ${phone ? "wrapped " : ""}strip (${stripRings.map((f) => f.ring.gaps).join("; ")})`);
     }
     const hidden = walked.filter((f) => f.covered || !f.inView || (f.tabTop !== null && f.bottom > f.tabTop));
     check(walked.length === 17 && hidden.length === 0, `${tag}: Tab reached ${walked.length} controls in main (6 contents links, 2 radio groups, 2 switches, the name and handle fields, Save handle, 2 off buttons, Sign out, the GitHub link) and none was covered by the sticky part or the tab bar${hidden.length ? " (" + hidden.map((f) => f.text + " " + f.at).join("; ") + ")" : ""}`);
