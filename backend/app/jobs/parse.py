@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 
 from app.documents import BookSource, LibraryBook, utcnow
-from app.jobs.runner import JobContext
+from app.jobs.runner import BookGone, JobContext
 from app.sources.pdf_source import NoTextError, parse_pdf
 
 
 async def run_parse_job(ctx: JobContext) -> tuple[str, str]:
     book = await LibraryBook.get(ctx.job.book_id)
     if book is None:
-        raise RuntimeError(f"book {ctx.job.book_id} not found")
+        raise BookGone()
     existing = await BookSource.find_one(BookSource.book_id == str(book.id))
     if existing is not None and book.status == "parsed":
         return "succeeded", "Already parsed"

@@ -32,6 +32,10 @@ class JobCancelled(Exception):
     pass
 
 
+class BookGone(Exception):
+    """The book or the edition of the job was deleted. The job ends quietly: nothing is written for it."""
+
+
 class ProviderStop(Exception):
     """The model provider refused the work (limit, auth, or unavailable after retries).
 
@@ -174,6 +178,8 @@ async def execute(job: GenerationJob) -> None:
         else:
             status, message = await run_generate_job(ctx)
         outcome = (status, message, None)
+    except BookGone:
+        outcome = ("cancelled", "The book was deleted.", None)
     except JobCancelled:
         outcome = ("cancelled", "Cancelled", None)
         if job.kind == "generate":

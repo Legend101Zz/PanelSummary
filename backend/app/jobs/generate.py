@@ -31,7 +31,7 @@ from app.documents import (
     LibraryBook,
     utcnow,
 )
-from app.jobs.runner import JobCancelled, JobContext, ProviderStop
+from app.jobs.runner import BookGone, JobCancelled, JobContext, ProviderStop
 from app.scope import resolve_scope, scope_of
 from app.settings import get_settings
 from app.worker_client import WorkerOutcome, WorkerUnavailable, cancel_run, run_goal
@@ -310,9 +310,11 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     job = ctx.job
     edition = await Edition.get(job.edition_id)
     book = await LibraryBook.get(job.book_id)
+    if edition is None or book is None:
+        raise BookGone()
     source = await BookSource.find_one(BookSource.book_id == job.book_id)
-    if edition is None or book is None or source is None:
-        raise RuntimeError("edition, book or parsed source is missing")
+    if source is None:
+        raise RuntimeError("the parsed source is missing")
     policy = await _record_policy(edition, settings)
     await _mark_timing(str(edition.id), "generate_started_at")
 
