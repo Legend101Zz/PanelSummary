@@ -4,8 +4,9 @@ import Link from "next/link";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFirstPage } from "@/components/CoverArt";
+import { useMedia } from "@/lib/hooks";
 import { Badge, CheckIcon, CloseIcon, LockIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
-import { finishedShort, inkedFraction, pageOneKey, pageOneWanted, spineColour, spineLabel, spineState, spineWidth, spineWord, type ShelfBook, type SpineState } from "./spine";
+import { finishedShort, inkedFraction, pageOneKey, fitSpineTitle, pageOneWanted, spineColour, spineLabel, spineState, spineTitleRoom, spineWidth, spineWord, type ShelfBook, type SpineState } from "./spine";
 import styles from "./volume.module.css";
 
 /** The roving-stop id of the Add a book slot (book ids are 24 hex characters, so it never clashes). */
@@ -13,9 +14,21 @@ export const ADD_STOP = "add";
 
 const TIP_ICON = { finished: CheckIcon, drawing: PencilIcon, stopped: PauseIcon, unreadable: CloseIcon, "not-drawn": NotDrawnIcon } as const;
 
-/** The surname on the spine: the last word of the author, in capitals ("ANDERSEN"). Empty when there is no author. */
+/**
+ * The author as it is shown: what is in brackets, `(…)` or `[…]`, is dropped, and so is a bracket that never closes with all
+ * that follows it ("Hans Christian Andersen (Project Gutenberg #1597)" is "Hans Christian Andersen"). Trimmed.
+ */
+export function authorLine(author: string): string {
+  return author
+    .replace(/\([^()]*\)|\[[^\[\]]*\]/g, " ")
+    .replace(/[(\[][\s\S]*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** The surname on the spine: the last word of the author line, in capitals ("ANDERSEN"). Empty when none is left. */
 export function surname(author: string): string {
-  const words = author.trim().split(/\s+/).filter(Boolean);
+  const words = authorLine(author).split(/\s+/).filter(Boolean);
   return words.length ? words[words.length - 1].toLocaleUpperCase("en") : "";
 }
 
@@ -141,6 +154,9 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
   const palette = paletteOf(book, state);
   const foot = footOf(book, state);
   const author = surname(book.author ?? "");
+  // the phone's spine is narrower and its type smaller (the CSS breakpoint of volume.module.css); the title is fitted to what it has
+  const phone = useMedia("(max-width: 820px)");
+  const title = fitSpineTitle(book.title, spineTitleRoom(book, phone, !!author));
   const Tip = TIP_ICON[state];
   const { tipRef, keepIn } = useTipInside();
   const style = {
@@ -200,7 +216,10 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
             <span className={styles.pageBand}>{pageOne ? <img src={pageOne} alt="" /> : null}</span>
           ) : null}
           <span className={cx(styles.titles, author && styles.withAuthor)}>
-            <span className={cx(styles.vt, styles.title)}>{book.title}</span>
+            {/* the full title is in the button's name; the lettering shows what fits, in whole words */}
+            <span className={cx(styles.vt, styles.title)} data-part="title">
+              {title}
+            </span>
             {author ? (
               <span className={cx(styles.vt, styles.author)} data-part="author">
                 {author}

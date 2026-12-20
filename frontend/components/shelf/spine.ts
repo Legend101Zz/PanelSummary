@@ -163,3 +163,111 @@ export function heroTitleSize(title: string, phone: boolean): number {
   if (phone) return long ? 24 : 30;
   return long ? 52 : 72;
 }
+
+/** How much of a spine's title box is free: whole title columns across, and characters down one column. */
+export type SpineTitleRoom = { columns: number; perColumn: number };
+
+/**
+ * The average advance of one character of a title word in the display font (Dela Gothic One), as a share of the font size,
+ * letter spacing (0.005em) included. Measured in Chrome on the fixture shelf (the stack in scripts/look/README.md): the width of
+ * 310 common English words and title words set in the spine's own title style, each over its own character count. Lowercase
+ * words gave a mean of 0.67 em, capitalised ones 0.73 em (a capital is 0.92 em, a lowercase letter 0.68 em, a space only 0.21 em),
+ * and a word with the "…" 0.70 em. 0.72 is the capitalised mean: it also holds for the long words that fill a column, and each
+ * space between words counts as a whole character, which leaves a little room over. (A mean taken over whole titles, spaces
+ * included, is 0.62 em: too small, it let "Frankenstein…" run 3 px past its box.) A capital after the first letter of a word,
+ * the widest letters and the "…" count a little more than one character, see wordLength.
+ */
+const TITLE_ADVANCE_EM = 0.72;
+const CAPITAL_LENGTH = 1.3;
+const ELLIPSIS_LENGTH = 1.15;
+
+/** The few widest letters (1.10 em for M, W and m, 0.89 em for w) take more than a capital does. */
+const WIDE_LETTER: Readonly<Record<string, number>> = { M: 1.55, W: 1.55, m: 1.55, w: 1.25 };
+
+/**
+ * How many characters of an average word a word takes: a capital after the first letter, the widest letters and the "…" are
+ * wider than an average letter (an all-capitals title would otherwise run into a second column the count did not make room for).
+ */
+function wordLength(word: string): number {
+  let length = 0;
+  let index = 0;
+  for (const ch of word) {
+    if (ch === "…") length += ELLIPSIS_LENGTH;
+    else if (WIDE_LETTER[ch]) length += WIDE_LETTER[ch];
+    else if (index > 0 && ch !== ch.toLocaleLowerCase("en")) length += CAPITAL_LENGTH;
+    else length += 1;
+    index++;
+  }
+  return length;
+}
+
+/**
+ * The spine's measures (volume.module.css, stand.module.css), desktop then phone: the title font size, the spine height, the
+ * heights of the bands above the title (logo, then page 1: not drawn yet has none) and of the foot, the title box's vertical
+ * padding (8 + 8) and its sideways padding (2 + 2) with the spine's own border (3 + 3), and the author column with its gap.
+ */
+const SPINE_MEASURES = {
+  desktop: { font: 16, height: 270, markBand: 30, pageBand: 34, foot: 64 },
+  phone: { font: 14, height: 226, markBand: 26, pageBand: 30, foot: 58 },
+} as const;
+const TITLE_BOX_PADDING_Y = 16;
+const TITLE_BOX_PADDING_X = 4 + 6;
+const AUTHOR_COLUMN = 20;
+const AUTHOR_HIDDEN_BELOW = 35;
+const TITLE_LINE_HEIGHT = 1.1;
+
+/**
+ * The room a spine gives its title: columns from the spine's width (less the border, the box's padding and, when there is an
+ * author, the 20 px author column, which hides itself when the box is under 35 px), over the title's line height; characters
+ * per column from the height of the title box over the average advance of the display font.
+ */
+export function spineTitleRoom(book: LibraryBook, phone: boolean, withAuthor: boolean): SpineTitleRoom {
+  const m = phone ? SPINE_MEASURES.phone : SPINE_MEASURES.desktop;
+  const across = spineWidth(book, phone) - TITLE_BOX_PADDING_X;
+  const authorRoom = withAuthor && across >= AUTHOR_HIDDEN_BELOW ? AUTHOR_COLUMN : 0;
+  const columns = Math.max(1, Math.floor((across - authorRoom) / (m.font * TITLE_LINE_HEIGHT)));
+  const pageBand = spineState(book) === "not-drawn" ? 0 : m.pageBand;
+  const down = m.height - 2 * 3 - m.markBand - pageBand - m.foot - TITLE_BOX_PADDING_Y;
+  const perColumn = Math.max(1, Math.floor(down / (m.font * TITLE_ADVANCE_EM)));
+  return { columns, perColumn };
+}
+
+/** Places words in columns of `perColumn` characters, greedily; false when a word is longer than a column or the columns run out. */
+function fits(words: string[], room: SpineTitleRoom): boolean {
+  let used = 0;
+  let columns = 0;
+  for (const word of words) {
+    const length = wordLength(word);
+    if (length > room.perColumn) return false;
+    if (columns > 0 && used + 1 + length <= room.perColumn) {
+      used += 1 + length;
+    } else {
+      columns++;
+      used = length;
+    }
+    if (columns > room.columns) return false;
+  }
+  return true;
+}
+
+/**
+ * The title as a spine can show it: whole words in the spine's columns, so the title is returned unchanged when it fits. When it
+ * does not, it keeps the words that fit and ends in "…" joined to the last of them (never a lone "…", never a word cut in two).
+ * Only a first word longer than a column is cut, to one character fewer than the column, plus "…".
+ */
+export function fitSpineTitle(title: string, room: SpineTitleRoom): string {
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "";
+  if (fits(words, room)) return words.join(" ");
+  for (let keep = words.length - 1; keep >= 1; keep--) {
+    const shown = [...words.slice(0, keep - 1), `${words[keep - 1]}…`];
+    if (fits(shown, room)) return shown.join(" ");
+  }
+  // a first word longer than a column: as many of its letters as leave one character for the "…"
+  let kept = "";
+  for (const ch of words[0]) {
+    if (wordLength(kept + ch) > room.perColumn - 1) break;
+    kept += ch;
+  }
+  return `${kept}…`;
+}

@@ -124,9 +124,12 @@ export function Stand({
               {addSlot ? <AddSlot tabIndex={current === ADD_STOP ? 0 : -1} /> : null}
               <span aria-hidden="true" className={styles.bookend} />
             </span>
-            <span aria-hidden="true" className={styles.room}>
-              <span className={styles.roomBox}>Room for more</span>
-            </span>
+            {/* "Room for more" invites adding a book: only the person who can add one sees it */}
+            {addSlot ? (
+              <span aria-hidden="true" className={styles.room}>
+                <span className={styles.roomBox}>Room for more</span>
+              </span>
+            ) : null}
           </div>
         </div>
       </section>

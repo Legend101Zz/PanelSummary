@@ -78,7 +78,8 @@
 }
 .who { line-height: 1.3; min-width: 0; }
 .name { font-weight: 700; overflow-wrap: anywhere; }
-.handle { font-size: 14px; color: var(--app-ink2); overflow-wrap: anywhere; }
+/* the handle is one line and never breaks inside the name: it ends in "…" when it is too long */
+.handle { min-width: 0; font-size: 14px; color: var(--app-ink2); overflow-wrap: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .guest { display: flex; flex-direction: column; gap: 12px; }
 .guestLine { margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); }
 .version { margin: 0; font-size: 14px; line-height: 1.4; color: var(--app-ink2); }

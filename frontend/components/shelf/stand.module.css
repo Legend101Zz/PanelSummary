@@ -109,6 +109,7 @@
 .room { display: none; }
 .roomBox {
   flex: 1;
+  max-width: 260px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -119,7 +120,8 @@
   font-size: 14px;
   font-weight: 700;
 }
-@container (max-width: 99px) {
+/* under 120 px it is a sliver with nothing to say: the plank runs empty instead */
+@container (max-width: 119px) {
   .roomBox { display: none; }
 }
 

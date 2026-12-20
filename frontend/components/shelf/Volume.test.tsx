@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookStatus, EditionStatus, EditionSummary, LibraryBook } from "@/lib/api";
 import { spineColour, spineLabel, spineWidth, type SpineState } from "./spine";
-import { Volume } from "./Volume";
+import { Volume, authorLine, surname } from "./Volume";
 
 function edition(status: EditionStatus, page_total: number, pages_accepted: number): EditionSummary {
   return { id: "e1", status, page_total, pages_accepted };
@@ -170,14 +170,18 @@ describe("Volume", () => {
   });
 
   describe("long shelves", () => {
-    it("a title of 60+ characters is kept whole in the name and on the spine", () => {
+    it("a title of 60+ characters is kept whole in the name; the spine shows what fits and ends in …", () => {
       const title = "The Remarkable and Entirely True Adventures of a Very Long Book Title Indeed";
       expect(title.length).toBeGreaterThan(60);
       const b = book({ id: "long", title, author: "Ann Writer" }, edition("complete", 40, 40));
       const html = render(b);
       expect(attr(buttonTag(html), "aria-label")).toBe(spineLabel(b));
-      expect(html).toContain(`>${title}<`);
       expect(html).toContain(">WRITER<");
+      // the lettering is the start of the title, in whole words, ending in …
+      const shown = html.match(/<span[^>]*data-part="title"[^>]*>([^<]*)<\/span>/)?.[1] ?? "";
+      expect(shown.endsWith("…")).toBe(true);
+      expect(title.startsWith(shown.slice(0, -1))).toBe(true);
+      expect(title.charAt(shown.length - 1)).toBe(" ");
     });
 
     it("a 1-page book is the narrowest drawn spine and says page", () => {
@@ -226,5 +230,40 @@ describe("a private book on the spine", () => {
 
   it("a public book has no padlock", () => {
     for (const state of Object.keys(BOOKS) as SpineState[]) expect(render(BOOKS[state])).not.toContain("data-private");
+  });
+});
+
+describe("the author line and the spine title", () => {
+  it("the author line drops what is in brackets", () => {
+    expect(surname("Hans Christian Andersen (Project Gutenberg #1597)")).toBe("ANDERSEN");
+    expect(surname("Andersen [tr. Someone]")).toBe("ANDERSEN");
+    expect(surname("Andersen (#1597")).toBe("ANDERSEN");
+    expect(surname("(anon)")).toBe("");
+    expect(authorLine("Oscar Wilde (1854-1900)")).toBe("Oscar Wilde");
+    expect(authorLine("Hans Christian Andersen (Project Gutenberg eBook #1597)")).toBe("Hans Christian Andersen");
+  });
+
+  it("the sample's spine reads ANDERSEN", () => {
+    const html = render(book({ author: "Hans Christian Andersen (Project Gutenberg eBook #1597)" }, edition("complete", 18, 18)));
+    expect(html).toContain(">ANDERSEN<");
+    expect(html).not.toContain("1597)</span>");
+  });
+
+  it("a short title stays whole, a long one ends in … and the full title stays in the name", () => {
+    const short = render(BOOKS.finished);
+    expect(short).toMatch(/<span[^>]*data-part="title"[^>]*>Four Tales<\/span>/);
+    const longTitle = "The Happy Prince and Other Tales of Wonder and Sorrow for Every Season";
+    const html = render(book({ title: longTitle }, edition("complete", 18, 18)));
+    const shown = html.match(/<span[^>]*data-part="title"[^>]*>([^<]*)<\/span>/)?.[1] ?? "";
+    expect(shown.endsWith("…")).toBe(true);
+    expect(longTitle.startsWith(shown.slice(0, -1))).toBe(true);
+    expect(attr(buttonTag(html), "aria-label")).toContain(longTitle);
+  });
+
+  it("the title never breaks inside a word", () => {
+    const css = readFileSync(new URL("./volume.module.css", import.meta.url), "utf8");
+    const title = /\.title\s*\{([^}]*font-family[^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(title).toMatch(/overflow-wrap:\s*normal/);
+    expect(title).not.toMatch(/overflow-wrap:\s*(break-word|anywhere)/);
   });
 });

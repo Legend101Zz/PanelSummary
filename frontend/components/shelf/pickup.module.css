@@ -128,7 +128,8 @@
 }
 .coverFoot { display: flex; align-items: center; gap: 8px; padding: 0 12px 12px; }
 .cover .coverMark { width: 22px; height: 22px; }
-.coverMaker { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+/* the maker's @handle is one line and never breaks inside the name: it ends in "…" when it is too long */
+.coverMaker { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; line-height: 1.2; overflow-wrap: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .coverCount { font-family: var(--app-font-num); font-weight: 400; font-size: 20px; line-height: 1; letter-spacing: 0.02em; }
 
 /* ---- the actions panel (B7): 360 px, card, 3 px line, 6 px shadow; it fades and rises 10 px after 320 ms ---- */

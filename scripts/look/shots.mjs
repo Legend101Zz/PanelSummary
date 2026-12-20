@@ -28,6 +28,7 @@
 //                 gallery shows every state of every part on one page and is not held to it)
 //   focus         at 390x664 on the shelf and on each book page, every Tab stop (the browser has scrolled it into view) is clear of
 //                 the fixed tab bar and of the book page's bottom bar; only Tab is pressed, never Enter or Space
+//   the shelf     (shelfChecks in kit.mjs) every spine title shows all its lines and is whole or ends in "…"; a "Room for more" box on screen is 120 to 260 px wide
 //   console       no page error and no console error (failed loads of a 404 route are let by)
 //
 // SAFETY. Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser, counted, and fails the
@@ -40,6 +41,7 @@ import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
+import { shelfChecks } from "./kit.mjs";
 
 // ids of the fixture (seed-fixture.ts): not secrets, stable across reseeds
 const HAPPY = "1299c0bd0f84fc7722eeb820"; // the Happy Prince book: has an edition (seed --state done or complete)
@@ -324,7 +326,16 @@ for (const theme of ["light", "dark"]) {
     });
     const common = { tag, theme };
 
-    await screen(page, { ...common, slug: "shelf", path: "/" });
+    await screen(page, {
+      ...common,
+      slug: "shelf",
+      path: "/",
+      ready: "[data-vol]",
+      checks: async (p) => {
+        const problems = await shelfChecks(p, `shelf ${tag}`);
+        check(problems.length === 0, `shelf ${tag}: spine titles are whole or end in "…", Room for more is 120 to 260 px${problems.length ? ` (${problems.join("; ")})` : ""}`);
+      },
+    });
     await screen(page, {
       ...common,
       slug: "upload",
