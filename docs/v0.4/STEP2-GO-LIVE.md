@@ -198,14 +198,24 @@ So: deploy, then migrate at once, before the owner uses the site and before anyo
    account, and each call makes a sign-in flow. A small limit is enough. For example:
 
    ```nginx
+   # outside the server { } block, in the http { } level (the site file is usually included there)
    limit_req_zone $binary_remote_addr zone=google_start:10m rate=10r/m;
 
+   # inside the server { } block, before the /api/ block
    location = /api/auth/google/start {
        limit_req zone=google_start burst=5 nodelay;
        limit_req_status 429;
-       # the same proxy lines as the /api/ block
+       proxy_pass http://<upstream>;     # no address part after <upstream>: see below
+       # then the same other proxy lines (headers, timeouts) as the /api/ block
    }
    ```
+
+   Write `proxy_pass` with **no address part**: `http://<upstream>` and nothing after it, not even a `/`. Then nginx
+   passes `/api/auth/google/start` on as it is, and the API answers at that address too. Do **not** copy the
+   `proxy_pass http://<upstream>/;` line of the `/api/` block, the one that strips `/api/`. In an exact-match
+   location it would replace the whole address with `/`: the API would get `/?next=...` and answer 404, and
+   "Continue with Google" would break. If you prefer to strip the prefix, write the full path instead:
+   `proxy_pass http://<upstream>/auth/google/start;`. `<upstream>` is the same one the `/api/` block uses.
 
 4. Check that no `proxy_cache` applies to `/api/`.
 5. Test the file, then reload the proxy.
@@ -215,6 +225,8 @@ So: deploy, then migrate at once, before the owner uses the site and before anyo
 - The proxy's own test of the file says it is fine.
 - A private window opens the site and the shelf with no password prompt. Pressing "Sign in" asks for nothing but Google.
 - Open `/api/auth/google/start` many times in a row: the first few redirect to Google, then it answers 429.
+  **If the first one answers 404**, the `proxy_pass` line is wrong (see above). Fix that line, test the file and reload.
+  Do not put the write password back: that would stop every sign-in.
 - `/api/docs` still answers 404.
 
 **Undo** Put back the copy of the site file and reload the proxy. Be aware that the write password makes every sign-in
@@ -235,9 +247,9 @@ pages say "made by @reader" until a new handle is saved. **Pick your own handle*
 - Open `/api/auth/me`: the user's `id` equals the `_id` of the migration's owner row (the `_id` from step 4) and the role is `owner`.
 - A book opens, and its page shows the controls to draw and the Keep private switch.
 
-**Undo** Sign out in Settings. If the owner row is wrong, see the undo of step 4. If `OWNER_EMAIL` was wrong, fix the
-file and **end all sessions** (below): the role is stored when someone signs in, and an old owner keeps it while their
-session lives.
+**Undo** Sign out in Settings. If the owner row is wrong, see the undo of step 4. If `OWNER_EMAIL` was wrong, change the
+file, restart, and only then end all sessions, in that order (see "Changing a setting later" below). The role is stored when
+someone signs in, and an old owner keeps it while their session lives.
 
 ## Step 7: Check what a stranger sees
 
@@ -254,8 +266,17 @@ session lives.
 - No screen shows a button to make, draw or retry, or the words "MiniMax", "PDF page" or "Check that the backend is running".
 - The sign-in dialog opens and "Continue with Google" goes to Google.
 
-**Undo** If a private book shows, set the book to private again in the owner's session, then find out why (is the
-migration done? is `proxy_cache` on?). If it cannot be fixed fast, set `SIGNUP_MODE=owner` and end all sessions.
+**Undo** If a private book shows to the private window, stop the leak first, then look for the cause.
+
+1. **Block the whole site in the proxy, reads too.** In the site file, put an access block on the site: a password
+   (`auth_basic` with its user file) on both `/` and `/api/`, for every method, not only for writes. Test the file and reload.
+   Check in the private window that you now get the password prompt. Changing `SIGNUP_MODE` does **not** stop this:
+   it only decides who may sign in, and a guest sees the same as before. Setting the book private again does not help
+   either if the cause is a proxy cache or a code fault.
+2. Do **not** answer with "deploy the previous release". The v0.3 code has no private books, so it shows every book to
+   everyone. That is worse.
+3. Find the cause: is the migration done (step 4 check)? Is a `proxy_cache` applied to `/api/` (step 5, item 4)? Is the
+   running API the new release? Fix it, then repeat the checks of this step. Take the block off only when they all pass.
 
 ## Step 8: Put the Google app "In production"
 
@@ -268,15 +289,26 @@ a "Delete account…" in Settings, and nothing of the owner's private books. (De
 Settings if it is only a test.)
 
 **Undo** Set the app back to "Testing". Only the listed test users can then sign in. If strangers must be
-shut out at once, also set `SIGNUP_MODE=owner` and end all sessions.
+shut out at once, also set `SIGNUP_MODE=owner` in the file, restart, check, and only then end the sessions (see
+"Changing a setting later" below). Settings are read once, when the API starts: until it restarts, the old value stays in force.
 
-## When a setting changes later
+## Changing a setting later
+
+**A setting is read once, when the API starts.** Changing the file does nothing until the API and the job runner restart.
+So, for any change of `SIGNUP_MODE` or `OWNER_EMAIL`, always in this order:
+
+1. Change the file.
+2. Restart the API and the job runner.
+3. Check `/api/auth/me` in a private window: `signup` shows the new value. (For `OWNER_EMAIL`, sign in as the new owner:
+   `/api/auth/me` says the role is `owner`.)
+4. Only then end the sessions. In mongosh: `db.sessions.deleteMany({})`. Everybody signs in again.
+
+If you end the sessions before the restart, anyone who was just signed out can sign straight back in under the old setting.
 
 - **`OWNER_EMAIL` changes.** The role is stored at sign-in and is not recomputed. The old owner keeps the owner role
-  while their session lives. **End all sessions** when `OWNER_EMAIL` changes. (In mongosh:
-  `db.sessions.deleteMany({})`. Everybody signs in again.)
-- **`SIGNUP_MODE` goes from `open` to `owner`.** End the members' sessions too, the same way. Members who are already
-  signed in keep their sessions otherwise.
+  while their session lives. So end all sessions, in the order above.
+- **`SIGNUP_MODE` goes from `open` to `owner`.** The same order. Ending the sessions removes the members' sessions too;
+  members who stay signed in keep their sessions otherwise.
 - **`OWNER_EMAIL` must always be the exact address Google reports.** Check it again whenever the owner moves to another account.
 - **Run the migration with the service's own environment file.** If its `OWNER_EMAIL` differs from the API's, the books go to
   a row that is not the site owner. Then nobody but that row can edit them, and the sample stops being the sample.
