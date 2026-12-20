@@ -17,8 +17,8 @@
 //      the server was too quick, says so ("info ... not seen") instead of failing. To look at it, slow the two pages down for a
 //      while (a temporary `await new Promise((r) => setTimeout(r, 6000))` at the top of their page.tsx, NOT committed) and run
 //      with LOOK_SLOW_PAGES=1: then a missing skeleton fails the run. Each loading view: exactly one role="status" with words,
-//      main[aria-busy], no heading "My shelf" on /upload and /settings, no link or button inside the skeleton (the shelf keeps the
-//      real "Add a book" link of its frame), every skeleton block hidden from assistive technology, a running sheen (and none with
+//      main[aria-busy], no heading and no "My shelf" on the shelf, /upload and /settings, no link or button inside any skeleton (the shelf's
+//      frame holds the room of "Add a book" and of the heading, hidden: a returning link or the words fail the run), every skeleton block hidden from assistive technology, a running sheen (and none with
 //      reduced motion: the pseudo-element is gone and no animation runs on a block). Then the held page is let go and the layout
 //      jump is measured: the top of the first heading, link, button or block, before and after, and the height of the page.
 //
@@ -445,7 +445,7 @@ for (const theme of ["light", "dark"]) {
     const reducedAlso = theme === "light" && w !== 390 ? [false, true] : theme === "light" ? [false, true] : [false];
     for (const reduced of reducedAlso) {
       await loadingCase({
-        name: "shelf", w, h, theme, reduced, expectH1: "My shelf", allowLinks: ["A /upload"],
+        name: "shelf", w, h, theme, reduced, expectH1: null,
         show: async (page, hold) => {
           hold.start({ api: true });
           await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded", timeout: 60000 });

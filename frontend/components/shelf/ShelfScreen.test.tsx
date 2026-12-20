@@ -168,6 +168,18 @@ describe("the shelf while it loads shows no maker control", () => {
     expect(html).not.toMatch(/<(a|button|input)\b/);
     expect(html).toContain('data-reserve="add"');
   });
+  it("shows no heading words before /auth/me has answered: no My shelf, no h1, the heading's space is held aria-hidden", () => {
+    const html = unescape(renderToStaticMarkup(createElement(ShelfLoading)));
+    expect(html).not.toContain("My shelf");
+    expect(html).not.toMatch(/<h1\b/);
+    expect(html).toMatch(/<(div|span)[^>]*aria-hidden="true"[^>]*data-reserve="title"[^>]*>/);
+  });
+  it("once ready, the heading is shelfLabel(canMake): My shelf for the maker, Shelf for anyone else", () => {
+    expect(view([BOOK], null)).toContain(">My shelf</h1>");
+    const other = renderToStaticMarkup(createElement(ShelfView, { books: [BOOK], error: null, onRetry: () => undefined, onPick: () => undefined, canAdd: false }));
+    expect(other).toContain(">Shelf</h1>");
+    expect(other).not.toContain("My shelf");
+  });
   it("the ready maker still has the Add a book link, and the ready guest still has none", () => {
     expect(view([BOOK], null)).toContain('href="/upload"');
     const guest = renderToStaticMarkup(createElement(ShelfView, { books: [BOOK], error: null, onRetry: () => undefined, onPick: () => undefined, canAdd: false }));

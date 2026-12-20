@@ -6,7 +6,7 @@ import { ApiError, getEdition, isActive, listBooks, type LibraryBook } from "@/l
 import { usePoll } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
 import { Button, Notice, Skeleton, UploadIcon, cx } from "@/components/ui";
-import { SHELF_LOAD_ERROR, VISITOR, limitsSentence, shelfIntro, type LimitValues } from "@/lib/words";
+import { SHELF_LOAD_ERROR, VISITOR, limitsSentence, shelfIntro, shelfLabel, type LimitValues } from "@/lib/words";
 import { FirstRun } from "./FirstRun";
 import { OfflineGate } from "./OfflineGate";
 import { usePickUp } from "./PickedVolume";
@@ -279,7 +279,14 @@ function ShelfHead({ volumes, limits, loading = false, canAdd = true }: { volume
   const known = !loading && volumes !== null;
   return (
     <header className={styles.head}>
-      <h1 className={styles.h1}>My shelf</h1>
+      {loading ? (
+        // no heading words before /auth/me has answered ("My shelf" is the maker's): the heading's line is held, hidden from assistive technology
+        <div aria-hidden="true" className={styles.h1} data-reserve="title">
+          {"\u00a0"}
+        </div>
+      ) : (
+        <h1 className={styles.h1}>{shelfLabel(canAdd)}</h1>
+      )}
       {loading ? (
         <>
           <Skeleton shape="block" width="90%" height={18} className={styles.introSk} />
