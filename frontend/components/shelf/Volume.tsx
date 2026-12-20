@@ -6,31 +6,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useFirstPage } from "@/components/CoverArt";
 import { useMedia } from "@/lib/hooks";
 import { Badge, CheckIcon, CloseIcon, LockIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
-import { finishedShort, inkedFraction, pageOneKey, fitSpineTitle, pageOneWanted, spineColour, spineLabel, spineState, spineTitleRoom, spineWidth, spineWord, type ShelfBook, type SpineState } from "./spine";
+import { authorLine, surname, finishedShort, inkedFraction, pageOneKey, fitSpineTitle, pageOneWanted, spineColour, spineLabel, spineState, spineTitleRoom, spineWidth, spineWord, type ShelfBook, type SpineState } from "./spine";
 import styles from "./volume.module.css";
+
+// the author helpers live in spine.ts (spineLabel needs them, and spine.ts cannot import this file); the pages import them from here
+export { authorLine, surname };
 
 /** The roving-stop id of the Add a book slot (book ids are 24 hex characters, so it never clashes). */
 export const ADD_STOP = "add";
 
 const TIP_ICON = { finished: CheckIcon, drawing: PencilIcon, stopped: PauseIcon, unreadable: CloseIcon, "not-drawn": NotDrawnIcon } as const;
-
-/**
- * The author as it is shown: what is in brackets, `(…)` or `[…]`, is dropped, and so is a bracket that never closes with all
- * that follows it ("Hans Christian Andersen (Project Gutenberg #1597)" is "Hans Christian Andersen"). Trimmed.
- */
-export function authorLine(author: string): string {
-  return author
-    .replace(/\([^()]*\)|\[[^\[\]]*\]/g, " ")
-    .replace(/[(\[][\s\S]*$/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/** The surname on the spine: the last word of the author line, in capitals ("ANDERSEN"). Empty when none is left. */
-export function surname(author: string): string {
-  const words = authorLine(author).split(/\s+/).filter(Boolean);
-  return words.length ? words[words.length - 1].toLocaleUpperCase("en") : "";
-}
 
 const whole = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
 

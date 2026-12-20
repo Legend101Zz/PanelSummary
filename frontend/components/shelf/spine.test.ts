@@ -3,6 +3,8 @@ import type { BookStatus, EditionStatus, LibraryBook } from "@/lib/api";
 import type { ShelfEdition } from "./spine";
 import {
   SPINE_COLOURS,
+  authorLine,
+  surname,
   fitSpineTitle,
   gettingReady,
   heroTitleSize,
@@ -133,6 +135,14 @@ describe("spineLabel", () => {
   });
   it("leaves out an empty author", () => {
     expect(spineLabel(book({ author: "" }))).toBe("Four Tales. Not drawn yet. Press Enter to pick up.");
+  });
+  it("reads the author as the spine shows it: the installed sample's bracket stays out, the title stays whole", () => {
+    const sample = book({ title: "Four Tales by Hans Christian Andersen", author: "Hans Christian Andersen (Project Gutenberg eBook #1597)" });
+    const label = spineLabel(sample);
+    expect(label).toBe("Four Tales by Hans Christian Andersen, Hans Christian Andersen. Not drawn yet. Press Enter to pick up.");
+    expect(label).not.toContain("1597");
+    expect(label).not.toContain("Gutenberg");
+    expect(spineLabel(book({ author: "(anon)" }))).toBe("Four Tales. Not drawn yet. Press Enter to pick up.");
   });
   it("says getting ready before the plan has pages", () => {
     expect(spineLabel(book({}, edition("planning", 0, 0)))).toBe("Four Tales, Hans Christian Andersen. Getting ready to draw. Press Enter to pick up.");
@@ -308,5 +318,16 @@ describe("spineTitleRoom", () => {
     const room = spineTitleRoom(b({}, e), true, true);
     expect(room.columns).toBeGreaterThanOrEqual(1);
     expect(room.perColumn).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("authorLine and surname (the author as it is shown)", () => {
+  it("drops what is in brackets, and an unclosed bracket with all that follows it", () => {
+    expect(authorLine("Oscar Wilde (1854-1900)")).toBe("Oscar Wilde");
+    expect(authorLine("Hans Christian Andersen (Project Gutenberg eBook #1597)")).toBe("Hans Christian Andersen");
+    expect(authorLine("Andersen [tr. Someone]")).toBe("Andersen");
+    expect(authorLine("Andersen (#1597")).toBe("Andersen");
+    expect(surname("Hans Christian Andersen (Project Gutenberg #1597)")).toBe("ANDERSEN");
+    expect(surname("(anon)")).toBe("");
   });
 });

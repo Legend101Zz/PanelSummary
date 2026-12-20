@@ -5,7 +5,7 @@
 // values are those of app/tokens.css (design B), light by default, dark by the system setting or by the stored choice.
 // It is the same page as the crash page (components/shelf/ErrorScreen.tsx) without the app frame: plain links and a plain reload.
 import { THEME_SCRIPT } from "@/lib/theme";
-import { GITHUB_URL } from "@/lib/words";
+import { GITHUB_URL, shelfButton } from "@/lib/words";
 
 /** The night values of tokens.css: written once, used for "the person chose Dark" and for "the system is dark". */
 const DARK = [
@@ -100,7 +100,8 @@ export default function GlobalError({ error }: { error: Error & { digest?: strin
                 <svg {...ICON}>
                   <path d="M5 4v15M10 4v15M14.5 5l4 14M3 20h18" />
                 </svg>
-                <span>Go to my shelf</span>
+                {/* the root layout failed, so nobody has answered who this is: the neutral word */}
+                <span>{shelfButton(false)}</span>
               </a>
             </div>
             <p className="ge-note">

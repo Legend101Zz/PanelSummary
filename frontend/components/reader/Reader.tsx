@@ -533,7 +533,7 @@ export function Reader({ bookId }: { bookId: string }) {
 
   if (fatal) {
     const mayMake = book?.can_make === true;
-    const end = readerEnd(fatal, mayMake, hints);
+    const end = readerEnd(fatal, mayMake, hints, canMake);
     // "Back to the book" only where the book page is there for this person: the maker's, or a book that loaded
     const backToBook = mayMake || !!book || fatal === "load";
     return (

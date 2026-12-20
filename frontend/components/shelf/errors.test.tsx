@@ -160,4 +160,16 @@ describe("global-error (the root layout crashed)", () => {
     expect(out).toMatch(/<button [^>]*type="button"[^>]*>(?:(?!<\/button>).)*Reload/);
     expect(out).toMatch(/<a [^>]*href="\/"/);
   });
+
+  it("does not know who is looking, so the link says the shelf, never my shelf", () => {
+    expect(out).toMatch(/<a [^>]*href="\/"[^>]*>(?:(?!<\/a>).)*<span>Go to the shelf<\/span><\/a>/);
+    expect(text(out)).not.toContain("my shelf");
+  });
+});
+
+describe("the shelf page's tab title (the server cannot know who is looking)", () => {
+  it("says Shelf, not My shelf", async () => {
+    const { metadata } = await import("@/app/(app)/(shelf)/page");
+    expect(metadata.title).toBe("Shelf");
+  });
 });

@@ -382,6 +382,14 @@ describe("readerEnd: the reader's dead ends say nothing of making to a visitor (
       expect(text).not.toMatch(/Generate|Resume|Retry|draw|MiniMax|server is running/i);
     }
   });
+  it("the maker on an address that has no edition and no book reads the hint and the button in the same voice", () => {
+    // no book loaded, so the book says nothing of making; the viewer is the maker: "your shelf", over "Go to my shelf"
+    expect(readerEnd("missing", false, false, true).lines).toEqual(["This manga is not here.", "Check the link, or go to your shelf."]);
+    expect(readerEnd("missing", false, false, false).lines).toEqual(["This manga is not here.", "Check the link, or go to the shelf."]);
+    expect(readerEnd("missing", false, false).lines).toEqual(["This manga is not here.", "Check the link, or go to the shelf."]);
+    // the viewer's word changes nothing for a book the person may make
+    expect(readerEnd("missing", true, false, true).lines).toEqual(["This edition does not exist."]);
+  });
   it("a failed load says to check the server only where operator hints show", () => {
     expect(readerEnd("load", true, true).lines.join(" ")).toContain("Check that the PanelSummary server is running.");
     expect(readerEnd("load", false, false).lines.join(" ")).toContain("Try again in a minute.");

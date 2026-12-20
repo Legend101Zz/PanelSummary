@@ -723,15 +723,17 @@ export const shelfButton = (canMake: boolean): string => (canMake ? "Go to my sh
 /**
  * The reader's dead ends. `load`: the manga could not be loaded; `missing`: no such edition (or one that is another book's, or
  * private: a private one answers like a missing one); `empty`: the book has no edition. The maker's words say what to do next;
- * a visitor's say nothing of making, and a missing edition reads like every other not-here page.
+ * a visitor's say nothing of making, and a missing edition reads like every other not-here page. `canMake` comes from the book
+ * (null when there is no such book); `viewerCanMake` comes from the person and picks "your shelf" or "the shelf" in the hint of a
+ * not-here page, so the hint and the button under it (`shelfButton`) agree.
  */
 export type ReaderEndKind = "load" | "missing" | "empty";
-export function readerEnd(kind: ReaderEndKind, canMake: boolean, hints: boolean): { lines: string[] } {
+export function readerEnd(kind: ReaderEndKind, canMake: boolean, hints: boolean, viewerCanMake = false): { lines: string[] } {
   if (kind === "load") {
     const way = hints ? "Check that the PanelSummary server is running." : "Try again in a minute.";
     return { lines: [`The manga could not be loaded. ${way}`] };
   }
-  if (kind === "missing") return { lines: canMake ? ["This edition does not exist."] : [NOT_HERE.title, notHereHint(false)] };
+  if (kind === "missing") return { lines: canMake ? ["This edition does not exist."] : [NOT_HERE.title, notHereHint(viewerCanMake)] };
   return { lines: [canMake ? "This book has no manga yet. Generate it from the book's page." : VISITOR.noManga] };
 }
 

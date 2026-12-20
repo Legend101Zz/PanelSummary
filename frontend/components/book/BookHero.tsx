@@ -5,7 +5,7 @@ import type { BookDetail, EditionDetail, LibraryBook } from "@/lib/api";
 import { useCanMake } from "@/lib/me";
 import { bookFacts, kickerParts, shelfLabel } from "@/lib/words";
 import { Badge, Burst, CheckIcon, ClockIcon, CloseIcon, NotDrawnIcon, PauseIcon, PencilIcon, Skeleton, TextLink, formatCount } from "@/components/ui";
-import { heroTitleSize, inkedFraction } from "@/components/shelf/spine";
+import { authorLine, heroTitleSize, inkedFraction } from "@/components/shelf/spine";
 import { stateBadge } from "./pageState";
 import { Volume, type HeroState } from "./Volume";
 import styles from "./book-hero.module.css";
@@ -84,7 +84,7 @@ export function BookHero({ book, edition, state, coverSvg, children, madeBy }: B
   const facts =
     book.status === "parsed" ? bookFacts(book) : book.status === "failed" && book.page_count > 0 ? `PDF: ${formatCount(book.page_count)} pages` : null;
   const titleStyle = { fontSize: heroTitleSize(book.title, false), "--title-phone": `${heroTitleSize(book.title, true)}px` } as CSSProperties;
-  const author = book.author?.trim();
+  const author = authorLine(book.author ?? ""); // as the spine shows it: no bracket
   const canMake = useCanMake();
   const kicker = madeBy ? kickerParts(author, madeBy.handle, false) : kickerParts(author, null, true);
 

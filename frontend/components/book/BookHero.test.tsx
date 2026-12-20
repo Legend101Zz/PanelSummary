@@ -168,6 +168,16 @@ describe("BookHero made-by on the maker page (the page passes heroMadeBy(book))"
     expect(html).not.toMatch(/made by you/i);
   });
 
+  it("the kicker leaves out a bracket in the author, as the spine does (the installed sample's author carries its Gutenberg note)", () => {
+    const sample = book({ mine: false, owner_handle: "sample_owner", author: "Hans Christian Andersen (Project Gutenberg eBook #1597)" });
+    expect(kickerText(maker(sample))).toBe("Book by Hans Christian Andersen · made by @sample_owner");
+    // the maker's page has a wide and a narrow kicker; neither holds the bracket
+    const own = kickerText(maker(book({ author: "Hans Christian Andersen (Project Gutenberg eBook #1597)" })));
+    expect(own).toBe("Book by Hans Christian Andersen · made by youBy Hans Christian Andersen");
+    expect(own).not.toMatch(/1597|Gutenberg/);
+    expect(kickerText(maker(book({ mine: false, owner_handle: "sample", author: "(anon)" })))).toBe("Made by @sample");
+  });
+
   it("without an author it still names the maker, and never says you", () => {
     const html = maker(book({ mine: false, owner_handle: "sample", author: "" }));
     expect(kickerText(html)).toBe("Made by @sample");

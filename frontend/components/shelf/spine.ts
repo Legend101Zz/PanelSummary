@@ -96,8 +96,28 @@ export function spineWord(book: LibraryBook): string {
   }
 }
 
+/**
+ * The author as it is shown: what is in brackets, `(…)` or `[…]`, is dropped, and so is a bracket that never closes with all
+ * that follows it ("Hans Christian Andersen (Project Gutenberg #1597)" is "Hans Christian Andersen"). Trimmed.
+ */
+export function authorLine(author: string): string {
+  return author
+    .replace(/\([^()]*\)|\[[^\[\]]*\]/g, " ")
+    .replace(/[(\[][\s\S]*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** The surname on the spine: the last word of the author line, in capitals ("ANDERSEN"). Empty when none is left. */
+export function surname(author: string): string {
+  const words = authorLine(author).split(/\s+/).filter(Boolean);
+  return words.length ? words[words.length - 1].toLocaleUpperCase("en") : "";
+}
+
 export function spineLabel(book: LibraryBook): string {
-  const who = book.author ? `${book.title}, ${book.author}` : book.title;
+  // the author as the spine shows it (no bracket): a screen reader hears what a sighted reader sees
+  const author = authorLine(book.author ?? "");
+  const who = author ? `${book.title}, ${author}` : book.title;
   // a private book says so: the padlock on the spine is a picture, the name is what a screen reader hears
   return `${who}. ${spineWord(book)}. ${book.visibility === "private" ? `${VISITOR.privateWord} ` : ""}Press Enter to pick up.`;
 }
