@@ -221,7 +221,7 @@ const SIZES = [
   [780, 1024], // a tablet below the 820 px break: the strip wraps here too
 ];
 
-// ---------------------------------------------------------------------------- 1. the screen at four sizes and two themes
+// ---------------------------------------------------------------------------- 1. the screen at six sizes and two themes
 for (const theme of ["light", "dark"]) {
   for (const [w, h] of SIZES) {
     const tag = `${w}x${h} ${theme}`;
