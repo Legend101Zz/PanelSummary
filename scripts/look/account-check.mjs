@@ -85,6 +85,7 @@ async function readStack(browser) {
 function stackProblem(seen) {
   const g = seen.guest;
   if (!g || g.user !== null || g.signup !== "open" || g.google !== true) return "the guest does not see sign-up open and Google set up (GET /auth/me says " + JSON.stringify(g) + ")";
+  if (seen.owner?.user?.handle === "sample_owner" && seen.owner.user.role !== "owner") return "the owner's session is Sample Owner but not the owner: the stack was probably started without OWNER_EMAIL=owner@example.test (see the start line in the README), so restart it with that";
   if (seen.owner?.user?.role !== "owner" || seen.owner.user.handle !== "sample_owner") return "the owner's session is not Sample Owner: seed the fixture again";
   if (seen.member?.user?.role !== "member" || seen.member.user.handle !== "sample") return "the member's session is not Sample Reader: seed the fixture again";
   return null;

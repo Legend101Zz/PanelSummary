@@ -14,9 +14,10 @@ import uuid
 from pathlib import Path
 
 import httpx
+import pytest
 
 from test_preflight import _env, needs_mongo
-from helpers import api_client
+from helpers import api_client, make_user, owner_client, sign_in
 
 SAMPLE_DIR = Path(__file__).resolve().parents[1] / "samples" / "andersen"
 SECRET_PATTERNS = [
@@ -72,7 +73,7 @@ def test_sample_matches_the_real_v01_run():
 
 def _run(monkeypatch, tmp_path, scenario):
     db_name = f"ps_samples_{uuid.uuid4().hex[:8]}"
-    _env(monkeypatch, tmp_path, db_name)
+    _env(monkeypatch, tmp_path, db_name, OWNER_EMAIL="owner@example.test")
     from app import db as db_module
     from app.settings import get_settings
 
@@ -82,7 +83,7 @@ def _run(monkeypatch, tmp_path, scenario):
 
         client_db = await init_db()
         try:
-            async with api_client(app) as api:
+            async with await owner_client(app) as api:
                 await scenario(api)
         finally:
             await client_db.drop_database(db_name)
@@ -225,24 +226,191 @@ def test_preview_writes_nothing_and_equals_the_installed_edition(tmp_path, monke
     _run(monkeypatch, tmp_path, scenario)
 
 
+def _sample_pdf() -> tuple[bytes, str]:
+    manifest = json.loads((SAMPLE_DIR / "manifest.json").read_text(encoding="utf-8"))
+    return (SAMPLE_DIR / manifest["pdf"]).read_bytes(), manifest["pdf_hash"]
+
+
 @needs_mongo
-def test_install_adopts_a_book_uploaded_from_the_same_pdf(tmp_path, monkeypatch):
+def test_only_the_site_owner_installs(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.documents import LibraryBook
+        from app.main import app
+
+        guest = api_client(app)
+        member = api_client(app, token=await sign_in(await make_user("member")))
+        assert (await guest.post("/samples/andersen")).status_code == 401
+        assert (await member.post("/samples/andersen")).status_code == 404  # not the site owner: nothing to see
+        assert await LibraryBook.find_all().count() == 0
+        assert (await api.post("/samples/andersen")).status_code == 200
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_installed_sample_is_the_owners_and_public(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.access import is_private
+        from app.documents import LibraryBook, User
+
+        ids = (await api.post("/samples/andersen")).json()
+        book = await LibraryBook.get(ids["book_id"])
+        owner = await User.find_one(User.email == "owner@example.test")
+        assert book.owner_id == str(owner.id) and book.visibility == "public" and not is_private(book)
+        view = (await api.get(f"/books/{ids['book_id']}")).json()
+        assert view["is_sample"] is True and view["visibility"] == "public" and view["owner_handle"] == "sample_owner"
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_installing_again_leaves_a_private_sample_private(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.documents import LibraryBook
+
+        ids = (await api.post("/samples/andersen")).json()
+        shown = (await api.post(f"/books/{ids['book_id']}/visibility", json={"visibility": "private"})).json()
+        assert shown["visibility"] == "private"
+        before = await LibraryBook.get(ids["book_id"])
+
+        assert (await api.post("/samples/andersen")).json() == ids  # the same ids, whatever the visibility
+        after = await LibraryBook.get(ids["book_id"])
+        assert after.visibility == "private" and after.updated_at == before.updated_at  # not touched
+        assert (await api.get(f"/books/{ids['book_id']}")).json()["visibility"] == "private"
+        assert await LibraryBook.find_all().count() == 1
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_install_adopts_the_owners_own_upload_of_the_same_pdf(tmp_path, monkeypatch):
     async def scenario(api: httpx.AsyncClient):
         from app.documents import GenerationJob, LibraryBook
 
-        manifest = json.loads((SAMPLE_DIR / "manifest.json").read_text(encoding="utf-8"))
-        pdf = (SAMPLE_DIR / manifest["pdf"]).read_bytes()
+        pdf, _ = _sample_pdf()
         up = await api.post("/upload", files={"file": ("my-copy.pdf", pdf, "application/pdf")})
         mine = up.json()["book"]["id"]
-        assert up.json()["book"]["is_sample"] is True  # same PDF, same hash
+        assert up.json()["book"]["is_sample"] is True  # same PDF, same hash, the site owner's
+        await LibraryBook.get_motor_collection().update_one({}, {"$set": {"visibility": "private"}})
         ids = (await api.post("/samples/andersen")).json()
         assert ids["book_id"] == mine  # the sample joins the book that is already on the shelf
         assert await LibraryBook.find_all().count() == 1
+        assert (await LibraryBook.get(mine)).visibility == "public"  # an installed sample is public
         assert (await api.get(f"/books/{mine}")).json()["status"] == "parsed"
         assert (await api.get(f"/editions/{ids['edition_id']}")).json()["status"] == "complete"
         # the parse job of the upload is still queued, but the book is parsed, so the parse job does nothing
         parse = await GenerationJob.find(GenerationJob.kind == "parse").to_list()
         assert len(parse) >= 1
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_install_adopts_a_copy_with_no_owner_and_the_owners_copy_wins(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.documents import LibraryBook, User
+
+        _, pdf_hash = _sample_pdf()
+        owner = await User.find_one(User.email == "owner@example.test")
+        old = LibraryBook(title="From before accounts", pdf_hash=pdf_hash, pdf_path="x.pdf", owner_id=None, visibility="public")
+        await old.insert()
+        ids = (await api.post("/samples/andersen")).json()
+        assert ids["book_id"] == str(old.id)  # adopted
+        adopted = await LibraryBook.get(old.id)
+        assert adopted.owner_id == str(owner.id) and adopted.visibility == "public"
+        assert await LibraryBook.find_all().count() == 1
+
+        # a second copy with no owner next to the owner's own: the owner's copy is the sample
+        again = LibraryBook(title="Stray", pdf_hash=pdf_hash, pdf_path="y.pdf", owner_id=None)
+        await again.insert()
+        assert (await api.post("/samples/andersen")).json() == ids
+        assert (await api.get("/samples")).json()[0]["book_id"] == ids["book_id"]
+        assert (await LibraryBook.get(again.id)).owner_id is None  # left as it was
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_members_copy_is_left_alone_and_is_not_the_sample(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.documents import LibraryBook
+        from app.main import app
+
+        _, pdf_hash = _sample_pdf()
+        reader = await make_user("member")
+        theirs = LibraryBook(title="My copy", pdf_hash=pdf_hash, pdf_path="z.pdf", owner_id=str(reader.id), visibility="private", status="parsed")
+        await theirs.insert()
+        member = api_client(app, token=await sign_in(reader))
+        # their copy is not "the sample installed"
+        assert (await api.get("/samples")).json()[0]["installed"] is False
+
+        ids = (await api.post("/samples/andersen")).json()
+        assert ids["book_id"] != str(theirs.id)
+        assert await LibraryBook.find_all().count() == 2
+        kept = await LibraryBook.get(theirs.id)
+        assert (kept.owner_id, kept.visibility, kept.title) == (str(reader.id), "private", "My copy")
+        view = (await member.get(f"/books/{theirs.id}")).json()
+        assert view["is_sample"] is False and view["visibility"] == "private"
+        assert (await member.get(f"/books/{ids['book_id']}")).json()["is_sample"] is True
+        assert (await api.get("/samples")).json()[0]["book_id"] == ids["book_id"]  # the sample is the site owner's copy
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_guest_can_find_and_read_the_installed_sample(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.main import app
+
+        guest = api_client(app)
+        assert (await guest.get("/samples")).json() == [{"id": "andersen", "title": "Four Tales by Hans Christian Andersen", "installed": False}]
+        ids = (await api.post("/samples/andersen")).json()
+        listed = (await guest.get("/samples")).json()
+        assert listed == (await api.get("/samples")).json()  # the same answer for everyone
+        assert listed[0]["installed"] is True and listed[0]["book_id"] == ids["book_id"] and listed[0]["edition_id"] == ids["edition_id"]
+
+        book = await guest.get(f"/books/{ids['book_id']}")
+        assert book.status_code == 200 and book.json()["is_sample"] is True and book.json()["can_see_source"] is True
+        edition = await guest.get(f"/editions/{ids['edition_id']}")
+        assert edition.status_code == 200 and len(edition.json()["pages"]) == 18
+        assert (await guest.get(f"/editions/{ids['edition_id']}/pages/1")).json()["svg"].startswith("<svg")
+        assert (await guest.get(f"/books/{ids['book_id']}/pdf/info")).json()["total_pages"] == 22
+        assert (await guest.get(f"/books/{ids['book_id']}/pdf/page/3")).content.startswith(b"\x89PNG")
+        assert (await guest.get("/samples/andersen/preview")).status_code == 200
+        assert (await guest.get("/samples/andersen/pdf/page/3")).status_code == 200
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_guest_gets_no_ids_when_the_sample_is_private(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.documents import LibraryBook
+        from app.main import app
+
+        guest = api_client(app)
+        member = api_client(app, token=await sign_in(await make_user("member")))
+        ids = (await api.post("/samples/andersen")).json()
+        collection = LibraryBook.get_motor_collection()
+        sample_urls = [f"/books/{ids['book_id']}", f"/editions/{ids['edition_id']}", f"/editions/{ids['edition_id']}/pages/1"]
+        for who in (guest, member):
+            for url in sample_urls:
+                assert (await who.get(url)).status_code == 200, url  # public: open to everyone
+
+        await collection.update_one({}, {"$set": {"visibility": "private"}})
+        for who in (guest, api):  # the answer does not depend on who asks
+            assert (await who.get("/samples")).json() == [{"id": "andersen", "title": "Four Tales by Hans Christian Andersen", "installed": True}]
+        for who in (guest, member):  # the book, its edition and its page are all gone for them
+            for url in sample_urls:
+                assert (await who.get(url)).status_code == 404, url
+        for url in sample_urls:
+            assert (await api.get(url)).status_code == 200, url  # the site owner still reads them
+
+        await collection.update_one({}, {"$set": {"visibility": "public", "owner_id": None}})  # no owner: private whatever it says
+        assert "book_id" not in (await guest.get("/samples")).json()[0]
+        for who in (guest, member):
+            for url in sample_urls:
+                assert (await who.get(url)).status_code == 404, url
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -286,7 +454,9 @@ def test_seeder_makes_every_state_and_leaves_no_job_for_the_runner(tmp_path, mon
     db_name = f"fixture_{uuid.uuid4().hex[:8]}"
     run = _seed(db_name, tmp_path / "storage", tmp_path / "out")
     assert run.returncode == 0, run.stderr[-800:]
-    _env(monkeypatch, tmp_path, db_name)
+    again = _seed(db_name, tmp_path / "storage", tmp_path / "out")  # reseeding is safe: one Sample Owner, not two
+    assert again.returncode == 0, again.stderr[-800:]
+    _env(monkeypatch, tmp_path, db_name, OWNER_EMAIL="owner@example.test")
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "storage"))
     from app import db as db_module
     from app.settings import get_settings
@@ -303,7 +473,15 @@ def test_seeder_makes_every_state_and_leaves_no_job_for_the_runner(tmp_path, mon
         try:
             # the runner finds nothing to claim: every active job holds a lease that never ends
             assert await claim_job() is None
-            async with api_client(app) as api:
+            # the seeder wrote Sample Owner (a fixed id, the site owner here) and gave every book to that person
+            from app.access import is_site_owner
+            from app.documents import User
+
+            people = await User.find_all().to_list()
+            assert [(str(p.id), p.email, p.handle, p.role) for p in people] == [("5a3b00000000000000000001", "owner@example.test", "sample_owner", "owner")]
+            seeded_owner = people[0]
+            assert is_site_owner(seeded_owner)
+            async with api_client(app, token=await sign_in(seeded_owner)) as api:
                 shelf = (await api.get("/books")).json()
                 from typing import get_args
 
@@ -328,6 +506,20 @@ def test_seeder_makes_every_state_and_leaves_no_job_for_the_runner(tmp_path, mon
                                 assert (await api.get(f"/editions/{edition['id']}/pages/{p['page_number']}")).json()["svg"]
                 over = next(b for b in shelf if b["title"].startswith("Sample: A Long Book"))
                 assert (await api.get(f"/books/{over['id']}/preflight")).json()["within_limits"] is False
+            # v0.4 step 2: every book is Sample Owner's (the installed sample too), and one is private
+            from app.documents import LibraryBook
+
+            rows = await LibraryBook.get_motor_collection().find({}).to_list(None)
+            assert {r["owner_id"] for r in rows} == {"5a3b00000000000000000001"}
+            assert [r["title"] for r in rows if r.get("visibility") == "private"] == ["Resistance to Civil Government"]
+            sample_row = next(r for r in rows if r["title"] == "Four Tales by Hans Christian Andersen")
+            assert sample_row["visibility"] == "public"
+            async with api_client(app) as guest:  # a guest can find the installed sample and read it
+                listed = (await guest.get("/samples")).json()[0]
+                assert listed["installed"] is True and listed["book_id"] == str(sample_row["_id"])
+                assert (await guest.get(f"/books/{listed['book_id']}")).json()["is_sample"] is True
+            indexes = await LibraryBook.get_motor_collection().index_information()
+            assert [v["key"] for v in indexes.values() if v.get("unique")] == [[("owner_id", 1), ("pdf_hash", 1)]]
         finally:
             await client_db.drop_database(db_name)
 
@@ -336,3 +528,20 @@ def test_seeder_makes_every_state_and_leaves_no_job_for_the_runner(tmp_path, mon
     finally:
         get_settings.cache_clear()
         db_module._client = None
+
+
+def test_only_the_site_owner_installs_whatever_python_is_run_with(monkeypatch):
+    """The check is a real one, not an assert that `python -O` would remove. It runs before any database work."""
+    from app import samples
+    from app.documents import User
+
+    monkeypatch.setenv("OWNER_EMAIL", "owner@example.test")
+    from app.settings import get_settings
+
+    get_settings.cache_clear()
+    try:
+        member = User(name="Sample Reader", email="reader@example.test", handle="sample", role="member")
+        with pytest.raises(PermissionError):
+            asyncio.run(samples.install_sample("andersen", member))
+    finally:
+        get_settings.cache_clear()

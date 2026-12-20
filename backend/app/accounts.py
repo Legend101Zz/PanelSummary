@@ -127,6 +127,12 @@ def role_for(email: str) -> Literal["owner", "member"]:
     return "owner" if owner and email.strip().lower() == owner else "member"
 
 
+def effective_role(user: User) -> Literal["owner", "member"]:
+    """The role the person has now: an owner only while the stored role is "owner" AND the email is still the
+    owner address (an old row whose address changed is a member). The one rule behind `is_site_owner`."""
+    return "owner" if user.role == "owner" and role_for(user.email) == "owner" else "member"
+
+
 def _change_allowed_on(user: User) -> date | None:
     """The UTC date from which the handle may change again (None: never changed). The whole day counts."""
     if user.handle_changed_at is None:
@@ -287,7 +293,7 @@ def user_view(user: User, now: datetime) -> dict:
         "name": user.name,
         "handle": user.handle,
         "email": user.email,
-        "role": user.role,
+        "role": effective_role(user),
         "default_visibility": user.default_visibility,
         "welcomed": user.welcomed,
         "handle_can_change_on": can_change_on,

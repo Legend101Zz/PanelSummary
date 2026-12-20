@@ -4,8 +4,10 @@ A sample is a finished edition from a real run, stored in the repository. Instal
 puts a book and its edition into the database, exactly as a normal run would have. It makes
 no worker call and spends nothing. See docs/v0.2/S2-sample-and-fixtures.md.
 
-Installing is idempotent: the book is found by ``pdf_hash`` (it has a unique index) and the
-edition by the content hash of its book-understanding artifact.
+The sample belongs to the site owner and is public. The book is found among the books that hold the
+sample PDF: the site owner's own copy, else one with no owner (from before accounts); a member's copy of the same
+PDF is a separate book that is never touched. Installing is idempotent: the edition is found by the content hash of
+its book-understanding artifact.
 """
 
 from __future__ import annotations
@@ -19,9 +21,11 @@ from pathlib import Path
 from typing import Any
 
 from beanie import PydanticObjectId
+from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
-from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, utcnow
+from app.access import is_private, is_sample_book, is_site_owner
+from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, User, utcnow
 from app.preflight import build_preflight
 from app.settings import get_settings
 
@@ -84,26 +88,50 @@ async def _find_sample_edition(book_id: str, understanding_hash: str) -> Edition
     return None
 
 
+async def _sample_copy(info: SampleInfo) -> LibraryBook | None:
+    """The book that is the sample: the site owner's copy of the PDF, else a copy with no owner. Never a member's."""
+    books = await LibraryBook.find(LibraryBook.pdf_hash == info.pdf_hash).to_list()
+    ownerless = None
+    for book in books:
+        owner = await User.get(book.owner_id) if book.owner_id and ObjectId.is_valid(book.owner_id) else None
+        if not is_sample_book(book, owner):
+            continue
+        if book.owner_id is not None:
+            return book
+        ownerless = ownerless or book
+    return ownerless
+
+
 async def installed_state(sample_id: str) -> dict[str, Any]:
+    """Whether the sample is installed, the same answer for everyone. The ids are given only when the copy is
+    public (a copy with no owner is private), so a guest is never told the id of a book it cannot read."""
     info = sample_info(sample_id)
     assert info is not None
-    book = await LibraryBook.find_one(LibraryBook.pdf_hash == info.pdf_hash)
-    if book is None:
+    book = await _sample_copy(info)
+    edition = await _find_sample_edition(str(book.id), info.understanding_hash) if book is not None else None
+    if book is None or edition is None:
         return {"installed": False}
-    edition = await _find_sample_edition(str(book.id), info.understanding_hash)
-    if edition is None:
-        return {"installed": False}
+    if is_private(book):
+        return {"installed": True}
     return {"installed": True, "book_id": str(book.id), "edition_id": str(edition.id)}
 
 
-async def install_sample(sample_id: str) -> dict[str, str]:
-    """Insert the sample once. Returns ``{book_id, edition_id}``. No worker call, no spend."""
+async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
+    """Insert the sample once, as ``owner``'s public book (the site owner). Returns ``{book_id, edition_id}``.
+    No worker call, no spend."""
     info = sample_info(sample_id)
     if info is None:
         raise KeyError(sample_id)
-    state = await installed_state(sample_id)
-    if state["installed"]:
-        return {"book_id": state["book_id"], "edition_id": state["edition_id"]}
+    if not is_site_owner(owner):  # a real check: an assert would vanish under python -O
+        raise PermissionError("only the site owner installs a sample")
+    book = await _sample_copy(info)
+    if book is not None:
+        edition = await _find_sample_edition(str(book.id), info.understanding_hash)
+        # The site owner's own copy that already holds the sample edition is returned as it is, whatever its
+        # visibility: the owner may have made it private. Only a first install, or a copy with no owner or an
+        # upload that is adopted below, ends up public.
+        if edition is not None and book.owner_id == str(owner.id):
+            return {"book_id": str(book.id), "edition_id": str(edition.id)}
 
     data = _load(sample_id)
     settings = get_settings()
@@ -116,20 +144,25 @@ async def install_sample(sample_id: str) -> dict[str, str]:
         tmp.write_bytes((info.directory / info.pdf).read_bytes())
         tmp.replace(pdf_path)
 
-    # The book: reuse one that exists for this PDF (the user may have uploaded it), else insert.
-    book_doc = _drop(data["book"], "_id", "created_at", "updated_at", "parse_job_id")
-    book = await LibraryBook.find_one(LibraryBook.pdf_hash == info.pdf_hash)
+    # The book: adopt the copy that is the sample (the site owner's own upload, or one with no owner), else insert.
+    # Whoever adopts it, it ends up the installer's and public.
+    book_doc = _drop(data["book"], "_id", "created_at", "updated_at", "parse_job_id", "owner_id", "visibility")
+    book = await _sample_copy(info)
     if book is None:
-        book = LibraryBook(**book_doc, pdf_path=str(pdf_path), created_at=utcnow(), updated_at=utcnow())
+        book = LibraryBook(
+            **book_doc, pdf_path=str(pdf_path), owner_id=str(owner.id), visibility="public", created_at=utcnow(), updated_at=utcnow()
+        )
         try:
             await book.insert()
         except DuplicateKeyError:  # a second request won the race
-            book = await LibraryBook.find_one(LibraryBook.pdf_hash == info.pdf_hash)
+            book = await _sample_copy(info)
             assert book is not None
     else:
         for key, value in book_doc.items():
             setattr(book, key, value)
         book.pdf_path = str(pdf_path)
+        book.owner_id = str(owner.id)
+        book.visibility = "public"
         book.updated_at = utcnow()
         await book.save()
     book_id = str(book.id)

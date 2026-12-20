@@ -37,11 +37,11 @@ def test_the_rules_for_each_role(monkeypatch, tmp_path):
         assert _status(require_site_owner, None) == (401, "Sign in first.")
         assert _status(require_site_owner, member)[0] == 404
 
-    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access")
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
 
 
 @needs_mongo
-def test_the_role_comes_from_the_stored_person_not_the_owner_setting(monkeypatch, tmp_path):
+def test_a_stored_member_with_the_owner_address_is_not_the_site_owner(monkeypatch, tmp_path):
     async def scenario():
         from app.access import is_site_owner
 
@@ -137,3 +137,390 @@ def test_current_user_does_no_second_lookup_in_one_request(monkeypatch, tmp_path
         assert len(calls) == 2
 
     run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access")
+
+
+# --- the site owner is the stored role AND the owner address (v0.4 step 2, task 9) ---
+
+
+@needs_mongo
+def test_a_stored_owner_whose_address_no_longer_matches_is_not_the_site_owner(monkeypatch, tmp_path):
+    async def scenario():
+        from app.access import can_make, is_site_owner, require_maker
+        from app.accounts import user_view
+        from app.documents import utcnow
+
+        stored_owner = await make_user("owner")  # stored as an owner, but OWNER_EMAIL is another address
+        assert not is_site_owner(stored_owner) and not can_make(stored_owner)
+        assert _status(require_maker, stored_owner) == (403, "Making your own manga opens soon.")
+        assert user_view(stored_owner, utcnow())["role"] == "member"
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="someone-else@example.test")
+
+
+@needs_mongo
+def test_with_no_owner_address_nobody_is_the_site_owner(monkeypatch, tmp_path):
+    async def scenario():
+        from app.access import can_make, is_site_owner
+
+        stored_owner = await make_user("owner")
+        assert not is_site_owner(stored_owner) and not can_make(stored_owner)
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="")
+
+
+@needs_mongo
+def test_the_site_owner_is_the_stored_owner_with_the_matching_address(monkeypatch, tmp_path):
+    async def scenario():
+        from app.access import can_make, is_site_owner
+        from app.accounts import user_view
+        from app.documents import utcnow
+
+        owner = await make_user("owner")
+        assert is_site_owner(owner) and can_make(owner)
+        assert user_view(owner, utcnow())["role"] == "owner"
+        # the address matches whatever the case or the spaces
+        owner.email = "Owner@Example.test"
+        assert is_site_owner(owner)
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL=" OWNER@example.test ")
+
+
+# --- who may read, edit, run and see the source of a book ---
+
+_WRITER = {"name": "Sample Writer", "email": "writer@example.test", "handle": "writer"}
+
+
+async def _people():
+    """guest, another member, the member who owns the books, the site owner."""
+    other = await make_user("member")
+    writer = await make_user("member", **_WRITER)
+    site_owner = await make_user("owner")
+    return {"guest": None, "other": other, "writer": writer, "site_owner": site_owner}
+
+
+def _book(owner, visibility="public", *, pdf_hash=None, title="A book", created_at=None, **fields):
+    import uuid
+
+    from app.documents import LibraryBook, utcnow
+
+    return LibraryBook(
+        title=title,
+        pdf_hash=pdf_hash or uuid.uuid4().hex,
+        pdf_path="/nonexistent.pdf",
+        status="parsed",
+        owner_id=str(owner.id) if owner is not None else None,
+        visibility=visibility,
+        created_at=created_at or utcnow(),
+        **fields,
+    )
+
+
+@needs_mongo
+def test_rules(monkeypatch, tmp_path):
+    async def scenario():
+        from app.access import can_edit, can_read, can_see_source, can_start_run, is_private, owns
+
+        people = await _people()
+        books = {
+            "public": _book(people["writer"], "public"),
+            "private": _book(people["writer"], "private"),
+            "no_owner": _book(None, "public"),  # a book with no owner is private to the site owner whatever its field says
+        }
+        assert [is_private(books[k]) for k in ("public", "private", "no_owner")] == [False, True, True]
+
+        # (viewer, book) -> (read, edit, start a run)
+        expected = {
+            "guest": {"public": (True, False, False), "private": (False, False, False), "no_owner": (False, False, False)},
+            "other": {"public": (True, False, False), "private": (False, False, False), "no_owner": (False, False, False)},
+            "writer": {"public": (True, True, False), "private": (True, True, False), "no_owner": (False, False, False)},
+            "site_owner": {"public": (True, True, True), "private": (True, True, True), "no_owner": (True, True, True)},
+        }
+        for who, per_book in expected.items():
+            for kind, (read, edit, run) in per_book.items():
+                user, book = people[who], books[kind]
+                assert can_read(book, user) is read, (who, kind, "read")
+                assert can_edit(book, user) is edit, (who, kind, "edit")
+                assert can_start_run(book, user) is run, (who, kind, "run")
+                # the source: whoever can edit; and, for a sample, whoever can read
+                assert can_see_source(book, user, is_sample=False) is edit, (who, kind, "source")
+                assert can_see_source(book, user, is_sample=True) is (edit or read), (who, kind, "sample source")
+        assert owns(books["no_owner"], people["site_owner"]) and not owns(books["no_owner"], people["writer"])
+        assert owns(books["private"], people["writer"]) and not owns(books["private"], people["site_owner"])
+        assert not owns(books["public"], None)
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
+
+
+@needs_mongo
+def test_book_for_read_hides_a_private_book_as_404(monkeypatch, tmp_path):
+    async def scenario():
+        from app.access import book_for_read
+
+        people = await _people()
+        public, private = _book(people["writer"], "public"), _book(people["writer"], "private")
+        await public.insert()
+        await private.insert()
+        for who in ("guest", "other", "writer", "site_owner"):
+            assert (await book_for_read(str(public.id), people[who])).id == public.id, who
+        for who in ("writer", "site_owner"):
+            assert (await book_for_read(str(private.id), people[who])).id == private.id, who
+        for who in ("guest", "other"):
+            with pytest.raises(HTTPException) as caught:
+                await book_for_read(str(private.id), people[who])
+            assert (caught.value.status_code, caught.value.detail) == (404, "Book not found"), who
+        for bad in ("not-an-id", "0" * 24, "A" * 24, ""):
+            with pytest.raises(HTTPException) as caught:
+                await book_for_read(bad, people["site_owner"])
+            assert (caught.value.status_code, caught.value.detail) == (404, "Book not found"), bad
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
+
+
+@needs_mongo
+def test_book_for_write_answers_401_403_404(monkeypatch, tmp_path):
+    async def scenario():
+        from app.access import book_for_write
+
+        people = await _people()
+        public, private = _book(people["writer"], "public"), _book(people["writer"], "private")
+        await public.insert()
+        await private.insert()
+
+        async def answer(book_id, user):
+            with pytest.raises(HTTPException) as caught:
+                await book_for_write(book_id, user)
+            return caught.value.status_code, caught.value.detail
+
+        assert await answer(str(public.id), None) == (401, "Sign in first.")
+        assert await answer(str(public.id), people["other"]) == (403, "This manga belongs to someone else.")
+        assert await answer(str(private.id), people["other"]) == (404, "Book not found")
+        assert await answer(str(private.id), None) == (404, "Book not found")  # unreadable first: no hint that it exists
+        assert await answer("0" * 24, people["site_owner"]) == (404, "Book not found")
+        assert await answer("nope", None) == (404, "Book not found")
+        for who in ("writer", "site_owner"):
+            assert (await book_for_write(str(private.id), people[who])).id == private.id, who
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
+
+
+@needs_mongo
+def test_edition_and_job_follow_their_book(monkeypatch, tmp_path):
+    async def scenario():
+        from app.access import edition_for_read, edition_for_write, job_for_read
+        from app.documents import Edition, GenerationJob
+
+        people = await _people()
+        public, private = _book(people["writer"], "public"), _book(people["writer"], "private")
+        await public.insert()
+        await private.insert()
+        editions, jobs = {}, {}
+        for kind, book in (("public", public), ("private", private)):
+            edition = Edition(book_id=str(book.id))
+            await edition.insert()
+            job = GenerationJob(kind="generate", book_id=str(book.id), edition_id=str(edition.id))
+            await job.insert()
+            editions[kind], jobs[kind] = edition, job
+        orphan = Edition(book_id="0" * 24)  # its book is gone
+        await orphan.insert()
+        orphan_job = GenerationJob(kind="parse", book_id="0" * 24)
+        await orphan_job.insert()
+
+        async def status_of(call, *args):
+            with pytest.raises(HTTPException) as caught:
+                await call(*args)
+            return caught.value.status_code, caught.value.detail
+
+        for who in ("guest", "other", "writer", "site_owner"):
+            user = people[who]
+            edition, book = await edition_for_read(str(editions["public"].id), user)
+            assert edition.id == editions["public"].id and book.id == public.id
+            assert (await job_for_read(str(jobs["public"].id), user)).id == jobs["public"].id
+        for who in ("guest", "other"):
+            assert await status_of(edition_for_read, str(editions["private"].id), people[who]) == (404, "Edition not found"), who
+            assert await status_of(job_for_read, str(jobs["private"].id), people[who]) == (404, "Job not found"), who
+            assert await status_of(edition_for_write, str(editions["private"].id), people[who]) == (404, "Edition not found"), who
+        for who in ("writer", "site_owner"):
+            edition, book = await edition_for_read(str(editions["private"].id), people[who])
+            assert edition.id == editions["private"].id and book.id == private.id
+            edition, book = await edition_for_write(str(editions["private"].id), people[who])
+            assert edition.id == editions["private"].id and book.id == private.id
+            assert (await job_for_read(str(jobs["private"].id), people[who])).id == jobs["private"].id
+        assert await status_of(edition_for_write, str(editions["public"].id), None) == (401, "Sign in first.")
+        assert await status_of(edition_for_write, str(editions["public"].id), people["other"]) == (403, "This manga belongs to someone else.")
+        # an edition or a job whose book is gone, a missing one and a bad id: 404
+        for bad in ("0" * 24, "nope"):
+            assert (await status_of(edition_for_read, bad, people["site_owner"]))[0] == 404
+            assert (await status_of(job_for_read, bad, people["site_owner"]))[0] == 404
+        assert (await status_of(edition_for_read, str(orphan.id), people["site_owner"]))[0] == 404
+        assert (await status_of(job_for_read, str(orphan_job.id), people["site_owner"]))[0] == 404
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
+
+
+@needs_mongo
+def test_require_source_follows_can_see_source(monkeypatch, tmp_path):
+    async def scenario():
+        from app.access import require_source
+        from app.samples import sample_hashes
+
+        people = await _people()
+        a_sample_hash = sorted(sample_hashes())[0]
+        mine = _book(people["writer"], "public")
+        sample_of_the_site = _book(None, "public", pdf_hash=a_sample_hash)  # a sample with no owner
+        sample_of_a_member = _book(people["writer"], "public", pdf_hash=a_sample_hash)  # the same PDF, but a member's own copy
+
+        async def refused(book, user):
+            with pytest.raises(HTTPException) as caught:
+                await require_source(book, user)
+            return caught.value.status_code
+
+        assert await require_source(mine, people["writer"]) is None
+        assert await require_source(mine, people["site_owner"]) is None
+        assert await refused(mine, people["other"]) == 404 and await refused(mine, None) == 404
+        # a sample of the site: the site owner may see the source (a no-owner book is private to the site owner)
+        assert await require_source(sample_of_the_site, people["site_owner"]) is None
+        # a member's copy of the sample PDF is not "the sample": only its owner (and the site owner) see the source
+        assert await refused(sample_of_a_member, people["other"]) == 404
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
+
+
+@needs_mongo
+def test_books_for(monkeypatch, tmp_path):
+    async def scenario():
+        from datetime import timedelta
+
+        from app.access import books_for
+        from app.documents import utcnow
+
+        people = await _people()
+        now = utcnow()
+        books = {
+            "old_public": _book(people["writer"], "public", title="old_public", created_at=now - timedelta(minutes=3)),
+            "private": _book(people["writer"], "private", title="private", created_at=now - timedelta(minutes=2)),
+            "no_owner": _book(None, "public", title="no_owner", created_at=now - timedelta(minutes=1)),
+            "new_public_other": _book(people["other"], "public", title="new_public_other", created_at=now),
+        }
+        for book in books.values():
+            await book.insert()
+
+        async def titles(who, scope):
+            return [b.title for b in await books_for(people[who], scope)]
+
+        # public: the same list for everyone: not private, with an owner; newest first
+        for who in ("guest", "other", "writer", "site_owner"):
+            assert await titles(who, "public") == ["new_public_other", "old_public"], who
+        # mine: a guest sees the public list; a member sees their own (private ones too); the site owner also the ownerless
+        assert await titles("guest", "mine") == ["new_public_other", "old_public"]
+        assert await titles("other", "mine") == ["new_public_other"]
+        assert await titles("writer", "mine") == ["private", "old_public"]
+        assert await titles("site_owner", "mine") == ["no_owner"]  # owns none of the others; the ownerless book is theirs
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
+
+
+@needs_mongo
+def test_two_people_can_hold_the_same_pdf(monkeypatch, tmp_path):
+    async def scenario():
+        from pymongo.errors import DuplicateKeyError
+
+        people = await _people()
+        first = _book(people["writer"], pdf_hash="h" * 64)
+        second = _book(people["other"], pdf_hash="h" * 64)
+        await first.insert()
+        await second.insert()  # the same file, another owner: allowed
+        with pytest.raises(DuplicateKeyError):
+            await _book(people["writer"], pdf_hash="h" * 64).insert()  # the same owner twice: not allowed
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
+
+
+@needs_mongo
+def test_book_view_for_each_viewer(monkeypatch, tmp_path):
+    async def scenario():
+        from app.api.library import book_view, owners_of
+        from app.samples import sample_hashes
+
+        people = await _people()
+        public, private = _book(people["writer"], "public"), _book(people["writer"], "private")
+        no_owner = _book(None, "public")
+        for book in (public, private, no_owner):
+            await book.insert()
+        owners = await owners_of([public, private, no_owner])
+        assert set(owners) == {str(people["writer"].id)}  # one entry per owner, none for the ownerless book
+
+        def keys(view):
+            return {k: view[k] for k in ("owner_handle", "visibility", "mine", "can_edit", "can_make", "can_see_source", "is_sample")}
+
+        def view(book, who):
+            return keys(book_view(book, people[who], owners.get(book.owner_id)))
+
+        # (owner_handle, visibility, mine, can_edit, can_make, can_see_source, is_sample)
+        assert view(public, "guest") == dict(owner_handle="writer", visibility="public", mine=False, can_edit=False, can_make=False, can_see_source=False, is_sample=False)
+        assert view(public, "other") == dict(owner_handle="writer", visibility="public", mine=False, can_edit=False, can_make=False, can_see_source=False, is_sample=False)
+        assert view(public, "writer") == dict(owner_handle="writer", visibility="public", mine=True, can_edit=True, can_make=False, can_see_source=True, is_sample=False)
+        assert view(public, "site_owner") == dict(owner_handle="writer", visibility="public", mine=False, can_edit=True, can_make=True, can_see_source=True, is_sample=False)
+        assert view(private, "writer")["visibility"] == "private" and view(private, "guest")["visibility"] == "private"
+        assert view(no_owner, "guest") == dict(owner_handle=None, visibility="private", mine=False, can_edit=False, can_make=False, can_see_source=False, is_sample=False)
+        assert view(no_owner, "site_owner") == dict(owner_handle=None, visibility="private", mine=True, can_edit=True, can_make=True, can_see_source=True, is_sample=False)
+        # without a viewer (a route not yet changed) the viewer keys are those of a guest
+        assert book_view(public, None, owners[public.owner_id])["can_edit"] is False
+
+        # is_sample: the sample PDF AND (no owner, or an owner whose role is owner)
+        a_hash = sorted(sample_hashes())[0]
+        sample_no_owner = _book(None, "public", pdf_hash=a_hash)
+        sample_of_site_owner = _book(people["site_owner"], "public", pdf_hash=a_hash)
+        sample_of_member = _book(people["writer"], "public", pdf_hash=a_hash)
+        assert book_view(sample_no_owner, None, None)["is_sample"] is True
+        assert book_view(sample_of_site_owner, None, people["site_owner"])["is_sample"] is True
+        assert book_view(sample_of_member, None, people["writer"])["is_sample"] is False
+        # a sample is readable by everyone who can read it, so its source is open to them
+        assert book_view(sample_of_site_owner, people["other"], people["site_owner"])["can_see_source"] is True
+        assert book_view(sample_of_member, people["other"], people["writer"])["can_see_source"] is False
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
+
+
+@needs_mongo
+def test_an_owner_who_is_not_the_books_owner_is_ignored(monkeypatch, tmp_path):
+    async def scenario():
+        from app.access import is_sample_book
+        from app.api.library import book_view
+        from app.samples import sample_hashes
+
+        people = await _people()
+        a_hash = sorted(sample_hashes())[0]
+        held_by_a_member = _book(people["writer"], "public", pdf_hash=a_hash)
+        ownerless = _book(None, "public", pdf_hash=a_hash)
+        # the site owner is not the owner of a member's book: they do not make it "the sample", and do not give it a handle
+        assert is_sample_book(held_by_a_member, people["site_owner"]) is False
+        view = book_view(held_by_a_member, people["other"], people["site_owner"])
+        assert view["is_sample"] is False and view["owner_handle"] is None and view["can_see_source"] is False
+        # a handle that belongs to someone else is never shown
+        assert book_view(held_by_a_member, None, people["other"])["owner_handle"] is None
+        assert book_view(held_by_a_member, None, people["writer"])["owner_handle"] == "writer"
+        # an ownerless sample stays the site's whoever is passed as its "owner"
+        assert is_sample_book(ownerless, people["other"]) is True
+        assert book_view(ownerless, None, people["other"])["owner_handle"] is None
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
+
+
+@needs_mongo
+def test_a_row_written_without_a_visibility_counts_as_public(monkeypatch, tmp_path):
+    async def scenario():
+        from app.access import books_for, is_private
+        from app.documents import LibraryBook, utcnow
+
+        people = await _people()
+        row = {
+            "title": "old row", "author": "", "original_filename": "", "pdf_hash": "o" * 64, "pdf_path": "/nonexistent.pdf",
+            "status": "parsed", "owner_id": str(people["writer"].id), "created_at": utcnow(), "updated_at": utcnow(),
+        }  # no "visibility" field
+        await LibraryBook.get_motor_collection().insert_one(row)
+        stored = await LibraryBook.find_one(LibraryBook.pdf_hash == "o" * 64)
+        assert is_private(stored) is False
+        for who in ("guest", "other", "writer", "site_owner"):
+            assert [b.title for b in await books_for(people[who], "public")] == ["old row"], who
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")

@@ -62,12 +62,17 @@ class LibraryBook(Document):
     section_count: int = 0
     parser: str = ""
     parse_job_id: Optional[str] = None
+    # Who owns the book (a user id as a string). None = a book from before accounts: only the site owner sees it
+    # until a migration gives it an owner. A private book is shown to its owner and the site owner only.
+    owner_id: Optional[str] = None
+    visibility: Literal["public", "private"] = "public"
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
         name = "library_books"
-        indexes = [pymongo.IndexModel([("pdf_hash", 1)], unique=True)]
+        # One person holds a PDF once; two people may hold the same PDF.
+        indexes = [pymongo.IndexModel([("owner_id", 1), ("pdf_hash", 1)], unique=True)]
 
 
 class BookSource(Document):
@@ -134,6 +139,9 @@ class Edition(Document):
     # Sum of the run times of this edition's jobs (the runner adds each job's time at its end), so
     # the pause between a stop and a resume does not count. 0 = not recorded (older editions).
     active_seconds: float = 0.0
+    # Which lane the run was made in, and the user id of the person who started it (None = before accounts).
+    lane: Optional[str] = None
+    started_by: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
     finished_at: Optional[datetime] = None
@@ -222,6 +230,8 @@ class GenerationJob(Document):
     message: str = "Queued"
     error: Optional[str] = None
     cancel_requested: bool = False
+    lane: Optional[str] = None
+    started_by: Optional[str] = None
     lease_owner: Optional[str] = None
     lease_expires_at: Optional[datetime] = None
     attempts: int = 0

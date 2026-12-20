@@ -57,9 +57,12 @@ export function withoutSigninParam(href: string): string {
 /** The longest `next` the server takes (it sends the person to `/` for a longer one). */
 export const MAX_NEXT_LENGTH = 512;
 
-/** Whether the page really moved to another path since the last look (the first look, on mount, is not a move). */
-export function pathMoved(previous: string, now: string): boolean {
-  return previous !== now;
+/**
+ * Whether the path-change effect closes the dialog: only when it is open and was opened on another path than the current one.
+ * A page that opens it on mount (also after a client move, where this effect runs after the page's own) opened it on the current path.
+ */
+export function dialogClosesOnPath(openedAt: string | null, pathname: string | null): boolean {
+  return openedAt !== null && openedAt !== pathname;
 }
 
 /** The page to come back to, kept short enough for the server: the path alone when path and query are too long, `/` when even the path is. */

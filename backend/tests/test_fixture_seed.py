@@ -129,7 +129,7 @@ def test_the_rows_are_what_the_server_writes_and_reads(seed, monkeypatch, tmp_pa
         made_session = await Session.get_motor_collection().find_one({})
         assert set(seeded) == set(made) and set(seeded_session) == set(made_session)
 
-    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_fixseed", COOKIE_SECURE="false")
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_fixseed", COOKIE_SECURE="false", OWNER_EMAIL="owner@example.test")
 
 
 # --- the insert path itself (sync pymongo, a throwaway database on the test MongoDB) ---
@@ -291,9 +291,114 @@ def test_a_reseed_keeps_the_sample_sessions_and_removes_strangers(seed, monkeypa
         _drop(db_name)
 
 
-def test_the_sample_rows_are_never_taken_out_before_they_are_put_back(seed):
-    """The reseed writes the people and sessions with an upsert and only then deletes what is not theirs: pinned on the source order."""
+def test_strangers_go_before_the_sample_rows_are_written_and_never_the_sample_ids(seed):
+    """The reseed removes every other person and session first (the unique email and handle indexes would refuse the upsert while a
+    stranger holds a sample email or handle), then upserts the two people and their sessions. The delete never matches the sample
+    ids, so the sample rows are not missing at any moment. Pinned on the source order and the filter."""
     source = SEED.read_text(encoding="utf-8")
     body = source[source.index("def insert(") :]
-    assert "replace_one" in body and body.index("replace_one") < body.index("delete_many({\"_id\"")
+    delete_users = body.index('db["users"].delete_many({"_id": {"$nin"')
+    delete_sessions = body.index('db["sessions"].delete_many({"_id": {"$nin"')
+    assert max(delete_users, delete_sessions) < body.index("replace_one")
     assert '"users"' not in source[source.index("COLLECTIONS = [") : source.index("]", source.index("COLLECTIONS = ["))]
+
+
+@needs_mongo
+def test_a_stranger_holding_a_sample_email_or_handle_does_not_stop_a_reseed(seed, monkeypatch, tmp_path, capsys):
+    import uuid
+
+    from bson import ObjectId
+    from pymongo import MongoClient
+
+    from test_preflight import MONGO_URL
+
+    db_name = f"ps_fixseed_{uuid.uuid4().hex[:8]}"
+    try:
+        target = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=True)
+        capsys.readouterr()
+        first = json.loads(target.read_text())
+        client = MongoClient(MONGO_URL, tz_aware=True)
+        try:
+            db = client[db_name]
+            # the sample people are gone from the database, so only strangers hold their names (as in a database that was mixed up)
+            db["users"].delete_many({})
+            # one stranger with a sample email, one with a sample handle (the unique indexes the server makes), one of them signed in
+            db["users"].create_index("email", unique=True)
+            db["users"].create_index("handle", unique=True)
+            by_email, by_handle = ObjectId(), ObjectId()
+            db["users"].insert_one({"_id": by_email, "email": "reader@example.test", "handle": "someone_else"})
+            db["users"].insert_one({"_id": by_handle, "email": "other@example.test", "handle": "sample_owner"})
+            db["sessions"].insert_one({"_id": "s" * 64, "user_id": str(by_email)})
+
+            again = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=True)  # used to fail with E11000
+            capsys.readouterr()
+            assert json.loads(again.read_text()) == first
+            people = {str(u["_id"]): (u["email"], u["handle"]) for u in db["users"].find()}
+            assert people == {
+                "5a3b00000000000000000001": ("owner@example.test", "sample_owner"),
+                "5a3b00000000000000000002": ("reader@example.test", "sample"),
+            }
+            assert db["sessions"].count_documents({}) == 2 and db["sessions"].count_documents({"_id": "s" * 64}) == 0
+        finally:
+            client.close()
+    finally:
+        _drop(db_name)
+
+
+# --- the books belong to Sample Owner; the old single-field PDF index goes (v0.4 step 2, task 9) ---
+
+
+def test_the_owner_id_the_books_get_is_the_id_of_sample_owner(seed):
+    users, _, _ = seed.people_and_sessions(NOW)
+    assert seed.SAMPLE_OWNER_ID == str(users[0]["_id"]) and users[0]["handle"] == "sample_owner"
+
+
+def _book_payload(tmp_path, *, private):
+    """Two tiny books as the TypeScript side sends them: the PDF source and a document without owner fields."""
+    books = []
+    for number in (1, 2):
+        pdf = tmp_path / f"book{number}.pdf"
+        pdf.write_bytes(b"%PDF-1.4 fixture " + str(number).encode())
+        doc = {"_id": f"{number:024x}", "title": f"Book {number}", "status": "parsed"}
+        if private and number == 2:
+            doc["visibility"] = "private"
+        books.append({"pdf_source": str(pdf), "doc": doc, "source": None})
+    return {"storage_dir": str(tmp_path / "storage"), "books": books}
+
+
+@needs_mongo
+def test_every_fixture_book_belongs_to_sample_owner_and_the_old_pdf_index_goes(seed, monkeypatch, tmp_path, capsys):
+    import uuid
+
+    from pymongo import MongoClient
+
+    from test_preflight import MONGO_URL
+
+    db_name = f"ps_fixseed_{uuid.uuid4().hex[:8]}"
+    try:
+        client = MongoClient(MONGO_URL, tz_aware=True)
+        try:
+            # a fixture database from before accounts: the old index, which would stop two people holding one PDF
+            client[db_name]["library_books"].create_index("pdf_hash", unique=True)
+            monkeypatch.setenv("MONGODB_URL", MONGO_URL)
+            monkeypatch.setenv("DB_NAME", db_name)
+            monkeypatch.setattr(seed, "SESSIONS_FILE", tmp_path / ".dev" / "fixture-sessions.json")
+            monkeypatch.setattr(seed, "FIXTURE_URL", MONGO_URL)
+            monkeypatch.setattr(seed, "FIXTURE_DB", db_name)
+            seed.insert(_book_payload(tmp_path, private=True))
+            capsys.readouterr()
+            rows = list(client[db_name]["library_books"].find().sort("title"))
+            assert [r["owner_id"] for r in rows] == ["5a3b00000000000000000001"] * 2
+            assert [r["visibility"] for r in rows] == ["public", "private"]
+            keys = [v["key"] for v in client[db_name]["library_books"].index_information().values() if v.get("unique")]
+            assert [("pdf_hash", 1)] not in keys
+            # so another person can hold the same PDF now
+            client[db_name]["library_books"].insert_one({**rows[0], "_id": __import__("bson").ObjectId(), "owner_id": "5a3b00000000000000000002"})
+            # and a second run (the old index is already gone) works too
+            seed.insert(_book_payload(tmp_path, private=False))
+            capsys.readouterr()
+            assert [r["visibility"] for r in client[db_name]["library_books"].find().sort("title")] == ["public", "public"]
+        finally:
+            client.close()
+    finally:
+        _drop(db_name)

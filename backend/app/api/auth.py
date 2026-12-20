@@ -22,7 +22,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.responses import RedirectResponse
 
-from app import access, accounts, google
+from app import access, accounts, deletion, google
 from app.documents import AuthFlow, User, as_utc, utcnow
 from app.sessions import (
     clear_session_cookie,
@@ -220,6 +220,28 @@ async def update_profile(body: ProfileBody, request: Request, response: Response
 async def sign_out(request: Request, response: Response) -> dict:
     """End this browser's session and drop the cookie. A guest gets the same answer."""
     await end_session(request.cookies.get(session_cookie_name()))
+    clear_session_cookie(response)
+    response.headers["Cache-Control"] = "no-store"
+    return {"ok": True}
+
+
+class DeleteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    handle: str
+
+
+@router.post("/delete")
+async def delete_me(body: DeleteBody, request: Request, response: Response) -> dict:
+    """Delete the signed-in person's account: their books with everything that hangs on them, their sessions and the
+    person. The person types their handle to confirm. The owner account is not deleted here: the stored role is
+    what is checked, so a row that was ever the owner's is never lost by mistake."""
+    user = access.require_user(await access.current_user(request))
+    if user.role == "owner":
+        raise HTTPException(status_code=409, detail="The owner account can't be deleted here.")
+    if accounts.normalize_handle(body.handle) != user.handle:
+        raise HTTPException(status_code=422, detail="Type your handle to confirm.")
+    await deletion.delete_account(user)
     clear_session_cookie(response)
     response.headers["Cache-Control"] = "no-store"
     return {"ok": True}

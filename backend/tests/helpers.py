@@ -45,6 +45,16 @@ async def sign_in(user) -> str:
     return await create_session(str(user.id), utcnow())
 
 
+async def owner_client(app, *, origin: Optional[str] = ORIGIN) -> httpx.AsyncClient:
+    """A client signed in as the sample owner (made here). The test must run with ``OWNER_EMAIL`` set to the
+    owner's address (``owner@example.test``), or the person is only a member and cannot make manga."""
+    from app.access import is_site_owner
+
+    user = await make_user("owner")
+    assert is_site_owner(user), "set OWNER_EMAIL=owner@example.test for this test, or the sample owner is only a member"
+    return api_client(app, token=await sign_in(user), origin=origin)
+
+
 def run_scenario(monkeypatch, tmp_path, scenario, *, prefix: str = "ps_test", **env) -> None:
     """Run ``scenario()`` (an async function with no arguments) against a throwaway database.
 

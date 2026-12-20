@@ -11,13 +11,17 @@ Run with the backend venv, never directly against a real database:
 The target is the disposable MongoDB on 127.0.0.1:27018 / "ps_frontend_fixture", or
 a private "launch_t5*" database on another local port. Anything else is refused.
 
+Every book belongs to Sample Owner (`owner_id`, the id below); a book document may say `"visibility": "private"`, else it is
+public. A database seeded before accounts has the old unique index on `pdf_hash` alone: `insert` drops it (the server
+makes the (owner, hash) index when it starts).
+
 Besides the books, `insert` writes two signed-in people (Sample Owner, Sample Reader) with a session each, and
 the two cookie tokens go to `.dev/fixture-sessions.json` at the repository root (mode 600, git-ignored), for
 the look scripts (scripts/look/session.mjs). The people and sessions are built from the backend's own code
 (`app.sessions`, `app.dev_session`), so the server can load them. A reseed keeps the two people and their two sessions (same ids, same tokens: the tokens in
 the file are reused when it holds both, else fresh ones are made and the file is written), so a browser that is signed in
-stays signed in across a reseed; every other user and session is removed. The sample sessions are never missing, not even
-for a moment: they are written (an upsert) before anything else is taken away.
+stays signed in across a reseed; every other user and session is removed first (a stranger holding a sample email or handle
+would stop the upsert), and the sample ids are never among what is removed, so a kept sample session is never missing.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ SESSIONS_FILE = REPO / ".dev" / "fixture-sessions.json"
 # The fixture stack is always local http, so its session cookie has the plain name that the dev tool also
 # writes for local http (never the __Host- name that a secure server uses).
 FIXTURE_COOKIE = "ps_session"
+SAMPLE_OWNER_ID = "5a3b00000000000000000001"  # Sample Owner: `people_and_sessions` gives them this id
 COLLECTIONS = [
     "library_books",
     "book_sources",
@@ -169,6 +174,7 @@ def write_private(path: Path, text: str) -> None:
 def insert(payload: dict) -> None:
     from bson import ObjectId
     from pymongo import MongoClient
+    from pymongo.errors import OperationFailure
 
     url = os.environ.get("MONGODB_URL", FIXTURE_URL)
     name = os.environ.get("DB_NAME", FIXTURE_DB)
@@ -187,6 +193,12 @@ def insert(payload: dict) -> None:
     db = client[name]
     for collection in COLLECTIONS:
         db[collection].delete_many({})
+    # A fixture database from before accounts holds the old index (one book per PDF hash); with it two people could not
+    # hold the same PDF. The server makes the new one (owner, hash) when it starts. Only here: the target was checked above.
+    try:
+        db["library_books"].drop_index("pdf_hash_1")
+    except OperationFailure:  # no such index: a fresh database, or one that was seeded after this change
+        pass
 
     counts: dict[str, int] = {}
     for book in payload["books"]:
@@ -198,7 +210,9 @@ def insert(payload: dict) -> None:
         target = pdf_dir / f"{pdf_hash}.pdf"
         if not target.exists():
             target.write_bytes(raw)
-        book["doc"].update({"pdf_hash": pdf_hash, "pdf_path": str(target)})
+        # every book is Sample Owner's (their id is fixed); a document may ask to be private, the rest are public
+        book["doc"].update({"pdf_hash": pdf_hash, "pdf_path": str(target), "owner_id": SAMPLE_OWNER_ID})
+        book["doc"].setdefault("visibility", "public")
 
     def put(collection: str, doc: dict) -> None:
         doc = _dates(doc, now)
@@ -214,16 +228,17 @@ def insert(payload: dict) -> None:
         for doc in payload.get(collection, []):
             put(collection, doc)
 
-    # The two sample people and their sessions: written first (an upsert by id, so each row is replaced in one step and is
-    # never missing), and only then is anything else taken away. The tokens in the file are reused when it holds both.
+    # The two sample people and their sessions. Every other person and session goes FIRST: a stranger that holds a sample email or
+    # handle would make the upsert fail (the unique indexes). The delete never matches the sample ids, so a sample session that is
+    # kept (the tokens in the file are reused when it holds both) is never missing, not even for a moment.
     kept = reusable_tokens(SESSIONS_FILE) if name == FIXTURE_DB else None  # a private launch_t5* database has no token file
     users, sessions, tokens = people_and_sessions(now, kept)
+    db["users"].delete_many({"_id": {"$nin": [row["_id"] for row in users]}})
+    db["sessions"].delete_many({"_id": {"$nin": [row["_id"] for row in sessions]}})
     for row in users:
         db["users"].replace_one({"_id": row["_id"]}, row, upsert=True)
     for row in sessions:
         db["sessions"].replace_one({"_id": row["_id"]}, row, upsert=True)
-    db["users"].delete_many({"_id": {"$nin": [row["_id"] for row in users]}})
-    db["sessions"].delete_many({"_id": {"$nin": [row["_id"] for row in sessions]}})
     counts["users"] = len(users)
     counts["sessions"] = len(sessions)
     if name == FIXTURE_DB:

@@ -19,6 +19,7 @@ from bson import ObjectId
 from pymongo import ReturnDocument
 
 from app.db import init_db
+from app.deletion import sweep_leftovers
 from app.documents import Edition, GenerationJob, JobEvent, RunnerHeartbeat, utcnow
 from app.settings import get_settings
 
@@ -30,6 +31,10 @@ MAX_EVENTS = 200
 
 class JobCancelled(Exception):
     pass
+
+
+class BookGone(Exception):
+    """The book or the edition of the job was deleted. The job ends quietly: nothing is written for it."""
 
 
 class ProviderStop(Exception):
@@ -174,6 +179,8 @@ async def execute(job: GenerationJob) -> None:
         else:
             status, message = await run_generate_job(ctx)
         outcome = (status, message, None)
+    except BookGone:
+        outcome = ("cancelled", "The book was deleted.", None)
     except JobCancelled:
         outcome = ("cancelled", "Cancelled", None)
         if job.kind == "generate":
@@ -194,6 +201,7 @@ async def execute(job: GenerationJob) -> None:
         stop.set()
         await beat
     await add_active_time(job)
+    await sweep_leftovers(job)  # a write that was already on its way may have outlived the book
     await finish(job.id, *outcome)
 
 

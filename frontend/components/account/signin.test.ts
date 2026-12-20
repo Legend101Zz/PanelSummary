@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { MAX_NEXT_LENGTH, currentNext, nextForSignIn, noticeAfterMove, pathMoved, signinResult, withoutSigninParam } from "./signin";
+import { MAX_NEXT_LENGTH, currentNext, dialogClosesOnPath, nextForSignIn, noticeAfterMove, signinResult, withoutSigninParam } from "./signin";
 
-describe("pathMoved (the sign-in dialog closes on a real move, not on mount)", () => {
-  it("is false for the same path (the look on mount) and true for another", () => {
-    expect(pathMoved("/upload", "/upload")).toBe(false);
-    expect(pathMoved("/", "/settings")).toBe(true);
-    expect(pathMoved("/books/a", "/books/b")).toBe(true);
+describe("dialogClosesOnPath (the sign-in dialog belongs to the path it was opened on)", () => {
+  it("does not close a dialog that was opened on this very path (a page that opens it on mount, also after a client move)", () => {
+    expect(dialogClosesOnPath("/upload", "/upload")).toBe(false);
+    expect(dialogClosesOnPath("/books/b", "/books/b")).toBe(false);
+  });
+  it("closes a dialog that was opened on another path (Back, Forward, a link)", () => {
+    expect(dialogClosesOnPath("/", "/settings")).toBe(true);
+    expect(dialogClosesOnPath("/books/a", "/books/b")).toBe(true);
+    expect(dialogClosesOnPath("/books/a", null)).toBe(true);
+  });
+  it("has nothing to close when no dialog is open", () => {
+    expect(dialogClosesOnPath(null, "/")).toBe(false);
+    expect(dialogClosesOnPath(null, null)).toBe(false);
   });
 });
 

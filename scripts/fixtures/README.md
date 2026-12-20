@@ -22,6 +22,7 @@ backend/.venv/bin/python scripts/fixtures/seed_states.py \
   (renderer 0.6.0 changed the output). The script then prints a note, and the panel and text geometry of those pages comes
   from today's renderer (an approximation). `--verify-render` makes a difference an error.
 - `--plan-review auto` (default) adds the `awaiting_plan_review` book only when the backend knows that status (track S1).
+- Every book belongs to Sample Owner (`owner@example.test`, handle `sample_owner`, the only person in the database, written under the fixed id `5a3b00000000000000000001`); the installed sample is public and one fixture book is private. The script runs the install as that person, so a stack that reads this database must start with `OWNER_EMAIL=owner@example.test` for Sample Owner to be the site owner. It writes no sign-in session.
 - Run it again to reset. The ids are stable, so URLs survive a re-seed (the installed sample gets a new id).
 - The script writes `states.md` and `states.json` (book id, state, URL) to `--out` and prints the table.
 

@@ -1,17 +1,26 @@
 """Who is asking, and what they may do.
 
 ``current_user`` works as a FastAPI dependency and can be called directly. The ``require_*`` rules are
-plain functions called inside handlers. The role is the one stored on the person; the owner address
-setting is only used when someone signs up.
+plain functions called inside handlers.
+
+The site owner is a person whose stored role is "owner" AND whose email still equals the owner address
+setting: a stored owner whose address no longer matches is a member, and with no owner address nobody is the
+site owner.
+
+Below the person rules come the book rules (pure functions of a book and a person: who may read, edit, start a
+run and see the source) and then the loaders that apply them and answer 401, 403 or 404 (404 for anything the
+person may not even read, so a private book is never confirmed to exist).
 """
 
 from __future__ import annotations
 
-from typing import Optional
+import re
+from typing import Literal, Optional
 
 from fastapi import HTTPException, Request
 
-from app.documents import User, utcnow
+from app.accounts import effective_role
+from app.documents import Edition, GenerationJob, LibraryBook, User, utcnow
 from app.sessions import session_cookie_name, session_user
 
 _CACHE = "session_user"
@@ -28,11 +37,11 @@ async def current_user(request: Request) -> Optional[User]:
 
 
 def is_site_owner(user: Optional[User]) -> bool:
-    return user is not None and user.role == "owner"
+    return user is not None and effective_role(user) == "owner"
 
 
 def can_make(user: Optional[User]) -> bool:
-    return user is not None and user.role == "owner"
+    return is_site_owner(user)
 
 
 def require_user(user: Optional[User]) -> User:
@@ -53,3 +62,121 @@ def require_site_owner(user: Optional[User]) -> User:
     if not is_site_owner(user):
         raise HTTPException(status_code=404, detail="Not found")
     return user
+
+
+# --- the book rules: pure ---
+
+
+def is_private(book: LibraryBook) -> bool:
+    """A book with no owner is private (to the site owner) whatever its visibility says."""
+    return book.owner_id is None or book.visibility == "private"
+
+
+def owns(book: LibraryBook, user: Optional[User]) -> bool:
+    """The site owner also owns the books that have no owner yet."""
+    if user is None:
+        return False
+    return book.owner_id == str(user.id) or (book.owner_id is None and is_site_owner(user))
+
+
+def can_read(book: LibraryBook, user: Optional[User]) -> bool:
+    return not is_private(book) or owns(book, user) or is_site_owner(user)
+
+
+def can_edit(book: LibraryBook, user: Optional[User]) -> bool:
+    return owns(book, user) or is_site_owner(user)
+
+
+def can_start_run(book: LibraryBook, user: Optional[User]) -> bool:
+    return can_edit(book, user) and can_make(user)
+
+
+def can_see_source(book: LibraryBook, user: Optional[User], *, is_sample: bool) -> bool:
+    return can_edit(book, user) or (is_sample and can_read(book, user))
+
+
+def is_sample_book(book: LibraryBook, owner: Optional[User]) -> bool:
+    """The sample PDF, held by the site (no owner, or an owner whose role is owner). A member's own copy of the
+    same PDF is not "the sample". An `owner` who is not the book's owner is ignored (treated as no owner)."""
+    if owner is not None and str(owner.id) != book.owner_id:
+        owner = None
+    from app.samples import sample_hashes  # local import: samples reads the files of the sample on first use
+
+    return book.pdf_hash in sample_hashes() and (book.owner_id is None or is_site_owner(owner))
+
+
+# --- the book rules: loaders ---
+
+_OBJECT_ID = re.compile(r"[0-9a-f]{24}")
+
+
+async def _get(model, object_id: str):
+    if not _OBJECT_ID.fullmatch(object_id or ""):
+        return None
+    return await model.get(object_id)
+
+
+def _check_write(book: LibraryBook, user: Optional[User]) -> None:
+    """The book is already known to be readable by this person."""
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sign in first.")
+    if not can_edit(book, user):
+        raise HTTPException(status_code=403, detail="This manga belongs to someone else.")
+
+
+async def book_for_read(book_id: str, user: Optional[User]) -> LibraryBook:
+    book = await _get(LibraryBook, book_id)
+    if book is None or not can_read(book, user):
+        raise HTTPException(status_code=404, detail="Book not found")
+    return book
+
+
+async def book_for_write(book_id: str, user: Optional[User]) -> LibraryBook:
+    book = await book_for_read(book_id, user)
+    _check_write(book, user)
+    return book
+
+
+async def _edition_and_book(edition_id: str, user: Optional[User]) -> tuple[Edition, LibraryBook]:
+    edition = await _get(Edition, edition_id)
+    book = await _get(LibraryBook, edition.book_id) if edition is not None else None
+    if edition is None or book is None or not can_read(book, user):
+        raise HTTPException(status_code=404, detail="Edition not found")
+    return edition, book
+
+
+async def edition_for_read(edition_id: str, user: Optional[User]) -> tuple[Edition, LibraryBook]:
+    return await _edition_and_book(edition_id, user)
+
+
+async def edition_for_write(edition_id: str, user: Optional[User]) -> tuple[Edition, LibraryBook]:
+    edition, book = await _edition_and_book(edition_id, user)
+    _check_write(book, user)
+    return edition, book
+
+
+async def job_for_read(job_id: str, user: Optional[User]) -> GenerationJob:
+    job = await _get(GenerationJob, job_id)
+    book = await _get(LibraryBook, job.book_id) if job is not None else None
+    if job is None or book is None or not can_read(book, user):
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+async def require_source(book: LibraryBook, user: Optional[User]) -> None:
+    """The source text and the source PDF pages: the book's editors, and for a sample everyone who can read it."""
+    owner = await _get(User, book.owner_id) if book.owner_id else None
+    if not can_see_source(book, user, is_sample=is_sample_book(book, owner)):
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+async def books_for(user: Optional[User], scope: Literal["mine", "public"]) -> list[LibraryBook]:
+    """Newest first. "public": every public book that has an owner. "mine": the person's own books, the site
+    owner's also those with no owner; a guest has none, so a guest gets the public list."""
+    if scope == "public" or user is None:
+        query: dict = {"owner_id": {"$ne": None}, "visibility": {"$ne": "private"}}
+    elif is_site_owner(user):
+        query = {"$or": [{"owner_id": str(user.id)}, {"owner_id": None}]}
+    else:
+        query = {"owner_id": str(user.id)}
+    return await LibraryBook.find(query).sort("-created_at").to_list()

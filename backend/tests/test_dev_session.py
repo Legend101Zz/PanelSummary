@@ -150,7 +150,7 @@ def test_makes_a_working_session_locally(monkeypatch, tmp_path):
         again = await make_dev_session("owner")  # the same person, a new session
         assert again != token and await User.find_all().count() == 2 and await Session.find_all().count() == 3
 
-    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_devsession", COOKIE_SECURE="false")
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_devsession", COOKIE_SECURE="false", OWNER_EMAIL="owner@example.test")
 
 
 @needs_mongo
