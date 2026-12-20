@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Response
+from typing import Optional
 
-from app import samples
+from fastapi import APIRouter, Depends, HTTPException, Response
+
+from app import access, samples
+from app.access import current_user
+from app.documents import User
 
 router = APIRouter()
 
 
 @router.get("/samples")
 async def list_samples() -> list[dict]:
+    """Open to everyone, and the same answer for everyone: whether the sample is installed, and the ids of the
+    book and edition only when that copy is public."""
     out = []
     for sample_id in samples.list_sample_ids():
         info = samples.sample_info(sample_id)
@@ -20,10 +26,12 @@ async def list_samples() -> list[dict]:
 
 
 @router.post("/samples/{sample_id}")
-async def install_sample(sample_id: str) -> dict:
+async def install_sample(sample_id: str, user: Optional[User] = Depends(current_user)) -> dict:
+    """Only the site owner installs. The sample becomes the owner's public book, which everyone may read."""
+    user = access.require_site_owner(user)
     if samples.sample_info(sample_id) is None:
         raise HTTPException(status_code=404, detail="No such sample")
-    return await samples.install_sample(sample_id)
+    return await samples.install_sample(sample_id, user)
 
 
 @router.get("/samples/{sample_id}/preview")
