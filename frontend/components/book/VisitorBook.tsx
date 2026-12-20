@@ -50,7 +50,7 @@ export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, 
   const sectionTitles = Object.fromEntries(book.sections.map((s) => [s.id, s.title]));
   const gridState: BookPageState = state === "reading" || state === "loading" ? "drawing" : state;
   return (
-    <main id="main" className={styles.main} data-state={state} data-view="visitor">
+    <main id="main" className={styles.main} data-state={state} data-page="visitor">
       <BookHero book={book} edition={edition} state={state} coverSvg={coverSvg} madeBy={{ handle: book.owner_handle }}>
         {canRead ? (
           <div className={styles.actions}>

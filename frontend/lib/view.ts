@@ -4,8 +4,11 @@
 //
 // THE SAFETY RULE: the remembered view sizes empty space and nothing else. No control, no word and no
 // data ever comes from it. Controls appear only once /auth/me has answered (useMe / useCanMake).
-// React code never reads data-view or the key; a test fails when anything outside this file, me.tsx,
-// api.ts and the root layout names them.
+// React code never reads data-view or the key. A source test (view.test.ts) fails when any other file
+// names ps-view or data-view in any quoting, reads a dataset "view" (dot, optional chaining, bracket or
+// destructuring), or names anything exported here, except the one name each of me.tsx (rememberView),
+// api.ts (forgetView) and the root layout (VIEW_SCRIPT) needs. It reads source text only: it cannot see
+// a key built at run time, so reviews still look for that.
 
 import type { MeData } from "@/lib/me";
 
@@ -71,6 +74,6 @@ export function forgetView(storage?: Storage | null, root?: Element | null): voi
 
 /**
  * The blocking script for <head> of the root layout, run with the theme script. It sets data-view before
- * the first paint. Keep it tiny and keep the try/catch: storage can throw. Anything but maker or member is guest.
+ * the first paint. Keep it tiny and keep the try/catch: storage can throw. It is wrapped in a function so it leaves no global holding the stored string. Anything but maker or member is guest.
  */
-export const VIEW_SCRIPT = `try{var v=localStorage.getItem("${VIEW_KEY}");document.documentElement.setAttribute("data-view",v==="maker"||v==="member"?v:"guest")}catch(e){document.documentElement.setAttribute("data-view","guest")}`;
+export const VIEW_SCRIPT = `(function(){try{var v=localStorage.getItem("${VIEW_KEY}");document.documentElement.setAttribute("data-view",v==="maker"||v==="member"?v:"guest")}catch(e){document.documentElement.setAttribute("data-view","guest")}})()`;

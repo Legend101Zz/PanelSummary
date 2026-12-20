@@ -308,10 +308,10 @@ for (const who of ["guest", "member"]) {
 
       // ---- the public book page, and the stopped book's page
       await go(page, `/books/${HAPPY}`);
-      check((await page.locator('main[data-view="visitor"]').count()) === 1, t("the book page is the reader's view"));
+      check((await page.locator('main[data-page="visitor"]').count()) === 1, t("the book page is the reader's view"));
       await visitorScreen(page, t("the public book page"), "main", `book-${sz}`, { fullPage: true });
       await go(page, `/books/${S}`);
-      check((await page.locator('main[data-view="visitor"]').count()) === 1, t("the stopped book's page is the reader's view"));
+      check((await page.locator('main[data-page="visitor"]').count()) === 1, t("the stopped book's page is the reader's view"));
       await visitorScreen(page, t("the stopped book's page"), "main", `book-stopped-${sz}`, { fullPage: true });
 
       // ---- the reader: a drawn page, the Sources drawer, the stopped book, FIN
