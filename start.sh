@@ -23,18 +23,21 @@
 # ============================================================
 set -euo pipefail
 
-# The Google sign-in values go ONLY into the API process. Take them out of this script's environment before
+# The Google sign-in values go ONLY into the API process, and the MiniMax key ONLY into the real agent worker. Take them out of this script's environment before
 # anything is started (mongod, installs and the other services all inherit what is exported here), keep them
 # in plain shell variables, and hand them to the API alone further down. The Keychain fallback is further down too.
 # A name the caller had already exported would stay exported when it is assigned below (zsh keeps the flag), and every child would
-# inherit the secret: so the three names are unset first. `allexport` (from a ~/.zshenv, say) would export every variable this script
+# inherit the secret: so the names are unset first. `allexport` (from a ~/.zshenv, say) would export every variable this script
 # assigns, the Keychain values too: it is switched off. Both are off or unset by default; this makes them so.
 unsetopt allexport
-unset SIGNIN_ID SIGNIN_SECRET SIGNIN_OWNER
+# The MiniMax key is treated the same way: the caller's value is kept in a plain variable and the exported name is removed, so
+# mongod, the installs and every other child never see it; only the agent worker is handed it, explicitly, further down.
+unset SIGNIN_ID SIGNIN_SECRET SIGNIN_OWNER MINIMAX_KEY MINIMAX_FROM_ENV
 SIGNIN_ID="${GOOGLE_CLIENT_ID:-}"
 SIGNIN_SECRET="${GOOGLE_CLIENT_SECRET:-}"
 SIGNIN_OWNER="${OWNER_EMAIL:-}"
-unset GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OWNER_EMAIL
+MINIMAX_FROM_ENV="${MINIMAX_API_KEY:-}"
+unset GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OWNER_EMAIL MINIMAX_API_KEY
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 DEV="$ROOT/.dev"
@@ -80,7 +83,7 @@ wait_url() {
 # instead of the real one. It makes no model call, so no MiniMax key is looked up, read or passed on.
 REPLAY_PKG="${PANELSUMMARY_REPLAY_WORKER:-}"
 MINIMAX_KEY=""
-[[ -z "$REPLAY_PKG" ]] && MINIMAX_KEY="${MINIMAX_API_KEY:-}"
+[[ -z "$REPLAY_PKG" ]] && MINIMAX_KEY="$MINIMAX_FROM_ENV"
 if [[ -z "$REPLAY_PKG" && -z "$MINIMAX_KEY" && -f "$ROOT/backend/.env" ]]; then
   MINIMAX_KEY="$(grep -E '^MINIMAX_API_KEY=' "$ROOT/backend/.env" | head -1 | cut -d= -f2- | tr -d '"'"'"' ')"
 fi
@@ -145,7 +148,7 @@ elif ! port_busy "$WORKER_PORT"; then
 fi
 wait_url "http://127.0.0.1:$WORKER_PORT/readyz" 60 || fail "Agent worker not ready (see .dev/logs/worker.log)"
 ok "Agent worker ready"
-unset MINIMAX_KEY
+unset MINIMAX_KEY MINIMAX_FROM_ENV
 
 # --- Google sign-in values (API only) ---------------------------------------------
 # An environment value that is not empty wins; an empty or unset one is looked up in the Keychain.
