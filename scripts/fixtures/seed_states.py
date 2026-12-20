@@ -45,7 +45,6 @@ BOOKS = REPO / "scripts" / "acceptance" / "books"
 SAMPLE_DIR = BACKEND / "samples" / "andersen"
 TSX = REPO / "apps" / "agent-worker" / "node_modules" / ".bin" / "tsx"
 RENDER_HELPER = Path(__file__).resolve().parent / "render_export_pages.ts"
-DEFAULT_EXPORTS = Path("/Volumes/Mrigesh SSD/Book-Reel-scratch/launch")
 ALLOWED_PREFIXES = ("v02_", "fixture_")
 COLLECTIONS = ["library_books", "book_sources", "editions", "edition_artifacts", "edition_pages", "generation_jobs"]
 FAR_FUTURE = datetime(2099, 1, 1, tzinfo=timezone.utc)
@@ -484,7 +483,7 @@ def main() -> None:
     parser.add_argument("--mongo-url", default=None, help="default: mongodb://127.0.0.1:$PANELSUMMARY_MONGO_PORT (local only)")
     parser.add_argument("--storage", default=os.environ.get("STORAGE_DIR") or str(REPO / "storage"), help="storage directory the API serves PDFs from")
     parser.add_argument("--web", default=None, help="web base URL for the table, for example http://127.0.0.1:3270 (never port 3000)")
-    parser.add_argument("--exports", default=str(DEFAULT_EXPORTS), help='saved run exports, or "none" to use only the committed Andersen run')
+    parser.add_argument("--exports", default=os.environ.get("SEED_EXPORTS_DIR", "none"), help='saved run exports, or "none" to use only the committed Andersen run')
     parser.add_argument("--verify-render", action="store_true", help="stop if today's renderer does not reproduce a saved export page byte for byte")
     parser.add_argument("--out", default=str(REPO / ".dev" / "fixtures"), help="directory for the state table (states.md, states.json)")
     parser.add_argument("--plan-review", choices=["auto", "yes", "no"], default="auto", help="seed the awaiting_plan_review book; auto = only if the backend knows that status")

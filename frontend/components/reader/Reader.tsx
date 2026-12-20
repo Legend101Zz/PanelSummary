@@ -42,8 +42,6 @@ import { transcript } from "./transcript";
 import { useStageGestures } from "./gestures";
 import styles from "./reader.module.css";
 
-/** The edition could not be loaded: the screen adds what to do (only the person who runs the site is told to check the server). */
-
 type Mode = "page" | "panel";
 type Zoom = { z: number; cx: number; cy: number };
 /** Zoom 1 is the resting view; cy 0 asks for the top of the page, which centres a page that fits. */

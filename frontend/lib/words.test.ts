@@ -353,6 +353,7 @@ describe("words for a hosted site", () => {
     const { ACCOUNT } = await import("./words");
     expect(ACCOUNT.deleteButton).toBe("Delete account…");
     expect(ACCOUNT.ownerCantDelete).toBe("The owner account can't be deleted here.");
+    expect(ACCOUNT.sampleCantDelete).toBe("This account holds the site's sample book, so it can't be deleted here.");
     expect(ACCOUNT.deleteTitle).toBe("Delete your account?");
     expect(ACCOUNT.deleteBody).toBe("This deletes your account and the manga you made. You can't undo this.");
     expect(ACCOUNT.deleteField("sample")).toBe("Type @sample to confirm");

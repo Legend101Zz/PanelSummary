@@ -240,13 +240,13 @@ function HandleField({ user, refresh }: { user: MeUser; refresh: () => Promise<v
 }
 
 /**
- * "Delete account…" and its dialog. Only where the server says the account may be deleted (`canDelete`): for the owner account the
- * button is not there, and a line says why. The dialog is the page's only one: it is never opened over another.
+ * "Delete account…" and its dialog. Only where the server says the account may be deleted (`canDelete`): where it may not (the owner account, or a member
+ * who holds the site's sample book) the button is not there, and a line says which. The dialog is the page's only one: it is never opened over another.
  */
 function DeleteAccount({ user, canDelete, refresh }: { user: MeUser; canDelete: boolean; refresh: () => Promise<void> }) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
-  if (!canDelete) return <p className={styles.hint}>{ACCOUNT.ownerCantDelete}</p>;
+  if (!canDelete) return <p className={styles.hint}>{user.role === "owner" ? ACCOUNT.ownerCantDelete : ACCOUNT.sampleCantDelete}</p>;
   return (
     <div className={styles.deleteRow}>
       <Button

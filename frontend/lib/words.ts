@@ -761,6 +761,8 @@ export const ACCOUNT = {
   deleteButton: "Delete account…",
   /** In place of the button for the owner account. */
   ownerCantDelete: "The owner account can't be deleted here.",
+  /** In place of the button for a member who holds the site's sample book (the server's 409 sentence). */
+  sampleCantDelete: "This account holds the site's sample book, so it can't be deleted here.",
   deleteTitle: "Delete your account?",
   deleteBody: "This deletes your account and the manga you made. You can't undo this.",
   deleteField: (handle: string): string => `Type @${handle} to confirm`,

@@ -240,7 +240,7 @@ async function visitorScreen(page, tag, scope, name, opts = {}) {
 }
 
 /** The three "not here" screens of the app: the book page's, the source viewer's and the reader's. */
-const NOT_HERE_WORDS = ["This manga is not here.", "This page is not here.", "This edition does not exist."];
+const NOT_HERE_WORDS = ["This manga is not here.", "This page is not here."];
 const NOTHING_ID = "000000000000000000000000";
 
 /**

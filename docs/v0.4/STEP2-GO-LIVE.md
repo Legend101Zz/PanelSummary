@@ -339,8 +339,8 @@ the restart lets people sign straight back in under the old setting (see "Changi
 
 - The shelf shows one stand, "Public manga", and only public books. No book that the owner made private is there.
 - A private book's address (use an id from the list in step 1) shows the same screen as an address that is not there:
-  the book page says "This manga is not here.", its reader says "This edition does not exist." and its source viewer
-  says "This page is not here." None names the book.
+  the book page says "This manga is not here.", its reader says "This manga is not here." (with "Check the link, or go to
+  your shelf." and a "Go to my shelf" link) and its source viewer says "This page is not here." None names the book.
 - `/api/books/<a private book's id>` answers 404, and so do `/api/editions/<its edition id>` and `/api/jobs/<its job id>`
   (the ids from the lookup above).
 - `/api/docs` answers 404.
@@ -407,7 +407,10 @@ If you end the sessions before the restart, anyone who was just signed out can s
   only at their next sign-in. Do the steps in the order above.
   **The books do not move.** They stay with the old owner's row, so the new owner's shelf is empty (the new owner can
   still open and edit them, but they are not "theirs"), and the sample stops being the sample. After the new owner has signed
-  in (item 5 above), move them by hand. Look up the two ids (use the 24-character hex inside `ObjectId("...")`):
+  in (item 5 above), move the books by hand, **first**: before the new owner installs the sample or adds a PDF. Each owner
+  may hold one copy of each PDF (a unique index on the owner and the PDF hash). If the new owner already holds a copy of a
+  PDF that the old row also holds, the move stops part-way at that book, with a duplicate-key error. Mongo does not undo
+  the books it had already moved. Look up the two ids (use the 24-character hex inside `ObjectId("...")`):
 
   ```js
   db.users.find({ email: "<the old address, in lower case>" }, { _id: 1 })
@@ -418,10 +421,13 @@ If you end the sessions before the restart, anyone who was just signed out can s
 
   ```js
   db.library_books.updateMany({ owner_id: "<the old row's hex id>" }, { $set: { owner_id: "<the new row's hex id>" } })
-  db.library_books.distinct("owner_id")
+  db.library_books.countDocuments({ owner_id: "<the old row's hex id>" })
   ```
 
-  The second answer must be exactly one value: the new row's id. The new owner's "My shelf" now shows the books.
+  The second answer must be `0`: the old row owns no book. The new owner's "My shelf" now shows the books.
+  **If the move stopped part-way,** the second answer is more than `0`. The books left are the ones whose PDF the new owner
+  also holds. Move or delete the new owner's duplicate copy of each,
+  then run the `updateMany` again and repeat the check.
   **Do not delete the old account until its shelf is empty.** If it still owns books, its deletion takes them with it. The
   server refuses to delete an account that still owns the installed sample, but not one that owns only other books.
 - **`SIGNUP_MODE` goes from `open` to `owner`.** The same order. Ending the sessions removes the members' sessions too;

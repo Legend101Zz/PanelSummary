@@ -434,3 +434,10 @@ def test_a_copy_of_a_pdf_with_extra_bytes_is_a_second_book_with_its_own_hash(see
             client.close()
     finally:
         _drop(db_name)
+
+
+def test_fixture_files_hold_no_machine_path():
+    repo = Path(__file__).resolve().parents[2]
+    for rel in ("scripts/fixtures/seed_states.py", "scripts/fixtures/README.md"):
+        text = (repo / rel).read_text()
+        assert "/Volumes/" not in text and "/Users/" not in text, rel
