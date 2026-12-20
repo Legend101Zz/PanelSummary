@@ -459,6 +459,15 @@ def _holds_machine_path(path: Path) -> bool:
     return any(pattern in data for pattern in MACHINE_PATHS)
 
 
+def test_every_scanned_script_folder_exists_and_holds_a_file():
+    repo = Path(__file__).resolve().parents[2]
+    for rel in SCANNED_SCRIPT_DIRS:
+        folder = repo / rel
+        assert folder.is_dir(), f"{rel} is scanned for machine paths but is not a folder: was it moved or mistyped?"
+        held = [name for _root, _dirs, names in os.walk(folder) for name in names]
+        assert held, f"{rel} is scanned for machine paths but holds no file"
+
+
 def test_scripts_hold_no_machine_path():
     repo = Path(__file__).resolve().parents[2]
     files = list(_script_files(repo))
