@@ -74,8 +74,10 @@ const W = {
 };
 /** The foot of the rail: who is signed in, or the guest's sentence and button, and the version line. */
 const RAIL_FOOT = "aside > div:last-child";
-const GUEST_CHAPTERS = ["Reading", "Look", "Drawing", "Account", "About"];
-const PEOPLE_CHAPTERS = ["Reading", "Look", "Privacy", "Drawing", "Account", "About"];
+// Drawing (the plan review choice) is the maker's: a guest and a member are not offered it
+const GUEST_CHAPTERS = ["Reading", "Look", "Account", "About"];
+const MEMBER_CHAPTERS = ["Reading", "Look", "Privacy", "Account", "About"];
+const OWNER_CHAPTERS = ["Reading", "Look", "Privacy", "Drawing", "Account", "About"];
 
 const apiUrl = new URL(API);
 
@@ -473,7 +475,7 @@ for (const [w, h] of SIZES) {
       await shot(page, `shelf-owner-${sz}`);
 
       await go(page, "/settings");
-      await checkChapters(page, t("Settings"), PEOPLE_CHAPTERS);
+      await checkChapters(page, t("Settings"), OWNER_CHAPTERS);
       const priv = page.locator("#privacy");
       check(await priv.getByRole("switch", { name: "New manga are public" }).isChecked(), t("Privacy: New manga are public is on (the server's default)"));
       const acc = page.locator("#account");
@@ -533,7 +535,7 @@ for (const [w, h] of SIZES) {
       check((await page.getByRole("dialog").count()) === 0, t("no handle dialog for a person who was welcomed"));
       await shot(page, `shelf-member-${sz}`);
       await go(page, "/settings");
-      await checkChapters(page, t("Settings"), PEOPLE_CHAPTERS);
+      await checkChapters(page, t("Settings"), MEMBER_CHAPTERS);
       check((await page.locator("#account").getByLabel("Display name").inputValue()) === "Sample Reader", t("Account: the display name is Sample Reader"));
       await checkLook(page, "main", t("Settings"));
       await shot(page, `settings-member-${sz}`, { fullPage: true });
@@ -551,7 +553,7 @@ for (const [w, h] of SIZES) {
       await go(page, "/settings");
       const text = await pageText(page);
       check(!text.includes("Server status") && !text.includes("Models for each step") && !/Job runner|Change models/.test(text), t("Settings has no Server status and no Models for each step"));
-      check(text.includes("Review the plan before drawing"), t("Settings still has the plan review choice"));
+      check(!text.includes("Review the plan before drawing") && (await page.locator("#drawing").count()) === 0, t("Settings has no plan review choice and no Drawing chapter (the maker's alone)"));
       check(text.includes("Your reading settings, your privacy and your account.") && text.includes("On the PanelSummary server.") && !/On your computer|How this copy|MongoDB/.test(text), t("the lede and About speak for the server"));
       const acc = page.locator("#account");
       const del = acc.getByRole("button", { name: W.deleteButton });

@@ -133,9 +133,11 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
   const reviewOn = review ?? status?.plan_review_default ?? false;
   const say = (chapter: keyof typeof saved, what: string) => setSaved((s) => ({ ...s, [chapter]: settingSaved(what) }));
 
-  const chapters = shownChapters(features, BUILT, { user });
+  // the Drawing chapter is the maker's: nobody is offered it while we do not know who this is
+  const canMake = me.status === "ready" && me.canMake;
+  const chapters = shownChapters(features, BUILT, { user, canMake });
   // the server's own facts are the owner role's; for anyone else the Drawing chapter is the plan-review choice alone
-  const serverFacts = showsServerFacts({ user });
+  const serverFacts = showsServerFacts({ user, canMake });
 
   const panels: Record<string, ReactNode> = {
     reading: (

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect } from "react";
+import { usePoll } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
 import { useSignIn } from "@/components/account/SignInProvider";
 import { ArrowLeftIcon, BookIcon, Button, ChapterLabel, FileIcon, PagesIcon, PersonIcon, UploadIcon } from "@/components/ui";
@@ -21,11 +22,24 @@ const WORKS_ICON: Record<WorksIcon, typeof FileIcon> = { file: FileIcon, book: B
  * sign-in dialog over one line, anyone else gets "Making your own manga opens soon". While we do not know who this is, nothing.
  */
 export function AddBookScreen() {
-  const view = makeView(useMe());
+  const me = useMe();
+  const view = makeView(me);
   if (view === "maker") return <AddBook />;
   if (view === "sign-in") return <SignInToMake />;
   if (view === "soon") return <MakeSoon />;
+  // the server did not answer: the band and a way to ask again, with no making control (we do not know who this is)
+  if (me.status === "offline") return <UploadOffline refresh={me.refresh} />;
   return <main id="main" aria-busy="true" />;
+}
+
+/** /upload while the server does not answer: the offline band, "Try again" asking `me` again, and the same ask every few seconds until it answers. */
+function UploadOffline({ refresh }: { refresh: () => Promise<void> | void }) {
+  usePoll(refresh, 4000, true);
+  return (
+    <main id="main">
+      <OfflineGate onRetry={() => void refresh()} />
+    </main>
+  );
 }
 
 /** A guest at /upload: the sign-in dialog opens at once, over the line that says why. Closing it leaves the line and a button to open it again. */

@@ -50,12 +50,24 @@ describe("/upload for a person who cannot make manga", () => {
     expect(inputs(html)).toHaveLength(0);
   });
 
-  it("while we do not know who this is (loading, or the server did not answer) there is nothing to upload to and nothing to read", () => {
-    for (const status of ["loading", "offline"] as const) {
-      const html = screenFor(ME({ status, signup: "open", canMake: true }));
+  it("while we do not know who this is (loading) there is nothing to upload to and nothing to read", () => {
+    const html = screenFor(ME({ status: "loading", signup: "open", canMake: true }));
+    expect(inputs(html)).toHaveLength(0);
+    expect(html).not.toContain("<h1");
+    expect(html).not.toContain(VISITOR.soon);
+    expect(html).not.toContain("Try again");
+  });
+
+  it("when the server did not answer the page shows the offline band and Try again, and still no upload control", () => {
+    for (const over of [{ signup: "open" as const, canMake: true }, { signup: "owner" as const, canMake: false }]) {
+      const html = screenFor(ME({ status: "offline", ...over }));
+      expect(html).toContain('role="alert"');
+      expect(html).toContain("Can't reach PanelSummary");
+      expect(html).toContain("Try again");
       expect(inputs(html)).toHaveLength(0);
-      expect(html).not.toContain("<h1");
+      expect(html).not.toContain("Choose a PDF");
       expect(html).not.toContain(VISITOR.soon);
+      expect(html).not.toContain("start.sh");
     }
   });
 });

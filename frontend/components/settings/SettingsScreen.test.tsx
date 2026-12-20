@@ -47,12 +47,17 @@ describe("SettingsScreen", () => {
     const four = ["01 reading", "02 look", "03 drawing", "04 about"];
     expect(labels(html(OFF))).toEqual(four);
     expect(nums(html(OFF))).toEqual(["01", "02", "03", "04"]);
-    // a guest, or a page still loading: Account (it is also the phone's way in), no Privacy
+    // a guest, or a page still loading: Account (it is also the phone's way in), no Privacy, and no Drawing (nobody who cannot make is offered it)
     for (const me of [undefined, GUEST]) {
-      expect(labels(html(FEATURES, me))).toEqual(["01 reading", "02 look", "03 drawing", "04 account", "05 about"]);
-      expect(nums(html(FEATURES, me))).toEqual(["01", "02", "03", "04", "05"]);
+      expect(labels(html(FEATURES, me))).toEqual(["01 reading", "02 look", "03 account", "04 about"]);
+      expect(nums(html(FEATURES, me))).toEqual(["01", "02", "03", "04"]);
     }
-    const six = html(FEATURES, { ...GUEST, user: person });
+    // a member: Privacy and Account, no Drawing
+    const five = html(FEATURES, { ...GUEST, user: person });
+    expect(labels(five)).toEqual(["01 reading", "02 look", "03 privacy", "04 account", "05 about"]);
+    expect(nums(five)).toEqual(["01", "02", "03", "04", "05"]);
+    // the person who can make: all six
+    const six = html(FEATURES, { ...GUEST, user: { ...person, role: "owner" }, canMake: true });
     expect(labels(six)).toEqual(["01 reading", "02 look", "03 privacy", "04 drawing", "05 account", "06 about"]);
     expect(nums(six)).toEqual(["01", "02", "03", "04", "05", "06"]);
   });
@@ -197,9 +202,23 @@ describe("Settings for a hosted site: what each person sees", () => {
       expect(h).not.toContain("Server status");
       expect(h).not.toContain("Models for each step");
       expect(h).not.toMatch(/Job runner|Drawing service|Change models/);
-      // the plan review choice is still theirs
-      expect(h).toContain("Review the plan before drawing");
+      // the plan review choice is the maker's alone: it is not offered here
+      expect(h).not.toContain("Review the plan before drawing");
     }
+  });
+
+  it("the Drawing chapter (the plan review switch) is the maker's: a guest and a member do not see it, the owner does", () => {
+    for (const me of [GUEST, MEMBER]) {
+      const h = html(FEATURES, me);
+      expect(h).not.toContain("Review the plan before drawing");
+      expect(h).not.toContain('href="#drawing"');
+      expect(h).not.toContain('<section id="drawing"');
+      expect(h).not.toContain("Saved");
+    }
+    const o = html(FEATURES, OWNER);
+    expect(o).toContain("Review the plan before drawing");
+    expect(o).toContain('href="#drawing"');
+    expect(o).toContain('<section id="drawing"');
   });
 
   it("the owner sees both", () => {
