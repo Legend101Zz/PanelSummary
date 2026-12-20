@@ -34,7 +34,8 @@ The report also shows how many pages a majority of the judges marked `ships`.
 3. **Draw the PNGs**: `cd packages/manga-render && npx tsx scripts/svg-dir-to-png.ts DIR/judge 1000`.
 4. **Run the judge workflow** with the Workflow tool: `scriptPath` is
    `scripts/acceptance/judge/judge-workflow.js` and `args` is
-   `{ "judgeDir": "DIR/judge", "pages": [1, 46], "judges": 3, "groupSize": 6, "model": "sonnet", "label": "launch1" }`.
+   `{ "judgeDir": "DIR/judge", "pages": [1, 46], "judges": 3, "groupSize": 6, "model": "sonnet", "label": "launch1", "rubric": "docs/rebuild/research/craft.md" }`
+   (`rubric` is required: the workflow stops without it).
    Add `bookTitle` for a book other than the Wilde tales. Save the returned list as
    `DIR/judgments.json`.
 5. **Aggregate**:

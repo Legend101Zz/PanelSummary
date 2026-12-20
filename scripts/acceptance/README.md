@@ -32,7 +32,7 @@ python scripts/acceptance/export_run.py --mongo URL --db NAME [--edition ID] --o
 (cd packages/manga-render && npx tsx scripts/svg-dir-to-png.ts DIR/judge 1000)
 
 # 4. judge panel: Workflow tool, scriptPath = scripts/acceptance/judge/judge-workflow.js
-#    args = {"judgeDir":"DIR/judge","pages":[1,46],"judges":3,"groupSize":6,"model":"sonnet","label":"launch1"}
+#    args = {"judgeDir":"DIR/judge","pages":[1,46],"judges":3,"groupSize":6,"model":"sonnet","label":"launch1","rubric":"docs/rebuild/research/craft.md"}
 #    Save the returned list as DIR/judgments.json
 
 # 5. aggregate and compare with the run-8 baseline
@@ -132,7 +132,7 @@ The full description is in `docs/launch/CI.md`.
 | `model` | `sonnet` | Model of the judge agents |
 | `bookTitle` | the Wilde tales | Text after "adaptation of" in the prompt |
 | `label` | `judge` | Agent labels: `label:jN:pA-B` |
-| `rubric` | `craft.md` in the main checkout | Path of the rubric file |
+| `rubric` | (required) | Path of the rubric file (`docs/rebuild/research/craft.md`); the workflow stops without it |
 
 The result is a flat list. Each item has `judge` (1 to N), `page`, `scores`, `ships`,
 `what_works` and `defects`. The prompt is the run-8 text. A test verifies that the script and
