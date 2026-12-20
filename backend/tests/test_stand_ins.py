@@ -8,7 +8,8 @@ import uuid
 
 from app.stand_ins import stand_ins
 from test_preflight import _env, needs_mongo
-from helpers import api_client
+from helpers import api_client, make_user
+from test_ownership import _insert_book
 
 UNDERSTANDING = {
     "title": "T",
@@ -71,9 +72,10 @@ def test_the_edition_view_carries_stand_ins(tmp_path, monkeypatch):
 
         client_db = await init_db()
         try:
-            plain = Edition(book_id="b1")
+            book = await _insert_book(await make_user("owner"), "public")  # editions belong to a book a guest may read
+            plain = Edition(book_id=str(book.id))
             await plain.insert()
-            reported = Edition(book_id="b2")
+            reported = Edition(book_id=str(book.id))
             await reported.insert()
             base = {"title": "T", "author": "A", "logline": "L", "kind": "fiction", "sections": [], "claims": []}
             for edition, content in ((plain, {**base, "cast": [{"id": "c1", "name": "One", "role": "r"}]}), (reported, {**base, **UNDERSTANDING})):

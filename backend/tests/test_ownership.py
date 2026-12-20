@@ -367,3 +367,222 @@ def test_a_public_sample_of_the_site_shows_its_source_to_everyone_while_its_owne
                     assert (await api.get(url)).status_code == 404, (token is None, url)
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+# --- editions, pages, jobs and every paid start (task 11) ---
+
+
+async def _insert_edition(book, status="complete", **fields):
+    """An edition of two accepted pages with one generate job, straight in the database."""
+    from app.documents import Edition, EditionPage, GenerationJob
+
+    edition = Edition(book_id=str(book.id), status=status, page_total=2, pages_accepted=2, **fields)
+    await edition.insert()
+    job = GenerationJob(kind="generate", book_id=str(book.id), edition_id=str(edition.id), status="succeeded", stage="done")
+    await job.insert()
+    edition.job_id = str(job.id)
+    await edition.save()
+    for number in (1, 2):
+        await EditionPage(edition_id=str(edition.id), page_number=number, section_id="s1", status="accepted", svg="<svg/>").insert()
+    return edition
+
+
+async def _set_status(edition, status):
+    from app.documents import Edition
+
+    await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$set": {"status": status}})
+
+
+async def _newest_job():
+    from app.documents import GenerationJob
+
+    return await GenerationJob.find_all().sort("-created_at").first_or_none()
+
+
+@needs_mongo
+def test_a_member_cannot_start_any_run(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import Edition, EditionPage, GenerationJob
+        from app.main import app
+
+        member = await _member()
+        book = await _insert_book(member, "public")  # their own book: the check is on making, not on owning
+        edition = await _insert_edition(book)
+        starters = [
+            f"/books/{book.id}/editions",
+            f"/editions/{edition.id}/resume",
+            f"/editions/{edition.id}/approve-plan",
+            f"/editions/{edition.id}/pages/1/redraw",
+        ]
+        jobs, editions = await GenerationJob.find_all().count(), await Edition.find_all().count()
+        async with api_client(app, token=await sign_in(member)) as api:
+            for url in starters:
+                refused = await api.post(url)
+                assert refused.status_code == 403 and refused.json() == {"detail": "Making your own manga opens soon."}, url
+            # the member may still stop their own run
+            assert (await api.post(f"/editions/{edition.id}/cancel")).status_code == 200
+        assert await GenerationJob.find_all().count() == jobs and await Edition.find_all().count() == editions
+        page = await EditionPage.find_one(EditionPage.edition_id == str(edition.id), EditionPage.page_number == 1)
+        assert page.status == "accepted"  # the refused redraw did not reset the page
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_runs_record_lane_and_starter(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import Edition, EditionPage
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        me = str(site_owner.id)
+        book = await _insert_book(site_owner, "public")
+        async with api_client(app, token=await sign_in(site_owner)) as api:
+            made = (await api.post(f"/books/{book.id}/editions")).json()
+            edition = await Edition.get(made["edition"]["id"])
+            assert (edition.lane, edition.started_by) == ("owner", me)
+            first = await _newest_job()
+            assert str(first.id) == made["job"]["id"] and (first.lane, first.started_by) == ("owner", me)
+
+            await EditionPage(edition_id=str(edition.id), page_number=1, section_id="s1", status="accepted").insert()  # to redraw
+            seen = {str(first.id)}
+            for step, url, status in (
+                ("resume", f"/editions/{edition.id}/resume", "failed"),
+                ("approve", f"/editions/{edition.id}/approve-plan", "awaiting_plan_review"),
+                ("redraw", f"/editions/{edition.id}/pages/1/redraw", "complete"),
+            ):
+                await _set_status(edition, status)
+                response = await api.post(url)
+                assert response.status_code == 200, (step, response.text)
+                job = await _newest_job()
+                assert str(job.id) not in seen and job.status == "queued", step  # a new job, waiting for the runner
+                assert (job.lane, job.started_by) == ("owner", me), step
+                assert response.json()["job"]["id"] == str(job.id)
+                seen.add(str(job.id))
+            assert (await Edition.get(edition.id)).started_by == me  # the edition keeps the person who made it
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_redraw_goes_through_the_same_check_as_resume(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import EditionPage, GenerationJob
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        member = await _member()
+        book = await _insert_book(site_owner, "public")
+        private = await _insert_book(site_owner, "private", title="hidden")
+        edition = await _insert_edition(book)
+        hidden = await _insert_edition(private)
+        jobs = await GenerationJob.find_all().count()
+        answers = {}
+        for who, token in (("guest", None), ("member", await sign_in(member))):
+            async with api_client(app, token=token) as api:
+                for name, edition_id in (("public", edition.id), ("private", hidden.id)):
+                    resume = await api.post(f"/editions/{edition_id}/resume")
+                    redraw = await api.post(f"/editions/{edition_id}/pages/1/redraw")
+                    answers[who, name] = (resume.status_code, resume.json(), redraw.status_code, redraw.json())
+                    assert resume.status_code == redraw.status_code and resume.json() == redraw.json(), (who, name)
+        assert [answers[k][0] for k in answers] == [401, 404, 403, 404]
+        assert await GenerationJob.find_all().count() == jobs
+        for edition_id in (edition.id, hidden.id):  # a refused redraw leaves the page as it was
+            page = await EditionPage.find_one(EditionPage.edition_id == str(edition_id), EditionPage.page_number == 1)
+            assert (page.status, page.attempts) == ("accepted", 0)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_reader_gets_the_reduced_views(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import GenerationJob, JobEvent, Totals
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        member = await _member()
+        book = await _insert_book(site_owner, "public")
+        edition = await _insert_edition(
+            book,
+            totals=Totals(calls=3, cost_usd=0.42, input_tokens=900),
+            policy={"harness": "a-harness", "review_plan": False},
+            error="the drawing broke",
+            provider_stop={"code": "limit", "message": "no more"},
+            timings={"first_page_at": "2026-01-01T00:00:00+00:00"},
+        )
+        job = await GenerationJob.get(edition.job_id)
+        job.events = [JobEvent(stage="drawing", message="page one")]
+        job.error = "a job error"
+        await job.save()
+
+        urls = [f"/editions/{edition.id}", f"/books/{book.id}/editions", f"/jobs/{job.id}"]
+
+        def views(url, body):
+            if url.startswith("/jobs/"):
+                return body, body
+            edition_view = body if isinstance(body, dict) else body[0]
+            return edition_view, edition_view.get("job")
+
+        for who, token in (("guest", None), ("member", await sign_in(member))):
+            async with api_client(app, token=token) as api:
+                for url in urls:
+                    shown, job_shown = views(url, (await api.get(url)).json())
+                    for view in (shown, job_shown):
+                        if view is not None:
+                            assert view["reduced"] is True, (who, url)
+                    if not url.startswith("/jobs/"):
+                        assert shown["policy"] == {} and shown["totals"]["cost_usd"] == 0 and shown["totals"]["calls"] == 0, (who, url)
+                        assert shown["provider_stop"] is None and shown["error"] is None and shown["timings"] is None, (who, url)
+                        assert shown["status"] == "complete" and shown["page_total"] == 2 and shown["pages_accepted"] == 2  # the shape stays
+                    if job_shown is not None:
+                        assert job_shown["events"] == [] and job_shown["error"] is None, (who, url)
+                        assert job_shown["status"] == "succeeded"
+
+        async with api_client(app, token=await sign_in(site_owner)) as api:
+            for url in urls:
+                shown, job_shown = views(url, (await api.get(url)).json())
+                for view in (shown, job_shown):
+                    if view is not None:
+                        assert view["reduced"] is False, url
+                if not url.startswith("/jobs/"):
+                    assert shown["policy"]["harness"] == "a-harness" and shown["totals"]["cost_usd"] == 0.42, url
+                    assert shown["error"] == "the drawing broke" and shown["provider_stop"]["code"] == "limit", url
+                    assert set(shown["timings"]) == {"first_page_at"}, url
+                if job_shown is not None:
+                    assert [e["message"] for e in job_shown["events"]] == ["page one"] and job_shown["error"] == "a job error", url
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_receipts_do_not_call_the_worker_for_a_stranger(monkeypatch, tmp_path):
+    from app import worker_client
+
+    calls = []
+
+    async def fake_egress():
+        calls.append(1)
+        return {"requests": 0}
+
+    monkeypatch.setattr(worker_client, "egress", fake_egress)
+
+    async def scenario():
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        member = await _member()
+        book = await _insert_book(site_owner, "public")
+        private = await _insert_book(site_owner, "private", title="hidden")
+        edition, hidden = await _insert_edition(book), await _insert_edition(private)
+        for token in (None, await sign_in(member)):
+            async with api_client(app, token=token) as api:
+                for edition_id in (edition.id, hidden.id):
+                    assert (await api.get(f"/editions/{edition_id}/receipts")).status_code == 404
+        assert calls == []
+        async with api_client(app, token=await sign_in(site_owner)) as api:
+            answer = await api.get(f"/editions/{edition.id}/receipts")
+        assert answer.status_code == 200 and answer.json()["worker_egress"] == {"requests": 0}
+        assert calls == [1]
+
+    _run(monkeypatch, tmp_path, scenario)

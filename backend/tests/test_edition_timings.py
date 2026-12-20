@@ -10,6 +10,7 @@ from fastapi import Request
 
 from test_preflight import _env, needs_mongo
 from helpers import owner_client
+from test_ownership import _insert_book
 
 
 @needs_mongo
@@ -25,7 +26,8 @@ def test_edition_view_returns_timings(tmp_path, monkeypatch):
         client_db = await init_db()
         try:
             t0 = datetime(2026, 10, 9, 10, 0, 0, tzinfo=timezone.utc)
-            full = Edition(book_id="b1", created_at=t0, finished_at=t0 + timedelta(seconds=900))
+            book = await _insert_book(None)  # editions belong to a book, and a book with no owner is the site owner's
+            full = Edition(book_id=str(book.id), created_at=t0, finished_at=t0 + timedelta(seconds=900))
             await full.insert()
             # What the job runner writes: raw $set of timings.<key> on the document.
             stamps = {
@@ -34,7 +36,7 @@ def test_edition_view_returns_timings(tmp_path, monkeypatch):
                 "first_page_at": t0 + timedelta(seconds=768),
             }
             await Edition.get_motor_collection().update_one({"_id": full.id}, {"$set": {f"timings.{k}": v for k, v in stamps.items()}})
-            fresh = Edition(book_id="b2")  # no milestone yet
+            fresh = Edition(book_id=str(book.id))  # no milestone yet
             await fresh.insert()
             async with await owner_client(app) as api:
                 body = (await api.get(f"/editions/{full.id}")).json()
