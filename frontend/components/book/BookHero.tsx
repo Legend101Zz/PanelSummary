@@ -69,6 +69,11 @@ function heroBadge(state: HeroState, edition: EditionDetail | null) {
  * behind it, the kicker, the title at its hero size, the state badge and the PDF line. The body of the state comes as children.
  * It holds no action of its own: the buttons of each state are the page's.
  */
+/** What the hero says about who made the book: nothing extra for the person who did ("made by you"), the owner's handle for anyone else. */
+export function heroMadeBy(book: Pick<BookDetail, "mine" | "owner_handle">): { handle: string | null } | undefined {
+  return book.mine ? undefined : { handle: book.owner_handle };
+}
+
 export function BookHero({ book, edition, state, coverSvg, children, madeBy }: BookHeroProps) {
   const total = edition ? edition.page_total || edition.pages.length : 0;
   const drawn = edition ? edition.pages.filter((p) => p.status === "accepted").length : 0;

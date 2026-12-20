@@ -476,6 +476,16 @@ for (const [w, h] of SIZES) {
       check(!look.pageWider, t("404 screen: the page does not scroll sideways"));
       check(look.small.length === 0 && look.under.length === 0, t(`404 screen: targets and texts big enough ${look.small.concat(look.under).join("; ")}`));
       await shot(page, `source-404-guest-${sz}`);
+      // the reader's failed pages (7 and 8 of the public fixture book in state done; it has no undrawn page there, so "Resume drawing"
+      // is covered by the PageState unit test): the guest reads the state with neither paid button
+      for (const [n, title, button] of [[7, "This page could not be drawn", "Retry failed pages"], [8, "This page could not be drawn", "Retry failed pages"]]) {
+        await goBare(page, `/books/${HAPPY}/read?edition=${EDITION}&page=${n}`, '[class*="stateText"]');
+        await page.waitForTimeout(600);
+        const body = await pageText(page);
+        check(body.includes(title), t(`reader page ${n} shows "${title}"`));
+        check(!body.includes(button) && !body.includes("Resume drawing") && (await page.getByRole("button", { name: button }).count()) === 0, t(`reader page ${n}: no "${button}" and no "Resume drawing" for a guest`));
+      }
+      await shot(page, `reader-failed-page-guest-${sz}`);
       check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
       await ctx.close();
     }
@@ -492,6 +502,12 @@ for (const [w, h] of SIZES) {
       await page.waitForSelector("#source-drawer", { timeout: 10000 });
       await page.waitForTimeout(500);
       check((await page.locator('#source-drawer a[href*="/source"]').count()) > 0 && /PDF page \d+/.test(await page.locator("#source-drawer").innerText()), t("the Sources drawer has the PDF page links"));
+      // the maker keeps the buttons (and the test hook) on the same pages
+      for (const [n, button] of [[7, "Retry failed pages"], [8, "Retry failed pages"]]) {
+        await goBare(page, `/books/${HAPPY}/read?edition=${EDITION}&page=${n}`, '[class*="stateText"]');
+        await page.waitForTimeout(600);
+        check((await page.getByRole("button", { name: button }).count()) === 1, t(`reader page ${n}: the maker has "${button}" (never pressed)`));
+      }
       await goBare(page, `/books/${HAPPY}/source?page=3`, "header");
       await page.waitForSelector('img[alt*="3"]', { timeout: 20000 });
       check(!/not here/.test(await pageText(page)), t("/books/{id}/source opens the PDF viewer"));

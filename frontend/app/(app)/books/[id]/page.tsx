@@ -32,7 +32,7 @@ import { readReviewPlan } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
 import { PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton } from "@/lib/words";
 import { BottomBar, Button, Notice, PaidButton, PencilIcon, Skeleton, StepList, TextLink } from "@/components/ui";
-import { BookHero, type HeroState } from "@/components/book/BookHero";
+import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
 import { ChoiceTotals, ChooseSections } from "@/components/book/ChooseSections";
 import { EstimateCard, UnreadableCard } from "@/components/book/EstimateCard";
@@ -566,7 +566,7 @@ export default function BookPage() {
       <p className="sr-only" role="status">
         {liveLine}
       </p>
-      <BookHero book={book} edition={edition} state={pageState} coverSvg={coverSvg}>
+      <BookHero book={book} edition={edition} state={pageState} coverSvg={coverSvg} madeBy={heroMadeBy(book)}>
         {body}
         {/* Keep private sits where the frames put it: under Generate (before, choose: EstimateCard) and right after the read button, before the run summary (finished: RunPanel). Partial has it last, after the retry estimate. Not while drawing, in the plan review, stopped or failed. */}
         {pageState === "partial" ? keepPrivate : null}

@@ -622,6 +622,7 @@ export function Reader({ bookId }: { bookId: string }) {
             </>
           ) : (
             <PageState
+              canMake={book?.can_make === true}
               bookId={bookId}
               pageNumber={pos.page}
               total={total}
@@ -806,7 +807,8 @@ function Transcript({ page }: { page: EditionPage }) {
   );
 }
 
-function PageState({
+export function PageState({
+  canMake,
   bookId,
   pageNumber,
   total,
@@ -818,6 +820,8 @@ function PageState({
   retryError,
   onRetry,
 }: {
+  /** Drawing costs money: only the person who may make this manga is offered Retry or Resume. */
+  canMake: boolean;
   pageNumber: number;
   total: number;
   edition: EditionDetail;
@@ -831,7 +835,7 @@ function PageState({
 }) {
   const hints = useOperatorHints();
   const active = isActive(edition.status);
-  const canResume = !active && edition.status !== "complete";
+  const canResume = canMake && !active && edition.status !== "complete";
   const failedCount = edition.pages.filter((p) => p.status === "failed").length;
   let tone: "pencil" | "redpen" = "pencil";
   let title: string;
