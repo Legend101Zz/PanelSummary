@@ -292,7 +292,10 @@ function ShelfHead({ volumes, limits, loading = false, canAdd = true }: { volume
           <p className={styles.limitsLine}>{limitsSentence(limits)}</p>
         </>
       )}
-      {(loading || known) && canAdd ? (
+      {loading ? (
+        // the room of the maker's button, with nothing in it: no link, no word. The stylesheet shows it for the remembered maker view only.
+        <span aria-hidden="true" className={styles.addRoom} data-reserve="add" />
+      ) : known && canAdd ? (
         <Button href="/upload" variant="secondary" size="lg" iconStart={<UploadIcon size={20} />} className={styles.addButton}>
           Add a book
         </Button>

@@ -179,8 +179,41 @@ const STRING_FORMS: [string, RegExp][] = [
   ["an import of lib/view", /lib\/view["'`]|from\s+["'`]\.\/view["'`]/],
 ];
 
+/**
+ * A stylesheet may use the remembered view in one way: to size empty space.
+ *  - Selector: `:global(html[data-view="maker"|"member"|"guest"]) .local` and nothing else (one local class, no pseudo, no descendant).
+ *  - Declarations: min-height, height, display, grid-template-* and grid-auto-* only. No content, visibility, opacity, colour or custom property.
+ * Comments are not read. Rules inside @media or @supports count the same. `rel` is the file's path under frontend/.
+ */
+const VIEW_SELECTOR = /^:global\(html\[data-view="(?:maker|member|guest)"\]\)\s+\.[A-Za-z][A-Za-z0-9]*$/;
+const SPACE_ONLY = /^(?:min-height|height|display|grid-template-[a-z-]+|grid-auto-[a-z-]+)$/;
+
+function cssProblems(rel: string, text: string): string[] {
+  const found: string[] = [];
+  const css = text.replace(/\/\*[\s\S]*?\*\//g, "");
+  if (/ps-view/.test(css)) found.push(`${rel}: names the storage key`);
+  // `selector { body }` with no braces inside the body; an @media wrapper is skipped because its own body holds a brace
+  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selectors = m[1].trim();
+    if (!/data-view/.test(selectors)) continue;
+    const parts = selectors.split(",").map((s) => s.trim());
+    for (const part of parts) if (!VIEW_SELECTOR.test(part)) found.push(`${rel}: selector "${part}" is not :global(html[data-view="..."]) followed by one local class`);
+    for (const decl of m[2].split(";")) {
+      const name = decl.split(":")[0].trim();
+      if (name && !SPACE_ONLY.test(name)) found.push(`${rel}: "${selectors}" declares ${name}, which is not space`);
+    }
+  }
+  // every mention of the attribute must have been in a rule we just checked
+  const mentions = (css.match(/data-view/g) ?? []).length;
+  let checked = 0;
+  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) checked += (m[1].match(/data-view/g) ?? []).length;
+  if (mentions !== checked) found.push(`${rel}: data-view outside a rule's selector`);
+  return found;
+}
+
 /** What a file outside view.ts must not contain. `rel` is its path under frontend/. */
 function problemsIn(rel: string, text: string): string[] {
+  if (rel.endsWith(".css")) return cssProblems(rel, text);
   const found: string[] = [];
   for (const [what, re] of STRING_FORMS) {
     if (what === "an import of lib/view" && rel in ALLOWED) continue;
@@ -230,6 +263,53 @@ describe("only view.ts reads the remembered view", () => {
     expect(problemsIn("lib/me.tsx", `viewOf(me)`)).not.toEqual([]);
     expect(problemsIn("lib/api.ts", `rememberView(me)`)).not.toEqual([]);
     expect(problemsIn("lib/me.tsx", `localStorage.getItem('ps-view')`)).not.toEqual([]);
+  });
+
+  it("a stylesheet may size empty space by the remembered view and do nothing else (positive control)", () => {
+    const ok = [
+      `:global(html[data-view="member"]) .makeRoom { min-height: 26px; }`,
+      `:global(html[data-view="maker"]) .a { display: block; height: 10px; grid-template-columns: 1fr; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr) }`,
+      `@media (max-width: 820px) { :global(html[data-view="guest"]) .a { min-height: calc(100dvh - var(--app-tabbar-h, 0px)) !important; } }`,
+      `:global(html[data-view="maker"]) .a, :global(html[data-view="member"]) .b { display: none; }`,
+      `/* the data-view attribute is set by a script */ .a { color: red; }`,
+      `.a { content: "x"; visibility: hidden; }`,
+    ];
+    for (const css of ok) expect(problemsIn("components/x.module.css", css), css).toEqual([]);
+    const bad = [
+      `:global(html[data-view="maker"]) .a { content: "Add a book"; }`,
+      `:global(html[data-view="maker"]) .a { color: red; }`,
+      `:global(html[data-view="maker"]) .a { min-height: 1px; visibility: visible; }`,
+      `:global(html[data-view="maker"]) .a { opacity: 1; }`,
+      `:global(html[data-view="maker"]) .a { background: url(x.png); }`,
+      `:global(html[data-view="maker"]) .a { --room: 1px; }`,
+      `html[data-view="maker"] .a { display: block; }`,
+      `html[data-view=maker] .a { display: block; }`,
+      `[data-view="maker"] .a { display: block; }`,
+      `:global([data-view="maker"]) .a { display: block; }`,
+      `:global(html[data-view="admin"]) .a { display: block; }`,
+      `:global(html[data-view="maker"]) .a::before { display: block; }`,
+      `:global(html[data-view="maker"]) .a a { display: block; }`,
+      `:global(html[data-view="maker"]) a { display: block; }`,
+      `:global(html[data-view="maker"]) .a .b { display: block; }`,
+      `:global(html[data-view="maker"]) { display: block; }`,
+      `:global(html[data-view="maker"]) .a, .b { display: block; }`,
+      `:global(html[data-view="maker"]) .a:hover { display: block; }`,
+      `:global(html[data-view="maker"]) :is(.a, .b) { display: block; }`,
+      `@media (max-width: 820px) { :global(html[data-view="maker"]) .a { content: "x"; } }`,
+      `.a:has(:global(html[data-view="maker"])) { display: block; }`,
+      `@media (data-view) { .a { display: block; } }`,
+      `:global(html[ data-view ="maker"]) .a { display: block; }`,
+      `html[data-view^="m"] .a { display: block; }`,
+      `.a { background: url("ps-view"); }`,
+    ];
+    for (const css of bad) expect(problemsIn("components/x.module.css", css), css).not.toEqual([]);
+  });
+
+  it("the TS and JS side stays as strict as before: a stylesheet's allowance does not reach a script", () => {
+    for (const rel of ["components/x.tsx", "lib/x.ts", "app/x.mjs"]) {
+      expect(problemsIn(rel, `:global(html[data-view="maker"]) .a { display: block; }`), rel).not.toEqual([]);
+      expect(problemsIn(rel, `el.matches('[data-view="maker"]')`), rel).not.toEqual([]);
+    }
   });
 
   it("no file under app/, components/ or lib/ (tests and view.ts aside) breaks the guard", () => {

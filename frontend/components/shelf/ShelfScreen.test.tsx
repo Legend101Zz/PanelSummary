@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookStatus, LibraryBook } from "@/lib/api";
 import { SHELF_LOAD_ERROR, limitsSentence } from "@/lib/words";
-import { PublicShelf, ShelfView } from "./ShelfScreen";
+import { PublicShelf, ShelfLoading, ShelfView } from "./ShelfScreen";
 
 const BOOK: LibraryBook = {
   id: "a",
@@ -157,5 +157,20 @@ describe("the member's line stays on a phone", () => {
     const html = renderToStaticMarkup(createElement(PublicShelf, { books: [], error: null, signedIn: true, onRetry: () => undefined, onPick: () => undefined }));
     expect(html).toMatch(/<p class="[^"]*soonLine[^"]*">Making your own manga opens soon\.<\/p>/);
     expect(html).not.toMatch(/class="[^"]*\bintro\b[^"]*">Making your own/);
+  });
+});
+
+describe("the shelf while it loads shows no maker control", () => {
+  it("has no link to /upload and no Add a book: it holds space only, until /auth/me says maker", () => {
+    const html = unescape(renderToStaticMarkup(createElement(ShelfLoading)));
+    expect(html).not.toContain('href="/upload"');
+    expect(html).not.toContain("Add a book");
+    expect(html).not.toMatch(/<(a|button|input)\b/);
+    expect(html).toContain('data-reserve="add"');
+  });
+  it("the ready maker still has the Add a book link, and the ready guest still has none", () => {
+    expect(view([BOOK], null)).toContain('href="/upload"');
+    const guest = renderToStaticMarkup(createElement(ShelfView, { books: [BOOK], error: null, onRetry: () => undefined, onPick: () => undefined, canAdd: false }));
+    expect(guest).not.toContain('href="/upload"');
   });
 });
