@@ -97,7 +97,9 @@ def can_see_source(book: LibraryBook, user: Optional[User], *, is_sample: bool) 
 
 def is_sample_book(book: LibraryBook, owner: Optional[User]) -> bool:
     """The sample PDF, held by the site (no owner, or an owner whose role is owner). A member's own copy of the
-    same PDF is not "the sample"."""
+    same PDF is not "the sample". An `owner` who is not the book's owner is ignored (treated as no owner)."""
+    if owner is not None and str(owner.id) != book.owner_id:
+        owner = None
     from app.samples import sample_hashes  # local import: samples reads the files of the sample on first use
 
     return book.pdf_hash in sample_hashes() and (book.owner_id is None or is_site_owner(owner))
@@ -172,7 +174,7 @@ async def books_for(user: Optional[User], scope: Literal["mine", "public"]) -> l
     """Newest first. "public": every public book that has an owner. "mine": the person's own books, the site
     owner's also those with no owner; a guest has none, so a guest gets the public list."""
     if scope == "public" or user is None:
-        query: dict = {"owner_id": {"$ne": None}, "visibility": "public"}
+        query: dict = {"owner_id": {"$ne": None}, "visibility": {"$ne": "private"}}
     elif is_site_owner(user):
         query = {"$or": [{"owner_id": str(user.id)}, {"owner_id": None}]}
     else:

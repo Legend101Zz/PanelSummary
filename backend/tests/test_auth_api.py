@@ -890,7 +890,7 @@ def test_me_for_the_owner(monkeypatch, tmp_path):
 
 
 @needs_mongo
-def test_me_reports_the_stored_role_not_the_owner_setting(monkeypatch, tmp_path):
+def test_me_says_member_for_a_stored_member_who_has_the_owner_address(monkeypatch, tmp_path):
     async def scenario():
         from app.main import app
 

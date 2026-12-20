@@ -41,7 +41,7 @@ def test_the_rules_for_each_role(monkeypatch, tmp_path):
 
 
 @needs_mongo
-def test_the_role_comes_from_the_stored_person_not_the_owner_setting(monkeypatch, tmp_path):
+def test_a_stored_member_with_the_owner_address_is_not_the_site_owner(monkeypatch, tmp_path):
     async def scenario():
         from app.access import is_site_owner
 
@@ -477,5 +477,50 @@ def test_book_view_for_each_viewer(monkeypatch, tmp_path):
         # a sample is readable by everyone who can read it, so its source is open to them
         assert book_view(sample_of_site_owner, people["other"], people["site_owner"])["can_see_source"] is True
         assert book_view(sample_of_member, people["other"], people["writer"])["can_see_source"] is False
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
+
+
+@needs_mongo
+def test_an_owner_who_is_not_the_books_owner_is_ignored(monkeypatch, tmp_path):
+    async def scenario():
+        from app.access import is_sample_book
+        from app.api.library import book_view
+        from app.samples import sample_hashes
+
+        people = await _people()
+        a_hash = sorted(sample_hashes())[0]
+        held_by_a_member = _book(people["writer"], "public", pdf_hash=a_hash)
+        ownerless = _book(None, "public", pdf_hash=a_hash)
+        # the site owner is not the owner of a member's book: they do not make it "the sample", and do not give it a handle
+        assert is_sample_book(held_by_a_member, people["site_owner"]) is False
+        view = book_view(held_by_a_member, people["other"], people["site_owner"])
+        assert view["is_sample"] is False and view["owner_handle"] is None and view["can_see_source"] is False
+        # a handle that belongs to someone else is never shown
+        assert book_view(held_by_a_member, None, people["other"])["owner_handle"] is None
+        assert book_view(held_by_a_member, None, people["writer"])["owner_handle"] == "writer"
+        # an ownerless sample stays the site's whoever is passed as its "owner"
+        assert is_sample_book(ownerless, people["other"]) is True
+        assert book_view(ownerless, None, people["other"])["owner_handle"] is None
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
+
+
+@needs_mongo
+def test_a_row_written_without_a_visibility_counts_as_public(monkeypatch, tmp_path):
+    async def scenario():
+        from app.access import books_for, is_private
+        from app.documents import LibraryBook, utcnow
+
+        people = await _people()
+        row = {
+            "title": "old row", "author": "", "original_filename": "", "pdf_hash": "o" * 64, "pdf_path": "/nonexistent.pdf",
+            "status": "parsed", "owner_id": str(people["writer"].id), "created_at": utcnow(), "updated_at": utcnow(),
+        }  # no "visibility" field
+        await LibraryBook.get_motor_collection().insert_one(row)
+        stored = await LibraryBook.find_one(LibraryBook.pdf_hash == "o" * 64)
+        assert is_private(stored) is False
+        for who in ("guest", "other", "writer", "site_owner"):
+            assert [b.title for b in await books_for(people[who], "public")] == ["old row"], who
 
     run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
