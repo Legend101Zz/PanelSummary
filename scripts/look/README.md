@@ -198,7 +198,7 @@ drawn, private, stopped, and every page that needs no state), `complete` (finish
 `--no-reseed`, which measures what is seeded now: only the rows of the `done --with-visitor-books` seed). It ends by seeding plain `done`.
 The script gives the seed a clean environment (only `SEED_BOOKS_DIR`, `PATH` and `HOME`): the seed reads `SEED_BOOKS_DIR`,
 `SEED_MONGODB_URL` and `SEED_DB_NAME` and nothing else, and the stack's own `PANELSUMMARY_*`, `DB_NAME` and `MONGODB_URL` have no
-business in it. A full run is 144 measured rows of three loads each and takes about half an hour; run it in the background.
+business in it. However the run ends (a failed seed, an interrupt with SIGINT or SIGTERM), it seeds plain `done` last. The 800 ms rows are the real test: with a fast API the answer may land before the first paint, so a row at 0 ms can pass today and still jump on another run. A full run is 144 measured rows of three loads each and takes about half an hour; run it in the background.
 
 The safety part (first) asks that the remembered view only sizes empty space: as a guest with `ps-view` = `maker` stored and `/auth/me`
 held unanswered for 3 s, `/welcome`, `/upload`, `/`, `/settings` and the not-drawn book show no file input, no visible link to `/upload`

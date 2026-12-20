@@ -91,8 +91,12 @@ function seedEnv() {
   if (process.env.TMPDIR) env.TMPDIR = process.env.TMPDIR;
   return env;
 }
+/** Set once any seed has started: from then on the run must end on the plain `done` seed, whatever happens. */
+let touched = false;
+/** Runs the seed. Throws (never exits) when it fails, so the run can still end on `done`. */
 function seed(label, ...args) {
   const started = Date.now();
+  touched = true;
   try {
     execFileSync(join(ROOT, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(ROOT, "storage"), ...args], {
       cwd: ROOT,
@@ -101,7 +105,7 @@ function seed(label, ...args) {
     });
   } catch (e) {
     const tail = String(e.stderr ?? e.message).trim().split("\n").slice(-2).join(" ").slice(0, 300);
-    stop(`shift-check: the seed (${label}) failed: ${tail}`);
+    throw new Error(`shift-check: the seed (${label}) failed: ${tail}`);
   }
   console.log(`seeded ${label} (${Math.round((Date.now() - started) / 1000)} s)`);
 }
@@ -290,21 +294,50 @@ async function warmUp(browser, { w, h, who, path }) {
 
 // ---------------------------------------------------------------------------- the rows
 const started = Date.now();
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+// Playwright would exit on SIGINT/SIGTERM by itself, before the run could end on the done seed: the run handles both signals itself.
+const browser = await chromium.launch({ channel: "chrome", headless: true, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
 const results = [];
+let fatal = null;
+let ending = null;
+let signalCode = 0;
+/** The end of every run, however it ends (done, a failed seed, a stop line, SIGINT, SIGTERM): close the browser, then seed plain `done`. Runs once; a second caller waits for the first. */
+function end() {
+  ending ??= finish();
+  return ending;
+}
+async function finish() {
+  await browser.close().catch(() => {});
+  if (RESEED && touched) {
+    try {
+      seed("done", "--state", "done");
+    } catch (e) {
+      fatal = fatal ?? e;
+      console.error(`${e.message} (the fixture database may not be on the plain done seed: seed it by hand)`);
+    }
+  }
+}
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+  process.on(signal, async () => {
+    console.error(`shift-check: ${signal}: ending on the plain done seed`);
+    signalCode = code;
+    await end();
+    process.exit(code);
+  });
+}
 try {
   // the stack must be the fixture stack: its owner session is Sample Owner (the seed keeps those sessions across reseeds)
+  let mine;
   try {
-    const mine = await readStack(browser);
-    if (mine.owner?.user?.handle !== "sample_owner") stop("shift-check: the stack is not the fixture stack (the owner's session is not Sample Owner). Start it as README.md says and seed it.");
+    mine = await readStack(browser);
   } catch (e) {
-    stop(`shift-check: could not ask the API at ${API}: ${String(e).slice(0, 120)}. Start the stack as README.md says.`);
+    throw new Error(`shift-check: could not ask the API at ${API}: ${String(e).slice(0, 120)}. Start the stack as README.md says.`);
   }
+  if (mine.owner?.user?.handle !== "sample_owner") throw new Error("shift-check: the stack is not the fixture stack (the owner's session is not Sample Owner). Start it as README.md says and seed it.");
 
   if (RESEED) seed("done --with-visitor-books", "--state", "done", "--with-visitor-books");
   const seen = await readStack(browser);
   const problem = stackProblem(seen);
-  if (problem) stop(`The stack is not as this check needs it: ${problem}.`);
+  if (problem) throw new Error(`The stack is not as this check needs it: ${problem}.`);
   const ids = seen.ids;
 
   await safety(browser, [
@@ -338,6 +371,10 @@ try {
   for (const g of groups) {
     const mine = rows.filter((r) => r.group === g.id);
     if (!mine.length) continue;
+    if (!RESEED && !g.seeded) {
+      console.log(`--no-reseed: skipped ${mine.length} rows of the ${g.id} seed (${[...new Set(mine.map((r) => r.name))].join(", ")}): the database holds the done seed, not ${g.id}`);
+      continue;
+    }
     if (RESEED && !g.seeded) seed(...g.seed);
     for (const r of mine)
       for (const who of WHO)
@@ -362,16 +399,14 @@ try {
             results.push({ row: tag, page: r.page, state: r.state, who, w, delay, value: worse.value, loads: loads.map((l) => l.value), max: MAX, ok, sources: worse.sources, ...(r.page === "book" ? { top: worse.top } : {}) });
           }
   }
+} catch (e) {
+  fatal = e;
+  console.error(e.message ?? String(e));
 } finally {
-  await browser.close();
-  if (RESEED) {
-    try {
-      seed("done", "--state", "done");
-    } catch {}
-  }
+  await end();
 }
 
-console.log(`writes attempted: ${attempts.length ? `${attempts.length} (all aborted)` : "0 (none attempted)"}`);
+console.log(`writes attempted: ${attempts.length} (all aborted)`);
 if (reached.length) {
   failed++;
   console.log(`FAIL ${reached.length} write(s) reached the network: ${reached.slice(0, 3).join(", ")}`);
@@ -381,4 +416,4 @@ if (JSON_OUT) {
   mkdirSync(dirname(resolve(JSON_OUT)), { recursive: true });
   writeFileSync(resolve(JSON_OUT), JSON.stringify({ max: MAX, rows: results, writes: attempts.length, failed }, null, 1));
 }
-process.exit(failed ? 1 : 0);
+process.exit(signalCode || (failed || fatal ? 1 : 0));
