@@ -84,7 +84,18 @@ describe("BookNotFound (a book that does not exist)", () => {
 });
 
 describe("ErrorScreen (the crash page)", () => {
-  const out = renderToStaticMarkup(createElement(ErrorScreen, { error: Object.assign(new Error("boom"), { digest: "abc-123" }) }));
+  const crash = createElement(ErrorScreen, { error: Object.assign(new Error("boom"), { digest: "abc-123" }) });
+  const out = inContext(MAKER, crash);
+
+  it("says Go to the shelf to a guest, a member and while we do not know who this is; Go to my shelf only to the ready maker", () => {
+    const member = ME({ user: { id: "u", name: "A", handle: "a", email: "a@example.test", role: "member", default_visibility: "private", welcomed: true, handle_can_change_on: null } });
+    for (const me of [ME({}), member, ME({ status: "loading", canMake: true }), ME({ status: "offline", canMake: true })]) {
+      const html = text(inContext(me, crash));
+      expect(html).toContain("Go to the shelf");
+      expect(html).not.toMatch(/my shelf/i);
+    }
+    expect(text(out)).toContain("Go to my shelf");
+  });
 
   it("has the crash heading in one h1 and the sentence", () => {
     expect(count(out, /<h1[ >]/g)).toBe(1);
