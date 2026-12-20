@@ -641,3 +641,40 @@ def test_the_visibility_body_refuses_unknown_keys(monkeypatch, tmp_path):
         assert (await type(book).get(book.id)).visibility == "public"
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_reader_does_not_see_why_a_page_failed(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import EditionPage
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        member = await _member()
+        book = await _insert_book(site_owner, "public")
+        edition = await _insert_edition(book, status="completed_with_failures")
+        await EditionPage(
+            edition_id=str(edition.id),
+            page_number=3,
+            section_id="s1",
+            status="failed",
+            error={"message": "the plan's token limit is used up", "code": "PROVIDER_LIMIT"},
+        ).insert()
+        list_url, page_url = f"/editions/{edition.id}", f"/editions/{edition.id}/pages/3"
+
+        def failed_in_list(body):
+            return next(p for p in body["pages"] if p["page_number"] == 3)
+
+        for who, token in (("guest", None), ("member", await sign_in(member))):
+            async with api_client(app, token=token) as api:
+                listed, single = failed_in_list((await api.get(list_url)).json()), (await api.get(page_url)).json()
+            assert (listed["status"], listed["error"]) == ("failed", None), who  # still "could not be drawn", with no reason
+            assert (single["status"], single["error"]) == ("failed", None), who
+            assert set(single) >= {"page_number", "status", "error", "svg", "panels", "texts"}  # the shape stays
+
+        async with api_client(app, token=await sign_in(site_owner)) as api:
+            listed, single = failed_in_list((await api.get(list_url)).json()), (await api.get(page_url)).json()
+        assert listed["error"] == "the plan's token limit is used up"
+        assert single["error"] == {"message": "the plan's token limit is used up", "code": "PROVIDER_LIMIT"}
+
+    _run(monkeypatch, tmp_path, scenario)

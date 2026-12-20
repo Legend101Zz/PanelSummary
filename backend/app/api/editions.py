@@ -234,7 +234,8 @@ async def get_edition(edition_id: str, user: Optional[User] = Depends(current_us
             "status": p.status,
             "attempts": p.attempts,
             "beat": p.beat,
-            "error": (p.error or {}).get("message") if p.status == "failed" else None,
+            # the reason can carry provider and plan messages: only those who may edit the book read it
+            "error": (p.error or {}).get("message") if p.status == "failed" and full else None,
         }
         for p in pages
     ]
@@ -272,7 +273,8 @@ async def get_edition(edition_id: str, user: Optional[User] = Depends(current_us
 
 @router.get("/editions/{edition_id}/pages/{page_number}")
 async def get_page(edition_id: str, page_number: int, user: Optional[User] = Depends(current_user)) -> dict:
-    await access.edition_for_read(edition_id, user)
+    _, book = await access.edition_for_read(edition_id, user)
+    full = access.can_edit(book, user)
     page = await EditionPage.find_one(EditionPage.edition_id == edition_id, EditionPage.page_number == page_number)
     if page is None:
         raise HTTPException(status_code=404, detail="Page not found")
@@ -300,7 +302,7 @@ async def get_page(edition_id: str, page_number: int, user: Optional[User] = Dep
         "sources": [
             {"panel": panel.get("id"), "source": panel.get("source", [])} for panel in (page.spec or {}).get("panels", [])
         ],
-        "error": page.error if page.status == "failed" else None,
+        "error": page.error if page.status == "failed" and full else None,
     }
 
 
