@@ -34,7 +34,7 @@ server. There are four exceptions to read about, and all are on purpose:
   - `--guard <seed state> --expect <state>`: for each paid button of the state, at 1440 by 900 light and 390 by
     844 dark: (a) it says `data-paid="ready"` and stays so for 6 seconds across the page's polls, with no
     press; (b) one real mouse press while ready: exactly ONE attempt, to the button's own endpoint, and a second
-    press while it is busy adds none; (c) a real press within 100 ms of the button's first appearance: NO
+    press while it is busy adds none; (c) a real press soon after the button's first appearance (inside the 400 ms guard, with 100 ms to spare: the clock includes the script's own wait, so it is bounded by the guard, not by a fixed 100 ms): NO
     attempt, and the "Press again" line; a second real press 450 ms later: exactly ONE attempt; (d) a bare
     `element.click()` from the page: NO attempt, and the line (with the line shown it checks the layout: the
     button and the phone bar keep their boxes, the line is 16 px, not orange, on no control), then a second bare
