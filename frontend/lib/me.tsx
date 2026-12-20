@@ -2,6 +2,7 @@
 
 import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getMe, type MeUser } from "@/lib/api";
+import { rememberView } from "@/lib/view";
 
 /** What the browser knows about who is signed in. `offline`: the server did not answer; then nobody is shown as signed in. */
 export type MeData = {
@@ -42,6 +43,14 @@ export function meLoader(report: (state: MeData) => void) {
   };
 }
 
+/** Wraps the setter for the provider: a ready answer is remembered (it sizes empty space on the next visit), then handed on. */
+export function reportMe(set: (s: MeData) => void): (s: MeData) => void {
+  return (s) => {
+    rememberView(s);
+    set(s);
+  };
+}
+
 /** Run `run` the first time only for this flag. A ref keeps its value across React StrictMode's dev remount, so an effect that uses this loads once per provider. */
 export function startOnce(flag: { current: boolean }, run: () => void): void {
   if (flag.current) return;
@@ -55,7 +64,7 @@ const MeContext = createContext<MeState>({ ...LOADING, refresh: async () => {} }
 export function MeProvider({ children, value }: { children?: ReactNode; value?: MeState }) {
   const [data, setData] = useState<MeData>(LOADING);
   const loader = useRef<ReturnType<typeof meLoader> | null>(null);
-  loader.current ??= meLoader(setData);
+  loader.current ??= meLoader(reportMe(setData));
   const refresh = useMemo(() => () => loader.current!.refresh(), []);
 
   const started = useRef(false);

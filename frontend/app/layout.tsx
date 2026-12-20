@@ -4,6 +4,7 @@ import "./tokens.css";
 import { SignInProvider } from "@/components/account/SignInProvider";
 import { MeProvider } from "@/lib/me";
 import { THEME_SCRIPT } from "@/lib/theme";
+import { VIEW_SCRIPT } from "@/lib/view";
 
 export const metadata: Metadata = {
   title: { default: "PanelSummary", template: "%s | PanelSummary" },
@@ -36,10 +37,10 @@ const PRELOAD = [
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    // suppressHydrationWarning: the theme script adds data-theme to <html> before React runs.
+    // suppressHydrationWarning: the head script adds data-theme and data-view to <html> before React runs.
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT + VIEW_SCRIPT }} />
         {PRELOAD.map((f) => (
           <link key={f.href} rel="preload" href={f.href} as="font" type={f.type} crossOrigin="anonymous" />
         ))}

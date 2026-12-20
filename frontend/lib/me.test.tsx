@@ -1,12 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Me, MeUser } from "@/lib/api";
 
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), getMe: vi.fn() }));
 
 import { getMe } from "@/lib/api";
-import { MeProvider, loadMe, loadsOnMount, meLoader, startOnce, useMe, type MeData, type MeState } from "@/lib/me";
+import { MeProvider, loadMe, loadsOnMount, meLoader, reportMe, startOnce, useMe, type MeData, type MeState } from "@/lib/me";
 
 const getMeMock = vi.mocked(getMe);
 
@@ -90,6 +90,50 @@ describe("the loader behind the provider", () => {
     await slow;
     expect(seen).toHaveLength(1);
     expect(seen[0].user?.handle).toBe("sample_owner");
+  });
+});
+
+describe("reportMe", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const memory = () => {
+    const data: Record<string, string> = {};
+    return { data, getItem: (k: string) => data[k] ?? null, setItem: (k: string, v: string) => void (data[k] = v), removeItem: (k: string) => void delete data[k] };
+  };
+  const state = (over: Partial<MeData>): MeData => ({ status: "ready", user: null, signup: "owner", google: false, canMake: false, canDelete: false, ...over });
+
+  it("a ready member answer is remembered as member, then handed on", () => {
+    const store = memory();
+    vi.stubGlobal("localStorage", store);
+    const set = vi.fn();
+    const answer = state({ user: { ...owner, role: "member" }, canDelete: true });
+    reportMe(set)(answer);
+    expect(store.data["ps-view"]).toBe("member");
+    expect(set).toHaveBeenCalledWith(answer);
+  });
+
+  it("an offline answer is handed on and does not touch the remembered view", () => {
+    const store = memory();
+    store.data["ps-view"] = "maker";
+    vi.stubGlobal("localStorage", store);
+    const set = vi.fn();
+    reportMe(set)(state({ status: "offline" }));
+    expect(store.data["ps-view"]).toBe("maker");
+    expect(set).toHaveBeenCalledTimes(1);
+  });
+
+  it("storage that throws does not stop the answer reaching the page", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      },
+    });
+    const set = vi.fn();
+    expect(() => reportMe(set)(state({ user: owner, canMake: true }))).not.toThrow();
+    expect(set).toHaveBeenCalledTimes(1);
   });
 });
 
