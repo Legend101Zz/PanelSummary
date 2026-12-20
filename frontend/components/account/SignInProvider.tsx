@@ -7,7 +7,7 @@ import { useMe } from "@/lib/me";
 import { HandleDialog } from "./HandleDialog";
 import { shouldAskHandle } from "./handle";
 import { SignInDialog } from "./SignInDialog";
-import { nextForSignIn } from "./signin";
+import { nextForSignIn, pathMoved } from "./signin";
 
 export interface SignInControl {
   /**
@@ -42,8 +42,14 @@ export function SignInProvider({ children }: { children?: ReactNode }) {
 
   // The dialog belongs to the page it was opened on: a move to another path (Back, Forward, a link) closes it, so its cleanup
   // (inert, scroll lock, focus) runs and the next dialog gets the new address.
+  // Only a real move closes it: this effect also runs on mount, after the page's own effects, and must not undo a dialog the page opened there.
   const pathname = usePathname();
-  useEffect(() => close(), [pathname, close]);
+  const lastPath = useRef(pathname);
+  useEffect(() => {
+    if (!pathMoved(lastPath.current, pathname)) return;
+    lastPath.current = pathname;
+    close();
+  }, [pathname, close]);
 
   // The first sign-in: a person the server has not welcomed yet is asked about their handle, once (Keep it, Save, Close and Esc all end it).
   const me = useMe();

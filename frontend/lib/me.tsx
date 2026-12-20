@@ -25,6 +25,9 @@ export async function loadMe(): Promise<MeData> {
   }
 }
 
+/** Whether the provider asks the server when it mounts: not when a value was handed in (tests), which is used as it is. */
+export const loadsOnMount = (value: MeState | undefined): boolean => !value;
+
 /** Loads on request and reports each answer. When two loads overlap, only the newest one reports. */
 export function meLoader(report: (state: MeData) => void) {
   let latest = 0;
@@ -55,7 +58,7 @@ export function MeProvider({ children, value }: { children?: ReactNode; value?: 
 
   const started = useRef(false);
   useEffect(() => {
-    if (value) return;
+    if (!loadsOnMount(value)) return;
     startOnce(started, () => void refresh());
   }, [value, refresh]);
 

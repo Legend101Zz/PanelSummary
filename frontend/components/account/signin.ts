@@ -57,6 +57,11 @@ export function withoutSigninParam(href: string): string {
 /** The longest `next` the server takes (it sends the person to `/` for a longer one). */
 export const MAX_NEXT_LENGTH = 512;
 
+/** Whether the page really moved to another path since the last look (the first look, on mount, is not a move). */
+export function pathMoved(previous: string, now: string): boolean {
+  return previous !== now;
+}
+
 /** The page to come back to, kept short enough for the server: the path alone when path and query are too long, `/` when even the path is. */
 export function nextForSignIn(pathname: string, search: string): string {
   const full = currentNext(pathname, search);

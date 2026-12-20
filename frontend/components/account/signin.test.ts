@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { MAX_NEXT_LENGTH, currentNext, nextForSignIn, noticeAfterMove, signinResult, withoutSigninParam } from "./signin";
+import { MAX_NEXT_LENGTH, currentNext, nextForSignIn, noticeAfterMove, pathMoved, signinResult, withoutSigninParam } from "./signin";
+
+describe("pathMoved (the sign-in dialog closes on a real move, not on mount)", () => {
+  it("is false for the same path (the look on mount) and true for another", () => {
+    expect(pathMoved("/upload", "/upload")).toBe(false);
+    expect(pathMoved("/", "/settings")).toBe(true);
+    expect(pathMoved("/books/a", "/books/b")).toBe(true);
+  });
+});
 
 describe("currentNext", () => {
   it("drops the signin piece and keeps the rest", () => {

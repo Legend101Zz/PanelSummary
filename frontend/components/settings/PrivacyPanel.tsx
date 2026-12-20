@@ -5,7 +5,7 @@ import { updateMe } from "@/lib/api";
 import type { MeUser } from "@/lib/api";
 import { ACCOUNT } from "@/lib/words";
 import { Switch } from "@/components/ui";
-import { saveError } from "@/components/account/saveError";
+import { isUnauthorized, saveError } from "@/components/account/saveError";
 import { Saved } from "./Saved";
 import styles from "./settings.module.css";
 
@@ -35,6 +35,7 @@ export function PrivacyPanel({ user, refresh }: { user: MeUser; refresh: () => P
     } catch (e) {
       if (mine !== latest.current) return;
       setShown(null); // back to what the server has
+      if (isUnauthorized(e)) void refresh(); // nobody is signed in any more: Settings turns into the guest view
       setError(saveError(e));
     }
   }

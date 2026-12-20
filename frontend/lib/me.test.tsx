@@ -6,7 +6,7 @@ import type { Me, MeUser } from "@/lib/api";
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), getMe: vi.fn() }));
 
 import { getMe } from "@/lib/api";
-import { MeProvider, loadMe, meLoader, startOnce, useMe, type MeData, type MeState } from "@/lib/me";
+import { MeProvider, loadMe, loadsOnMount, meLoader, startOnce, useMe, type MeData, type MeState } from "@/lib/me";
 
 const getMeMock = vi.mocked(getMe);
 
@@ -109,17 +109,22 @@ describe("MeProvider and useMe", () => {
     return createElement("p", null, `${me.status}|${me.user?.handle ?? "nobody"}|${me.signup}|${me.google}|${me.canMake}`);
   };
 
-  it("shows loading with safe defaults before the first answer (and loads nothing on the server)", () => {
+  it("shows loading with safe defaults before the first answer", () => {
     const html = renderToStaticMarkup(createElement(MeProvider, null, createElement(Probe)));
     expect(html).toContain("loading|nobody|owner|false|false");
-    expect(getMeMock).not.toHaveBeenCalled();
   });
 
-  it("a value prop is used as it is and skips loading", () => {
+  it("a value prop is shown as it is", () => {
     const value: MeState = { status: "ready", user: owner, signup: "open", google: true, canMake: true, refresh: async () => {} };
     const html = renderToStaticMarkup(createElement(MeProvider, { value }, createElement(Probe)));
     expect(html).toContain("ready|sample_owner|open|true|true");
-    expect(getMeMock).not.toHaveBeenCalled();
+  });
+
+  // renderToStaticMarkup runs no effects, so "does not load" is tested on the function the mount effect asks.
+  it("loads when the page opens, and not when a value was handed in", () => {
+    const value: MeState = { status: "ready", user: owner, signup: "open", google: true, canMake: true, refresh: async () => {} };
+    expect(loadsOnMount(undefined)).toBe(true);
+    expect(loadsOnMount(value)).toBe(false);
   });
 
   it("outside a provider, useMe answers as a loading guest", () => {

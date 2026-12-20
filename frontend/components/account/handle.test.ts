@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ACCOUNT, handleChangeAgain } from "@/lib/words";
-import { HANDLE_PATTERN, RESERVED_HANDLES, cleanHandle, formatHandleDate, handleProblem, shouldAskHandle } from "./handle";
+import { HANDLE_PATTERN, RESERVED_HANDLES, cleanHandle, formatHandleDate, handleFieldFollows, handleProblem, shouldAskHandle } from "./handle";
 
 describe("handleProblem (the server's table, test_handle_rules)", () => {
   it("refuses a handle that is too short, too long or has other characters", () => {
@@ -31,6 +31,30 @@ describe("handleProblem (the server's table, test_handle_rules)", () => {
 
   it("does not let a trailing newline through (Python's $ would)", () => {
     expect(handleProblem("sample\n")).toBe(ACCOUNT.handleLength);
+  });
+});
+
+describe("handleFieldFollows (Settings' handle field and the server's handle)", () => {
+  const open = { locked: false };
+  it("follows the server when the field still holds the handle it got last time (the first-sign-in dialog saved a new one)", () => {
+    expect(handleFieldFollows({ typed: "old_name", known: "old_name", server: "new_name", ...open })).toBe("new_name");
+    // the same handle written another way is still "untouched"
+    expect(handleFieldFollows({ typed: " @Old_Name ", known: "old_name", server: "new_name", ...open })).toBe("new_name");
+  });
+  it("keeps what the person typed", () => {
+    expect(handleFieldFollows({ typed: "my_own", known: "old_name", server: "new_name", ...open })).toBeNull();
+  });
+  it("does nothing when the server's handle did not change", () => {
+    expect(handleFieldFollows({ typed: "old_name", known: "old_name", server: "old_name", ...open })).toBeNull();
+    expect(handleFieldFollows({ typed: "my_own", known: "old_name", server: "old_name", ...open })).toBeNull();
+  });
+  it("leaves the field as it is after the person's own save (the field already holds the new handle)", () => {
+    expect(handleFieldFollows({ typed: "new_name", known: "old_name", server: "new_name", ...open })).toBeNull();
+  });
+  it("while the 30-day wait is on, the field shows the server's handle and never keeps unsaved text", () => {
+    expect(handleFieldFollows({ typed: "unsaved", known: "old_name", server: "new_name", locked: true })).toBe("new_name");
+    expect(handleFieldFollows({ typed: "unsaved", known: "new_name", server: "new_name", locked: true })).toBe("new_name");
+    expect(handleFieldFollows({ typed: "new_name", known: "new_name", server: "new_name", locked: true })).toBeNull();
   });
 });
 

@@ -7,7 +7,7 @@ import { ACCOUNT } from "@/lib/words";
 import { Button } from "@/components/ui";
 import { cleanHandle, handleProblem } from "./handle";
 import { Modal } from "./Modal";
-import { saveError } from "./saveError";
+import { isUnauthorized, saveError } from "./saveError";
 import modal from "./Modal.module.css";
 import styles from "./HandleDialog.module.css";
 
@@ -42,6 +42,7 @@ export function HandleDialog({ user, refresh, onDismiss }: HandleDialogProps) {
       await updateMe(patch);
       await refresh();
     } catch (e) {
+      if (isUnauthorized(e)) void refresh(); // nobody is signed in any more: the provider takes the dialog away
       setError({ text: saveError(e), invalid: "handle" in patch && e instanceof ApiError && e.status === 422 });
     } finally {
       setBusy(false);

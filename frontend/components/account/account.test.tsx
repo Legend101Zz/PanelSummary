@@ -122,7 +122,7 @@ describe("the notice after a sign-in that did not finish", () => {
 });
 
 describe("the provider", () => {
-  it("renders its children and no dialog until open() is called", () => {
+  it("renders only its children at first (no dialog is made on the server) and gives useSignIn an open function", () => {
     let control: { open: () => void } | null = null;
     const Probe = (): ReactNode => {
       control = useSignIn();

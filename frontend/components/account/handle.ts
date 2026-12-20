@@ -38,6 +38,18 @@ export function handleProblem(handle: string): string | null {
   return null;
 }
 
+/**
+ * What a handle field shows when the server's handle changes underneath it (the first-sign-in dialog saved one, another tab did) or
+ * when the 30-day wait begins. Returns the text the field must now hold, or null to leave it alone.
+ * - While the wait is on, the field is off, so it never keeps unsaved text: it shows the server's handle.
+ * - Otherwise the field follows the server only when it still holds the handle it got last time (`known`); typing of the person's own is kept.
+ */
+export function handleFieldFollows(a: { typed: string; known: string; server: string; locked: boolean }): string | null {
+  if (a.locked) return a.typed === a.server ? null : a.server;
+  if (a.server === a.known) return null;
+  return cleanHandle(a.typed) === a.known ? a.server : null;
+}
+
 const DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 /** "2027-01-18" (a UTC calendar date, as the server sends it) as "18 January 2027". Null for anything that is not a date. */

@@ -96,7 +96,7 @@ export function Modal({ label, onClose, returnFocusTo = null, children }: ModalP
   return (
     <div ref={layerRef}>
       <div className={styles.scrim} aria-hidden="true" onClick={onClose} />
-      <section ref={dialogRef} className={styles.dialog} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} onKeyDown={onKeyDown}>
+      <section ref={dialogRef} className={styles.dialog} role="dialog" aria-modal="true" data-account-modal="" aria-label={label} tabIndex={-1} onKeyDown={onKeyDown}>
         <span aria-hidden="true" className={styles.handle} />
         <IconButton label="Close" icon={<CloseIcon size={20} strokeWidth={2.4} />} className={styles.close} onClick={onClose} />
         <div className={styles.body}>{children}</div>

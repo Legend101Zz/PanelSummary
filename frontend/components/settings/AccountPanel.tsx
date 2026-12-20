@@ -7,8 +7,8 @@ import type { MeState } from "@/lib/me";
 import { ACCOUNT, SIGN_IN, handleChangeAgain } from "@/lib/words";
 import { Button, SignOutIcon } from "@/components/ui";
 import { GoogleButton } from "@/components/account/GoogleButton";
-import { cleanHandle, formatHandleDate, handleProblem } from "@/components/account/handle";
-import { saveError } from "@/components/account/saveError";
+import { cleanHandle, formatHandleDate, handleFieldFollows, handleProblem } from "@/components/account/handle";
+import { isUnauthorized, saveError } from "@/components/account/saveError";
 import { afterSave } from "./saveRace";
 import { nextForSignIn } from "@/components/account/signin";
 import type { MeUser } from "@/lib/api";
@@ -121,6 +121,7 @@ function DisplayName({ user, refresh }: { user: MeUser; refresh: () => Promise<v
         try {
           fresh = await updateMe({ name });
         } catch (err) {
+          if (isUnauthorized(err)) void refresh(); // nobody is signed in any more: the chapter turns into the guest view
           setError(saveError(err));
           return;
         }
@@ -169,6 +170,17 @@ function HandleField({ user, refresh }: { user: MeUser; refresh: () => Promise<v
   typed.current = value;
   // The server sends a date only while it is still ahead.
   const again = formatHandleDate(user.handle_can_change_on);
+  // The handle the server gave last. When it changes under the field (the first-sign-in dialog saved one) and the person has typed nothing
+  // of their own, the field shows the new one; when the 30-day wait begins it never keeps unsaved text. A `key` would remount and lose "Saved.".
+  const known = useRef(user.handle);
+  useEffect(() => {
+    const next = handleFieldFollows({ typed: typed.current, known: known.current, server: user.handle, locked: again !== null });
+    known.current = user.handle;
+    if (next === null) return;
+    typed.current = next;
+    setValue(next);
+    setError(null);
+  }, [user.handle, again]);
 
   async function save(e?: FormEvent) {
     e?.preventDefault();
@@ -191,6 +203,7 @@ function HandleField({ user, refresh }: { user: MeUser; refresh: () => Promise<v
       setSaved(out.saved);
       await refresh();
     } catch (err) {
+      if (isUnauthorized(err)) void refresh();
       setError(saveError(err));
     } finally {
       setBusy(false);
