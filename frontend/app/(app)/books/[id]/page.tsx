@@ -490,6 +490,7 @@ export default function BookPage() {
         wholeBlocked={wholeBlocked && scope === null}
         chooserOpen={chooserOpen}
         refusal={refusal}
+        keepPrivate={keepPrivate}
         button={bar.generate === "body" ? generateButton : null}
         chooser={chooserOpen ? <ChooseSections book={book} choice={choice} onChange={setChoice} wholeBlocked={wholeBlocked} /> : null}
         // a phone: the live total sits in the bottom bar above Generate (2b phone), not in the body
@@ -527,6 +528,7 @@ export default function BookPage() {
         onStop={stop}
         onResume={() => resume("resume")}
         onRetry={() => resume("retry")}
+        keepPrivate={keepPrivate}
       />
     );
   }
@@ -565,8 +567,8 @@ export default function BookPage() {
       </p>
       <BookHero book={book} edition={edition} state={pageState} coverSvg={coverSvg}>
         {body}
-        {/* Keep private: before the first run, choosing, and after it ended with pages (partial, finished); not while drawing, in the plan review, stopped or failed */}
-        {pageState === "before" || pageState === "choose" || pageState === "partial" || pageState === "finished" ? keepPrivate : null}
+        {/* Keep private sits where the frames put it: under Generate (before, choose: EstimateCard) and right after the read button, before the run summary (finished: RunPanel). Partial has it last, after the retry estimate. Not while drawing, in the plan review, stopped or failed. */}
+        {pageState === "partial" ? keepPrivate : null}
         {edition && !awaiting && parts && showParts(parts.parts) ? <PartsList bookId={bookId} parts={parts} /> : null}
         {edition && !awaiting && !active && parts?.can_continue ? (
           <ContinueNext bookId={bookId} parts={parts} pending={continuing} refusal={continueRefusal} narrow={narrow} onContinue={continueWith} />

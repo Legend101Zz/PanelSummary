@@ -400,11 +400,21 @@ const STATES = [
   },
 ];
 
+/**
+ * The maker's upload screen has finished loading: /upload shows an empty <main aria-busy> until GET /auth/me says who is there, so the
+ * file input mounts after "load". Wait for the input and for the busy state to be gone before any key is pressed on it.
+ */
+async function settled(page) {
+  await page.waitForSelector('main#main input[type="file"]', { state: "attached", timeout: 20000 });
+  await page.waitForFunction(() => !document.querySelector('main[aria-busy="true"]'), null, { timeout: 20000 });
+}
+
 /** Tab, Enter and Space on "Choose a PDF": the chooser must open each time; the focus ring is read on the way. */
 async function keyboardCheck(browser) {
   const { ctx, page } = await openPage(browser, "light", 1440, 900, {});
   await page.goto(`${WEB}/upload`, { waitUntil: "load" });
   await page.waitForSelector("main#main h1");
+  await settled(page);
   await hideDev(page);
   let tabs = 0;
   for (; tabs < 30; tabs++) {
@@ -451,6 +461,7 @@ async function flowChecks(browser) {
     const o = await openPage(browser, "light", 1440, 900, sim);
     await o.page.goto(`${WEB}/upload`, { waitUntil: "load" });
     await o.page.waitForSelector("main#main h1");
+    await settled(o.page);
     await hideDev(o.page);
     await o.page.waitForLoadState("networkidle").catch(() => {});
     return o;
@@ -538,7 +549,12 @@ async function flowChecks(browser) {
   /** Tab to "Choose a PDF", press Enter down there and choose the file in the chooser it opens (Enter stays down). */
   const chooseWithEnterDown = async (page, f) => {
     if (!(await tabToInput(page))) return false;
-    const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 4000 }), page.keyboard.down("Enter")]);
+    // The chooser is only caught once Playwright has switched its interception on (it does that when the listener is added, a round
+    // trip to the browser): a key that goes down in the same tick can open a chooser nobody catches. Wait for the listener first.
+    const caught = page.waitForEvent("filechooser", { timeout: 4000 });
+    await page.waitForTimeout(150);
+    await page.keyboard.down("Enter");
+    const chooser = await caught;
     await chooser.setFiles(f);
     return true;
   };

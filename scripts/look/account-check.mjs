@@ -59,6 +59,8 @@ const W = {
   signOutFailed: "Sign-out did not work. Try again.",
   handleLength: "A handle has 3 to 20 characters: letters a to z, numbers and _.",
   handleTitle: "This is your handle",
+  signInToMake: "Sign in to make your own manga.",
+  soon: "Making your own manga opens soon.",
 };
 /** The foot of the rail: who is signed in, or the guest's sentence and button, and the version line. */
 const RAIL_FOOT = "aside > div:last-child";
@@ -581,6 +583,74 @@ for (const [w, h] of SIZES) {
       }
       check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
       await ctx.close();
+    }
+  }
+}
+
+// ===================================================================== the making controls and "Read a sample", for a guest and a member
+// A person who cannot make manga never gets a control that makes: no drop zone on /welcome, and "Read a sample" never sends a POST
+// (it is a link to the installed public copy, or there is no control at all). The fixture has no installed sample, so the "installed"
+// case answers GET /samples with the fixture's own Happy Prince book and edition (a GET answered by the script, never a write).
+{
+  const HAPPY = "1299c0bd0f84fc7722eeb820";
+  const EDITION = "8bd807c518ebcbba9dc61bee";
+  const reader = `/books/${HAPPY}/read?edition=${EDITION}&page=1`;
+  for (const [w, h] of SIZES) {
+    for (const theme of THEMES) {
+      for (const who of ["guest", "member"]) {
+        const tg = (what) => `${who} ${w}x${h} ${theme}: ${what}`;
+        // ---- no copy installed (the stack as seeded): no control at all
+        {
+          const { ctx, page, errors } = await openContext(w, h, theme, who);
+          await go(page, "/welcome");
+          await page.waitForTimeout(500);
+          check((await page.locator('main input[type="file"]').count()) === 0, tg("/welcome has no file input (no drop zone)"));
+          check(!(await pageText(page)).includes("Choose a PDF"), tg('/welcome has no "Choose a PDF"'));
+          const line = who === "guest" ? W.signInToMake : W.soon;
+          check((await page.locator("main", { hasText: line }).count()) >= 1, tg(`/welcome says "${line}" where the drop zone was`));
+          check((await page.getByRole("button", { name: /read (a|the) sample/i }).count()) === 0 && (await page.getByRole("link", { name: /^read a sample$/i }).count()) === 0, tg('/welcome has no "Read a sample" control when no public copy is installed'));
+          await expectWrites(page, tg("clicking around /welcome (nothing to press)"), [], async () => {});
+          await go(page, "/");
+          check((await page.getByRole("button", { name: /read the sample/i }).count()) === 0 && (await page.getByRole("link", { name: /read the sample/i }).count()) === 0, tg("the shelf has no sample card"));
+          check(errors.length === 0, tg(`no console errors ${errors.join(" | ")}`));
+          await ctx.close();
+        }
+        // ---- a public copy is installed: "Read a sample" is a link to its reader, never a button, and a click sends no write
+        {
+          const { ctx, page, errors } = await openContext(w, h, theme, who);
+          await ctx.route(`${API}/samples`, async (route) => {
+            if (route.request().method() !== "GET") return route.fallback();
+            const res = await route.fetch();
+            const list = await res.json();
+            return route.fulfill({ response: res, json: list.map((x) => (x.id === "andersen" ? { ...x, installed: true, book_id: HAPPY, edition_id: EDITION } : x)) });
+          });
+          await go(page, "/welcome");
+          await page.waitForTimeout(800);
+          const link = page.getByRole("link", { name: /^read a sample$/i });
+          check((await link.count()) === 1, tg('/welcome has one "Read a sample" link'));
+          check((await page.getByRole("button", { name: /read (a|the) sample/i }).count()) === 0, tg('/welcome has no "Read a sample" button'));
+          const href = (await link.count()) ? await link.first().getAttribute("href") : null;
+          check(href === reader, tg(`the link goes to the installed copy's reader (${href})`));
+          await shot(page, `welcome-${who}-${w}-${theme}`);
+          await expectWrites(page, tg('clicking "Read a sample"'), [], async () => {
+            await link.first().click();
+            await page.waitForURL(/\/books\/[0-9a-f]+\/read\?/, { timeout: 20000 });
+          });
+          check(errors.length === 0, tg(`no console errors ${errors.join(" | ")}`));
+          await ctx.close();
+        }
+      }
+      // ---- the member's line on the shelf stays on a phone (it was hidden at 820 px and below)
+      {
+        const { ctx, page } = await openContext(w, h, theme, "member");
+        await go(page, "/");
+        const line = page.getByText(W.soon, { exact: true });
+        check((await line.count()) === 1 && (await line.first().isVisible()), `member ${w}x${h} ${theme}: the shelf says "${W.soon}" and it is visible`);
+        const fs = (await line.count()) ? await line.first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize)) : 0;
+        check(fs >= 16, `member ${w}x${h} ${theme}: the line is a sentence of at least 16 px (${fs})`);
+        await shot(page, `shelf-member-${w}-${theme}`);
+        await ctx.close();
+      }
     }
   }
 }

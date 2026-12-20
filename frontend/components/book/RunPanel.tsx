@@ -81,6 +81,8 @@ export interface RunPanelProps {
   onStop: () => void;
   onResume: () => void;
   onRetry: () => void;
+  /** The maker's Keep private row. In finished it comes right after the read button, before the run summary (B3BookFinishedPhone, B4ShareBook). */
+  keepPrivate?: ReactNode;
 }
 
 /** The pages drawn, as a picture (the tick strip) and in words. */
@@ -459,6 +461,7 @@ export function RunPanel(p: RunPanelProps) {
           {state === "partial" ? retryBtn : null}
         </div>
       ) : null}
+      {state === "finished" ? p.keepPrivate : null}
       {footnote}
       {actionNotice}
       {placeHint}

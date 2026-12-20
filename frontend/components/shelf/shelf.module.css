@@ -27,6 +27,8 @@
 }
 .h1 { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 48px; line-height: 1.08; letter-spacing: 0.005em; }
 .intro { margin: 0; font-size: 18px; line-height: 1.45; }
+/* the member's line (making opens soon): unlike .intro it stays on a phone */
+.soonLine { margin: 0; font-size: 18px; line-height: 1.45; }
 .limitsLine { margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); }
 /* Plain, not orange: on the full shelf nothing is the one main action. */
 .head .addButton { min-height: 56px; padding: 0 24px; font-size: 18px; }
@@ -95,6 +97,7 @@
   .head .intro,
   .head .keys,
   .head .introSk { display: none; }
+  .head .soonLine { order: 3; flex: 1 1 100%; font-size: 16px; padding-bottom: 10px; }
   .head .limitsLine { order: 3; flex: 1 1 100%; padding-bottom: 10px; }
   .head .limitsSk { order: 3; flex: 1 1 100%; height: 40px; margin-bottom: 10px; }
   .head .addButton { min-height: 44px; padding: 0 14px; font-size: 16px; box-shadow: 3px 3px 0 var(--app-shadow); }

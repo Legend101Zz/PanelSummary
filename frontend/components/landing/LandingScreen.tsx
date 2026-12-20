@@ -1,17 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { Button, PageFrame, TextLink } from "@/components/ui";
+import { useMe } from "@/lib/me";
+import { useSignIn } from "@/components/account/SignInProvider";
+import { Button, PageFrame, PersonIcon, TextLink } from "@/components/ui";
 import { CoverSvg } from "@/components/CoverArt";
 import { SvgPage } from "@/components/SvgPage";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
 import { UploadPanel } from "@/components/shelf/UploadPanel";
 import { useSample } from "@/components/shelf/useSample";
+import { makeView } from "@/components/shelf/views";
 import { useServerStatus } from "@/components/shelf/useServerStatus";
-import { useUploadFlow } from "@/components/shelf/useUploadFlow";
+import { useUploadFlow, type UploadFlow } from "@/components/shelf/useUploadFlow";
 import { samplePdfPageUrl } from "@/lib/api";
 import { ANDERSEN_SAMPLE_ID } from "@/components/shelf/sampleFacts";
-import { FALLBACK_LIMITS, FIDELITY_LABEL, GITHUB_URL, plural, sampleLandingSentence, voiceLabel } from "@/lib/words";
+import { type LimitValues, FALLBACK_LIMITS, FIDELITY_LABEL, GITHUB_URL, SIGN_IN, VISITOR, plural, sampleLandingSentence, voiceLabel } from "@/lib/words";
 import styles from "./landing.module.css";
 
 /** A closed book (the frames use it on "Read a sample"; the upload arrow belongs to adding a file). Same 20 px grid and stroke as the shared icons. */
@@ -49,22 +52,9 @@ export function LandingScreen() {
         <div className={styles.firstGrid}>
           <div className={styles.action}>
             <p className={styles.sub}>A language model reads your book and plans each page. PanelSummary&apos;s own code draws the pages.</p>
-            <UploadPanel flow={flow} limits={limits} />
+            <MakeArea flow={flow} limits={limits} />
             <p className={styles.small}>It runs on your computer. You need your own MiniMax plan and API key.</p>
-            {sample.mode === "none" ? null : (
-              <div>
-                {sample.hrefFor() ? (
-                  // anyone but the site owner: a link to the public copy, never a POST
-                  <Button variant="secondary" size="md" href={sample.hrefFor()!} iconStart={<BookIcon />}>
-                    Read a sample
-                  </Button>
-                ) : (
-                  <Button variant="secondary" size="md" loading={sample.opening} accessibleName={sample.opening ? "Read a sample: opening" : undefined} onClick={() => sample.open()} iconStart={<BookIcon />}>
-                    {sample.opening ? "Opening" : "Read a sample"}
-                  </Button>
-                )}
-              </div>
-            )}
+            <SampleButton sample={sample} />
             {sample.error ? <p className={styles.small}>{sample.error}</p> : null}
           </div>
 
@@ -209,6 +199,53 @@ export function LandingScreen() {
       </Section>
     </main>
   );
+}
+
+type Sample = ReturnType<typeof useSample>;
+
+/**
+ * "Read a sample". For the site owner it installs the sample (a POST, as before). For everyone else it is a link to the public
+ * copy's reader, and when there is no copy there is no control at all: never a button that could send a POST.
+ */
+export function SampleButton({ sample }: { sample: Sample }) {
+  if (sample.mode === "none") return null;
+  const href = sample.hrefFor();
+  return (
+    <div>
+      {href ? (
+        <Button variant="secondary" size="md" href={href} iconStart={<BookIcon />}>
+          Read a sample
+        </Button>
+      ) : (
+        <Button variant="secondary" size="md" loading={sample.opening} accessibleName={sample.opening ? "Read a sample: opening" : undefined} onClick={() => sample.open()} iconStart={<BookIcon />}>
+          {sample.opening ? "Opening" : "Read a sample"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The drop zone belongs to the person who can make manga (the same cases as /upload). A guest where anyone may sign in gets the
+ * line and a sign-in button, anyone else the line that making opens soon. While we do not know who this is, the place stays
+ * without a control.
+ */
+export function MakeArea({ flow, limits }: { flow: UploadFlow; limits?: LimitValues }) {
+  const view = makeView(useMe());
+  const signIn = useSignIn();
+  if (view === "maker") return <UploadPanel flow={flow} limits={limits} />;
+  if (view === "sign-in") {
+    return (
+      <div className={styles.makeLine}>
+        <p className={styles.body}>{VISITOR.signInToMake}</p>
+        <Button variant="primary" size="lg" iconStart={<PersonIcon size={20} />} onClick={(e) => signIn.open(e.currentTarget)}>
+          {SIGN_IN.railButton}
+        </Button>
+      </div>
+    );
+  }
+  if (view === "soon") return <p className={styles.body}>{VISITOR.soon}</p>;
+  return <div aria-hidden="true" className={styles.makeLine} />;
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {

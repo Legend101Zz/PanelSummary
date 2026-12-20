@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -120,5 +121,18 @@ describe("ShelfView for the maker keeps its own controls", () => {
     const noAdd = unescape(renderToStaticMarkup(createElement(ShelfView, { books: [BOOK], error: null, canAdd: false, onRetry: () => undefined, onPick: () => undefined })));
     expect(noAdd).not.toContain("Add a book");
     expect(noAdd).not.toContain('href="/upload"');
+  });
+});
+
+describe("the member's line stays on a phone", () => {
+  it("is not the .intro paragraph that the phone layout hides, and the phone styles keep it", () => {
+    const css = readFileSync(new URL("./shelf.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const phone = css.slice(css.indexOf("@media (max-width: 820px)"));
+    const hidden = phone.match(/([^{}]*)\{\s*display:\s*none;?\s*\}/g) ?? [];
+    expect(hidden.join(" ")).not.toContain("soonLine");
+    expect(css).toContain(".soonLine");
+    const html = renderToStaticMarkup(createElement(PublicShelf, { books: [], error: null, signedIn: true, onRetry: () => undefined, onPick: () => undefined }));
+    expect(html).toMatch(/<p class="[^"]*soonLine[^"]*">Making your own manga opens soon\.<\/p>/);
+    expect(html).not.toMatch(/class="[^"]*\bintro\b[^"]*">Making your own/);
   });
 });

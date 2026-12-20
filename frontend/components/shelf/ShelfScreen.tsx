@@ -215,7 +215,7 @@ export function PublicShelf({ books, error, signedIn, onRetry, onPick, pickedId 
       ) : null}
       <header className={styles.head}>
         <h1 className={styles.h1}>{signedIn ? "My shelf" : VISITOR.publicTitle}</h1>
-        {signedIn ? <p className={styles.intro}>{VISITOR.soon}</p> : null}
+        {signedIn ? <p className={styles.soonLine}>{VISITOR.soon}</p> : null}
         {books && books.length > 0 ? (
           <div className={styles.keys}>
             <span className={styles.keyPair}>

@@ -1,0 +1,77 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { MeContext, type MeState } from "@/lib/me";
+import { SIGN_IN, VISITOR } from "@/lib/words";
+import type { SampleMode, useSample } from "@/components/shelf/useSample";
+import { LandingScreen, SampleButton } from "./LandingScreen";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
+
+const unescape = (s: string) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, refresh: async () => {}, ...over });
+const MEMBER = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" as const, default_visibility: "private" as const, welcomed: true, handle_can_change_on: null };
+const OWNER = ME({ user: { ...MEMBER, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" }, canMake: true });
+const page = (me: MeState) => unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(LandingScreen))));
+const fileInputs = (html: string) => [...html.matchAll(/<input[^>]*type="file"[^>]*>/g)];
+
+type Sample = ReturnType<typeof useSample>;
+const sample = (mode: SampleMode, href: string | null = null): Sample => ({ live: true, mode, opening: false, error: null, open: () => undefined, hrefFor: () => href }) as unknown as Sample;
+const button = (s: Sample) => unescape(renderToStaticMarkup(createElement(SampleButton, { sample: s })));
+
+describe("/welcome: the drop zone belongs to the person who can make manga", () => {
+  it("the maker has the working drop zone", () => {
+    const html = page(OWNER);
+    expect(fileInputs(html)).toHaveLength(1);
+    expect(html).toContain("Choose a PDF");
+    expect(html).not.toContain(VISITOR.signInToMake);
+  });
+
+  it("a guest where anyone may sign in gets the line and a Sign in button, and no upload control", () => {
+    const html = page(ME({ signup: "open" }));
+    expect(fileInputs(html)).toHaveLength(0);
+    expect(html).not.toContain("Choose a PDF");
+    expect(html).toContain(VISITOR.signInToMake);
+    expect(html).toContain(SIGN_IN.railButton);
+  });
+
+  it("a member, and a guest where only the owner may sign in, get the line that making opens soon, and no upload control", () => {
+    for (const me of [ME({ user: MEMBER }), ME({ signup: "owner" })]) {
+      const html = page(me);
+      expect(fileInputs(html)).toHaveLength(0);
+      expect(html).not.toContain("Choose a PDF");
+      expect(html).toContain(VISITOR.soon);
+    }
+  });
+
+  it("while we do not know who this is (loading, or the server did not answer) the place is kept with no control and no line", () => {
+    for (const status of ["loading", "offline"] as const) {
+      const html = page(ME({ status, canMake: true }));
+      expect(fileInputs(html)).toHaveLength(0);
+      expect(html).not.toContain("Choose a PDF");
+      expect(html).not.toContain(VISITOR.signInToMake);
+      expect(html).not.toContain(VISITOR.soon);
+    }
+  });
+});
+
+describe("Read a sample on /welcome", () => {
+  it("the site owner's is a button (the install is a click, as before)", () => {
+    const html = button(sample("post"));
+    expect(html).toMatch(/<button\b[^>]*>(?:(?!<\/button>).)*Read a sample/);
+  });
+
+  it("anyone else with an installed public copy gets a link to its reader, never a button", () => {
+    const html = button(sample("link", "/books/b1/read?edition=e1&page=1"));
+    expect(html).toMatch(/<a\b[^>]*href="\/books\/b1\/read\?edition=e1&page=1"[^>]*>(?:(?!<\/a>).)*Read a sample/);
+    expect(html).not.toContain("<button");
+  });
+
+  it("with no public copy there is no control at all", () => {
+    expect(button(sample("none"))).toBe("");
+  });
+
+  it("the page of a guest or a member has no Read a sample button (the copy is not known on the first render)", () => {
+    for (const me of [ME({ signup: "open" }), ME({ user: MEMBER })]) expect(page(me)).not.toMatch(/<button\b[^>]*>(?:(?!<\/button>).)*Read a sample/);
+  });
+});
