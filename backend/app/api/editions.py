@@ -125,8 +125,8 @@ def edition_view(edition: Edition, *, full: bool) -> dict:
         "timings": {key: _iso(value) for key, value in (edition.timings or {}).items()} if full else None,
         # Sum of the run times of the jobs; null when not recorded (v0.1 editions).
         "active_seconds": round(edition.active_seconds, 1) if edition.active_seconds else None,
-        # Cost range to draw the planned pages; only while the plan waits for review.
-        "draw_estimate_usd": draw_cost_range(edition.page_total) if edition.status in WAITING else None,
+        # Cost range to draw the planned pages; only while the plan waits for review, and only for those who may edit.
+        "draw_estimate_usd": draw_cost_range(edition.page_total) if full and edition.status in WAITING else None,
         "reduced": not full,
     }
 

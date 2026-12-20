@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import uuid
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -37,7 +39,8 @@ def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User]) 
         "title": book.title,
         "author": book.author,
         "status": book.status,
-        "error": book.error,
+        # What went wrong reading the PDF is for the people who may edit the book; the field stays, empty.
+        "error": book.error if access.can_edit(book, viewer) else None,
         "page_count": book.page_count,
         "word_count": book.word_count,
         "section_count": book.section_count,
@@ -52,6 +55,21 @@ def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User]) 
         "can_make": access.can_start_run(book, viewer),
         "can_see_source": access.can_see_source(book, viewer, is_sample=is_sample),
     }
+
+
+def _store_pdf(path: Path, content: bytes) -> None:
+    """Put the PDF where its hash says, only when it is not there yet. Two people may hold one PDF, so the file is
+    shared and never rewritten: it is written next to its place under another name, then moved into place."""
+    if path.is_file():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+    try:
+        part.write_bytes(content)
+        os.replace(part, path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
 
 
 async def owners_of(books: list[LibraryBook]) -> dict[str, User]:
@@ -81,9 +99,8 @@ async def upload_pdf(file: UploadFile = File(...), user: Optional[User] = Depend
     if existing is not None and existing.status in ("parsed", "parsing", "uploaded"):
         return {"book": book_view(existing, user, user), "job_id": existing.parse_job_id, "cached": True}
 
-    settings.pdf_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = settings.pdf_dir / f"{pdf_hash}.pdf"
-    pdf_path.write_bytes(content)
+    _store_pdf(pdf_path, content)
 
     if existing is None:
         stem = Path(file.filename).stem.replace("_", " ").replace("-", " ").strip()

@@ -15,6 +15,7 @@ from __future__ import annotations
 import pytest
 
 from helpers import api_client, make_user, run_scenario, sign_in
+from test_access_coverage import SIGN_IN_PREFIXES
 from test_ownership import _file, _insert_book, _pdf
 from test_preflight import needs_mongo
 
@@ -84,7 +85,7 @@ def _routes_of(app) -> set[tuple[str, str]]:
     return {
         (method, route.path)
         for route in app.routes
-        if isinstance(route, APIRoute) and not route.path.startswith(("/auth", "/api/auth"))
+        if isinstance(route, APIRoute) and not route.path.startswith(SIGN_IN_PREFIXES)
         for method in route.methods
     }
 

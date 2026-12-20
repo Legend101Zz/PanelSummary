@@ -187,6 +187,40 @@ def test_the_same_pdf_by_two_people_is_two_books(monkeypatch, tmp_path):
 
 
 @needs_mongo
+def test_the_shared_pdf_is_written_once_through_a_temporary_file(monkeypatch, tmp_path):
+    async def scenario():
+        import os
+
+        from app.api import library
+        from app.main import app
+        from app.settings import get_settings
+
+        moves = []
+        real_replace = os.replace
+        monkeypatch.setattr(library.os, "replace", lambda src, dst: (moves.append((str(src), str(dst))), real_replace(src, dst))[1])
+        data = _pdf()
+        first = await make_user("owner")
+        async with api_client(app, token=await sign_in(first)) as api:
+            mine = (await api.post("/upload", files=_file(data))).json()
+        files = [p for p in _pdf_dir(tmp_path).iterdir()]
+        assert len(files) == 1 and files[0].suffix == ".pdf" and files[0].read_bytes() == data  # no .part is left behind
+        assert [(os.path.dirname(src), dst) for src, dst in moves] == [(str(_pdf_dir(tmp_path)), str(files[0]))]
+        assert moves[0][0] != moves[0][1]
+
+        os.utime(files[0], ns=(1_000_000_000, 1_000_000_000))  # a mark: a rewrite would change the time
+        monkeypatch.setenv("OWNER_EMAIL", "second@example.test")
+        get_settings.cache_clear()
+        second = await make_user("owner", email="second@example.test", handle="second")
+        async with api_client(app, token=await sign_in(second)) as api:
+            theirs = (await api.post("/upload", files=_file(data))).json()
+        assert theirs["cached"] is False and theirs["book"]["id"] != mine["book"]["id"]
+        assert len(moves) == 1  # the second person's upload found the file and wrote nothing
+        assert files[0].stat().st_mtime_ns == 1_000_000_000 and [p for p in _pdf_dir(tmp_path).iterdir()] == files
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_a_guest_sees_only_public_books(monkeypatch, tmp_path):
     async def scenario():
         from app.main import app
@@ -369,6 +403,28 @@ def test_a_public_sample_of_the_site_shows_its_source_to_everyone_while_its_owne
     _run(monkeypatch, tmp_path, scenario)
 
 
+@needs_mongo
+def test_the_pdf_failure_text_is_for_the_book_editors_only(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import LibraryBook
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        member = await _member()
+        book = await _insert_book(site_owner, "public", title="scan")
+        await LibraryBook.get_motor_collection().update_one({"_id": book.id}, {"$set": {"status": "failed", "error": "No text found in /some/path.pdf"}})
+        for token in (None, await sign_in(member)):
+            async with api_client(app, token=token) as api:
+                one = (await api.get(f"/books/{book.id}")).json()
+                shelf = (await api.get("/books", params={"scope": "public"})).json()
+                assert one["error"] is None and one["status"] == "failed" and one["can_edit"] is False
+                assert [b["error"] for b in shelf] == [None]
+        async with api_client(app, token=await sign_in(site_owner)) as api:
+            assert (await api.get(f"/books/{book.id}")).json()["error"] == "No text found in /some/path.pdf"
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
 # --- editions, pages, jobs and every paid start (task 11) ---
 
 
@@ -396,7 +452,7 @@ async def _set_status(edition, status):
 async def _newest_job():
     from app.documents import GenerationJob
 
-    return await GenerationJob.find_all().sort("-created_at").first_or_none()
+    return await GenerationJob.find_all().sort("-_id").first_or_none()  # the id grows with time; created_at can tie
 
 
 @needs_mongo
@@ -490,6 +546,28 @@ def test_redraw_goes_through_the_same_check_as_resume(monkeypatch, tmp_path):
         for edition_id in (edition.id, hidden.id):  # a refused redraw leaves the page as it was
             page = await EditionPage.find_one(EditionPage.edition_id == str(edition_id), EditionPage.page_number == 1)
             assert (page.status, page.attempts) == ("accepted", 0)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_draw_estimate_is_money_and_a_reader_does_not_see_it(monkeypatch, tmp_path):
+    async def scenario():
+        from app.preflight import draw_cost_range
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        member = await _member()
+        book = await _insert_book(site_owner, "public")
+        edition = await _insert_edition(book, status="awaiting_plan_review")
+        url = f"/editions/{edition.id}"
+        async with api_client(app, token=await sign_in(site_owner)) as api:
+            assert (await api.get(url)).json()["draw_estimate_usd"] == draw_cost_range(2)
+        for token in (None, await sign_in(member)):
+            async with api_client(app, token=token) as api:
+                body = (await api.get(url)).json()
+                assert body["status"] == "awaiting_plan_review" and body["reduced"] is True and body["draw_estimate_usd"] is None
+                assert (await api.get(f"/books/{book.id}/editions")).json()[0]["draw_estimate_usd"] is None
 
     _run(monkeypatch, tmp_path, scenario)
 
