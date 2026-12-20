@@ -12,6 +12,16 @@ describe("MakeSoon", () => {
     expect(html).toMatch(/<a[^>]*href="\/"[^>]*>(?:(?!<\/a>).)*Go to the shelf/);
   });
 
+  it("is an empty state: a burst behind the title, then the title, the line and the button", () => {
+    expect(html).toMatch(/<span aria-hidden="true"[^>]*style="[^"]*width:\d+px;height:\d+px/);
+    expect(html).toContain(`>${VISITOR.soonLine}</p>`);
+    expect(VISITOR.soonLine).toBe("Until then, read the public manga on the shelf.");
+    const at = (needle: string) => html.indexOf(needle);
+    expect(at('style="')).toBeLessThan(at("<h1"));
+    expect(at("<h1")).toBeLessThan(at(VISITOR.soonLine));
+    expect(at(VISITOR.soonLine)).toBeLessThan(at("Go to the shelf"));
+  });
+
   it("never says my shelf: nobody who sees this page can make manga", () => {
     expect(html).not.toMatch(/my shelf/i);
     expect(html).toContain(shelfButton(false));

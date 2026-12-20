@@ -28,13 +28,6 @@
 /* The speed lines sit behind the box, centred on a point at 30 % of it (a zero-size anchor, so the lines centre on the point). */
 .anchor { position: absolute; left: 30%; top: 30%; width: 0; height: 0; z-index: -1; }
 
-/* The frames cut the lines off at the edge of their square, so a hard line shows at the edge of the lines (most on a phone, where the
-   square is small). Here the outer tenth of the lines fades out instead. */
-.anchor .burst {
-  -webkit-mask-image: radial-gradient(closest-side, transparent 40%, #000 78%, #000 86%, transparent 100%);
-  mask-image: radial-gradient(closest-side, transparent 40%, #000 78%, #000 86%, transparent 100%);
-}
-
 /* The starburst with the sound word: 300 x 190 and 54 px on a desktop. */
 .star { position: relative; }
 

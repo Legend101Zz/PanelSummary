@@ -797,6 +797,8 @@ export const VISITOR = {
   noManga: "No manga to read yet.",
   /** Under the stand for a signed-in member, and the title of the Make screen. */
   soon: "Making your own manga opens soon.",
+  /** Under the "opens soon" title on /upload for a member who cannot make manga yet. */
+  soonLine: "Until then, read the public manga on the shelf.",
   /** Over the sign-in dialog on /upload for a guest. */
   signInToMake: "Sign in to make your own manga.",
   /** The volume's accessible name and tip for a book only its owner sees. */
