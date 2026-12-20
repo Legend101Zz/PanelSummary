@@ -299,7 +299,18 @@ jobs:
             echo "::error::the MiniMax key appears in the artifact files; nothing is uploaded"
             exit 1
           fi
-          echo "guard passed: key not found in artifacts"
+          # The owner's session token too (defence in depth: nothing prints it). It is read from the session file, masked in the log, and
+          # handed to grep on its standard input, so it is in no command line. No file (the run stopped before it was made): nothing to look for.
+          if [ -f "$LIVE_DIR/session-owner.json" ]; then
+            SESSION_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$LIVE_DIR/session-owner.json")"
+            [ -n "$SESSION_TOKEN" ] || { echo "::error::the session file holds no token to check against"; exit 1; }
+            echo "::add-mask::$SESSION_TOKEN"
+            if printf '%s\n' "$SESSION_TOKEN" | grep -rqF -f - "$LIVE_DIR/run" "$LIVE_DIR/logs" 2>/dev/null; then
+              echo "::error::the owner's session token appears in the artifact files; nothing is uploaded"
+              exit 1
+            fi
+          fi
+          echo "guard passed: key and session token not found in artifacts"
 
       - name: Upload the run
         if: always() && steps.guard.outcome == 'success'

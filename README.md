@@ -329,7 +329,7 @@ recorded on every edition. See D13 in `docs/decisions.md` for the current values
 ### Sign-in, and a signed-in session without Google
 
 Since step 2 of v0.4, people sign in with Google and every book has an owner. Only the owner of the site can
-upload and draw; anyone who signs in can read the public manga. The API reads these settings (from its
+upload and draw; anyone can read the public manga, signed in or not. The API reads these settings (from its
 environment or `backend/.env`; never put a value in the repository):
 
 | Setting | What it is |

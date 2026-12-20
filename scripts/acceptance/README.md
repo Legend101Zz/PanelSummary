@@ -5,6 +5,9 @@
 | `journey.mjs` | Live journey in Chrome (spends MiniMax tokens) |
 | `ui-retry.mjs` | Press "Retry failed pages" in the UI (`--session-file`, `--web`, `--api`; default `http://localhost:3100` and `http://localhost:8000`) |
 | `export_run.py` | Export one edition for the judges (added by the CI track; with `--api` it needs `--session-file`) |
+| `judge/` | Quality judge panel, aggregation, defect kinds and run comparison (this page) |
+
+Full guide: `docs/launch/EVAL.md`.
 
 ## Signing in
 
@@ -15,15 +18,12 @@ Since step 2 only the owner can upload and draw, so `journey.mjs` and `ui-retry.
 token; the token is never printed. The scripts put the cookie into the browser for the web host and send it on their
 own API reads. Use `localhost` in `--web` and `--api` (the defaults), not `127.0.0.1`: the cookie belongs to `localhost`.
 `live-journey.yml` makes the file with the dev session tool before the journey and passes it.
-| `judge/` | Quality judge panel, aggregation, defect kinds and run comparison (this page) |
-
-Full guide: `docs/launch/EVAL.md`.
 
 ## From a live journey to a score
 
 ```sh
 # 1. live journey (spends tokens)
-node scripts/acceptance/journey.mjs --pdf book.pdf --out OUT --full
+node scripts/acceptance/journey.mjs --pdf book.pdf --out OUT --session-file FILE --full   # FILE: see "Signing in" above
 
 # 2. export the edition
 python scripts/acceptance/export_run.py --mongo URL --db NAME [--edition ID] --out DIR

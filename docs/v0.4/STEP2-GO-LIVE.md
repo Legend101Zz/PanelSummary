@@ -43,8 +43,9 @@ address. Put the values in the server's environment file and nowhere else.
 
 **Do**
 
-- Run `mongodump` on the live database. Write the dump to a folder that only the owner can read.
-  Dump at least `library_books`, and `users` if it exists.
+- Run `mongodump` on the whole live database (the service's `MONGODB_URL` and `DB_NAME`), not on one collection. Step 4
+  does more than set owners: it can make a user row, and it drops an index. Write the dump to a folder that only the
+  owner can read.
 - Record the books that have no owner yet (all of them, on a v0.3 database). Save the output:
 
   ```js
@@ -55,7 +56,8 @@ address. Put the values in the server's environment file and nowhere else.
 
 **Check**
 
-- The dump folder holds a file for `library_books`, and it is not empty.
+- The dump folder holds a file for every collection the database has, `library_books` among them, and the `library_books`
+  file is not empty.
 - The recorded list has as many books as the shelf shows.
 
 **Undo**
@@ -64,8 +66,10 @@ address. Put the values in the server's environment file and nowhere else.
 
 ## Step 2: Add the settings to the server's environment file
 
-**Do** Add these names, each with its value, to the environment file that the service reads. Use
-the same file for the API, the job runner and the migration command in step 4.
+**Do** Add these names, each with its value, to the environment file that the API reads. They are the API's
+settings: the job runner never reads them and does not need them (it has no use for the Google secret, so do not hand it
+one). The migration command in step 4 needs `OWNER_EMAIL` and the database settings (`MONGODB_URL`, `DB_NAME`) and
+nothing from Google.
 
 | Setting | What goes in it |
 |---|---|
@@ -89,6 +93,8 @@ Google account as a test user. The app stays in "Testing" until step 8.
 
 - The file is readable by the service's user and by nobody else.
 - List the names only (the part before `=`, never the values): all six are there, once each.
+- `DEV_SESSIONS` is not set, in this file or in the service's environment. It turns on the tool that writes a sign-in
+  session without Google. It must never be on in the live server.
 - `OWNER_EMAIL` is the address that the owner signs in to Google with.
 
 **Undo** Take the new lines out of the file. Restart the service to make it forget them.
@@ -102,8 +108,13 @@ start-up builds the new index on `(owner, PDF hash)` and keeps the old one. That
 
 - The site answers. `/api/health` says ok.
 - `/api/auth/me` (open it in a private window) says `user` is null, `signup` is `open` and `google` is true. If it says Google is not set up, the settings did not reach the API.
-- The settings are the live ones. The sign-in link in the sign-in dialog goes to the API's
-  `/api/auth/google/start` on the live host, not to `localhost`.
+- The sign-in link in the sign-in dialog goes to the API's `/api/auth/google/start` on the live host, not to
+  `localhost`. That tests the front end's own build setting only.
+- The API's settings are the live ones. In a private window open `/api/auth/google/start`. It sends you to Google. Do not
+  sign in. Read the address in the bar: its `redirect_uri` parameter must be the live callback (the live site, then
+  `/api/auth/google/callback`), not `localhost`. (This route is a GET, so the write password does not stop it before step 5.)
+  Close the window. A message that Google is not set up (503) means the Google settings did not reach the API.
+  `WEB_ORIGIN` shows in step 6: after sign-in you must land on the live site.
 - `/api/docs` answers 404.
 - `/dev/components` answers 404. A production build does that. A development server shows the component gallery.
   If it shows, the site is not a production build: fix that now (see point 2 above).
@@ -114,8 +125,18 @@ start-up builds the new index on `(owner, PDF hash)` and keeps the old one. That
 
 ## Step 4: Migrate the database
 
-**Do** Run from `backend/`, with exactly the environment file the service uses (the same `MONGODB_URL`,
-`DB_NAME` and `OWNER_EMAIL`). A different file can send the books to a person who is not the owner.
+**Do** Run from `backend/`, with the service's own Python (its virtual environment, or inside its container) and with
+the service's own environment file loaded into the command's environment, so that `MONGODB_URL`, `DB_NAME` and
+`OWNER_EMAIL` are the ones the API uses. For example, from a shell, in a subshell so that nothing stays set:
+
+```sh
+( set -a; . <the service's environment file>; set +a; <the service's python> -m app.migrate step2 )
+```
+
+(If the service runs in a container, run the same command inside it, or give it the same environment file.) Do not
+turn on shell tracing: it would print the values. Without the file loaded, the command quietly reads a `backend/.env`
+in the folder it runs from, which may hold another database's address. A different file can send the books to a person
+who is not the owner. Every command below is run this way; `python` below means the service's own Python.
 
 1. Dry run. It writes nothing.
 
@@ -133,10 +154,12 @@ start-up builds the new index on `(owner, PDF hash)` and keeps the old one. That
    | `books_made_private` | The other books. |
    | `old_index_dropped` | `True`. |
 
-   - `books_left_public: 0` is not always a stop. If the owner installed the sample after the deploy, the sample
-     already has an owner, and 0 is right. Check:
-     `db.library_books.find({ pdf_hash: <the sample's hash> }, { owner_id: 1, visibility: 1 })`.
-     Stop only if the sample has no owner. That means the stored hash does not match the bundled manifest.
+   - `books_left_public: 0` is not always a stop. An empty answer to the check below means the sample was never installed
+     on this database, and 0 is right. If the owner installed the sample after the deploy, the sample already has an
+     owner, and 0 is right too. Check, with the sample's hash (it is the `pdf_hash` in
+     `backend/samples/andersen/manifest.json`):
+     `db.library_books.find({ pdf_hash: "<the sample's hash>" }, { owner_id: 1, visibility: 1 })`.
+     Stop only if the sample is there and has no owner. That means the stored hash does not match the bundled manifest.
    - **All zeros** mean the wrong `DB_NAME`. Stop. The dry run has made an empty database with indexes in it
      (the dry run creates indexes). Drop that empty database, and look for the right settings.
 
@@ -156,12 +179,14 @@ start-up builds the new index on `(owner, PDF hash)` and keeps the old one. That
 - The books and the owner match. Compare the owner's row and the books:
 
   ```js
-  db.users.find({ email: "<OWNER_EMAIL>" }, { _id: 1, role: 1 })
+  db.users.find({ email: "<OWNER_EMAIL, in lower case>" }, { _id: 1, role: 1 })
   db.library_books.distinct("owner_id")
   ```
 
-  The second answer must be exactly one value, and it must be the `_id` of the first. If it is not, the
-  migration ran with another `OWNER_EMAIL` than the service. Undo it (below) and run it again with the right file.
+  Emails are stored in lower case: write the address in lower case, or the first query finds nothing and looks as if the
+  migration made no row. The first answer shows the `_id` as `ObjectId("...")`; the second gives plain text. Compare
+  the 24-character hex inside the quotes. The second answer must be exactly one value, and it must be that hex. If it is
+  not, the migration ran with another `OWNER_EMAIL` than the service. Undo it (below) and run it again with the right file.
 - In a private window the guest shelf shows the sample. (Before the migration it showed nothing.)
 
 **Undo** There is no undo command. By hand:
@@ -173,6 +198,12 @@ start-up builds the new index on `(owner, PDF hash)` and keeps the old one. That
   ```
 
 - Delete the owner's row if this run made it and it has no `google_sub` yet.
+- **Last resort**, if the hand undo does not work: stop the API and the job runner, restore the whole dump of step 1
+  with `mongorestore --drop` (the service's `MONGODB_URL`, `--nsInclude` for the database `DB_NAME`, then the dump
+  folder), and start them again. That puts back every collection the dump holds, the old index too. It also throws away
+  everything written since the dump (a new user, a new book, a session), and collections made since (`users`, `sessions`,
+  `migration_locks`, `auth_flows`) stay unless the dump held them: drop those by hand. So use it only at once, before
+  anyone has signed in.
 - **Going back to the v0.3 code after `--apply`.** It works in step 2: every book belongs to the owner, so
   no two books share a PDF hash, and v0.3 can build its one-per-PDF index again. It stops working the moment two
   people hold one PDF (step 3 of v0.4 allows that). Then v0.3 cannot start. Remove the duplicates first.
@@ -182,9 +213,10 @@ start-up builds the new index on `(owner, PDF hash)` and keeps the old one. That
 Nothing leaks. A book with no owner is private: only the owner sees it, and only after signing in. But:
 
 - The guest shelf has no sample until the migration runs. The public shelf needs an owner on the book.
-- The owner's upload of a PDF the library already holds fails with a server error (the old index is still there).
-  In this window the owner is the person who can hit it, not a member. Do not use the site before step 4 is done.
 - A visibility switch answers "ok" but does nothing for a book with no owner.
+
+The owner's upload of a PDF the library already holds does not fail: it matches the book with no owner and answers `cached`.
+Even so, do not use the site before step 4 is done.
 
 So: deploy, then migrate at once, before the owner uses the site and before anyone else signs in.
 
@@ -248,12 +280,23 @@ pages say "made by @reader" until a new handle is saved. **Pick your own handle*
 - A book opens, and its page shows the controls to draw and the Keep private switch.
 
 **Undo** Sign out in Settings. If the owner row is wrong, see the undo of step 4. If `OWNER_EMAIL` was wrong, change the
-file, restart, and only then end all sessions, in that order (see "Changing a setting later" below). The role is stored when
-someone signs in, and an old owner keeps it while their session lives.
+file, restart the API, and only then end all sessions, in that order (see "Changing a setting later" below). Why: the
+owner's power is worked out on every request, from the stored role **and** the signed-in address, which must still equal
+`OWNER_EMAIL`. So after the restart the old address loses the owner's power at once. The new owner's stored role only
+becomes `owner` at their next sign-in, so end the sessions to make that sign-in happen.
 
 ## Step 7: Check what a stranger sees
 
-**Do** In a private window (nobody signed in) open the site.
+**Do**
+
+1. Step 1 saved only book ids. Look up the edition and the job of one private book that has been drawn, in mongosh:
+
+   ```js
+   db.editions.find({ book_id: "<that book's _id, as its 24-character text>" }, { _id: 1, job_id: 1 })
+   ```
+
+   `_id` is the edition id and `job_id` is the job id. (If no old book has an edition, skip the two API checks that use them.)
+2. In a private window (nobody signed in) open the site.
 
 **Check**
 
@@ -261,22 +304,32 @@ someone signs in, and an old owner keeps it while their session lives.
 - A private book's address (use an id from the list in step 1) shows the same screen as an address that is not there:
   the book page says "This manga is not here.", its reader says "This edition does not exist." and its source viewer
   says "This page is not here." None names the book.
-- `/api/books/<a private book's id>` answers 404, and so do `/api/editions/<its edition id>` and `/api/jobs/<its job id>`.
+- `/api/books/<a private book's id>` answers 404, and so do `/api/editions/<its edition id>` and `/api/jobs/<its job id>`
+  (the ids from the lookup above).
 - `/api/docs` answers 404.
-- No screen shows a button to make, draw or retry, or the words "MiniMax", "PDF page" or "Check that the backend is running".
+- On the shelf, on the book page and the reader of a book that is **not the sample**, and on `/upload`: no button to
+  make, draw or retry, and none of the words "MiniMax", "PDF page" or "Check that the backend is running". The sample is a
+  book too: no button to make, draw or retry shows there either. Only two places show these words, on purpose:
+  - Settings, then About, names MiniMax to everyone (the book text and a preview of each page go to MiniMax).
+  - The sample's "PDF page" links are open to everyone: in the reader's Sources drawer and the Contents of the sample,
+    and in the proof lines and thumbnails of `/welcome` while the sample is public.
+
+  These two are not leaks. A guest who sees the words anywhere else has found a leak.
 - The sign-in dialog opens and "Continue with Google" goes to Google.
 
 **Undo** If a private book shows to the private window, stop the leak first, then look for the cause.
 
-1. **Block the whole site in the proxy, reads too.** In the site file, put an access block on the site: a password
-   (`auth_basic` with its user file) on both `/` and `/api/`, for every method, not only for writes. Test the file and reload.
+1. **Block the whole site in the proxy, reads too.** In the site file, put an access block on the whole `server { }` block:
+   a password (`auth_basic` with its user file) that applies to every `location` in it (`/`, `/api/` and any other address
+   the block serves), for every method, not only for writes. Test the file and reload.
    Check in the private window that you now get the password prompt. Changing `SIGNUP_MODE` does **not** stop this:
    it only decides who may sign in, and a guest sees the same as before. Setting the book private again does not help
    either if the cause is a proxy cache or a code fault.
 2. Do **not** answer with "deploy the previous release". The v0.3 code has no private books, so it shows every book to
    everyone. That is worse.
 3. Find the cause: is the migration done (step 4 check)? Is a `proxy_cache` applied to `/api/` (step 5, item 4)? Is the
-   running API the new release? Fix it, then repeat the checks of this step. Take the block off only when they all pass.
+   running API the new release? Fix it, then repeat the checks of this step. The private window now asks for the proxy password first: enter it, and
+   still check as a guest (do not sign in). Take the block off only when they all pass.
 
 ## Step 8: Put the Google app "In production"
 
@@ -289,28 +342,34 @@ a "Delete account…" in Settings, and nothing of the owner's private books. (De
 Settings if it is only a test.)
 
 **Undo** Set the app back to "Testing". Only the listed test users can then sign in. If strangers must be
-shut out at once, also set `SIGNUP_MODE=owner` in the file, restart, check, and only then end the sessions (see
+shut out at once, also set `SIGNUP_MODE=owner` in the file, restart the API, check, and only then end the sessions (see
 "Changing a setting later" below). Settings are read once, when the API starts: until it restarts, the old value stays in force.
 
 ## Changing a setting later
 
-**A setting is read once, when the API starts.** Changing the file does nothing until the API and the job runner restart.
+**A setting is read once, when the process starts.** Changing the file does nothing until the API restarts. (The job runner
+does not read `SIGNUP_MODE` or `OWNER_EMAIL`; if the service starts both as one unit, restart the unit.)
 So, for any change of `SIGNUP_MODE` or `OWNER_EMAIL`, always in this order:
 
 1. Change the file.
-2. Restart the API and the job runner.
-3. Check `/api/auth/me` in a private window: `signup` shows the new value. (For `OWNER_EMAIL`, sign in as the new owner:
-   `/api/auth/me` says the role is `owner`.)
+2. Restart the API.
+3. Check `/api/auth/me` in a private window: `signup` shows the new value.
 4. Only then end the sessions. In mongosh: `db.sessions.deleteMany({})`. Everybody signs in again.
+5. For a new `OWNER_EMAIL` only: now sign in as the new owner, in a fresh window. `/api/auth/me` says the role is `owner`.
+   Do this after step 4, not before: a person who was already signed in keeps the role they had when they signed in
+   until their next sign-in, so a check made earlier can show the wrong answer.
 
 If you end the sessions before the restart, anyone who was just signed out can sign straight back in under the old setting.
 
-- **`OWNER_EMAIL` changes.** The role is stored at sign-in and is not recomputed. The old owner keeps the owner role
-  while their session lives. So end all sessions, in the order above.
+- **`OWNER_EMAIL` changes.** The owner's power is worked out on every request: the stored role must be `owner` **and** the
+  signed-in address must still equal `OWNER_EMAIL`. So after the restart the old owner loses the owner's power at once, even
+  with a live session. Ending all sessions is still needed, for another reason: the new owner's stored role becomes `owner`
+  only at their next sign-in. Do the steps in the order above.
 - **`SIGNUP_MODE` goes from `open` to `owner`.** The same order. Ending the sessions removes the members' sessions too;
   members who stay signed in keep their sessions otherwise.
 - **`OWNER_EMAIL` must always be the exact address Google reports.** Check it again whenever the owner moves to another account.
 - **Run the migration with the service's own environment file.** If its `OWNER_EMAIL` differs from the API's, the books go to
   a row that is not the site owner. Then nobody but that row can edit them, and the sample stops being the sample.
-- Do not start the `live-journey` workflow on `release/v0.4` before this release is live. It needs the owner's session,
-  which the workflow now makes with the dev session tool. It spends real money.
+- Do not start the `live-journey` workflow on `release/v0.4` unless you mean to spend money. It signs the sample owner in itself
+  (with the dev session tool, on its own throwaway database), so it needs nothing from this release being live, and it
+  makes real MiniMax calls. It triggers only on a manual start or on the `run-live` label of a pull request from this repository.
