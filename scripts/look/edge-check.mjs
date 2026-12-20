@@ -308,6 +308,7 @@ for (const [w, h] of [
 
   // (d) the picked book stops while it is out: Resume drawing takes See progress's place; focus goes to the dialog itself
   seed("drawing");
+  await ownerStill(page, `${w} (d) before`);
   await shelf(page);
   await pickUp(page, PRINCE);
   seed("cancelled");
@@ -330,6 +331,7 @@ for (const [w, h] of [
 
   // (f) swap then press: an Enter, then a click on the spot where See progress was, right after Resume drawing appears
   seed("drawing");
+  await ownerStill(page, `${w} (f) before`);
   await shelf(page);
   await pickUp(page, PRINCE);
   s = await state(page);
