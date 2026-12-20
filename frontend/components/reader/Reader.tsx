@@ -19,7 +19,7 @@ import { useMedia, usePoll, useReducedMotion } from "@/lib/hooks";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
-import { NOT_HERE, plainReason, plural, providerStopLines, stageLine, voiceLabel } from "@/lib/words";
+import { VISITOR, plainReason, plural, providerStopLines, readerEnd, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
 import { SvgPage } from "@/components/SvgPage";
 import { Sheet } from "@/components/Paper";
 import { PageIcon, ZoomReset } from "@/components/Icons";
@@ -43,7 +43,6 @@ import { useStageGestures } from "./gestures";
 import styles from "./reader.module.css";
 
 /** The edition could not be loaded: the screen adds what to do (only the person who runs the site is told to check the server). */
-const LOAD_FAILED = "The manga could not be loaded.";
 
 type Mode = "page" | "panel";
 type Zoom = { z: number; cx: number; cy: number };
@@ -69,7 +68,7 @@ export function Reader({ bookId }: { bookId: string }) {
   const [book, setBook] = useState<BookDetail | null>(null);
   const bookTitle = book?.title ?? "";
   const hints = useOperatorHints();
-  const [fatal, setFatal] = useState<string | null>(null);
+  const [fatal, setFatal] = useState<ReaderEndKind | null>(null);
   const [pos, setPos] = useState<Pos>({ page: urlPage, panel: 0 });
   const [loaded, setLoaded] = useState<{ n: number; page: EditionPage | null; missing?: boolean; error?: string } | null>(null);
   const [mode, setMode] = useState<Mode>("page");
@@ -136,23 +135,26 @@ export function Reader({ bookId }: { bookId: string }) {
     listEditions(bookId)
       .then((list) => {
         if (list[0]) setEditionId(list[0].id);
-        else setFatal("This book has no manga yet. Generate it from the book's page.");
+        else setFatal("empty");
       })
-      .catch((e) => setFatal(e instanceof ApiError && e.status === 404 ? NOT_HERE.title : LOAD_FAILED));
+      .catch((e) => setFatal(e instanceof ApiError && e.status === 404 ? "missing" : "load"));
   }, [bookId, editionId]);
 
   const loadEdition = useCallback(async () => {
     if (!editionId) return;
     try {
-      setEdition(await getEdition(editionId));
+      const found = await getEdition(editionId);
+      // an edition of another book (the address was made by hand) is not here, even if this person may read it
+      if (wrongBook(found, bookId)) setFatal("missing");
+      else setEdition(found);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 404) setFatal("This edition does not exist.");
+      if (e instanceof ApiError && e.status === 404) setFatal("missing");
       else throw e;
     }
-  }, [editionId]);
+  }, [editionId, bookId]);
 
   useEffect(() => {
-    loadEdition().catch(() => setFatal(LOAD_FAILED));
+    loadEdition().catch(() => setFatal("load"));
   }, [loadEdition]);
 
   const total = edition ? edition.page_total || edition.pages.length : 0;
@@ -530,12 +532,18 @@ export function Reader({ bookId }: { bookId: string }) {
   const atEnd = total > 0 && pos.page >= total && (mode !== "panel" || !panels.length || panelIndex >= panels.length - 1);
 
   if (fatal) {
+    const mayMake = book?.can_make === true;
+    const end = readerEnd(fatal, mayMake, hints);
+    // "Back to the book" only where the book page is there for this person: the maker's, or a book that loaded
+    const backToBook = mayMake || !!book || fatal === "load";
     return (
       <div className={styles.reader}>
         <div className={styles.fatal}>
-          <p>{fatal === LOAD_FAILED ? `${LOAD_FAILED} ${hints ? "Check that the PanelSummary server is running." : "Try again in a minute."}` : fatal}</p>
-          <Link href={bookHref} className="btn btn-ink">
-            Back to the book
+          {end.lines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+          <Link href={backToBook ? bookHref : "/"} className="btn btn-ink">
+            {backToBook ? "Back to the book" : VISITOR.backToShelf}
           </Link>
         </div>
       </div>
@@ -807,6 +815,11 @@ function Transcript({ page }: { page: EditionPage }) {
   );
 }
 
+/** An edition that belongs to another book than the route's: shown as not here. */
+export function wrongBook(edition: Pick<EditionDetail, "book_id">, bookId: string): boolean {
+  return edition.book_id !== bookId;
+}
+
 export function PageState({
   canMake,
   bookId,
@@ -862,7 +875,10 @@ export function PageState({
   } else if (page.status === "failed") {
     tone = "redpen";
     title = "This page could not be drawn";
-    body = (
+    // a visitor is told the title and the count only: the reason is hidden from them, and the way on is the maker's
+    body = !canMake ? (
+      <>{failedCount > 1 ? <p>{plural(failedCount, "page")} in this book could not be drawn.</p> : null}</>
+    ) : (
       <>
         <p className={styles.reason}>{plainReason(page.error?.message).plain}</p>
         {plainReason(page.error?.message).detail ? <p className={styles.detail}>Technical detail: {plainReason(page.error?.message).detail}</p> : null}

@@ -1,10 +1,10 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
-import { ApiError, deleteAccount } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import { ACCOUNT } from "@/lib/words";
 import { BinIcon, Button } from "@/components/ui";
-import { confirmsDelete, deleteError } from "./deleteAccount";
+import { confirmsDelete, deleteError, submitDelete } from "./deleteAccount";
 import { Modal } from "./Modal";
 import modal from "./Modal.module.css";
 import styles from "./HandleDialog.module.css";
@@ -38,7 +38,7 @@ export function DeleteAccountDialog({ handle, refresh, onClose, returnFocusTo = 
     setBusy(true);
     setError(null);
     try {
-      await deleteAccount(handle);
+      await submitDelete(typed, handle); // what was typed: the server checks it too
       // a full page load: the session is gone, and nothing of the person stays in memory
       window.location.assign("/");
     } catch (err) {

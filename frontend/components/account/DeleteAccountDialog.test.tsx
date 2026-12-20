@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_URL, ApiError, deleteAccount } from "@/lib/api";
 import { DeleteAccountDialog } from "./DeleteAccountDialog";
-import { anotherModalOpen, confirmsDelete, deleteError } from "./deleteAccount";
+import { anotherModalOpen, confirmsDelete, deleteError, submitDelete } from "./deleteAccount";
 
 const dialog = () => renderToStaticMarkup(createElement(DeleteAccountDialog, { handle: "sample", refresh: async () => {}, onClose: () => undefined })).replace(/&#x27;/g, "'");
 
@@ -78,5 +78,19 @@ describe("deleteAccount", () => {
   it("throws the server's refusal with its status", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "The owner account can't be deleted here." }), { status: 409, headers: { "content-type": "application/json" } })));
     await expect(deleteAccount("sample_owner")).rejects.toMatchObject({ status: 409, message: "The owner account can't be deleted here." });
+  });
+});
+
+describe("submitDelete: the server is sent what was typed, so its own handle check is a real check (final review m-7)", () => {
+  it("sends the typed text, not the handle prop", async () => {
+    const send = vi.fn(async (_typed: string) => undefined);
+    await submitDelete("  @Sample ", "sample", send);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("  @Sample ");
+  });
+  it("sends nothing when the typed text does not confirm", async () => {
+    const send = vi.fn(async (_typed: string) => undefined);
+    await submitDelete("other", "sample", send);
+    expect(send).not.toHaveBeenCalled();
   });
 });

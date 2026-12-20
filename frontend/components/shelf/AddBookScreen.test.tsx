@@ -64,6 +64,7 @@ describe("/upload for a person who cannot make manga", () => {
       expect(html).toContain('role="alert"');
       expect(html).toContain("Can't reach PanelSummary");
       expect(html).toContain("Try again");
+      expect(html).toContain(">Add a book</h1>"); // the page keeps its heading while the server is away (final review m-2)
       expect(inputs(html)).toHaveLength(0);
       expect(html).not.toContain("Choose a PDF");
       expect(html).not.toContain(VISITOR.soon);

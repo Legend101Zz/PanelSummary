@@ -1,4 +1,4 @@
-import { ApiError } from "@/lib/api";
+import { ApiError, deleteAccount } from "@/lib/api";
 import { ACCOUNT } from "@/lib/words";
 import { cleanHandle } from "./handle";
 
@@ -15,4 +15,10 @@ export const anotherModalOpen = (doc: Pick<Document, "querySelector">): boolean 
 export function deleteError(e: unknown): string {
   if (e instanceof ApiError && (e.status === 409 || e.status === 422) && !/^The server answered \d+$/.test(e.message)) return e.message;
   return ACCOUNT.deleteFailed;
+}
+
+/** Ask the server to delete, sending what the person typed (it checks the handle again). Nothing is sent unless it confirms. */
+export async function submitDelete(typed: string, handle: string, send: (typed: string) => Promise<void> = deleteAccount): Promise<void> {
+  if (!confirmsDelete(typed, handle)) return;
+  await send(typed);
 }

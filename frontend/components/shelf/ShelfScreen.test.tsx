@@ -111,6 +111,12 @@ describe("PublicShelf: the shelf of a person who cannot make manga", () => {
   it("the load error still shows, with the offline band when the server cannot be reached", () => {
     expect(shelf(null, false, { message: SHELF_LOAD_ERROR, offline: false })).toContain(SHELF_LOAD_ERROR);
   });
+
+  it("a member whose public list could not be loaded sees the offline band with Try again, never No manga to read yet.", () => {
+    const html = shelf(null, true, { message: SHELF_LOAD_ERROR, offline: true });
+    expect(html).toContain("Try again");
+    expect(html).not.toContain("No manga to read yet.");
+  });
 });
 
 describe("ShelfView for the maker keeps its own controls", () => {
