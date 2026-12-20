@@ -404,3 +404,158 @@ def test_a_job_whose_row_was_deleted_with_its_book_does_not_come_back(monkeypatc
         assert await GenerationJob.find_all().count() == 0
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+# --- a job that is running when the account is deleted must not bring anything back ---
+
+
+async def _nothing_of_the_book_is_left(book_id: str) -> None:
+    from app.documents import (
+        BookSource,
+        BookUnderstanding,
+        Edition,
+        EditionArtifact,
+        EditionPage,
+        LibraryBook,
+    )
+
+    assert await LibraryBook.find_all().count() == 0
+    for model in (BookSource, Edition, EditionPage, EditionArtifact, BookUnderstanding):
+        assert await model.find_all().count() == 0, model.__name__
+
+
+@needs_mongo
+def test_a_parse_job_running_while_the_account_is_deleted_does_not_bring_the_book_back(monkeypatch, tmp_path):
+    async def scenario():
+        import asyncio
+        import hashlib
+        import shutil
+
+        import test_generate_journey as journey
+        from app import deletion
+        from app.documents import GenerationJob, LibraryBook
+        from app.jobs import parse
+        from app.jobs.runner import claim_job, execute
+        from app.main import app
+        from app.settings import get_settings
+
+        member = await make_user("member")
+        source = tmp_path / "book.pdf"
+        journey._make_three_chapter_pdf(source)
+        pdf_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+        target = get_settings().pdf_dir / f"{pdf_hash}.pdf"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(source, target)
+        book = LibraryBook(title="Book", pdf_hash=pdf_hash, pdf_path=str(target), status="uploaded", owner_id=str(member.id), visibility="public")
+        await book.insert()
+        await GenerationJob(kind="parse", book_id=str(book.id), message="Waiting").insert()
+
+        loop = asyncio.get_running_loop()
+        real_parse = parse.parse_pdf
+
+        def parse_while_the_person_leaves(path):
+            result = real_parse(path)  # the PDF is read; then, before the answer is stored, the account is deleted
+            asyncio.run_coroutine_threadsafe(deletion.delete_account(member), loop).result(timeout=30)
+            return result
+
+        monkeypatch.setattr(parse, "parse_pdf", parse_while_the_person_leaves)
+        await execute(await claim_job())  # no exception
+
+        await _nothing_of_the_book_is_left(str(book.id))
+        assert await GenerationJob.find_all().count() == 0
+        async with api_client(app) as guest:
+            assert (await guest.get("/books", params={"scope": "public"})).json() == []
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+def _journey_job_that_loses_its_book(monkeypatch, tmp_path, *, goal: str, outcome: str):
+    """The owner's book is generated; during the first worker call of `goal` the owner's account is deleted. `outcome` is
+    what that call then answers: "real" (the worker's own answer) or "cancelled" (what a lost lease gives)."""
+    import test_generate_journey as journey
+
+    async def scenario(api, worker, book):
+        from app import deletion
+        from app.documents import GenerationJob, User
+        from app.jobs import generate
+        from app.jobs.runner import claim_job, execute
+        from app.worker_client import WorkerOutcome
+
+        real_run_goal = generate.run_goal
+        state = {"fired": False}
+
+        async def run_goal(goal_type, *args, **kwargs):
+            answer = await real_run_goal(goal_type, *args, **kwargs)
+            if goal_type == goal and not state["fired"]:
+                state["fired"] = True
+                await deletion.delete_account(await User.find_one(User.email == "owner@example.test"))
+                if outcome == "cancelled":
+                    return WorkerOutcome(state="CANCELLED", result=None, error=None, trace=answer.trace)
+            return answer
+
+        monkeypatch.setattr(generate, "run_goal", run_goal)
+        started = await api.post(f"/books/{book['id']}/editions")
+        assert started.status_code == 200
+        await execute(await claim_job())  # no exception
+        assert state["fired"]
+        await _nothing_of_the_book_is_left(book["id"])
+        assert await GenerationJob.find_all().count() == 0
+
+    journey._run(tmp_path, monkeypatch, scenario)
+
+
+@needs_mongo
+def test_a_generate_job_that_loses_its_book_in_the_understanding_writes_nothing(monkeypatch, tmp_path):
+    _journey_job_that_loses_its_book(monkeypatch, tmp_path, goal="BOOK_UNDERSTANDING", outcome="real")
+
+
+@needs_mongo
+def test_a_generate_job_that_loses_its_book_while_a_page_is_drawn_writes_nothing(monkeypatch, tmp_path):
+    _journey_job_that_loses_its_book(monkeypatch, tmp_path, goal="MANGA_PAGE", outcome="real")
+
+
+@needs_mongo
+def test_a_page_whose_call_is_cancelled_by_the_deletion_does_not_come_back(monkeypatch, tmp_path):
+    _journey_job_that_loses_its_book(monkeypatch, tmp_path, goal="MANGA_PAGE", outcome="cancelled")
+
+
+@needs_mongo
+def test_the_runner_sweeps_what_a_late_write_left_behind(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import (
+            BookSource,
+            BookUnderstanding,
+            Edition,
+            EditionArtifact,
+            EditionPage,
+            GenerationJob,
+            LibraryBook,
+        )
+        from app.jobs.runner import claim_job, execute
+
+        member = await make_user("member")
+        kept, kept_edition, _ = await _full_book(member, title="kept")
+        gone = await _insert_book(member, "public", title="gone")
+        gone_edition = Edition(book_id=str(gone.id), status="queued")
+        await gone_edition.insert()
+        # rows a late write left for a book and an edition that are no longer there
+        await BookSource(book_id=str(gone.id), parser="test", content_hash="c").insert()
+        await EditionPage(edition_id=str(gone_edition.id), page_number=1, section_id="s1").insert()
+        await EditionArtifact(edition_id=str(gone_edition.id), kind="plan", schema_id="s", content={}, content_hash="h", receipt={}).insert()
+        await BookUnderstanding(book_id=str(gone.id), version=1, understanding={}, edition_id=str(gone_edition.id)).insert()
+        job = GenerationJob(kind="generate", book_id=str(gone.id), edition_id=str(gone_edition.id))
+        await job.insert()
+        await gone_edition.delete()
+        await gone.delete()
+        # the book that stays is not touched by the sweep
+        before = await _rows_of(kept, kept_edition)
+
+        await execute(await claim_job())
+        assert (await GenerationJob.get(job.id)).status == "cancelled"
+        for model in (BookSource, EditionPage, EditionArtifact):
+            assert await model.find({"$or": [{"book_id": str(gone.id)}, {"edition_id": str(gone_edition.id)}]}).count() == 0, model
+        assert await BookUnderstanding.find({"book_id": str(gone.id)}).count() == 0
+        assert await LibraryBook.find(LibraryBook.id == kept.id).count() == 1
+        assert await _rows_of(kept, kept_edition) == before == EVERYTHING
+
+    _run(monkeypatch, tmp_path, scenario)

@@ -134,6 +134,22 @@ def _oid(value: str):
     return ObjectId(value)
 
 
+async def _require_edition(edition_id: str) -> None:
+    """Stop quietly when the edition was deleted: a write after this point would bring a deleted row back."""
+    if not await Edition.get_motor_collection().count_documents({"_id": _oid(edition_id)}, limit=1):
+        raise BookGone()
+
+
+async def _save_page(page: EditionPage) -> None:
+    """Write the page row as it is now. Never inserts: ``save()`` is an upsert and would bring back a page that was
+    deleted with its book while this job was drawing it. A page that is gone ends the job quietly."""
+    result = await EditionPage.get_motor_collection().update_one(
+        {"_id": page.id}, {"$set": page.model_dump(exclude={"id", "revision_id"})}
+    )
+    if result.matched_count == 0:
+        raise BookGone()
+
+
 # How long a cancelled call may take to come back with its trace.
 CANCEL_TRACE_WAIT_SECONDS = 20
 
@@ -265,6 +281,7 @@ async def _artifact_stage(
                 content_hash=_hash(content),
                 receipt=receipt,
             )
+            await _require_edition(str(edition.id))
             await artifact.insert()
             return artifact
         if outcome.state == "CANCELLED":
@@ -341,6 +358,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
         extract=lambda result: result["understanding"],
     )
     understanding = understanding_artifact.content
+    await _require_edition(str(edition.id))
     # D38: keep each accepted understanding with the book, by version (one row per edition).
     stored = await store_understanding(edition, understanding, prior_version=edition.understanding_version)
     await _set_edition(edition, understanding_id=str(understanding_artifact.id), understanding_version_produced=stored.version)
@@ -363,6 +381,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     await _set_edition(edition, plan_id=str(plan_artifact.id), page_total=len(planned_pages), pages_failed=0)
 
     # 3. Page rows (unique per edition + page number).
+    await _require_edition(str(edition.id))  # the upserts below would make rows for a deleted edition
     collection = EditionPage.get_motor_collection()
     for planned in planned_pages:
         await collection.update_one(
@@ -440,12 +459,12 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                     if page.status == "drawing":
                         page.status = "pending"
                         page.updated_at = utcnow()
-                        await page.save()
+                        await _save_page(page)
                     return
                 page.attempts += 1
                 page.status = "drawing"
                 page.updated_at = utcnow()
-                await page.save()
+                await _save_page(page)
                 # A page refused by the provider before is called again under a new run id (resume).
                 refused_before = refusals_in(page.receipts)
                 run_id = f"{edition.id}-page{number}-a{page.attempts}" + (f"-r{refused_before}" if refused_before else "")
@@ -473,7 +492,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                     page.warnings = [issue for issue in render.get("issues", []) if issue.get("severity") == "warning"]
                     page.error = None
                     page.updated_at = utcnow()
-                    await page.save()
+                    await _save_page(page)
                     progress["done"] += 1
                     # The moment a page first becomes readable in the reader (the stored page is final).
                     await _mark_timing(str(edition.id), "first_page_at")
@@ -486,7 +505,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                     return
                 if outcome.state == "CANCELLED":
                     page.status = "pending"
-                    await page.save()
+                    await _save_page(page)
                     raise JobCancelled()
                 code = provider_code(outcome)
                 if code in PROVIDER_STOP_NOW or (code == "PROVIDER_UNAVAILABLE" and page.attempts >= settings.page_attempts):
@@ -496,7 +515,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                     page.attempts = max(0, page.attempts - 1)
                     page.error = None
                     page.updated_at = utcnow()
-                    await page.save()
+                    await _save_page(page)
                     reason = provider_stop_message(outcome)
                     if breaker["stop"] is None:
                         breaker["stop"] = ProviderStop(code, reason, provider_stop_detail(outcome, stage="drawing", page=number))
@@ -504,11 +523,11 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                     return
                 page.error = outcome.error or {"message": "failed"}
                 page.updated_at = utcnow()
-                await page.save()
+                await _save_page(page)
                 await ctx.event("drawing", f"Page {number} attempt {page.attempts} failed: {str(page.error.get('message'))[:200]}")
             page.status = "failed"
             page.updated_at = utcnow()
-            await page.save()
+            await _save_page(page)
             await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$inc": {"pages_failed": 1}})
 
     results = await asyncio.gather(*(draw(p) for p in sorted(planned_pages, key=lambda p: p["page_number"])), return_exceptions=True)

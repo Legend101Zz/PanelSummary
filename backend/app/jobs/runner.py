@@ -19,6 +19,7 @@ from bson import ObjectId
 from pymongo import ReturnDocument
 
 from app.db import init_db
+from app.deletion import sweep_leftovers
 from app.documents import Edition, GenerationJob, JobEvent, RunnerHeartbeat, utcnow
 from app.settings import get_settings
 
@@ -200,6 +201,7 @@ async def execute(job: GenerationJob) -> None:
         stop.set()
         await beat
     await add_active_time(job)
+    await sweep_leftovers(job)  # a write that was already on its way may have outlived the book
     await finish(job.id, *outcome)
 
 

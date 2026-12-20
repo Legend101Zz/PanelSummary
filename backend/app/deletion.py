@@ -9,6 +9,8 @@ import logging
 import shutil
 from pathlib import Path
 
+from bson import ObjectId
+
 from app.documents import (
     BookSource,
     BookUnderstanding,
@@ -67,6 +69,31 @@ async def delete_book(book: LibraryBook) -> None:
     shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
     await LibraryBook.get_motor_collection().delete_one({"_id": book.id})
     await _remove_pdf_if_unused(book)
+
+
+async def _exists(model, object_id: str | None) -> bool:
+    if not object_id or not ObjectId.is_valid(object_id):
+        return False
+    return bool(await model.get_motor_collection().count_documents({"_id": ObjectId(object_id)}, limit=1))
+
+
+async def sweep_leftovers(job: GenerationJob) -> bool:
+    """When the book (or the edition) of a job is gone, remove what is still stored for it: the source, the pages,
+    the artifacts and the understandings. A job that was already writing when the book was deleted can leave such rows
+    behind. Does nothing, and answers False, while both are there."""
+    book_gone = not await _exists(LibraryBook, job.book_id)
+    edition_gone = bool(job.edition_id) and not await _exists(Edition, job.edition_id)
+    if not (book_gone or edition_gone):
+        return False
+    if book_gone:
+        await BookSource.get_motor_collection().delete_many({"book_id": job.book_id})
+        await BookUnderstanding.get_motor_collection().delete_many({"book_id": job.book_id})
+    if job.edition_id:
+        in_edition = {"edition_id": job.edition_id}
+        await EditionPage.get_motor_collection().delete_many(in_edition)
+        await EditionArtifact.get_motor_collection().delete_many(in_edition)
+        await BookUnderstanding.get_motor_collection().delete_many(in_edition)
+    return True
 
 
 async def _delete_books_of(user_id: str) -> int:
