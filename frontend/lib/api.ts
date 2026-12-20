@@ -4,7 +4,7 @@
  * only uploads, asks for generation, and reads.
  */
 
-export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -329,7 +329,7 @@ async function readError(response: Response): Promise<string> {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init });
+    response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init, credentials: "include" });
   } catch {
     throw new ApiError("Can't reach the PanelSummary server. Check that the backend is running.", 0);
   }
@@ -342,6 +342,44 @@ const post = <T>(path: string, body?: unknown) =>
     method: "POST",
     ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
   });
+
+// ---------------------------------------------------------------------------
+// Who is signed in (server: backend/app/api/auth.py). The session is a cookie the browser keeps; every call
+// above sends it (credentials: "include").
+// ---------------------------------------------------------------------------
+
+export interface MeUser {
+  id: string;
+  name: string;
+  handle: string;
+  email: string;
+  role: "owner" | "member";
+  default_visibility: "public" | "private";
+  welcomed: boolean;
+  /** The day the handle may be changed again (ISO), or null when it may be changed now. */
+  handle_can_change_on: string | null;
+}
+
+export interface Me {
+  /** Null for a guest, and for a cookie that no longer belongs to anyone. */
+  user: MeUser | null;
+  /** Who may sign in: only the owner, or anyone. */
+  signup: "owner" | "open";
+  /** Whether Google sign-in is set up on this server. */
+  google: boolean;
+  /** Whether this person may draw new manga. */
+  can_make: boolean;
+}
+
+export const getMe = () => request<Me>("/auth/me");
+/** Change the profile: only the fields given are sent. A refused field throws ApiError(422) with the reason. */
+export const updateMe = (patch: { name?: string; handle?: string; default_visibility?: "public" | "private"; welcomed?: boolean }) =>
+  post<MeUser>("/auth/me", patch);
+export const signOut = async (): Promise<void> => {
+  await post<{ ok: boolean }>("/auth/signout");
+};
+/** Where the browser goes to sign in with Google; `next` is the page to come back to (a path on this site). */
+export const signInUrl = (next: string) => `${API_URL}/auth/google/start?next=${encodeURIComponent(next)}`;
 
 // ---------------------------------------------------------------------------
 // Books
@@ -357,6 +395,7 @@ export function uploadPdf(file: File, onProgress?: (fraction: number) => void, s
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${API_URL}/upload`);
+    xhr.withCredentials = true;
     xhr.responseType = "json";
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress?.(event.loaded / event.total);

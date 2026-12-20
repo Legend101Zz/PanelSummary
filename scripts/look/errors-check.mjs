@@ -1,6 +1,6 @@
 // Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh` (README-local.md). From the repo root:
 //   node scripts/look/errors-check.mjs [label]
-// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_API (default http://127.0.0.1:8000), LOOK_OUT (screenshots; default the temp dir).
+// Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (screenshots; default the temp dir).
 //
 // At 1440x900, 390x844 and 390x664, light and dark (a fresh browser context each), it opens and checks:
 //   1. /nope, the 404: HTTP status 404, one h1 "This page is not here.", exactly one orange control and it is a link to /, the
@@ -33,11 +33,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
 const label = args[0] ?? "errors";
-const WEB = (process.env.LOOK_URL ?? "http://127.0.0.1:3100").replace(/\/+$/, "");
-const API = (process.env.LOOK_API ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
+const WEB = (process.env.LOOK_URL ?? "http://localhost:3100").replace(/\/+$/, "");
+const API = (process.env.LOOK_API ?? "http://localhost:8000").replace(/\/+$/, "");
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
 
@@ -104,6 +105,7 @@ async function openContext(w, h, { scheme, reduced = "no-preference" }) {
     }
     return route.continue();
   });
+  await signInAs(ctx, "owner");
   await ctx.addInitScript((t) => {
     try {
       localStorage.setItem("ps-theme", t);
@@ -344,7 +346,8 @@ function measureLoading(page) {
     });
     return {
       busy: main.getAttribute("aria-busy") === "true",
-      status: status.map((e) => ({ text: e.textContent.trim(), inMain: main.contains(e) })),
+      // the app frame's sign-in notice is a live region that is always there and empty (components/account/SignInNotice.tsx): not a loading status
+      status: status.filter((e) => main.contains(e) || e.textContent.trim() !== "").map((e) => ({ text: e.textContent.trim(), inMain: main.contains(e) })),
       h1: Array.from(main.querySelectorAll("h1")).map((e) => e.textContent.trim()),
       mainText: main.innerText.replace(/\s+/g, " ").trim(),
       interactive: Array.from(main.querySelectorAll("a, button, input, select, textarea, [tabindex]")).map((e) => `${e.tagName} ${e.getAttribute("href") ?? ""} ${e.textContent.trim().slice(0, 20)}`),

@@ -1,6 +1,6 @@
 // Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh`, then seed a state (README-local.md). From the repo root:
 //   node scripts/look/reader-check.mjs <label> <bookId> [--reduced]
-// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_API (default http://127.0.0.1:8000), LOOK_OUT (screenshots; default the temp dir).
+// Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (screenshots; default the temp dir).
 //
 // Looks at the reader of the book's latest edition at 1440x900, 390x844 and 390x664, light and dark: the first page, a middle page,
 // the Sources drawer open, the failed page (when the edition has one), and FIN. Checks: no sideways scroll; the "Sources" button with
@@ -29,13 +29,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
 const label = args[0] ?? "reader";
 const bookId = args[1] ?? "";
 const reduced = args.includes("--reduced");
-const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
-const API = process.env.LOOK_API ?? "http://127.0.0.1:8000";
+const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
+const API = process.env.LOOK_API ?? "http://localhost:8000";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
 if (!/^[0-9a-f]{24}$/.test(bookId)) throw new Error("usage: reader-check.mjs <label> <bookId> [--reduced]");
@@ -115,6 +116,7 @@ async function openContext(theme, w, h, longTotal = 0) {
     }
     return route.continue();
   });
+  await signInAs(ctx, "owner");
   // The long-manga case only: rewrite two GET RESPONSES. This route is added AFTER the abort rule above and only matches GET
   // requests for the edition and its pages; anything else (every write included) falls through to the abort rule.
   if (longTotal) {

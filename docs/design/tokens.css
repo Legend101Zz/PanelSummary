@@ -11,7 +11,7 @@
  * Colour is never the only signal: every state also has an icon and a word.
  *
  * Fixed colours (spines, manga page paper, fixed ink, pencil grey, blank cover) do not change with the theme.
- * The Google button tokens (--g-*) arrive with the sign-in step. The reader (/books/{id}/read) follows the
+ * The Google button tokens (--app-g-*) are the one place where colour rules bend: Google's own button colours. The reader (/books/{id}/read) follows the
  * theme like the other screens. Only the PDF viewer (/books/{id}/source) ignores it and always uses the dark
  * values (.app-reading-room). The older reader tokens stay in globals.css with their names and values
  * unchanged, and this file does not redefine any of them (listed in the comment at the end).
@@ -55,6 +55,16 @@
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
+/* Roboto Medium, the label of the Google sign-in button only (Google's rules ask for it). Latin subset, SIL OFL 1.1. */
+@font-face {
+  font-family: "Roboto";
+  src: url("/fonts/ui/roboto-500-latin.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 /* Light is the default. Where a role has no dark twin it is repeated in the dark blocks all the same,
    so a dark block can be read on its own. */
 :root {
@@ -87,6 +97,9 @@
   --app-sheen: rgba(255, 255, 255, 0.55); /* Moving sheen on skeletons */
   --app-sun: #F2C849;                /* Sun yellow: the page 1 moment */
   --app-warn-bg: #F6E3D6;            /* Warning and error note fill */
+  --app-g-bg: #FFFFFF;               /* Google sign-in button: fill (Google's rules) */
+  --app-g-line: #747775;             /* Google sign-in button: 1 px outline */
+  --app-g-text: #1F1F1F;             /* Google sign-in button: label */
 
   /* Fixed colours: the same in light and dark */
   --app-page-paper: #FBF9F4;         /* Behind every manga page image */
@@ -138,6 +151,9 @@
   --app-sheen: rgba(255, 255, 255, 0.07);
   --app-sun: #F2C849;
   --app-warn-bg: #2E2230;
+  --app-g-bg: #131314;
+  --app-g-line: #8E918F;
+  --app-g-text: #E3E3E3;
   color-scheme: dark;
 }
 
@@ -169,6 +185,9 @@
     --app-sheen: rgba(255, 255, 255, 0.07);
     --app-sun: #F2C849;
     --app-warn-bg: #2E2230;
+    --app-g-bg: #131314;
+    --app-g-line: #8E918F;
+    --app-g-text: #E3E3E3;
     color-scheme: dark;
   }
 }
@@ -201,6 +220,9 @@
   --app-sheen: rgba(255, 255, 255, 0.07);
   --app-sun: #F2C849;
   --app-warn-bg: #2E2230;
+  --app-g-bg: #131314;
+  --app-g-line: #8E918F;
+  --app-g-text: #E3E3E3;
   color-scheme: dark;
 }
 

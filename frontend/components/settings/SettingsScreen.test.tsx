@@ -1,16 +1,28 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { MeUser } from "@/lib/api";
 import { FEATURES } from "@/lib/features";
 import type { Features } from "@/lib/features";
+import { MeContext } from "@/lib/me";
+import type { MeState } from "@/lib/me";
 import { APP_VERSION } from "@/lib/version";
 import { SettingsScreen } from "./SettingsScreen";
 
-const html = (features: Features = FEATURES) => renderToStaticMarkup(createElement(SettingsScreen, { features })).replace(/&#x27;/g, "'");
+const person: MeUser = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null };
+const GUEST: MeState = { status: "ready", user: null, signup: "owner", google: true, canMake: false, refresh: async () => {} };
+const LOADING: MeState = { ...GUEST, status: "loading" };
+
+/** Settings as a person sees it. Without `me`, the page is still loading who is signed in (the context's own default). */
+const html = (features: Features = FEATURES, me?: MeState) => {
+  const screen = createElement(SettingsScreen, { features });
+  return renderToStaticMarkup(me ? createElement(MeContext.Provider, { value: me }, screen) : screen).replace(/&#x27;/g, "'");
+};
+const OFF: Features = { ...FEATURES, accounts: false };
 
 describe("SettingsScreen", () => {
-  it("has one h1, a labelled Contents with four links, and four chapters in order", () => {
-    const h = html();
+  it("has one h1, a labelled Contents with four links, and four chapters in order (accounts off)", () => {
+    const h = html(OFF);
     expect(h.match(/<h1/g)).toHaveLength(1);
     expect(h).toContain('<nav aria-label="Contents"');
     for (const id of ["reading", "look", "drawing", "about"]) {
@@ -21,20 +33,28 @@ describe("SettingsScreen", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
-  it("keeps the same four panels when accounts are on, because Privacy and Account have no content yet", () => {
-    const h = html({ ...FEATURES, accounts: true });
-    expect(h).not.toContain('href="#privacy"');
-    expect(h).not.toContain('href="#account"');
+  it("shows no Privacy and no Account while accounts are off, whoever is signed in", () => {
+    for (const me of [undefined, GUEST, { ...GUEST, user: person }]) {
+      const h = html(OFF, me);
+      expect(h).not.toContain('href="#privacy"');
+      expect(h).not.toContain('href="#account"');
+    }
   });
 
-  it("numbers what it shows 01 to 04 in order, with accounts off and on, in the contents and on the labels", () => {
-    for (const f of [FEATURES, { ...FEATURES, accounts: true }]) {
-      const h = html(f);
-      const nums = [...h.matchAll(/<span class="[^"]*tocNum[^"]*">(\d\d)<\/span>/g)].map((m) => m[1]);
-      expect(nums).toEqual(["01", "02", "03", "04"]);
-      const labels = [...h.matchAll(/<span class="[^"]*">(\d\d)<\/span><h2 id="(\w+)-title"/g)].map((m) => `${m[1]} ${m[2]}`);
-      expect(labels).toEqual(["01 reading", "02 look", "03 drawing", "04 about"]);
+  it("numbers what it shows in order, in the contents and on the labels, for each state", () => {
+    const labels = (h: string) => [...h.matchAll(/<span class="[^"]*">(\d\d)<\/span><h2 id="(\w+)-title"/g)].map((m) => `${m[1]} ${m[2]}`);
+    const nums = (h: string) => [...h.matchAll(/<span class="[^"]*tocNum[^"]*">(\d\d)<\/span>/g)].map((m) => m[1]);
+    const four = ["01 reading", "02 look", "03 drawing", "04 about"];
+    expect(labels(html(OFF))).toEqual(four);
+    expect(nums(html(OFF))).toEqual(["01", "02", "03", "04"]);
+    // a guest, or a page still loading: Account (it is also the phone's way in), no Privacy
+    for (const me of [undefined, GUEST]) {
+      expect(labels(html(FEATURES, me))).toEqual(["01 reading", "02 look", "03 drawing", "04 account", "05 about"]);
+      expect(nums(html(FEATURES, me))).toEqual(["01", "02", "03", "04", "05"]);
     }
+    const six = html(FEATURES, { ...GUEST, user: person });
+    expect(labels(six)).toEqual(["01 reading", "02 look", "03 privacy", "04 drawing", "05 account", "06 about"]);
+    expect(nums(six)).toEqual(["01", "02", "03", "04", "05", "06"]);
   });
 
   it("does not show a release line under the version", () => {
@@ -42,11 +62,11 @@ describe("SettingsScreen", () => {
   });
 
   it("holds the choices that work today: theme radios, reading radios, the plan review switch", () => {
-    const h = html();
+    const h = html(OFF);
     expect(h).toContain("Use the system setting");
     expect(h).toContain("A whole page");
     expect(h).toContain("Panel by panel, scrolling");
-    expect(h).toContain('role="switch"');
+    expect(h.match(/role="switch"/g)).toHaveLength(1);
     expect(h).toContain("Review the plan before drawing");
     expect(h.match(/<fieldset/g)).toHaveLength(2);
   });
@@ -58,7 +78,99 @@ describe("SettingsScreen", () => {
     expect(h).toContain("go to MiniMax");
   });
 
-  it("offers no sign-in, key or account words", () => {
-    expect(html()).not.toMatch(/Sign in|Model and key|Delete account|own key/i);
+  it("offers no sign-in, key or account words while accounts are off", () => {
+    expect(html(OFF)).not.toMatch(/Sign in|Model and key|Delete account|own key/i);
+  });
+});
+
+describe("Account chapter", () => {
+  const account = (h: string) => h.slice(h.indexOf('<section id="account"'), h.indexOf("</section>", h.indexOf('<section id="account"')));
+
+  it("is only the title while the page does not know who this is (loading, or the server did not answer)", () => {
+    for (const me of [undefined, LOADING, { ...GUEST, status: "offline" as const, user: person }]) {
+      const h = html(FEATURES, me);
+      const a = account(h);
+      expect(a, String(me?.status)).toContain("Account");
+      expect(a).not.toMatch(/Continue with Google|only the owner|not set up|Sign out|Display name|Sign in to keep/);
+      expect(h).not.toContain('href="#privacy"');
+    }
+  });
+
+  it("tells a guest in owner mode that only the owner can sign in, with the Google button", () => {
+    const a = account(html(FEATURES, GUEST));
+    expect(a).toContain("For now only the owner of this site can sign in.");
+    expect(a).toContain("Continue with Google");
+    expect(a).toContain("next=%2Fsettings");
+    expect(a).not.toContain("Sign in to keep your own shelf of manga.");
+  });
+
+  it("gives a guest in open mode the sign-in line and the Google button", () => {
+    const a = account(html(FEATURES, { ...GUEST, signup: "open" }));
+    expect(a).toContain("Sign in to keep your own shelf of manga.");
+    expect(a).toContain("Continue with Google");
+    expect(a).not.toContain("only the owner");
+  });
+
+  it("says sign-in is not set up, and shows no button, when Google is not set up", () => {
+    const a = account(html(FEATURES, { ...GUEST, google: false, signup: "open" }));
+    expect(a).toContain("Sign-in is not set up on this server.");
+    expect(a).not.toContain("Continue with Google");
+    expect(a).not.toContain("only the owner");
+  });
+
+  it("shows a signed-in person their name, handle, email, sign-in method and Sign out", () => {
+    const a = account(html(FEATURES, { ...GUEST, user: person }));
+    expect(a).toContain("Display name");
+    expect(a).toMatch(/<input[^>]*value="Sample Reader"/);
+    expect(a).toContain(">@</span>");
+    expect(a).toMatch(/<input[^>]*value="sample"/);
+    expect(a).toContain("Save handle");
+    expect(a).toContain("reader@example.test");
+    expect(a).toContain("Sign-in method");
+    expect(a).toContain("Google");
+    expect(a).toMatch(/<button[^>]*>(?:(?!<\/button>).)*<span>Sign out<\/span><\/button>/);
+    expect(a).not.toMatch(/Change photo|Delete account|Continue with Google|only the owner/);
+    expect(a).not.toContain("You can change your handle again");
+  });
+
+  it("gives only the handle field the no-capital, no-spelling-help settings", () => {
+    const a = account(html(FEATURES, { ...GUEST, user: person }));
+    const inputs = [...a.matchAll(/<input[^>]*>/g)].map((m) => m[0]);
+    expect(inputs).toHaveLength(2);
+    expect(inputs[0]).toContain('value="Sample Reader"');
+    expect(inputs[0]).not.toMatch(/autoCapitalize|autoCorrect|spellCheck/i);
+    expect(inputs[1]).toContain('autoCapitalize="none"');
+    expect(inputs[1]).toContain('spellCheck="false"');
+  });
+
+  it("turns Save handle off, with the date written beside it, while the 30 days have not passed", () => {
+    const a = account(html(FEATURES, { ...GUEST, user: { ...person, handle_can_change_on: "2027-01-18" } }));
+    expect(a).toContain("You can change your handle again on 18 January 2027.");
+    expect(a).toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:(?!<\/button>).)*<span>Save handle<\/span>/);
+    expect(a).toMatch(/<input[^>]*disabled=""[^>]*value="sample"|<input[^>]*value="sample"[^>]*disabled=""/);
+  });
+
+  it("has no orange button on the page", () => {
+    const h = html(FEATURES, { ...GUEST, user: person });
+    expect(h).not.toMatch(/<button[^>]*primary/);
+  });
+});
+
+describe("Privacy chapter", () => {
+  const privacy = (h: string) => h.slice(h.indexOf('<section id="privacy"'), h.indexOf("</section>", h.indexOf('<section id="privacy"')));
+
+  it("is there only for a signed-in person", () => {
+    expect(html(FEATURES, GUEST)).not.toContain('id="privacy"');
+    expect(html(FEATURES)).not.toContain('id="privacy"');
+    expect(html(FEATURES, { ...GUEST, user: person })).toContain('<section id="privacy"');
+  });
+
+  it("holds the switch New manga are public, on when the default is public, with the hint", () => {
+    const on = privacy(html(FEATURES, { ...GUEST, user: person }));
+    expect(on).toContain("New manga are public");
+    expect(on).toMatch(/role="switch"[^>]*checked=""|checked=""[^>]*role="switch"/);
+    expect(on).toContain("Each manga also has its own Keep private switch.");
+    const off = privacy(html(FEATURES, { ...GUEST, user: { ...person, default_visibility: "private" } }));
+    expect(off).not.toMatch(/checked=""/);
   });
 });

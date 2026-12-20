@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./tokens.css";
+import { SignInProvider } from "@/components/account/SignInProvider";
+import { MeProvider } from "@/lib/me";
 import { THEME_SCRIPT } from "@/lib/theme";
 
 export const metadata: Metadata = {
@@ -42,7 +44,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <link key={f.href} rel="preload" href={f.href} as="font" type={f.type} crossOrigin="anonymous" />
         ))}
       </head>
-      <body>{children}</body>
+      <body>
+        <MeProvider>
+          <SignInProvider>{children}</SignInProvider>
+        </MeProvider>
+      </body>
     </html>
   );
 }

@@ -666,3 +666,50 @@ export function partStatusWord(status: string, failed: number): string | null {
 export function notFoundLine(f: Features): string {
   return f.share ? "The link may be old, or the manga was made private or deleted." : "The link may be old, or the address may be mistyped.";
 }
+
+/** Sign-in: the dialog and sheet, the rail foot for a guest, and the notices after a sign-in that did not finish. */
+export const SIGN_IN = {
+  burst: "HI!",
+  title: "Sign in to keep your shelf",
+  body: "Sign in to keep your own shelf of manga.",
+  button: "Continue with Google",
+  smallPrint: "We use your Google name, photo and email. We never post to your Google account.",
+  railGuest: "Read as a guest. Sign in to keep your own shelf.",
+  railButton: "Sign in",
+  /** The server refused: only the owner may sign in for now. */
+  closed: "Sign-in for everyone opens soon.",
+  /** The sign-in did not finish (Google or the server). */
+  failed: "Sign-in did not work. Try again.",
+} as const;
+
+/** The handle dialog, the Account and Privacy chapters of Settings, and signing out. */
+export const ACCOUNT = {
+  /** The two sentences the server uses for a handle (backend/app/accounts.py); a test keeps them the same. */
+  handleLength: "A handle has 3 to 20 characters: letters a to z, numbers and _.",
+  handleUnavailable: "This handle is not available.",
+  dialogTitle: "This is your handle",
+  dialogBody: "People see it next to the manga you make. You can change it now. After that, once every 30 days.",
+  dialogField: "Your handle",
+  keepIt: "Keep it",
+  save: "Save",
+  /** Any failure that is not a sentence from the server. */
+  saveFailed: "Saving did not work. Try again.",
+  signOutFailed: "Sign-out did not work. Try again.",
+  privacyTitle: "Privacy",
+  privacySwitch: "New manga are public",
+  privacyHint: "Each manga also has its own Keep private switch.",
+  accountTitle: "Account",
+  displayName: "Display name",
+  handle: "Handle",
+  saveHandle: "Save handle",
+  saved: "Saved.",
+  email: "Email",
+  signInMethod: "Sign-in method",
+  google: "Google",
+  signOut: "Sign out",
+  ownerOnly: "For now only the owner of this site can sign in.",
+  notSetUp: "Sign-in is not set up on this server.",
+} as const;
+
+/** "You can change your handle again on 18 January 2027." The date comes written out. */
+export const handleChangeAgain = (date: string): string => `You can change your handle again on ${date}.`;

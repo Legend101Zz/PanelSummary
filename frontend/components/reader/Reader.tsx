@@ -429,6 +429,8 @@ export function Reader({ bookId }: { bookId: string }) {
       if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      // an account dialog (sign-in, handle) is open over the reader: its keys are its own, the page behind is inert
+      if (document.querySelector("[data-account-modal]")) return;
       if (pickerOpen && e.key !== "Escape") return;
       switch (e.key) {
         case "ArrowDown":

@@ -3,15 +3,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { FEATURES } from "@/lib/features";
 import type { Features } from "@/lib/features";
+import { MeContext, type MeState } from "@/lib/me";
 
 const path = vi.hoisted(() => ({ current: "/" as string | null }));
 vi.mock("next/navigation", () => ({ usePathname: () => path.current }));
 
 import { AppShell } from "./AppShell";
 
-const render = (p: string | null = "/", features: Features = FEATURES, account?: { name: string; handle: string }) => {
+const render = (p: string | null = "/", features: Features = FEATURES, me?: MeState) => {
   path.current = p;
-  return renderToStaticMarkup(createElement(AppShell, { features, account, children: createElement("main", { id: "main" }, "Body") }));
+  const shell = createElement(AppShell, { features, children: createElement("main", { id: "main" }, "Body") });
+  return renderToStaticMarkup(me ? createElement(MeContext.Provider, { value: me }, shell) : shell);
 };
 const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
 
@@ -58,10 +60,18 @@ describe("AppShell", () => {
     expect(out).not.toContain("Dark theme");
   });
 
-  it("shows the account foot only when accounts are on", () => {
-    const account = { name: "Sample Reader", handle: "@sample" };
-    expect(render("/", FEATURES, account)).not.toContain("@sample");
-    expect(render("/", { ...FEATURES, accounts: true }, account)).toContain("@sample");
+  it("shows the account foot only when accounts are on (they are on in FEATURES from step 2)", () => {
+    const me: MeState = {
+      status: "ready",
+      user: { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member", default_visibility: "private", welcomed: true, handle_can_change_on: null },
+      signup: "owner",
+      google: true,
+      canMake: false,
+      refresh: async () => {},
+    };
+    expect(FEATURES.accounts).toBe(true);
+    expect(render("/", { ...FEATURES, accounts: false }, me)).not.toContain("@sample");
+    expect(render("/", FEATURES, me)).toContain("@sample");
   });
 
   it("keeps the version line in the rail foot", () => {

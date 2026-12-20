@@ -1,6 +1,6 @@
 // Run against a running stack (the fixture stack: README.md in this folder). From the repo root:
 //   node scripts/look/shots.mjs --out <dir> [--fixture | --book <id> [--book <id> ...]] [--web <url>] [--api <url>]
-// Env (the flags win): LOOK_URL (web, default http://127.0.0.1:3100), LOOK_API (default http://127.0.0.1:8000).
+// Env (the flags win): LOOK_URL (web, default http://localhost:3100), LOOK_API (default http://localhost:8000).
 // --fixture uses the two fixture book ids below (the ids the fixture seed writes); --book adds any id.
 //
 // For every route x width (390, 1440) x theme (light, dark) it takes a full-page PNG named <route-slug>-<width>-<theme>.png.
@@ -39,6 +39,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { signInAs } from "./session.mjs";
 
 // ids of the fixture (seed-fixture.ts): not secrets, stable across reseeds
 const HAPPY = "1299c0bd0f84fc7722eeb820"; // the Happy Prince book: has an edition (seed --state done or complete)
@@ -56,8 +57,8 @@ const opt = (n) => {
   return i >= 0 ? argv[i + 1] : undefined;
 };
 const opts = (n) => argv.flatMap((a, i) => (a === `--${n}` && argv[i + 1] ? [argv[i + 1]] : []));
-const WEB = (opt("web") ?? process.env.LOOK_URL ?? "http://127.0.0.1:3100").replace(/\/$/, "");
-const API = (opt("api") ?? process.env.LOOK_API ?? "http://127.0.0.1:8000").replace(/\/$/, "");
+const WEB = (opt("web") ?? process.env.LOOK_URL ?? "http://localhost:3100").replace(/\/$/, "");
+const API = (opt("api") ?? process.env.LOOK_API ?? "http://localhost:8000").replace(/\/$/, "");
 const outArg = opt("out");
 const bookIds = [...(flag("fixture") ? FIXTURE_BOOKS : []), ...opts("book")].filter((v, i, a) => a.indexOf(v) === i);
 if (!outArg || bookIds.some((b) => !/^[0-9a-f]{24}$/.test(b))) {
@@ -159,6 +160,7 @@ async function newContext(width, height, theme, systemScheme) {
     }
     return route.continue();
   });
+  await signInAs(ctx, "owner");
   await ctx.addInitScript((t) => {
     try {
       localStorage.setItem("ps-theme", t);

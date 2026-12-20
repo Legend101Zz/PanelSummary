@@ -1,4 +1,9 @@
 import type { Features } from "@/lib/features";
+import type { MeUser } from "@/lib/api";
+import { ACCOUNT } from "@/lib/words";
+
+/** What the chapters need to know about the visitor: only whether someone is signed in. */
+export type ChaptersFor = { user: MeUser | null };
 
 export type SettingsChapterId = "reading" | "look" | "privacy" | "drawing" | "account" | "about";
 
@@ -10,16 +15,18 @@ export interface SettingsChapter {
 }
 
 /**
- * The chapters of Settings, in order (design notes upload-reader-misc.md (c)). Privacy and Account belong to accounts.
+ * The chapters of Settings, in order (design notes upload-reader-misc.md (c)). Privacy and Account belong to accounts:
+ * Account is there whenever accounts are on (a guest finds sign-in there, and on a phone it is the way in), Privacy only for a signed-in person
+ * (it is the default for the manga that person makes).
  * Step 3 inserts "Model and key" after Drawing. The screen draws a panel only for a chapter that has content today.
  */
-export function settingsChapters(f: Features): SettingsChapter[] {
+export function settingsChapters(f: Features, me: ChaptersFor): SettingsChapter[] {
   const list: { id: SettingsChapterId; title: string }[] = [
     { id: "reading", title: "Reading" },
     { id: "look", title: "Look" },
-    ...(f.accounts ? [{ id: "privacy" as const, title: "Privacy" }] : []),
+    ...(f.accounts && me.user ? [{ id: "privacy" as const, title: ACCOUNT.privacyTitle }] : []),
     { id: "drawing", title: "Drawing" },
-    ...(f.accounts ? [{ id: "account" as const, title: "Account" }] : []),
+    ...(f.accounts ? [{ id: "account" as const, title: ACCOUNT.accountTitle }] : []),
     { id: "about", title: "About" },
   ];
   return list.map((c, i) => ({ ...c, number: String(i + 1).padStart(2, "0") }));
@@ -29,8 +36,8 @@ export function settingsChapters(f: Features): SettingsChapter[] {
  * The chapters the screen draws: the ones in `built`, numbered again from 01 in the order shown, so a missing panel leaves no gap
  * in the numbers or the contents.
  */
-export function shownChapters(f: Features, built: readonly SettingsChapterId[]): SettingsChapter[] {
-  return settingsChapters(f)
+export function shownChapters(f: Features, built: readonly SettingsChapterId[], me: ChaptersFor): SettingsChapter[] {
+  return settingsChapters(f, me)
     .filter((c) => built.includes(c.id))
     .map((c, i) => ({ ...c, number: String(i + 1).padStart(2, "0") }));
 }

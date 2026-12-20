@@ -45,8 +45,13 @@
  *                   crash: "RuntimeError: understanding failed after 2 attempts: ..."), no plan, no pages, job failed
  * --state empty     no books at all: the empty shelf (not combined with --with-unreadable)
  *
- * Every run wipes the six collections first and uses stable ids, so a state replaces the
+ * Every run wipes its eight collections first and uses stable ids, so a state replaces the
  * previous one and URLs survive a reseed. Nothing here calls a model.
+ *
+ * Every run (also "empty") also writes two signed-in people, "Sample Owner" (role owner, handle sample_owner) and
+ * "Sample Reader" (role member, handle sample), a session for each, and the two cookie tokens to
+ * .dev/fixture-sessions.json at the repository root: {"cookie": "ps_session", "owner": "<token>", "member": "<token>"}
+ * (mode 600, git-ignored; the same tokens on every reseed while the file holds both people; the tokens are never printed). scripts/look/session.mjs reads it.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";

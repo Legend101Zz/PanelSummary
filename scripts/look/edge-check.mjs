@@ -2,7 +2,7 @@
 // Then: `node scripts/look/edge-check.mjs` from the repo root. Before it reseeds anything it asks the API for the books and
 // stops unless every one is a fixture book (and the fixture's always-there book is among them): it never reseeds a real
 // shelf. It reseeds the fixture itself (drawing, complete, cancelled) and leaves it in "complete".
-// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_API (http://127.0.0.1:8000), LOOK_OUT.
+// Env: LOOK_URL (default http://localhost:3100), LOOK_API (http://localhost:8000), LOOK_OUT.
 //
 // Edge cases of picking a volume up, at 1440x900 and 390x844:
 //  (a) a link out of the dialog leaves the page unlocked and the shell live; Back returns to a live shelf;
@@ -38,10 +38,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { signInAs } from "./session.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
-const API = process.env.LOOK_API ?? "http://127.0.0.1:8000";
+const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
+const API = process.env.LOOK_API ?? "http://localhost:8000";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), "edge") + "/";
 mkdirSync(OUT, { recursive: true });
 
@@ -85,6 +86,20 @@ const reached = [];
   }
 }
 
+/** After a reseed the page must still be signed in as the owner: the seed keeps the two sample sessions (the same tokens). A GET /auth/me from the page itself. */
+async function ownerStill(page, tag) {
+  const who = await page.evaluate(async (api) => {
+    try {
+      const r = await fetch(`${api}/auth/me`, { credentials: "include" });
+      const b = await r.json();
+      return b.user ? `${b.user.handle} (${b.user.role})` : "nobody (a guest)";
+    } catch (e) {
+      return `no answer (${String(e).slice(0, 60)})`;
+    }
+  }, API);
+  check(who === "sample_owner (owner)", `${tag}: after the reseed the page is still signed in as the owner (${who})`);
+}
+
 function seed(state) {
   execFileSync(join(ROOT, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(ROOT, "storage"), "--state", state], {
     cwd: ROOT,
@@ -115,6 +130,7 @@ async function open(w, h) {
     }
     return route.continue();
   });
+  await signInAs(ctx, "owner");
   await ctx.addInitScript(() => localStorage.setItem("ps-theme", "light"));
   const page = await ctx.newPage();
   const errors = [];
@@ -280,6 +296,7 @@ for (const [w, h] of [
   s = await state(page);
   check(s.inDialog && s.actions.join("|") === "See progress|Read page 1", `${w} (c) drawing: focus on the first action (${s.active})`);
   seed("complete");
+  await ownerStill(page, `${w} (c)`);
   s = await waitForActions(page, ["Read", "Book page"]);
   check(s.actions.join("|") === "Read|Book page", `${w} (c) after the poll the actions are the finished ones (${s.actions.join(", ")})`);
   check(s.inDialog && !s.onBody, `${w} (c) focus stayed inside the dialog (${s.active})`);
@@ -294,6 +311,7 @@ for (const [w, h] of [
   await shelf(page);
   await pickUp(page, PRINCE);
   seed("cancelled");
+  await ownerStill(page, `${w} (d)`);
   s = await waitForActions(page, ["Resume drawing", "Read the drawn pages"]);
   check(s.actions.join("|") === "Resume drawing|Read the drawn pages", `${w} (d) after the poll the actions are the stopped ones`);
   check(s.inDialog && !s.onBody, `${w} (d) focus did not fall to <body>: it is in the dialog (${s.active})`);
@@ -319,6 +337,7 @@ for (const [w, h] of [
   const spot = await page.locator('[role="dialog"] [data-actions] > *').first().boundingBox();
   from = attempts.length;
   seed("cancelled");
+  await ownerStill(page, `${w} (f)`);
   const swapped = await waitForResume(page);
   const t0 = Date.now();
   s = await state(page);

@@ -1,6 +1,6 @@
 // Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh`, then seed a state (README-local.md).
 // Then: `node scripts/look/pickup-check.mjs <label> <bookId>[,<bookId>...] [--reduced] [--long] [--extras] [--saved[=N]]` from the repo root.
-// Env: LOOK_URL (default http://127.0.0.1:3100), LOOK_OUT (screenshots; default the temp dir).
+// Env: LOOK_URL (default http://localhost:3100), LOOK_OUT (screenshots; default the temp dir).
 //
 // Picks each volume up on the shelf at 1440x900 and 390x844, light and dark, and checks: one dialog, the cover in view (also
 // after scrolling down), scroll locked and the shell inert, focus on the first action, Tab stays in, at most one orange
@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
 const label = args[0] ?? "look";
@@ -26,7 +27,7 @@ const long = args.includes("--long");
 const extras = args.includes("--extras");
 const savedArg = args.find((a) => a === "--saved" || a.startsWith("--saved="));
 const savedN = savedArg ? Number(savedArg.split("=")[1] ?? 4) : null;
-const WEB = process.env.LOOK_URL ?? "http://127.0.0.1:3100";
+const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
 
@@ -65,6 +66,7 @@ async function openPage(theme, w, h, savedPlace = null) {
     }
     return route.continue();
   });
+  await signInAs(ctx, "owner");
   await ctx.addInitScript((t) => {
     try {
       localStorage.setItem("ps-theme", t);

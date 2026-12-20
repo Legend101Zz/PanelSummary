@@ -1,0 +1,54 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { API_URL, getMe, listBooks, signInUrl, signOut, updateMe } from "@/lib/api";
+
+const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("the API client sends the session", () => {
+  it("sends credentials: include on a plain read", async () => {
+    const fetchMock = vi.fn(async () => answer([]));
+    vi.stubGlobal("fetch", fetchMock);
+    await listBooks();
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.credentials).toBe("include");
+  });
+
+  it("sends credentials: include on a write, and keeps its method and body", async () => {
+    const fetchMock = vi.fn(async () => answer({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    await signOut();
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`${API_URL}/auth/signout`);
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("include");
+  });
+
+  it("getMe reads /auth/me and returns the answer as it is", async () => {
+    const me = { user: null, signup: "open", google: true, can_make: false };
+    const fetchMock = vi.fn(async () => answer(me));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await getMe()).toEqual(me);
+    expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe(`${API_URL}/auth/me`);
+  });
+
+  it("updateMe posts only the fields given, as JSON, and returns the person", async () => {
+    const user = { id: "u1", name: "Sample Reader", handle: "sample" };
+    const fetchMock = vi.fn(async () => answer(user));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await updateMe({ welcomed: true })).toEqual(user);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`${API_URL}/auth/me`);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ welcomed: true });
+    expect(init.credentials).toBe("include");
+  });
+});
+
+describe("signInUrl", () => {
+  it("encodes the page to come back to", () => {
+    expect(signInUrl("/books/a?x=1")).toBe(`${API_URL}/auth/google/start?next=%2Fbooks%2Fa%3Fx%3D1`);
+    expect(signInUrl("/")).toBe(`${API_URL}/auth/google/start?next=%2F`);
+    expect(signInUrl("/books/a?x=1").startsWith(`${API_URL}/auth/google/start?next=`)).toBe(true);
+  });
+});

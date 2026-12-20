@@ -33,8 +33,17 @@ describe("self-hosted fonts", () => {
     }
   });
 
+  it("Roboto Medium (latin only) is there for the Google button", () => {
+    const b = faces.find((f) => f.includes('font-family: "Roboto"'));
+    expect(b).toBeTruthy();
+    expect(b).toMatch(/font-weight:\s*500\b/);
+    expect(b).toContain("/fonts/ui/roboto-500-latin.woff2");
+    expect(b).toContain("unicode-range:");
+    expect(b).toContain("font-display: swap");
+  });
+
   it("each family has its licence", () => {
-    for (const f of ["OFL-DelaGothicOne.txt", "OFL-Anton.txt", "OFL-ZenKakuGothicNew.txt"]) {
+    for (const f of ["OFL-DelaGothicOne.txt", "OFL-Anton.txt", "OFL-ZenKakuGothicNew.txt", "OFL-Roboto.txt"]) {
       const p = join(root, "public/fonts/ui", f);
       expect(existsSync(p), f).toBe(true);
       expect(readFileSync(p, "utf8")).toContain("SIL Open Font License");
