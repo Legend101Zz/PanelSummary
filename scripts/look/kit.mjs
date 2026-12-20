@@ -46,18 +46,30 @@ export function audit(page, scope, opts = {}) {
     // lies beyond its box, so its scrollWidth proves nothing: decorative speed lines (aria-hidden) may run past it. What must
     // still fail is visible text or a control that is cut off, so for a clip root look at those: a descendant that is not
     // aria-hidden, has text of its own or is a control, and ends past the root's right edge (or starts before its left edge).
-    let rootWider;
+    // Two kinds are left out because the root's clip does not cut them: a fixed element (or one inside a fixed element), and one
+    // inside a nested scroller (overflow-x auto or scroll) below the root, which scrolls what it holds. `rootWider` is the first
+    // offender as "tag text" (the first 40 characters of its text), or false.
+    let rootWider = false;
     if (getComputedStyle(root).overflowX === "clip") {
       const rr = root.getBoundingClientRect();
       const left = rr.left + root.clientLeft;
       const right = left + root.clientWidth;
       const isControl = (el) => el.matches("a[href],button,[role=button],input:not([type=hidden]),select,textarea,label");
       const hasText = (el) => Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim());
-      rootWider = Array.from(root.querySelectorAll("*")).some((el) => {
-        if (!visible(el) || skip(el) || !(isControl(el) || hasText(el))) return false;
+      const notCut = (el) => {
+        for (let n = el; n && n !== root; n = n.parentElement) {
+          const cs = getComputedStyle(n);
+          if (cs.position === "fixed") return true;
+          if (n !== el && (cs.overflowX === "auto" || cs.overflowX === "scroll")) return true;
+        }
+        return false;
+      };
+      const offender = Array.from(root.querySelectorAll("*")).find((el) => {
+        if (!visible(el) || skip(el) || !(isControl(el) || hasText(el)) || notCut(el)) return false;
         const r = el.getBoundingClientRect();
         return r.width > 0 && (r.right > right + 1 || r.left < left - 1);
       });
+      if (offender) rootWider = `${offender.tagName.toLowerCase()} ${(offender.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40)}`.trim();
     } else rootWider = root.scrollWidth > root.clientWidth + 1;
     return { missing: false, small, under, seen, targetCount: targets.length, pageWider: document.documentElement.scrollWidth > innerWidth, rootWider };
   }, [scope, opts.labelLines ?? null]);
@@ -69,7 +81,7 @@ export async function lookChecks(page, scope, tag, opts = {}) {
   const a = await audit(page, scope, opts);
   if (a.missing) return [[false, `${tag}: ${scope} is not on the page`]];
   return [
-    [!a.pageWider && !a.rootWider, `${tag}: no sideways overflow`],
+    [!a.pageWider && !a.rootWider, `${tag}: no sideways overflow${typeof a.rootWider === "string" ? ` (cut off: ${a.rootWider})` : ""}`],
     [a.small.length === 0, `${tag}: ${a.targetCount} targets, all at least 44 px${a.small.length ? " (too small: " + a.small.join("; ") + ")" : ""}`],
     [a.under.length === 0, `${tag}: ${a.seen} texts, sentences at least 16 px and labels at least 14 px${a.under.length ? " (too small: " + a.under.join("; ") + ")" : ""}`],
   ];
