@@ -7,7 +7,7 @@ import { useMe } from "@/lib/me";
 import { HandleDialog } from "./HandleDialog";
 import { shouldAskHandle } from "./handle";
 import { SignInDialog } from "./SignInDialog";
-import { nextForSignIn, pathMoved } from "./signin";
+import { dialogClosesOnPath, nextForSignIn } from "./signin";
 
 export interface SignInControl {
   /**
@@ -25,30 +25,30 @@ const SignInContext = createContext<SignInControl>({ open: () => {} });
  */
 export function SignInProvider({ children }: { children?: ReactNode }) {
   const [shown, setShown] = useState<{ next: string; opener: HTMLElement | null } | null>(null);
-  const openRef = useRef(false);
+  // The path the dialog was opened on (null: it is not open).
+  const openedAt = useRef<string | null>(null);
 
   const open = useCallback((opener?: HTMLElement | null) => {
-    if (openRef.current) return;
-    openRef.current = true;
+    const here = window.location.pathname;
+    if (openedAt.current === here) return;
+    openedAt.current = here;
     const active = document.activeElement;
     // an event passed by mistake (onClick={signIn.open}) is not an element: fall back to the focused one
     const from = opener instanceof HTMLElement ? opener : active instanceof HTMLElement && active !== document.body ? active : null;
     setShown({ next: nextForSignIn(window.location.pathname, window.location.search), opener: from });
   }, []);
   const close = useCallback(() => {
-    openRef.current = false;
+    openedAt.current = null;
     setShown(null);
   }, []);
 
   // The dialog belongs to the page it was opened on: a move to another path (Back, Forward, a link) closes it, so its cleanup
   // (inert, scroll lock, focus) runs and the next dialog gets the new address.
-  // Only a real move closes it: this effect also runs on mount, after the page's own effects, and must not undo a dialog the page opened there.
+  // Only a dialog opened on another path closes: after a client move to a page that opens the dialog on mount, this effect runs
+  // after the page's own effect in the same commit, and the dialog was opened on the new path.
   const pathname = usePathname();
-  const lastPath = useRef(pathname);
   useEffect(() => {
-    if (!pathMoved(lastPath.current, pathname)) return;
-    lastPath.current = pathname;
-    close();
+    if (dialogClosesOnPath(openedAt.current, pathname)) close();
   }, [pathname, close]);
 
   // The first sign-in: a person the server has not welcomed yet is asked about their handle, once (Keep it, Save, Close and Esc all end it).
