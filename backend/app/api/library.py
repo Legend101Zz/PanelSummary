@@ -96,6 +96,10 @@ async def upload_pdf(file: UploadFile = File(...), user: Optional[User] = Depend
     pdf_hash = hashlib.sha256(content).hexdigest()
     # One person holds a PDF once; the same PDF from someone else is another book.
     existing = await LibraryBook.find_one(LibraryBook.owner_id == me, LibraryBook.pdf_hash == pdf_hash)
+    if existing is None and access.is_site_owner(user):
+        # A book with no owner counts as the site owner's: until the migration it still holds the PDF's hash, and
+        # a second row with that hash would hit the old unique index.
+        existing = await LibraryBook.find_one({"owner_id": None, "pdf_hash": pdf_hash})
     if existing is not None and existing.status in ("parsed", "parsing", "uploaded"):
         return {"book": book_view(existing, user, user), "job_id": existing.parse_job_id, "cached": True}
 

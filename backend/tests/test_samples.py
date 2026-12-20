@@ -264,6 +264,25 @@ def test_the_installed_sample_is_the_owners_and_public(tmp_path, monkeypatch):
 
 
 @needs_mongo
+def test_installing_again_leaves_a_private_sample_private(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.documents import LibraryBook
+
+        ids = (await api.post("/samples/andersen")).json()
+        shown = (await api.post(f"/books/{ids['book_id']}/visibility", json={"visibility": "private"})).json()
+        assert shown["visibility"] == "private"
+        before = await LibraryBook.get(ids["book_id"])
+
+        assert (await api.post("/samples/andersen")).json() == ids  # the same ids, whatever the visibility
+        after = await LibraryBook.get(ids["book_id"])
+        assert after.visibility == "private" and after.updated_at == before.updated_at  # not touched
+        assert (await api.get(f"/books/{ids['book_id']}")).json()["visibility"] == "private"
+        assert await LibraryBook.find_all().count() == 1
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_install_adopts_the_owners_own_upload_of_the_same_pdf(tmp_path, monkeypatch):
     async def scenario(api: httpx.AsyncClient):
         from app.documents import GenerationJob, LibraryBook

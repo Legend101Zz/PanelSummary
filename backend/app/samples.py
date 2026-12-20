@@ -127,7 +127,10 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
     book = await _sample_copy(info)
     if book is not None:
         edition = await _find_sample_edition(str(book.id), info.understanding_hash)
-        if edition is not None and not is_private(book):
+        # The site owner's own copy that already holds the sample edition is returned as it is, whatever its
+        # visibility: the owner may have made it private. Only a first install, or a copy with no owner or an
+        # upload that is adopted below, ends up public.
+        if edition is not None and book.owner_id == str(owner.id):
             return {"book_id": str(book.id), "edition_id": str(edition.id)}
 
     data = _load(sample_id)

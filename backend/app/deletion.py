@@ -51,11 +51,9 @@ async def _remove_pdf_if_unused(book: LibraryBook) -> None:
     path.unlink(missing_ok=True)
 
 
-async def delete_book(book: LibraryBook) -> None:
-    """Remove the book and all that hangs on it. The book row goes last, so a deletion that stops half way can be run
-    again: the book is still there to find. The jobs go first: a running job then loses its lease and stops."""
-    book_id = str(book.id)
-    await stop_jobs(book)
+async def _delete_dependents(book_id: str) -> None:
+    """The rows that hang on a book: its jobs, the pages, artifacts and understandings of its editions, the
+    editions and the source. The book row itself stays."""
     await GenerationJob.get_motor_collection().delete_many({"book_id": book_id})
     edition_ids = [str(row["_id"]) async for row in Edition.get_motor_collection().find({"book_id": book_id}, {"_id": 1})]
     if edition_ids:
@@ -66,8 +64,19 @@ async def delete_book(book: LibraryBook) -> None:
     await BookUnderstanding.get_motor_collection().delete_many({"book_id": book_id})
     await Edition.get_motor_collection().delete_many({"book_id": book_id})
     await BookSource.get_motor_collection().delete_many({"book_id": book_id})
+
+
+async def delete_book(book: LibraryBook) -> None:
+    """Remove the book and all that hangs on it. The book row goes last, so a deletion that stops half way can be run
+    again: the book is still there to find. The jobs go first: a running job then loses its lease and stops. A job
+    that ends while this runs can still write a row after the first pass (its own guard sees the book until the row
+    is gone), so the dependent rows are deleted once more after the book row."""
+    book_id = str(book.id)
+    await stop_jobs(book)
+    await _delete_dependents(book_id)
     shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
     await LibraryBook.get_motor_collection().delete_one({"_id": book.id})
+    await _delete_dependents(book_id)
     await _remove_pdf_if_unused(book)
 
 

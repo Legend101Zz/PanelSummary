@@ -521,6 +521,29 @@ def test_runs_record_lane_and_starter(monkeypatch, tmp_path):
 
 
 @needs_mongo
+def test_the_owner_uploading_a_pdf_a_book_with_no_owner_holds_gets_that_book(monkeypatch, tmp_path):
+    async def scenario():
+        import hashlib
+
+        from app.documents import GenerationJob, LibraryBook
+        from app.main import app
+
+        data = _pdf("held before accounts")
+        # the old unique index on the PDF hash, as it is until the migration drops it
+        await LibraryBook.get_motor_collection().create_index([("pdf_hash", 1)], unique=True, name="pdf_hash_1")
+        old = await _insert_book(None, "public", pdf_hash=hashlib.sha256(data).hexdigest())
+        async with await owner_client(app) as api:
+            response = await api.post("/upload", files=_file(data))
+        assert response.status_code == 200
+        body = response.json()
+        assert body["cached"] is True and body["book"]["id"] == str(old.id)
+        assert await LibraryBook.find_all().count() == 1 and await GenerationJob.find_all().count() == 0
+        assert not _pdf_dir(tmp_path).exists() or not any(_pdf_dir(tmp_path).iterdir())
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_redraw_goes_through_the_same_check_as_resume(monkeypatch, tmp_path):
     async def scenario():
         from app.documents import EditionPage, GenerationJob

@@ -310,6 +310,35 @@ def test_deleting_a_book_asks_its_active_jobs_to_stop_first(monkeypatch, tmp_pat
 
 
 @needs_mongo
+def test_a_row_written_after_the_first_sweep_of_a_book_deletion_is_removed_too(monkeypatch, tmp_path):
+    async def scenario():
+        from app import deletion
+        from app.documents import BookSource, BookUnderstanding, GenerationJob
+
+        member = await make_user("member")
+        book, edition, _ = await _full_book(member)
+        real = deletion._delete_dependents
+        calls = []
+
+        async def late_write_after_the_first_sweep(book_id):
+            await real(book_id)
+            calls.append(book_id)
+            if len(calls) == 1:
+                # a job that ends in the middle of the deletion: its guard still sees the book row, so its rows land now
+                await BookSource(book_id=book_id, parser="late", content_hash="late").insert()
+                await BookUnderstanding(book_id=book_id, version=2, understanding={}, edition_id=str(edition.id)).insert()
+                await GenerationJob(kind="parse", book_id=book_id, status="running").insert()
+
+        monkeypatch.setattr(deletion, "_delete_dependents", late_write_after_the_first_sweep)
+        await deletion.delete_book(book)
+
+        assert await _rows_of(book, edition) == NOTHING  # the late source, understanding and job went with the book
+        assert len(calls) == 2
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_deleting_an_account_with_no_books_or_a_half_deleted_book_still_works(monkeypatch, tmp_path):
     async def scenario():
         from app.deletion import delete_account
