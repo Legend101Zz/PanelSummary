@@ -22,7 +22,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.responses import RedirectResponse
 
-from app import access, accounts, deletion, google
+from app import access, accounts, deletion, google, samples
 from app.documents import AuthFlow, User, as_utc, utcnow
 from app.sessions import (
     clear_session_cookie,
@@ -163,8 +163,9 @@ async def me(request: Request, response: Response) -> dict:
         "signup": settings.signup_mode,
         "google": settings.google_configured,
         "can_make": access.can_make(user),
-        # the delete route refuses a row whose STORED role is owner, whatever the owner address says now
-        "can_delete": user is not None and user.role != "owner",
+        # the delete route refuses a row whose STORED role is owner, whatever the owner address says now,
+        # and a row that owns the installed sample
+        "can_delete": user is not None and user.role != "owner" and not await samples.owns_installed_sample(user),
     }
 
 
@@ -237,10 +238,13 @@ class DeleteBody(BaseModel):
 async def delete_me(body: DeleteBody, request: Request, response: Response) -> dict:
     """Delete the signed-in person's account: their books with everything that hangs on them, their sessions and the
     person. The person types their handle to confirm. The owner account is not deleted here: the stored role is
-    what is checked, so a row that was ever the owner's is never lost by mistake."""
+    what is checked, so a row that was ever the owner's is never lost by mistake. A row that owns the installed
+    sample is refused too: after the owner address changes, the old row is a member that still holds the sample."""
     user = access.require_user(await access.current_user(request))
     if user.role == "owner":
         raise HTTPException(status_code=409, detail="The owner account can't be deleted here.")
+    if await samples.owns_installed_sample(user):
+        raise HTTPException(status_code=409, detail="This account holds the site's sample book, so it can't be deleted here.")
     if accounts.normalize_handle(body.handle) != user.handle:
         raise HTTPException(status_code=422, detail="Type your handle to confirm.")
     await deletion.delete_account(user)
