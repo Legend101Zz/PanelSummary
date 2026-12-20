@@ -18,6 +18,7 @@ function book(over: Partial<BookDetail> = {}): BookDetail {
     parser: "pymupdf",
     parse_job_id: null,
     created_at: "2026-12-18T00:00:00Z",
+    owner_handle: "sample_owner", visibility: "public", mine: true, can_edit: true, can_make: true, can_see_source: true,
     sections: [],
     ...over,
   };

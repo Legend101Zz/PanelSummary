@@ -287,7 +287,8 @@ export interface SampleRunFacts {
   firstIsPage1: boolean;
   totalSeconds: number | null;
   costUsd: number | null;
-  estimate: { pages: Range; firstPageMin: Range; totalMin: Range; costUsd: Range } | null;
+  /** The money range is null for the preview: it is open to everyone and carries none. */
+  estimate: { pages: Range; firstPageMin: Range; totalMin: Range; costUsd: Range | null } | null;
 }
 
 /** Real numbers of the sample edition. Nothing here is typed in: every value comes from the edition and its preflight. */
@@ -713,3 +714,40 @@ export const ACCOUNT = {
 
 /** "You can change your handle again on 18 January 2027." The date comes written out. */
 export const handleChangeAgain = (date: string): string => `You can change your handle again on ${date}.`;
+
+/** The shelf, the Make screens and the book page for a person who cannot make manga: a guest, or a member while making opens soon. */
+export const VISITOR = {
+  /** The title of the one stand of public manga. */
+  publicTitle: "Public manga",
+  /** The stand has no book. */
+  noManga: "No manga to read yet.",
+  /** Under the stand for a signed-in member, and the title of the Make screen. */
+  soon: "Making your own manga opens soon.",
+  /** Over the sign-in dialog on /upload for a guest. */
+  signInToMake: "Sign in to make your own manga.",
+  backToShelf: "Go to my shelf",
+  /** The volume's accessible name and tip for a book only its owner sees. */
+  privateWord: "Private.",
+  /** What a picked-up volume says when it was not finished: only what can be read. */
+  pagesToRead: (n: number): string => `${plural(n, "page")} to read.`,
+  /** The reading line for a book that has no page to read yet. */
+  nothingToRead: "No pages to read yet.",
+  /** A PDF that could not be read, as a visitor sees the volume. */
+  unreadable: "This book could not be read.",
+} as const;
+
+/** The kicker over a title for a person who did not make the book: "Book by Jane Austen · made by @sample". */
+export function madeByLine(author: string | null | undefined, handle: string | null): string {
+  const by = handle ? `made by @${handle}` : "";
+  const who = author?.trim();
+  if (who && by) return `Book by ${who} · ${by}`;
+  if (who) return `Book by ${who}`;
+  return by ? `Made by @${handle}` : "";
+}
+
+/** The Keep private switch of a book: its label, and the line under it for each state. */
+export const KEEP_PRIVATE = {
+  label: "Keep private",
+  off: "Off · Public, anyone with the link can read it",
+  on: "On · Private, only you see it",
+} as const;

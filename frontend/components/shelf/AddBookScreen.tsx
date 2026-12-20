@@ -1,18 +1,58 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeftIcon, BookIcon, ChapterLabel, FileIcon, PagesIcon, UploadIcon } from "@/components/ui";
-import { ADD_BOOK_LEDE, WHAT_HAPPENS_NEXT, whatWorks, type LimitValues, type WorksIcon } from "@/lib/words";
+import { useEffect } from "react";
+import { useMe } from "@/lib/me";
+import { useSignIn } from "@/components/account/SignInProvider";
+import { ArrowLeftIcon, BookIcon, Button, ChapterLabel, FileIcon, PagesIcon, PersonIcon, UploadIcon } from "@/components/ui";
+import { ADD_BOOK_LEDE, SIGN_IN, VISITOR, WHAT_HAPPENS_NEXT, whatWorks, type LimitValues, type WorksIcon } from "@/lib/words";
+import { MakeSoon } from "./MakeSoon";
 import { OfflineGate } from "./OfflineGate";
 import { UploadPanel } from "./UploadPanel";
 import { useServerStatus } from "./useServerStatus";
 import { useUploadFlow, type UploadFlow } from "./useUploadFlow";
+import { makeView } from "./views";
 import styles from "./add.module.css";
 
 const WORKS_ICON: Record<WorksIcon, typeof FileIcon> = { file: FileIcon, book: BookIcon, upload: UploadIcon, pages: PagesIcon };
 
-/** Add a book at /upload. Every limit is shown before the upload (#49). A real <input type="file"> is in the drop zone. */
+/**
+ * /upload. Only the person who can make manga gets the upload screen (makeView): a guest where anyone may sign in gets the
+ * sign-in dialog over one line, anyone else gets "Making your own manga opens soon". While we do not know who this is, nothing.
+ */
 export function AddBookScreen() {
+  const view = makeView(useMe());
+  if (view === "maker") return <AddBook />;
+  if (view === "sign-in") return <SignInToMake />;
+  if (view === "soon") return <MakeSoon />;
+  return <main id="main" aria-busy="true" />;
+}
+
+/** A guest at /upload: the sign-in dialog opens at once, over the line that says why. Closing it leaves the line and a button to open it again. */
+function SignInToMake() {
+  const signIn = useSignIn();
+  useEffect(() => {
+    signIn.open(null);
+    // once, when the page opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <main id="main" className={styles.soon}>
+      <h1 className={styles.h1}>{VISITOR.signInToMake}</h1>
+      <div className={styles.soonActions}>
+        <Button variant="primary" size="lg" iconStart={<PersonIcon size={20} />} onClick={(e) => signIn.open(e.currentTarget)}>
+          {SIGN_IN.railButton}
+        </Button>
+        <Button href="/" variant="secondary" size="lg">
+          {VISITOR.backToShelf}
+        </Button>
+      </div>
+    </main>
+  );
+}
+
+/** Add a book at /upload. Every limit is shown before the upload (#49). A real <input type="file"> is in the drop zone. */
+function AddBook() {
   const { status, refresh } = useServerStatus();
   const limits = status?.limits;
   const flow = useUploadFlow(limits?.max_pdf_size_mb);

@@ -41,6 +41,9 @@ import { ContinueNext, PartsList } from "@/components/book/Parts";
 import { About, Contents } from "@/components/book/ContentsAbout";
 import { RunPanel, runLiveLine, type Pending, type RunState } from "@/components/book/RunPanel";
 import { PhoneBarContent } from "@/components/book/PhoneBarContent";
+import { KeepPrivate } from "@/components/book/KeepPrivate";
+import { VisitorBook } from "@/components/book/VisitorBook";
+import { bookView } from "@/components/shelf/views";
 import { BookNotFound } from "@/components/shelf/NotFoundScreen";
 import { phoneBar } from "@/components/book/phoneBar";
 import { bookPageState } from "@/components/book/pageState";
@@ -149,7 +152,8 @@ export default function BookPage() {
   }, [active]);
 
   // ---- estimate (A) and scope (6A) ------------------------------------------------
-  const needsPreflight = book?.status === "parsed" && editionsLoaded && !edition;
+  // The estimate is the maker's: nobody who may not edit the book asks for it (the server answers them 404).
+  const needsPreflight = book?.status === "parsed" && book.can_edit && editionsLoaded && !edition;
   useEffect(() => {
     if (!needsPreflight || whole !== undefined) return;
     let live = true;
@@ -209,7 +213,7 @@ export default function BookPage() {
   }, [bookId, partsKey]);
 
   // ---- after the run ---------------------------------------------------------
-  const terminalWithResult = edition?.status === "complete" || edition?.status === "completed_with_failures";
+  const terminalWithResult = (edition?.status === "complete" || edition?.status === "completed_with_failures") && !!book?.can_edit;
   useEffect(() => {
     if (!terminalWithResult || resultPreflight || !edition) return;
     let live = true;
@@ -365,6 +369,15 @@ export default function BookPage() {
     );
   }
   if (!book) return <BookSkeleton />;
+
+  // ---- who is looking ------------------------------------------------------------------------------------------
+  // Only the maker has the making controls. A reader gets the reader's page, and an owner who may edit but not make (cannot
+  // happen yet) that page plus Keep private.
+  const kind = bookView(book);
+  const keepPrivate = <KeepPrivate book={book} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} />;
+  if (kind !== "maker") {
+    return <VisitorBook bookId={bookId} book={book} edition={edition} coverSvg={coverSvg} lastRead={lastRead} parts={parts} keepPrivate={kind === "owner-no-make" ? keepPrivate : undefined} />;
+  }
 
   // ---- derived ---------------------------------------------------------------------
   const acceptedCount = edition?.pages.filter((p) => p.status === "accepted").length ?? 0;
@@ -552,6 +565,8 @@ export default function BookPage() {
       </p>
       <BookHero book={book} edition={edition} state={pageState} coverSvg={coverSvg}>
         {body}
+        {/* Keep private: before the first run, choosing, and after it ended with pages (partial, finished); not while drawing, in the plan review, stopped or failed */}
+        {pageState === "before" || pageState === "choose" || pageState === "partial" || pageState === "finished" ? keepPrivate : null}
         {edition && !awaiting && parts && showParts(parts.parts) ? <PartsList bookId={bookId} parts={parts} /> : null}
         {edition && !awaiting && !active && parts?.can_continue ? (
           <ContinueNext bookId={bookId} parts={parts} pending={continuing} refusal={continueRefusal} narrow={narrow} onContinue={continueWith} />

@@ -22,12 +22,14 @@ import {
   UploadIcon,
   cx,
 } from "@/components/ui";
+import { KeepPrivate } from "@/components/book/KeepPrivate";
 import { resumeEdition } from "@/lib/api";
 import { readPosition } from "@/lib/position";
 import {
   EASE_BACK,
   EASE_OUT,
   actionKey,
+  actionsFor,
   coverColour,
   flightPath,
   focusDelay,
@@ -38,13 +40,13 @@ import {
   resumeAndOpen,
   resumePress,
   resumeTarget,
-  volumeActions,
   volumeLine,
   type Rect,
   type VolumeAction,
 } from "./pickup";
 import { gettingReady, pageOneKey, pageOneWanted, spineState, spineWord, type ShelfBook } from "./spine";
 import { SpineMark, surname } from "./Volume";
+import { bookView } from "./views";
 import shelf from "./shelf.module.css";
 import styles from "./pickup.module.css";
 
@@ -214,8 +216,8 @@ function Cover({ book, svg, coverRef }: { book: ShelfBook; svg: string | null; c
       <div className={styles.coverPic}>{picture}</div>
       <div className={styles.coverFoot}>
         <SpineMark className={styles.coverMark} />
-        {/* the maker's handle ("made by @…") arrives with accounts */}
-        <span className={styles.coverMaker} />
+        {/* a book that is not yours says who made it */}
+        <span className={styles.coverMaker}>{bookView(book) !== "maker" && book.owner_handle ? `@${book.owner_handle}` : ""}</span>
         <span className={styles.coverCount}>{typeof count === "number" && count > 0 ? count : ""}</span>
       </div>
     </div>
@@ -230,6 +232,8 @@ export interface PickedVolumeProps {
   onClose: () => void;
   /** A resume went through after the volume was put back (no book page to open): refresh the shelf. */
   onResumed?: () => void;
+  /** Keep private was switched: refresh the shelf, so the spine shows its padlock. */
+  onVisibility?: () => void;
 }
 
 /**
@@ -238,7 +242,7 @@ export interface PickedVolumeProps {
  * to the middle of the screen beside the actions; at 820 px and below the same parts sit in a bottom sheet. Esc, a click on
  * the scrim and Put back fly it back into its slot and return focus to the spine. Tab stays inside; the page behind is inert.
  */
-export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolumeProps) {
+export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }: PickedVolumeProps) {
   const router = useRouter();
   const titleId = useId();
   const authorId = useId();
@@ -290,7 +294,9 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
   }, [editionId]);
 
   const line = volumeLine(book);
-  const actions = volumeActions(book, savedPage);
+  const actions = actionsFor(book, savedPage);
+  // Keep private is for the book's owner, on a finished volume only
+  const keepPrivate = state === "finished" && bookView(book) !== "visitor";
   const author = (book.author ?? "").trim() ? book.author : "";
 
   const putBack = useCallback(() => {
@@ -579,6 +585,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
             <div className={styles.actions} data-actions="">
               {actions.map((a, i) => actionButton(a, i))}
             </div>
+            {keepPrivate ? <KeepPrivate book={book} onChanged={onVisibility} className={styles.keepPrivate} /> : null}
             {/* The status line: always here (a live region must be in place before it speaks). While Resume drawing is offered
                 its room is kept (the line's words, hidden), so nothing moves when it shows and a second press lands where the
                 first did; otherwise it takes no room. */}
@@ -609,7 +616,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed }: PickedVolume
  * poll. When a poll takes the book off the shelf (or the shelf empties), the volume is put away: the pick is cleared, so it
  * never reopens uninvited when books come back, and focus goes to the stand's tab stop (or the empty shelf's first control).
  */
-export function usePickUp(books: readonly ShelfBook[] | null, { onResumed }: { onResumed?: () => void } = {}) {
+export function usePickUp(books: readonly ShelfBook[] | null, { onResumed, onVisibility }: { onResumed?: () => void; onVisibility?: () => void } = {}) {
   const [picked, setPicked] = useState<{ book: ShelfBook; spineEl: HTMLElement } | null>(null);
   const pick = useCallback((book: ShelfBook, spineEl: HTMLElement) => setPicked((p) => p ?? { book, spineEl }), []);
   const close = useCallback(() => setPicked(null), []);
@@ -629,7 +636,7 @@ export function usePickUp(books: readonly ShelfBook[] | null, { onResumed }: { o
   }, [picked]);
   const dialog =
     picked && live
-      ? createPortal(<PickedVolume key={picked.book.id} book={live} spineEl={picked.spineEl} onClose={close} onResumed={onResumed} />, document.body)
+      ? createPortal(<PickedVolume key={picked.book.id} book={live} spineEl={picked.spineEl} onClose={close} onResumed={onResumed} onVisibility={onVisibility} />, document.body)
       : null;
   return { pickedId: live ? live.id : null, pick, dialog };
 }

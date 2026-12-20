@@ -195,20 +195,24 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
           ) : status ? (
             <dl className={styles.facts}>
               <Fact label="PanelSummary server" ok yes="Reachable" no="" />
-              <Fact label="Job runner" ok={status.runner.running} yes="Running" no="Not running" />
-              {status.worker.reachable && status.worker.replay ? (
-                <Fact label="Drawing service" ok yes={REPLAY_WORKER_LINE} no="" />
-              ) : (
-                <Fact label="Drawing service key" ok={status.worker.reachable && status.worker.key_set} yes="Set" no={status.worker.reachable ? "Not set" : "Drawing service not reachable"} />
-              )}
+              {/* the runner and the worker are the site owner's to see: the answer for anyone else does not carry them */}
+              {status.runner ? <Fact label="Job runner" ok={status.runner.running} yes="Running" no="Not running" /> : null}
+              {status.worker ? (
+                status.worker.reachable && status.worker.replay ? (
+                  <Fact label="Drawing service" ok yes={REPLAY_WORKER_LINE} no="" />
+                ) : (
+                  <Fact label="Drawing service key" ok={status.worker.reachable && status.worker.key_set} yes="Set" no={status.worker.reachable ? "Not set" : "Drawing service not reachable"} />
+                )
+              ) : null}
             </dl>
           ) : null}
           <p className={styles.hint}>{SETTINGS_SET_NOTE}</p>
           <DisabledAction label="Check again" icon={<RetryIcon size={20} />} />
         </Sub>
 
+        {status && !status.models ? null : (
         <Sub title="Models for each step">
-          {status ? (
+          {status?.models ? (
             <div className={styles.tableWrap}>
               <table className={styles.table}>
                 <thead>
@@ -238,6 +242,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
           <p className={styles.hint}>{SETTINGS_MODELS_NOTE}</p>
           <DisabledAction label="Change models" />
         </Sub>
+        )}
       </>
     ),
     about: (

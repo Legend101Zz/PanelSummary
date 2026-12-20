@@ -1,4 +1,5 @@
 import type { EditionSummary, LibraryBook } from "@/lib/api";
+import { VISITOR } from "@/lib/words";
 
 /**
  * The shelf's own view of an edition: the API summary, plus what the shelf reads from a running edition's page list
@@ -96,7 +97,8 @@ export function spineWord(book: LibraryBook): string {
 
 export function spineLabel(book: LibraryBook): string {
   const who = book.author ? `${book.title}, ${book.author}` : book.title;
-  return `${who}. ${spineWord(book)}. Press Enter to pick up.`;
+  // a private book says so: the padlock on the spine is a picture, the name is what a screen reader hears
+  return `${who}. ${spineWord(book)}. ${book.visibility === "private" ? `${VISITOR.privateWord} ` : ""}Press Enter to pick up.`;
 }
 
 /**

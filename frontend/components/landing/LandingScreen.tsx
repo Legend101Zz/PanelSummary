@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Button, PageFrame, TextLink } from "@/components/ui";
 import { CoverSvg } from "@/components/CoverArt";
 import { SvgPage } from "@/components/SvgPage";
@@ -50,11 +51,20 @@ export function LandingScreen() {
             <p className={styles.sub}>A language model reads your book and plans each page. PanelSummary&apos;s own code draws the pages.</p>
             <UploadPanel flow={flow} limits={limits} />
             <p className={styles.small}>It runs on your computer. You need your own MiniMax plan and API key.</p>
-            <div>
-              <Button variant="secondary" size="md" loading={sample.opening} accessibleName={sample.opening ? "Read a sample: opening" : undefined} onClick={() => sample.open()} iconStart={<BookIcon />}>
-                {sample.opening ? "Opening" : "Read a sample"}
-              </Button>
-            </div>
+            {sample.mode === "none" ? null : (
+              <div>
+                {sample.hrefFor() ? (
+                  // anyone but the site owner: a link to the public copy, never a POST
+                  <Button variant="secondary" size="md" href={sample.hrefFor()!} iconStart={<BookIcon />}>
+                    Read a sample
+                  </Button>
+                ) : (
+                  <Button variant="secondary" size="md" loading={sample.opening} accessibleName={sample.opening ? "Read a sample: opening" : undefined} onClick={() => sample.open()} iconStart={<BookIcon />}>
+                    {sample.opening ? "Opening" : "Read a sample"}
+                  </Button>
+                )}
+              </div>
+            )}
             {sample.error ? <p className={styles.small}>{sample.error}</p> : null}
           </div>
 
@@ -103,9 +113,17 @@ export function LandingScreen() {
                       <span key={p}>
                         {i > 0 ? (i === proof.source_pdf_pages.length - 1 ? " and " : ", ") : ""}
                         {/* the PDF viewer needs the book, so this installs the sample first (idempotent), only on this click */}
-                        <button type="button" className={styles.linkButton} disabled={sample.opening} onClick={() => sample.open({ source: p })}>
-                          PDF page {p}
-                        </button>
+                        {sample.mode === "none" ? (
+                          <span>PDF page {p}</span>
+                        ) : sample.hrefFor({ source: p }) ? (
+                          <Link className={styles.linkButton} href={sample.hrefFor({ source: p })!}>
+                            PDF page {p}
+                          </Link>
+                        ) : (
+                          <button type="button" className={styles.linkButton} disabled={sample.opening} onClick={() => sample.open({ source: p })}>
+                            PDF page {p}
+                          </button>
+                        )}
                       </span>
                     ))}
                   </p>
@@ -156,12 +174,28 @@ export function LandingScreen() {
           <ul className={styles.thumbs}>
             {thumbs.map((t) => (
               <li key={t.page}>
-                <button type="button" className={styles.thumb} disabled={sample.opening} onClick={() => sample.open({ page: t.page })}>
-                  <PageFrame state="drawn" variant="thumbnail">
-                    <CoverSvg svg={t.svg} />
-                  </PageFrame>
-                  <span>Manga page {t.page}</span>
-                </button>
+                {sample.mode === "none" ? (
+                  <span className={styles.thumb}>
+                    <PageFrame state="drawn" variant="thumbnail">
+                      <CoverSvg svg={t.svg} />
+                    </PageFrame>
+                    <span>Manga page {t.page}</span>
+                  </span>
+                ) : sample.hrefFor({ page: t.page }) ? (
+                  <Link className={styles.thumb} href={sample.hrefFor({ page: t.page })!}>
+                    <PageFrame state="drawn" variant="thumbnail">
+                      <CoverSvg svg={t.svg} />
+                    </PageFrame>
+                    <span>Manga page {t.page}</span>
+                  </Link>
+                ) : (
+                  <button type="button" className={styles.thumb} disabled={sample.opening} onClick={() => sample.open({ page: t.page })}>
+                    <PageFrame state="drawn" variant="thumbnail">
+                      <CoverSvg svg={t.svg} />
+                    </PageFrame>
+                    <span>Manga page {t.page}</span>
+                  </button>
+                )}
               </li>
             ))}
           </ul>

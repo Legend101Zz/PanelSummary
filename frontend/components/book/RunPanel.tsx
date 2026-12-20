@@ -473,7 +473,8 @@ function Summary({ edition: e, total, preflight, scope }: { edition: EditionDeta
   const took = tookSeconds(e);
   const first = firstPageSeconds(e);
   const cost = e.totals.cost_usd;
-  const line = `${took !== null ? `Took ${formatDuration(took)}. ` : ""}${cost > 0 ? `About ${formatUsd(cost)}, an estimate, not a bill.` : "The cost was not recorded."}`;
+  // the view a reader gets carries no spend: no cost line at all (a zero there is not "not recorded")
+  const line = e.reduced ? (took !== null ? `Took ${formatDuration(took)}.` : "") : `${took !== null ? `Took ${formatDuration(took)}. ` : ""}${cost > 0 ? `About ${formatUsd(cost)}, an estimate, not a bill.` : "The cost was not recorded."}`;
   const firstText = first ? (first.exact ? `Page 1 was ready after ${formatDuration(first.seconds)}.` : `The first page was drawn after ${formatDuration(first.seconds)}.`) : null;
   const range = preflight?.estimated_minutes.total;
   const costRange = preflight?.estimated_cost_usd;
@@ -482,7 +483,7 @@ function Summary({ edition: e, total, preflight, scope }: { edition: EditionDeta
   return (
     <div className={styles.panel}>
       {scope ? <p className={styles.kick}>{scope}</p> : null}
-      <p className={styles.summaryLine}>{line}</p>
+      {line ? <p className={styles.summaryLine}>{line}</p> : null}
       <Strip edition={e} total={total} />
       {firstText ? <p className={styles.soft}>{firstText}</p> : null}
       {took !== null && lowS !== null && highS !== null && costRange ? (

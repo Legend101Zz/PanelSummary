@@ -51,7 +51,22 @@ export interface Book {
   created_at: string;
 }
 
-export interface LibraryBook extends Book {
+/** Who owns a book and what the person who asks may do with it (the server's `book_view`). */
+export interface BookAccess {
+  /** The handle of the owner, or null for a book from before accounts. */
+  owner_handle: string | null;
+  visibility: "public" | "private";
+  /** The person who asks owns it. */
+  mine: boolean;
+  /** May change it: draw, retry, delete, Keep private, read the PDF and the estimate. */
+  can_edit: boolean;
+  /** May start a paid run on it. */
+  can_make: boolean;
+  /** May read the source PDF and the receipts. */
+  can_see_source: boolean;
+}
+
+export interface LibraryBook extends Book, BookAccess {
   latest_edition: EditionSummary | null;
 }
 
@@ -63,7 +78,7 @@ export interface BookSection {
   word_count: number;
 }
 
-export interface BookDetail extends Book {
+export interface BookDetail extends Book, BookAccess {
   sections: BookSection[];
   /** Words per PDF page, index = PDF page - 1. A page with no body text is 0. Empty before the PDF is parsed. */
   page_words?: number[];
@@ -89,6 +104,8 @@ export interface Job {
   events: JobEvent[];
   created_at: string;
   finished_at: string | null;
+  /** True in the view a reader gets: no events, no message, no error. */
+  reduced?: boolean;
 }
 
 export interface Totals {
@@ -169,6 +186,8 @@ export interface Edition {
   active_seconds?: number | null;
   /** Cost range to draw the planned pages. Set only while status is awaiting_plan_review. */
   draw_estimate_usd?: Range | null;
+  /** True in the view a reader gets: no policy, no spend, no stop reason, no error, no timings. */
+  reduced?: boolean;
 }
 
 export interface EditionPageSummary {
@@ -385,7 +404,10 @@ export const signInUrl = (next: string) => `${API_URL}/auth/google/start?next=${
 // Books
 // ---------------------------------------------------------------------------
 
-export const listBooks = () => request<LibraryBook[]>("/books");
+/** "mine": the shelf of the person who asks (a guest gets the public list). "public": every public book. */
+export const listBooks = (scope: "mine" | "public" = "mine") => request<LibraryBook[]>(scope === "mine" ? "/books" : `/books?scope=${scope}`);
+/** Keep a book private, or make it public again. Only its owner may. */
+export const setVisibility = (bookId: string, visibility: "public" | "private") => post<LibraryBook>(`/books/${bookId}/visibility`, { visibility });
 export const getBook = (bookId: string) => request<BookDetail>(`/books/${bookId}`);
 export const getPdfInfo = (bookId: string) => request<PdfInfo>(`/books/${bookId}/pdf/info`);
 export const pdfPageUrl = (bookId: string, page: number, scale = 2) => `${API_URL}/books/${bookId}/pdf/page/${page}?scale=${scale}`;
@@ -512,15 +534,18 @@ export const isActive = (status: EditionStatus | undefined | null) => !!status &
 
 export interface ServerStatus {
   api: "ok";
-  version: string;
-  runner: { running: boolean; last_seen: string | null };
+  /** True for everyone but the site owner: the answer holds the limits and the plan review default only. */
+  reduced?: boolean;
+  /** The next four are the site owner's: they are missing from the reduced answer. */
+  version?: string;
+  runner?: { running: boolean; last_seen: string | null };
   /**
    * key_set says that the drawing service has a MiniMax key. It cannot say that MiniMax accepts it.
    * replay is true when the worker is the replay worker: it uses no key, and key_set is then false.
    */
-  worker: { reachable: boolean; key_set: boolean; replay: boolean };
+  worker?: { reachable: boolean; key_set: boolean; replay: boolean };
   /** The thinking level asked for each step. What was sent is on the receipts. */
-  models: { step: "understanding" | "plan" | "pages"; model: string; thinking: string }[];
+  models?: { step: "understanding" | "plan" | "pages"; model: string; thinking: string }[];
   limits: { max_pdf_size_mb: number; max_pdf_pages: number; max_source_words: number; page_attempts: number; page_concurrency: number };
   plan_review_default: boolean;
 }
@@ -582,8 +607,8 @@ export interface SamplePreview {
     first_is_page_1: boolean;
     total_seconds: number | null;
   };
-  cost_usd: number;
-  estimate: { estimated_manga_pages: Range; estimated_minutes: { first_page: Range; total: Range }; estimated_cost_usd: Range };
+  /** Pages and minutes only: the preview is open to everyone, and money is the maker's to see. */
+  estimate: { estimated_manga_pages: Range; estimated_minutes: { first_page: Range; total: Range } };
   /** The SVG of manga page 1. */
   cover_svg: string;
   /** The SVG of manga page 13, the large page of the landing (null when the package has no accepted page 13). */

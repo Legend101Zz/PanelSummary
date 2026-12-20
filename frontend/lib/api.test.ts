@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, getMe, listBooks, signInUrl, signOut, updateMe } from "@/lib/api";
+import { API_URL, getMe, listBooks, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -12,6 +12,27 @@ describe("the API client sends the session", () => {
     await listBooks();
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(init.credentials).toBe("include");
+  });
+
+  it("listBooks asks for the shelf of the person by default and for the public list when told", async () => {
+    const fetchMock = vi.fn(async () => answer([]));
+    vi.stubGlobal("fetch", fetchMock);
+    await listBooks();
+    await listBooks("mine");
+    await listBooks("public");
+    const urls = fetchMock.mock.calls.map((c) => (c as unknown as [string])[0]);
+    expect(urls).toEqual([`${API_URL}/books`, `${API_URL}/books`, `${API_URL}/books?scope=public`]);
+  });
+
+  it("setVisibility posts the choice for one book", async () => {
+    const fetchMock = vi.fn(async () => answer({ id: "b1", visibility: "private" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const book = await setVisibility("b1", "private");
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`${API_URL}/books/b1/visibility`);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ visibility: "private" });
+    expect(book.visibility).toBe("private");
   });
 
   it("sends credentials: include on a write, and keeps its method and body", async () => {

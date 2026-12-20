@@ -70,6 +70,8 @@ export function FirstRun({ status, onRefresh }: { status: ServerStatus | null | 
 /** One line: the server, the job runner and the key. A full block only for "no key"; "not reachable" is the offline band. */
 function StatusSummary({ status, onRefresh }: { status: ServerStatus | undefined; onRefresh: () => void }) {
   if (status === undefined) return <StatusLine tone="wait">Checking the PanelSummary server</StatusLine>;
+  // the reduced answer (anyone but the site owner) has no runner and no worker: there is nothing of the server's inside to say
+  if (!status.runner || !status.worker) return null;
   const items: { ok: boolean; text: string }[] = [
     { ok: true, text: "PanelSummary server reachable" },
     { ok: status.runner.running, text: status.runner.running ? "Job runner running" : "Job runner not running" },

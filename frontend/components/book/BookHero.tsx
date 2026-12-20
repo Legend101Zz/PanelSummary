@@ -2,7 +2,7 @@
 
 import type { CSSProperties, ReactNode } from "react";
 import type { BookDetail, EditionDetail, LibraryBook } from "@/lib/api";
-import { bookFacts } from "@/lib/words";
+import { bookFacts, madeByLine } from "@/lib/words";
 import { Badge, Burst, CheckIcon, ClockIcon, CloseIcon, NotDrawnIcon, PauseIcon, PencilIcon, Skeleton, TextLink, formatCount } from "@/components/ui";
 import { heroTitleSize, inkedFraction } from "@/components/shelf/spine";
 import { stateBadge } from "./pageState";
@@ -20,6 +20,8 @@ export interface BookHeroProps {
   coverSvg: string | null;
   /** The body of the state: on a desktop it sits in the column beside the volume, on a phone under the hero row. */
   children?: ReactNode;
+  /** A book that is not yours: the kicker says who made it ("Book by A · made by @handle"). Without it the kicker says "made by you". */
+  madeBy?: { handle: string | null };
 }
 
 /** The badge of a hero state: its words, tone, icon and shape (book-page.md section 6). */
@@ -67,7 +69,7 @@ function heroBadge(state: HeroState, edition: EditionDetail | null) {
  * behind it, the kicker, the title at its hero size, the state badge and the PDF line. The body of the state comes as children.
  * It holds no action of its own: the buttons of each state are the page's.
  */
-export function BookHero({ book, edition, state, coverSvg, children }: BookHeroProps) {
+export function BookHero({ book, edition, state, coverSvg, children, madeBy }: BookHeroProps) {
   const total = edition ? edition.page_total || edition.pages.length : 0;
   const drawn = edition ? edition.pages.filter((p) => p.status === "accepted").length : 0;
   const asLibrary: LibraryBook = { ...book, latest_edition: edition ? { id: edition.id, status: edition.status, page_total: total, pages_accepted: drawn } : null };
@@ -92,7 +94,9 @@ export function BookHero({ book, edition, state, coverSvg, children }: BookHeroP
         </div>
         <div className={styles.info}>
           <p className={styles.kicker}>
-            {author ? (
+            {madeBy ? (
+              <span>{madeByLine(author, madeBy.handle)}</span>
+            ) : author ? (
               <>
                 <span className={styles.wide}>Book by {author} · made by you</span>
                 <span className={styles.narrow}>By {author}</span>

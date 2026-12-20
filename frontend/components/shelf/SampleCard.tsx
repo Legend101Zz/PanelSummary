@@ -9,18 +9,26 @@ import styles from "./shelf.module.css";
  * exists, the sample is the only manga a new visitor can read. A click installs it (no model call) and opens the reader.
  */
 export function SampleCard({ sample }: { sample: ReturnType<typeof useSample> }) {
-  if (!sample.live) return null;
+  if (!sample.live || sample.mode === "none") return null;
+  const href = sample.hrefFor();
   return (
     <div className={styles.sample}>
-      <Button
-        variant="quiet"
-        size="sm"
-        loading={sample.opening}
-        accessibleName={sample.opening ? "Or read the sample first: opening" : undefined}
-        onClick={() => sample.open()}
-      >
-        {sample.opening ? "Opening" : "Or read the sample first"}
-      </Button>
+      {href ? (
+        // a person who cannot install it: a link to the public copy, never a POST
+        <Button variant="quiet" size="sm" href={href}>
+          Or read the sample first
+        </Button>
+      ) : (
+        <Button
+          variant="quiet"
+          size="sm"
+          loading={sample.opening}
+          accessibleName={sample.opening ? "Or read the sample first: opening" : undefined}
+          onClick={() => sample.open()}
+        >
+          {sample.opening ? "Opening" : "Or read the sample first"}
+        </Button>
+      )}
       {sample.error ? (
         <Notice tone="needs" role="alert" title="The sample could not be opened.">
           {sample.error}

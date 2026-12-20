@@ -4,8 +4,9 @@
  */
 import { ApiError } from "@/lib/api";
 import { actionErrorText } from "@/components/book/bookLogic";
-import { readButton, stageLine } from "@/lib/words";
+import { VISITOR, readButton, stageLine } from "@/lib/words";
 import { finishedShort, gettingReady, spineColour, spineState, type ShelfBook, type SpineColour } from "./spine";
+import { bookView } from "./views";
 
 export interface PickupTimings {
   /** The flight out of the shelf (ms). */
@@ -57,7 +58,7 @@ export function hasResume(actions: readonly VolumeAction[]): boolean {
 
 /** What Resume drawing would resume: the edition's id, or null when the volume does not offer it. */
 export function resumeTarget(book: ShelfBook): string | null {
-  return hasResume(volumeActions(book)) ? (book.latest_edition?.id ?? null) : null;
+  return hasResume(actionsFor(book)) ? (book.latest_edition?.id ?? null) : null;
 }
 
 /**
@@ -231,6 +232,28 @@ export function volumeActions(book: ShelfBook, savedPage?: number | null): Volum
   }
 }
 
+/**
+ * What a picked-up volume offers a person who may only read it (a public book that is not theirs): Read, or Continue from page N
+ * with this browser's saved place, and Book page. Nothing that draws, resumes or retries, and no word about why a run stopped.
+ * Read only when a page can be read now: a finished book, or a drawing one whose page 1 is drawn. Otherwise the book page alone.
+ */
+export function visitorActions(book: ShelfBook, savedPage?: number | null): VolumeAction[] {
+  const page = `/books/${book.id}`;
+  const state = spineState(book);
+  const readable = state === "finished" ? drawn(book) > 0 : state === "drawing" && pageOneReady(book);
+  if (!readable) return [{ label: "Book page", kind: "primary", href: page }];
+  const place = savedPlace(book, savedPage);
+  return [
+    place !== null ? { label: readButton(place).label, kind: "primary", href: readHref(book, place) } : { label: "Read", kind: "primary", href: readHref(book, 1) },
+    { label: "Book page", kind: "secondary", href: page },
+  ];
+}
+
+/** The actions of a volume for the person who is looking at it: the maker's, or a reader's. */
+export function actionsFor(book: ShelfBook, savedPage?: number | null): VolumeAction[] {
+  return bookView(book) === "maker" ? volumeActions(book, savedPage) : visitorActions(book, savedPage);
+}
+
 const countLine = (a: number, t: number) => (t > 0 ? `${a} of ${t} pages drawn.` : "No pages drawn yet.");
 
 /**
@@ -248,11 +271,24 @@ function providerSentence(code: string | null | undefined): string {
   }
 }
 
-/** The line under the title of the picked-up volume (B7). Empty for a finished volume with every page drawn. */
+/**
+ * The line under the title of the picked-up volume (B7). Empty for a finished volume with every page drawn. A reader of someone
+ * else's book gets what can be read, never a stop reason, a plan or a provider: its stopped, unreadable and not-drawn lines are theirs.
+ */
 export function volumeLine(book: ShelfBook): string {
   const e = book.latest_edition;
   const a = e?.pages_accepted ?? 0;
   const t = e?.page_total ?? 0;
+  if (bookView(book) !== "maker") {
+    switch (spineState(book)) {
+      case "stopped":
+        return a > 0 ? VISITOR.pagesToRead(a) : VISITOR.nothingToRead;
+      case "unreadable":
+        return VISITOR.unreadable;
+      case "not-drawn":
+        return "Not drawn yet.";
+    }
+  }
   switch (spineState(book)) {
     case "finished":
       return finishedShort(book) ? `${a} of ${t} pages drawn. ${t - a} could not be drawn.` : "";

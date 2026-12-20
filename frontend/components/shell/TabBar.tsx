@@ -4,23 +4,26 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { CSSProperties } from "react";
 import type { Features } from "@/lib/features";
+import { useMe } from "@/lib/me";
 import { FeedIcon, PersonIcon, PlusIcon, ShelfIcon } from "@/components/ui";
 import type { NavId } from "./nav";
-import { currentNav, tabItems } from "./nav";
+import { currentNav, makeSlot, tabItems } from "./nav";
 import styles from "./shell.module.css";
 
 const ICONS: Partial<Record<NavId, typeof ShelfIcon>> = { feed: FeedIcon, shelf: ShelfIcon, settings: PersonIcon };
 
 /**
  * The phone bottom tab bar (820 px and below): fixed at the bottom, one column per tab.
- * "Make" is the raised round button. It is named "Make your own manga" for a screen reader.
+ * "Make" is the raised round button. It is named "Make your own manga" for a screen reader. Only the person who can make
+ * has it; while we do not know who this is its column stays empty, so nothing jumps.
  */
 export function TabBar({ features }: { features: Features }) {
   const cur = currentNav(usePathname());
-  const tabs = tabItems(features);
+  const tabs = tabItems(features, makeSlot(useMe()));
   return (
     <nav aria-label="Tabs" className={styles.tabbar} style={{ "--tabs": tabs.length } as CSSProperties}>
       {tabs.map((item) => {
+        if (item.empty) return <span key={item.id} aria-hidden="true" data-slot="make" />;
         const current = cur === item.id ? "page" : undefined;
         if (item.id === "make") {
           return (

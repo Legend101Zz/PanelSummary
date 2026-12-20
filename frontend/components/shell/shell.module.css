@@ -55,6 +55,7 @@
 .nav[aria-current="page"] { background: var(--app-ink); color: var(--app-paper); border-color: var(--app-ink); }
 /* The Button kit part, plain (card) in the rail, with the frame's values. The label may wrap onto two lines (min-height 56). */
 .rail .sidemake { width: 100%; justify-content: flex-start; padding: 6px 14px; font-size: 16px; white-space: normal; text-align: left; line-height: 1.2; }
+.rail .sidemakeSpace { display: block; width: 100%; min-height: 52px; }
 .rail .sidemake svg { width: 20px; height: 20px; }
 .rail .sidemake[aria-current="page"] { background: var(--app-sky-soft); }
 .grow { flex: 1; }

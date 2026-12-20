@@ -192,6 +192,7 @@ export function PagesGrid({
   canRedraw,
   redrawing,
   onRedraw,
+  showBeats = true,
 }: {
   bookId: string;
   edition: EditionDetail;
@@ -200,6 +201,8 @@ export function PagesGrid({
   canRedraw: boolean;
   redrawing: number | null;
   onRedraw: (n: number) => void;
+  /** The "Show page beats" switch: a reader of someone else's book has no use for the plan's beats. */
+  showBeats?: boolean;
 }) {
   const [beats, setBeats] = useState(false);
   const total = edition.page_total || edition.pages.length;
@@ -214,11 +217,13 @@ export function PagesGrid({
           Pages
         </ChapterLabel>
         {hint ? <p className={styles.pagesHint}>{hint}</p> : null}
-        <div className={styles.beatSwitch}>
-          <Switch label="Show page beats" checked={beats} onChange={(e) => setBeats(e.target.checked)} />
-        </div>
+        {showBeats ? (
+          <div className={styles.beatSwitch}>
+            <Switch label="Show page beats" checked={beats} onChange={(e) => setBeats(e.target.checked)} />
+          </div>
+        ) : null}
       </div>
-      {!beats ? (
+      {!beats || !showBeats ? (
         <ol className={styles.grid}>
           {edition.pages.map((p) => (
             <PageCell key={p.page_number} bookId={bookId} editionId={edition.id} page={p} />

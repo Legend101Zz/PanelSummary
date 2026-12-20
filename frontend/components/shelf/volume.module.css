@@ -190,6 +190,7 @@
   height: 64px;
   border-top: 2px solid currentColor;
 }
+.lock { flex: none; }
 .count { font-family: var(--app-font-num); font-weight: 400; font-size: 20px; line-height: 1; letter-spacing: 0.02em; }
 .footWord { font-family: var(--app-font-ui); font-weight: 700; font-size: 14px; line-height: 1.1; }
 

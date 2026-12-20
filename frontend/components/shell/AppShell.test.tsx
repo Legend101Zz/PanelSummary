@@ -15,6 +15,12 @@ const render = (p: string | null = "/", features: Features = FEATURES, me?: MeSt
   const shell = createElement(AppShell, { features, children: createElement("main", { id: "main" }, "Body") });
   return renderToStaticMarkup(me ? createElement(MeContext.Provider, { value: me }, shell) : shell);
 };
+const USER = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" as const, default_visibility: "private" as const, welcomed: true, handle_can_change_on: null };
+/** Who is asking: the site owner (can make), a signed-in member, a guest, and the moments we do not know. */
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, refresh: async () => {}, ...over });
+const OWNER = ME({ user: { ...USER, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" }, canMake: true });
+const MEMBER = ME({ user: USER });
+const GUEST = ME({});
 const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
 
 describe("AppShell", () => {
@@ -24,10 +30,31 @@ describe("AppShell", () => {
     expect(count(out, /<nav [^>]*aria-label="Tabs"/g)).toBe(1);
   });
 
-  it("links Make your own manga to /upload, in the rail and on the tab bar", () => {
-    const out = render();
+  it("links Make your own manga to /upload, in the rail and on the tab bar, for the person who can make", () => {
+    const out = render("/", FEATURES, OWNER);
     expect(out).toMatch(/<a [^>]*href="\/upload"[^>]*>(?:(?!<\/a>).)*Make your own manga<\/span><\/a>/);
     expect(out).toMatch(/<a [^>]*aria-label="Make your own manga"[^>]*href="\/upload"|<a [^>]*href="\/upload"[^>]*aria-label="Make your own manga"/);
+  });
+
+  it("shows no Make button in the rail and no Make circle on the tab bar to a guest or a member", () => {
+    for (const me of [GUEST, MEMBER]) {
+      const out = render("/", FEATURES, me);
+      expect(out).not.toContain('href="/upload"');
+      expect(out).not.toContain("Make your own manga");
+      expect(out).toContain("--tabs:2"); // My shelf and You; the grid has no empty column
+    }
+  });
+
+  it("keeps the place of Make empty while we do not know who this is (loading, or the server did not answer): nothing to press, nothing jumps", () => {
+    for (const status of ["loading", "offline"] as const) {
+      const out = render("/", FEATURES, ME({ status }));
+      expect(out).not.toContain('href="/upload"');
+      expect(out).not.toContain("Make your own manga");
+      expect(out).toContain('data-slot="make"'); // the rail's place and the tab bar's column
+      expect(count(out, /data-slot="make"/g)).toBe(2);
+      expect(out).toContain("--tabs:3");
+    }
+    expect(count(render("/", FEATURES, OWNER), /data-slot="make"/g)).toBe(0);
   });
 
   it("shows no Feed while the feed flag is off, and no sign-in or account foot", () => {
@@ -48,7 +75,7 @@ describe("AppShell", () => {
     const out = render("/books/abc");
     expect(count(out, /aria-current="page"/g)).toBe(2);
     expect(out).toMatch(/aria-current="page"[^>]*>(?:(?!<\/a>).)*My shelf/);
-    expect(render("/upload")).toMatch(/aria-current="page"[^>]*href="\/upload"|href="\/upload"[^>]*aria-current="page"/);
+    expect(render("/upload", FEATURES, OWNER)).toMatch(/aria-current="page"[^>]*href="\/upload"|href="\/upload"[^>]*aria-current="page"/);
     expect(count(render("/nope"), /aria-current="page"/g)).toBe(0);
   });
 

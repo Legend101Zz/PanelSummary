@@ -26,6 +26,7 @@ function book(over: Partial<LibraryBook> = {}, ed: ShelfEdition | null = null): 
     parser: "pymupdf",
     parse_job_id: null,
     created_at: "2026-12-18T00:00:00Z",
+    owner_handle: "sample_owner", visibility: "public", mine: true, can_edit: true, can_make: true, can_see_source: true,
     latest_edition: ed,
     ...over,
   };
@@ -218,5 +219,61 @@ describe("PickedVolume", () => {
       expect(body).toMatch(/font-size:\s*16px/);
       expect(body).toMatch(/font-weight:\s*700/);
     }
+  });
+});
+
+// The same volumes as a person sees them who did not make them (a public book, a guest or a member asking).
+const READER = { mine: false, can_edit: false, can_make: false, can_see_source: false } as const;
+const asReader = (b: LibraryBook): LibraryBook => ({ ...b, ...READER });
+
+describe("PickedVolume for a reader of someone else's book", () => {
+  it.each(Object.keys(BOOKS))("%s: no paid or making control, no stop reason, no provider, key or plan words", (key) => {
+    const html = unescape(render(asReader(BOOKS[key])));
+    expect(html).not.toMatch(/Resume drawing|Start drawing|Review the plan|Choose another PDF|Generate manga|Retry failed pages|Draw this page again/);
+    expect(html).not.toMatch(/MiniMax|provider|plan ran out|refused the key|stopped with an error|Drawing stopped|You stopped|Try a PDF|Press again to resume/);
+    expect(html).not.toContain("Keep private");
+    expect(html).not.toContain('role="switch"');
+    expect(html).not.toContain("PDF page");
+    // the only buttons are Put back
+    expect([...html.matchAll(/<button\b[^>]*>/g)]).toHaveLength(1);
+  });
+
+  it("a finished volume offers Read and Book page; a stopped one the book page and says what can be read", () => {
+    expect(links(render(asReader(BOOKS.finished)))).toEqual([
+      ["/books/four/read?edition=e1&page=1", "Read"],
+      ["/books/four", "Book page"],
+    ]);
+    const stopped = unescape(render(asReader(BOOKS.stopped)));
+    expect(links(stopped)).toEqual([["/books/prince", "Book page"]]);
+    expect(stopped).toContain("13 pages to read.");
+  });
+
+  it("names who made it on the cover", () => {
+    expect(render({ ...asReader(BOOKS.finished), owner_handle: "sample_owner" })).toContain("@sample_owner");
+    expect(render(BOOKS.finished)).not.toContain("@sample_owner");
+  });
+});
+
+describe("Keep private on the picked-up volume", () => {
+  it("is offered to the maker on a finished volume (and a finished one with a page missing), in both states", () => {
+    for (const key of ["finished", "short"]) {
+      const html = unescape(render(BOOKS[key]));
+      expect(html).toContain("Keep private");
+      expect(html).toContain("Off · Public, anyone with the link can read it");
+      expect(html).toContain('role="switch"');
+    }
+    const priv = unescape(render({ ...BOOKS.finished, visibility: "private" }));
+    expect(priv).toContain("On · Private, only you see it");
+  });
+
+  it("is not in the first action's group: the primary action stays the first thing to take focus", () => {
+    const html = render(BOOKS.finished);
+    expect(html.indexOf("data-actions")).toBeLessThan(html.indexOf("data-keep-private"));
+    const actions = html.match(/data-actions=""[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
+    expect(actions).not.toContain('role="switch"');
+  });
+
+  it("is not offered while drawing, when stopped, when unreadable, or when not drawn", () => {
+    for (const key of ["drawing", "stopped", "unreadable", "notDrawn"]) expect(render(BOOKS[key])).not.toContain("Keep private");
   });
 });
