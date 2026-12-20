@@ -237,7 +237,9 @@ def preview(sample_id: str) -> dict[str, Any] | None:
         return None
     out = dict(base)
     pre = build_preflight(sample_id, out["pdf_pages"], out.pop("_words"), out["sections"], get_settings())
-    out["estimate"] = {key: pre[key] for key in ("estimated_manga_pages", "estimated_minutes", "estimated_cost_usd")}
+    # The estimate in pages and minutes, which the landing quotes. No money: the preview is open to everyone, and what
+    # the sample's run cost, or what a run would, is the maker's to see.
+    out["estimate"] = {key: pre[key] for key in ("estimated_manga_pages", "estimated_minutes")}
     return out
 
 
@@ -280,7 +282,6 @@ def _preview_base(sample_id: str) -> dict[str, Any] | None:
             "first_is_page_1": bool(timings.get("page_1_at")),
             "total_seconds": total,
         },
-        "cost_usd": edition["totals"]["cost_usd"],
         "_words": book["word_count"],
         "cover_svg": page1["svg"],
         "hero": {"page": 13, "svg": pages[13]["svg"]} if 13 in pages and pages[13]["status"] == "accepted" else None,

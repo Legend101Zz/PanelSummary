@@ -193,9 +193,12 @@ def test_preview_writes_nothing_and_equals_the_installed_edition(tmp_path, monke
         assert preview["title"] == book["title"] and preview["author"] == book["author"]
         assert (preview["pdf_pages"], preview["sections"]) == (book["page_count"], book["section_count"]) == (22, 4)
         assert (preview["page_total"], preview["pages_accepted"]) == (edition["page_total"], edition["pages_accepted"]) == (18, 18)
-        assert preview["cost_usd"] == edition["totals"]["cost_usd"] == 0.460227
-        for key in ("estimated_manga_pages", "estimated_minutes", "estimated_cost_usd"):
+        # the sample's real spend and the money forecast are the maker's: the open preview carries neither
+        assert edition["totals"]["cost_usd"] == 0.460227
+        assert "cost_usd" not in preview and set(preview["estimate"]) == {"estimated_manga_pages", "estimated_minutes"}
+        for key in ("estimated_manga_pages", "estimated_minutes"):
             assert preview["estimate"][key] == pre[key], key
+        assert "0.46" not in json.dumps({k: v for k, v in preview.items() if k not in ("cover_svg", "hero", "thumbs")})
         assert preview["cover_svg"] == page1["svg"]
 
         def secs(a, b):

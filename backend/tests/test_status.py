@@ -17,10 +17,13 @@ from fastapi.responses import JSONResponse
 
 import test_generate_journey as journey
 from test_preflight import _env, needs_mongo
-from helpers import api_client
+from helpers import api_client, make_user, sign_in
 
 SECRET_NAME = re.compile(r"key|token|secret|password|passwd|credential|auth|url|uri|mongo", re.IGNORECASE)
 ALLOWED_NAMES = {"key_set", "replay"}  # a boolean: says that a key exists, never the key
+
+
+_PEOPLE = {"owner": {"email": "owner@example.test"}, "member": {"email": "reader@example.test"}}
 
 
 def _worker(ready: bool | None, extra: dict | None = None) -> FastAPI:
@@ -47,8 +50,16 @@ def _names(value, path=""):
             yield from _names(inner)
 
 
-async def _status(app_under_test, **_):
-    async with api_client(app_under_test) as api:
+async def _status(app_under_test, who="owner", **_):
+    """GET /status as the site owner (the default), as a member or as a guest."""
+    from app.documents import User
+
+    token = None
+    if who != "guest":
+        person = _PEOPLE[who]
+        user = await User.find_one(User.email == person["email"]) or await make_user(who)
+        token = await sign_in(user)
+    async with api_client(app_under_test, token=token) as api:
         return (await api.get("/status")).json()
 
 
@@ -60,7 +71,7 @@ def _with_stack(tmp_path, monkeypatch, worker_app, scenario, port=None, **env):
     elif port is None:
         port = journey._free_port()  # nothing listens here: the worker is down
     db_name = f"ps_status_{uuid.uuid4().hex[:8]}"
-    _env(monkeypatch, tmp_path, db_name, worker_port=port, **env)
+    _env(monkeypatch, tmp_path, db_name, worker_port=port, **{"OWNER_EMAIL": "owner@example.test", **env})
 
     async def main():
         from app.db import init_db
@@ -226,3 +237,34 @@ def test_the_response_has_no_secret(tmp_path, monkeypatch):
         tmp_path, monkeypatch, _worker(True, {"api_key": "sk-live-SECRET", "minimax_api_key": "sk-live-SECRET"}), scenario,
         AGENT_WORKER_TOKEN=token, MONGODB_URL=atlas.replace("mongodb+srv://owner:hunter2@cluster0.example.mongodb.net/prod", journey.MONGO_URL),
     )
+
+
+@needs_mongo
+def test_a_guest_and_a_member_get_only_what_their_screens_need(tmp_path, monkeypatch):
+    async def scenario(app):
+        from app.settings import get_settings
+
+        s = get_settings()
+        full = await _status(app, "owner")
+        assert set(full) == {"api", "version", "runner", "worker", "models", "limits", "plan_review_default"}
+        for who in ("guest", "member"):
+            body = await _status(app, who)
+            # kept: that the server answers, the limits the landing and upload screens quote, the plan review default
+            assert body == {"api": "ok", "reduced": True, "limits": full["limits"], "plan_review_default": False}, who
+            assert body["limits"]["max_pdf_pages"] == s.max_pdf_pages
+            # dropped: the version, the runner, the worker (and with it key_set and replay) and every model name
+            text = json.dumps(body)
+            for word in ("key_set", "replay", "runner", "worker", "models", "model", "last_seen", "version"):
+                assert word not in text, (who, word)
+        assert "reduced" not in full  # the site owner's body is the full one
+
+    _with_stack(tmp_path, monkeypatch, _worker(True), scenario)
+
+
+@needs_mongo
+def test_the_reduced_status_does_not_ask_the_worker(tmp_path, monkeypatch):
+    async def scenario(app):
+        body = await _status(app, "guest")  # nothing listens where the worker should be: the answer does not wait for it
+        assert body["api"] == "ok" and "worker" not in body
+
+    _with_stack(tmp_path, monkeypatch, None, scenario)
