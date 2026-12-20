@@ -26,6 +26,11 @@ set -euo pipefail
 # The Google sign-in values go ONLY into the API process. Take them out of this script's environment before
 # anything is started (mongod, installs and the other services all inherit what is exported here), keep them
 # in plain shell variables, and hand them to the API alone further down. The Keychain fallback is further down too.
+# A name the caller had already exported would stay exported when it is assigned below (zsh keeps the flag), and every child would
+# inherit the secret: so the three names are unset first. `allexport` (from a ~/.zshenv, say) would export every variable this script
+# assigns, the Keychain values too: it is switched off. Both are off or unset by default; this makes them so.
+unsetopt allexport
+unset SIGNIN_ID SIGNIN_SECRET SIGNIN_OWNER
 SIGNIN_ID="${GOOGLE_CLIENT_ID:-}"
 SIGNIN_SECRET="${GOOGLE_CLIENT_SECRET:-}"
 SIGNIN_OWNER="${OWNER_EMAIL:-}"

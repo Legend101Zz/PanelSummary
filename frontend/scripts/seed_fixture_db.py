@@ -14,7 +14,10 @@ a private "launch_t5*" database on another local port. Anything else is refused.
 Besides the books, `insert` writes two signed-in people (Sample Owner, Sample Reader) with a session each, and
 the two cookie tokens go to `.dev/fixture-sessions.json` at the repository root (mode 600, git-ignored), for
 the look scripts (scripts/look/session.mjs). The people and sessions are built from the backend's own code
-(`app.sessions`, `app.dev_session`), so the server can load them. Each reseed makes fresh tokens.
+(`app.sessions`, `app.dev_session`), so the server can load them. A reseed keeps the two people and their two sessions (same ids, same tokens: the tokens in
+the file are reused when it holds both, else fresh ones are made and the file is written), so a browser that is signed in
+stays signed in across a reseed; every other user and session is removed. The sample sessions are never missing, not even
+for a moment: they are written (an upsert) before anything else is taken away.
 """
 
 from __future__ import annotations
@@ -41,9 +44,8 @@ COLLECTIONS = [
     "edition_artifacts",
     "edition_pages",
     "generation_jobs",
-    "users",
-    "sessions",
 ]
+# `users` and `sessions` are not wiped: the two sample people and their sessions are upserted, strangers are removed (see `insert`).
 
 
 def parse(pdf: str) -> None:
@@ -84,20 +86,35 @@ def _dates(value, now: datetime):
     return value
 
 
-def people_and_sessions(now: datetime):
+def reusable_tokens(path: Path) -> dict[str, str] | None:
+    """The tokens in the file when it holds both people (and the cookie name of this stack), else None."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("cookie") != FIXTURE_COOKIE:
+        return None
+    found = {role: data.get(role) for role in ("owner", "member")}
+    if not all(isinstance(v, str) and len(v) >= 20 for v in found.values()) or found["owner"] == found["member"]:
+        return None
+    return found
+
+
+def people_and_sessions(now: datetime, tokens: dict[str, str] | None = None):
     """The two sample people and one session each, as raw database rows, plus the cookie tokens.
 
     The people carry every field a `User` document needs (a raw write skips validation, and a row the server
     cannot load would break that person later): the same set as `make_dev_session` in backend/app/dev_session.py,
     with the same names, emails and handles. A session row is what `create_session` writes: its id is the
-    SHA-256 hex of the token (`token_id`), and the token itself is never stored. Returns (users, sessions, tokens)
-    with tokens keyed "owner" / "member"."""
+    SHA-256 hex of the token (`token_id`), and the token itself is never stored. `tokens` (keyed "owner" / "member")
+    are used as given; without them fresh ones are made. Returns (users, sessions, tokens)."""
     from bson import ObjectId
 
     sys.path.insert(0, str(BACKEND))
     from app.dev_session import SAMPLE_PEOPLE  # noqa: PLC0415 — needs the backend on the path
     from app.sessions import SESSION_DAYS, new_token, token_id  # noqa: PLC0415
 
+    given = tokens
     users, sessions, tokens = [], [], {}
     for index, role in enumerate(("owner", "member"), start=1):
         sample = SAMPLE_PEOPLE[role]
@@ -118,7 +135,7 @@ def people_and_sessions(now: datetime):
                 "created_at": now,
             }
         )
-        token = new_token()
+        token = given[role] if given else new_token()
         tokens[role] = token
         sessions.append(
             {
@@ -133,14 +150,17 @@ def people_and_sessions(now: datetime):
 
 
 def write_private(path: Path, text: str) -> None:
-    """Write a file that only this user can read, also when it existed before with another mode."""
+    """Write a file that only this user can read, also when it existed before with another mode. The file is replaced
+    in one step, so a script that reads it at that moment sees the old text or the new text, never half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    temp = path.with_name(path.name + ".tmp")
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        os.chmod(path, 0o600)
+        os.chmod(temp, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             fd = -1
             handle.write(text)
+        os.replace(temp, path)
     finally:
         if fd != -1:
             os.close(fd)
@@ -194,13 +214,28 @@ def insert(payload: dict) -> None:
         for doc in payload.get(collection, []):
             put(collection, doc)
 
-    users, sessions, tokens = people_and_sessions(now)
-    db["users"].insert_many(users)
-    db["sessions"].insert_many(sessions)
+    # The two sample people and their sessions: written first (an upsert by id, so each row is replaced in one step and is
+    # never missing), and only then is anything else taken away. The tokens in the file are reused when it holds both.
+    kept = reusable_tokens(SESSIONS_FILE) if name == FIXTURE_DB else None  # a private launch_t5* database has no token file
+    users, sessions, tokens = people_and_sessions(now, kept)
+    for row in users:
+        db["users"].replace_one({"_id": row["_id"]}, row, upsert=True)
+    for row in sessions:
+        db["sessions"].replace_one({"_id": row["_id"]}, row, upsert=True)
+    db["users"].delete_many({"_id": {"$nin": [row["_id"] for row in users]}})
+    db["sessions"].delete_many({"_id": {"$nin": [row["_id"] for row in sessions]}})
     counts["users"] = len(users)
     counts["sessions"] = len(sessions)
-    if name == FIXTURE_DB:  # a private launch_t5* database has its own people; the fixture stack's cookies stay as they are
-        write_private(SESSIONS_FILE, json.dumps({"cookie": FIXTURE_COOKIE, **tokens}) + "\n")
+    if name == FIXTURE_DB:
+        text = json.dumps({"cookie": FIXTURE_COOKIE, **tokens}) + "\n"
+        try:
+            same = SESSIONS_FILE.read_text(encoding="utf-8") == text
+        except OSError:
+            same = False
+        if same:
+            os.chmod(SESSIONS_FILE, 0o600)  # nothing to write; only make sure the mode is right
+        else:
+            write_private(SESSIONS_FILE, text)
 
     json.dump({"db": f"{url}/{name}", "storage_dir": str(storage), "inserted": counts}, sys.stdout)
     client.close()

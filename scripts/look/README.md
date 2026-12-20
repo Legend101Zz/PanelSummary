@@ -107,7 +107,8 @@ PANELSUMMARY_DB_NAME=ps_frontend_fixture PANELSUMMARY_REPLAY_WORKER=scripts/fixt
 The Google values are test values: they only make the sign-in link appear (nothing here ever reaches Google), and the stack starts
 with sign-up open to everyone, which is what `account-check.mjs` expects.
 
-Seed one state. Each run wipes the fixture database and writes one state. Set `SEED_BOOKS_DIR` to the folder
+Seed one state. Each run wipes the fixture database's books and writes one state. The two sample people and their sessions stay (the same
+tokens in `.dev/fixture-sessions.json`), so a browser that is signed in stays signed in while a script reseeds; any other user or session is removed. Set `SEED_BOOKS_DIR` to the folder
 that holds the three fixture PDFs: `happy-prince-and-other-tales.pdf`, `civil-disobedience.pdf` and
 `happy-prince-two-tales.pdf`.
 

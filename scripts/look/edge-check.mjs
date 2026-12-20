@@ -86,6 +86,20 @@ const reached = [];
   }
 }
 
+/** After a reseed the page must still be signed in as the owner: the seed keeps the two sample sessions (the same tokens). A GET /auth/me from the page itself. */
+async function ownerStill(page, tag) {
+  const who = await page.evaluate(async (api) => {
+    try {
+      const r = await fetch(`${api}/auth/me`, { credentials: "include" });
+      const b = await r.json();
+      return b.user ? `${b.user.handle} (${b.user.role})` : "nobody (a guest)";
+    } catch (e) {
+      return `no answer (${String(e).slice(0, 60)})`;
+    }
+  }, API);
+  check(who === "sample_owner (owner)", `${tag}: after the reseed the page is still signed in as the owner (${who})`);
+}
+
 function seed(state) {
   execFileSync(join(ROOT, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(ROOT, "storage"), "--state", state], {
     cwd: ROOT,
@@ -282,6 +296,7 @@ for (const [w, h] of [
   s = await state(page);
   check(s.inDialog && s.actions.join("|") === "See progress|Read page 1", `${w} (c) drawing: focus on the first action (${s.active})`);
   seed("complete");
+  await ownerStill(page, `${w} (c)`);
   s = await waitForActions(page, ["Read", "Book page"]);
   check(s.actions.join("|") === "Read|Book page", `${w} (c) after the poll the actions are the finished ones (${s.actions.join(", ")})`);
   check(s.inDialog && !s.onBody, `${w} (c) focus stayed inside the dialog (${s.active})`);
@@ -296,6 +311,7 @@ for (const [w, h] of [
   await shelf(page);
   await pickUp(page, PRINCE);
   seed("cancelled");
+  await ownerStill(page, `${w} (d)`);
   s = await waitForActions(page, ["Resume drawing", "Read the drawn pages"]);
   check(s.actions.join("|") === "Resume drawing|Read the drawn pages", `${w} (d) after the poll the actions are the stopped ones`);
   check(s.inDialog && !s.onBody, `${w} (d) focus did not fall to <body>: it is in the dialog (${s.active})`);
@@ -321,6 +337,7 @@ for (const [w, h] of [
   const spot = await page.locator('[role="dialog"] [data-actions] > *').first().boundingBox();
   from = attempts.length;
   seed("cancelled");
+  await ownerStill(page, `${w} (f)`);
   const swapped = await waitForResume(page);
   const t0 = Date.now();
   s = await state(page);

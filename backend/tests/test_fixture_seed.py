@@ -44,10 +44,35 @@ def test_a_session_id_is_the_hash_of_its_token(seed):
     assert all(len(s["_id"]) == 64 and s["_id"] != t for s, t in zip(sessions, tokens.values()))
 
 
-def test_each_reseed_makes_fresh_tokens(seed):
+def test_tokens_are_fresh_unless_given(seed):
     first = seed.people_and_sessions(NOW)[2]
     second = seed.people_and_sessions(NOW)[2]
     assert first["owner"] != second["owner"] and first["member"] != second["member"]
+    kept = seed.people_and_sessions(NOW, first)
+    assert kept[2] == first
+    from app.sessions import token_id
+
+    assert [s["_id"] for s in kept[1]] == [token_id(first["owner"]), token_id(first["member"])]
+
+
+def test_a_token_file_is_reused_only_when_it_holds_both_people_and_the_cookie_name(seed, tmp_path):
+    f = tmp_path / "fixture-sessions.json"
+    good = {"cookie": "ps_session", "owner": "o" * 43, "member": "m" * 43}
+    f.write_text(json.dumps(good))
+    assert seed.reusable_tokens(f) == {"owner": "o" * 43, "member": "m" * 43}
+    for bad in (
+        {"cookie": "ps_session", "owner": "o" * 43},  # one person missing
+        {"cookie": "ps_session", "owner": "o" * 43, "member": ""},
+        {"cookie": "ps_session", "owner": "x" * 43, "member": "x" * 43},  # the same token twice
+        {"cookie": "__Host-ps_session", "owner": "o" * 43, "member": "m" * 43},  # not this stack's cookie
+        {"owner": "o" * 43, "member": "m" * 43},
+        ["owner", "member"],
+    ):
+        f.write_text(json.dumps(bad))
+        assert seed.reusable_tokens(f) is None, bad
+    f.write_text("{not json")
+    assert seed.reusable_tokens(f) is None
+    assert seed.reusable_tokens(tmp_path / "missing.json") is None
 
 
 def test_the_people_are_the_sample_people_with_every_field(seed):
@@ -168,12 +193,11 @@ def test_insert_writes_the_token_file_and_the_rows_it_names(seed, monkeypatch, t
         finally:
             client.close()
 
-        # a second run makes fresh tokens, rewrites the file (also when it was loosened) and keeps two rows each
+        # a second run keeps the same tokens (a browser signed in before stays signed in), tightens a loosened file and keeps two rows each
         target.chmod(0o644)
         again = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=True)
         capsys.readouterr()
-        rewritten = json.loads(again.read_text())
-        assert rewritten["owner"] != written["owner"] and rewritten["member"] != written["member"]
+        assert json.loads(again.read_text()) == written
         assert stat.S_IMODE(os.stat(again).st_mode) == 0o600
         client = MongoClient(MONGO_URL)
         try:
@@ -214,3 +238,62 @@ def test_insert_still_refuses_any_other_database(seed, monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         seed.insert({"storage_dir": str(tmp_path), "books": []})
     assert not target.exists()
+
+
+@needs_mongo
+def test_a_reseed_keeps_the_sample_sessions_and_removes_strangers(seed, monkeypatch, tmp_path, capsys):
+    import uuid
+
+    from bson import ObjectId
+    from pymongo import MongoClient
+
+    from app.sessions import token_id
+    from test_preflight import MONGO_URL
+
+    db_name = f"ps_fixseed_{uuid.uuid4().hex[:8]}"
+    try:
+        target = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=True)
+        capsys.readouterr()
+        first = json.loads(target.read_text())
+        client = MongoClient(MONGO_URL, tz_aware=True)
+        try:
+            db = client[db_name]
+            # a stranger: a person and a session that the dev tool (or a test) made
+            stranger = ObjectId()
+            db["users"].insert_one({"_id": stranger, "email": "stranger@example.test", "handle": "stranger"})
+            db["sessions"].insert_one({"_id": token_id("stranger-token"), "user_id": str(stranger)})
+
+            again = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=True)
+            capsys.readouterr()
+            assert json.loads(again.read_text()) == first  # the same tokens
+            assert sorted(str(u["_id"]) for u in db["users"].find()) == ["5a3b00000000000000000001", "5a3b00000000000000000002"]
+            assert sorted(s["_id"] for s in db["sessions"].find()) == sorted(token_id(first[r]) for r in ("owner", "member"))
+            assert db["users"].count_documents({"email": "stranger@example.test"}) == 0
+
+            # a token file with one person missing: fresh tokens for both, written to the file; the old sessions go
+            target.write_text(json.dumps({"cookie": "ps_session", "owner": first["owner"]}))
+            fresh = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=True)
+            capsys.readouterr()
+            made = json.loads(fresh.read_text())
+            assert set(made) == {"cookie", "owner", "member"} and made["owner"] != first["owner"] and made["member"] != first["member"]
+            assert sorted(s["_id"] for s in db["sessions"].find()) == sorted(token_id(made[r]) for r in ("owner", "member"))
+            assert db["users"].count_documents({}) == 2
+
+            # a file that is not there at all: fresh tokens, the file is written (mode 600)
+            target.unlink()
+            third = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=True)
+            capsys.readouterr()
+            assert json.loads(third.read_text())["owner"] != made["owner"] and stat.S_IMODE(os.stat(third).st_mode) == 0o600
+            assert db["sessions"].count_documents({}) == 2
+        finally:
+            client.close()
+    finally:
+        _drop(db_name)
+
+
+def test_the_sample_rows_are_never_taken_out_before_they_are_put_back(seed):
+    """The reseed writes the people and sessions with an upsert and only then deletes what is not theirs: pinned on the source order."""
+    source = SEED.read_text(encoding="utf-8")
+    body = source[source.index("def insert(") :]
+    assert "replace_one" in body and body.index("replace_one") < body.index("delete_many({\"_id\"")
+    assert '"users"' not in source[source.index("COLLECTIONS = [") : source.index("]", source.index("COLLECTIONS = ["))]

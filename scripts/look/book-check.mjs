@@ -218,6 +218,19 @@ function seed(state) {
   });
   if (r.error || r.status !== 0) throw new Error(`seed ${state} failed: ${r.error ? String(r.error) : r.stderr.slice(0, 400)}`);
 }
+/** After a reseed the page must still be signed in as the owner: the seed keeps the two sample sessions (the same tokens). A GET /auth/me from the page itself. */
+async function ownerStill(page, tag) {
+  const who = await page.evaluate(async (api) => {
+    try {
+      const r = await fetch(`${api}/auth/me`, { credentials: "include" });
+      const b = await r.json();
+      return b.user ? `${b.user.handle} (${b.user.role})` : "nobody (a guest)";
+    } catch (e) {
+      return `no answer (${String(e).slice(0, 60)})`;
+    }
+  }, API);
+  check(who === "sample_owner (owner)", `${tag}: after the reseed the page is still signed in as the owner (${who})`);
+}
 /** The same seed, not blocking: the transition proof watches the page (and taps) while it runs. */
 function seedAsync(state) {
   return new Promise((done, reject) => {
@@ -970,7 +983,10 @@ if (transition) {
         .then(() => true)
         .catch(() => false);
       if (owned) await page.mouse.click(p.at.x, p.at.y);
-      if (seeding) await seeding;
+      if (seeding) {
+        await seeding;
+        await ownerStill(page, tag);
+      }
       await page.waitForTimeout(900);
       const st = await page.evaluate(() => window.__paid.state);
       const tried = triedSince(start);
