@@ -97,7 +97,7 @@ owner (`signInAs(context, "owner")` from `session.mjs`) right after it sets the 
 the screens show what the owner sees (the shelf, Settings with its Privacy and Account chapters, the rail foot with the
 owner's name). The seed writes the session tokens to `.dev/fixture-sessions.json` (never printed); seed first, or the
 script stops with one line that says so. `account-check.mjs` and `visitor-check.mjs` are the ones that also look as a guest and as the member. `kit.mjs` holds what the two
-share (the measuring of a screen, the dialog checks).
+share (the measuring of a screen, the dialog checks, and `readStack` / `stackProblem`, which read who the stack knows and the visitor books).
 
 ## Start the fixture stack
 
@@ -177,9 +177,33 @@ checks. PASS means every check held and zero writes were attempted. Any FAIL lin
 | `visitor-check.mjs` | What a person who did not make a book sees. As a guest and as a member (Sample Reader), at 1440 and 390 px, light and dark: the shelf's "Public manga" stand, the finished and the stopped volume picked up, a public book page and the stopped book's page, the reader (a drawn page with the Sources drawer open, the stopped book's pages, FIN), a private book's address (the book page, the reader and the source viewer are the same "not here" screen as an address that is not there, and say nothing of the book) and `/upload`. It fails on any of these texts, in any letter case: Generate manga, Draw the pages, Resume drawing, Retry failed pages, Draw this page again, Continue with the next section, PDF page, MiniMax, "plan ran out", "Drawing stopped with an error.", "Check that the backend is running", MINIMAX_API_KEY, ./start.sh; and on a file input, a Keep private switch or a paid button. At the network, the private book's book, edition, page, PDF and job addresses answer 404 for both (200 for the owner). As the owner: the book page with Keep private in both positions, the private book's own page, the picked-up finished volume. The shelf's spine titles are whole or end in "…" and no "Room for more" shows (`shelfChecks` in `kit.mjs`, also run by `shots.mjs`), and the maker's @handle on a picked-up cover is one line. Same size, overflow and focus checks as `account-check.mjs`. | `node scripts/look/visitor-check.mjs [--out <dir>]` (seed `done` or `complete` **with `--with-visitor-books`**; the stack as started with sign-up open) |
 | `settings-check.mjs` | `/settings`: chapters, contents links, the theme choice, the saved choices. | `node scripts/look/settings-check.mjs [label]` |
 | `errors-check.mjs` | The 404, the not-found book, the crash page and the loading views. | `node scripts/look/errors-check.mjs [label]` |
+| `shift-check.mjs` | How far a page jumps while it loads (layout shift): for every page, person (guest, member, owner), width (390, 1440) and API speed (fast, and every API GET held 800 ms), and for every state of the book page (finished, partial, stopped, private, not drawn, drawing). A row fails above 0.1. Its safety part comes first: as a guest with a remembered maker view and `/auth/me` held for 3 s, no file input, no visible link to `/upload` and none of the words "Make your own manga", "Generate manga" or "Keep private". | `SEED_BOOKS_DIR=<the folder with the three PDFs> node scripts/look/shift-check.mjs [--who ...] [--w ...] [--delay ...] [--pages ...] [--states ...] [--max 0.1] [--json <file>] [--no-reseed]` (it seeds the states itself and ends with `done`; see "Layout shift") |
 
 The Happy Prince book id is `1299c0bd0f84fc7722eeb820`, and its edition is `8bd807c518ebcbba9dc61bee`. The Civil
 Disobedience book id is `fa51abc2f62e287bf07874c3`. They stay the same after a reseed.
+
+## Layout shift
+
+`shift-check.mjs` measures how much a page moves while it loads: the browser's layout-shift score (the sum of the shifts that no click or
+key caused, from the page's first paint to `2500 + 2 x delay` ms after the network went idle). Google calls 0.1 "needs work" and 0.25 "poor";
+the check fails a row above `--max` (0.1). It runs on the dev server, so each row first loads its page once in a context of its own (a
+warm-up, not measured, so the dev server's compile time stays out of the number), then measures two loads, each in a new context with
+nothing cached, and keeps the worse. The measured loads store the person's own view in `localStorage["ps-view"]` (`maker` for the owner,
+else `member` or `guest`), as the app remembers it from the last visit. `--delay` holds every API GET that long (`0` is a fast API, `800`
+a slow one). `--json <file>` keeps every row with its value, the three largest moving parts (selector and how far each moved) and, on a
+book row, the height of the hero's `.top`.
+
+The book page has six states, and they come from three seeds that the script runs itself: `done --with-visitor-books` (partial, not
+drawn, private, stopped, and every page that needs no state), `complete` (finished) and `drawing`. `SEED_BOOKS_DIR` must be set (or pass
+`--no-reseed`, which measures what is seeded now: only the rows of the `done --with-visitor-books` seed). It ends by seeding plain `done`.
+The script gives the seed a clean environment (only `SEED_BOOKS_DIR`, `PATH` and `HOME`): the seed reads `SEED_BOOKS_DIR`,
+`SEED_MONGODB_URL` and `SEED_DB_NAME` and nothing else, and the stack's own `PANELSUMMARY_*`, `DB_NAME` and `MONGODB_URL` have no
+business in it. A full run is 144 measured rows of three loads each and takes about half an hour; run it in the background.
+
+The safety part (first) asks that the remembered view only sizes empty space: as a guest with `ps-view` = `maker` stored and `/auth/me`
+held unanswered for 3 s, `/welcome`, `/upload`, `/`, `/settings` and the not-drawn book show no file input, no visible link to `/upload`
+and none of the words "Make your own manga", "Generate manga" or "Keep private". Every request that writes is aborted and counted, as in
+every look script; the run ends with `writes attempted: N (all aborted)` and `R rows, F failed`, and exits 1 when `F` is above 0.
 
 ## About the pictures
 

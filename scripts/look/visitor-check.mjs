@@ -33,7 +33,7 @@ import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { audit, focusInChecks, lookChecks, pageLiveChecks, pageText, shelfChecks } from "./kit.mjs";
+import { HAPPY, PRIVATE_TITLE, STOPPED_TITLE, audit, focusInChecks, lookChecks, pageLiveChecks, pageText, readStack, shelfChecks, stackProblem } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -54,11 +54,8 @@ const checkLook = async (page, scope, tag) => checkAll(await lookChecks(page, sc
 const checkNoSideways = async (page, tag) => check(!(await audit(page, "body")).pageWider, `${tag}: no sideways overflow`);
 
 const apiUrl = new URL(API);
-const HAPPY = "1299c0bd0f84fc7722eeb820";
 const EDITION = "8bd807c518ebcbba9dc61bee";
 const CIVIL = "fa51abc2f62e287bf07874c3";
-const PRIVATE_TITLE = "Private Fixture Tales";
-const STOPPED_TITLE = "Stopped Fixture Tales";
 
 /** What a guest or a member must never read, in any letter case. */
 const BANNED = [
@@ -76,46 +73,6 @@ const BANNED = [
   "Check that the backend is running",
   "./start.sh",
 ];
-
-// ---------------------------------------------------------------------------- the stack, and the ids of the two visitor books
-async function readStack(browser) {
-  const seen = {};
-  for (const who of ["guest", "owner", "member"]) {
-    const ctx = await browser.newContext();
-    try {
-      await signInAs(ctx, who);
-      const me = await ctx.request.get(`${API}/auth/me`);
-      seen[who] = me.ok() ? await me.json() : { status: me.status() };
-      if (who === "owner") {
-        const books = await ctx.request.get(`${API}/books`);
-        seen.books = books.ok() ? await books.json() : [];
-        const found = (title) => seen.books.find((b) => b.title === title);
-        const priv = found(PRIVATE_TITLE);
-        const stopped = found(STOPPED_TITLE);
-        seen.ids = { priv: priv?.id ?? null, privEdition: priv?.latest_edition?.id ?? null, stopped: stopped?.id ?? null, stoppedEdition: stopped?.latest_edition?.id ?? null, privJob: null };
-        if (seen.ids.privEdition) {
-          const e = await ctx.request.get(`${API}/editions/${seen.ids.privEdition}`);
-          seen.ids.privJob = e.ok() ? ((await e.json()).job_id ?? null) : null;
-        }
-      }
-    } finally {
-      await ctx.close();
-    }
-  }
-  return seen;
-}
-function stackProblem(seen) {
-  const g = seen.guest;
-  if (!g || g.user !== null || g.signup !== "open" || g.google !== true) return "the guest does not see sign-up open and Google set up (GET /auth/me says " + JSON.stringify(g) + ")";
-  if (seen.owner?.user?.role !== "owner" || seen.owner.user.handle !== "sample_owner") return "the owner's session is not Sample Owner as the site owner: start the stack as README.md says (with OWNER_EMAIL=owner@example.test) and seed the fixture";
-  if (seen.member?.user?.role !== "member" || seen.member.user.handle !== "sample") return "the member's session is not Sample Reader: seed the fixture again";
-  const { priv, privEdition, privJob, stopped, stoppedEdition } = seen.ids ?? {};
-  if (!priv || !privEdition || !privJob || !stopped || !stoppedEdition) return `the two visitor books are not there (${PRIVATE_TITLE}, ${STOPPED_TITLE}): seed again with --with-visitor-books`;
-  const happy = seen.books.find((b) => b.id === HAPPY);
-  if (!happy?.latest_edition || !["completed_with_failures", "complete"].includes(happy.latest_edition.status)) return "the Happy Prince book is not finished: seed the state done or complete";
-  if (happy.visibility !== "public") return "the Happy Prince book is not public";
-  return null;
-}
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 let IDS;

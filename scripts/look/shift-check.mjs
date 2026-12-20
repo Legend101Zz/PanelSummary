@@ -1,0 +1,384 @@
+// Layout shift while a page loads, per page, person and width, with the API fast and slow. Run against the fixture stack, started as
+// README.md in this folder says (sign-up open, test Google values). From the repo root:
+//   SEED_BOOKS_DIR=<the folder with the three PDFs> node scripts/look/shift-check.mjs [options]
+//
+// Options (every value listed is the default):
+//   --who guest,member,owner      who looks (the owner is Sample Owner, the member Sample Reader, the guest is signed out)
+//   --w 390,1440                  widths; the height is 844 at 390 and 900 at 1440
+//   --delay 0,800                 ms every API GET is held (0 = fast, 800 = a slow API)
+//   --pages shelf,welcome,book,reader,upload,settings,404
+//   --states finished,partial,stopped,private,not-drawn,drawing     (the book page's states)
+//   --max 0.1                     a row fails above this score
+//   --json <file>                 every row with its value, its three largest moving parts and, on a book row, the height of the hero's .top
+//   --no-reseed                   do not touch the database: measure what is seeded (a `done --with-visitor-books` seed; only the rows that
+//                                 seed holds are measured: partial, not-drawn, private and stopped, and the pages that need no state)
+//
+// What a row is: (page, state, who, width, delay). For each row one warm-up load in a context of its own (not measured: it keeps the dev
+// server's compile time out of the number), then two measured loads, each in a NEW context (nothing cached). The row's value is the
+// worse of the two. A measured load: the person is signed in, localStorage["ps-view"] holds the person's own view (`maker` for the owner,
+// else `member` or `guest`: what the app will remember from the last visit), the layout-shift observer is installed before the page starts
+// (buffered; it sums the entries that no click or key caused, and keeps the three largest moving parts), and every API GET is held `delay`
+// ms. The score is read 2500 + 2 x delay ms after the network went idle.
+//
+// The safety part comes first: as a guest with `ps-view` = `maker` stored and GET /auth/me held for 3 s, /welcome, /upload, /, /settings and
+// the not-drawn book show no file input, no visible link to /upload and none of the words "Make your own manga", "Generate manga" or
+// "Keep private" until the answer comes. The remembered view only sizes empty space; it must never show a maker control by itself.
+//
+// Book states come from three seeds that the script runs itself (SEED_BOOKS_DIR must name the folder with the fixture PDFs, else it stops):
+//   `done --with-visitor-books`  partial (Happy Prince), not drawn (Civil Disobedience), private and stopped (the two visitor books), and
+//                                the pages that need no state
+//   `complete`                   finished (Happy Prince)
+//   `drawing`                    drawing (Happy Prince)
+// It ends by seeding plain `done` again. The seed runs with a clean environment: only the variables the seed reads (SEED_BOOKS_DIR, and
+// PATH and HOME for the tools), never PANELSUMMARY_*, DB_NAME or MONGODB_URL, which belong to the stack.
+//
+// Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted. No row expects one.
+// Exit 1 when a row fails.
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+const require = createRequire(new URL("../../package.json", import.meta.url));
+const { chromium } = require("playwright-core");
+import { signInAs } from "./session.mjs";
+import { HAPPY, readStack, stackProblem } from "./kit.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const WEB = (process.env.LOOK_URL ?? "http://localhost:3100").replace(/\/+$/, "");
+const API = (process.env.LOOK_API ?? "http://localhost:8000").replace(/\/+$/, "");
+const EDITION = "8bd807c518ebcbba9dc61bee";
+const CIVIL = "fa51abc2f62e287bf07874c3";
+
+// ---------------------------------------------------------------------------- arguments
+const argv = process.argv.slice(2);
+const stop = (line) => {
+  console.error(line);
+  process.exit(1);
+};
+const flag = (name) => argv.includes(`--${name}`);
+function option(name, fallback) {
+  const i = argv.indexOf(`--${name}`);
+  if (i < 0) return fallback;
+  if (!argv[i + 1] || argv[i + 1].startsWith("--")) stop(`shift-check: --${name} needs a value.`);
+  return argv[i + 1];
+}
+const list = (name, all, convert = (x) => x) => {
+  const given = option(name, null);
+  if (given === null) return all;
+  const items = given.split(",").map((x) => x.trim()).filter(Boolean);
+  if (!items.length) stop(`shift-check: --${name} is empty.`);
+  for (const x of items) if (!all.map(String).includes(x)) stop(`shift-check: --${name} knows ${all.join(", ")}, not "${x}".`);
+  return items.map(convert);
+};
+const KNOWN = new Set(["who", "w", "delay", "pages", "states", "max", "json", "no-reseed"]);
+for (const a of argv) if (a.startsWith("--") && !KNOWN.has(a.slice(2))) stop(`shift-check: I do not know ${a}.`);
+const WHO = list("who", ["guest", "member", "owner"]);
+const WIDTHS = list("w", [390, 1440], Number);
+const DELAYS = list("delay", [0, 800], Number);
+const PAGES = list("pages", ["shelf", "welcome", "book", "reader", "upload", "settings", "404"]);
+const STATES = list("states", ["finished", "partial", "stopped", "private", "not-drawn", "drawing"]);
+const MAX = Number(option("max", "0.1"));
+if (!Number.isFinite(MAX) || MAX < 0) stop("shift-check: --max is a number such as 0.1.");
+const JSON_OUT = option("json", null);
+const RESEED = !flag("no-reseed");
+if (RESEED && !process.env.SEED_BOOKS_DIR) stop("shift-check: set SEED_BOOKS_DIR to the folder that holds the three fixture PDFs (see README.md), or pass --no-reseed.");
+
+// ---------------------------------------------------------------------------- the seed
+/** The seed's own environment: what it reads and nothing of the stack's (PANELSUMMARY_*, DB_NAME, MONGODB_URL, SEED_DB_NAME, SEED_MONGODB_URL). */
+function seedEnv() {
+  const env = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", SEED_BOOKS_DIR: process.env.SEED_BOOKS_DIR };
+  if (process.env.TMPDIR) env.TMPDIR = process.env.TMPDIR;
+  return env;
+}
+function seed(label, ...args) {
+  const started = Date.now();
+  try {
+    execFileSync(join(ROOT, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(ROOT, "storage"), ...args], {
+      cwd: ROOT,
+      env: seedEnv(),
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+  } catch (e) {
+    const tail = String(e.stderr ?? e.message).trim().split("\n").slice(-2).join(" ").slice(0, 300);
+    stop(`shift-check: the seed (${label}) failed: ${tail}`);
+  }
+  console.log(`seeded ${label} (${Math.round((Date.now() - started) / 1000)} s)`);
+}
+
+// ---------------------------------------------------------------------------- the browser
+/** Every aborted write of the run, "METHOD /path". */
+const attempts = [];
+/** A write that got to the network anyway (must stay empty). */
+const reached = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The layout-shift observer, as the audit made it: buffered, entries without a recent input summed, the sources with their moves. Runs in the page. */
+function OBSERVER() {
+  window.__ls = [];
+  const clean = (c) => c.replace(/__[A-Za-z0-9_-]{5}$/, "").replace(/^[A-Za-z0-9-]+_/, "");
+  const part = (n) => {
+    const cls = (typeof n.className === "string" ? n.className : (n.className?.baseVal ?? "")).split(/\s+/).filter(Boolean).map(clean)[0];
+    return n.tagName.toLowerCase() + (cls ? "." + cls : "");
+  };
+  const name = (n) => {
+    if (!n || n.nodeType !== 1) return n ? n.nodeName : "?";
+    const p = n.parentElement;
+    const up = p && p !== document.documentElement && p.tagName !== "BODY" ? part(p) + " > " : "";
+    return up + part(n);
+  };
+  try {
+    new PerformanceObserver((entries) => {
+      for (const e of entries.getEntries()) {
+        window.__ls.push({
+          t: Math.round(e.startTime),
+          v: e.value,
+          input: e.hadRecentInput,
+          src: (e.sources || []).map((s) => ({
+            n: name(s.node),
+            dy: Math.round(s.currentRect.y - s.previousRect.y),
+            dx: Math.round(s.currentRect.x - s.previousRect.x),
+            dh: Math.round(s.currentRect.height - s.previousRect.height),
+          })),
+        });
+      }
+    }).observe({ type: "layout-shift", buffered: true });
+  } catch {}
+}
+
+/**
+ * A context with the abort rule first, then the person, then the remembered view. `delay`: ms every API GET is held. `hold`: an object
+ * { path, ms, seen }: GET `path` on the API is held `ms` ms and `seen` is set when it was asked for.
+ */
+async function openContext(browser, { w, h, who, view, delay = 0, hold = null, observe = true }) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: "light", reducedMotion: "no-preference", deviceScaleFactor: 1, serviceWorkers: "block" });
+  ctx.on("requestfinished", (req) => {
+    if (req.method() !== "GET" && req.method() !== "HEAD") reached.push(`${req.method()} ${req.url()}`);
+  });
+  await ctx.route("**/*", async (route) => {
+    const req = route.request();
+    if (req.method() !== "GET" && req.method() !== "HEAD") {
+      attempts.push(`${req.method()} ${new URL(req.url()).pathname}`);
+      return route.abort();
+    }
+    const url = req.url();
+    if (url.startsWith(API)) {
+      if (hold && new URL(url).pathname === hold.path) {
+        hold.seen = true;
+        await sleep(hold.ms);
+      } else if (delay) await sleep(delay);
+    }
+    return route.fallback();
+  });
+  await signInAs(ctx, who);
+  await ctx.addInitScript((v) => {
+    try {
+      localStorage.setItem("ps-view", v);
+    } catch {}
+  }, view);
+  if (observe) await ctx.addInitScript(OBSERVER);
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => console.error(`pageerror: ${String(e).slice(0, 160)}`));
+  return { ctx, page };
+}
+
+const hideDev = (page) => page.addStyleTag({ content: "nextjs-portal{display:none!important}" }).catch(() => {});
+const sizeOf = (w) => ({ w, h: w >= 1000 ? 900 : 844 });
+/** What the app will remember of the person: the maker's view for the owner, else their own. */
+const viewOf = (who) => (who === "owner" ? "maker" : who);
+
+// ---------------------------------------------------------------------------- the safety part
+const lines = [];
+let failed = 0;
+const say = (ok, text) => {
+  lines.push(ok);
+  if (!ok) failed++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${text}`);
+};
+
+async function safety(browser, pathOf) {
+  const WORDS = ["Make your own manga", "Generate manga", "Keep private"];
+  for (const [label, path] of pathOf) {
+    const hold = { path: "/auth/me", ms: 3000, seen: false };
+    const { ctx, page } = await openContext(browser, { w: 390, h: 844, who: "guest", view: "maker", hold, observe: false });
+    try {
+      await page.goto(`${WEB}${path}`, { waitUntil: "load", timeout: 60000 });
+      await hideDev(page);
+      // wait until the app asked who this is, then look while the answer is still held (the hold is 3 s; look after 1.2 s)
+      const began = Date.now();
+      while (!hold.seen && Date.now() - began < 8000) await sleep(100);
+      const asked = Date.now();
+      await sleep(1200);
+      const facts = await page.evaluate((words) => {
+        const visible = (el) => {
+          if (!el.getClientRects().length) return false;
+          const cs = getComputedStyle(el);
+          return cs.visibility !== "hidden" && cs.display !== "none";
+        };
+        const text = document.body.innerText.toLowerCase();
+        return {
+          files: document.querySelectorAll("input[type=file]").length,
+          upload: Array.from(document.querySelectorAll('a[href="/upload"]')).filter(visible).length,
+          words: words.filter((w) => text.includes(w.toLowerCase())),
+        };
+      }, WORDS);
+      const stillHeld = Date.now() - asked < 3000;
+      if (!hold.seen) say(false, `safety ${label}: the page never asked GET /auth/me, so the hold was not tested`);
+      else if (!stillHeld) say(false, `safety ${label}: the look came after the hold ended, so it proves nothing`);
+      else if (facts.files || facts.upload || facts.words.length)
+        say(false, `safety ${label}: a maker control shows before /auth/me answers (file inputs ${facts.files}, links to /upload ${facts.upload}, words ${JSON.stringify(facts.words)})`);
+      else say(true, `safety ${label}: no maker control before /auth/me answers`);
+      await sleep(Math.max(0, 3200 - (Date.now() - asked))); // the answer is released
+    } catch (e) {
+      say(false, `safety ${label}: could not look (${String(e).slice(0, 120)})`);
+    } finally {
+      await ctx.close();
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------- one load
+/** Opens `path`, reads the score after the page settled. Returns { value, sources, top } or { error }. */
+async function measure(browser, { w, h, who, delay, path, wantTop }) {
+  const { ctx, page } = await openContext(browser, { w, h, who, view: viewOf(who), delay });
+  try {
+    await page.goto(`${WEB}${path}`, { waitUntil: "load", timeout: 60000 });
+    await hideDev(page);
+    await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(2500 + 2 * delay);
+    const got = await page.evaluate((wantTop) => {
+      const ls = window.__ls || [];
+      const real = ls.filter((e) => !e.input);
+      const by = new Map();
+      for (const e of real)
+        for (const s of e.src) {
+          const mag = Math.max(Math.abs(s.dy), Math.abs(s.dx), Math.abs(s.dh));
+          const old = by.get(s.n);
+          if (!old || mag > old.mag) by.set(s.n, { n: s.n, dy: s.dy, dx: s.dx, dh: s.dh, mag, t: e.t });
+        }
+      const sources = Array.from(by.values())
+        .sort((a, b) => b.mag - a.mag)
+        .slice(0, 3)
+        .map(({ mag, ...rest }) => rest);
+      let top = null;
+      if (wantTop) {
+        const el = Array.from(document.querySelectorAll("main *")).find((n) => typeof n.className === "string" && /(^|\s)book-hero_top__/.test(n.className));
+        top = el ? Math.round(el.getBoundingClientRect().height) : null;
+      }
+      return { value: real.reduce((a, e) => a + e.v, 0), sources, top };
+    }, wantTop);
+    return { value: Math.round(got.value * 10000) / 10000, sources: got.sources, top: got.top };
+  } catch (e) {
+    return { error: String(e).slice(0, 160) };
+  } finally {
+    await ctx.close();
+  }
+}
+
+/** The warm-up load: not measured; it only has to make the dev server compile the page. */
+async function warmUp(browser, { w, h, who, path }) {
+  const { ctx, page } = await openContext(browser, { w, h, who, view: viewOf(who), observe: false });
+  try {
+    await page.goto(`${WEB}${path}`, { waitUntil: "load", timeout: 90000 });
+    await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
+  } catch {
+    // a warm-up that fails is not a result: the measured loads say what happened
+  } finally {
+    await ctx.close();
+  }
+}
+
+// ---------------------------------------------------------------------------- the rows
+const started = Date.now();
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+const results = [];
+try {
+  // the stack must be the fixture stack: its owner session is Sample Owner (the seed keeps those sessions across reseeds)
+  try {
+    const mine = await readStack(browser);
+    if (mine.owner?.user?.handle !== "sample_owner") stop("shift-check: the stack is not the fixture stack (the owner's session is not Sample Owner). Start it as README.md says and seed it.");
+  } catch (e) {
+    stop(`shift-check: could not ask the API at ${API}: ${String(e).slice(0, 120)}. Start the stack as README.md says.`);
+  }
+
+  if (RESEED) seed("done --with-visitor-books", "--state", "done", "--with-visitor-books");
+  const seen = await readStack(browser);
+  const problem = stackProblem(seen);
+  if (problem) stop(`The stack is not as this check needs it: ${problem}.`);
+  const ids = seen.ids;
+
+  await safety(browser, [
+    ["/welcome", "/welcome"],
+    ["/upload", "/upload"],
+    ["/", "/"],
+    ["/settings", "/settings"],
+    [`/books/${CIVIL}`, `/books/${CIVIL}`],
+  ]);
+
+  // the rows, in the seed group that holds their state
+  const BOOK = {
+    finished: { group: "complete", id: HAPPY },
+    partial: { group: "done", id: HAPPY },
+    "not-drawn": { group: "done", id: CIVIL },
+    private: { group: "done", id: ids.priv },
+    stopped: { group: "done", id: ids.stopped },
+    drawing: { group: "drawing", id: HAPPY },
+  };
+  const SIMPLE = { shelf: "/", welcome: "/welcome", reader: `/books/${HAPPY}/read?edition=${EDITION}&page=1`, upload: "/upload", settings: "/settings", 404: "/no-such-page" };
+  const rows = [];
+  for (const p of PAGES) {
+    if (p === "book") for (const s of STATES) rows.push({ name: `book:${s}`, page: "book", state: s, group: BOOK[s].group, path: `/books/${BOOK[s].id}` });
+    else rows.push({ name: p, page: p, state: null, group: "done", path: SIMPLE[p] });
+  }
+  const groups = [
+    { id: "done", seed: ["done --with-visitor-books", "--state", "done", "--with-visitor-books"], seeded: true },
+    { id: "complete", seed: ["complete", "--state", "complete"] },
+    { id: "drawing", seed: ["drawing", "--state", "drawing"] },
+  ];
+  for (const g of groups) {
+    const mine = rows.filter((r) => r.group === g.id);
+    if (!mine.length) continue;
+    if (RESEED && !g.seeded) seed(...g.seed);
+    for (const r of mine)
+      for (const who of WHO)
+        for (const w of WIDTHS)
+          for (const delay of DELAYS) {
+            const { h } = sizeOf(w);
+            await warmUp(browser, { w, h, who, path: r.path });
+            const loads = [];
+            for (let i = 0; i < 2; i++) loads.push(await measure(browser, { w, h, who, delay, path: r.path, wantTop: r.page === "book" }));
+            const tag = `${r.name} ${who} ${w} ${delay}ms`;
+            const bad = loads.find((l) => l.error);
+            if (bad) {
+              say(false, `${tag} could not be measured (${bad.error})`);
+              results.push({ row: tag, page: r.page, state: r.state, who, w, delay, error: bad.error, ok: false });
+              continue;
+            }
+            const worse = loads[0].value >= loads[1].value ? loads[0] : loads[1];
+            const ok = worse.value <= MAX;
+            const top = worse.sources[0];
+            const why = top ? (Math.abs(top.dy) >= Math.abs(top.dh) && Math.abs(top.dy) >= Math.abs(top.dx) ? `${top.n} moved ${Math.abs(top.dy)} px` : Math.abs(top.dx) >= Math.abs(top.dh) ? `${top.n} moved ${Math.abs(top.dx)} px sideways` : `${top.n} changed height by ${Math.abs(top.dh)} px`) : "";
+            say(ok, `${tag} ${worse.value.toFixed(3)}${ok ? "" : why ? ` (${why})` : ""}`);
+            results.push({ row: tag, page: r.page, state: r.state, who, w, delay, value: worse.value, loads: loads.map((l) => l.value), max: MAX, ok, sources: worse.sources, ...(r.page === "book" ? { top: worse.top } : {}) });
+          }
+  }
+} finally {
+  await browser.close();
+  if (RESEED) {
+    try {
+      seed("done", "--state", "done");
+    } catch {}
+  }
+}
+
+console.log(`writes attempted: ${attempts.length ? `${attempts.length} (all aborted)` : "0 (none attempted)"}`);
+if (reached.length) {
+  failed++;
+  console.log(`FAIL ${reached.length} write(s) reached the network: ${reached.slice(0, 3).join(", ")}`);
+}
+console.log(`${lines.length} rows, ${failed} failed (${Math.round((Date.now() - started) / 60000)} min)`);
+if (JSON_OUT) {
+  mkdirSync(dirname(resolve(JSON_OUT)), { recursive: true });
+  writeFileSync(resolve(JSON_OUT), JSON.stringify({ max: MAX, rows: results, writes: attempts.length, failed }, null, 1));
+}
+process.exit(failed ? 1 : 0);
