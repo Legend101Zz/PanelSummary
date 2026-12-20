@@ -8,9 +8,6 @@
 .action > :nth-child(2) { align-self: stretch; }
 .sub { margin: 0; max-width: 34ch; font-size: 18px; line-height: 1.45; }
 .makeLine { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; min-height: 24px; }
-/* the room of the maker's upload panel (the drop zone, 12 px gap, the limits line): kept while we ask who this is, so the page does not jump */
-.makeHold { min-height: calc(520px + 12px + 3em); }
-@media (max-width: 820px) { .makeHold { min-height: calc(400px + 12px + 3em); } }
 .small { margin: 0; font-size: 16px; line-height: 1.5; color: var(--app-ink2); max-width: 46ch; }
 .body { margin: 0; max-width: 62ch; font-size: 17px; line-height: 1.55; }
 

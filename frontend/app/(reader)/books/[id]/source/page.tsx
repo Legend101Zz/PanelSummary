@@ -2,9 +2,12 @@
 
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, getPdfInfo, pdfPageUrl, type PdfInfo } from "@/lib/api";
+import { ApiError, getBook, getPdfInfo, pdfPageUrl, type PdfInfo } from "@/lib/api";
 import { Button, IconButton, Notice, NumberField, Skeleton, TextLink, ChevronLeftIcon, ChevronRightIcon } from "@/components/ui";
-import { pdfViewerTitle } from "@/lib/words";
+import { NotFoundScreen } from "@/components/shelf/NotFoundScreen";
+import { useOperatorHints } from "@/lib/operator";
+import { NOT_HERE, pdfViewerTitle } from "@/lib/words";
+import { sourceAccess, type SourceAccess } from "./access";
 import styles from "./source.module.css";
 
 export default function SourcePage() {
@@ -26,6 +29,9 @@ function SourceViewer() {
   // only ever return to one of our own reader pages
   const from = fromParam && /^\/books\/[0-9a-f]{24}\/read(\?|$)/.test(fromParam) ? fromParam : null;
 
+  const hints = useOperatorHints();
+  // Who may look at the source: asked first. A person who may not gets the 404 screen, and no PDF page is asked for.
+  const [access, setAccess] = useState<SourceAccess>("checking");
   const [info, setInfo] = useState<PdfInfo | null>(null);
   const [infoError, setInfoError] = useState<InfoError | null>(null);
   const [infoTry, setInfoTry] = useState(0);
@@ -43,6 +49,19 @@ function SourceViewer() {
 
   useEffect(() => {
     let live = true;
+    getBook(bookId)
+      .then((b) => live && setAccess(sourceAccess(b, null)))
+      .catch((e) => live && setAccess(sourceAccess(null, e)));
+    return () => {
+      live = false;
+    };
+  }, [bookId]);
+
+  const allowed = access === "yes";
+
+  useEffect(() => {
+    if (!allowed) return;
+    let live = true;
     setInfoError(null);
     getPdfInfo(bookId)
       .then((i) => live && setInfo(i))
@@ -50,7 +69,7 @@ function SourceViewer() {
     return () => {
       live = false;
     };
-  }, [bookId, infoTry]);
+  }, [bookId, infoTry, allowed]);
 
   useEffect(() => {
     const onPop = () => setPage(Math.max(1, Math.floor(Number(new URL(window.location.href).searchParams.get("page"))) || 1));
@@ -64,6 +83,7 @@ function SourceViewer() {
   }, [total, page]);
 
   useEffect(() => {
+    if (!allowed) return;
     const url = new URL(window.location.href);
     url.searchParams.set("page", String(page));
     if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url);
@@ -71,7 +91,7 @@ function SourceViewer() {
     for (const n of [page + 1, page - 1]) {
       if (n >= 1 && (!total || n <= total)) new Image().src = pdfPageUrl(bookId, n);
     }
-  }, [page, info, bookId, total]);
+  }, [page, info, bookId, total, allowed]);
 
   const go = useCallback(
     (n: number) => {
@@ -103,6 +123,10 @@ function SourceViewer() {
   const outOfRange = typed !== null && total > 0 && (!Number.isFinite(typedNumber) || typedNumber! < 1 || typedNumber! > total);
   const unavailable = infoError !== null;
 
+  // not for this person (or not there): the same page as any other that is not here, and nothing of the PDF is asked for
+  if (access === "no") return <NotFoundScreen />;
+  if (access === "checking") return <div className={`app-reading-room ${styles.viewer}`} aria-busy="true" />;
+
   return (
     <div className={`app-reading-room ${styles.viewer}`}>
       <header className={styles.topbar}>
@@ -130,14 +154,14 @@ function SourceViewer() {
         {infoError === "missing" ? (
           <div className={styles.state}>
             <Notice tone="needs" role="alert" title="This book's PDF is not available.">
-              The manga pages are still on your shelf.
+              {NOT_HERE.pdfGone}
             </Notice>
             <TextLink href={back}>{from ? "Back to the manga" : "Back to the book"}</TextLink>
           </div>
         ) : infoError === "failed" ? (
           <div className={styles.state}>
             <Notice tone="needs" role="alert" title="The PDF could not be loaded.">
-              Check that the PanelSummary server is running, then try again.
+              {hints ? "Check that the PanelSummary server is running, then try again." : "Try again in a minute."}
             </Notice>
             <div className={styles.actions}>
               <Button variant="primary" size="md" onClick={() => setInfoTry((n) => n + 1)}>

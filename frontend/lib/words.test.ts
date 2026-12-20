@@ -71,7 +71,10 @@ describe("words", () => {
     expect(limit.plain.startsWith(limit.what)).toBe(true);
     // a failure reason names no button: each place that shows it names its own (Try again, Resume drawing, ...)
     expect(plainReason("insufficient_quota (2056)").plain).not.toMatch(/press/i);
-    expect(providerStopLines({ code: "PROVIDER_AUTH" }).next).toBe("Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.");
+    // only the person who runs the site is told where the key lives
+    expect(providerStopLines({ code: "PROVIDER_AUTH" }, 0, true).next).toBe("Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.");
+    expect(providerStopLines({ code: "PROVIDER_AUTH" }).next).toBe("The drawing stopped on our side. Try again later.");
+    expect(providerStopLines({ code: "PROVIDER_AUTH" }, 3, false).next).not.toMatch(/MINIMAX_API_KEY|Resume/);
     expect(providerStopLines({ code: "PROVIDER_UNAVAILABLE" }).next).toBe("Wait a few minutes. Then press Resume drawing.");
   });
   it("labels what a run draws", () => {
@@ -305,5 +308,62 @@ describe("the paid buttons' \"Press again\" lines (the press guard)", () => {
       continueNext: "Press again to continue with the next section.",
       redraw: "Press again to draw this page again.",
     });
+  });
+});
+
+describe("words for a hosted site", () => {
+  it("the server being unreachable: the plain line for everyone, the operator's check only on request", async () => {
+    const w = await import("./words");
+    expect(w.OFFLINE_SENTENCE).toBe("Can't reach PanelSummary. Try again in a minute.");
+    expect(w.offlineSentence(false)).toBe("Can't reach PanelSummary. Try again in a minute.");
+    expect(w.offlineSentence(true)).toBe("Can't reach the PanelSummary server. Check that it is running (./start.sh).");
+    expect(w.bookOfflineLine(false)).toBe(w.OFFLINE_SENTENCE);
+    expect(w.bookOfflineLine(true)).toMatch(/\.\/start\.sh/);
+    expect(w.bookLoadErrorLine(false)).not.toMatch(/start\.sh|server is running/);
+    expect(w.bookLoadErrorLine(true)).toMatch(/\.\/start\.sh/);
+  });
+  it("a started upload with no job: the operator's runner check, or try again", async () => {
+    const w = await import("./words");
+    expect(w.noJobNext(true)).toBe(w.NO_JOB_NEXT);
+    expect(w.noJobNext(false)).toBe(w.TRY_AGAIN_NEXT);
+  });
+  it("Settings and About speak for a server that is not on this computer", async () => {
+    const w = await import("./words");
+    expect(w.SETTINGS_LEDE).toBe("Your reading settings, your privacy and your account.");
+    expect(w.SETTINGS_LEAVES).toBe("The book text and a preview of each page go to MiniMax to make the manga.");
+    expect(w.SETTINGS_DATA).toBe("On the PanelSummary server.");
+  });
+  it("no sentence for a visitor names this computer, a command or an environment key", async () => {
+    const w = await import("./words");
+    for (const t of [w.OFFLINE_SENTENCE, w.SETTINGS_LEDE, w.SETTINGS_LEAVES, w.SETTINGS_DATA, w.PROVIDER_AUTH_PLAIN_NEXT, w.bookOfflineLine(false), w.bookLoadErrorLine(false), w.noJobNext(false)]) {
+      expect(t).not.toMatch(/start\.sh|stop\.sh|MINIMAX_API_KEY|your computer|backend|MongoDB/);
+    }
+  });
+  it("the 404 line follows accounts: private or deleted manga exist only with them", async () => {
+    const { notFoundLine } = await import("./words");
+    expect(notFoundLine({ accounts: true, feed: false, share: false })).toBe("The link may be old, or the manga was made private or deleted.");
+    expect(notFoundLine({ accounts: false, feed: false, share: true })).toBe("The link may be old, or the address may be mistyped.");
+  });
+  it("a manga that is not there or not for this person", async () => {
+    const { NOT_HERE } = await import("./words");
+    expect(NOT_HERE.title).toBe("This manga is not here.");
+    expect(NOT_HERE.hint).toBe("Check the link, or go to your shelf.");
+  });
+  it("Delete account: the button, the dialog and the owner line", async () => {
+    const { ACCOUNT } = await import("./words");
+    expect(ACCOUNT.deleteButton).toBe("Delete account…");
+    expect(ACCOUNT.ownerCantDelete).toBe("The owner account can't be deleted here.");
+    expect(ACCOUNT.deleteTitle).toBe("Delete your account?");
+    expect(ACCOUNT.deleteBody).toBe("This deletes your account and the manga you made. You can't undo this.");
+    expect(ACCOUNT.deleteField("sample")).toBe("Type @sample to confirm");
+    expect(ACCOUNT.deleteCancel).toBe("Cancel");
+    expect(ACCOUNT.deleteConfirm).toBe("Delete my account");
+  });
+  it("who made it: you, @handle, or nobody named", async () => {
+    const { madeByWho } = await import("./words");
+    expect(madeByWho(true, "sample_owner")).toBe("made by you");
+    expect(madeByWho(true, null)).toBe("made by you");
+    expect(madeByWho(false, "sample_owner")).toBe("made by @sample_owner");
+    expect(madeByWho(false, null)).toBe("");
   });
 });

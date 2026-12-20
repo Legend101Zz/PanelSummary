@@ -29,7 +29,8 @@ import {
 import { useMedia, useNow, usePoll } from "@/lib/hooks";
 import { continuePage, readPosition } from "@/lib/position";
 import { readReviewPlan } from "@/lib/prefs";
-import { PAID_AGAIN, readButton } from "@/lib/words";
+import { useOperatorHints } from "@/lib/operator";
+import { PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton } from "@/lib/words";
 import { BottomBar, Button, Notice, PaidButton, PencilIcon, Skeleton, StepList, TextLink } from "@/components/ui";
 import { BookHero, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
@@ -67,6 +68,8 @@ export default function BookPage() {
   const { id: bookId } = useParams<{ id: string }>();
   // A phone: 820 px and below, where the app shows its tab bar (the phone layout of the design).
   const narrow = useMedia("(max-width: 820px)");
+  // only the person who runs the site is told to check the server
+  const hints = useOperatorHints();
   const [book, setBook] = useState<BookDetail | null>(null);
   const [edition, setEdition] = useState<EditionDetail | null>(null);
   const [editionsLoaded, setEditionsLoaded] = useState(false);
@@ -296,7 +299,7 @@ export default function BookPage() {
       const offline = e instanceof ApiError && e.status === 0;
       setContinueRefusal(
         offline
-          ? "Can’t reach the PanelSummary server. Check that it is running, then try again."
+          ? bookOfflineLine(hints)
           : `${reason} Nothing was started and nothing was spent. Choose other sections and try again.`.trim(),
       );
     } finally {
@@ -355,9 +358,7 @@ export default function BookPage() {
         </div>
         <div className={styles.loadError}>
           <Notice tone="needs" role="alert" title="The book could not be loaded.">
-            {loadError.offline
-              ? "Can’t reach the PanelSummary server. Check that it is running (./start.sh), then try again."
-              : "Check that the PanelSummary server is running (./start.sh), then try again."}
+            {loadError.offline ? bookOfflineLine(hints) : bookLoadErrorLine(hints)}
           </Notice>
           <div className={styles.actions}>
             <Button variant="primary" size="md" onClick={() => { setLoadError(null); loadBook(); loadEdition().catch(() => setEditionsLoaded(true)); }}>
@@ -593,7 +594,7 @@ export default function BookPage() {
       ) : null}
 
       <div className={styles.lower}>
-        <Contents bookId={bookId} book={book} edition={edition} parts={parts} />
+        <Contents bookId={bookId} book={book} edition={edition} parts={parts} canSeeSource={book.can_see_source} />
         {edition && !active && !awaiting && edition.pages_accepted + edition.pages_failed > 0 ? <About edition={edition} /> : null}
       </div>
 

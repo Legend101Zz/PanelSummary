@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { forwardRef, useEffect, useRef } from "react";
 import type { EditionPage, Fidelity, SourceRef } from "@/lib/api";
-import { FIDELITY_HINT, FIDELITY_LABEL, voiceLabel } from "@/lib/words";
+import { FIDELITY_HINT, FIDELITY_LABEL, sourcesIntro, voiceLabel } from "@/lib/words";
 import { CloseIcon, ExternalIcon, IconButton } from "@/components/ui";
 import { speakerNames, transcript, uniquePages } from "./transcript";
 import styles from "./reader.module.css";
@@ -16,6 +16,8 @@ interface Props {
   from: string;
   activePanel: string | null;
   debug: boolean;
+  /** The "PDF page N" links open the source PDF: only for a person who may see it (the maker, or anyone for the sample). The lines, quotes and marks are for everyone. */
+  canSeeSource: boolean;
   onClose: () => void;
 }
 
@@ -35,7 +37,7 @@ function Mark({ fidelity }: { fidelity: Fidelity }) {
 }
 
 export const SourceDrawer = forwardRef<HTMLHeadingElement, Props>(function SourceDrawer(
-  { page, pageNumber, bookId, from, activePanel, debug, onClose },
+  { page, pageNumber, bookId, from, activePanel, debug, canSeeSource, onClose },
   headingRef,
 ) {
   const listRef = useRef<HTMLOListElement>(null);
@@ -49,7 +51,7 @@ export const SourceDrawer = forwardRef<HTMLHeadingElement, Props>(function Sourc
   const sourceHref = (p: number) => `/books/${bookId}/source?page=${p}&from=${encodeURIComponent(from)}`;
   const PageLinks = ({ refs }: { refs: SourceRef[] }) => {
     const pages = uniquePages(refs);
-    if (!pages.length) return null;
+    if (!canSeeSource || !pages.length) return null;
     return (
       <span className={styles.srcLinks}>
         {pages.map((p, i) => (
@@ -89,7 +91,7 @@ export const SourceDrawer = forwardRef<HTMLHeadingElement, Props>(function Sourc
       </div>
 
       <div className={styles.drawerBody}>
-        <p className={styles.drawerIntro}>Each line on this page, where it comes from in the PDF, and how close it stays to the book.</p>
+        <p className={styles.drawerIntro}>{sourcesIntro(canSeeSource)}</p>
 
         {!page ? <p className={styles.drawerNote}>Loading…</p> : null}
 

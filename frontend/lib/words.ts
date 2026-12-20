@@ -129,8 +129,15 @@ export interface ProviderStopLines {
   detail: string | null;
 }
 
-/** Plain words for an edition that stopped because MiniMax refused the work (D11). */
-export function providerStopLines(stop: ProviderStop, pendingPages = 0): ProviderStopLines {
+/** What a person who runs the site is told when the key is refused. Anyone else is not asked to fix a key. */
+export const PROVIDER_AUTH_OPERATOR_NEXT = "Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.";
+export const PROVIDER_AUTH_PLAIN_NEXT = "The drawing stopped on our side. Try again later.";
+
+/**
+ * Plain words for an edition that stopped because MiniMax refused the work (D11). `operator` is for the person who runs
+ * the site (showOperatorHints): only that person is told where the key lives.
+ */
+export function providerStopLines(stop: ProviderStop, pendingPages = 0, operator = false): ProviderStopLines {
   const kept = pendingPages > 0 ? ` The pages already drawn stay as they are, and ${plural(pendingPages, "page")} ${pendingPages === 1 ? "was" : "were"} not tried yet.` : " The pages already drawn stay as they are.";
   const detail = stop.message ? `${stop.type ? `${stop.type}: ` : ""}${stop.message}` : null;
   const lines = (title: string, what: string, next: string): ProviderStopLines => ({ title, plain: what + kept, what, next, detail });
@@ -145,7 +152,7 @@ export function providerStopLines(stop: ProviderStop, pendingPages = 0): Provide
       return lines(
         "MiniMax did not accept the key or the plan",
         "MiniMax refused the request, so the drawing stopped. Nothing more was sent.",
-        "Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.",
+        operator ? PROVIDER_AUTH_OPERATOR_NEXT : PROVIDER_AUTH_PLAIN_NEXT,
       );
     default:
       return lines(
@@ -251,7 +258,10 @@ export const EMPTY_SHELF_HEADING = "Your first volume goes here";
 export const EMPTY_SHELF_LINE = "Add a book and we draw it as a manga. It stands on this shelf when it’s done.";
 export const EMPTY_SHELF_LINE_SHORT = "Add a book and we draw it as a manga.";
 
-export const OFFLINE_SENTENCE = "Can't reach the PanelSummary server. Check that it is running (./start.sh).";
+/** The server did not answer. Everyone but the person who runs the site gets the plain line. */
+export const OFFLINE_SENTENCE = "Can't reach PanelSummary. Try again in a minute.";
+export const OFFLINE_OPERATOR = "Can't reach the PanelSummary server. Check that it is running (./start.sh).";
+export const offlineSentence = (operator: boolean): string => (operator ? OFFLINE_OPERATOR : OFFLINE_SENTENCE);
 
 export function notPdfText(name: string): string {
   return `${name} is not a PDF. Choose a .pdf file.`;
@@ -323,7 +333,7 @@ export function sampleLandingSentence(title: string, sections: number, pdfPages:
 }
 
 // Settings and about (design section 8). Copy marked [suggested] in the design.
-export const SETTINGS_LEDE = "How this copy of PanelSummary is set up. You can change how the reader opens, the theme and the plan review here. The rest is read-only in this version.";
+export const SETTINGS_LEDE = "Your reading settings, your privacy and your account.";
 export const SETTINGS_BROWSER_ONLY = "This choice is kept in this browser only.";
 export const SETTINGS_READING_LEGEND = "In the reader, show";
 export const SETTINGS_READING_WHOLE = "A whole page";
@@ -335,10 +345,9 @@ export const settingSaved = (what: string): string => `Saved: ${what}.`;
 export const SETTINGS_SET_NOTE = "\"Set\" is the most the check can say: it cannot see if MiniMax accepts the key. A refused key shows during a run as \"MiniMax refused the key\".";
 export const SETTINGS_MODELS_NOTE =
   "The column shows what the server sends. The server asks for no thinking on the plan and the pages, but the Flash model cannot turn thinking off, so it is sent \"low\". A retry is sent \"medium\". The owner can set any step to MiniMax-M3 with an environment setting. The app does not change models by itself. Each page gets a PNG preview of itself to check.";
-export const SETTINGS_LEAVES =
-  "The book text and a PNG preview of each drawn page go to MiniMax (api.minimax.io). In the final v0.1 test run, the drawing service contacted no other host. No image-generation model is used. In your browser, the app talks only to your own PanelSummary server.";
+export const SETTINGS_LEAVES = "The book text and a preview of each page go to MiniMax to make the manga.";
 export const SETTINGS_COST = "Costs are estimates at MiniMax-M3 rates, because MiniMax publishes no price for the M3.1 Flash model. They are not a bill.";
-export const SETTINGS_DATA = "On your computer, in MongoDB and the stored PDFs.";
+export const SETTINGS_DATA = "On the PanelSummary server.";
 /** The version line of About. The version itself is APP_VERSION (lib/version.ts), the same text as the rail foot. */
 export const settingsVersion = (version: string): string => `PanelSummary ${version}`;
 export const SETTINGS_CREDITS =
@@ -381,6 +390,20 @@ export const tooLargeNext = (maxMb: number) => `Choose a PDF of ${maxMb} MB or l
 /** The next step after a server error that may pass by itself. */
 export const TRY_AGAIN_NEXT = "Try again in a moment.";
 export const NO_JOB_NEXT = "Check that the PanelSummary job runner is running (./start.sh), then try again.";
+/** The first run's "no key" block: the person who runs the site only (showOperatorHints). */
+export const FIRST_RUN_KEY = {
+  title: "PanelSummary has no MiniMax key.",
+  body: "Put MINIMAX_API_KEY in backend/.env, or in the macOS Keychain item minimax_api_key. Then run ./stop.sh and ./start.sh.",
+} as const;
+
+/** The book page, when it could not be loaded or a run could not start for lack of an answer: the operator's hint, or the plain line. */
+export const bookOfflineLine = (operator: boolean): string =>
+  operator ? "Can’t reach the PanelSummary server. Check that it is running (./start.sh), then try again." : OFFLINE_SENTENCE;
+export const bookLoadErrorLine = (operator: boolean): string =>
+  operator ? "Check that the PanelSummary server is running (./start.sh), then try again." : "Try again in a minute.";
+
+/** The next step when the server took the file but started no job: the operator's check, or the plain "try again" for anyone else. */
+export const noJobNext = (operator: boolean): string => (operator ? NO_JOB_NEXT : TRY_AGAIN_NEXT);
 export const ALREADY_ON_SHELF = "This book is already on your shelf.";
 
 const NEXT_STEP = /^([\s\S]*?)\s*(Choose a PDF of \d[\d,]* MB or less\.|Use a PDF with selectable text\.|Choose another PDF\.|Choose a \.pdf file\.|Try again in a moment\.|Check that the PanelSummary job runner is running \(\.\/start\.sh\), then try again\.)$/;
@@ -661,12 +684,24 @@ export function partStatusWord(status: string, failed: number): string | null {
 }
 
 /**
- * The sentence under the 404 title (and under "This book is not on your shelf."'s twin): only what is true today.
- * Nothing can be made private while sharing is off, and nothing can be deleted yet, so the frame's reasons wait for `share`.
+ * The sentence under the 404 title: only what is true today. With accounts on, a manga can be made private or deleted, and a
+ * private one answers 404 to everyone else; without accounts nothing can be, so the old link or a typo is all there is.
  */
 export function notFoundLine(f: Features): string {
-  return f.share ? "The link may be old, or the manga was made private or deleted." : "The link may be old, or the address may be mistyped.";
+  return f.accounts ? "The link may be old, or the manga was made private or deleted." : "The link may be old, or the address may be mistyped.";
 }
+
+/** The line at the top of the Sources drawer. Without the right to see the PDF, there is no "where it comes from in the PDF". */
+export const sourcesIntro = (canSeeSource: boolean): string =>
+  canSeeSource ? "Each line on this page, where it comes from in the PDF, and how close it stays to the book." : "Each line on this page, and how close it stays to the book.";
+
+/** A manga the person may not see, or that is not there: the reader's page, the book page and the source viewer say the same. */
+export const NOT_HERE = {
+  title: "This manga is not here.",
+  hint: "Check the link, or go to your shelf.",
+  /** The source viewer, when the PDF file is gone but the person may see the source. */
+  pdfGone: "The manga pages are still here.",
+} as const;
 
 /** Sign-in: the dialog and sheet, the rail foot for a guest, and the notices after a sign-in that did not finish. */
 export const SIGN_IN = {
@@ -708,6 +743,17 @@ export const ACCOUNT = {
   signInMethod: "Sign-in method",
   google: "Google",
   signOut: "Sign out",
+  deleteButton: "Delete account…",
+  /** In place of the button for the owner account. */
+  ownerCantDelete: "The owner account can't be deleted here.",
+  deleteTitle: "Delete your account?",
+  deleteBody: "This deletes your account and the manga you made. You can't undo this.",
+  deleteField: (handle: string): string => `Type @${handle} to confirm`,
+  deleteCancel: "Cancel",
+  deleteConfirm: "Delete my account",
+  deleteBusy: "Deleting",
+  /** The server did not delete: any reason that is not a sentence it gave. */
+  deleteFailed: "Deleting did not work. Try again.",
   ownerOnly: "For now only the owner of this site can sign in.",
   notSetUp: "Sign-in is not set up on this server.",
 } as const;
@@ -736,9 +782,15 @@ export const VISITOR = {
   unreadable: "This book could not be read.",
 } as const;
 
+/** "made by you" for the person who made the book, "made by @sample" for anyone else, nothing when the book has no owner to name. */
+export function madeByWho(mine: boolean, handle: string | null): string {
+  if (mine) return "made by you";
+  return handle ? `made by @${handle}` : "";
+}
+
 /** The kicker over a title for a person who did not make the book: "Book by Jane Austen · made by @sample". */
 export function madeByLine(author: string | null | undefined, handle: string | null): string {
-  const by = handle ? `made by @${handle}` : "";
+  const by = madeByWho(false, handle);
   const who = author?.trim();
   if (who && by) return `Book by ${who} · ${by}`;
   if (who) return `Book by ${who}`;

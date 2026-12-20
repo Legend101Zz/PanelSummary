@@ -2,7 +2,8 @@
 
 import { Button, Notice, PlusIcon, RetryIcon, Sfx, StatusLine, CheckIcon, ProblemIcon } from "@/components/ui";
 import type { ServerStatus } from "@/lib/api";
-import { EMPTY_SHELF_HEADING, EMPTY_SHELF_LINE, EMPTY_SHELF_LINE_SHORT, limitsSentence, workerStatusLine } from "@/lib/words";
+import { useOperatorHints } from "@/lib/operator";
+import { EMPTY_SHELF_HEADING, EMPTY_SHELF_LINE, EMPTY_SHELF_LINE_SHORT, FIRST_RUN_KEY, limitsSentence, workerStatusLine } from "@/lib/words";
 import { OfflineGate } from "./OfflineGate";
 import { SampleCard } from "./SampleCard";
 import { Plank, ShelfLabel, StandFrame } from "./Stand";
@@ -73,6 +74,8 @@ export function FirstRun({ status, onRefresh, canMake }: { status: ServerStatus 
 
 /** One line: the server, the job runner and the key. A full block only for "no key"; "not reachable" is the offline band. */
 function StatusSummary({ status, onRefresh }: { status: ServerStatus | undefined; onRefresh: () => void }) {
+  // where the key lives is for the person who runs the site
+  const hints = useOperatorHints();
   if (status === undefined) return <StatusLine tone="wait">Checking the PanelSummary server</StatusLine>;
   // the reduced answer (anyone but the site owner) has no runner and no worker: there is nothing of the server's inside to say
   if (!status.runner || !status.worker) return null;
@@ -91,10 +94,10 @@ function StatusSummary({ status, onRefresh }: { status: ServerStatus | undefined
           </li>
         ))}
       </ul>
-      {status.worker.reachable && !status.worker.key_set && !status.worker.replay ? (
+      {hints && status.worker.reachable && !status.worker.key_set && !status.worker.replay ? (
         <div className={styles.block}>
-          <Notice tone="needs" role="alert" title="PanelSummary has no MiniMax key.">
-            Put MINIMAX_API_KEY in backend/.env, or in the macOS Keychain item minimax_api_key. Then run ./stop.sh and ./start.sh.
+          <Notice tone="needs" role="alert" title={FIRST_RUN_KEY.title}>
+            {FIRST_RUN_KEY.body}
           </Notice>
           <Button variant="secondary" size="sm" iconStart={<RetryIcon size={20} />} onClick={onRefresh}>
             Check again

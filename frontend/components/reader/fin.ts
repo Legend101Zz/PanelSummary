@@ -1,4 +1,5 @@
 import type { EditionStatus } from "@/lib/api";
+import { madeByWho } from "@/lib/words";
 
 /**
  * FIN follows a manga that is finished: every page was tried, whether or not each one was drawn.
@@ -9,9 +10,13 @@ export function canShowFin(status: EditionStatus | null | undefined): boolean {
   return status === "complete" || status === "completed_with_failures";
 }
 
-/** The line under FIN: the book, the number of drawn pages and who made it. */
-export function finLine(title: string, pages: number): string {
-  return `${title} · ${pages} ${pages === 1 ? "page" : "pages"} · made by you`;
+/**
+ * The line under FIN: the book, the number of drawn pages and who made it: "made by you" when the person reading made it,
+ * "made by @handle" otherwise. `madeBy` is null while the book is not known yet (nothing is guessed).
+ */
+export function finLine(title: string, pages: number, madeBy: { mine: boolean; owner_handle: string | null } | null = null): string {
+  const who = madeBy ? madeByWho(madeBy.mine, madeBy.owner_handle) : "";
+  return [title, `${pages} ${pages === 1 ? "page" : "pages"}`, who].filter(Boolean).join(" · ");
 }
 
 /**

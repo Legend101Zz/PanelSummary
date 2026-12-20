@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import type { BookDetail, EditionDetail, Preflight } from "@/lib/api";
 import { isActive } from "@/lib/api";
+import { useOperatorHints } from "@/lib/operator";
 import {
   DRAWING_AGAIN,
   DRAWING_STARTING,
@@ -142,6 +143,8 @@ function headlineOf(e: EditionDetail, total: number, stopping: boolean): string 
  */
 export function RunPanel(p: RunPanelProps) {
   const { edition: e, state } = p;
+  // where the key lives is for the person who runs the site
+  const hints = useOperatorHints();
   const active = isActive(e.status);
   const total = e.page_total || e.pages.length;
   const counts = pageCounts(e.pages, total);
@@ -308,7 +311,7 @@ export function RunPanel(p: RunPanelProps) {
     const stop = e.status === "failed" ? e.provider_stop : null;
     let note: ReactNode;
     if (stop) {
-      const lines = providerStopLines(stop, e.pages.filter((x) => x.status === "pending").length);
+      const lines = providerStopLines(stop, e.pages.filter((x) => x.status === "pending").length, hints);
       note = (
         // a phone leaves the title out (as the old page did) and the pages kept (the strip under the buttons says them),
         // so Resume drawing is in the first screen and above the place the run bar's buttons held

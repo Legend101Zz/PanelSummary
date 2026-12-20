@@ -7,7 +7,7 @@ import { Button, PageFrame, PersonIcon, TextLink } from "@/components/ui";
 import { CoverSvg } from "@/components/CoverArt";
 import { SvgPage } from "@/components/SvgPage";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
-import { UploadPanel } from "@/components/shelf/UploadPanel";
+import { UploadPanel, UploadPanelRoom } from "@/components/shelf/UploadPanel";
 import { useSample } from "@/components/shelf/useSample";
 import { makeView } from "@/components/shelf/views";
 import { useServerStatus } from "@/components/shelf/useServerStatus";
@@ -28,7 +28,7 @@ function BookIcon() {
 
 const HOW = ["You add the PDF.", "A language model reads the text and writes a plan for each page.", "PanelSummary's own code draws each page."];
 
-/** /welcome: the LOCAL landing. The first screen says what this is, holds the working drop zone, and shows the proof. */
+/** /welcome: the landing. The first screen says what this is, holds the working drop zone, and shows the proof. */
 export function LandingScreen() {
   const { status, refresh } = useServerStatus();
   const limits = status?.limits;
@@ -53,7 +53,6 @@ export function LandingScreen() {
           <div className={styles.action}>
             <p className={styles.sub}>A language model reads your book and plans each page. PanelSummary&apos;s own code draws the pages.</p>
             <MakeArea flow={flow} limits={limits} />
-            <p className={styles.small}>It runs on your computer. You need your own MiniMax plan and API key.</p>
             <SampleButton sample={sample} />
             {sample.error ? <p className={styles.small}>{sample.error}</p> : null}
           </div>
@@ -147,11 +146,11 @@ export function LandingScreen() {
           <li>Each panel links to the PDF pages it comes from, and each line says if it is quoted, paraphrased or dramatized.</li>
           <li>You see the estimated cost and time before you start.</li>
           <li>
-            It runs on your own computer. The code is on{" "}
+            The code is on{" "}
             <TextLink href={GITHUB_URL} rel="noopener noreferrer">
               GitHub
             </TextLink>
-            . You need your own MiniMax plan and API key.
+            .
           </li>
         </ul>
       </Section>
@@ -208,7 +207,8 @@ type Sample = ReturnType<typeof useSample>;
  * copy's reader, and when there is no copy there is no control at all: never a button that could send a POST.
  */
 export function SampleButton({ sample }: { sample: Sample }) {
-  if (sample.mode === "none") return null;
+  // while we ask who this is, the maker's button has its room already (a medium button is 48 px high), so nothing under it moves
+  if (sample.mode === "none") return sample.asking ? <div aria-hidden="true" data-reserve="sample" style={{ height: 48 }} /> : null;
   const href = sample.hrefFor();
   return (
     <div>
@@ -246,9 +246,9 @@ export function MakeArea({ flow, limits }: { flow: UploadFlow; limits?: LimitVal
     );
   }
   if (view === "soon") return <p className={styles.body}>{VISITOR.soon}</p>;
-  // while the answer is on its way the maker's drop zone has its room already (no control in it), so nothing jumps when it mounts;
-  // when the server did not answer, no zone is coming and the place stays a line
-  if (me.status === "loading") return <div aria-hidden="true" className={`${styles.makeLine} ${styles.makeHold}`} data-reserve="upload" />;
+  // while the answer is on its way the maker's panel has its room already (no control in it), so nothing jumps when it mounts;
+  // when the server did not answer, no panel is coming and the place stays a line
+  if (me.status === "loading") return <UploadPanelRoom limits={limits} />;
   return <div aria-hidden="true" className={styles.makeLine} />;
 }
 

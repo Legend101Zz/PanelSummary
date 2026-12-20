@@ -14,6 +14,8 @@
 //                  for the owner only (signup "owner"), and Google not set up (google false)
 //   the owner      the rail foot with the name and handle, Settings with Privacy and Account (name, handle, email, sign-in method,
 //                  Sign out), and what each control does when it is pressed
+//   (Settings, as the member and the owner: the member has Delete account… and its dialog, and neither Server status nor Models for each
+//   step; the owner has both of those and the line that the owner account can't be deleted here. The danger button is never pressed.)
 //   the member     the same screens; the handle dialog (GET /auth/me answered with welcomed false) with Close, Esc, the scrim, Keep it
 //                  and Save; and the handle's 30-day wait (handle_can_change_on in the answer)
 // Per screen: no sideways scroll, every link, button and field at least 44 px, sentences at least 16 px and labels at least 14 px, and
@@ -61,6 +63,11 @@ const W = {
   handleTitle: "This is your handle",
   signInToMake: "Sign in to make your own manga.",
   soon: "Making your own manga opens soon.",
+  deleteButton: "Delete account…",
+  ownerCantDelete: "The owner account can't be deleted here.",
+  deleteTitle: "Delete your account?",
+  deleteBody: "This deletes your account and the manga you made. You can't undo this.",
+  deleteConfirm: "Delete my account",
 };
 /** The foot of the rail: who is signed in, or the guest's sentence and button, and the version line. */
 const RAIL_FOOT = "aside > div:last-child";
@@ -174,6 +181,18 @@ async function openContext(w, h, theme, who, edit = null) {
   });
   page.on("pageerror", (e) => errors.push(String(e)));
   return { ctx, page, errors };
+}
+
+/** Opens a page that has no <main> (the reader, the source viewer) and waits for what the caller names and for the answer about who is signed in. */
+async function goBare(page, path, selector) {
+  const answered = page.waitForResponse((r) => r.url() === `${API}/auth/me` && r.request().method() === "GET", { timeout: 20000 }).catch(() => null);
+  const resp = await page.goto(`${WEB}${path}`, { waitUntil: "load", timeout: 45000 });
+  if (!resp) throw new Error(`${path}: no response`);
+  await page.waitForSelector(selector, { timeout: 20000 });
+  await answered;
+  await page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
+  await page.waitForTimeout(600);
+  return resp;
 }
 
 /** Opens a page and waits until the browser has been told who is signed in. */
@@ -425,6 +444,61 @@ for (const [w, h] of SIZES) {
       await ctx.close();
     }
 
+    // ===================================================================== the guest reads a public manga: no PDF page links, no source viewer
+    // The Sources drawer keeps the lines, the quotes and the marks and drops the "PDF page N" links; /books/{id}/source is the 404 screen
+    // for a person who may not see the source, and no PDF page is asked for. (The fixture's Happy Prince book is public and the owner's.)
+    {
+      const HAPPY = "1299c0bd0f84fc7722eeb820";
+      const EDITION = "8bd807c518ebcbba9dc61bee";
+      const { ctx, page, errors } = await openContext(w, h, theme, "guest");
+      const t = (what) => tag("guest", what);
+      const pdfAsked = [];
+      page.on("request", (r) => /\/pdf\/(page|info)/.test(r.url()) && pdfAsked.push(r.url()));
+      await goBare(page, `/books/${HAPPY}/read?edition=${EDITION}&page=2`, "button");
+      await page.getByRole("button", { name: "Sources", exact: true }).first().waitFor({ timeout: 20000 });
+      await page.waitForTimeout(600);
+      await page.getByRole("button", { name: "Sources", exact: true }).first().click();
+      await page.waitForSelector("#source-drawer", { timeout: 10000 });
+      await page.waitForTimeout(500);
+      const drawer = (await page.locator("#source-drawer").innerText()).replace(/\s+/g, " ");
+      check(!/PDF page/.test(drawer) && (await page.locator('#source-drawer a[href*="/source"]').count()) === 0, t("the Sources drawer has no PDF page links"));
+      check(/panel 1/i.test(drawer) && /quoted|paraphrased|dramatized|metaphor/i.test(drawer), t("the drawer keeps the panels, the lines and their marks"));
+      check(!/where it comes from in the PDF/.test(drawer), t("the drawer's intro does not promise a PDF"));
+      // the drawer's own sizes are looked at by reader-check; here only that dropping the links left nothing that scrolls sideways
+      check(!(await audit(page, "body")).pageWider, t("the Sources drawer does not scroll the page sideways"));
+      await shot(page, `reader-sources-guest-${sz}`);
+      await goBare(page, `/books/${HAPPY}/source?page=3`, "h1");
+      await page.waitForTimeout(500);
+      check((await page.locator("h1").first().innerText()).trim() === "This page is not here." && (await pageText(page)).includes("The link may be old, or the manga was made private or deleted."), t("/books/{id}/source is the 404 screen"));
+      check((await page.locator('main img[alt^="Page"]').count()) === 0 && pdfAsked.length === 0, t(`no PDF page was asked for (${pdfAsked.length})`));
+      // sizes of the screen's own words and controls (its starburst may reach past main, as on every 404; the page itself must not scroll sideways)
+      const look = await audit(page, "main");
+      check(!look.pageWider, t("404 screen: the page does not scroll sideways"));
+      check(look.small.length === 0 && look.under.length === 0, t(`404 screen: targets and texts big enough ${look.small.concat(look.under).join("; ")}`));
+      await shot(page, `source-404-guest-${sz}`);
+      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      await ctx.close();
+    }
+    {
+      // the owner (the maker) still has the links and the viewer
+      const HAPPY = "1299c0bd0f84fc7722eeb820";
+      const EDITION = "8bd807c518ebcbba9dc61bee";
+      const { ctx, page, errors } = await openContext(w, h, theme, "owner");
+      const t = (what) => tag("owner", what);
+      await goBare(page, `/books/${HAPPY}/read?edition=${EDITION}&page=2`, "button");
+      await page.getByRole("button", { name: "Sources", exact: true }).first().waitFor({ timeout: 20000 });
+      await page.waitForTimeout(600);
+      await page.getByRole("button", { name: "Sources", exact: true }).first().click();
+      await page.waitForSelector("#source-drawer", { timeout: 10000 });
+      await page.waitForTimeout(500);
+      check((await page.locator('#source-drawer a[href*="/source"]').count()) > 0 && /PDF page \d+/.test(await page.locator("#source-drawer").innerText()), t("the Sources drawer has the PDF page links"));
+      await goBare(page, `/books/${HAPPY}/source?page=3`, "header");
+      await page.waitForSelector('img[alt*="3"]', { timeout: 20000 });
+      check(!/not here/.test(await pageText(page)), t("/books/{id}/source opens the PDF viewer"));
+      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      await ctx.close();
+    }
+
     // ===================================================================== the owner
     {
       const { ctx, page, errors } = await openContext(w, h, theme, "owner");
@@ -506,6 +580,80 @@ for (const [w, h] of SIZES) {
       check((await page.locator("#account").getByLabel("Display name").inputValue()) === "Sample Reader", t("Account: the display name is Sample Reader"));
       await checkLook(page, "main", t("Settings"));
       await shot(page, `settings-member-${sz}`, { fullPage: true });
+      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      await ctx.close();
+    }
+
+    // ===================================================================== Settings: the owner-only chapters, and Delete account
+    // The member sees "Delete account…" and none of the server's own facts; the owner sees Server status and Models for each step and,
+    // in place of the button, the line that the owner account can't be deleted here. The delete dialog is opened and looked at; the
+    // danger button is never pressed (the run expects no write from it, and the abort rule would stop one).
+    {
+      const { ctx, page, errors } = await openContext(w, h, theme, "member");
+      const t = (what) => tag("member", what);
+      await go(page, "/settings");
+      const text = await pageText(page);
+      check(!text.includes("Server status") && !text.includes("Models for each step") && !/Job runner|Change models/.test(text), t("Settings has no Server status and no Models for each step"));
+      check(text.includes("Review the plan before drawing"), t("Settings still has the plan review choice"));
+      check(text.includes("Your reading settings, your privacy and your account.") && text.includes("On the PanelSummary server.") && !/On your computer|How this copy|MongoDB/.test(text), t("the lede and About speak for the server"));
+      const acc = page.locator("#account");
+      const del = acc.getByRole("button", { name: W.deleteButton });
+      check((await del.count()) === 1 && !(await acc.innerText()).includes(W.ownerCantDelete), t(`Account has "${W.deleteButton}" and not the owner line`));
+      await checkLook(page, "main", t("Settings with Delete account…"));
+
+      await expectWrites(page, t("opening the delete dialog, typing in it and closing it"), [], async () => {
+        await del.focus();
+        await del.click();
+        const dlg = page.getByRole("dialog", { name: W.deleteTitle });
+        await dlg.waitFor();
+        await page.waitForTimeout(350);
+        check((await dlg.locator("h2").innerText()).trim() === W.deleteTitle && (await dlg.innerText()).includes(W.deleteBody), t(`the dialog says "${W.deleteTitle}" and "${W.deleteBody}"`));
+        check((await page.getByRole("dialog").count()) === 1, t("one dialog on the page"));
+        const field = dlg.getByLabel("Type @sample to confirm");
+        const danger = dlg.getByRole("button", { name: W.deleteConfirm });
+        const off = async () => (await danger.getAttribute("aria-disabled")) === "true";
+        check((await field.count()) === 1 && (await dlg.getByRole("button", { name: "Cancel" }).count()) === 1 && (await danger.count()) === 1, t("a field, Cancel and the danger button"));
+        check(await off(), t(`"${W.deleteConfirm}" is off before anything is typed`));
+        await shot(page, `settings-member-delete-dialog-${sz}`);
+        for (const wrong of ["sampl", "sample2", "other", "@@sample"]) {
+          await field.fill(wrong);
+          check(await off(), t(`"${W.deleteConfirm}" stays off for "${wrong}"`));
+        }
+        await checkLook(page, "[role=dialog]", t("delete dialog"));
+        await checkFocusIn(page, t("delete dialog"));
+        await field.fill("@Sample");
+        check(!(await off()), t(`"${W.deleteConfirm}" is on once the handle is typed (not pressed)`));
+        await shot(page, `settings-member-delete-dialog-typed-${sz}`);
+        // Cancel, Esc and the scrim each close it and give focus back to the button that opened it
+        await dlg.getByRole("button", { name: "Cancel" }).click();
+        await page.waitForTimeout(250);
+        await checkPageLive(page, t("after Cancel"));
+        check(await del.evaluate((el) => document.activeElement === el), t("after Cancel focus is back on Delete account…"));
+        await del.click();
+        await dlg.waitFor();
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(250);
+        await checkPageLive(page, t("after Esc"));
+        check(await del.evaluate((el) => document.activeElement === el), t("after Esc focus is back on Delete account…"));
+        await del.click();
+        await dlg.waitFor();
+        await page.mouse.click(w >= 821 ? 30 : Math.round(w / 2), 30);
+        await page.waitForTimeout(250);
+        await checkPageLive(page, t("after a click on the scrim"));
+      });
+      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      await ctx.close();
+    }
+    {
+      const { ctx, page, errors } = await openContext(w, h, theme, "owner");
+      const t = (what) => tag("owner", what);
+      await go(page, "/settings");
+      const text = await pageText(page);
+      check(text.includes("Server status") && text.includes("Models for each step"), t("Settings has Server status and Models for each step"));
+      const acc = page.locator("#account");
+      check((await acc.getByRole("button", { name: W.deleteButton }).count()) === 0 && (await acc.innerText()).includes(W.ownerCantDelete), t(`Account has the line "${W.ownerCantDelete}" and no Delete account… button`));
+      await checkLook(page, "main", t("Settings with the owner line"));
+      await acc.screenshot({ path: `${OUT}account-owner-line-${sz}.png` });
       check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
       await ctx.close();
     }

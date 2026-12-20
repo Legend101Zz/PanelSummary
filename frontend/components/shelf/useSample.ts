@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, getSamplePreview, installSample, listSamples, type SamplePreview } from "@/lib/api";
 import { useMe } from "@/lib/me";
-import { OFFLINE_SENTENCE, type SampleRunFacts } from "@/lib/words";
+import { useOperatorHints } from "@/lib/operator";
+import { offlineSentence, type SampleRunFacts } from "@/lib/words";
 import { ANDERSEN_FACTS, ANDERSEN_SAMPLE_ID, ANDERSEN_TITLE } from "./sampleFacts";
 
 /** The numbers of the screens, from the read-only preview. The same values the installed edition gives. */
@@ -53,6 +54,7 @@ export function sampleMode(canMake: boolean, ids: SampleIds | null): SampleMode 
 export function useSample() {
   const router = useRouter();
   const me = useMe();
+  const hints = useOperatorHints();
   // the installed public copy: null until known, and when there is none
   const [ids, setIds] = useState<SampleIds | null>(null);
   // undefined: loading, null: could not be read
@@ -96,10 +98,10 @@ export function useSample() {
         router.push(sampleHref(r, opts));
       } catch (e) {
         setOpening(false);
-        setError(e instanceof ApiError && e.status === 0 ? OFFLINE_SENTENCE : e instanceof ApiError ? `The sample could not be opened. ${e.message}` : "The sample could not be opened.");
+        setError(e instanceof ApiError && e.status === 0 ? offlineSentence(hints) : e instanceof ApiError ? `The sample could not be opened. ${e.message}` : "The sample could not be opened.");
       }
     },
-    [router, mode],
+    [router, mode, hints],
   );
 
   return {
@@ -112,6 +114,8 @@ export function useSample() {
     opening,
     error,
     mode,
+    /** We do not know yet who this is: the maker's "Read a sample" button may come, so a screen can keep its room. */
+    asking: me.status === "loading",
     /** A link to the sample's reader (or source), only when `mode` is "link"; null otherwise. */
     hrefFor: (opts: { page?: number; source?: number } = {}): string | null => (mode === "link" && ids ? sampleHref(ids, opts) : null),
     open,

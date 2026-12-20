@@ -23,7 +23,7 @@ const reader: MeUser = {
   welcomed: true,
   handle_can_change_on: null,
 };
-const base: MeState = { status: "ready", user: null, signup: "open", google: true, canMake: false, refresh: async () => {} };
+const base: MeState = { status: "ready", user: null, signup: "open", google: true, canMake: false, canDelete: false, refresh: async () => {} };
 const rail = (me: Partial<MeState>, features: Features = FEATURES) =>
   renderToStaticMarkup(createElement(MeContext.Provider, { value: { ...base, ...me } }, createElement(SideRail, { features })));
 

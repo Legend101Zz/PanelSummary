@@ -20,7 +20,7 @@ const view = (phase: UploadPhase, offline = false) =>
 const error = (f: File | undefined, message: string, next: string | null, over: Partial<Extract<UploadPhase, { kind: "error" }>> = {}): UploadPhase => ({ kind: "error", file: f, message, next, offline: false, failed: null, retry: false, ...over });
 const job = (status: Job["status"]) => ({ id: "j", status, message: "" }) as unknown as Job;
 
-const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, refresh: async () => {}, ...over });
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {}, ...over });
 const MEMBER = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" as const, default_visibility: "private" as const, welcomed: true, handle_can_change_on: null };
 const screenFor = (me: MeState) => unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(AddBookScreen))));
 const OWNER_ME = ME({ user: { ...MEMBER, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" }, canMake: true });
@@ -185,8 +185,10 @@ describe("Add a book, each state of the zone", () => {
   });
 
   it("offline: the band says it once and the zone is the idle zone", () => {
-    const html = view(error(file("a.pdf", 1), "Can't reach the PanelSummary server. Check that it is running (./start.sh).", null, { offline: true, retry: true }), true);
-    expect(html.split("Can't reach the PanelSummary server").length - 1).toBe(1);
+    // nobody is known here (the context's own default), so the band is the plain line, not the operator's
+    const html = view(error(file("a.pdf", 1), "Can't reach PanelSummary. Try again in a minute.", null, { offline: true, retry: true }), true);
+    expect(html.split("Can't reach PanelSummary").length - 1).toBe(1);
+    expect(html).not.toMatch(/start\.sh/);
     expect(html).toContain("Drop a PDF here");
   });
 

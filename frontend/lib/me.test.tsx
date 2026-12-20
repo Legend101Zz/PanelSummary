@@ -20,8 +20,8 @@ const owner: MeUser = {
   welcomed: true,
   handle_can_change_on: null,
 };
-const ownerAnswer: Me = { user: owner, signup: "open", google: true, can_make: true };
-const guestAnswer: Me = { user: null, signup: "owner", google: false, can_make: false };
+const ownerAnswer: Me = { user: owner, signup: "open", google: true, can_make: true, can_delete: false };
+const guestAnswer: Me = { user: null, signup: "owner", google: false, can_make: false, can_delete: false };
 
 // braces: a hook that returns a function is taken as its clean-up and would call the mock
 beforeEach(() => {
@@ -29,19 +29,28 @@ beforeEach(() => {
 });
 
 describe("loadMe", () => {
+  it("carries can_delete: a member may delete the account, the owner account may not, an older server says nothing", async () => {
+    getMeMock.mockResolvedValueOnce({ ...ownerAnswer, user: { ...owner, role: "member" }, can_make: false, can_delete: true });
+    expect((await loadMe()).canDelete).toBe(true);
+    getMeMock.mockResolvedValueOnce(ownerAnswer);
+    expect((await loadMe()).canDelete).toBe(false);
+    getMeMock.mockResolvedValueOnce({ ...guestAnswer, can_delete: undefined } as unknown as Me);
+    expect((await loadMe()).canDelete).toBe(false);
+  });
+
   it("a guest answer is ready, with no user", async () => {
     getMeMock.mockResolvedValue(guestAnswer);
-    expect(await loadMe()).toEqual({ status: "ready", user: null, signup: "owner", google: false, canMake: false });
+    expect(await loadMe()).toEqual({ status: "ready", user: null, signup: "owner", google: false, canMake: false, canDelete: false });
   });
 
   it("an owner answer is ready, with the user and canMake true", async () => {
     getMeMock.mockResolvedValue(ownerAnswer);
-    expect(await loadMe()).toEqual({ status: "ready", user: owner, signup: "open", google: true, canMake: true });
+    expect(await loadMe()).toEqual({ status: "ready", user: owner, signup: "open", google: true, canMake: true, canDelete: false });
   });
 
   it("a rejected load is offline, with no user, and says nothing it did not learn", async () => {
     getMeMock.mockRejectedValue(new Error("down"));
-    expect(await loadMe()).toEqual({ status: "offline", user: null, signup: "owner", google: false, canMake: false });
+    expect(await loadMe()).toEqual({ status: "offline", user: null, signup: "owner", google: false, canMake: false, canDelete: false });
   });
 });
 
@@ -115,14 +124,14 @@ describe("MeProvider and useMe", () => {
   });
 
   it("a value prop is shown as it is", () => {
-    const value: MeState = { status: "ready", user: owner, signup: "open", google: true, canMake: true, refresh: async () => {} };
+    const value: MeState = { status: "ready", user: owner, signup: "open", google: true, canMake: true, canDelete: false, refresh: async () => {} };
     const html = renderToStaticMarkup(createElement(MeProvider, { value }, createElement(Probe)));
     expect(html).toContain("ready|sample_owner|open|true|true");
   });
 
   // renderToStaticMarkup runs no effects, so "does not load" is tested on the function the mount effect asks.
   it("loads when the page opens, and not when a value was handed in", () => {
-    const value: MeState = { status: "ready", user: owner, signup: "open", google: true, canMake: true, refresh: async () => {} };
+    const value: MeState = { status: "ready", user: owner, signup: "open", google: true, canMake: true, canDelete: false, refresh: async () => {} };
     expect(loadsOnMount(undefined)).toBe(true);
     expect(loadsOnMount(value)).toBe(false);
   });

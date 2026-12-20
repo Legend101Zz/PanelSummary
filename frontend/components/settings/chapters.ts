@@ -33,6 +33,14 @@ export function settingsChapters(f: Features, me: ChaptersFor): SettingsChapter[
 }
 
 /**
+ * "Server status" and "Models for each step" (the sub-chapters of Drawing) are facts about the server: the owner role's
+ * only. A member and a guest never see them, and the server does not send them what they would show.
+ */
+export function showsServerFacts(me: ChaptersFor): boolean {
+  return me.user?.role === "owner";
+}
+
+/**
  * The chapters the screen draws: the ones in `built`, numbered again from 01 in the order shown, so a missing panel leaves no gap
  * in the numbers or the contents.
  */

@@ -161,6 +161,11 @@ export function DropZone({
  * The error layout of the zone (design B upload errors): a hatched warning tile, the "?!" lettering, a Dela title,
  * one sentence about the file and, when there is one, "What to do:". Pass it as the `error` of a DropZone.
  */
+/** The room of an idle drop zone with nothing in it and nothing to see: the same box (edge, padding, minimum height), so a screen that will hold the zone can keep its place until it knows it may. */
+export function DropZoneRoom() {
+  return <div className={styles.zone} aria-hidden="true" style={{ visibility: "hidden" }} />;
+}
+
 export function DropZoneError({ title, what, todo }: { title: string; what: string; todo?: string | null }) {
   return (
     <>

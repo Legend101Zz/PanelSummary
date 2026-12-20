@@ -25,11 +25,22 @@ describe("canShowFin", () => {
 });
 
 describe("finLine", () => {
-  it("names the book, the page count and who made it", () => {
-    expect(finLine("Four Tales", 18)).toBe("Four Tales · 18 pages · made by you");
+  const MINE = { mine: true, owner_handle: "sample_owner" };
+  const OTHERS = { mine: false, owner_handle: "sample_owner" };
+  it("names the book, the page count and who made it: made by you when the reader made it", () => {
+    expect(finLine("Four Tales", 18, MINE)).toBe("Four Tales · 18 pages · made by you");
+  });
+  it("says made by @handle when someone else made it", () => {
+    expect(finLine("Four Tales", 18, OTHERS)).toBe("Four Tales · 18 pages · made by @sample_owner");
+    expect(finLine("Four Tales", 18, OTHERS)).not.toContain("made by you");
+  });
+  it("names no maker it does not know: a book from before accounts for a stranger, or a book not loaded yet", () => {
+    expect(finLine("Four Tales", 18, { mine: false, owner_handle: null })).toBe("Four Tales · 18 pages");
+    expect(finLine("Four Tales", 18, null)).toBe("Four Tales · 18 pages");
+    expect(finLine("Four Tales", 18)).toBe("Four Tales · 18 pages");
   });
   it("says page for one page", () => {
-    expect(finLine("X", 1)).toBe("X · 1 page · made by you");
+    expect(finLine("X", 1, MINE)).toBe("X · 1 page · made by you");
   });
 });
 

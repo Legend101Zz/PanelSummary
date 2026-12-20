@@ -10,7 +10,7 @@ import { APP_VERSION } from "@/lib/version";
 import { SettingsScreen } from "./SettingsScreen";
 
 const person: MeUser = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null };
-const GUEST: MeState = { status: "ready", user: null, signup: "owner", google: true, canMake: false, refresh: async () => {} };
+const GUEST: MeState = { status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {} };
 const LOADING: MeState = { ...GUEST, status: "loading" };
 
 /** Settings as a person sees it. Without `me`, the page is still loading who is signed in (the context's own default). */
@@ -172,5 +172,60 @@ describe("Privacy chapter", () => {
     expect(on).toContain("Each manga also has its own Keep private switch.");
     const off = privacy(html(FEATURES, { ...GUEST, user: { ...person, default_visibility: "private" } }));
     expect(off).not.toMatch(/checked=""/);
+  });
+});
+
+describe("Settings for a hosted site: what each person sees", () => {
+  const MEMBER: MeState = { ...GUEST, user: person, canDelete: true };
+  const OWNER_USER: MeUser = { ...person, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" };
+  const OWNER: MeState = { ...GUEST, user: OWNER_USER, canMake: true, canDelete: false };
+  const account = (h: string) => h.slice(h.indexOf('<section id="account"'), h.indexOf("</section>", h.indexOf('<section id="account"')));
+
+  it("the lede and About speak for a server that is not this computer", () => {
+    for (const me of [GUEST, MEMBER, OWNER]) {
+      const h = html(FEATURES, me);
+      expect(h).toContain("Your reading settings, your privacy and your account.");
+      expect(h).toContain("The book text and a preview of each page go to MiniMax to make the manga.");
+      expect(h).toContain("On the PanelSummary server.");
+      expect(h).not.toMatch(/How this copy|On your computer|MongoDB|api\.minimax\.io|your own PanelSummary server/);
+    }
+  });
+
+  it("a member and a guest do not see Server status or Models for each step", () => {
+    for (const me of [GUEST, MEMBER]) {
+      const h = html(FEATURES, me);
+      expect(h).not.toContain("Server status");
+      expect(h).not.toContain("Models for each step");
+      expect(h).not.toMatch(/Job runner|Drawing service|Change models/);
+      // the plan review choice is still theirs
+      expect(h).toContain("Review the plan before drawing");
+    }
+  });
+
+  it("the owner sees both", () => {
+    const h = html(FEATURES, OWNER);
+    expect(h).toContain("Server status");
+    expect(h).toContain("Models for each step");
+  });
+
+  it("a member has Delete account…, the owner has the line instead of the button", () => {
+    const m = account(html(FEATURES, MEMBER));
+    expect(m).toMatch(/<button[^>]*>(?:(?!<\/button>).)*<span>Delete account…<\/span><\/button>/);
+    expect(m).not.toContain("The owner account can't be deleted here.");
+    const o = account(html(FEATURES, OWNER));
+    expect(o).not.toContain("Delete account");
+    expect(o).toContain("The owner account can't be deleted here.");
+  });
+
+  it("a stored owner who no longer holds the owner address is a member by role but still has no button: the server's can_delete decides", () => {
+    const stale = account(html(FEATURES, { ...GUEST, user: person, canDelete: false }));
+    expect(stale).not.toContain("Delete account");
+    expect(stale).toContain("The owner account can't be deleted here.");
+  });
+
+  it("a guest has neither the button nor the line, and the dialog is not on the page until it is asked for", () => {
+    const g = account(html(FEATURES, GUEST));
+    expect(g).not.toMatch(/Delete account|can't be deleted/);
+    expect(html(FEATURES, MEMBER)).not.toContain("Delete your account?");
   });
 });

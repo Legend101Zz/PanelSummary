@@ -1,11 +1,14 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { FormEvent, ReactNode } from "react";
 import { signInUrl, signOut, updateMe } from "@/lib/api";
 import type { MeState } from "@/lib/me";
 import { ACCOUNT, SIGN_IN, handleChangeAgain } from "@/lib/words";
-import { Button, SignOutIcon } from "@/components/ui";
+import { BinIcon, Button, SignOutIcon } from "@/components/ui";
+import { DeleteAccountDialog } from "@/components/account/DeleteAccountDialog";
+import { anotherModalOpen } from "@/components/account/deleteAccount";
 import { GoogleButton } from "@/components/account/GoogleButton";
 import { cleanHandle, formatHandleDate, handleFieldFollows, handleProblem } from "@/components/account/handle";
 import { isUnauthorized, saveError } from "@/components/account/saveError";
@@ -236,7 +239,34 @@ function HandleField({ user, refresh }: { user: MeUser; refresh: () => Promise<v
   );
 }
 
-function SignedIn({ user, refresh }: { user: MeUser; refresh: () => Promise<void> }) {
+/**
+ * "Delete account…" and its dialog. Only where the server says the account may be deleted (`canDelete`): for the owner account the
+ * button is not there, and a line says why. The dialog is the page's only one: it is never opened over another.
+ */
+function DeleteAccount({ user, canDelete, refresh }: { user: MeUser; canDelete: boolean; refresh: () => Promise<void> }) {
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const [open, setOpen] = useState(false);
+  if (!canDelete) return <p className={styles.hint}>{ACCOUNT.ownerCantDelete}</p>;
+  return (
+    <div className={styles.deleteRow}>
+      <Button
+        variant="quiet"
+        size="md"
+        iconStart={<BinIcon size={20} />}
+        onClick={(e) => {
+          if (anotherModalOpen(document)) return;
+          setOpener(e.currentTarget);
+          setOpen(true);
+        }}
+      >
+        {ACCOUNT.deleteButton}
+      </Button>
+      {open ? createPortal(<DeleteAccountDialog handle={user.handle} refresh={refresh} onClose={() => setOpen(false)} returnFocusTo={opener} />, document.body) : null}
+    </div>
+  );
+}
+
+function SignedIn({ user, canDelete, refresh }: { user: MeUser; canDelete: boolean; refresh: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -256,7 +286,7 @@ function SignedIn({ user, refresh }: { user: MeUser; refresh: () => Promise<void
 
   return (
     <>
-      {/* The photo row ("Change photo") and "Delete account…" of the frame come later (task 15). */}
+      {/* The photo row ("Change photo") of the frame comes later. */}
       <DisplayName user={user} refresh={refresh} />
       <HandleField user={user} refresh={refresh} />
       <div className={styles.field}>
@@ -285,16 +315,17 @@ function SignedIn({ user, refresh }: { user: MeUser; refresh: () => Promise<void
           </p>
         ) : null}
       </div>
+      <DeleteAccount user={user} canDelete={canDelete} refresh={refresh} />
     </>
   );
 }
 
 /**
- * The Account chapter. Signed in: name, handle, email, how the person signs in, Sign out. A guest: the way in (also the phone's only way in,
+ * The Account chapter. Signed in: name, handle, email, how the person signs in, Sign out, Delete account… (not for the owner account). A guest: the way in (also the phone's only way in,
  * since the rail is not there). While we do not know who this is (loading, or the server did not answer): nothing but the chapter title.
  */
 export function AccountPanel({ me }: { me: MeState }) {
   if (me.status !== "ready") return null;
-  if (me.user) return <SignedIn key={me.user.id} user={me.user} refresh={me.refresh} />;
+  if (me.user) return <SignedIn key={me.user.id} user={me.user} canDelete={me.canDelete === true} refresh={me.refresh} />;
   return <GuestAccount me={me} />;
 }

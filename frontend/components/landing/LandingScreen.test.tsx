@@ -9,7 +9,7 @@ import { LandingScreen, SampleButton } from "./LandingScreen";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
 
 const unescape = (s: string) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
-const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, refresh: async () => {}, ...over });
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {}, ...over });
 const MEMBER = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" as const, default_visibility: "private" as const, welcomed: true, handle_can_change_on: null };
 const OWNER = ME({ user: { ...MEMBER, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" }, canMake: true });
 const page = (me: MeState) => unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(LandingScreen))));
@@ -63,6 +63,25 @@ describe("/welcome: nothing jumps for the maker while we ask who this is", () =>
   });
   it("it is kept only while loading: the maker has the zone itself, a guest or a member their one line, an unanswered server a line", () => {
     for (const me of [OWNER, ME({ signup: "open" }), ME({ user: MEMBER }), ME({ status: "offline" })]) expect(page(me)).not.toContain("data-reserve");
+  });
+});
+
+describe("/welcome: nothing about this computer or the person's own key", () => {
+  it("says neither that it runs on your computer nor that you need your own MiniMax plan and API key, for anyone", () => {
+    for (const me of [OWNER, ME({ signup: "open" }), ME({ user: MEMBER }), ME({ status: "loading" })]) {
+      const html = page(me);
+      expect(html).not.toMatch(/runs on your (own )?computer/);
+      expect(html).not.toMatch(/MiniMax plan|API key/);
+      expect(html).toContain("GitHub");
+    }
+  });
+});
+
+describe("SampleButton keeps the maker's room while we ask who this is", () => {
+  it("shows an empty room of a button's height while asking, and nothing once we know there is no button", () => {
+    expect(button({ ...sample("none"), asking: true } as Sample)).toContain('data-reserve="sample"');
+    expect(button({ ...sample("none"), asking: false } as Sample)).toBe("");
+    expect(button({ ...sample("none"), asking: true } as Sample)).not.toContain("<button");
   });
 });
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FEATURES } from "@/lib/features";
 import type { Features } from "@/lib/features";
 import type { MeUser } from "@/lib/api";
-import { settingsChapters, shownChapters } from "./chapters";
+import { settingsChapters, shownChapters, showsServerFacts } from "./chapters";
 
 /** Every switch off: what the app was before accounts. FEATURES itself has accounts on from step 2 (task 5). */
 const OFF: Features = { ...FEATURES, accounts: false, feed: false, share: false };
@@ -52,5 +52,13 @@ describe("shownChapters", () => {
   });
   it("leaves Privacy out for a guest and numbers on without a gap", () => {
     expect(line(shownChapters(FEATURES, [...BUILT, "privacy", "account"], GUEST))).toEqual(["01 Reading", "02 Look", "03 Drawing", "04 Account", "05 About"]);
+  });
+});
+
+describe("showsServerFacts: Server status and Models for each step", () => {
+  it("belong to the owner role only", () => {
+    expect(showsServerFacts({ user: { ...person, role: "owner" } })).toBe(true);
+    expect(showsServerFacts(SIGNED_IN)).toBe(false);
+    expect(showsServerFacts(GUEST)).toBe(false);
   });
 });

@@ -13,7 +13,7 @@ const user = (role: "owner" | "member"): MeUser => ({
   welcomed: true,
   handle_can_change_on: null,
 });
-const me = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, refresh: async () => {}, ...over });
+const me = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {}, ...over });
 
 const GUEST = me({});
 const GUEST_OPEN = me({ signup: "open" });

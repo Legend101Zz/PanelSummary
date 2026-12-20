@@ -241,7 +241,7 @@ for (const theme of ["light", "dark"]) {
       const resp = await page.goto(`${WEB}/nope`, { waitUntil: "load", timeout: 60000 });
       check(resp?.status() === 404, `${tag}: HTTP status 404 (${resp?.status()})`);
       await page.waitForSelector("h1", { timeout: 20000 });
-      await checkState(page, errors, tag, theme, w, { h1: "This page is not here.", lead: "The link may be old, or the address may be mistyped.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `404-${size}`);
+      await checkState(page, errors, tag, theme, w, { h1: "This page is not here.", lead: "The link may be old, or the manga was made private or deleted.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `404-${size}`);
       await ctx.close();
     }
 
@@ -256,7 +256,7 @@ for (const theme of ["light", "dark"]) {
         fail(`${tag}: no heading appeared`);
       }
       await page.waitForTimeout(300);
-      const m = await checkState(page, errors, tag, theme, w, { h1: "This book is not on your shelf.", lead: "Check the link, or open the book from your shelf.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `missing-book-${size}`);
+      const m = await checkState(page, errors, tag, theme, w, { h1: "This manga is not here.", lead: "Check the link, or go to your shelf.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `missing-book-${size}`);
       check(!/Loading/.test(m.text), `${tag}: no loading words are left (${m.text.slice(0, 80)})`);
       await ctx.close();
     }

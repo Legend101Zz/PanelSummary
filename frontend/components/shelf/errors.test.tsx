@@ -19,7 +19,8 @@ describe("NotFoundScreen (the 404)", () => {
   it("says the page is not here, in the words of the frame, in one h1", () => {
     expect(count(out, /<h1[ >]/g)).toBe(1);
     expect(out).toMatch(/<h1[^>]*>This page is not here\.<\/h1>/);
-    expect(out).toContain("The link may be old, or the address may be mistyped.");
+    expect(out).toContain("The link may be old, or the manga was made private or deleted.");
+    expect(out).not.toContain("address may be mistyped");
   });
 
   it("has one way back to the shelf, a link to /, and it is the one orange control", () => {
@@ -38,19 +39,23 @@ describe("NotFoundScreen (the 404)", () => {
 });
 
 describe("notFoundLine (what is true today)", () => {
-  it("does not talk about private or deleted manga while sharing is off", () => {
+  it("does not talk about private or deleted manga while accounts are off", () => {
     expect(notFoundLine({ accounts: false, feed: false, share: false })).toBe("The link may be old, or the address may be mistyped.");
+    expect(notFoundLine({ accounts: false, feed: false, share: true })).toBe("The link may be old, or the address may be mistyped.");
   });
-  it("is the frame's sentence when sharing is on", () => {
-    expect(notFoundLine({ accounts: false, feed: false, share: true })).toBe("The link may be old, or the manga was made private or deleted.");
+  it("is the frame's sentence when accounts are on, whatever sharing says", () => {
+    expect(notFoundLine({ accounts: true, feed: false, share: false })).toBe("The link may be old, or the manga was made private or deleted.");
+    expect(notFoundLine({ accounts: true, feed: false, share: true })).toBe("The link may be old, or the manga was made private or deleted.");
   });
 });
 
 describe("BookNotFound (a book that does not exist)", () => {
   const out = renderToStaticMarkup(createElement(BookNotFound));
-  it("keeps its sentence and its way back, in the same look as the 404", () => {
+  it("keeps its way back, in the same look as the 404, with the words of a manga that is not here", () => {
     expect(out).toMatch(/<main id="main"/);
-    expect(out).toMatch(/<h1[^>]*>This book is not on your shelf\.<\/h1>/);
+    expect(out).toMatch(/<h1[^>]*>This manga is not here\.<\/h1>/);
+    expect(out).toContain("Check the link, or go to your shelf.");
+    expect(out).not.toContain("not on your shelf");
     expect(out).toMatch(/<a [^>]*href="\/"/);
     expect(out).toContain("HUH?!");
     expect(count(out, /class="[^"]*primary[^"]*"/g)).toBe(1);

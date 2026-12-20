@@ -1,6 +1,6 @@
 import { FEATURES } from "@/lib/features";
 import { Button, FeedIcon, ShelfIcon } from "@/components/ui";
-import { notFoundLine } from "@/lib/words";
+import { NOT_HERE, notFoundLine } from "@/lib/words";
 import { PageShell } from "./PageShell";
 import { StateScreen } from "./StateScreen";
 
@@ -35,21 +35,21 @@ export function NotFoundScreen() {
 }
 
 /**
- * A book that does not exist, inside the app frame of the book route (the frame is already there): the same page as the
- * 404, with its own sentences. The one orange control is the way back to the shelf.
+ * A manga that does not exist or is not for this person (a private one answers like a missing one), inside the app frame of
+ * the book route (the frame is already there): the same page as the 404, with its own sentences. The one orange control is the way back to the shelf.
  */
 export function BookNotFound() {
   return (
     <StateScreen
       word="HUH?!"
-      title="This book is not on your shelf."
+      title={NOT_HERE.title}
       actions={
         <Button href="/" variant="primary" size="lg" iconStart={<ShelfIcon size={22} />}>
           Go to my shelf
         </Button>
       }
     >
-      Check the link, or open the book from your shelf.
+      {NOT_HERE.hint}
     </StateScreen>
   );
 }

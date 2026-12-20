@@ -307,6 +307,9 @@ export interface GenerateResult {
 // Transport
 // ---------------------------------------------------------------------------
 
+/** What a failed fetch says. It names no command: only the screens that know the person runs the site add one (lib/operator.ts). */
+const OFFLINE_MESSAGE = "Can't reach PanelSummary. Try again in a minute.";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -350,7 +353,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init, credentials: "include" });
   } catch {
-    throw new ApiError("Can't reach the PanelSummary server. Check that the backend is running.", 0);
+    throw new ApiError(OFFLINE_MESSAGE, 0);
   }
   if (!response.ok) throw new ApiError(await readError(response), response.status);
   return (await response.json()) as T;
@@ -388,12 +391,18 @@ export interface Me {
   google: boolean;
   /** Whether this person may draw new manga. */
   can_make: boolean;
+  /** Whether the person may delete their own account here: not the owner account. */
+  can_delete: boolean;
 }
 
 export const getMe = () => request<Me>("/auth/me");
 /** Change the profile: only the fields given are sent. A refused field throws ApiError(422) with the reason. */
 export const updateMe = (patch: { name?: string; handle?: string; default_visibility?: "public" | "private"; welcomed?: boolean }) =>
   post<MeUser>("/auth/me", patch);
+/** Delete the signed-in person's account and their manga. `handle` is typed to confirm. The server answers 409 for the owner account and 422 for a handle that does not match. */
+export const deleteAccount = async (handle: string): Promise<void> => {
+  await post<{ ok: boolean }>("/auth/delete", { handle });
+};
 export const signOut = async (): Promise<void> => {
   await post<{ ok: boolean }>("/auth/signout");
 };
@@ -429,7 +438,7 @@ export function uploadPdf(file: File, onProgress?: (fraction: number) => void, s
         reject(new ApiError(typeof detail === "string" ? detail : `The server answered ${xhr.status}`, xhr.status));
       }
     };
-    xhr.onerror = () => reject(new ApiError("Can't reach the PanelSummary server. Check that the backend is running.", 0));
+    xhr.onerror = () => reject(new ApiError(OFFLINE_MESSAGE, 0));
     xhr.onabort = () => reject(new ApiError("Upload cancelled", 0));
     signal?.addEventListener("abort", () => xhr.abort());
     const form = new FormData();
