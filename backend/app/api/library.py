@@ -11,7 +11,7 @@ import fitz
 from bson import ObjectId
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from app import access
 from app.access import current_user
@@ -23,12 +23,6 @@ from app.settings import get_settings
 router = APIRouter()
 
 _OBJECT_ID = re.compile(r"^[0-9a-f]{24}$")
-
-
-def _check_id(value: str) -> str:
-    if not _OBJECT_ID.match(value):
-        raise HTTPException(status_code=404, detail="Not found")
-    return value
 
 
 def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User]) -> dict:
@@ -230,6 +224,8 @@ async def pdf_page(book_id: str, page_num: int, scale: float = 2.0, user: Option
 
 
 class VisibilityBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     visibility: Literal["public", "private"]
 
 

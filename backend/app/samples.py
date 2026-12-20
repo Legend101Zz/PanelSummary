@@ -24,7 +24,7 @@ from beanie import PydanticObjectId
 from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
-from app.access import is_private, is_site_owner
+from app.access import is_private, is_sample_book, is_site_owner
 from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, User, utcnow
 from app.preflight import build_preflight
 from app.settings import get_settings
@@ -93,12 +93,12 @@ async def _sample_copy(info: SampleInfo) -> LibraryBook | None:
     books = await LibraryBook.find(LibraryBook.pdf_hash == info.pdf_hash).to_list()
     ownerless = None
     for book in books:
-        if book.owner_id is None:
-            ownerless = ownerless or book
-        elif ObjectId.is_valid(book.owner_id):
-            owner = await User.get(book.owner_id)
-            if is_site_owner(owner):
-                return book
+        owner = await User.get(book.owner_id) if book.owner_id and ObjectId.is_valid(book.owner_id) else None
+        if not is_sample_book(book, owner):
+            continue
+        if book.owner_id is not None:
+            return book
+        ownerless = ownerless or book
     return ownerless
 
 
@@ -122,7 +122,8 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
     info = sample_info(sample_id)
     if info is None:
         raise KeyError(sample_id)
-    assert is_site_owner(owner), "only the site owner installs a sample"
+    if not is_site_owner(owner):  # a real check: an assert would vanish under python -O
+        raise PermissionError("only the site owner installs a sample")
     book = await _sample_copy(info)
     if book is not None:
         edition = await _find_sample_edition(str(book.id), info.understanding_hash)

@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 import httpx
+import pytest
 
 from test_preflight import _env, needs_mongo
 from helpers import api_client, make_user, owner_client, sign_in
@@ -369,16 +370,28 @@ def test_a_guest_gets_no_ids_when_the_sample_is_private(tmp_path, monkeypatch):
         from app.main import app
 
         guest = api_client(app)
+        member = api_client(app, token=await sign_in(await make_user("member")))
         ids = (await api.post("/samples/andersen")).json()
         collection = LibraryBook.get_motor_collection()
+        sample_urls = [f"/books/{ids['book_id']}", f"/editions/{ids['edition_id']}", f"/editions/{ids['edition_id']}/pages/1"]
+        for who in (guest, member):
+            for url in sample_urls:
+                assert (await who.get(url)).status_code == 200, url  # public: open to everyone
 
         await collection.update_one({}, {"$set": {"visibility": "private"}})
         for who in (guest, api):  # the answer does not depend on who asks
             assert (await who.get("/samples")).json() == [{"id": "andersen", "title": "Four Tales by Hans Christian Andersen", "installed": True}]
-        assert (await guest.get(f"/books/{ids['book_id']}")).status_code == 404
+        for who in (guest, member):  # the book, its edition and its page are all gone for them
+            for url in sample_urls:
+                assert (await who.get(url)).status_code == 404, url
+        for url in sample_urls:
+            assert (await api.get(url)).status_code == 200, url  # the site owner still reads them
 
         await collection.update_one({}, {"$set": {"visibility": "public", "owner_id": None}})  # no owner: private whatever it says
         assert "book_id" not in (await guest.get("/samples")).json()[0]
+        for who in (guest, member):
+            for url in sample_urls:
+                assert (await who.get(url)).status_code == 404, url
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -496,3 +509,20 @@ def test_seeder_makes_every_state_and_leaves_no_job_for_the_runner(tmp_path, mon
     finally:
         get_settings.cache_clear()
         db_module._client = None
+
+
+def test_only_the_site_owner_installs_whatever_python_is_run_with(monkeypatch):
+    """The check is a real one, not an assert that `python -O` would remove. It runs before any database work."""
+    from app import samples
+    from app.documents import User
+
+    monkeypatch.setenv("OWNER_EMAIL", "owner@example.test")
+    from app.settings import get_settings
+
+    get_settings.cache_clear()
+    try:
+        member = User(name="Sample Reader", email="reader@example.test", handle="sample", role="member")
+        with pytest.raises(PermissionError):
+            asyncio.run(samples.install_sample("andersen", member))
+    finally:
+        get_settings.cache_clear()

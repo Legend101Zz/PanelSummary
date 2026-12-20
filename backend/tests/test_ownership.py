@@ -5,6 +5,8 @@ Needs a MongoDB at $TEST_MONGODB_URL (throwaway database); skipped if none is re
 
 from __future__ import annotations
 
+import uuid
+
 import fitz
 
 from helpers import api_client, make_user, owner_client, run_scenario, sign_in
@@ -40,8 +42,6 @@ async def _member(**fields):
 
 async def _insert_book(owner, visibility="public", *, title="A book", pdf_hash=None, with_pdf=False, **fields):
     """A parsed book straight in the database. `with_pdf` also stores a real PDF where the app reads it."""
-    import uuid
-
     from app.documents import LibraryBook
     from app.settings import get_settings
 
@@ -584,5 +584,60 @@ def test_receipts_do_not_call_the_worker_for_a_stranger(monkeypatch, tmp_path):
             answer = await api.get(f"/editions/{edition.id}/receipts")
         assert answer.status_code == 200 and answer.json()["worker_egress"] == {"requests": 0}
         assert calls == [1]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_book_with_no_owner_belongs_to_the_site_owner_alone(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        member = await _member()
+        book = await _insert_book(None, "public", with_pdf=True)  # from before accounts: private whatever it says
+        edition = await _insert_edition(book)
+        reads = [
+            f"/books/{book.id}",
+            f"/books/{book.id}/preflight",
+            f"/books/{book.id}/pdf/info",
+            f"/books/{book.id}/pdf/page/1",
+            f"/books/{book.id}/parts",
+            f"/books/{book.id}/editions",
+            f"/editions/{edition.id}",
+            f"/editions/{edition.id}/pages/1",
+            f"/jobs/{edition.job_id}",
+            f"/editions/{edition.id}/receipts",
+        ]
+        writes = [
+            (f"/books/{book.id}/visibility", {"visibility": "private"}),
+            (f"/books/{book.id}/editions", None),
+            (f"/editions/{edition.id}/resume", None),
+            (f"/editions/{edition.id}/cancel", None),
+        ]
+        for who, token in (("guest", None), ("member", await sign_in(member))):
+            async with api_client(app, token=token) as api:
+                for url in reads:
+                    assert (await api.get(url)).status_code == 404, (who, url)
+                for url, body in writes:
+                    assert (await api.post(url, json=body)).status_code == 404, (who, url)
+        async with api_client(app, token=await sign_in(site_owner)) as api:
+            for url in reads:
+                assert (await api.get(url)).status_code == 200, url
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_visibility_body_refuses_unknown_keys(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        book = await _insert_book(site_owner, "public")
+        async with api_client(app, token=await sign_in(site_owner)) as api:
+            answer = await api.post(f"/books/{book.id}/visibility", json={"visibility": "private", "owner_id": "x"})
+        assert answer.status_code == 422
+        assert (await type(book).get(book.id)).visibility == "public"
 
     _run(monkeypatch, tmp_path, scenario)
