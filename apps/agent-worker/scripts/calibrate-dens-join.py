@@ -4,7 +4,9 @@ Track dens (v0.3, Gate 1b): joins the plan flags of scripts/calibrate-dens.ts wi
 tables of docs/v0.3/W1-writer.md ('Gate 1b: plan density'). No model call.
 
   npx tsx scripts/calibrate-dens.ts FLAGS.json NAME=RUN_DIR ...
-  python3 scripts/calibrate-dens-join.py FLAGS.json
+  python3 scripts/calibrate-dens-join.py FLAGS.json --root <scratch dir>
+
+--root is required: the scratch folder that holds v02/ and v03/ (the saved runs). There is no default.
 
 D26 (docs/v0.2/Q2a-writer-checks.md): E >= 10 flagged pages, P >= 60% hit, L >= 20 points over unflagged pages,
 C <= 25% of the judged-good pages flagged. Defect kinds: scripts/acceptance/judge/kinds.py (unchanged).
@@ -15,12 +17,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "scripts", "acceptance", "judge"))
 import kinds  # noqa: E402
 
-B = "/Volumes/Mrigesh SSD/Book-Reel-scratch"
+_a = sys.argv[1:]
+_i = _a.index("--root") if "--root" in _a else -1
+_rest = [x for j, x in enumerate(_a) if j not in (_i, _i + 1)] if _i >= 0 else _a
+if _i < 0 or _i + 1 >= len(_a) or len(_rest) != 1:
+    sys.exit("calibrate-dens-join: give FLAGS.json and the scratch folder with --root <dir>.")
+_root, _flags = _a[_i + 1], _rest[0]
+B = _root
 RUNS = {"run2": "v02/live/run2", "run3": "v02/live/run3", "run4": "v02/live/run4", "run5": "v02/live/run5", "run6": "v02/live/run6",
         "run8": "v02/live/run8", "fj": "v02/final-journey", "fj2": "v02/final-journey-2", "v01": "v02/v01-holdout",
         "tt": "v03/gate1-tuning/two-tale", "tt1b": "v03/gate1-tuning/two-tale-1b", "js1b": "v03/gate1-tuning/justso-1b"}
 CRIT = ["legibility", "reading_flow", "speaker_attribution", "continuity", "variety", "page_turn", "fidelity", "beat_without_prose_wall"]
-flags = {(r["run"], r["page"]): r for r in json.load(open(sys.argv[1]))}
+flags = {(r["run"], r["page"]): r for r in json.load(open(_flags))}
 HITK = ["label_clutter", "plan_overload", "claim_not_stated"]
 
 

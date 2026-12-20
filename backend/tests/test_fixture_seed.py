@@ -436,8 +436,40 @@ def test_a_copy_of_a_pdf_with_extra_bytes_is_a_second_book_with_its_own_hash(see
         _drop(db_name)
 
 
-def test_fixture_files_hold_no_machine_path():
+# The repository is public: no script may name a machine path (it would carry a person's folder name). Every file under
+# these two folders is scanned. A file may hold such a path only where it is a list of paths to REFUSE; each is named here
+# with its reason, and the test below fails when an entry no longer holds one (so the list cannot go stale).
+SCANNED_SCRIPT_DIRS = ("scripts", "apps/agent-worker/scripts")
+MACHINE_PATHS = (b"/Volumes/", b"/Users/")
+ALLOWED_MACHINE_PATHS = {
+    "scripts/fixtures/export_sample.py": "its FORBIDDEN tuple is the list of paths the sample export refuses to write",
+}
+
+
+def _script_files(repo: Path):
+    for rel in SCANNED_SCRIPT_DIRS:
+        for root, dirs, files in os.walk(repo / rel):
+            dirs[:] = [d for d in dirs if d not in ("node_modules", "__pycache__")]
+            for name in files:
+                yield Path(root) / name
+
+
+def _holds_machine_path(path: Path) -> bool:
+    data = path.read_bytes()
+    return any(pattern in data for pattern in MACHINE_PATHS)
+
+
+def test_scripts_hold_no_machine_path():
     repo = Path(__file__).resolve().parents[2]
-    for rel in ("scripts/fixtures/seed_states.py", "scripts/fixtures/README.md"):
-        text = (repo / rel).read_text()
-        assert "/Volumes/" not in text and "/Users/" not in text, rel
+    files = list(_script_files(repo))
+    assert len(files) > 50, "the scan found too few files: is it looking in the right place?"
+    found = sorted(path.relative_to(repo).as_posix() for path in files if _holds_machine_path(path))
+    assert [rel for rel in found if rel not in ALLOWED_MACHINE_PATHS] == []
+
+
+def test_the_machine_path_allow_list_is_not_stale():
+    repo = Path(__file__).resolve().parents[2]
+    for rel, reason in ALLOWED_MACHINE_PATHS.items():
+        assert reason
+        assert (repo / rel).is_file(), f"{rel} is allow-listed but gone"
+        assert _holds_machine_path(repo / rel), f"{rel} is allow-listed but holds no machine path: remove it from the list"

@@ -1,7 +1,9 @@
 /**
  * Offline calibration of the Q2b checks (no model calls, no spend).
  *
- *   tsx scripts/calibrate-q2b.ts [--root "/Volumes/Mrigesh SSD/Book-Reel-scratch"] [--json out.json]
+ *   tsx scripts/calibrate-q2b.ts --root <scratch dir> [--json out.json]
+ *
+ * --root is required: the scratch folder that holds launch/ and acceptance/ (the saved runs). There is no default.
  *
  * Replays three things over every saved run that has an understanding, a plan, the unit
  * texts, the accepted page specs and a judge panel (10 launch runs + acceptance run 8):
@@ -41,7 +43,11 @@ const opt = (name: string, fallback: string) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
-const ROOT = opt("root", "/Volumes/Mrigesh SSD/Book-Reel-scratch");
+const ROOT = opt("root", "");
+if (!ROOT) {
+  console.error("calibrate-q2b: give the scratch folder with --root <dir>.");
+  process.exit(1);
+}
 const JSON_OUT = opt("json", "");
 
 const RUNS: Array<{ name: string; dir: string; judgments: string }> = [

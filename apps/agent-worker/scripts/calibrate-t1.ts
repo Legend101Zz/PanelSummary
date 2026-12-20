@@ -1,7 +1,9 @@
 /**
  * Offline calibration of the T1 checks (no model calls).
  *
- *   tsx scripts/calibrate-t1.ts [--root /Volumes/Mrigesh\ SSD/Book-Reel-scratch/acceptance] [--runs run8,run6,run4] [--json out.json]
+ *   tsx scripts/calibrate-t1.ts --root <acceptance dir> [--runs run8,run6,run4] [--json out.json]
+ *
+ * --root is required: the folder that holds the saved acceptance runs (run8, run6, run4). There is no default.
  *
  * Replays the new checks over saved acceptance runs (per run: understanding.json,
  * plan.json, units.json, judge/page-NN.json, judge-scores.json) and compares the
@@ -35,7 +37,11 @@ const opt = (name: string, fallback: string) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
-const ROOT = opt("root", "/Volumes/Mrigesh SSD/Book-Reel-scratch/acceptance");
+const ROOT = opt("root", "");
+if (!ROOT) {
+  console.error("calibrate-t1: give the acceptance folder with --root <dir>.");
+  process.exit(1);
+}
 const RUNS = opt("runs", "run8,run6,run4").split(",");
 const JSON_OUT = opt("json", "");
 

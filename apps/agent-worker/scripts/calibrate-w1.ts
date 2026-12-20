@@ -4,7 +4,9 @@
  * (the Python join in the track notes, docs/v0.3/W1-writer.md) joins the flags with the judges.
  * No model call, no spend.
  *
- *   tsx scripts/calibrate-w1.ts OUT.json [NAME=RUN_DIR ...]
+ *   tsx scripts/calibrate-w1.ts --root <scratch dir> OUT.json [NAME=RUN_DIR ...]
+ *
+ * --root is required: the scratch folder that holds v02/ (the saved v0.2 runs). There is no default.
  *
  * RUN_DIR holds export/{understanding,plan,units}.json and export/judge/page-NN.json.
  */
@@ -18,13 +20,20 @@ import { mangaPageGoal, pageIssues } from "../src/goals/manga-page.js";
 import { planPlaceIssues } from "../src/goals/places.js";
 import { quoteClippedIssues } from "../src/goals/repair-once.js";
 
-const V = "/Volumes/Mrigesh SSD/Book-Reel-scratch/v02";
+const argv = process.argv.slice(2);
+const rootAt = argv.indexOf("--root");
+const root = rootAt >= 0 ? argv[rootAt + 1] : undefined;
+if (!root || root.startsWith("--")) {
+  console.error("calibrate-w1: give the scratch folder with --root <dir>.");
+  process.exit(1);
+}
+const V = path.join(root, "v02");
 const DEFAULT: [string, string][] = [
   ["run2", `${V}/live/run2`], ["run3", `${V}/live/run3`], ["run4", `${V}/live/run4`], ["run5", `${V}/live/run5`],
   ["run6", `${V}/live/run6`], ["run8", `${V}/live/run8`], ["fj", `${V}/final-journey`], ["fj2", `${V}/final-journey-2`], ["v01", `${V}/v01-holdout`],
 ];
 
-const [outFile, ...args] = process.argv.slice(2);
+const [outFile, ...args] = argv.filter((_, j) => j !== rootAt && j !== rootAt + 1);
 const sets = args.length ? args.map((a): [string, string] => [a.split("=")[0], a.split("=")[1]]) : DEFAULT;
 const rows: unknown[] = [];
 
