@@ -2,7 +2,8 @@
 
 import { Button, Notice, PlusIcon, RetryIcon, Sfx, StatusLine, CheckIcon, ProblemIcon } from "@/components/ui";
 import type { ServerStatus } from "@/lib/api";
-import { EMPTY_SHELF_HEADING, EMPTY_SHELF_LINE, EMPTY_SHELF_LINE_SHORT, limitsSentence, workerStatusLine } from "@/lib/words";
+import { useOperatorHints } from "@/lib/operator";
+import { EMPTY_SHELF_HEADING, EMPTY_SHELF_LINE, EMPTY_SHELF_LINE_SHORT, FIRST_RUN_KEY, limitsSentence, workerStatusLine } from "@/lib/words";
 import { OfflineGate } from "./OfflineGate";
 import { SampleCard } from "./SampleCard";
 import { Plank, ShelfLabel, StandFrame } from "./Stand";
@@ -16,7 +17,7 @@ import styles from "./shelf.module.css";
  * orange action "Make your own manga" (to /upload). A quiet "Or read the sample first" while the feed does not exist.
  * On a desktop the words stand on the shelf beside the slot; on a phone they come before the stand.
  */
-export function FirstRun({ status, onRefresh }: { status: ServerStatus | null | undefined; onRefresh: () => void }) {
+export function FirstRun({ status, onRefresh, canMake }: { status: ServerStatus | null | undefined; onRefresh: () => void; /** The person is the maker: only then does the shelf offer the orange "Make your own manga". */ canMake: boolean }) {
   const sample = useSample();
   return (
     <main id="main" className={styles.emptyMain}>
@@ -27,9 +28,11 @@ export function FirstRun({ status, onRefresh }: { status: ServerStatus | null | 
       <div className={styles.emptyIntro}>
         <p className={styles.emptyHeading}>{EMPTY_SHELF_HEADING}</p>
         <p className={styles.emptyLine}>{EMPTY_SHELF_LINE_SHORT}</p>
-        <Button href="/upload" variant="primary" fullWidth iconStart={<PlusIcon size={20} />}>
-          Make your own manga
-        </Button>
+        {canMake ? (
+          <Button href="/upload" variant="primary" fullWidth iconStart={<PlusIcon size={20} />}>
+            Make your own manga
+          </Button>
+        ) : null}
         <SampleCard sample={sample} />
       </div>
       <StandFrame>
@@ -53,9 +56,11 @@ export function FirstRun({ status, onRefresh }: { status: ServerStatus | null | 
               <div className={styles.emptyWords}>
                 <p className={styles.emptyHeading}>{EMPTY_SHELF_HEADING}</p>
                 <p className={styles.emptyLine}>{EMPTY_SHELF_LINE}</p>
-                <Button href="/upload" variant="primary" size="lg" iconStart={<PlusIcon size={22} />}>
-                  Make your own manga
-                </Button>
+                {canMake ? (
+                  <Button href="/upload" variant="primary" size="lg" iconStart={<PlusIcon size={22} />}>
+                    Make your own manga
+                  </Button>
+                ) : null}
                 <SampleCard sample={sample} />
               </div>
             </div>
@@ -69,7 +74,11 @@ export function FirstRun({ status, onRefresh }: { status: ServerStatus | null | 
 
 /** One line: the server, the job runner and the key. A full block only for "no key"; "not reachable" is the offline band. */
 function StatusSummary({ status, onRefresh }: { status: ServerStatus | undefined; onRefresh: () => void }) {
+  // where the key lives is for the person who runs the site
+  const hints = useOperatorHints();
   if (status === undefined) return <StatusLine tone="wait">Checking the PanelSummary server</StatusLine>;
+  // the reduced answer (anyone but the site owner) has no runner and no worker: there is nothing of the server's inside to say
+  if (!status.runner || !status.worker) return null;
   const items: { ok: boolean; text: string }[] = [
     { ok: true, text: "PanelSummary server reachable" },
     { ok: status.runner.running, text: status.runner.running ? "Job runner running" : "Job runner not running" },
@@ -85,10 +94,10 @@ function StatusSummary({ status, onRefresh }: { status: ServerStatus | undefined
           </li>
         ))}
       </ul>
-      {status.worker.reachable && !status.worker.key_set && !status.worker.replay ? (
+      {hints && status.worker.reachable && !status.worker.key_set && !status.worker.replay ? (
         <div className={styles.block}>
-          <Notice tone="needs" role="alert" title="PanelSummary has no MiniMax key.">
-            Put MINIMAX_API_KEY in backend/.env, or in the macOS Keychain item minimax_api_key. Then run ./stop.sh and ./start.sh.
+          <Notice tone="needs" role="alert" title={FIRST_RUN_KEY.title}>
+            {FIRST_RUN_KEY.body}
           </Notice>
           <Button variant="secondary" size="sm" iconStart={<RetryIcon size={20} />} onClick={onRefresh}>
             Check again

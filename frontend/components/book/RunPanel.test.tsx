@@ -22,6 +22,7 @@ const BOOK: BookDetail = {
   parser: "pymupdf",
   parse_job_id: null,
   created_at: "2026-12-18T00:00:00Z",
+  owner_handle: "sample_owner", visibility: "public", mine: true, can_edit: true, can_make: true, can_see_source: true,
   sections: [],
 };
 
@@ -266,6 +267,50 @@ describe("runLiveLine (the page's one polite live region)", () => {
     expect(panel("stopped", edition("cancelled", [A, A, P, P]))).toContain(EMPTY_PAID_LINE);
     for (const other of ['<span role="status"></span>', '<span role="status" class="x"></span>', '<div role="status" class="x"></div>', `<span role="status" class="${paidStyles.line}"></span>`]) {
       expect(other.split(EMPTY_PAID_LINE).join("")).toContain('role="status"');
+    }
+  });
+});
+
+describe("Keep private in the run panel (B3BookFinishedPhone, B4ShareBook)", () => {
+  const KP = createElement("div", { "data-kp": "" }, "Keep private");
+  it("finished: right after the read button and before the run summary", () => {
+    const html = panel("finished", edition("complete", [A, A], { finished_at: "2026-12-18T00:12:00Z" }), { canRead: true, keepPrivate: KP });
+    const read = html.indexOf("Start reading");
+    const kp = html.indexOf("data-kp");
+    const summary = html.indexOf("Took ");
+    expect(read).toBeGreaterThan(-1);
+    expect(kp).toBeGreaterThan(read);
+    expect(summary).toBeGreaterThan(kp);
+  });
+  it("finished with a saved place: Continue from page N, its hint, then Keep private, then the summary", () => {
+    const html = panel("finished", edition("complete", [A, A], { finished_at: "2026-12-18T00:12:00Z" }), {
+      canRead: true,
+      readLabel: "Continue from page 2",
+      readHint: "Your place is saved in this browser only.",
+      keepPrivate: KP,
+    });
+    const read = html.indexOf("Continue from page 2");
+    const hint = html.indexOf("Your place is saved in this browser only.");
+    const kp = html.indexOf("data-kp");
+    const summary = html.indexOf("Took ");
+    expect(read).toBeGreaterThan(-1);
+    expect(hint).toBeGreaterThan(read);
+    expect(kp).toBeGreaterThan(hint);
+    expect(summary).toBeGreaterThan(kp);
+  });
+  it("finished on a phone (the read button is in the bar): it is the first thing in the body, before the summary", () => {
+    const html = panel("finished", edition("complete", [A, A], { finished_at: "2026-12-18T00:12:00Z" }), { canRead: true, narrow: true, keepPrivate: KP });
+    expect(html.indexOf("data-kp")).toBeGreaterThan(-1);
+    expect(html.indexOf("data-kp")).toBeLessThan(html.indexOf("Took "));
+  });
+  it("is not drawn by the panel in any other state (the page puts it there for partial, and it is not shown while drawing, stopped or failed)", () => {
+    for (const [state, e] of [
+      ["drawing", edition("drawing", [A, D, P])],
+      ["stopped", edition("cancelled", [A, P, P])],
+      ["partial", edition("completed_with_failures", [A, F])],
+      ["run-failed", edition("failed", [])],
+    ] as [RunState, EditionDetail][]) {
+      expect(panel(state, e, { keepPrivate: KP }), state).not.toContain("data-kp");
     }
   });
 });

@@ -187,8 +187,12 @@ async def preflight(
 
     With ``section_ids`` or ``page_from`` and ``page_to`` the numbers are those of that scope
     (D19: the limits apply to the scope). Without them the numbers are those of the whole book.
+
+    For the book's editors only: the estimate is the maker's, a reader is told nothing of it (404, like the PDF).
     """
     book = await access.book_for_read(book_id, user)
+    if not access.can_edit(book, user):
+        raise HTTPException(status_code=404, detail="Not found")
     if book.status != "parsed":
         raise HTTPException(status_code=409, detail="The book is not parsed yet, so it cannot be measured")
     if section_ids is None and page_from is None and page_to is None:

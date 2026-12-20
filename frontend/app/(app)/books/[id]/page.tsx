@@ -29,9 +29,10 @@ import {
 import { useMedia, useNow, usePoll } from "@/lib/hooks";
 import { continuePage, readPosition } from "@/lib/position";
 import { readReviewPlan } from "@/lib/prefs";
-import { PAID_AGAIN, readButton } from "@/lib/words";
+import { useOperatorHints } from "@/lib/operator";
+import { PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton } from "@/lib/words";
 import { BottomBar, Button, Notice, PaidButton, PencilIcon, Skeleton, StepList, TextLink } from "@/components/ui";
-import { BookHero, type HeroState } from "@/components/book/BookHero";
+import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
 import { ChoiceTotals, ChooseSections } from "@/components/book/ChooseSections";
 import { EstimateCard, UnreadableCard } from "@/components/book/EstimateCard";
@@ -41,6 +42,9 @@ import { ContinueNext, PartsList } from "@/components/book/Parts";
 import { About, Contents } from "@/components/book/ContentsAbout";
 import { RunPanel, runLiveLine, type Pending, type RunState } from "@/components/book/RunPanel";
 import { PhoneBarContent } from "@/components/book/PhoneBarContent";
+import { KeepPrivate } from "@/components/book/KeepPrivate";
+import { VisitorBook } from "@/components/book/VisitorBook";
+import { bookView } from "@/components/shelf/views";
 import { BookNotFound } from "@/components/shelf/NotFoundScreen";
 import { phoneBar } from "@/components/book/phoneBar";
 import { bookPageState } from "@/components/book/pageState";
@@ -64,6 +68,8 @@ export default function BookPage() {
   const { id: bookId } = useParams<{ id: string }>();
   // A phone: 820 px and below, where the app shows its tab bar (the phone layout of the design).
   const narrow = useMedia("(max-width: 820px)");
+  // only the person who runs the site is told to check the server
+  const hints = useOperatorHints();
   const [book, setBook] = useState<BookDetail | null>(null);
   const [edition, setEdition] = useState<EditionDetail | null>(null);
   const [editionsLoaded, setEditionsLoaded] = useState(false);
@@ -149,7 +155,8 @@ export default function BookPage() {
   }, [active]);
 
   // ---- estimate (A) and scope (6A) ------------------------------------------------
-  const needsPreflight = book?.status === "parsed" && editionsLoaded && !edition;
+  // The estimate is the maker's: nobody who may not edit the book asks for it (the server answers them 404).
+  const needsPreflight = book?.status === "parsed" && book.can_edit && editionsLoaded && !edition;
   useEffect(() => {
     if (!needsPreflight || whole !== undefined) return;
     let live = true;
@@ -209,7 +216,7 @@ export default function BookPage() {
   }, [bookId, partsKey]);
 
   // ---- after the run ---------------------------------------------------------
-  const terminalWithResult = edition?.status === "complete" || edition?.status === "completed_with_failures";
+  const terminalWithResult = (edition?.status === "complete" || edition?.status === "completed_with_failures") && !!book?.can_edit;
   useEffect(() => {
     if (!terminalWithResult || resultPreflight || !edition) return;
     let live = true;
@@ -292,7 +299,7 @@ export default function BookPage() {
       const offline = e instanceof ApiError && e.status === 0;
       setContinueRefusal(
         offline
-          ? "Can’t reach the PanelSummary server. Check that it is running, then try again."
+          ? bookOfflineLine(hints)
           : `${reason} Nothing was started and nothing was spent. Choose other sections and try again.`.trim(),
       );
     } finally {
@@ -351,9 +358,7 @@ export default function BookPage() {
         </div>
         <div className={styles.loadError}>
           <Notice tone="needs" role="alert" title="The book could not be loaded.">
-            {loadError.offline
-              ? "Can’t reach the PanelSummary server. Check that it is running (./start.sh), then try again."
-              : "Check that the PanelSummary server is running (./start.sh), then try again."}
+            {loadError.offline ? bookOfflineLine(hints) : bookLoadErrorLine(hints)}
           </Notice>
           <div className={styles.actions}>
             <Button variant="primary" size="md" onClick={() => { setLoadError(null); loadBook(); loadEdition().catch(() => setEditionsLoaded(true)); }}>
@@ -365,6 +370,15 @@ export default function BookPage() {
     );
   }
   if (!book) return <BookSkeleton />;
+
+  // ---- who is looking ------------------------------------------------------------------------------------------
+  // Only the maker has the making controls. A reader gets the reader's page, and an owner who may edit but not make (cannot
+  // happen yet) that page plus Keep private.
+  const kind = bookView(book);
+  const keepPrivate = <KeepPrivate book={book} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} />;
+  if (kind !== "maker") {
+    return <VisitorBook bookId={bookId} book={book} edition={edition} coverSvg={coverSvg} lastRead={lastRead} parts={parts} keepPrivate={kind === "owner-no-make" ? keepPrivate : undefined} />;
+  }
 
   // ---- derived ---------------------------------------------------------------------
   const acceptedCount = edition?.pages.filter((p) => p.status === "accepted").length ?? 0;
@@ -477,6 +491,7 @@ export default function BookPage() {
         wholeBlocked={wholeBlocked && scope === null}
         chooserOpen={chooserOpen}
         refusal={refusal}
+        keepPrivate={keepPrivate}
         button={bar.generate === "body" ? generateButton : null}
         chooser={chooserOpen ? <ChooseSections book={book} choice={choice} onChange={setChoice} wholeBlocked={wholeBlocked} /> : null}
         // a phone: the live total sits in the bottom bar above Generate (2b phone), not in the body
@@ -514,6 +529,7 @@ export default function BookPage() {
         onStop={stop}
         onResume={() => resume("resume")}
         onRetry={() => resume("retry")}
+        keepPrivate={keepPrivate}
       />
     );
   }
@@ -550,8 +566,10 @@ export default function BookPage() {
       <p className="sr-only" role="status">
         {liveLine}
       </p>
-      <BookHero book={book} edition={edition} state={pageState} coverSvg={coverSvg}>
+      <BookHero book={book} edition={edition} state={pageState} coverSvg={coverSvg} madeBy={heroMadeBy(book)}>
         {body}
+        {/* Keep private sits where the frames put it: under Generate (before, choose: EstimateCard) and right after the read button, before the run summary (finished: RunPanel). Partial has it last, after the retry estimate. Not while drawing, in the plan review, stopped or failed. */}
+        {pageState === "partial" ? keepPrivate : null}
         {edition && !awaiting && parts && showParts(parts.parts) ? <PartsList bookId={bookId} parts={parts} /> : null}
         {edition && !awaiting && !active && parts?.can_continue ? (
           <ContinueNext bookId={bookId} parts={parts} pending={continuing} refusal={continueRefusal} narrow={narrow} onContinue={continueWith} />
@@ -576,7 +594,7 @@ export default function BookPage() {
       ) : null}
 
       <div className={styles.lower}>
-        <Contents bookId={bookId} book={book} edition={edition} parts={parts} />
+        <Contents bookId={bookId} book={book} edition={edition} parts={parts} canSeeSource={book.can_see_source} />
         {edition && !active && !awaiting && edition.pages_accepted + edition.pages_failed > 0 ? <About edition={edition} /> : null}
       </div>
 

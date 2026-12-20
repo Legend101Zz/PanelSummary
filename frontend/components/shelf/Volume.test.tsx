@@ -23,6 +23,7 @@ function book(over: Partial<LibraryBook> = {}, ed: EditionSummary | null = null)
     parser: "pymupdf",
     parse_job_id: null,
     created_at: "2026-12-18T00:00:00Z",
+    owner_handle: "sample_owner", visibility: "public", mine: true, can_edit: true, can_make: true, can_see_source: true,
     latest_edition: ed,
     ...over,
   };
@@ -202,5 +203,28 @@ describe("Volume", () => {
   it("takes a roving tab index", () => {
     const html = renderToStaticMarkup(createElement(Volume, { book: BOOKS.finished, onPick: () => undefined, tabIndex: -1 }));
     expect(attr(buttonTag(html), "tabindex")).toBe("-1");
+  });
+});
+
+describe("a private book on the spine", () => {
+  const priv = (b: LibraryBook): LibraryBook => ({ ...b, visibility: "private" });
+
+  it("says Private. in its accessible name, before the pick-up hint, and only then", () => {
+    for (const state of Object.keys(BOOKS) as SpineState[]) {
+      const name = spineLabel(priv(BOOKS[state]));
+      expect(name).toContain(" Private. Press Enter to pick up.");
+      expect(spineLabel(BOOKS[state])).not.toContain("Private");
+      expect(attr(buttonTag(render(priv(BOOKS[state]))), "aria-label")).toBe(name);
+    }
+  });
+
+  it("draws a padlock in the foot of the spine, hidden from assistive technology", () => {
+    const html = render(priv(BOOKS.finished));
+    expect(html).toMatch(/<svg[^>]*aria-hidden="true"[^>]*data-private=""|<svg[^>]*data-private=""[^>]*aria-hidden="true"/);
+    expect(html.indexOf("data-private")).toBeGreaterThan(html.indexOf('class="' + (html.match(/class="([^"]*foot[^"]*)"/i)?.[1] ?? "")));
+  });
+
+  it("a public book has no padlock", () => {
+    for (const state of Object.keys(BOOKS) as SpineState[]) expect(render(BOOKS[state])).not.toContain("data-private");
   });
 });

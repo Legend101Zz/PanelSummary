@@ -157,6 +157,8 @@
 .line { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
 .notice { align-self: stretch; }
 .actions { display: contents; }
+/* Keep private, under the actions of a finished volume of your own */
+.keepPrivate { align-self: stretch; padding-top: 12px; border-top: var(--app-border) dashed var(--app-line); }
 /* "Press again to resume drawing." under the actions, after a refused press. While Resume drawing is offered the box keeps
    the line's room: its ::before holds the same words, hidden, in the same type, so it wraps exactly as the line will at any
    width; the line sits on top of it. With no Resume drawing the box takes no room, but stays in the tree (a live region). */

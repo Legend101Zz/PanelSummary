@@ -75,9 +75,16 @@ made from:
 Run the acceptance journey against it. The `--replay` flag changes only two checks: the receipts must say
 provider `replay`, and the worker egress list must be empty.
 
+Since step 2 only the owner can upload and draw, so the journey needs the owner's session. Start the stack with
+`OWNER_EMAIL=owner@example.test` (see the README), then make the session file from `backend/` with the API's own
+database settings, and pass it. Use `localhost` in both addresses: the session cookie belongs to that host.
+
 ```sh
+(cd backend && DEV_SESSIONS=1 MONGODB_URL=mongodb://127.0.0.1:27018 DB_NAME=<the stack's database> \
+  .venv/bin/python -m app.dev_session owner --out ../.dev/owner-session.json)
 node scripts/acceptance/journey.mjs --pdf scripts/acceptance/books/happy-prince-two-tales.pdf \
-  --out OUT --full --replay --web http://127.0.0.1:3100 --api http://127.0.0.1:8000
+  --out OUT --full --replay --session-file .dev/owner-session.json \
+  --web http://localhost:3100 --api http://localhost:8000
 ```
 
 ## Options

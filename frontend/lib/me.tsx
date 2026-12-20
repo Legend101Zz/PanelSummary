@@ -10,16 +10,18 @@ export type MeData = {
   signup: "owner" | "open";
   google: boolean;
   canMake: boolean;
+  /** The person may delete their own account here: a signed-in member, never the owner account. */
+  canDelete: boolean;
 };
 export type MeState = MeData & { refresh: () => Promise<void> };
 
-const LOADING: MeData = { status: "loading", user: null, signup: "owner", google: false, canMake: false };
+const LOADING: MeData = { status: "loading", user: null, signup: "owner", google: false, canMake: false, canDelete: false };
 
 /** Ask the server once. Never throws: a failed load is `offline` with no user. */
 export async function loadMe(): Promise<MeData> {
   try {
     const me = await getMe();
-    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make };
+    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make, canDelete: me.can_delete === true };
   } catch {
     return { ...LOADING, status: "offline" };
   }

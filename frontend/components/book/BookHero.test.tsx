@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookDetail, EditionDetail, EditionPageSummary, EditionStatus } from "@/lib/api";
-import { BookHero, type HeroState } from "./BookHero";
+import { BookHero, heroMadeBy, type HeroState } from "./BookHero";
 import { softHyphens } from "./Volume";
 
 function book(over: Partial<BookDetail> = {}): BookDetail {
@@ -18,6 +18,7 @@ function book(over: Partial<BookDetail> = {}): BookDetail {
     parser: "pymupdf",
     parse_job_id: null,
     created_at: "2026-12-18T00:00:00Z",
+    owner_handle: "sample_owner", visibility: "public", mine: true, can_edit: true, can_make: true, can_see_source: true,
     sections: [],
     ...over,
   };
@@ -122,5 +123,30 @@ describe("softHyphens (the lettering on the volume)", () => {
   });
   it("leaves short words alone", () => {
     expect(softHyphens("The Happy Prince and Other Tales")).toBe("The Happy Prince and Other Tales");
+  });
+});
+
+describe("BookHero made-by on the maker page (the page passes heroMadeBy(book))", () => {
+  const maker = (b: BookDetail) => renderToStaticMarkup(createElement(BookHero, { book: b, edition: null, state: "before", coverSvg: null, madeBy: heroMadeBy(b) }));
+
+  it("a book the person made says made by you", () => {
+    const html = maker(book({ mine: true }));
+    expect(heroMadeBy(book({ mine: true }))).toBeUndefined();
+    expect(html).toContain("made by you");
+    expect(html).not.toContain("@sample_owner");
+  });
+
+  it("a book the person did not make (the site owner on a member's book) says made by @handle, never by you", () => {
+    const b = book({ mine: false, owner_handle: "sample" });
+    expect(heroMadeBy(b)).toEqual({ handle: "sample" });
+    const html = maker(b);
+    expect(html).toContain("Book by Hans Christian Andersen · made by @sample");
+    expect(html).not.toMatch(/made by you/i);
+  });
+
+  it("without an author it still names the maker, and never says you", () => {
+    const html = maker(book({ mine: false, owner_handle: "sample", author: "" }));
+    expect(html).toContain("Made by @sample");
+    expect(html).not.toMatch(/by you/i);
   });
 });

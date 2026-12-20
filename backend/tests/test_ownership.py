@@ -685,8 +685,10 @@ def test_the_shelf_list_hides_what_the_reduced_views_hide(monkeypatch, tmp_path)
             (shown,) = [b for b in answer.json() if b["id"] == str(book.id)]
             return shown
 
-        for who, token in (("guest", None), ("member", await sign_in(member))):
-            for scope in ("public",):  # "mine" is empty for both: a guest has no shelf, the book is not the member's
+        # A guest has no shelf of their own, so a guest asking for "mine" gets the public list (access.books_for). A
+        # member's "mine" holds only the member's own books: the site owner's public book is not in it.
+        for who, token, scopes in (("guest", None, ("public", "mine")), ("member", await sign_in(member), ("public",))):
+            for scope in scopes:
                 shown = await shelf(token, scope)
                 latest = shown["latest_edition"]
                 assert latest["provider_stop"] is None, (who, scope)
@@ -696,6 +698,11 @@ def test_the_shelf_list_hides_what_the_reduced_views_hide(monkeypatch, tmp_path)
                 assert set(latest) == {"id", "status", "page_total", "pages_accepted", "pages_failed", "provider_stop"}, (who, scope)
                 assert not {"totals", "policy", "timings", "events", "draw_estimate_usd"} & set(shown), (who, scope)
                 assert "0.42" not in str(shown) and "the key was refused" not in str(shown) and "the drawing broke" not in str(shown), (who, scope)
+
+        async with api_client(app, token=await sign_in(member)) as api:
+            assert (await api.get("/books", params={"scope": "mine"})).json() == []
+        async with api_client(app) as api:  # the guest's "mine" is the same list as "public"
+            assert (await api.get("/books", params={"scope": "mine"})).json() == (await api.get("/books", params={"scope": "public"})).json()
 
         token = await sign_in(site_owner)
         for scope in ("public", "mine"):

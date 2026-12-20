@@ -1,9 +1,10 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookStatus, LibraryBook } from "@/lib/api";
 import { SHELF_LOAD_ERROR, limitsSentence } from "@/lib/words";
-import { ShelfView } from "./ShelfScreen";
+import { PublicShelf, ShelfView } from "./ShelfScreen";
 
 const BOOK: LibraryBook = {
   id: "a",
@@ -17,6 +18,7 @@ const BOOK: LibraryBook = {
   parser: "pymupdf",
   parse_job_id: null,
   created_at: "2026-12-18T00:00:00Z",
+  owner_handle: "sample_owner", visibility: "public", mine: true, can_edit: true, can_make: true, can_see_source: true,
   latest_edition: { id: "e", status: "complete", page_total: 18, pages_accepted: 18 },
 };
 
@@ -53,5 +55,84 @@ describe("ShelfView when the shelf could not be loaded", () => {
     for (const arrow of ["←", "→", "↑", "↓"]) expect(html).toContain(`>${arrow}</kbd>`);
     expect(html).toContain('data-stop="a"');
     expect(html).toContain("Try again");
+  });
+});
+
+describe("PublicShelf: the shelf of a person who cannot make manga", () => {
+  const reader = (b: LibraryBook): LibraryBook => ({ ...b, mine: false, can_edit: false, can_make: false, can_see_source: false });
+  const stopped = reader({ ...BOOK, id: "stopped", title: "Stopped Tales", latest_edition: { id: "e2", status: "failed", page_total: 18, pages_accepted: 5, provider_stop: { code: "PROVIDER_LIMIT" } } });
+  const shelf = (books: LibraryBook[] | null, signedIn = false, error: { message: string; offline: boolean } | null = null) =>
+    unescape(renderToStaticMarkup(createElement(PublicShelf, { books, error, signedIn, onRetry: () => undefined, onPick: () => undefined })));
+
+  it("a guest: one stand titled Public manga with the public volumes", () => {
+    const html = shelf([reader(BOOK), stopped]);
+    expect(html).toContain(">Public manga</h1>");
+    expect(html.match(/Public manga/g)?.length).toBeGreaterThanOrEqual(2); // the heading and the plate of the stand
+    expect(html).toContain("Four Tales");
+    expect(html).toContain("Stopped Tales");
+    expect(html).not.toContain("Made by you");
+    expect(html.match(/data-stand=/g)).toHaveLength(1);
+  });
+
+  it("has no Add a book, no link to /upload, no limits line and no intro about volumes made by you", () => {
+    const html = shelf([reader(BOOK)]);
+    expect(html).not.toContain("Add a book");
+    expect(html).not.toContain("/upload");
+    expect(html).not.toContain(limitsSentence());
+    expect(html).not.toContain("made by you");
+    expect(html).not.toContain("Making your own manga opens soon.");
+  });
+
+  it("a signed-in member with no books: the page is My shelf, with the line that making opens soon, above the public stand", () => {
+    const html = shelf([reader(BOOK)], true);
+    expect(html).toContain(">My shelf</h1>");
+    expect(html).toContain("Making your own manga opens soon.");
+    expect(html).toContain("Public manga");
+    expect(html.indexOf("Making your own manga opens soon.")).toBeLessThan(html.indexOf("data-stand="));
+  });
+
+  it("no public books: the stand says No manga to read yet.", () => {
+    const html = shelf([]);
+    expect(html).toContain("No manga to read yet.");
+    expect(html).toContain("Public manga");
+    expect(html).not.toContain("Pick up a volume");
+  });
+
+  it("a spine says nothing of why a run stopped (the shelf carries only a code, and none is shown)", () => {
+    const html = shelf([stopped]);
+    expect(html).not.toMatch(/MiniMax|plan ran out|refused the key|stopped with an error|PROVIDER/);
+  });
+
+  it("no word of making anywhere on it", () => {
+    const html = shelf([reader(BOOK), stopped]);
+    expect(html).not.toMatch(/Resume drawing|Generate manga|Retry failed pages|Start drawing|Make your own manga/);
+  });
+
+  it("the load error still shows, with the offline band when the server cannot be reached", () => {
+    expect(shelf(null, false, { message: SHELF_LOAD_ERROR, offline: false })).toContain(SHELF_LOAD_ERROR);
+  });
+});
+
+describe("ShelfView for the maker keeps its own controls", () => {
+  it("the Add a book button, the slot and the limits stay; a view with canAdd off has none of them", () => {
+    const maker = unescape(view([BOOK], null));
+    expect(maker).toContain("Add a book");
+    expect(maker).toContain(limitsSentence());
+    const noAdd = unescape(renderToStaticMarkup(createElement(ShelfView, { books: [BOOK], error: null, canAdd: false, onRetry: () => undefined, onPick: () => undefined })));
+    expect(noAdd).not.toContain("Add a book");
+    expect(noAdd).not.toContain('href="/upload"');
+  });
+});
+
+describe("the member's line stays on a phone", () => {
+  it("is not the .intro paragraph that the phone layout hides, and the phone styles keep it", () => {
+    const css = readFileSync(new URL("./shelf.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const phone = css.slice(css.indexOf("@media (max-width: 820px)"));
+    const hidden = phone.match(/([^{}]*)\{\s*display:\s*none;?\s*\}/g) ?? [];
+    expect(hidden.join(" ")).not.toContain("soonLine");
+    expect(css).toContain(".soonLine");
+    const html = renderToStaticMarkup(createElement(PublicShelf, { books: [], error: null, signedIn: true, onRetry: () => undefined, onPick: () => undefined }));
+    expect(html).toMatch(/<p class="[^"]*soonLine[^"]*">Making your own manga opens soon\.<\/p>/);
+    expect(html).not.toMatch(/class="[^"]*\bintro\b[^"]*">Making your own/);
   });
 });

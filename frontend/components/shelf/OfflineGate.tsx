@@ -1,6 +1,8 @@
 "use client";
 
 import { Button, OfflineBanner, RetryIcon } from "@/components/ui";
+import { useOperatorHints } from "@/lib/operator";
+import { offlineSentence } from "@/lib/words";
 import styles from "./shelf.module.css";
 
 /**
@@ -9,9 +11,11 @@ import styles from "./shelf.module.css";
  * Show it at the top of the screen's <main>. The page under it keeps what it last showed.
  */
 export function OfflineGate({ onRetry, checkAgain = false }: { onRetry: () => void; checkAgain?: boolean }) {
+  // only the person who runs the site is told to start it
+  const sentence = offlineSentence(useOperatorHints());
   return (
     <div className={styles.offline}>
-      <OfflineBanner />
+      <OfflineBanner>{sentence}</OfflineBanner>
       {checkAgain ? (
         // the first run (FirstRun.html, Not reachable): a visible secondary button with the refresh icon
         <Button variant="secondary" size="sm" iconStart={<RetryIcon size={20} />} onClick={onRetry}>

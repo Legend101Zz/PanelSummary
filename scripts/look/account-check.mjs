@@ -14,12 +14,16 @@
 //                  for the owner only (signup "owner"), and Google not set up (google false)
 //   the owner      the rail foot with the name and handle, Settings with Privacy and Account (name, handle, email, sign-in method,
 //                  Sign out), and what each control does when it is pressed
+//   (Settings, as the member and the owner: the member has Delete account… and its dialog, and neither Server status nor Models for each
+//   step; the owner has both of those and the line that the owner account can't be deleted here. The danger button is never pressed.)
 //   the member     the same screens; the handle dialog (GET /auth/me answered with welcomed false) with Close, Esc, the scrim, Keep it
 //                  and Save; and the handle's 30-day wait (handle_can_change_on in the answer)
+//   the Back button (the notice's router contract): a full load of /?signin=closed or ?signin=failed, a client move to the book page, then
+//                  Back must show the shelf at its clean address with no notice; the same for the reader and the PDF viewer (the owner's)
 // Per screen: no sideways scroll, every link, button and field at least 44 px, sentences at least 16 px and labels at least 14 px, and
 // in a dialog: focus goes in, Tab and Shift+Tab stay in, Esc closes, the page behind is live again and focus goes back to the
-// control that opened the sign-in dialog. The Google link is never pressed: its address is read, and its host must be the API's and
-// its path /auth/google/start.
+// control that opened the sign-in dialog. (The measuring and the dialog checks are in kit.mjs, shared with visitor-check.mjs.) The
+// Google link is never pressed: its address is read, and its host must be the API's and its path /auth/google/start.
 //
 // Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted. Pressing a control may
 // cause one (the handle dialog's Close sends welcomed: true in the background; Keep it, Save, Save handle, a privacy switch and Sign
@@ -32,6 +36,7 @@ import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
+import { audit, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -59,11 +64,20 @@ const W = {
   signOutFailed: "Sign-out did not work. Try again.",
   handleLength: "A handle has 3 to 20 characters: letters a to z, numbers and _.",
   handleTitle: "This is your handle",
+  signInToMake: "Sign in to make your own manga.",
+  soon: "Making your own manga opens soon.",
+  deleteButton: "Delete account…",
+  ownerCantDelete: "The owner account can't be deleted here.",
+  deleteTitle: "Delete your account?",
+  deleteBody: "This deletes your account and the manga you made. You can't undo this.",
+  deleteConfirm: "Delete my account",
 };
 /** The foot of the rail: who is signed in, or the guest's sentence and button, and the version line. */
 const RAIL_FOOT = "aside > div:last-child";
-const GUEST_CHAPTERS = ["Reading", "Look", "Drawing", "Account", "About"];
-const PEOPLE_CHAPTERS = ["Reading", "Look", "Privacy", "Drawing", "Account", "About"];
+// Drawing (the plan review choice) is the maker's: a guest and a member are not offered it
+const GUEST_CHAPTERS = ["Reading", "Look", "Account", "About"];
+const MEMBER_CHAPTERS = ["Reading", "Look", "Privacy", "Account", "About"];
+const OWNER_CHAPTERS = ["Reading", "Look", "Privacy", "Drawing", "Account", "About"];
 
 const apiUrl = new URL(API);
 
@@ -174,6 +188,18 @@ async function openContext(w, h, theme, who, edit = null) {
   return { ctx, page, errors };
 }
 
+/** Opens a page that has no <main> (the reader, the source viewer) and waits for what the caller names and for the answer about who is signed in. */
+async function goBare(page, path, selector) {
+  const answered = page.waitForResponse((r) => r.url() === `${API}/auth/me` && r.request().method() === "GET", { timeout: 20000 }).catch(() => null);
+  const resp = await page.goto(`${WEB}${path}`, { waitUntil: "load", timeout: 45000 });
+  if (!resp) throw new Error(`${path}: no response`);
+  await page.waitForSelector(selector, { timeout: 20000 });
+  await answered;
+  await page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
+  await page.waitForTimeout(600);
+  return resp;
+}
+
 /** Opens a page and waits until the browser has been told who is signed in. */
 async function go(page, path) {
   const answered = page.waitForResponse((r) => r.url() === `${API}/auth/me` && r.request().method() === "GET", { timeout: 20000 }).catch(() => null);
@@ -187,53 +213,14 @@ async function go(page, path) {
 
 const shot = (page, name, opts = {}) => page.screenshot({ path: `${OUT}${name}.png`, ...opts });
 
-// ---------------------------------------------------------------------------- the measuring
-/** One pass over a part of the page: sideways overflow, small targets, small text. `scope` is a CSS selector. */
-function audit(page, scope) {
-  return page.evaluate((scope) => {
-    const root = document.querySelector(scope);
-    if (!root) return { missing: true };
-    const visible = (el) => {
-      if (!el.getClientRects().length) return false;
-      const cs = getComputedStyle(el);
-      return cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0;
-    };
-    const skip = (el) => !!el.closest("[aria-hidden=true],nextjs-portal,script,style");
-    const text = (el) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
-    const targets = Array.from(root.querySelectorAll("a[href],button,[role=button],input:not([type=hidden]):not([type=radio]):not([type=checkbox]),label")).filter(
-      (el) => visible(el) && !skip(el) && (el.tagName !== "LABEL" || !!el.querySelector("input[type=radio],input[type=checkbox]")),
-    );
-    const small = targets
-      .map((el) => ({ el, r: el.getBoundingClientRect() }))
-      .filter(({ r }) => Math.min(r.width, r.height) < 43.5)
-      .map(({ el, r }) => `${(text(el) || el.getAttribute("aria-label") || el.tagName).slice(0, 28)} ${Math.round(r.width)}x${Math.round(r.height)}`);
-    const under = [];
-    let seen = 0;
-    for (const el of root.querySelectorAll("*")) {
-      if (!visible(el) || skip(el)) continue;
-      const own = Array.from(el.childNodes).filter((n) => n.nodeType === 3 && n.textContent.trim()).map((n) => n.textContent.trim()).join(" ");
-      if (!own) continue;
-      seen++;
-      const words = own.split(/\s+/).length;
-      const need = /[.!?]$/.test(own) || words >= 5 ? 16 : 14; // a sentence 16 px, a label 14 px
-      const fs = parseFloat(getComputedStyle(el).fontSize);
-      if (fs < need - 0.01) under.push(`${fs}px (needs ${need}) "${own.slice(0, 40)}"`);
-    }
-    return { missing: false, small, under, seen, targetCount: targets.length, pageWider: document.documentElement.scrollWidth > innerWidth, rootWider: root.scrollWidth > root.clientWidth + 1 };
-  }, scope);
-}
-
-/** Turns an audit into checks. `tag` names the screen. */
-async function checkLook(page, scope, tag) {
-  const a = await audit(page, scope);
-  if (a.missing) return fail(`${tag}: ${scope} is not on the page`);
-  check(!a.pageWider && !a.rootWider, `${tag}: no sideways overflow`);
-  check(a.small.length === 0, `${tag}: ${a.targetCount} targets, all at least 44 px${a.small.length ? " (too small: " + a.small.join("; ") + ")" : ""}`);
-  check(a.under.length === 0, `${tag}: ${a.seen} texts, sentences at least 16 px and labels at least 14 px${a.under.length ? " (too small: " + a.under.join("; ") + ")" : ""}`);
-}
-
-const visibleCount = (page, sel) => page.locator(sel).evaluateAll((els) => els.filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden").length);
-const pageText = (page) => page.evaluate(() => document.body.innerText);
+// ---------------------------------------------------------------------------- the measuring (shared with visitor-check.mjs: kit.mjs)
+const checkAll = (pairs) => pairs.forEach(([cond, msg]) => check(cond, msg));
+/** Turns a look at a screen into checks. `tag` names the screen. */
+const checkLook = async (page, scope, tag) => checkAll(await lookChecks(page, scope, tag));
+/** Focus goes in, Tab and Shift+Tab stay in. */
+const checkFocusIn = async (page, tag) => checkAll(await focusInChecks(page, tag));
+/** After a dialog closed: nothing inert, the page scrolls again. */
+const checkPageLive = async (page, tag) => checkAll(await pageLiveChecks(page, tag));
 
 /** The Google link of `root`: its host must be the API's, its path /auth/google/start, and next a path of this site. Never pressed. */
 async function checkGoogleLink(page, root, tag) {
@@ -250,29 +237,6 @@ async function checkGoogleLink(page, root, tag) {
   check(u.host === apiUrl.host && u.pathname === "/auth/google/start", `${tag}: the Google link goes to ${apiUrl.host}/auth/google/start (is ${u.host}${u.pathname})`);
   const next = u.searchParams.get("next") ?? "";
   check(next.startsWith("/") && !next.startsWith("//") && !next.includes("signin="), `${tag}: the link's next is a path on this site (${next})`);
-}
-
-/** Focus goes in, Tab and Shift+Tab stay in. */
-async function checkFocusIn(page, tag) {
-  const inside = () => page.evaluate(() => !!document.activeElement?.closest("[role=dialog]"));
-  check(await inside(), `${tag}: focus went into the dialog`);
-  const count = await page.evaluate(() => document.querySelectorAll("[role=dialog] :is(a[href],button:not([disabled]),input:not([disabled]))").length);
-  let stays = true;
-  for (let i = 0; i < count + 2; i++) {
-    await page.keyboard.press("Tab");
-    if (!(await inside())) stays = false;
-  }
-  for (let i = 0; i < count + 2; i++) {
-    await page.keyboard.press("Shift+Tab");
-    if (!(await inside())) stays = false;
-  }
-  check(stays, `${tag}: Tab and Shift+Tab stay inside the dialog (${count} controls)`);
-}
-
-/** After a dialog closed: nothing inert, the page scrolls again. */
-async function checkPageLive(page, tag) {
-  const s = await page.evaluate(() => ({ dialogs: document.querySelectorAll("[role=dialog]").length, inert: document.querySelectorAll("[inert]").length, lock: document.documentElement.style.overflow }));
-  check(s.dialogs === 0 && s.inert === 0 && s.lock === "", `${tag}: the dialog is gone, nothing is inert, the page scrolls (dialogs ${s.dialogs}, inert ${s.inert}, overflow "${s.lock}")`);
 }
 
 const chapterTitles = (page) => page.locator("main h2").allInnerTexts().then((l) => l.map((t) => t.trim()));
@@ -423,6 +387,77 @@ for (const [w, h] of SIZES) {
       await ctx.close();
     }
 
+    // ===================================================================== the guest reads a public manga: no PDF page links, no source viewer
+    // The Sources drawer keeps the lines, the quotes and the marks and drops the "PDF page N" links; /books/{id}/source is the 404 screen
+    // for a person who may not see the source, and no PDF page is asked for. (The fixture's Happy Prince book is public and the owner's.)
+    {
+      const HAPPY = "1299c0bd0f84fc7722eeb820";
+      const EDITION = "8bd807c518ebcbba9dc61bee";
+      const { ctx, page, errors } = await openContext(w, h, theme, "guest");
+      const t = (what) => tag("guest", what);
+      const pdfAsked = [];
+      page.on("request", (r) => /\/pdf\/(page|info)/.test(r.url()) && pdfAsked.push(r.url()));
+      await goBare(page, `/books/${HAPPY}/read?edition=${EDITION}&page=2`, "button");
+      await page.getByRole("button", { name: "Sources", exact: true }).first().waitFor({ timeout: 20000 });
+      await page.waitForTimeout(600);
+      await page.getByRole("button", { name: "Sources", exact: true }).first().click();
+      await page.waitForSelector("#source-drawer", { timeout: 10000 });
+      await page.waitForTimeout(500);
+      const drawer = (await page.locator("#source-drawer").innerText()).replace(/\s+/g, " ");
+      check(!/PDF page/.test(drawer) && (await page.locator('#source-drawer a[href*="/source"]').count()) === 0, t("the Sources drawer has no PDF page links"));
+      check(/panel 1/i.test(drawer) && /quoted|paraphrased|dramatized|metaphor/i.test(drawer), t("the drawer keeps the panels, the lines and their marks"));
+      check(!/where it comes from in the PDF/.test(drawer), t("the drawer's intro does not promise a PDF"));
+      // the drawer's own sizes are looked at by reader-check; here only that dropping the links left nothing that scrolls sideways
+      check(!(await audit(page, "body")).pageWider, t("the Sources drawer does not scroll the page sideways"));
+      await shot(page, `reader-sources-guest-${sz}`);
+      await goBare(page, `/books/${HAPPY}/source?page=3`, "h1");
+      await page.waitForTimeout(500);
+      check((await page.locator("h1").first().innerText()).trim() === "This page is not here." && (await pageText(page)).includes("The link may be old, or the manga was made private or deleted."), t("/books/{id}/source is the 404 screen"));
+      check((await page.locator('main img[alt^="Page"]').count()) === 0 && pdfAsked.length === 0, t(`no PDF page was asked for (${pdfAsked.length})`));
+      // sizes of the screen's own words and controls (its starburst may reach past main, as on every 404; the page itself must not scroll sideways)
+      const look = await audit(page, "main");
+      check(!look.pageWider, t("404 screen: the page does not scroll sideways"));
+      check(look.small.length === 0 && look.under.length === 0, t(`404 screen: targets and texts big enough ${look.small.concat(look.under).join("; ")}`));
+      await shot(page, `source-404-guest-${sz}`);
+      // the reader's failed pages (7 and 8 of the public fixture book in state done; it has no undrawn page there, so "Resume drawing"
+      // is covered by the PageState unit test): the guest reads the state with neither paid button
+      for (const [n, title, button] of [[7, "This page could not be drawn", "Retry failed pages"], [8, "This page could not be drawn", "Retry failed pages"]]) {
+        await goBare(page, `/books/${HAPPY}/read?edition=${EDITION}&page=${n}`, '[class*="stateText"]');
+        await page.waitForTimeout(600);
+        const body = await pageText(page);
+        check(body.includes(title), t(`reader page ${n} shows "${title}"`));
+        check(!body.includes(button) && !body.includes("Resume drawing") && (await page.getByRole("button", { name: button }).count()) === 0, t(`reader page ${n}: no "${button}" and no "Resume drawing" for a guest`));
+      }
+      await shot(page, `reader-failed-page-guest-${sz}`);
+      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      await ctx.close();
+    }
+    {
+      // the owner (the maker) still has the links and the viewer
+      const HAPPY = "1299c0bd0f84fc7722eeb820";
+      const EDITION = "8bd807c518ebcbba9dc61bee";
+      const { ctx, page, errors } = await openContext(w, h, theme, "owner");
+      const t = (what) => tag("owner", what);
+      await goBare(page, `/books/${HAPPY}/read?edition=${EDITION}&page=2`, "button");
+      await page.getByRole("button", { name: "Sources", exact: true }).first().waitFor({ timeout: 20000 });
+      await page.waitForTimeout(600);
+      await page.getByRole("button", { name: "Sources", exact: true }).first().click();
+      await page.waitForSelector("#source-drawer", { timeout: 10000 });
+      await page.waitForTimeout(500);
+      check((await page.locator('#source-drawer a[href*="/source"]').count()) > 0 && /PDF page \d+/.test(await page.locator("#source-drawer").innerText()), t("the Sources drawer has the PDF page links"));
+      // the maker keeps the buttons (and the test hook) on the same pages
+      for (const [n, button] of [[7, "Retry failed pages"], [8, "Retry failed pages"]]) {
+        await goBare(page, `/books/${HAPPY}/read?edition=${EDITION}&page=${n}`, '[class*="stateText"]');
+        await page.waitForTimeout(600);
+        check((await page.getByRole("button", { name: button }).count()) === 1, t(`reader page ${n}: the maker has "${button}" (never pressed)`));
+      }
+      await goBare(page, `/books/${HAPPY}/source?page=3`, "header");
+      await page.waitForSelector('img[alt*="3"]', { timeout: 20000 });
+      check(!/not here/.test(await pageText(page)), t("/books/{id}/source opens the PDF viewer"));
+      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      await ctx.close();
+    }
+
     // ===================================================================== the owner
     {
       const { ctx, page, errors } = await openContext(w, h, theme, "owner");
@@ -440,7 +475,7 @@ for (const [w, h] of SIZES) {
       await shot(page, `shelf-owner-${sz}`);
 
       await go(page, "/settings");
-      await checkChapters(page, t("Settings"), PEOPLE_CHAPTERS);
+      await checkChapters(page, t("Settings"), OWNER_CHAPTERS);
       const priv = page.locator("#privacy");
       check(await priv.getByRole("switch", { name: "New manga are public" }).isChecked(), t("Privacy: New manga are public is on (the server's default)"));
       const acc = page.locator("#account");
@@ -500,10 +535,84 @@ for (const [w, h] of SIZES) {
       check((await page.getByRole("dialog").count()) === 0, t("no handle dialog for a person who was welcomed"));
       await shot(page, `shelf-member-${sz}`);
       await go(page, "/settings");
-      await checkChapters(page, t("Settings"), PEOPLE_CHAPTERS);
+      await checkChapters(page, t("Settings"), MEMBER_CHAPTERS);
       check((await page.locator("#account").getByLabel("Display name").inputValue()) === "Sample Reader", t("Account: the display name is Sample Reader"));
       await checkLook(page, "main", t("Settings"));
       await shot(page, `settings-member-${sz}`, { fullPage: true });
+      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      await ctx.close();
+    }
+
+    // ===================================================================== Settings: the owner-only chapters, and Delete account
+    // The member sees "Delete account…" and none of the server's own facts; the owner sees Server status and Models for each step and,
+    // in place of the button, the line that the owner account can't be deleted here. The delete dialog is opened and looked at; the
+    // danger button is never pressed (the run expects no write from it, and the abort rule would stop one).
+    {
+      const { ctx, page, errors } = await openContext(w, h, theme, "member");
+      const t = (what) => tag("member", what);
+      await go(page, "/settings");
+      const text = await pageText(page);
+      check(!text.includes("Server status") && !text.includes("Models for each step") && !/Job runner|Change models/.test(text), t("Settings has no Server status and no Models for each step"));
+      check(!text.includes("Review the plan before drawing") && (await page.locator("#drawing").count()) === 0, t("Settings has no plan review choice and no Drawing chapter (the maker's alone)"));
+      check(text.includes("Your reading settings, your privacy and your account.") && text.includes("On the PanelSummary server.") && !/On your computer|How this copy|MongoDB/.test(text), t("the lede and About speak for the server"));
+      const acc = page.locator("#account");
+      const del = acc.getByRole("button", { name: W.deleteButton });
+      check((await del.count()) === 1 && !(await acc.innerText()).includes(W.ownerCantDelete), t(`Account has "${W.deleteButton}" and not the owner line`));
+      await checkLook(page, "main", t("Settings with Delete account…"));
+
+      await expectWrites(page, t("opening the delete dialog, typing in it and closing it"), [], async () => {
+        await del.focus();
+        await del.click();
+        const dlg = page.getByRole("dialog", { name: W.deleteTitle });
+        await dlg.waitFor();
+        await page.waitForTimeout(350);
+        check((await dlg.locator("h2").innerText()).trim() === W.deleteTitle && (await dlg.innerText()).includes(W.deleteBody), t(`the dialog says "${W.deleteTitle}" and "${W.deleteBody}"`));
+        check((await page.getByRole("dialog").count()) === 1, t("one dialog on the page"));
+        const field = dlg.getByLabel("Type @sample to confirm");
+        const danger = dlg.getByRole("button", { name: W.deleteConfirm });
+        const off = async () => (await danger.getAttribute("aria-disabled")) === "true";
+        check((await field.count()) === 1 && (await dlg.getByRole("button", { name: "Cancel" }).count()) === 1 && (await danger.count()) === 1, t("a field, Cancel and the danger button"));
+        check(await off(), t(`"${W.deleteConfirm}" is off before anything is typed`));
+        await shot(page, `settings-member-delete-dialog-${sz}`);
+        for (const wrong of ["sampl", "sample2", "other", "@@sample"]) {
+          await field.fill(wrong);
+          check(await off(), t(`"${W.deleteConfirm}" stays off for "${wrong}"`));
+        }
+        await checkLook(page, "[role=dialog]", t("delete dialog"));
+        await checkFocusIn(page, t("delete dialog"));
+        await field.fill("@Sample");
+        check(!(await off()), t(`"${W.deleteConfirm}" is on once the handle is typed (not pressed)`));
+        await shot(page, `settings-member-delete-dialog-typed-${sz}`);
+        // Cancel, Esc and the scrim each close it and give focus back to the button that opened it
+        await dlg.getByRole("button", { name: "Cancel" }).click();
+        await page.waitForTimeout(250);
+        await checkPageLive(page, t("after Cancel"));
+        check(await del.evaluate((el) => document.activeElement === el), t("after Cancel focus is back on Delete account…"));
+        await del.click();
+        await dlg.waitFor();
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(250);
+        await checkPageLive(page, t("after Esc"));
+        check(await del.evaluate((el) => document.activeElement === el), t("after Esc focus is back on Delete account…"));
+        await del.click();
+        await dlg.waitFor();
+        await page.mouse.click(w >= 821 ? 30 : Math.round(w / 2), 30);
+        await page.waitForTimeout(250);
+        await checkPageLive(page, t("after a click on the scrim"));
+      });
+      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      await ctx.close();
+    }
+    {
+      const { ctx, page, errors } = await openContext(w, h, theme, "owner");
+      const t = (what) => tag("owner", what);
+      await go(page, "/settings");
+      const text = await pageText(page);
+      check(text.includes("Server status") && text.includes("Models for each step"), t("Settings has Server status and Models for each step"));
+      const acc = page.locator("#account");
+      check((await acc.getByRole("button", { name: W.deleteButton }).count()) === 0 && (await acc.innerText()).includes(W.ownerCantDelete), t(`Account has the line "${W.ownerCantDelete}" and no Delete account… button`));
+      await checkLook(page, "main", t("Settings with the owner line"));
+      await acc.screenshot({ path: `${OUT}account-owner-line-${sz}.png` });
       check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
       await ctx.close();
     }
@@ -581,6 +690,151 @@ for (const [w, h] of SIZES) {
       }
       check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
       await ctx.close();
+    }
+  }
+}
+
+// ===================================================================== the sign-in notice and the Back button
+// The notice (?signin=closed or ?signin=failed) takes its words from the address and then cleans the address with a history call after
+// Next's own history patch has run. If a Next upgrade ever changes that order, Back would show the page that was left, with the right
+// address. So: a full load of the address with the notice, a client move to the book page, then Back must show the SHELF (not the
+// book page), the clean address, no notice, and Back from Settings must do the same. The reader (full load, then Sources, then the
+// PDF viewer, then Back) must show the READER. Run again at every Next.js upgrade. (The guest has no PDF link any more, so the
+// reader case is the owner's.)
+{
+  const HAPPY = "1299c0bd0f84fc7722eeb820";
+  const EDITION = "8bd807c518ebcbba9dc61bee";
+  const STATUS = "#app-content > [role=status]";
+  for (const [w, h] of SIZES) {
+    for (const kind of ["closed", "failed"]) {
+      const tg = (what) => `Back ${w}x${h} ?signin=${kind}: ${what}`;
+      {
+        const { ctx, page, errors } = await openContext(w, h, "light", "guest");
+        const rsc = [];
+        page.on("request", (r) => r.url().includes("_rsc") && rsc.push(r.url()));
+        await go(page, `/?signin=${kind}`);
+        const before = rsc.length;
+        await page.waitForTimeout(800);
+        check(rsc.length === before, tg(`the clean-up fetched nothing (RSC requests ${before} -> ${rsc.length})`));
+        check((await page.locator(STATUS).innerText()).includes("Sign-in"), tg("the notice is shown"));
+        const keys = await page.evaluate(() => (history.state ? Object.keys(history.state) : null));
+        check(!!keys && keys.includes("__NA"), tg(`history.state keeps Next's own key (${JSON.stringify(keys)})`));
+        check(!page.url().includes("signin"), tg("the address is clean"));
+        // a client move: pick the volume up, follow its Book page link
+        await page.locator(`[data-vol="${HAPPY}"]`).click();
+        await page.locator(`[role=dialog] a[href="/books/${HAPPY}"]`).first().click();
+        await page.waitForURL(`**/books/${HAPPY}`);
+        await page.waitForSelector("#main", { timeout: 20000 });
+        check((await page.locator(`[data-vol="${HAPPY}"]`).count()) === 0, tg("the book page is shown"));
+        await page.goBack();
+        await page.waitForTimeout(1200);
+        check(page.url() === `${WEB}/`, tg(`Back goes to the clean shelf address (${page.url().replace(WEB, "")})`));
+        check((await page.locator(`[data-vol="${HAPPY}"]`).count()) === 1, tg("after Back the SHELF is shown, not the book page"));
+        check((await page.locator(STATUS).innerText()) === "", tg("no notice after Back"));
+        // away to Settings and Back once more
+        await page.locator('a[href="/settings"]:visible').first().click();
+        await page.waitForURL("**/settings");
+        await page.goBack();
+        await page.waitForTimeout(800);
+        check(page.url() === `${WEB}/` && (await page.locator(`[data-vol="${HAPPY}"]`).count()) === 1, tg(`a second Back: the clean address and the shelf (${page.url().replace(WEB, "")})`));
+        await page.reload({ waitUntil: "load" });
+        await page.waitForTimeout(800);
+        check((await page.locator(STATUS).innerText()) === "" && !page.url().includes("signin"), tg("a reload does not repeat the notice"));
+        check(errors.length === 0, tg(`no console errors ${errors.join(" | ")}`));
+        await ctx.close();
+      }
+      {
+        // the reader: a full load with the notice, then Sources, then the PDF viewer (the maker's link), then Back
+        const { ctx, page, errors } = await openContext(w, h, "light", "owner");
+        const readUrl = `${WEB}/books/${HAPPY}/read?edition=${EDITION}&page=1`;
+        await goBare(page, `/books/${HAPPY}/read?edition=${EDITION}&page=1&signin=${kind}`, "button");
+        await page.waitForTimeout(900);
+        check((await page.locator("body > [role=status]").first().innerText()).includes("Sign-in"), tg("reader: the notice is shown"));
+        const keys = await page.evaluate(() => (history.state ? Object.keys(history.state) : null));
+        check(!!keys && keys.includes("__NA") && page.url() === readUrl, tg(`reader: the address is clean and history.state keeps Next's key (${page.url().replace(WEB, "")})`));
+        await page.getByRole("button", { name: "Sources", exact: true }).first().click();
+        await page.waitForSelector("#source-drawer", { timeout: 10000 });
+        await page.waitForTimeout(400);
+        await page.locator('#source-drawer a[href*="/source"]').first().click();
+        await page.waitForURL("**/source**");
+        await page.waitForTimeout(800);
+        check((await page.getByRole("button", { name: "Sources", exact: true }).count()) === 0, tg("reader: the PDF viewer is shown"));
+        await page.goBack();
+        await page.waitForTimeout(1500);
+        check(page.url().startsWith(readUrl) && !page.url().includes("signin"), tg(`reader: Back goes to the reader's clean address (${page.url().replace(WEB, "")})`));
+        check((await page.getByRole("button", { name: "Sources", exact: true }).count()) > 0, tg("reader: after Back the READER is shown (its Sources button)"));
+        check((await page.locator("body > [role=status]").first().innerText()) === "", tg("reader: no notice after Back"));
+        check(errors.length === 0, tg(`reader: no console errors ${errors.join(" | ")}`));
+        await ctx.close();
+      }
+    }
+  }
+}
+
+// ===================================================================== the making controls and "Read a sample", for a guest and a member
+// A person who cannot make manga never gets a control that makes: no drop zone on /welcome, and "Read a sample" never sends a POST
+// (it is a link to the installed public copy, or there is no control at all). The fixture has no installed sample, so the "installed"
+// case answers GET /samples with the fixture's own Happy Prince book and edition (a GET answered by the script, never a write).
+{
+  const HAPPY = "1299c0bd0f84fc7722eeb820";
+  const EDITION = "8bd807c518ebcbba9dc61bee";
+  const reader = `/books/${HAPPY}/read?edition=${EDITION}&page=1`;
+  for (const [w, h] of SIZES) {
+    for (const theme of THEMES) {
+      for (const who of ["guest", "member"]) {
+        const tg = (what) => `${who} ${w}x${h} ${theme}: ${what}`;
+        // ---- no copy installed (the stack as seeded): no control at all
+        {
+          const { ctx, page, errors } = await openContext(w, h, theme, who);
+          await go(page, "/welcome");
+          await page.waitForTimeout(500);
+          check((await page.locator('main input[type="file"]').count()) === 0, tg("/welcome has no file input (no drop zone)"));
+          check(!(await pageText(page)).includes("Choose a PDF"), tg('/welcome has no "Choose a PDF"'));
+          const line = who === "guest" ? W.signInToMake : W.soon;
+          check((await page.locator("main", { hasText: line }).count()) >= 1, tg(`/welcome says "${line}" where the drop zone was`));
+          check((await page.getByRole("button", { name: /read (a|the) sample/i }).count()) === 0 && (await page.getByRole("link", { name: /^read a sample$/i }).count()) === 0, tg('/welcome has no "Read a sample" control when no public copy is installed'));
+          await expectWrites(page, tg("clicking around /welcome (nothing to press)"), [], async () => {});
+          await go(page, "/");
+          check((await page.getByRole("button", { name: /read the sample/i }).count()) === 0 && (await page.getByRole("link", { name: /read the sample/i }).count()) === 0, tg("the shelf has no sample card"));
+          check(errors.length === 0, tg(`no console errors ${errors.join(" | ")}`));
+          await ctx.close();
+        }
+        // ---- a public copy is installed: "Read a sample" is a link to its reader, never a button, and a click sends no write
+        {
+          const { ctx, page, errors } = await openContext(w, h, theme, who);
+          await ctx.route(`${API}/samples`, async (route) => {
+            if (route.request().method() !== "GET") return route.fallback();
+            const res = await route.fetch();
+            const list = await res.json();
+            return route.fulfill({ response: res, json: list.map((x) => (x.id === "andersen" ? { ...x, installed: true, book_id: HAPPY, edition_id: EDITION } : x)) });
+          });
+          await go(page, "/welcome");
+          await page.waitForTimeout(800);
+          const link = page.getByRole("link", { name: /^read a sample$/i });
+          check((await link.count()) === 1, tg('/welcome has one "Read a sample" link'));
+          check((await page.getByRole("button", { name: /read (a|the) sample/i }).count()) === 0, tg('/welcome has no "Read a sample" button'));
+          const href = (await link.count()) ? await link.first().getAttribute("href") : null;
+          check(href === reader, tg(`the link goes to the installed copy's reader (${href})`));
+          await shot(page, `welcome-${who}-${w}-${theme}`);
+          await expectWrites(page, tg('clicking "Read a sample"'), [], async () => {
+            await link.first().click();
+            await page.waitForURL(/\/books\/[0-9a-f]+\/read\?/, { timeout: 20000 });
+          });
+          check(errors.length === 0, tg(`no console errors ${errors.join(" | ")}`));
+          await ctx.close();
+        }
+      }
+      // ---- the member's line on the shelf stays on a phone (it was hidden at 820 px and below)
+      {
+        const { ctx, page } = await openContext(w, h, theme, "member");
+        await go(page, "/");
+        const line = page.getByText(W.soon, { exact: true });
+        check((await line.count()) === 1 && (await line.first().isVisible()), `member ${w}x${h} ${theme}: the shelf says "${W.soon}" and it is visible`);
+        const fs = (await line.count()) ? await line.first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize)) : 0;
+        check(fs >= 16, `member ${w}x${h} ${theme}: the line is a sentence of at least 16 px (${fs})`);
+        await shot(page, `shelf-member-${w}-${theme}`);
+        await ctx.close();
+      }
     }
   }
 }

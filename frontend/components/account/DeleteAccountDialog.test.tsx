@@ -1,0 +1,82 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { API_URL, ApiError, deleteAccount } from "@/lib/api";
+import { DeleteAccountDialog } from "./DeleteAccountDialog";
+import { anotherModalOpen, confirmsDelete, deleteError } from "./deleteAccount";
+
+const dialog = () => renderToStaticMarkup(createElement(DeleteAccountDialog, { handle: "sample", refresh: async () => {}, onClose: () => undefined })).replace(/&#x27;/g, "'");
+
+describe("DeleteAccountDialog", () => {
+  it("asks the question, says what goes, and names the handle to type", () => {
+    const h = dialog();
+    expect(h).toMatch(/role="dialog"/);
+    expect(h).toMatch(/<h2[^>]*>Delete your account\?<\/h2>/);
+    expect(h).toContain("This deletes your account and the manga you made. You can't undo this.");
+    expect(h).toContain("Type @sample to confirm");
+    expect(h).toMatch(/<label[^>]*>Type @sample to confirm<\/label>/);
+  });
+
+  it("has Cancel and the danger button, and the danger button is off until the handle is typed", () => {
+    const h = dialog();
+    expect(h).toMatch(/<button[^>]*>(?:(?!<\/button>).)*<span>Cancel<\/span><\/button>/);
+    expect(h).toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:(?!<\/button>).)*<span>Delete my account<\/span>/);
+    // nothing on the dialog is the orange main action: it is a place to turn back from
+    expect(h).not.toMatch(/<button[^>]*primary/);
+  });
+
+  it("the field is a plain text field with no help from the keyboard", () => {
+    const input = dialog().match(/<input[^>]*>/)?.[0] ?? "";
+    expect(input).toContain('autoCapitalize="none"');
+    expect(input).toContain('spellCheck="false"');
+    expect(input).toContain('autoComplete="off"');
+  });
+});
+
+describe("confirmsDelete", () => {
+  it("is true for the handle with or without the @, in any case, with stray spaces", () => {
+    for (const typed of ["sample", "@sample", "  @Sample ", "SAMPLE"]) expect(confirmsDelete(typed, "sample"), typed).toBe(true);
+  });
+  it("is false for anything else, and for an empty handle", () => {
+    for (const typed of ["", "@", "sampl", "sample2", "@@sample", "other"]) expect(confirmsDelete(typed, "sample"), typed).toBe(false);
+    expect(confirmsDelete("", "")).toBe(false);
+  });
+});
+
+describe("deleteError", () => {
+  it("shows the server's own sentence for a refusal it explains (the owner account, a handle that does not match)", () => {
+    expect(deleteError(new ApiError("The owner account can't be deleted here.", 409))).toBe("The owner account can't be deleted here.");
+    expect(deleteError(new ApiError("Type your handle to confirm.", 422))).toBe("Type your handle to confirm.");
+  });
+  it("is one plain sentence for anything else", () => {
+    for (const e of [new ApiError("The server answered 409", 409), new ApiError("The server answered 500", 500), new ApiError("Can't reach PanelSummary. Try again in a minute.", 0), new Error("x"), "nope"]) {
+      expect(deleteError(e)).toBe("Deleting did not work. Try again.");
+    }
+  });
+});
+
+describe("anotherModalOpen: the dialogs have no stack", () => {
+  it("asks the page for an account dialog", () => {
+    const q = vi.fn((s: string) => (s === "[data-account-modal]" ? ({} as Element) : null));
+    expect(anotherModalOpen({ querySelector: q as unknown as Document["querySelector"] })).toBe(true);
+    expect(anotherModalOpen({ querySelector: (() => null) as unknown as Document["querySelector"] })).toBe(false);
+  });
+});
+
+describe("deleteAccount", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("posts the handle to /auth/delete with the session", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(deleteAccount("sample")).resolves.toBeUndefined();
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`${API_URL}/auth/delete`);
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("include");
+    expect(JSON.parse(String(init.body))).toEqual({ handle: "sample" });
+  });
+  it("throws the server's refusal with its status", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "The owner account can't be deleted here." }), { status: 409, headers: { "content-type": "application/json" } })));
+    await expect(deleteAccount("sample_owner")).rejects.toMatchObject({ status: 409, message: "The owner account can't be deleted here." });
+  });
+});

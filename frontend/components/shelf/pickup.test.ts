@@ -19,6 +19,8 @@ import {
   readHref,
   resumeAndOpen,
   resumeTooSoon,
+  actionsFor,
+  visitorActions,
   volumeActions,
   volumeLine,
 } from "./pickup";
@@ -40,6 +42,7 @@ function book(over: Partial<ShelfBook> = {}, ed: ShelfEdition | null = null): Sh
     parser: "pymupdf",
     parse_job_id: null,
     created_at: "2026-12-18T00:00:00Z",
+    owner_handle: "sample_owner", visibility: "public", mine: true, can_edit: true, can_make: true, can_see_source: true,
     latest_edition: ed,
     ...over,
   };
@@ -506,5 +509,66 @@ describe("a resume press must begin on the button (pointerdown or a fresh Enter 
 
   it("a refused press says so, in a short line", () => {
     expect(RESUME_AGAIN).toBe("Press again to resume drawing.");
+  });
+});
+
+// A public book that is not the viewer's: no making access (what the server says for a guest or a member).
+const READER = { mine: false, can_edit: false, can_make: false, can_see_source: false, owner_handle: "sample_owner" } as const;
+const asReader = (b: ShelfBook): ShelfBook => ({ ...b, ...READER });
+
+describe("what a reader of someone else's book is offered", () => {
+  const labels = (b: ShelfBook, saved?: number | null) => visitorActions(asReader(b), saved).map((a) => a.label);
+
+  it("a finished volume: Read and Book page, and nothing that draws", () => {
+    expect(visitorActions(asReader(FINISHED))).toEqual([
+      { label: "Read", kind: "primary", href: "/books/four/read?edition=e1&page=1" },
+      { label: "Book page", kind: "secondary", href: "/books/four" },
+    ]);
+    expect(labels(SHORT)).toEqual(["Read", "Book page"]);
+  });
+
+  it("a saved place: Continue from page N, then Book page (no Start from page 1 beside it)", () => {
+    expect(labels(FINISHED, 5)).toEqual(["Continue from page 5", "Book page"]);
+    expect(visitorActions(asReader(FINISHED), 5)[0].href).toBe("/books/four/read?edition=e1&page=5");
+    expect(labels(FINISHED, 99)).toEqual(["Read", "Book page"]);
+  });
+
+  it("a volume still drawing reads only once page 1 is drawn; every other state offers the book page alone", () => {
+    expect(labels(DRAWING)).toEqual(["Read", "Book page"]);
+    expect(labels(DRAWING_P1_LATE)).toEqual(["Book page"]);
+    expect(labels(DRAWING_P1_UNKNOWN)).toEqual(["Book page"]);
+    for (const b of [CANCELLED, CANCELLED_P1, PROVIDER, UNREADABLE, NOT_DRAWN, PLAN, READING]) expect(labels(b)).toEqual(["Book page"]);
+  });
+
+  it("never offers anything that draws, resumes, retries or starts", () => {
+    for (const b of [FINISHED, SHORT, DRAWING, CANCELLED, PROVIDER, UNREADABLE, NOT_DRAWN, PLAN, READING]) {
+      const all = actionsFor(asReader(b), 5);
+      expect(hasResume(all)).toBe(false);
+      for (const a of all) expect(a.label).not.toMatch(/Resume|Start drawing|Review the plan|Choose another PDF|Generate|Retry/);
+      expect(resumeTarget(asReader(b))).toBeNull();
+    }
+  });
+
+  it("the maker's own volume still gets the maker's actions", () => {
+    expect(actionsFor(FINISHED)).toEqual(volumeActions(FINISHED));
+    expect(hasResume(actionsFor(CANCELLED))).toBe(true);
+  });
+
+  it("the line says what can be read: no stop reason, no provider, no key, no plan", () => {
+    expect(volumeLine(asReader(PROVIDER))).toBe("13 pages to read.");
+    expect(volumeLine(asReader(CANCELLED))).toBe("13 pages to read.");
+    expect(volumeLine(asReader(book({}, edition("failed", 56, 13))))).toBe("13 pages to read.");
+    expect(volumeLine(asReader(book({}, edition("failed", 56, 1))))).toBe("1 page to read.");
+    expect(volumeLine(asReader(book({}, edition("cancelled", 0, 0))))).toBe("No pages to read yet.");
+    expect(volumeLine(asReader(UNREADABLE))).toBe("This book could not be read.");
+    expect(volumeLine(asReader(PLAN))).toBe("Not drawn yet.");
+    expect(volumeLine(asReader(READING))).toBe("Not drawn yet.");
+    for (const b of [FINISHED, SHORT, DRAWING, CANCELLED, PROVIDER, UNREADABLE, NOT_DRAWN, PLAN, READING, book({}, edition("failed", 56, 13))]) {
+      expect(volumeLine(asReader(b))).not.toMatch(/MiniMax|key|plan ran|stopped with an error|Drawing stopped|You stopped|Try a PDF|Added\./);
+    }
+  });
+
+  it("a finished or drawing volume's line is the same for a reader and for its maker", () => {
+    for (const b of [FINISHED, SHORT, DRAWING, DRAWING_NONE, PLANNING]) expect(volumeLine(asReader(b))).toBe(volumeLine(b));
   });
 });

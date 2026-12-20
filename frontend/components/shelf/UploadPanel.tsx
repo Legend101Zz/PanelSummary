@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
-import { ArrowRightIcon, Burst, Button, CloseIcon, DropZone, DropZoneError, FileIcon, Meter, Notice, PageFrame, RetryIcon, Sfx, StepList, cx, formatPercent } from "@/components/ui";
+import { ArrowRightIcon, Burst, Button, CloseIcon, DropZone, DropZoneError, DropZoneRoom, FileIcon, Meter, Notice, PageFrame, RetryIcon, Sfx, StepList, cx, formatPercent } from "@/components/ui";
 import { CoverSvg, useFirstPage } from "@/components/CoverArt";
 import { listBooks, type LibraryBook } from "@/lib/api";
 import { useNow } from "@/lib/hooks";
@@ -119,6 +119,21 @@ export function UploadPanel({ flow, limits, limitsLine = true, className, title 
       ) : (
         <Busy flow={flow} className={className} />
       )}
+    </div>
+  );
+}
+
+/**
+ * The room the upload panel takes, with nothing in it: the idle zone's box and the limits line, both unseen and out of the tab order.
+ * A screen that will hold the panel for the maker shows this while it asks who this is, so the page does not jump when the panel mounts.
+ */
+export function UploadPanelRoom({ limits }: { limits?: LimitValues }) {
+  return (
+    <div className={styles.zoneWrap} aria-hidden="true" data-reserve="upload">
+      <DropZoneRoom />
+      <p className={styles.limitsLine} style={{ visibility: "hidden" }}>
+        {limitsSentence(limits)}
+      </p>
     </div>
   );
 }

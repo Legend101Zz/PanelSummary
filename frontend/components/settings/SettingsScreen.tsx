@@ -41,7 +41,7 @@ import {
 import { AccountPanel } from "./AccountPanel";
 import { PrivacyPanel } from "./PrivacyPanel";
 import { Saved } from "./Saved";
-import { shownChapters } from "./chapters";
+import { shownChapters, showsServerFacts } from "./chapters";
 import type { SettingsChapterId } from "./chapters";
 import styles from "./settings.module.css";
 
@@ -133,7 +133,11 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
   const reviewOn = review ?? status?.plan_review_default ?? false;
   const say = (chapter: keyof typeof saved, what: string) => setSaved((s) => ({ ...s, [chapter]: settingSaved(what) }));
 
-  const chapters = shownChapters(features, BUILT, { user });
+  // the Drawing chapter is the maker's: nobody is offered it while we do not know who this is
+  const canMake = me.status === "ready" && me.canMake;
+  const chapters = shownChapters(features, BUILT, { user, canMake });
+  // the server's own facts are the owner role's; for anyone else the Drawing chapter is the plan-review choice alone
+  const serverFacts = showsServerFacts({ user, canMake });
 
   const panels: Record<string, ReactNode> = {
     reading: (
@@ -186,58 +190,67 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
         <p className={styles.hint}>{SETTINGS_BROWSER_ONLY}</p>
         <Saved text={saved.drawing} />
 
-        <Sub title="Server status">
-          {status === undefined ? <p className={styles.hint}>Checking the server</p> : null}
-          {status === null ? (
-            <dl className={styles.facts}>
-              <Fact label="PanelSummary server" ok={false} yes="" no="Not reachable" />
-            </dl>
-          ) : status ? (
-            <dl className={styles.facts}>
-              <Fact label="PanelSummary server" ok yes="Reachable" no="" />
-              <Fact label="Job runner" ok={status.runner.running} yes="Running" no="Not running" />
-              {status.worker.reachable && status.worker.replay ? (
-                <Fact label="Drawing service" ok yes={REPLAY_WORKER_LINE} no="" />
-              ) : (
-                <Fact label="Drawing service key" ok={status.worker.reachable && status.worker.key_set} yes="Set" no={status.worker.reachable ? "Not set" : "Drawing service not reachable"} />
-              )}
-            </dl>
-          ) : null}
-          <p className={styles.hint}>{SETTINGS_SET_NOTE}</p>
-          <DisabledAction label="Check again" icon={<RetryIcon size={20} />} />
-        </Sub>
+        {serverFacts ? (
+          <>
+            <Sub title="Server status">
+              {status === undefined ? <p className={styles.hint}>Checking the server</p> : null}
+              {status === null ? (
+                <dl className={styles.facts}>
+                  <Fact label="PanelSummary server" ok={false} yes="" no="Not reachable" />
+                </dl>
+              ) : status ? (
+                <dl className={styles.facts}>
+                  <Fact label="PanelSummary server" ok yes="Reachable" no="" />
+                  {/* the runner and the worker are the site owner's to see: the answer for anyone else does not carry them */}
+                  {status.runner ? <Fact label="Job runner" ok={status.runner.running} yes="Running" no="Not running" /> : null}
+                  {status.worker ? (
+                    status.worker.reachable && status.worker.replay ? (
+                      <Fact label="Drawing service" ok yes={REPLAY_WORKER_LINE} no="" />
+                    ) : (
+                      <Fact label="Drawing service key" ok={status.worker.reachable && status.worker.key_set} yes="Set" no={status.worker.reachable ? "Not set" : "Drawing service not reachable"} />
+                    )
+                  ) : null}
+                </dl>
+              ) : null}
+              <p className={styles.hint}>{SETTINGS_SET_NOTE}</p>
+              <DisabledAction label="Check again" icon={<RetryIcon size={20} />} />
+            </Sub>
 
-        <Sub title="Models for each step">
-          {status ? (
-            <div className={styles.tableWrap}>
-              <table className={styles.table}>
-                <thead>
-                  <tr>
-                    <th scope="col">Step</th>
-                    <th scope="col">Model</th>
-                    <th scope="col">Thinking (sent)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {status.models.map((m) => (
-                    <tr key={m.step}>
-                      <th scope="row">{STEP_NAMES[m.step] ?? m.step}</th>
-                      <td>{m.model}</td>
-                      <td>
-                        {thinkingSent(m.model, m.thinking)}
-                        {thinkingSent(m.model, m.thinking) !== m.thinking ? <span className={styles.asked}>Asked: {m.thinking}</span> : null}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className={styles.hint}>The models are shown when the server can be reached.</p>
-          )}
-          <p className={styles.hint}>{SETTINGS_MODELS_NOTE}</p>
-          <DisabledAction label="Change models" />
-        </Sub>
+            {status && !status.models ? null : (
+            <Sub title="Models for each step">
+              {status?.models ? (
+                <div className={styles.tableWrap}>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th scope="col">Step</th>
+                        <th scope="col">Model</th>
+                        <th scope="col">Thinking (sent)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {status.models.map((m) => (
+                        <tr key={m.step}>
+                          <th scope="row">{STEP_NAMES[m.step] ?? m.step}</th>
+                          <td>{m.model}</td>
+                          <td>
+                            {thinkingSent(m.model, m.thinking)}
+                            {thinkingSent(m.model, m.thinking) !== m.thinking ? <span className={styles.asked}>Asked: {m.thinking}</span> : null}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className={styles.hint}>The models are shown when the server can be reached.</p>
+              )}
+              <p className={styles.hint}>{SETTINGS_MODELS_NOTE}</p>
+              <DisabledAction label="Change models" />
+            </Sub>
+            )}
+          </>
+        ) : null}
       </>
     ),
     about: (

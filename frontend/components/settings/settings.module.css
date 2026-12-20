@@ -134,6 +134,7 @@
 .problem { font-size: 16px; line-height: 1.4; font-weight: 700; color: var(--app-ink); }
 .readonly { overflow-wrap: anywhere; }
 .method { display: flex; align-items: center; gap: 10px; }
+.deleteRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .signOutRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 12px; border-top: var(--app-border) dashed var(--app-line); }
 
 /* Server status and models */

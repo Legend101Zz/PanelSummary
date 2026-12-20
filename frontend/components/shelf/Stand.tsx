@@ -35,12 +35,12 @@ export function Plank() {
   return <div aria-hidden="true" className={styles.plank} />;
 }
 
-/** "01 Made by you" on its plate, at the frame's padding. */
-export function ShelfLabel({ id, number = "01", loading = false }: { id?: string; number?: string; loading?: boolean }) {
+/** "01 Made by you" on its plate, at the frame's padding. The title is "Public manga" on the stand a reader sees. */
+export function ShelfLabel({ id, number = "01", loading = false, title = "Made by you" }: { id?: string; number?: string; loading?: boolean; title?: string }) {
   return (
     <div className={loading ? styles.skLabel : styles.labelWrap}>
       <ChapterLabel number={number} id={id} size={loading ? 18 : 22}>
-        Made by you
+        {title}
       </ChapterLabel>
     </div>
   );
@@ -59,15 +59,21 @@ export function Stand({
   books,
   onPick,
   outId = null,
+  title,
+  addSlot = true,
 }: {
   books: ShelfBook[];
   onPick: (book: ShelfBook, spineEl: HTMLElement) => void;
   /** The volume that is picked up (its slot stays empty), if any. */
   outId?: string | null;
+  /** The plate over the shelf; "Made by you" when not given. */
+  title?: string;
+  /** The "Add a book" slot at the end of the row: only for the person who can make. */
+  addSlot?: boolean;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [remembered, setRemembered] = useState<string | null>(null);
-  const current = rovingStop([...books.map((b) => b.id), ADD_STOP], remembered);
+  const current = rovingStop(addSlot ? [...books.map((b) => b.id), ADD_STOP] : books.map((b) => b.id), remembered);
 
   const stops = () => Array.from(rowRef.current?.querySelectorAll<HTMLElement>("[data-stop]") ?? []);
 
@@ -100,7 +106,7 @@ export function Stand({
   return (
     <StandFrame>
       <section aria-labelledby="shelf-made" className={styles.section}>
-        <ShelfLabel id="shelf-made" />
+        <ShelfLabel id="shelf-made" title={title} />
         <div className={styles.shelf}>
           <div aria-hidden="true" className={styles.planks} />
           <div aria-hidden="true" className={cx(styles.plank, styles.lastPlank)} />
@@ -109,7 +115,7 @@ export function Stand({
               <Volume key={book.id} book={book} onPick={onPick} tabIndex={book.id === current ? 0 : -1} out={book.id === outId} />
             ))}
             <span className={styles.end}>
-              <AddSlot tabIndex={current === ADD_STOP ? 0 : -1} />
+              {addSlot ? <AddSlot tabIndex={current === ADD_STOP ? 0 : -1} /> : null}
               <span aria-hidden="true" className={styles.bookend} />
             </span>
             <span aria-hidden="true" className={styles.room}>

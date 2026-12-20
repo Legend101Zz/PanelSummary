@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFirstPage } from "@/components/CoverArt";
-import { Badge, CheckIcon, CloseIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
+import { Badge, CheckIcon, CloseIcon, LockIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
 import { finishedShort, inkedFraction, pageOneKey, pageOneWanted, spineColour, spineLabel, spineState, spineWidth, spineWord, type ShelfBook, type SpineState } from "./spine";
 import styles from "./volume.module.css";
 
@@ -209,6 +209,7 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
           </span>
           {foot ? (
             <span className={styles.foot}>
+              {book.visibility === "private" ? <LockIcon size={14} className={styles.lock} aria-hidden="true" data-private="" /> : null}
               <span className={styles.count}>{foot.count}</span>
               <span className={styles.footWord}>{foot.word}</span>
             </span>

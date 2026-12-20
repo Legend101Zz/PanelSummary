@@ -1,16 +1,20 @@
 "use client";
 
-import { Button, PageFrame, TextLink } from "@/components/ui";
+import Link from "next/link";
+import { useMe } from "@/lib/me";
+import { useSignIn } from "@/components/account/SignInProvider";
+import { Button, PageFrame, PersonIcon, TextLink } from "@/components/ui";
 import { CoverSvg } from "@/components/CoverArt";
 import { SvgPage } from "@/components/SvgPage";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
-import { UploadPanel } from "@/components/shelf/UploadPanel";
+import { UploadPanel, UploadPanelRoom } from "@/components/shelf/UploadPanel";
 import { useSample } from "@/components/shelf/useSample";
+import { makeView } from "@/components/shelf/views";
 import { useServerStatus } from "@/components/shelf/useServerStatus";
-import { useUploadFlow } from "@/components/shelf/useUploadFlow";
+import { useUploadFlow, type UploadFlow } from "@/components/shelf/useUploadFlow";
 import { samplePdfPageUrl } from "@/lib/api";
 import { ANDERSEN_SAMPLE_ID } from "@/components/shelf/sampleFacts";
-import { FALLBACK_LIMITS, FIDELITY_LABEL, GITHUB_URL, plural, sampleLandingSentence, voiceLabel } from "@/lib/words";
+import { type LimitValues, FALLBACK_LIMITS, FIDELITY_LABEL, GITHUB_URL, SIGN_IN, VISITOR, plural, sampleLandingSentence, voiceLabel } from "@/lib/words";
 import styles from "./landing.module.css";
 
 /** A closed book (the frames use it on "Read a sample"; the upload arrow belongs to adding a file). Same 20 px grid and stroke as the shared icons. */
@@ -24,7 +28,7 @@ function BookIcon() {
 
 const HOW = ["You add the PDF.", "A language model reads the text and writes a plan for each page.", "PanelSummary's own code draws each page."];
 
-/** /welcome: the LOCAL landing. The first screen says what this is, holds the working drop zone, and shows the proof. */
+/** /welcome: the landing. The first screen says what this is, holds the working drop zone, and shows the proof. */
 export function LandingScreen() {
   const { status, refresh } = useServerStatus();
   const limits = status?.limits;
@@ -48,13 +52,8 @@ export function LandingScreen() {
         <div className={styles.firstGrid}>
           <div className={styles.action}>
             <p className={styles.sub}>A language model reads your book and plans each page. PanelSummary&apos;s own code draws the pages.</p>
-            <UploadPanel flow={flow} limits={limits} />
-            <p className={styles.small}>It runs on your computer. You need your own MiniMax plan and API key.</p>
-            <div>
-              <Button variant="secondary" size="md" loading={sample.opening} accessibleName={sample.opening ? "Read a sample: opening" : undefined} onClick={() => sample.open()} iconStart={<BookIcon />}>
-                {sample.opening ? "Opening" : "Read a sample"}
-              </Button>
-            </div>
+            <MakeArea flow={flow} limits={limits} />
+            <SampleButton sample={sample} />
             {sample.error ? <p className={styles.small}>{sample.error}</p> : null}
           </div>
 
@@ -103,9 +102,17 @@ export function LandingScreen() {
                       <span key={p}>
                         {i > 0 ? (i === proof.source_pdf_pages.length - 1 ? " and " : ", ") : ""}
                         {/* the PDF viewer needs the book, so this installs the sample first (idempotent), only on this click */}
-                        <button type="button" className={styles.linkButton} disabled={sample.opening} onClick={() => sample.open({ source: p })}>
-                          PDF page {p}
-                        </button>
+                        {sample.mode === "none" ? (
+                          <span>PDF page {p}</span>
+                        ) : sample.hrefFor({ source: p }) ? (
+                          <Link className={styles.linkButton} href={sample.hrefFor({ source: p })!}>
+                            PDF page {p}
+                          </Link>
+                        ) : (
+                          <button type="button" className={styles.linkButton} disabled={sample.opening} onClick={() => sample.open({ source: p })}>
+                            PDF page {p}
+                          </button>
+                        )}
                       </span>
                     ))}
                   </p>
@@ -139,11 +146,11 @@ export function LandingScreen() {
           <li>Each panel links to the PDF pages it comes from, and each line says if it is quoted, paraphrased or dramatized.</li>
           <li>You see the estimated cost and time before you start.</li>
           <li>
-            It runs on your own computer. The code is on{" "}
+            The code is on{" "}
             <TextLink href={GITHUB_URL} rel="noopener noreferrer">
               GitHub
             </TextLink>
-            . You need your own MiniMax plan and API key.
+            .
           </li>
         </ul>
       </Section>
@@ -156,12 +163,28 @@ export function LandingScreen() {
           <ul className={styles.thumbs}>
             {thumbs.map((t) => (
               <li key={t.page}>
-                <button type="button" className={styles.thumb} disabled={sample.opening} onClick={() => sample.open({ page: t.page })}>
-                  <PageFrame state="drawn" variant="thumbnail">
-                    <CoverSvg svg={t.svg} />
-                  </PageFrame>
-                  <span>Manga page {t.page}</span>
-                </button>
+                {sample.mode === "none" ? (
+                  <span className={styles.thumb}>
+                    <PageFrame state="drawn" variant="thumbnail">
+                      <CoverSvg svg={t.svg} />
+                    </PageFrame>
+                    <span>Manga page {t.page}</span>
+                  </span>
+                ) : sample.hrefFor({ page: t.page }) ? (
+                  <Link className={styles.thumb} href={sample.hrefFor({ page: t.page })!}>
+                    <PageFrame state="drawn" variant="thumbnail">
+                      <CoverSvg svg={t.svg} />
+                    </PageFrame>
+                    <span>Manga page {t.page}</span>
+                  </Link>
+                ) : (
+                  <button type="button" className={styles.thumb} disabled={sample.opening} onClick={() => sample.open({ page: t.page })}>
+                    <PageFrame state="drawn" variant="thumbnail">
+                      <CoverSvg svg={t.svg} />
+                    </PageFrame>
+                    <span>Manga page {t.page}</span>
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -175,6 +198,58 @@ export function LandingScreen() {
       </Section>
     </main>
   );
+}
+
+type Sample = ReturnType<typeof useSample>;
+
+/**
+ * "Read a sample". For the site owner it installs the sample (a POST, as before). For everyone else it is a link to the public
+ * copy's reader, and when there is no copy there is no control at all: never a button that could send a POST.
+ */
+export function SampleButton({ sample }: { sample: Sample }) {
+  // while we ask who this is, the maker's button has its room already (a medium button is 48 px high), so nothing under it moves
+  if (sample.mode === "none") return sample.asking ? <div aria-hidden="true" data-reserve="sample" style={{ height: 48 }} /> : null;
+  const href = sample.hrefFor();
+  return (
+    <div>
+      {href ? (
+        <Button variant="secondary" size="md" href={href} iconStart={<BookIcon />}>
+          Read a sample
+        </Button>
+      ) : (
+        <Button variant="secondary" size="md" loading={sample.opening} accessibleName={sample.opening ? "Read a sample: opening" : undefined} onClick={() => sample.open()} iconStart={<BookIcon />}>
+          {sample.opening ? "Opening" : "Read a sample"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The drop zone belongs to the person who can make manga (the same cases as /upload). A guest where anyone may sign in gets the
+ * line and a sign-in button, anyone else the line that making opens soon. While we do not know who this is, the place stays
+ * without a control.
+ */
+export function MakeArea({ flow, limits }: { flow: UploadFlow; limits?: LimitValues }) {
+  const me = useMe();
+  const view = makeView(me);
+  const signIn = useSignIn();
+  if (view === "maker") return <UploadPanel flow={flow} limits={limits} />;
+  if (view === "sign-in") {
+    return (
+      <div className={styles.makeLine}>
+        <p className={styles.body}>{VISITOR.signInToMake}</p>
+        <Button variant="primary" size="lg" iconStart={<PersonIcon size={20} />} onClick={(e) => signIn.open(e.currentTarget)}>
+          {SIGN_IN.railButton}
+        </Button>
+      </div>
+    );
+  }
+  if (view === "soon") return <p className={styles.body}>{VISITOR.soon}</p>;
+  // while the answer is on its way the maker's panel has its room already (no control in it), so nothing jumps when it mounts;
+  // when the server did not answer, no panel is coming and the place stays a line
+  if (me.status === "loading") return <UploadPanelRoom limits={limits} />;
+  return <div aria-hidden="true" className={styles.makeLine} />;
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {

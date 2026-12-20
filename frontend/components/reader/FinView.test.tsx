@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 // "./FinView", not "./Fin": on a case-insensitive disk "./Fin" is fin.ts
 import { Fin } from "./FinView";
 
-const render = (pages = 18, missing = 0) =>
-  renderToStaticMarkup(createElement(Fin, { title: "Four Tales", pages, missing, lastPageSvg: null, bookHref: "/books/abc" }));
+const render = (pages = 18, missing = 0, madeBy: { mine: boolean; owner_handle: string | null } = { mine: true, owner_handle: "sample_owner" }) =>
+  renderToStaticMarkup(createElement(Fin, { title: "Four Tales", pages, missing, lastPageSvg: null, bookHref: "/books/abc", madeBy }));
 
 const BOOK_ICON = "M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3z"; // the open book of the kit
 const SHELF_ICON = "M5 4v15M10 4v15M14.5 5l4 14M3 20h18";
@@ -16,6 +16,12 @@ describe("Fin", () => {
     expect(out).toMatch(/<h1[^>]*>FIN<\/h1>/);
     expect(out).toContain("Four Tales · 18 pages · made by you");
     expect(out).toContain("You read all 18 pages.");
+  });
+  it("says who made it: you for your own manga, @handle for someone else's", () => {
+    expect(render()).toContain("made by you");
+    const other = render(18, 0, { mine: false, owner_handle: "sample_owner" });
+    expect(other).toContain("Four Tales · 18 pages · made by @sample_owner");
+    expect(other).not.toContain("made by you");
   });
   it("says page for a one-page manga", () => {
     expect(render(1)).toContain("You read the one page.");

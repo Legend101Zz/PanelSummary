@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import type { BookDetail, EditionDetail, Preflight } from "@/lib/api";
 import { isActive } from "@/lib/api";
+import { useOperatorHints } from "@/lib/operator";
 import {
   DRAWING_AGAIN,
   DRAWING_STARTING,
@@ -81,6 +82,8 @@ export interface RunPanelProps {
   onStop: () => void;
   onResume: () => void;
   onRetry: () => void;
+  /** The maker's Keep private row. In finished it comes right after the read button, before the run summary (B3BookFinishedPhone, B4ShareBook). */
+  keepPrivate?: ReactNode;
 }
 
 /** The pages drawn, as a picture (the tick strip) and in words. */
@@ -140,6 +143,8 @@ function headlineOf(e: EditionDetail, total: number, stopping: boolean): string 
  */
 export function RunPanel(p: RunPanelProps) {
   const { edition: e, state } = p;
+  // where the key lives is for the person who runs the site
+  const hints = useOperatorHints();
   const active = isActive(e.status);
   const total = e.page_total || e.pages.length;
   const counts = pageCounts(e.pages, total);
@@ -306,7 +311,7 @@ export function RunPanel(p: RunPanelProps) {
     const stop = e.status === "failed" ? e.provider_stop : null;
     let note: ReactNode;
     if (stop) {
-      const lines = providerStopLines(stop, e.pages.filter((x) => x.status === "pending").length);
+      const lines = providerStopLines(stop, e.pages.filter((x) => x.status === "pending").length, hints);
       note = (
         // a phone leaves the title out (as the old page did) and the pages kept (the strip under the buttons says them),
         // so Resume drawing is in the first screen and above the place the run bar's buttons held
@@ -462,6 +467,8 @@ export function RunPanel(p: RunPanelProps) {
       {footnote}
       {actionNotice}
       {placeHint}
+      {/* after the line that belongs to "Continue from page N" (the place hint), before the run summary */}
+      {state === "finished" ? p.keepPrivate : null}
       <Summary edition={e} total={total} preflight={p.resultPreflight} scope={scope} />
       {failures}
     </>
@@ -473,7 +480,8 @@ function Summary({ edition: e, total, preflight, scope }: { edition: EditionDeta
   const took = tookSeconds(e);
   const first = firstPageSeconds(e);
   const cost = e.totals.cost_usd;
-  const line = `${took !== null ? `Took ${formatDuration(took)}. ` : ""}${cost > 0 ? `About ${formatUsd(cost)}, an estimate, not a bill.` : "The cost was not recorded."}`;
+  // the view a reader gets carries no spend: no cost line at all (a zero there is not "not recorded")
+  const line = e.reduced ? (took !== null ? `Took ${formatDuration(took)}.` : "") : `${took !== null ? `Took ${formatDuration(took)}. ` : ""}${cost > 0 ? `About ${formatUsd(cost)}, an estimate, not a bill.` : "The cost was not recorded."}`;
   const firstText = first ? (first.exact ? `Page 1 was ready after ${formatDuration(first.seconds)}.` : `The first page was drawn after ${formatDuration(first.seconds)}.`) : null;
   const range = preflight?.estimated_minutes.total;
   const costRange = preflight?.estimated_cost_usd;
@@ -482,7 +490,7 @@ function Summary({ edition: e, total, preflight, scope }: { edition: EditionDeta
   return (
     <div className={styles.panel}>
       {scope ? <p className={styles.kick}>{scope}</p> : null}
-      <p className={styles.summaryLine}>{line}</p>
+      {line ? <p className={styles.summaryLine}>{line}</p> : null}
       <Strip edition={e} total={total} />
       {firstText ? <p className={styles.soft}>{firstText}</p> : null}
       {took !== null && lowS !== null && highS !== null && costRange ? (

@@ -2,7 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Job } from "@/lib/api";
-import { FALLBACK_LIMITS } from "@/lib/words";
+import { MeContext, type MeState } from "@/lib/me";
+import { FALLBACK_LIMITS, SIGN_IN, VISITOR } from "@/lib/words";
 import { AddBookScreen, AddBookView } from "./AddBookScreen";
 import type { UploadFlow, UploadPhase } from "./useUploadFlow";
 
@@ -19,8 +20,60 @@ const view = (phase: UploadPhase, offline = false) =>
 const error = (f: File | undefined, message: string, next: string | null, over: Partial<Extract<UploadPhase, { kind: "error" }>> = {}): UploadPhase => ({ kind: "error", file: f, message, next, offline: false, failed: null, retry: false, ...over });
 const job = (status: Job["status"]) => ({ id: "j", status, message: "" }) as unknown as Job;
 
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {}, ...over });
+const MEMBER = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" as const, default_visibility: "private" as const, welcomed: true, handle_can_change_on: null };
+const screenFor = (me: MeState) => unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(AddBookScreen))));
+const OWNER_ME = ME({ user: { ...MEMBER, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" }, canMake: true });
+
+describe("/upload for a person who cannot make manga", () => {
+  it("a member gets MakeSoon: the title, the way back, and no upload control", () => {
+    const html = screenFor(ME({ user: MEMBER }));
+    expect(html).toContain(`>${VISITOR.soon}</h1>`);
+    expect(html).toMatch(new RegExp(`<a[^>]*href="/"[^>]*>(?:(?!</a>).)*${VISITOR.backToShelf}`));
+    expect(inputs(html)).toHaveLength(0);
+    expect(html).not.toContain("Choose a PDF");
+    expect(html).not.toContain("Add a book");
+  });
+
+  it("a guest where anyone may sign in gets the line under the sign-in dialog, a Sign in button and the way back, and no upload control", () => {
+    const html = screenFor(ME({ signup: "open" }));
+    expect(html).toContain(`>${VISITOR.signInToMake}</h1>`);
+    expect(html).toContain(SIGN_IN.railButton);
+    expect(html).toContain(VISITOR.backToShelf);
+    expect(inputs(html)).toHaveLength(0);
+    expect(html).not.toContain("Choose a PDF");
+  });
+
+  it("a guest where only the owner may sign in is told that making opens soon", () => {
+    const html = screenFor(ME({ signup: "owner" }));
+    expect(html).toContain(`>${VISITOR.soon}</h1>`);
+    expect(inputs(html)).toHaveLength(0);
+  });
+
+  it("while we do not know who this is (loading) there is nothing to upload to and nothing to read", () => {
+    const html = screenFor(ME({ status: "loading", signup: "open", canMake: true }));
+    expect(inputs(html)).toHaveLength(0);
+    expect(html).not.toContain("<h1");
+    expect(html).not.toContain(VISITOR.soon);
+    expect(html).not.toContain("Try again");
+  });
+
+  it("when the server did not answer the page shows the offline band and Try again, and still no upload control", () => {
+    for (const over of [{ signup: "open" as const, canMake: true }, { signup: "owner" as const, canMake: false }]) {
+      const html = screenFor(ME({ status: "offline", ...over }));
+      expect(html).toContain('role="alert"');
+      expect(html).toContain("Can't reach PanelSummary");
+      expect(html).toContain("Try again");
+      expect(inputs(html)).toHaveLength(0);
+      expect(html).not.toContain("Choose a PDF");
+      expect(html).not.toContain(VISITOR.soon);
+      expect(html).not.toContain("start.sh");
+    }
+  });
+});
+
 describe("Add a book, the first view (/upload)", () => {
-  const html = unescape(renderToStaticMarkup(createElement(AddBookScreen)));
+  const html = screenFor(OWNER_ME);
 
   it("has exactly one file input, for PDFs, and the visible Choose a PDF control", () => {
     const found = inputs(html);
@@ -144,8 +197,10 @@ describe("Add a book, each state of the zone", () => {
   });
 
   it("offline: the band says it once and the zone is the idle zone", () => {
-    const html = view(error(file("a.pdf", 1), "Can't reach the PanelSummary server. Check that it is running (./start.sh).", null, { offline: true, retry: true }), true);
-    expect(html.split("Can't reach the PanelSummary server").length - 1).toBe(1);
+    // nobody is known here (the context's own default), so the band is the plain line, not the operator's
+    const html = view(error(file("a.pdf", 1), "Can't reach PanelSummary. Try again in a minute.", null, { offline: true, retry: true }), true);
+    expect(html.split("Can't reach PanelSummary").length - 1).toBe(1);
+    expect(html).not.toMatch(/start\.sh/);
     expect(html).toContain("Drop a PDF here");
   });
 

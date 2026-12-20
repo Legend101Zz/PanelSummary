@@ -8,7 +8,20 @@ import { pdfRange, seriesRanges } from "./bookLogic";
 import styles from "./Book.module.css";
 
 /** E. Contents: one row for each section, with its PDF pages and, once the plan exists, its manga pages. */
-export function Contents({ bookId, book, edition, parts }: { bookId: string; book: BookDetail; edition: EditionDetail | null; parts?: BookParts | null }) {
+export function Contents({
+  bookId,
+  book,
+  edition,
+  parts,
+  canSeeSource = true,
+}: {
+  bookId: string;
+  book: BookDetail;
+  edition: EditionDetail | null;
+  parts?: BookParts | null;
+  /** The PDF pages open the source viewer: only for a person who may see the source. For everyone else the row has no PDF words at all. */
+  canSeeSource?: boolean;
+}) {
   if (book.sections.length === 0) return null;
   const ranges = seriesRanges(parts, edition);
   // The plan names its own section ids (s1, s2 ...). They match the book's section ids when the run drew the whole book.
@@ -18,7 +31,7 @@ export function Contents({ bookId, book, edition, parts }: { bookId: string; boo
         <ChapterLabel id="contents-title" className={styles.pagesLabel}>
           Contents
         </ChapterLabel>
-        <p className={styles.pagesHint}>As found in the PDF</p>
+        <p className={styles.pagesHint}>{canSeeSource ? "As found in the PDF" : "As found in the book"}</p>
       </div>
       <ol>
         {book.sections.map((s, i) => {
@@ -28,9 +41,11 @@ export function Contents({ bookId, book, edition, parts }: { bookId: string; boo
               <span className={styles.contentsNum}>{String(i + 1).padStart(2, "0")}</span>
               <span className={styles.contentsTitle}>{s.title}</span>
               <span className={styles.contentsLinks}>
-                <Link className={styles.contentsLink} href={`/books/${bookId}/source?page=${s.page_start}`}>
-                  PDF pages {pdfRange(s.page_start, s.page_end)}
-                </Link>
+                {canSeeSource ? (
+                  <Link className={styles.contentsLink} href={`/books/${bookId}/source?page=${s.page_start}`}>
+                    PDF pages {pdfRange(s.page_start, s.page_end)}
+                  </Link>
+                ) : null}
                 {r ? <span className={styles.contentsManga}>manga pages {pdfRange(r[0], r[1])}</span> : null}
               </span>
             </li>
@@ -48,6 +63,8 @@ export function About({ edition }: { edition: EditionDetail }) {
   const total = cov.claims_total ?? 0;
   const conveyed = cov.conveyed?.length ?? 0;
   const text = (id: string) => claims.get(id) ?? "A key point of the book";
+  // The view a reader gets has no policy and no spend: no model names, no tokens, and no provider words.
+  const reduced = edition.reduced === true;
   const policy = edition.policy as Record<string, unknown>;
   const models = [...new Set([policy.understanding_model, policy.plan_model, policy.page_model].filter((m): m is string => typeof m === "string" && m !== ""))];
   const tokens = edition.totals.input_tokens + edition.totals.output_tokens;
@@ -124,10 +141,14 @@ export function About({ edition }: { edition: EditionDetail }) {
             </>
           ) : null}
           <h3>How it was made</h3>
-          <p>
-            MiniMax{models.length ? ` (${models.join(", ")})` : ""} read the book, planned the pages and wrote the lettering. The PanelSummary renderer drew each page as SVG. No image-generation model was used.
-            {tokens > 0 ? ` ${formatTokens(tokens)} tokens were used.` : ""}
-          </p>
+          {reduced ? (
+            <p>A language model read the book, planned the pages and wrote the lettering. The PanelSummary renderer drew each page as SVG. No image-generation model was used.</p>
+          ) : (
+            <p>
+              MiniMax{models.length ? ` (${models.join(", ")})` : ""} read the book, planned the pages and wrote the lettering. The PanelSummary renderer drew each page as SVG. No image-generation model was used.
+              {tokens > 0 ? ` ${formatTokens(tokens)} tokens were used.` : ""}
+            </p>
+          )}
         </div>
       </Disclosure>
     </section>

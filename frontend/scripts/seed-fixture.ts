@@ -5,7 +5,7 @@
  *   export SEED_BOOKS_DIR=<folder with the three PDFs below>
  *   # from the repository root:
  *   apps/agent-worker/node_modules/.bin/tsx frontend/scripts/seed-fixture.ts \
- *     --storage <dir> [--state drawing|drawing-start|done|cancelled|complete|provider-stop|review|failed|empty] [--with-unreadable] [--with-reading]
+ *     --storage <dir> [--state drawing|drawing-start|done|cancelled|complete|provider-stop|review|failed|empty] [--with-unreadable] [--with-reading] [--with-visitor-books]
  *
  * SEED_BOOKS_DIR (required for every state but "empty", which writes no book): the folder that holds the three PDFs the
  * fixture parses, by these names: happy-prince-and-other-tales.pdf, civil-disobedience.pdf, happy-prince-two-tales.pdf
@@ -23,6 +23,12 @@
  *   status is "failed" with the backend's own reading error, and it has no edition. It is the one private book.
  * - with --with-reading, a book "happy-prince-two-tales.pdf" still being read: status "parsing", its parse job running under a
  *   far-future lease (a job runner never adopts it), no source, no edition. The book page shows "Reading the PDF".
+ * - with --with-visitor-books, two more books for scripts/look/visitor-check.mjs, each with its own source, parse job, edition,
+ *   generate job and pages (copies of the Happy Prince run, so they show the same state as that book, with new ids):
+ *   "Private Fixture Tales" (private, with an edition and a job: its book, edition, job and reader addresses must be a 404 for
+ *   everyone but Sample Owner) and "Stopped Fixture Tales" (public, its run stopped by the model service: failed edition with a
+ *   provider_stop, pages 1-6 drawn, 7 and 8 never tried). Their PDFs are the Happy Prince file with a few bytes added, so the
+ *   hash differs (a person holds one book per PDF). Not combined with --state empty.
  *
  * The fixture's source references (units u01..u12 on pages 1..6) are
  * re-pointed at the real PDF: each fixture unit is matched to the PDF page
@@ -192,8 +198,9 @@ function main() {
   if (!(STATES as readonly string[]).includes(state)) throw new Error(`unknown --state ${state} (one of ${STATES.join(", ")})`);
   const withUnreadable = process.argv.includes("--with-unreadable");
   const withReading = process.argv.includes("--with-reading");
+  const withVisitorBooks = process.argv.includes("--with-visitor-books");
   if (state === "empty") {
-    if (withUnreadable || withReading) throw new Error("--state empty writes no books; leave out --with-unreadable and --with-reading");
+    if (withUnreadable || withReading || withVisitorBooks) throw new Error("--state empty writes no books; leave out --with-unreadable, --with-reading and --with-visitor-books");
     // the collections are wiped and nothing is written: the empty shelf
     const out = JSON.parse(python(["insert"], JSON.stringify({ storage_dir: path.resolve(storage), books: [] })));
     console.log(JSON.stringify({ ...out, state }, null, 2));
@@ -734,20 +741,88 @@ function main() {
     finished_at: null,
   };
 
+  // Two more books for the visitor look check: copies of the Happy Prince run with new ids (see the head of this file).
+  const PRIVATE_TITLE = "Private Fixture Tales";
+  const STOPPED_TITLE = "Stopped Fixture Tales";
+  const privateBookId = oid("book:private-fixture-tales");
+  const stoppedBookId = oid("book:stopped-fixture-tales");
+  const privateEditionId = oid("edition:private-fixture-tales:1");
+  const stoppedEditionId = oid("edition:stopped-fixture-tales:1");
+  const visitorBooks = (() => {
+    if (!withVisitorBooks) return null;
+    const one = (tag: string, bookId: string, editionId: string, title: string, created: number, stopped: boolean) => {
+      const jobId = oid(`job:generate:${tag}`);
+      const understandingId2 = oid(`artifact:understanding:${tag}`);
+      const planId2 = oid(`artifact:plan:${tag}`);
+      const book = bookDoc(bookId, prince, "happy-prince-and-other-tales.pdf", created);
+      book.doc.title = title;
+      const doc = { ...book.doc, visibility: stopped ? "public" : "private" };
+      const stopReason = `MiniMax refused the request: ${providerMessage}. Nothing more was sent. Resume when the limit resets or after you add credits.`;
+      return {
+        // the Happy Prince file with a marker added after its end: the same pages, another hash
+        pdf_source: HAPPY_PRINCE_PDF,
+        pdf_extra: `\n% fixture copy: ${tag}\n`,
+        doc,
+        source: book.source,
+        job: parseJob(bookId, prince, created),
+        generateJob: {
+          ...structuredClone(generateJob),
+          _id: jobId,
+          book_id: bookId,
+          edition_id: editionId,
+          ...(stopped
+            ? { status: "failed", stage: "failed", message: "Stopped: the model provider refused the request", error: stopReason, cancel_requested: false, lease_owner: null, lease_expires_at: null, finished_at: minutes(1) }
+            : {}),
+        },
+        edition: {
+          ...structuredClone(edition),
+          _id: editionId,
+          book_id: bookId,
+          job_id: jobId,
+          understanding_id: understandingId2,
+          plan_id: planId2,
+          ...(stopped
+            ? {
+                status: "failed",
+                error: stopReason,
+                coverage: {},
+                pages_failed: 0,
+                finished_at: minutes(1),
+                provider_stop: { code: "PROVIDER_LIMIT", type: "rate_limit_error", http_status: 429, message: providerMessage, at: new Date(Date.now() - 2 * 60 * 1000).toISOString(), stage: "drawing", page: 7 },
+              }
+            : {}),
+        },
+        artifacts: artifacts.map((a) => ({ ...structuredClone(a), _id: a.kind === "plan" ? planId2 : understandingId2, edition_id: editionId })),
+        pages: pageDocs.map((p) => ({
+          ...structuredClone(p),
+          _id: oid(`page:${tag}:${p.page_number}`),
+          edition_id: editionId,
+          // a stopped run: the pages that were not drawn were never tried
+          ...(stopped && p.status !== "accepted" ? { status: "pending", attempts: 0, error: null, receipts: [] } : {}),
+        })),
+      };
+    };
+    return [
+      one("stopped-fixture-tales", stoppedBookId, stoppedEditionId, STOPPED_TITLE, 20, true),
+      one("private-fixture-tales", privateBookId, privateEditionId, PRIVATE_TITLE, 25, false),
+    ];
+  })();
+
   const payload = {
     storage_dir: path.resolve(storage),
     books: [
       // the shelf lists newest first: the scan was added last
       ...(withReading ? [readingBook] : []),
       ...(withUnreadable ? [scanBook] : []),
+      ...(visitorBooks ?? []).map(({ pdf_source, pdf_extra, doc, source }) => ({ pdf_source, pdf_extra, doc, source })),
       // the shelf lists newest first: Civil Disobedience was added after
       { pdf_source: CIVIL_PDF, ...bookDoc(civilBookId, civil, "civil-disobedience.pdf", 30) },
       { pdf_source: HAPPY_PRINCE_PDF, ...bookDoc(princeBookId, prince, "happy-prince-and-other-tales.pdf", 60) },
     ],
-    generation_jobs: [parseJob(princeBookId, prince, 60), parseJob(civilBookId, civil, 30), ...(withUnreadable ? [scanParseJob] : []), ...(withReading ? [readingParseJob] : []), generateJob],
-    editions: [edition],
-    edition_artifacts: runFailed ? [] : artifacts,
-    edition_pages: pageDocs,
+    generation_jobs: [parseJob(princeBookId, prince, 60), parseJob(civilBookId, civil, 30), ...(withUnreadable ? [scanParseJob] : []), ...(withReading ? [readingParseJob] : []), ...(visitorBooks ?? []).flatMap((v) => [v.job, v.generateJob]), generateJob],
+    editions: [edition, ...(visitorBooks ?? []).map((v) => v.edition)],
+    edition_artifacts: runFailed ? [] : [...artifacts, ...(visitorBooks ?? []).flatMap((v) => v.artifacts)],
+    edition_pages: [...pageDocs, ...(visitorBooks ?? []).flatMap((v) => v.pages)],
   };
 
   const out = JSON.parse(python(["insert"], JSON.stringify(payload)));
@@ -757,8 +832,9 @@ function main() {
       {
         ...out,
         state,
-        books: { happy_prince: princeBookId, civil_disobedience: civilBookId, ...(withUnreadable ? { jataka_tales_scan: scanBookId } : {}), ...(withReading ? { two_tales_reading: readingBookId } : {}) },
+        books: { happy_prince: princeBookId, civil_disobedience: civilBookId, ...(withUnreadable ? { jataka_tales_scan: scanBookId } : {}), ...(withReading ? { two_tales_reading: readingBookId } : {}), ...(withVisitorBooks ? { private_fixture_tales: privateBookId, stopped_fixture_tales: stoppedBookId } : {}) },
         edition: editionId,
+        ...(withVisitorBooks ? { visitor_editions: { private_fixture_tales: privateEditionId, stopped_fixture_tales: stoppedEditionId } } : {}),
         pages: pageDocs.map((p) => `${p.page_number}:${p.status}`).join(" "),
         unit_pages: unitReport,
         warnings: notDrawnYet || runFailed ? 0 : rendered.reduce((s, r) => s + r.result.issues.filter((x) => x.severity === "warning").length, 0),

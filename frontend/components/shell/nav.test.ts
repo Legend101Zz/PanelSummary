@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FEATURES } from "@/lib/features";
-import { currentNav, railItems, tabItems } from "./nav";
+import { currentNav, makeSlot, railItems, tabItems } from "./nav";
 
 const labels = (items: { label: string }[]) => items.map((i) => i.label);
 
@@ -25,6 +25,22 @@ describe("tabItems", () => {
   });
   it("puts Feed first when the feed is on", () => {
     expect(labels(tabItems({ ...FEATURES, feed: true }))).toEqual(["Feed", "My shelf", "Make", "You"]);
+  });
+});
+
+describe("Make", () => {
+  it("is shown for the person who can make, kept empty while we do not know who this is, and gone for everyone else", () => {
+    expect(makeSlot({ status: "ready", canMake: true })).toBe("shown");
+    expect(makeSlot({ status: "ready", canMake: false })).toBe("none");
+    expect(makeSlot({ status: "loading", canMake: false })).toBe("empty");
+    expect(makeSlot({ status: "offline", canMake: true })).toBe("empty");
+  });
+  it("the tab bar keeps its three columns while it waits, and has two without Make", () => {
+    expect(labels(tabItems(FEATURES, "none"))).toEqual(["My shelf", "You"]);
+    const waiting = tabItems(FEATURES, "empty");
+    expect(labels(waiting)).toEqual(["My shelf", "Make", "You"]);
+    expect(waiting.find((t) => t.label === "Make")?.empty).toBe(true);
+    expect(tabItems(FEATURES, "shown").some((t) => t.empty)).toBe(false);
   });
 });
 

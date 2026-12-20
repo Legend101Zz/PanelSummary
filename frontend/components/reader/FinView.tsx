@@ -16,6 +16,8 @@ export interface FinProps {
   lastPageSvg: string | null;
   /** The book page: the one main action. */
   bookHref: string;
+  /** Who made the book, as the server says it for this reader. Null until the book is known. */
+  madeBy?: { mine: boolean; owner_handle: string | null } | null;
 }
 
 /**
@@ -24,7 +26,7 @@ export interface FinProps {
  * It fills the reading area and sits over the page, which stays where it was. A screen reader hears the heading:
  * focus moves to it when FIN opens (it is not a button, so nothing can be pressed by mistake).
  */
-export function Fin({ title, pages, missing, lastPageSvg, bookHref }: FinProps) {
+export function Fin({ title, pages, missing, lastPageSvg, bookHref, madeBy = null }: FinProps) {
   // the last page of the plan, drawn or not
   const lastPage = pages + missing;
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -47,7 +49,7 @@ export function Fin({ title, pages, missing, lastPageSvg, bookHref }: FinProps) 
         <h1 id="fin-heading" ref={headingRef} tabIndex={-1} className={styles.word}>
           FIN
         </h1>
-        <p className={styles.line}>{finLine(title, pages)}</p>
+        <p className={styles.line}>{finLine(title, pages, madeBy)}</p>
         <p className={styles.read}>{finSentence(pages, missing)}</p>
         <div className={styles.actions}>
           <Button variant="primary" size="lg" href={bookHref} iconStart={<BookIcon size={22} />} className={styles.main}>

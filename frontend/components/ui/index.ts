@@ -32,7 +32,7 @@ export { ResultLine, OUTSIDE_ABOVE, OUTSIDE_BELOW, OUTSIDE_COST } from "./Result
 export { EstimatePanel } from "./EstimatePanel";
 export { Card } from "./Card";
 export { BottomBar } from "./BottomBar";
-export { DropZone, DropZoneError } from "./DropZone";
+export { DropZone, DropZoneError, DropZoneRoom } from "./DropZone";
 export { OfflineBanner, OFFLINE_TEXT } from "./OfflineBanner";
 export { StatusLine } from "./StatusLine";
 export { SkipLink } from "./SkipLink";

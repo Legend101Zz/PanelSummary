@@ -24,7 +24,7 @@ OWNER = "owner@example.test"
 # (method, path, rule). The rule says what each viewer gets, see `_expected`:
 #   open    anyone, whatever the book
 #   read    a public book to everyone; a private book to the site owner only (404 for the others)
-#   source  like read, but also 404 on a public book for those who may not edit it (the source, the receipts)
+#   source  like read, but also 404 on a public book for those who may not edit it (the source, the receipts, the preflight)
 #   write   a guest 401 on a public book, a member 403; both 404 on a private book; the site owner is let in
 #   upload  no book: a guest 401, a member 403, the site owner is let in
 #   install no book: a guest 401, a member 404 (the site owner installs the sample), the site owner is let in
@@ -38,7 +38,7 @@ ROWS = [
     ("POST", "/upload", "upload"),
     ("GET", "/books", "open"),
     ("GET", "/books/{book_id}", "read"),
-    ("GET", "/books/{book_id}/preflight", "read"),
+    ("GET", "/books/{book_id}/preflight", "source"),
     ("GET", "/books/{book_id}/pdf/info", "source"),
     ("GET", "/books/{book_id}/pdf/page/{page_num}", "source"),
     ("GET", "/books/{book_id}/parts", "read"),

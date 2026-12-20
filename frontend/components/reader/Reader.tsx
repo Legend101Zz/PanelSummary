@@ -11,13 +11,15 @@ import {
   listEditions,
   loadPage,
   resumeEdition,
+  type BookDetail,
   type EditionDetail,
   type EditionPage,
 } from "@/lib/api";
 import { useMedia, usePoll, useReducedMotion } from "@/lib/hooks";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
-import { plainReason, plural, providerStopLines, stageLine, voiceLabel } from "@/lib/words";
+import { useOperatorHints } from "@/lib/operator";
+import { NOT_HERE, plainReason, plural, providerStopLines, stageLine, voiceLabel } from "@/lib/words";
 import { SvgPage } from "@/components/SvgPage";
 import { Sheet } from "@/components/Paper";
 import { PageIcon, ZoomReset } from "@/components/Icons";
@@ -40,6 +42,9 @@ import { transcript } from "./transcript";
 import { useStageGestures } from "./gestures";
 import styles from "./reader.module.css";
 
+/** The edition could not be loaded: the screen adds what to do (only the person who runs the site is told to check the server). */
+const LOAD_FAILED = "The manga could not be loaded.";
+
 type Mode = "page" | "panel";
 type Zoom = { z: number; cx: number; cy: number };
 /** Zoom 1 is the resting view; cy 0 asks for the top of the page, which centres a page that fits. */
@@ -60,7 +65,10 @@ export function Reader({ bookId }: { bookId: string }) {
 
   const [editionId, setEditionId] = useState<string | null>(params.get("edition"));
   const [edition, setEdition] = useState<EditionDetail | null>(null);
-  const [bookTitle, setBookTitle] = useState<string>("");
+  // the book as this reader may see it: its title, who made it and whether the source PDF is theirs to open
+  const [book, setBook] = useState<BookDetail | null>(null);
+  const bookTitle = book?.title ?? "";
+  const hints = useOperatorHints();
   const [fatal, setFatal] = useState<string | null>(null);
   const [pos, setPos] = useState<Pos>({ page: urlPage, panel: 0 });
   const [loaded, setLoaded] = useState<{ n: number; page: EditionPage | null; missing?: boolean; error?: string } | null>(null);
@@ -119,7 +127,7 @@ export function Reader({ bookId }: { bookId: string }) {
 
   useEffect(() => {
     getBook(bookId)
-      .then((b) => setBookTitle(b.title))
+      .then((b) => setBook(b))
       .catch(() => undefined);
   }, [bookId]);
 
@@ -130,7 +138,7 @@ export function Reader({ bookId }: { bookId: string }) {
         if (list[0]) setEditionId(list[0].id);
         else setFatal("This book has no manga yet. Generate it from the book's page.");
       })
-      .catch((e) => setFatal(e instanceof ApiError && e.status === 404 ? "This book is not on your shelf." : "The manga could not be loaded."));
+      .catch((e) => setFatal(e instanceof ApiError && e.status === 404 ? NOT_HERE.title : LOAD_FAILED));
   }, [bookId, editionId]);
 
   const loadEdition = useCallback(async () => {
@@ -144,7 +152,7 @@ export function Reader({ bookId }: { bookId: string }) {
   }, [editionId]);
 
   useEffect(() => {
-    loadEdition().catch(() => setFatal("The manga could not be loaded. Check that the PanelSummary server is running."));
+    loadEdition().catch(() => setFatal(LOAD_FAILED));
   }, [loadEdition]);
 
   const total = edition ? edition.page_total || edition.pages.length : 0;
@@ -525,7 +533,7 @@ export function Reader({ bookId }: { bookId: string }) {
     return (
       <div className={styles.reader}>
         <div className={styles.fatal}>
-          <p>{fatal}</p>
+          <p>{fatal === LOAD_FAILED ? `${LOAD_FAILED} ${hints ? "Check that the PanelSummary server is running." : "Try again in a minute."}` : fatal}</p>
           <Link href={bookHref} className="btn btn-ink">
             Back to the book
           </Link>
@@ -614,6 +622,7 @@ export function Reader({ bookId }: { bookId: string }) {
             </>
           ) : (
             <PageState
+              canMake={book?.can_make === true}
               bookId={bookId}
               pageNumber={pos.page}
               total={total}
@@ -649,7 +658,7 @@ export function Reader({ bookId }: { bookId: string }) {
         </div>
 
         {finOpen ? (
-          <Fin title={bookTitle || "This manga"} pages={drawnPages} missing={Math.max(0, total - drawnPages)} lastPageSvg={accepted && page ? page.svg : null} bookHref={bookHref} />
+          <Fin title={bookTitle || "This manga"} pages={drawnPages} missing={Math.max(0, total - drawnPages)} lastPageSvg={accepted && page ? page.svg : null} bookHref={bookHref} madeBy={book ? { mine: book.mine, owner_handle: book.owner_handle } : null} />
         ) : null}
 
         {drawerOpen ? (
@@ -664,6 +673,7 @@ export function Reader({ bookId }: { bookId: string }) {
                 from={readerHref}
                 activePanel={activePanel?.id ?? null}
                 debug={debug}
+                canSeeSource={book?.can_see_source === true}
                 onClose={toggleDrawer}
               />
             </aside>
@@ -797,7 +807,8 @@ function Transcript({ page }: { page: EditionPage }) {
   );
 }
 
-function PageState({
+export function PageState({
+  canMake,
   bookId,
   pageNumber,
   total,
@@ -809,6 +820,8 @@ function PageState({
   retryError,
   onRetry,
 }: {
+  /** Drawing costs money: only the person who may make this manga is offered Retry or Resume. */
+  canMake: boolean;
   pageNumber: number;
   total: number;
   edition: EditionDetail;
@@ -820,8 +833,9 @@ function PageState({
   retryError: string | null;
   onRetry: () => void;
 }) {
+  const hints = useOperatorHints();
   const active = isActive(edition.status);
-  const canResume = !active && edition.status !== "complete";
+  const canResume = canMake && !active && edition.status !== "complete";
   const failedCount = edition.pages.filter((p) => p.status === "failed").length;
   let tone: "pencil" | "redpen" = "pencil";
   let title: string;
@@ -834,7 +848,7 @@ function PageState({
     body = (
       <>
         <p>{error}</p>
-        <p>Check that the server is running, then reload this page.</p>
+        <p>{hints ? "Check that the server is running, then reload this page." : "Reload this page to try again."}</p>
       </>
     );
     action = (
@@ -871,7 +885,7 @@ function PageState({
     }
   } else {
     title = page.status === "drawing" ? `Page ${pageNumber} is being drawn` : `Page ${pageNumber} is waiting to be drawn`;
-    const stopLines = !active && edition.status === "failed" && edition.provider_stop ? providerStopLines(edition.provider_stop) : null;
+    const stopLines = !active && edition.status === "failed" && edition.provider_stop ? providerStopLines(edition.provider_stop, 0, hints) : null;
     body = active ? (
       <p>It will appear here as soon as it is ready. This view refreshes on its own.</p>
     ) : stopLines ? (

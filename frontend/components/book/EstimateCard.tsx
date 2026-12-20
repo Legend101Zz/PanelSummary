@@ -32,6 +32,7 @@ export function EstimateCard({
   refusal,
   wholeBlocked,
   chooserOpen,
+  keepPrivate,
 }: {
   book: BookDetail;
   /** undefined = not asked yet; null = no estimate for this book (the panel is hidden, Generate still works). */
@@ -45,6 +46,8 @@ export function EstimateCard({
   refusal: string | null;
   wholeBlocked: boolean;
   chooserOpen: boolean;
+  /** The maker's Keep private row: under Generate (the sticky column when choosing, B3BookChoose). */
+  keepPrivate?: ReactNode;
 }) {
   const l = preflight ? preflightLines(preflight) : null;
   const scoped = scope !== null && scope !== undefined;
@@ -90,6 +93,7 @@ export function EstimateCard({
       <div className={styles.before}>
         {estimate}
         {button}
+        {keepPrivate}
         {toggle}
         {refusalNote}
       </div>
@@ -111,6 +115,7 @@ export function EstimateCard({
           {estimate}
           {scoped ? <p className={styles.drawsLine}>{drawsLine(book, scope)}</p> : null}
           {button}
+          {keepPrivate}
           {wholeBlocked && !scoped ? (
             <p className={styles.soft}>
               You can still read the PDF here. <TextLink href="/upload">Add a shorter book</TextLink> or go back to <TextLink href="/">My shelf</TextLink>.

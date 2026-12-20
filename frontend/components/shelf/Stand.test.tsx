@@ -17,6 +17,7 @@ function book(id: string, title: string): LibraryBook {
     parser: "pymupdf",
     parse_job_id: null,
     created_at: "2026-12-18T00:00:00Z",
+    owner_handle: "sample_owner", visibility: "public", mine: true, can_edit: true, can_make: true, can_see_source: true,
     latest_edition: { id: `e-${id}`, status: "complete", page_total: 18, pages_accepted: 18 },
   };
 }
@@ -58,5 +59,24 @@ describe("Stand", () => {
     const add = html.match(/<a\b[^>]*data-stop="add"[^>]*>/)?.[0] ?? "";
     expect(add).toContain('href="/upload"');
     expect(add).toContain('aria-label="Add a book"');
+  });
+});
+
+describe("the stand of public manga (a person who cannot make)", () => {
+  const publicHtml = renderToStaticMarkup(
+    createElement(Stand, { books: [{ ...book("a", "Alpha"), mine: false, can_edit: false, can_make: false }, book("b", "Beta")], onPick: () => undefined, title: "Public manga", addSlot: false }),
+  );
+
+  it("is titled Public manga, not Made by you", () => {
+    expect(publicHtml).toContain("Public manga");
+    expect(publicHtml).not.toContain("Made by you");
+    expect(html).toContain("Made by you");
+  });
+
+  it("has no Add a book slot and no link to /upload; the volumes are the only stops", () => {
+    expect(publicHtml).not.toContain("Add a book");
+    expect(publicHtml).not.toContain('href="/upload"');
+    const publicStops = [...publicHtml.matchAll(/<(?:button|a)\b[^>]*>/g)].map((m) => m[0]).filter((tag) => tag.includes("data-stop=")).map((tag) => tag.match(/data-stop="([^"]*)"/)?.[1]);
+    expect(publicStops).toEqual(["a", "b"]);
   });
 });
