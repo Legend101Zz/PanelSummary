@@ -59,7 +59,8 @@ def policy_snapshot(review_plan: bool = False) -> dict:
 async def _reload(edition: Edition) -> Edition:
     """The same edition as it is now, after a raw database update changed it under the object."""
     fresh = await Edition.find_one(Edition.id == edition.id)
-    assert fresh is not None
+    if fresh is None:  # deleted meanwhile
+        raise HTTPException(status_code=404, detail="Edition not found")
     return fresh
 
 
