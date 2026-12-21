@@ -109,6 +109,7 @@
 .room { display: none; }
 .roomBox {
   flex: 1;
+  max-width: 260px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -119,7 +120,8 @@
   font-size: 14px;
   font-weight: 700;
 }
-@container (max-width: 99px) {
+/* under 120 px it is a sliver with nothing to say: the plank runs empty instead */
+@container (max-width: 119px) {
   .roomBox { display: none; }
 }
 
@@ -205,6 +207,8 @@
   .labelWrap { padding: 14px 8px 0; }
   /* ChapterLabel writes its size inline: the phone sizes are 18 (shelf) and 16 (skeleton). */
   .labelWrap > * { font-size: 18px !important; }
+  /* the public shelf: its h1 says "Public manga" right above, so on a phone the plate stays out (the section keeps its name through aria-labelledby) */
+  .stand[data-plate="wide"] .labelWrap { display: none; }
   .skLabel > * { font-size: 16px !important; }
 
   /* the phone's "Made by you" row has no bookend (B2 phone: only the lower shelf has one) */

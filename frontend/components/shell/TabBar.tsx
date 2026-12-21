@@ -19,7 +19,8 @@ const ICONS: Partial<Record<NavId, typeof ShelfIcon>> = { feed: FeedIcon, shelf:
  */
 export function TabBar({ features }: { features: Features }) {
   const cur = currentNav(usePathname());
-  const tabs = tabItems(features, makeSlot(useMe()));
+  const me = useMe();
+  const tabs = tabItems(features, makeSlot(me), me.status === "ready" && me.canMake);
   return (
     <nav aria-label="Tabs" className={styles.tabbar} style={{ "--tabs": tabs.length } as CSSProperties}>
       {tabs.map((item) => {

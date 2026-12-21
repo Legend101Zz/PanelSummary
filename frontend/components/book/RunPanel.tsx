@@ -5,6 +5,7 @@ import type { BookDetail, EditionDetail, Preflight } from "@/lib/api";
 import { isActive } from "@/lib/api";
 import { useOperatorHints } from "@/lib/operator";
 import {
+  BAR_PROVIDER_STOP,
   DRAWING_AGAIN,
   DRAWING_STARTING,
   failedStageLine,
@@ -354,11 +355,14 @@ export function RunPanel(p: RunPanelProps) {
     );
     // A phone puts the buttons right under the note and the strip under them (as the old page did), so Resume drawing is
     // in the first screen and high above the place the run bar's Read / Stop held a moment before (no paid button lands
-    // where a tap meant for Stop goes when the run stops)
+    // where a tap meant for Stop goes when the run stops). After a provider stop the buttons come before the note: the
+    // note is long, and the bar under it must never cover Resume drawing.
+    const buttonsFirst = p.narrow && !!stop;
     return (
       <>
+        {buttonsFirst ? actions : null}
         {note}
-        {p.narrow ? actions : progress}
+        {p.narrow ? (buttonsFirst ? null : actions) : progress}
         {p.narrow ? progress : actions}
         {actionNotice}
         {placeHint}
@@ -530,7 +534,8 @@ export type RunBarKind = Extract<PhoneBarKind, "before-page-1" | "run" | "read">
 
 /** The bar's one line after a run: how it ended. */
 function barEndLine(state: RunState, e: EditionDetail, total: number, drawn: number): string {
-  if (e.status === "failed" && e.provider_stop) return `${providerStopLines(e.provider_stop).title}.`;
+  // the maker's view only: a reduced (reader's) edition carries no provider_stop, and the check here keeps it so
+  if (e.status === "failed" && e.provider_stop && !e.reduced) return BAR_PROVIDER_STOP;
   if (e.status === "failed") return `${failedStageLine(failedStage(e))}.`;
   if (state === "stopped") return `${stoppedLine(drawn, total)}.`;
   return `${stageLine(e.status, e.pages, total)}.`;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STAND_INS_NOTE, STAND_INS_TITLE, readerEnd, standInDetail, usedWords } from "./words";
+import { STAND_INS_NOTE, STAND_INS_TITLE, aboutHeading, kickerParts, madeByLine, notHereHint, readerEnd, settingsLede, shelfButton, shelfLabel, standInDetail, usedWords } from "./words";
 import { detailText } from "./api";
 import { CONTINUE_CHOOSE, CONTINUE_CHOOSE_DONE, CONTINUE_CHOOSE_LEGEND, CONTINUE_LEAD, CONTINUE_TITLE, PARTS_NOTE, PARTS_TITLE, continueLabel, partLabel, partStatusWord } from "./words";
 import { DRAWING_AGAIN, DRAWING_STARTING, UNKNOWN_PAGE_REASON, stoppedLine, stoppedNote, bookFacts, failedStageLine, moneyRange, plainReason, readableReason, providerStopLines, scopeLabel, stageLine, readButton } from "./words";
@@ -347,12 +347,13 @@ describe("words for a hosted site", () => {
   it("a manga that is not there or not for this person", async () => {
     const { NOT_HERE } = await import("./words");
     expect(NOT_HERE.title).toBe("This manga is not here.");
-    expect(NOT_HERE.hint).toBe("Check the link, or go to your shelf.");
+    expect("hint" in NOT_HERE).toBe(false); // the hint depends on who reads it: notHereHint
   });
   it("Delete account: the button, the dialog and the owner line", async () => {
     const { ACCOUNT } = await import("./words");
     expect(ACCOUNT.deleteButton).toBe("Delete account…");
     expect(ACCOUNT.ownerCantDelete).toBe("The owner account can't be deleted here.");
+    expect(ACCOUNT.sampleCantDelete).toBe("This account holds the site's sample book, so it can't be deleted here.");
     expect(ACCOUNT.deleteTitle).toBe("Delete your account?");
     expect(ACCOUNT.deleteBody).toBe("This deletes your account and the manga you made. You can't undo this.");
     expect(ACCOUNT.deleteField("sample")).toBe("Type @sample to confirm");
@@ -374,15 +375,58 @@ describe("readerEnd: the reader's dead ends say nothing of making to a visitor (
     expect(readerEnd("empty", true, false).lines).toEqual(["This book has no manga yet. Generate it from the book's page."]);
   });
   it("a visitor reads the same words as every other not-here page, and no word of making", () => {
-    expect(readerEnd("missing", false, false).lines).toEqual(["This manga is not here.", "Check the link, or go to your shelf."]);
+    expect(readerEnd("missing", false, false).lines).toEqual(["This manga is not here.", "Check the link, or go to the shelf."]);
     expect(readerEnd("empty", false, false).lines).toEqual(["No manga to read yet."]);
     for (const kind of ["missing", "empty", "load"] as const) {
       const text = readerEnd(kind, false, false).lines.join(" ");
       expect(text).not.toMatch(/Generate|Resume|Retry|draw|MiniMax|server is running/i);
     }
   });
+  it("the maker on an address that has no edition and no book reads the hint and the button in the same voice", () => {
+    // no book loaded, so the book says nothing of making; the viewer is the maker: "your shelf", over "Go to my shelf"
+    expect(readerEnd("missing", false, false, true).lines).toEqual(["This manga is not here.", "Check the link, or go to your shelf."]);
+    expect(readerEnd("missing", false, false, false).lines).toEqual(["This manga is not here.", "Check the link, or go to the shelf."]);
+    expect(readerEnd("missing", false, false).lines).toEqual(["This manga is not here.", "Check the link, or go to the shelf."]);
+    // the viewer's word changes nothing for a book the person may make
+    expect(readerEnd("missing", true, false, true).lines).toEqual(["This edition does not exist."]);
+  });
   it("a failed load says to check the server only where operator hints show", () => {
     expect(readerEnd("load", true, true).lines.join(" ")).toContain("Check that the PanelSummary server is running.");
     expect(readerEnd("load", false, false).lines.join(" ")).toContain("Try again in a minute.");
+  });
+});
+
+describe("words for people who cannot make manga", () => {
+  it("the shelf words are the maker's own only", () => {
+    expect([shelfLabel(true), shelfLabel(false)]).toEqual(["My shelf", "Shelf"]);
+    expect([shelfButton(true), shelfButton(false)]).toEqual(["Go to my shelf", "Go to the shelf"]);
+    expect(notHereHint(false)).toBe("Check the link, or go to the shelf.");
+    expect(notHereHint(true)).toBe("Check the link, or go to your shelf.");
+  });
+  it("About and the lede say nothing a visitor does not have", () => {
+    expect(aboutHeading(false)).toBe("About PanelSummary");
+    expect(aboutHeading(true)).toBe("What leaves your computer");
+    expect(settingsLede(false)).not.toMatch(/privacy/i);
+    expect(settingsLede(false)).toBe("Your reading settings, and how to sign in.");
+    expect(settingsLede(true)).toBe("Your reading settings, your privacy and your account.");
+  });
+  it("the kicker keeps the handle apart, as typed", () => {
+    const k = kickerParts("Oscar Wilde", "sample_owner", false);
+    expect(k.handle).toBe("@sample_owner");
+    expect(k.lead + k.handle).toBe(madeByLine("Oscar Wilde", "sample_owner"));
+    expect(kickerParts("Oscar Wilde", "sample_owner", true).handle).toBeNull();
+  });
+  it("the kicker's lead and handle read like madeByLine in every case", () => {
+    for (const [author, handle] of [["Oscar Wilde", "sample_owner"], ["  Oscar Wilde ", null], ["", "sample_owner"], [undefined, null]] as const) {
+      const k = kickerParts(author, handle, false);
+      expect(k.lead + (k.handle ?? "")).toBe(madeByLine(author, handle));
+    }
+    expect(kickerParts("Oscar Wilde", null, true)).toEqual({ lead: "Book by Oscar Wilde · made by you", handle: null });
+    expect(kickerParts(null, null, true)).toEqual({ lead: "Made by you", handle: null });
+  });
+  it("Keep private says on or off once", async () => {
+    const { KEEP_PRIVATE } = await import("./words");
+    expect(KEEP_PRIVATE.on).toBe("Private, only you see it");
+    expect(KEEP_PRIVATE.off).toBe("Public, anyone with the link can read it");
   });
 });

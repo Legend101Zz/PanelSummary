@@ -42,7 +42,24 @@ export function audit(page, scope, opts = {}) {
       const fs = parseFloat(getComputedStyle(el).fontSize);
       if (fs < need - 0.01) under.push(`${fs}px (needs ${need}) "${own.slice(0, 40)}"`);
     }
-    return { missing: false, small, under, seen, targetCount: targets.length, pageWider: document.documentElement.scrollWidth > innerWidth, rootWider: root.scrollWidth > root.clientWidth + 1 };
+    // A root that clips its sideways overflow (overflow-x: clip, as the book page, the 404 and the "opens soon" page do) hides what
+    // lies beyond its box, so its scrollWidth proves nothing: decorative speed lines (aria-hidden) may run past it. What must
+    // still fail is visible text or a control that is cut off, so for a clip root look at those: a descendant that is not
+    // aria-hidden, has text of its own or is a control, and ends past the root's right edge (or starts before its left edge).
+    let rootWider;
+    if (getComputedStyle(root).overflowX === "clip") {
+      const rr = root.getBoundingClientRect();
+      const left = rr.left + root.clientLeft;
+      const right = left + root.clientWidth;
+      const isControl = (el) => el.matches("a[href],button,[role=button],input:not([type=hidden]),select,textarea,label");
+      const hasText = (el) => Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim());
+      rootWider = Array.from(root.querySelectorAll("*")).some((el) => {
+        if (!visible(el) || skip(el) || !(isControl(el) || hasText(el))) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && (r.right > right + 1 || r.left < left - 1);
+      });
+    } else rootWider = root.scrollWidth > root.clientWidth + 1;
+    return { missing: false, small, under, seen, targetCount: targets.length, pageWider: document.documentElement.scrollWidth > innerWidth, rootWider };
   }, [scope, opts.labelLines ?? null]);
 }
 
@@ -80,4 +97,41 @@ export async function focusInChecks(page, tag) {
 export async function pageLiveChecks(page, tag) {
   const s = await page.evaluate(() => ({ dialogs: document.querySelectorAll("[role=dialog]").length, inert: document.querySelectorAll("[inert]").length, lock: document.documentElement.style.overflow }));
   return [[s.dialogs === 0 && s.inert === 0 && s.lock === "", `${tag}: the dialog is gone, nothing is inert, the page scrolls (dialogs ${s.dialogs}, inert ${s.inert}, overflow "${s.lock}")`]];
+}
+
+/**
+ * The shelf's spines and its "Room for more" box. Returns the problems found (an empty list is a pass); `tag` names the screen.
+ * Every visible spine title (`[data-part="title"]`) shows all its lines inside its box (no text is hidden past the end of it) and
+ * either ends in "…" or is the volume's whole title (the start of the volume's accessible name, which holds the title first);
+ * a "Room for more" box that is on screen is 120 to 260 px wide.
+ */
+export async function shelfChecks(page, tag) {
+  return page.evaluate(async ([tag]) => {
+    await document.fonts.ready;
+    const visible = (el) => {
+      if (!el.getClientRects().length) return false;
+      const cs = getComputedStyle(el);
+      return cs.visibility !== "hidden" && cs.display !== "none";
+    };
+    const problems = [];
+    let titles = 0;
+    for (const el of document.querySelectorAll('[data-part="title"]')) {
+      if (!visible(el)) continue;
+      titles++;
+      const text = (el.textContent ?? "").trim();
+      const name = el.closest("[aria-label]")?.getAttribute("aria-label") ?? "";
+      const whole = name.startsWith(text) && /^[,.]/.test(name.slice(text.length));
+      const shown = `"${text}" (${el.clientWidth}x${el.clientHeight}, content ${el.scrollWidth}x${el.scrollHeight})`;
+      if (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1) problems.push(`${tag}: a spine title is cut by its box: ${shown}`);
+      if (!text.endsWith("…") && !whole) problems.push(`${tag}: a spine title is neither whole nor ends in "…": ${shown}`);
+    }
+    let rooms = 0;
+    for (const el of document.querySelectorAll("*")) {
+      if (el.children.length || (el.textContent ?? "").trim() !== "Room for more" || !visible(el)) continue;
+      rooms++;
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w < 120 || w > 260) problems.push(`${tag}: the "Room for more" box is ${w} px wide (it should be 120 to 260)`);
+    }
+    return problems;
+  }, [tag]);
 }

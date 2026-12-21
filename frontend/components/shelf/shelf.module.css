@@ -26,6 +26,9 @@
   gap: 18px;
 }
 .h1 { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 48px; line-height: 1.08; letter-spacing: 0.005em; }
+/* The public shelf's title is "Public manga": one line at any width, and its column is wide enough for it (the stand takes the rest). */
+.publicH1 { white-space: nowrap; }
+.publicHead { flex-basis: 420px; }
 .intro { margin: 0; font-size: 18px; line-height: 1.45; }
 /* the member's line (making opens soon): unlike .intro it stays on a phone */
 .soonLine { margin: 0; font-size: 18px; line-height: 1.45; }

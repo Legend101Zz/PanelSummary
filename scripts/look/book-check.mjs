@@ -426,6 +426,15 @@ function measure(page) {
       bodyRead: Array.from(document.querySelectorAll("main a[href], main button")).filter(
         (el) => !el.closest("[data-bar]") && visible(el) && /^(Read the|Read it now|Start reading|Continue from page)/.test((el.getAttribute("aria-label") ?? el.textContent).trim()),
       ).length,
+      // the phone bar's one line (it must fit: no "..." cut) and the main "Resume drawing" button
+      barLine: (() => {
+        const el = bar?.querySelector("p");
+        return el && visible(el) ? { text: el.textContent.trim(), sw: el.scrollWidth, cw: el.clientWidth } : null;
+      })(),
+      resume: (() => {
+        const el = Array.from(document.querySelectorAll("main button")).find((b) => !b.closest("[data-bar]") && /^Resume drawing/.test(b.textContent.trim()));
+        return el && visible(el) ? rect(el) : null;
+      })(),
       stopBody: (() => {
         const el = Array.from(document.querySelectorAll("main button")).find((b) => !b.closest("[data-bar]") && /^Stop drawing/.test(b.textContent.trim()));
         return el && visible(el) ? rect(el) : null;
@@ -1933,6 +1942,12 @@ for (const theme of transition || guard ? [] : ["light", "dark"]) {
       if (["stopped", "partial", "finished"].includes(expect)) {
         check(m.barCtl.length === 1 && /^(Read the|Start reading|Continue from page)/.test(m.barCtl[0] ?? ""), `${tag}: after the run the bar holds one button, the read button (${m.barCtl.join(" | ") || "nothing"})`);
         check(m.bodyRead === 0, `${tag}: no second read button in the body (${m.bodyRead})`);
+      }
+      if (expect === "stopped") {
+        // the bar's line is whole (one line, not cut with "...")
+        check(!!m.barLine && m.barLine.sw <= m.barLine.cw, `${tag}: the bar's line is not cut ("${m.barLine?.text}": scrollWidth ${m.barLine?.sw} <= clientWidth ${m.barLine?.cw})`);
+        // at 390 by 844 the main Resume drawing button is fully above the phone bar on first view (the page at scroll 0)
+        if (w === 390 && h === 844) check(!!m.resume && !!m.bar && m.resume.b <= m.bar.y + 0.5, `${tag}: Resume drawing is fully above the phone bar (button bottom ${m.resume && Math.round(m.resume.b)}, bar top ${m.bar && Math.round(m.bar.y)})`);
       }
       if (expect === "run-failed") check(!m.bar, `${tag}: no bar when there is nothing to read (run failed before any page)`);
     }

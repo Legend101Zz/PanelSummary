@@ -5,16 +5,21 @@ import { notFoundLine } from "@/lib/words";
 import GlobalError from "@/app/global-error";
 import { THEME_KEY } from "@/lib/theme";
 import { ErrorScreen } from "./ErrorScreen";
+import { MeContext, type MeState } from "@/lib/me";
 import { BookNotFound, NotFoundScreen } from "./NotFoundScreen";
 
 // the shell (rail and tab bar) reads the path
 vi.mock("next/navigation", () => ({ usePathname: () => "/nope" }));
 
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {}, ...over });
+const MAKER = ME({ canMake: true });
+const inContext = (me: MeState, el: ReturnType<typeof createElement>) => renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, el));
+
 const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
 const text = (html: string) => html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 describe("NotFoundScreen (the 404)", () => {
-  const out = renderToStaticMarkup(createElement(NotFoundScreen));
+  const out = inContext(MAKER, createElement(NotFoundScreen));
 
   it("says the page is not here, in the words of the frame, in one h1", () => {
     expect(count(out, /<h1[ >]/g)).toBe(1);
@@ -29,6 +34,15 @@ describe("NotFoundScreen (the 404)", () => {
     const main = out.slice(out.indexOf("<main"), out.indexOf("</main>"));
     expect(count(main, /class="[^"]*primary[^"]*"/g)).toBe(1);
     expect(count(main, /<a /g)).toBe(1);
+  });
+
+  it("says Go to the shelf to a guest, a member and while we do not know who this is", () => {
+    for (const me of [ME({}), ME({ user: { id: "u", name: "A", handle: "a", email: "a@example.test", role: "member", default_visibility: "private", welcomed: true, handle_can_change_on: null } }), ME({ status: "loading", canMake: true })]) {
+      const html = inContext(me, createElement(NotFoundScreen));
+      expect(text(html)).toContain("Go to the shelf");
+      expect(text(html)).not.toContain("my shelf");
+      expect(text(html)).not.toContain("My shelf");
+    }
   });
 
   it("stands in the shell and its sound word is decoration", () => {
@@ -50,7 +64,14 @@ describe("notFoundLine (what is true today)", () => {
 });
 
 describe("BookNotFound (a book that does not exist)", () => {
-  const out = renderToStaticMarkup(createElement(BookNotFound));
+  const out = inContext(MAKER, createElement(BookNotFound));
+  it("tells a visitor to go to the shelf, not to their own", () => {
+    const html = inContext(ME({}), createElement(BookNotFound));
+    expect(html).toContain("Check the link, or go to the shelf.");
+    expect(text(html)).toContain("Go to the shelf");
+    expect(html).not.toContain("your shelf");
+    expect(html).not.toContain("my shelf");
+  });
   it("keeps its way back, in the same look as the 404, with the words of a manga that is not here", () => {
     expect(out).toMatch(/<main id="main"/);
     expect(out).toMatch(/<h1[^>]*>This manga is not here\.<\/h1>/);
@@ -63,7 +84,18 @@ describe("BookNotFound (a book that does not exist)", () => {
 });
 
 describe("ErrorScreen (the crash page)", () => {
-  const out = renderToStaticMarkup(createElement(ErrorScreen, { error: Object.assign(new Error("boom"), { digest: "abc-123" }) }));
+  const crash = createElement(ErrorScreen, { error: Object.assign(new Error("boom"), { digest: "abc-123" }) });
+  const out = inContext(MAKER, crash);
+
+  it("says Go to the shelf to a guest, a member and while we do not know who this is; Go to my shelf only to the ready maker", () => {
+    const member = ME({ user: { id: "u", name: "A", handle: "a", email: "a@example.test", role: "member", default_visibility: "private", welcomed: true, handle_can_change_on: null } });
+    for (const me of [ME({}), member, ME({ status: "loading", canMake: true }), ME({ status: "offline", canMake: true })]) {
+      const html = text(inContext(me, crash));
+      expect(html).toContain("Go to the shelf");
+      expect(html).not.toMatch(/my shelf/i);
+    }
+    expect(text(out)).toContain("Go to my shelf");
+  });
 
   it("has the crash heading in one h1 and the sentence", () => {
     expect(count(out, /<h1[ >]/g)).toBe(1);
@@ -127,5 +159,17 @@ describe("global-error (the root layout crashed)", () => {
   it("has the one orange Reload button and a plain link to the shelf", () => {
     expect(out).toMatch(/<button [^>]*type="button"[^>]*>(?:(?!<\/button>).)*Reload/);
     expect(out).toMatch(/<a [^>]*href="\/"/);
+  });
+
+  it("does not know who is looking, so the link says the shelf, never my shelf", () => {
+    expect(out).toMatch(/<a [^>]*href="\/"[^>]*>(?:(?!<\/a>).)*<span>Go to the shelf<\/span><\/a>/);
+    expect(text(out)).not.toContain("my shelf");
+  });
+});
+
+describe("the shelf page's tab title (the server cannot know who is looking)", () => {
+  it("says Shelf, not My shelf", async () => {
+    const { metadata } = await import("@/app/(app)/(shelf)/page");
+    expect(metadata.title).toBe("Shelf");
   });
 });

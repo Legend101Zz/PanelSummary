@@ -228,6 +228,17 @@ async function measure(page) {
         return b ? { controls: b.getAttribute("aria-controls"), expanded: b.getAttribute("aria-expanded") } : null;
       })(),
       drawer: !!document.getElementById("source-drawer"),
+      // the top bar's title (its box must hold its glyphs) and the counter's centre (it must not move between the last page and FIN)
+      topTitle: (() => {
+        const el = document.querySelector("header p");
+        return el ? { sh: el.scrollHeight, ch: el.clientHeight, text: el.textContent.trim().slice(0, 40) } : null;
+      })(),
+      counterCx: (() => {
+        const el = document.querySelectorAll("header p")[1];
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { cx: r.left + r.width / 2, text: el.textContent.trim().slice(0, 20) };
+      })(),
       active: document.activeElement ? { tag: document.activeElement.tagName, text: (document.activeElement.textContent ?? "").trim().slice(0, 30), inDrawer: !!document.activeElement.closest("#source-drawer") } : null,
       shadowVariant: (() => {
         for (const d of Array.from(document.querySelectorAll("div"))) {
@@ -337,6 +348,9 @@ async function runFor(w, h, theme) {
     const url0 = page.url();
     m = await measure(page);
     check(m.fin === null, `${tag}: FIN is not there before Next`);
+    check(m.topTitle !== null && m.topTitle.sh <= m.topTitle.ch, `${tag}: the top bar's title is not clipped (scrollHeight ${m.topTitle?.sh} <= clientHeight ${m.topTitle?.ch})`);
+    const lastCx = m.counterCx?.cx ?? null;
+    const lastBar = m.fin === null ? await page.evaluate(() => document.querySelector("header")?.getBoundingClientRect().height ?? null) : null;
     await page.keyboard.press("ArrowRight");
     await page.waitForTimeout(700);
     m = await measure(page);
@@ -355,6 +369,9 @@ async function runFor(w, h, theme) {
         check(m.retryCopies <= 1 && m.resumeCopies <= 1, `${tag}: still at most one copy of each paid control under FIN`);
         check(page.url() === url0, `${tag}: the URL did not change (${page.url()})`);
         check(/The end/.test(m.text) && m.sourcesBtn === null, `${tag}: the top bar reads "The end" with no Sources`);
+        check(lastCx !== null && m.counterCx !== null && Math.abs(m.counterCx.cx - lastCx) <= 1, `${tag}: "The end" sits where "Page N of M" was (centre ${lastCx?.toFixed(1)} then ${m.counterCx?.cx.toFixed(1)})`);
+        const finBar = await page.evaluate(() => document.querySelector("header")?.getBoundingClientRect().height ?? null);
+        check(lastBar !== null && finBar !== null && Math.abs(finBar - lastBar) <= 1, `${tag}: the top bar keeps its height under FIN (${lastBar} then ${finBar})`);
         check(m.scrollW <= m.vw, `${tag}: no sideways scroll on FIN`);
         check(m.small.length === 0, `${tag}: FIN's targets are 44 px (${m.small.join("; ") || "all"})`);
         check(w >= 700 ? m.fin.figure === !failedPages.includes(total) : !m.fin.figure, `${tag}: the last page shows beside FIN on a wide screen only (when it is drawn)`);

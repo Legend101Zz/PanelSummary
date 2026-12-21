@@ -19,7 +19,8 @@ import { useMedia, usePoll, useReducedMotion } from "@/lib/hooks";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
-import { VISITOR, plainReason, plural, providerStopLines, readerEnd, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
+import { plainReason, plural, providerStopLines, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
+import { useCanMake } from "@/lib/me";
 import { SvgPage } from "@/components/SvgPage";
 import { Sheet } from "@/components/Paper";
 import { PageIcon, ZoomReset } from "@/components/Icons";
@@ -41,8 +42,6 @@ import { SourceDrawer } from "./SourceDrawer";
 import { transcript } from "./transcript";
 import { useStageGestures } from "./gestures";
 import styles from "./reader.module.css";
-
-/** The edition could not be loaded: the screen adds what to do (only the person who runs the site is told to check the server). */
 
 type Mode = "page" | "panel";
 type Zoom = { z: number; cx: number; cy: number };
@@ -99,6 +98,7 @@ export function Reader({ bookId }: { bookId: string }) {
   const rig = useCameraRig();
   const reduced = useReducedMotion();
   const wide = useMedia("(min-width: 1024px)", true);
+  const canMake = useCanMake(); // the dead end's way back is "my shelf" for the maker only
 
   // After a client navigation Next.js focuses the first element, the "Skip to content" link. Move that focus to the main region. A direct load is left alone, so Tab from the top still reaches the skip link.
   const mainRef = useRef<HTMLDivElement>(null);
@@ -533,7 +533,7 @@ export function Reader({ bookId }: { bookId: string }) {
 
   if (fatal) {
     const mayMake = book?.can_make === true;
-    const end = readerEnd(fatal, mayMake, hints);
+    const end = readerEnd(fatal, mayMake, hints, canMake);
     // "Back to the book" only where the book page is there for this person: the maker's, or a book that loaded
     const backToBook = mayMake || !!book || fatal === "load";
     return (
@@ -543,7 +543,7 @@ export function Reader({ bookId }: { bookId: string }) {
             <p key={line}>{line}</p>
           ))}
           <Link href={backToBook ? bookHref : "/"} className="btn btn-ink">
-            {backToBook ? "Back to the book" : VISITOR.backToShelf}
+            {backToBook ? "Back to the book" : shelfButton(canMake)}
           </Link>
         </div>
       </div>
@@ -572,7 +572,10 @@ export function Reader({ bookId }: { bookId: string }) {
               )}
             </p>
           </div>
-          {finOpen ? null : (
+          {finOpen ? (
+            // FIN keeps the tools row's box (empty, no control), so the counter and the page strip stay where they were
+            <div className={styles.tools} aria-hidden="true" data-tools-empty="true" />
+          ) : (
             <div className={styles.tools}>
               <div className={styles.modes} role="group" aria-label="Reading mode">
                 <button type="button" className={styles.modeBtn} aria-pressed={mode === "page"} onClick={() => chooseMode("page")}>

@@ -7,7 +7,7 @@
 // "01 Reading", "02 Look", "03 Privacy", "04 Drawing", "05 Account", "06 About" (signed in as the owner) in the contents and as headings (one h1, no skipped heading level); each contents
 // link goes to an id that exists and brings its heading into view, uncovered, below the sticky panel; no element with the orange
 // action fill; the version line says v0.4 and is the same text as the rail foot; every link, button and choice at least 44 px; no text
-// under 14 px; on a phone the last controls are not under the tab bar and the strip scrolls on its own, not the page; no smooth
+// under 14 px; on a phone the last controls are not under the tab bar and the strip wraps onto rows with every link inside the screen (a tablet's strip scrolls on its own, not the page); no smooth
 // scrolling; no console errors; and zero requests that are not GET or HEAD.
 //
 // Then, in more contexts: the theme radios (Dark applies at once and is saved; arrow keys move the choice; a reload keeps Dark with
@@ -169,6 +169,11 @@ function measure(page) {
         tocBg: nav ? getComputedStyle(nav.querySelector("ol")).backgroundColor : null,
         tocScrolls: nav ? nav.querySelector("ol").scrollWidth > nav.querySelector("ol").clientWidth : null,
         tocOverflowX: nav ? getComputedStyle(nav.querySelector("ol")).overflowX : null,
+        tocFlexWrap: nav ? getComputedStyle(nav.querySelector("ol")).flexWrap : null,
+        tocBoxes: tocLinks.map((a) => {
+          const r = a.getBoundingClientRect();
+          return { text: text(a), left: r.left, right: r.right, top: r.top };
+        }),
         orange,
         small: controls.filter((el) => Math.min(el.getBoundingClientRect().width, el.getBoundingClientRect().height) < 44).map((el) => `${text(el).slice(0, 24)} ${Math.round(el.getBoundingClientRect().width)}x${Math.round(el.getBoundingClientRect().height)}`),
         minFont,
@@ -212,6 +217,8 @@ const SIZES = [
   [1024, 768],
   [390, 844],
   [390, 664],
+  [360, 740], // the narrowest phone: the six chapters may need a third row, and the sticky strip must still not cover a heading
+  [780, 1024], // a tablet below the 820 px break: the strip wraps here too
 ];
 
 // ---------------------------------------------------------------------------- 1. the screen at four sizes and two themes
@@ -247,7 +254,15 @@ for (const theme of ["light", "dark"]) {
     check(m.radiogroups.join("|") === "In the reader, show|Theme", `${tag}: two radio groups with legends (${m.radiogroups})`);
     check(m.switches.length === 2 && /New manga are public/.test(m.switches[0].label) && /Review the plan before drawing/.test(m.switches[1].label), `${tag}: two switches with their visible labels, Privacy then Drawing (${JSON.stringify(m.switches)})`);
     check(m.tocBg === (phone || w < 1180 ? SUN[theme] : m.tocBg), `${tag}: the strip is the sun tint when it is a strip (${m.tocBg})`);
-    if (w < 1180) check(m.tocOverflowX === "auto", `${tag}: the strip scrolls sideways on its own (overflow-x ${m.tocOverflowX})`);
+    if (w < 1180 && !phone) check(m.tocOverflowX === "auto", `${tag}: the strip scrolls sideways on its own (overflow-x ${m.tocOverflowX})`);
+    if (phone) {
+      // 820 px and below the strip wraps onto rows: every chapter is on the screen, nothing scrolls sideways
+      const rows = new Set(m.tocBoxes.map((b) => Math.round(b.top))).size;
+      check(m.tocFlexWrap === "wrap" && m.tocOverflowX !== "auto" && m.tocOverflowX !== "scroll", `${tag}: the strip wraps and does not scroll (flex-wrap ${m.tocFlexWrap}, overflow-x ${m.tocOverflowX})`);
+      check(m.tocBoxes.every((b) => b.left >= 0 && b.right <= m.vw), `${tag}: every contents link lies inside 0..${m.vw} (${m.tocBoxes.map((b) => `${b.text} ${Math.round(b.left)}-${Math.round(b.right)}`).join("; ")})`);
+      check(rows <= 2, `${tag}: the strip takes at most two rows (${rows})`);
+      info(`${tag}: the strip takes ${rows} row${rows === 1 ? "" : "s"}`);
+    }
     if (theme === "light" && w === 1440) info(`${tag}: text under 16 px (secondary text): ${[...new Set(m.under16)].join(" | ")}`);
 
     // contents links: each one brings its heading into view, uncovered, below the sticky panel
@@ -299,7 +314,7 @@ for (const theme of ["light", "dark"]) {
         // a contents link in the strip: its whole focus ring (3 px line + 3 px offset = 6 px) must lie inside what the scrolling list shows
         const list = a.closest("nav[aria-label=Contents] ol");
         let ring = null;
-        if (list && getComputedStyle(list).overflowX === "auto") {
+        if (list && innerWidth < 1180) {
           const lr = list.getBoundingClientRect();
           const box = { l: lr.left + list.clientLeft, t: lr.top + list.clientTop, r: lr.left + list.clientLeft + list.clientWidth, b: lr.top + list.clientTop + list.clientHeight };
           const cs = getComputedStyle(a);
@@ -319,7 +334,8 @@ for (const theme of ["light", "dark"]) {
       }
     }
     if (w < 1180) {
-      check(stripRings.length === CHAPTERS.length && stripRings.every((f) => f.ring.fits && f.ring.css === "3px solid offset 3px"), `${tag}: the focus ring of each contents link (first and last too) is 3 px solid, offset 3 px, and lies inside the strip (${stripRings.map((f) => f.ring.gaps).join("; ")})`);
+      // a phone's strip wraps instead of scrolling, but its links still take the ring, and the list's padding must still hold it
+      check(stripRings.length === CHAPTERS.length && stripRings.every((f) => f.ring.fits && f.ring.css === "3px solid offset 3px"), `${tag}: the focus ring of each contents link (first and last too) is 3 px solid, offset 3 px, and lies inside the ${phone ? "wrapped " : ""}strip (${stripRings.map((f) => f.ring.gaps).join("; ")})`);
     }
     const hidden = walked.filter((f) => f.covered || !f.inView || (f.tabTop !== null && f.bottom > f.tabTop));
     check(walked.length === 17 && hidden.length === 0, `${tag}: Tab reached ${walked.length} controls in main (6 contents links, 2 radio groups, 2 switches, the name and handle fields, Save handle, 2 off buttons, Sign out, the GitHub link) and none was covered by the sticky part or the tab bar${hidden.length ? " (" + hidden.map((f) => f.text + " " + f.at).join("; ") + ")" : ""}`);

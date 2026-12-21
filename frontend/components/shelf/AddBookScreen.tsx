@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { useEffect } from "react";
 import { usePoll } from "@/lib/hooks";
-import { useMe } from "@/lib/me";
+import { useCanMake, useMe } from "@/lib/me";
 import { useSignIn } from "@/components/account/SignInProvider";
 import { ArrowLeftIcon, BookIcon, Button, ChapterLabel, FileIcon, PagesIcon, PersonIcon, UploadIcon } from "@/components/ui";
-import { ADD_BOOK_LEDE, SIGN_IN, VISITOR, WHAT_HAPPENS_NEXT, whatWorks, type LimitValues, type WorksIcon } from "@/lib/words";
+import { ADD_BOOK_LEDE, SIGN_IN, VISITOR, WHAT_HAPPENS_NEXT, shelfButton, whatWorks, type LimitValues, type WorksIcon } from "@/lib/words";
 import { MakeSoon } from "./MakeSoon";
 import { OfflineGate } from "./OfflineGate";
 import { UploadPanel } from "./UploadPanel";
@@ -47,6 +47,7 @@ function UploadOffline({ refresh }: { refresh: () => Promise<void> | void }) {
 /** A guest at /upload: the sign-in dialog opens at once, over the line that says why. Closing it leaves the line and a button to open it again. */
 function SignInToMake() {
   const signIn = useSignIn();
+  const canMake = useCanMake();
   useEffect(() => {
     signIn.open(null);
     // once, when the page opens
@@ -60,7 +61,7 @@ function SignInToMake() {
           {SIGN_IN.railButton}
         </Button>
         <Button href="/" variant="secondary" size="lg">
-          {VISITOR.backToShelf}
+          {shelfButton(canMake)}
         </Button>
       </div>
     </main>

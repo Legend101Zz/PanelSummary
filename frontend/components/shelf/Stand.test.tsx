@@ -80,3 +80,11 @@ describe("the stand of public manga (a person who cannot make)", () => {
     expect(publicStops).toEqual(["a", "b"]);
   });
 });
+
+describe("Room for more", () => {
+  it("Room for more is the maker's only", () => {
+    const books = [book("a", "Alpha"), book("b", "Beta")];
+    expect(renderToStaticMarkup(createElement(Stand, { books, onPick: () => undefined, addSlot: false }))).not.toContain("Room for more");
+    expect(renderToStaticMarkup(createElement(Stand, { books, onPick: () => undefined }))).toContain("Room for more");
+  });
+});

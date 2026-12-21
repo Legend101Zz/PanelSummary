@@ -15,7 +15,7 @@ backend/.venv/bin/python scripts/fixtures/seed_states.py \
 
 - The database name MUST start with `v02_` or `fixture_`. Other names are refused. The script EMPTIES that database first.
 - The Mongo URL must be on this computer and have no password. It never reads `backend/.env`.
-- `--exports <dir>` (default `/Volumes/Mrigesh SSD/Book-Reel-scratch/launch`) holds saved run exports. Pass `--exports none` to use only
+- `--exports <dir>` (default: `$SEED_EXPORTS_DIR`, else `none`) holds saved run exports. Pass `--exports none` to use only
   the committed Andersen run. Then the Wilde books use Andersen pages and the 60-page book is left out.
 - The stored page art of an export page is always the SAVED SVG, with the renderer version that the run recorded
   (`journey-report.json` next to the export, for example `manga-render/0.5.0`). Today's renderer may not reproduce it

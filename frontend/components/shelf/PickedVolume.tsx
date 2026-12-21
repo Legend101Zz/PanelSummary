@@ -45,7 +45,7 @@ import {
   type VolumeAction,
 } from "./pickup";
 import { gettingReady, pageOneKey, pageOneWanted, spineState, spineWord, type ShelfBook } from "./spine";
-import { SpineMark, surname } from "./Volume";
+import { SpineMark, authorLine, surname } from "./Volume";
 import { bookView } from "./views";
 import shelf from "./shelf.module.css";
 import styles from "./pickup.module.css";
@@ -206,10 +206,10 @@ function Cover({ book, svg, coverRef }: { book: ShelfBook; svg: string | null; c
     <div ref={coverRef} className={cx(styles.cover, styles[coverColour(book)])} data-fly="" aria-hidden="true">
       <div className={styles.coverHead}>
         <p className={styles.coverTitle}>{book.title}</p>
-        {(book.author ?? "").trim() ? (
+        {authorLine(book.author ?? "") ? (
           <p className={styles.coverAuthor}>
-            <span className={styles.full}>{book.author}</span>
-            <span className={styles.short}>{surname(book.author)}</span>
+            <span className={styles.full}>{authorLine(book.author ?? "")}</span>
+            <span className={styles.short}>{surname(book.author ?? "")}</span>
           </p>
         ) : null}
       </div>
@@ -297,7 +297,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
   const actions = actionsFor(book, savedPage);
   // Keep private is for the book's owner, on a finished volume only
   const keepPrivate = state === "finished" && bookView(book) !== "visitor";
-  const author = (book.author ?? "").trim() ? book.author : "";
+  const author = authorLine(book.author ?? "");
 
   const putBack = useCallback(() => {
     if (closingRef.current) return;

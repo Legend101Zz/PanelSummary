@@ -83,12 +83,29 @@ describe("PublicShelf: the shelf of a person who cannot make manga", () => {
     expect(html).not.toContain("Making your own manga opens soon.");
   });
 
-  it("a signed-in member with no books: the page is My shelf, with the line that making opens soon, above the public stand", () => {
+  it("a signed-in member with no books: the page is headed Public manga like a guest's, with the line that making opens soon, above the public stand", () => {
     const html = shelf([reader(BOOK)], true);
-    expect(html).toContain(">My shelf</h1>");
+    expect(html).toContain(">Public manga</h1>");
+    expect(html).not.toContain("My shelf");
     expect(html).toContain("Making your own manga opens soon.");
     expect(html).toContain("Public manga");
     expect(html.indexOf("Making your own manga opens soon.")).toBeLessThan(html.indexOf("data-stand="));
+  });
+
+  it("the plate on the stand shows only on a wide screen: the h1 says it on a phone", () => {
+    for (const html of [shelf([reader(BOOK)]), shelf([]), shelf([reader(BOOK)], true)]) {
+      expect(html).toContain('data-plate="wide"');
+    }
+    const maker = unescape(renderToStaticMarkup(createElement(ShelfView, { books: [BOOK], error: null, onRetry: () => undefined, onPick: () => undefined })));
+    expect(maker).toContain('data-plate="always"');
+  });
+
+  it("the public h1 stays on one line on a desktop, and the not-here headings balance their lines", () => {
+    const css = readFileSync(new URL("./shelf.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/\.publicH1\s*\{[^}]*white-space:\s*nowrap/);
+    expect(shelf([reader(BOOK)])).toMatch(/<h1 class="[^"]*publicH1[^"]*">Public manga<\/h1>/);
+    const state = readFileSync(new URL("./state.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(state).toMatch(/\.h1\s*\{[^}]*text-wrap:\s*balance/);
   });
 
   it("no public books: the stand says No manga to read yet.", () => {

@@ -4,9 +4,11 @@ Track W1 (v0.3): the join of the page and plan flags with the judges, and every 
 No model call. Usage:
 
   npx tsx scripts/calibrate-w1.ts FLAGS.json
-  python3 scripts/calibrate-w1-join.py FLAGS.json > W1-tables.txt
+  python3 scripts/calibrate-w1-join.py FLAGS.json --root <scratch dir> > W1-tables.txt
 
-The judged data are the saved v0.2 runs (Book-Reel-scratch/v02 on the build machine). Defect kinds come from
+--root is required: the scratch folder that holds v02/ (the saved v0.2 runs). There is no default.
+
+The judged data are the saved v0.2 runs (v02/ under the scratch folder of the build machine). Defect kinds come from
 scripts/acceptance/judge/kinds.py (the v0.1 rules, unchanged). A judged-good page, the hit and the D26 tests are
 those of docs/v0.2/Q2a-writer-checks.md sections 2 and 3.
 """
@@ -16,12 +18,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "scripts", "acceptance", "judge"))
 import kinds  # noqa: E402
 
-V = "/Volumes/Mrigesh SSD/Book-Reel-scratch/v02"
+_a = sys.argv[1:]
+_i = _a.index("--root") if "--root" in _a else -1
+_rest = [x for j, x in enumerate(_a) if j not in (_i, _i + 1)] if _i >= 0 else _a
+if _i < 0 or _i + 1 >= len(_a) or len(_rest) != 1:
+    sys.exit("calibrate-w1-join: give FLAGS.json and the scratch folder with --root <dir>.")
+_root, _flags = _a[_i + 1], _rest[0]
+V = os.path.join(_root, "v02")
 RUNS = {"run2": "live/run2", "run3": "live/run3", "run4": "live/run4", "run5": "live/run5", "run6": "live/run6",
         "run8": "live/run8", "fj": "final-journey", "fj2": "final-journey-2", "v01": "v01-holdout"}
 JUST_SO = ["run6", "fj", "fj2", "v01"]
 CRIT = ["legibility", "reading_flow", "speaker_attribution", "continuity", "variety", "page_turn", "fidelity", "beat_without_prose_wall"]
-flags = {(r["run"], r["page"]): r["flags"] for r in json.load(open(sys.argv[1]))}
+flags = {(r["run"], r["page"]): r["flags"] for r in json.load(open(_flags))}
 
 
 def load(name):

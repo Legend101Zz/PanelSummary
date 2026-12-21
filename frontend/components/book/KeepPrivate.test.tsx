@@ -13,18 +13,26 @@ describe("KeepPrivate", () => {
     expect(html).toContain('role="switch"');
     expect(html).not.toMatch(/<input[^>]*checked/);
     expect(html).toContain(KEEP_PRIVATE.label);
-    expect(html).toContain("Off · Public, anyone with the link can read it");
-    expect(html).not.toContain("On · Private, only you see it");
+    expect(html).toContain("Public, anyone with the link can read it");
+    expect(html).not.toContain("Private, only you see it");
     expect(html).toContain('data-keep-private="public"');
   });
 
   it("on: the switch is checked, the line says only you see it, with the padlock", () => {
     const html = unescape(render("private"));
     expect(html).toMatch(/<input[^>]*checked/);
-    expect(html).toContain("On · Private, only you see it");
+    expect(html).toContain("Private, only you see it");
     expect(html).not.toContain("Anyone with the link");
     expect(html).toMatch(/<svg[^>]*><rect[^>]*x="5" y="10"/); // the lock icon is drawn beside the line
     expect(html).toContain('data-keep-private="private"');
+  });
+
+  it("the line does not say On or Off: the switch already says it", () => {
+    for (const v of ["public", "private"] as const) {
+      const html = unescape(render(v));
+      expect(html).not.toContain("On ·");
+      expect(html).not.toContain("Off ·");
+    }
   });
 
   it("the line describes the switch, so a screen reader hears what the state means", () => {

@@ -7,6 +7,7 @@ import type { Features } from "@/lib/features";
 import { MeContext } from "@/lib/me";
 import type { MeState } from "@/lib/me";
 import { APP_VERSION } from "@/lib/version";
+import { ACCOUNT } from "@/lib/words";
 import { SettingsScreen } from "./SettingsScreen";
 
 const person: MeUser = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null };
@@ -77,7 +78,7 @@ describe("SettingsScreen", () => {
   });
 
   it("shows the version from the one source the rail uses, and the privacy text", () => {
-    const h = html();
+    const h = html(FEATURES, { ...GUEST, user: { ...person, role: "owner" }, canMake: true });
     expect(h).toContain(`PanelSummary ${APP_VERSION}`);
     expect(h).toContain("What leaves your computer");
     expect(h).toContain("go to MiniMax");
@@ -189,11 +190,37 @@ describe("Settings for a hosted site: what each person sees", () => {
   it("the lede and About speak for a server that is not this computer", () => {
     for (const me of [GUEST, MEMBER, OWNER]) {
       const h = html(FEATURES, me);
-      expect(h).toContain("Your reading settings, your privacy and your account.");
+      expect(h).toContain(me.user ? "Your reading settings, your privacy and your account." : "Your reading settings, and how to sign in.");
       expect(h).toContain("The book text and a preview of each page go to MiniMax to make the manga.");
       expect(h).toContain("On the PanelSummary server.");
       expect(h).not.toMatch(/How this copy|On your computer|MongoDB|api\.minimax\.io|your own PanelSummary server/);
     }
+  });
+
+  it("About says About PanelSummary and shows no cost line to a guest, a member, and while we do not know who this is", () => {
+    for (const me of [GUEST, MEMBER, LOADING, undefined]) {
+      const h = html(FEATURES, me);
+      const about = h.slice(h.indexOf('<section id="about"'));
+      expect(about, String(me?.status)).toContain(">About PanelSummary<");
+      expect(about).not.toContain("What leaves your computer");
+      expect(about).not.toContain("MiniMax-M3");
+      expect(about).not.toContain(">Cost<");
+    }
+    expect(html(FEATURES, GUEST)).not.toContain("how privacy");
+  });
+
+  it("the maker's About is unchanged: What leaves your computer, and the cost line", () => {
+    const h = html(FEATURES, OWNER);
+    const about = h.slice(h.indexOf('<section id="about"'));
+    expect(about).toContain(">What leaves your computer<");
+    expect(about).not.toContain(">About PanelSummary<");
+    expect(about).toContain(">Cost<");
+    expect(about).toContain("MiniMax-M3");
+  });
+
+  it("a guest's lede does not talk about privacy settings they do not have", () => {
+    expect(html(FEATURES, GUEST)).not.toMatch(/your privacy/);
+    expect(html(FEATURES, MEMBER)).toContain("your privacy");
   });
 
   it("a member and a guest do not see Server status or Models for each step", () => {
@@ -236,10 +263,11 @@ describe("Settings for a hosted site: what each person sees", () => {
     expect(o).toContain("The owner account can't be deleted here.");
   });
 
-  it("a stored owner who no longer holds the owner address is a member by role but still has no button: the server's can_delete decides", () => {
-    const stale = account(html(FEATURES, { ...GUEST, user: person, canDelete: false }));
-    expect(stale).not.toContain("Delete account");
-    expect(stale).toContain("The owner account can't be deleted here.");
+  it("a member who holds the sample has no button and is told why", () => {
+    const held = account(html(FEATURES, { ...GUEST, user: person, canDelete: false }));
+    expect(held).not.toContain("Delete account");
+    expect(held).toContain(ACCOUNT.sampleCantDelete);
+    expect(held).not.toContain("The owner account can't be deleted here.");
   });
 
   it("a guest has neither the button nor the line, and the dialog is not on the page until it is asked for", () => {

@@ -20,10 +20,13 @@ function Lamp() {
   );
 }
 
+/** When the plate (the stand's title) shows: always, or only from 821 px, where the page's own heading is not right above it. */
+export type PlateShows = "always" | "wide";
+
 /** The ink-drawn stand (B2): a wall with a dot screen, two wooden uprights, the lamp at night. */
-export function StandFrame({ children, className }: { children: ReactNode; className?: string }) {
+export function StandFrame({ children, className, plate = "always" }: { children: ReactNode; className?: string; plate?: PlateShows }) {
   return (
-    <div className={cx(styles.stand, className)} data-stand="">
+    <div className={cx(styles.stand, className)} data-stand="" data-plate={plate}>
       <Lamp />
       {children}
     </div>
@@ -61,6 +64,7 @@ export function Stand({
   outId = null,
   title,
   addSlot = true,
+  plate = "always",
 }: {
   books: ShelfBook[];
   onPick: (book: ShelfBook, spineEl: HTMLElement) => void;
@@ -70,6 +74,8 @@ export function Stand({
   title?: string;
   /** The "Add a book" slot at the end of the row: only for the person who can make. */
   addSlot?: boolean;
+  /** "wide": the plate shows only at 821 px and up (the public shelf, where the h1 says the same on a phone). */
+  plate?: PlateShows;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [remembered, setRemembered] = useState<string | null>(null);
@@ -104,7 +110,7 @@ export function Stand({
   }
 
   return (
-    <StandFrame>
+    <StandFrame plate={plate}>
       <section aria-labelledby="shelf-made" className={styles.section}>
         <ShelfLabel id="shelf-made" title={title} />
         <div className={styles.shelf}>
@@ -118,9 +124,12 @@ export function Stand({
               {addSlot ? <AddSlot tabIndex={current === ADD_STOP ? 0 : -1} /> : null}
               <span aria-hidden="true" className={styles.bookend} />
             </span>
-            <span aria-hidden="true" className={styles.room}>
-              <span className={styles.roomBox}>Room for more</span>
-            </span>
+            {/* "Room for more" invites adding a book: only the person who can add one sees it */}
+            {addSlot ? (
+              <span aria-hidden="true" className={styles.room}>
+                <span className={styles.roomBox}>Room for more</span>
+              </span>
+            ) : null}
           </div>
         </div>
       </section>

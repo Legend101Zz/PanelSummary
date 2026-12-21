@@ -3,6 +3,9 @@ import type { BookStatus, EditionStatus, LibraryBook } from "@/lib/api";
 import type { ShelfEdition } from "./spine";
 import {
   SPINE_COLOURS,
+  authorLine,
+  surname,
+  fitSpineTitle,
   gettingReady,
   heroTitleSize,
   pageOneKey,
@@ -11,6 +14,7 @@ import {
   spineColour,
   spineLabel,
   spineState,
+  spineTitleRoom,
   spineWidth,
   spineWord,
 } from "./spine";
@@ -131,6 +135,14 @@ describe("spineLabel", () => {
   });
   it("leaves out an empty author", () => {
     expect(spineLabel(book({ author: "" }))).toBe("Four Tales. Not drawn yet. Press Enter to pick up.");
+  });
+  it("reads the author as the spine shows it: the installed sample's bracket stays out, the title stays whole", () => {
+    const sample = book({ title: "Four Tales by Hans Christian Andersen", author: "Hans Christian Andersen (Project Gutenberg eBook #1597)" });
+    const label = spineLabel(sample);
+    expect(label).toBe("Four Tales by Hans Christian Andersen, Hans Christian Andersen. Not drawn yet. Press Enter to pick up.");
+    expect(label).not.toContain("1597");
+    expect(label).not.toContain("Gutenberg");
+    expect(spineLabel(book({ author: "(anon)" }))).toBe("Four Tales. Not drawn yet. Press Enter to pick up.");
   });
   it("says getting ready before the plan has pages", () => {
     expect(spineLabel(book({}, edition("planning", 0, 0)))).toBe("Four Tales, Hans Christian Andersen. Getting ready to draw. Press Enter to pick up.");
@@ -254,5 +266,68 @@ describe("page 1 on the spine (the page band)", () => {
     expect(new Set([late, ready, done]).size).toBe(3);
     // the count alone does not ask again (a poll every 4 s would refetch page 1 for nothing)
     expect(pageOneKey(book({}, edition("drawing", 38, 12)))).toBe(pageOneKey(book({}, edition("drawing", 38, 14))));
+  });
+});
+
+describe("fitSpineTitle", () => {
+  it("a spine title is cut at a whole word and ends in …", () => {
+    expect(fitSpineTitle("The Happy Prince", { columns: 2, perColumn: 12 })).toBe("The Happy Prince");
+    expect(fitSpineTitle("The Happy Prince and Other Tales", { columns: 2, perColumn: 12 })).toBe("The Happy Prince and…");
+    expect(fitSpineTitle("Supercalifragilistic", { columns: 1, perColumn: 10 })).toBe("Supercali…");
+    const long = fitSpineTitle("word ".repeat(40).trim(), { columns: 3, perColumn: 11 });
+    expect(long.endsWith("…")).toBe(true);
+    expect(long).not.toMatch(/ …$/);
+  });
+
+  it("never cuts a later word in the middle", () => {
+    // "Misunderstandings" (17) cannot sit in a 12-character column: the title ends before it
+    expect(fitSpineTitle("On Misunderstandings Everywhere", { columns: 3, perColumn: 12 })).toBe("On…");
+    // a first word that is the whole column still takes the …, so it is cut to leave room for it
+    expect(fitSpineTitle("Understand Alice", { columns: 1, perColumn: 10 })).toBe("Understan…");
+  });
+
+  it("capitals and the widest letters take more room than lowercase letters", () => {
+    // "FAR AND AWAY" is 12 characters: in lowercase it fits a 13-character column, in capitals it does not
+    expect(fitSpineTitle("far and away", { columns: 1, perColumn: 13 })).toBe("far and away");
+    expect(fitSpineTitle("FAR AND AWAY", { columns: 1, perColumn: 13 })).toBe("FAR AND…");
+    // a first word of capitals is cut shorter than one of lowercase letters
+    expect(fitSpineTitle("ABCDEFGHIJKLM", { columns: 1, perColumn: 10 })).toBe("ABCDEFG…");
+  });
+
+  it("a title that is cut keeps whole words and joins the … to the last one", () => {
+    expect(fitSpineTitle("Alpha Beta Gamma Delta", { columns: 2, perColumn: 10 })).toBe("Alpha Beta Gamma…");
+  });
+});
+
+describe("spineTitleRoom", () => {
+  const b = (over: Partial<LibraryBook>, ed: ShelfEdition | null) => book(over, ed);
+  it("a wider spine has more columns, a taller title box more characters per column", () => {
+    const wide = spineTitleRoom(b({}, edition("complete", 80, 80)), false, true);
+    const thin = spineTitleRoom(b({}, edition("complete", 8, 8)), false, true);
+    expect(wide.columns).toBeGreaterThan(thin.columns);
+    // a spine with no page band (not drawn yet) has a taller title box
+    const blank = spineTitleRoom(b({}, null), false, true);
+    expect(blank.perColumn).toBeGreaterThan(thin.perColumn);
+  });
+  it("no author column leaves one more column of room", () => {
+    const e = edition("complete", 40, 40);
+    expect(spineTitleRoom(b({}, e), false, false).columns).toBeGreaterThan(spineTitleRoom(b({}, e), false, true).columns);
+  });
+  it("a phone has a shorter box and a smaller type, and never fewer than one column", () => {
+    const e = edition("complete", 6, 6);
+    const room = spineTitleRoom(b({}, e), true, true);
+    expect(room.columns).toBeGreaterThanOrEqual(1);
+    expect(room.perColumn).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("authorLine and surname (the author as it is shown)", () => {
+  it("drops what is in brackets, and an unclosed bracket with all that follows it", () => {
+    expect(authorLine("Oscar Wilde (1854-1900)")).toBe("Oscar Wilde");
+    expect(authorLine("Hans Christian Andersen (Project Gutenberg eBook #1597)")).toBe("Hans Christian Andersen");
+    expect(authorLine("Andersen [tr. Someone]")).toBe("Andersen");
+    expect(authorLine("Andersen (#1597")).toBe("Andersen");
+    expect(surname("Hans Christian Andersen (Project Gutenberg #1597)")).toBe("ANDERSEN");
+    expect(surname("(anon)")).toBe("");
   });
 });

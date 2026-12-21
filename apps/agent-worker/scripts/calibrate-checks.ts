@@ -9,9 +9,11 @@
  *     the unflagged pages, recall (share of the pages with a kind hit that the check flags),
  *   - judged-good pages that the check flags (panel mean >= 3.5 and no criterion mean < 3).
  *
- *   tsx scripts/calibrate-checks.ts OUT.json [NAME=EXPORT_DIR:JUDGMENTS_JSON ...]
+ *   tsx scripts/calibrate-checks.ts --root <scratch dir> OUT.json [NAME=EXPORT_DIR:JUDGMENTS_JSON ...]
  *
- * Without sets it uses the sets listed in DEFAULT_SETS (the launch scratch directory on the SSD).
+ * --root is required: the scratch folder that holds launch/ and acceptance/ (the saved runs). There is no default.
+ *
+ * Without sets it uses the sets listed in defaultSets (the launch runs under the scratch folder).
  * Kind patterns are the launch cluster analysis (clusters/kinds2.py): loose, so read a kind hit as weak evidence.
  */
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -29,12 +31,24 @@ import {
   claimTextThinIssues,
 } from "../src/goals/repair-once.js";
 
-const L = "/Volumes/Mrigesh SSD/Book-Reel-scratch/launch";
+/** The folder after --root; the script says so and stops when it is missing. */
+function rootFrom(argv: string[]): { root: string; rest: string[] } {
+  const i = argv.indexOf("--root");
+  const root = i >= 0 ? argv[i + 1] : undefined;
+  if (!root || root.startsWith("--")) {
+    console.error("calibrate-checks: give the scratch folder with --root <dir>.");
+    process.exit(1);
+  }
+  return { root, rest: argv.filter((_, j) => j !== i && j !== i + 1) };
+}
+
 /** name = [group, export dir, judgments]. Group "old" = the 95 pages of the W2-writer calibration (written before repair_once); "new" = the sets added in v0.2. */
-const DEFAULT_SETS: [string, string, string, string][] = [
+const defaultSets = (root: string): [string, string, string, string][] => {
+  const L = path.join(root, "launch");
+  return [
   ["p0", "old", `${L}/p0-baseline/export`, `${L}/p0-baseline/judgments.json`],
   ["ci", "old", `${L}/orchestrator/ci-live-p0/live-run/export`, `${L}/orchestrator/ci-live-p0/judgments.json`],
-  ["run8", "old", "/Volumes/Mrigesh SSD/Book-Reel-scratch/acceptance/run8", `${L}/run8-panel/judgments.json`],
+  ["run8", "old", path.join(root, "acceptance", "run8"), `${L}/run8-panel/judgments.json`],
   ["ab-flash-old", "old", `${L}/ab-flash-old/live-run/export`, `${L}/ab-flash-old/judgments.json`],
   ["gate1-flash", "new", `${L}/gate1-flash-ci/live-run/export`, `${L}/gate1-flash-ci/judgments.json`],
   ["uab-flash", "new", `${L}/uab-flash-ci/live-run/export`, `${L}/uab-flash-ci/judgments.json`],
@@ -44,7 +58,8 @@ const DEFAULT_SETS: [string, string, string, string][] = [
   ["gate2b", "new", `${L}/gate2b-ci/live-run/export`, `${L}/gate2b-ci/judgments.json`],
   ["gate2-m3u", "new", `${L}/gate2-m3u-local/export`, `${L}/gate2-m3u-local/judgments.json`],
   ["final", "new", `${L}/final-journey/export`, `${L}/final-journey/judgments.json`],
-];
+  ];
+};
 
 const KINDS: Record<string, RegExp> = {
   claim_not_stated: /core claims?\b|\bclaims? [sk]?\d|\bk\d+\b|s\dk\d+|CLAIM_THIN|not conveyed|half conveyed|(only|weakly|partly|thinly) conveyed|unsupported by the text|never states|is not stated|no (literal|text) |nothing (says|states)|central request is missing|motive is missing|is incomplete/i,
@@ -124,14 +139,15 @@ function proseStats(spec: MangaPageSpec): { narration: number; all: number } {
   return { narration, all };
 }
 
-const [outFile, ...args] = process.argv.slice(2);
+const { root, rest } = rootFrom(process.argv.slice(2));
+const [outFile, ...args] = rest;
 const sets = args.length
   ? args.map((item): [string, string, string, string] => {
       const [name, rest] = item.split("=");
       const [dir, judgments] = rest.split(":");
       return [name, "new", dir, judgments];
     })
-  : DEFAULT_SETS;
+  : defaultSets(root);
 
 const rows: Row[] = [];
 const specs = new Map<string, MangaPageSpec>();

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -35,5 +37,13 @@ describe("Burst", () => {
     expect(out).toMatch(/^<span[^>]*aria-hidden="true"/);
     expect(out).toContain("width:820px");
     expect(out).toContain("height:820px");
+  });
+
+  it("fades back to transparent before its box edge, so no straight edge shows", () => {
+    const css = readFileSync(join(__dirname, "motifs.module.css"), "utf8");
+    const block = css.match(/\n\.burst\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(block).not.toBe("");
+    expect(block).toMatch(/-webkit-mask-image:[^;]*#000 86%, transparent 100%\)/);
+    expect(block).toMatch(/(?<!-webkit-)mask-image:[^;]*#000 86%, transparent 100%\)/);
   });
 });

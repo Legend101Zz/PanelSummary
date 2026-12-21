@@ -339,8 +339,8 @@ the restart lets people sign straight back in under the old setting (see "Changi
 
 - The shelf shows one stand, "Public manga", and only public books. No book that the owner made private is there.
 - A private book's address (use an id from the list in step 1) shows the same screen as an address that is not there:
-  the book page says "This manga is not here.", its reader says "This edition does not exist." and its source viewer
-  says "This page is not here." None names the book.
+  the book page says "This manga is not here.", its reader says "This manga is not here." (with "Check the link, or go to
+  the shelf." and a "Go to the shelf" link) and its source viewer says "This page is not here." None names the book.
 - `/api/books/<a private book's id>` answers 404, and so do `/api/editions/<its edition id>` and `/api/jobs/<its job id>`
   (the ids from the lookup above).
 - `/api/docs` answers 404.
@@ -407,23 +407,55 @@ If you end the sessions before the restart, anyone who was just signed out can s
   only at their next sign-in. Do the steps in the order above.
   **The books do not move.** They stay with the old owner's row, so the new owner's shelf is empty (the new owner can
   still open and edit them, but they are not "theirs"), and the sample stops being the sample. After the new owner has signed
-  in (item 5 above), move them by hand. Look up the two ids (use the 24-character hex inside `ObjectId("...")`):
+  in (item 5 above), move the books by hand, **first**: before the new owner installs the sample or adds a PDF. Look up the
+  two ids (use the 24-character hex inside `ObjectId("...")`):
 
   ```js
   db.users.find({ email: "<the old address, in lower case>" }, { _id: 1 })
   db.users.find({ email: "<the new address, in lower case>" }, { _id: 1 })
   ```
 
-  Then move the books, and check:
+  **Before the move, look for books that cannot move.** An owner may hold one copy of each PDF (a unique index on
+  `owner_id` and `pdf_hash`). If the new owner already holds a copy of a PDF that the old row also holds, a plain move stops
+  at that book, and Mongo does not undo the books it had already moved. Find those books first. Run the find and the move
+  **in the same mongosh session**: the move needs the list `mine` that the find makes. (`var` lets you paste the block
+  again in the same session.)
 
   ```js
-  db.library_books.updateMany({ owner_id: "<the old row's hex id>" }, { $set: { owner_id: "<the new row's hex id>" } })
-  db.library_books.distinct("owner_id")
+  var mine = db.library_books.distinct("pdf_hash", { owner_id: "<the new row's hex id>" })
+  db.library_books.find({ owner_id: "<the old row's hex id>", pdf_hash: { $in: mine } }, { title: 1 })
   ```
 
-  The second answer must be exactly one value: the new row's id. The new owner's "My shelf" now shows the books.
-  **Do not delete the old account until its shelf is empty.** If it still owns books, its deletion takes them with it. The
-  server refuses to delete an account that still owns the installed sample, but not one that owns only other books.
+  - **If the find prints nothing**, no book collides. Paste this to move every book:
+
+    ```js
+    db.library_books.updateMany({ owner_id: "<the old row's hex id>" }, { $set: { owner_id: "<the new row's hex id>" } })
+    ```
+
+  - **If the find prints books**, those books stay with the old row. Paste this instead, in the same session, to move all the
+    others:
+
+    ```js
+    db.library_books.updateMany({ owner_id: "<the old row's hex id>", pdf_hash: { $nin: mine } }, { $set: { owner_id: "<the new row's hex id>" } })
+    ```
+
+    If mongosh says `mine` is not defined, you are in a new session: paste the two lines of the find again, then this block.
+
+  **Check**
+
+  - The answer of `updateMany` shows `modifiedCount`. Read it like this:
+    - No book collided: `modifiedCount` more than `0` is right. `0` means nothing moved: the old id is mistyped, or it is
+      wrapped in `ObjectId("...")`, or the old row held no books. `owner_id` is stored as plain text, so write the bare
+      24-character hex in quotes.
+    - Some books collided: `modifiedCount` is the number of the old row's books minus the ones the find printed. `0` is
+      right only when the find printed every book of the old row. Otherwise it means the same mistakes as above.
+  - `db.library_books.countDocuments({ owner_id: "<the old row's hex id>" })` shows `0`. If the find above printed books,
+    it shows exactly that many instead.
+  - In a signed-in window of the new owner, "My shelf" shows the books.
+
+  **Do not delete the old account until its shelf is empty.** If it still owns books (the ones that could not move), its
+  deletion takes them with it. The server refuses to delete an account that still owns the installed sample, but not one
+  that owns only other books.
 - **`SIGNUP_MODE` goes from `open` to `owner`.** The same order. Ending the sessions removes the members' sessions too;
   members who stay signed in keep their sessions otherwise.
 - **`OWNER_EMAIL` must always be the exact address Google reports.** Check it again whenever the owner moves to another account.

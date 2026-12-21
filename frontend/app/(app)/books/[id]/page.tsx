@@ -30,7 +30,8 @@ import { useMedia, useNow, usePoll } from "@/lib/hooks";
 import { continuePage, readPosition } from "@/lib/position";
 import { readReviewPlan } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
-import { PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton } from "@/lib/words";
+import { useCanMake } from "@/lib/me";
+import { PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton, shelfLabel } from "@/lib/words";
 import { BottomBar, Button, Notice, PaidButton, PencilIcon, Skeleton, StepList, TextLink } from "@/components/ui";
 import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
@@ -70,6 +71,7 @@ export default function BookPage() {
   const narrow = useMedia("(max-width: 820px)");
   // only the person who runs the site is told to check the server
   const hints = useOperatorHints();
+  const canMake = useCanMake();
   const [book, setBook] = useState<BookDetail | null>(null);
   const [edition, setEdition] = useState<EditionDetail | null>(null);
   const [editionsLoaded, setEditionsLoaded] = useState(false);
@@ -354,7 +356,7 @@ export default function BookPage() {
     return (
       <main id="main" className={styles.main}>
         <div>
-          <TextLink href="/" kind="back">My shelf</TextLink>
+          <TextLink href="/" kind="back">{shelfLabel(canMake)}</TextLink>
         </div>
         <div className={styles.loadError}>
           <Notice tone="needs" role="alert" title="The book could not be loaded.">

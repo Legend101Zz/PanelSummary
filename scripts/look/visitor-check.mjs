@@ -33,7 +33,7 @@ import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { audit, focusInChecks, lookChecks, pageLiveChecks, pageText } from "./kit.mjs";
+import { audit, focusInChecks, lookChecks, pageLiveChecks, pageText, shelfChecks } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -240,7 +240,7 @@ async function visitorScreen(page, tag, scope, name, opts = {}) {
 }
 
 /** The three "not here" screens of the app: the book page's, the source viewer's and the reader's. */
-const NOT_HERE_WORDS = ["This manga is not here.", "This page is not here.", "This edition does not exist."];
+const NOT_HERE_WORDS = ["This manga is not here.", "This page is not here."];
 const NOTHING_ID = "000000000000000000000000";
 
 /**
@@ -287,6 +287,15 @@ async function pickUp(page, id, tag, name, bannedToo = true) {
   await dlg.waitFor();
   await page.waitForTimeout(500);
   check((await page.getByRole("dialog").count()) === 1, `${tag}: one dialog`);
+  // the maker's @handle on the cover is one line (it never breaks inside the name), at any width
+  const handle = await page.evaluate(() => {
+    const el = [...document.querySelectorAll("[data-fly] span")].find((e) => !e.children.length && /^@/.test((e.textContent ?? "").trim()));
+    if (!el) return null;
+    const cs = getComputedStyle(el);
+    const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+    return { height: el.getBoundingClientRect().height, line, text: el.textContent, cut: el.scrollWidth > el.clientWidth + 1 };
+  });
+  check(handle !== null && handle.height < 1.5 * handle.line, `${tag}: the maker's @handle on the cover is one line (${handle ? `${handle.text}, height ${handle.height}, line ${handle.line}${handle.cut ? ", ends in …" : ""}` : "none shown"})`);
   if (bannedToo) await noMaking(page, tag);
   await checkLook(page, "[role=dialog]", tag);
   checkAll(await focusInChecks(page, tag));
@@ -311,7 +320,30 @@ for (const who of ["guest", "member"]) {
       check(shelf.includes("Public manga"), t('the shelf has the "Public manga" stand'));
       for (const id of [HAPPY, CIVIL, S]) check((await page.locator(vol(id)).count()) === 1, t(`the public book ${id.slice(0, 6)} is a volume on the stand`));
       check((await page.locator(vol(P)).count()) === 0 && !shelf.includes(PRIVATE_TITLE), t(`the private book is not on the shelf (${PRIVATE_TITLE})`));
+      // "Public manga" shows once on a phone (the h1 says it; the stand's plate stays out) and its h1 is one line on a desktop
+      if (w === 390) {
+        const shown = await page.evaluate(() =>
+          [...document.querySelectorAll("body *")].filter(
+            (e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim() === "Public manga",
+          ).length,
+        );
+        check(shown === 1, t(`"Public manga" is visible once (is ${shown})`));
+        check(!/\bMy shelf\b/.test(await pageText(page)), t('no "My shelf" anywhere on the shelf'));
+      }
+      if (w === 1440) {
+        const h1 = await page.evaluate(() => {
+          const el = document.querySelector("main h1");
+          const cs = el ? getComputedStyle(el) : null;
+          return el && cs ? { height: el.getBoundingClientRect().height, line: parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2 } : null;
+        });
+        check(h1 !== null && h1.height < 1.5 * h1.line, t(`the Public manga h1 is one line (height ${h1?.height}, line ${h1?.line})`));
+      }
       await visitorScreen(page, t("the shelf"), "main", `shelf-${sz}`);
+      {
+        const problems = await shelfChecks(page, t("the shelf"));
+        check(problems.length === 0, t(`spine titles are whole or end in "…", no Room for more for a reader${problems.length ? ` (${problems.join("; ")})` : ""}`));
+        check((await page.getByText("Room for more").count()) === 0, t('no "Room for more" on the shelf (only the maker has it)'));
+      }
 
       // ---- the finished volume and the stopped one, picked up
       await pickUp(page, HAPPY, t("the finished volume picked up"), `pickup-finished-${sz}`);
@@ -440,6 +472,10 @@ for (const [w, h] of SIZES) {
     // ---- the shelf and the picked-up finished volume
     await go(page, "/");
     check((await page.locator(vol(P)).count()) === 1 && (await page.locator(vol(HAPPY)).count()) === 1, t("the shelf has the owner's private book and the public ones"));
+    {
+      const problems = await shelfChecks(page, t("the shelf"));
+      check(problems.length === 0, t(`spine titles are whole or end in "…", Room for more fits${problems.length ? ` (${problems.join("; ")})` : ""}`));
+    }
     await page.locator(vol(HAPPY)).click();
     await page.getByRole("dialog").waitFor();
     await page.waitForTimeout(500);

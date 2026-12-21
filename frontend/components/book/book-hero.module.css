@@ -36,6 +36,8 @@
   text-transform: uppercase;
   color: var(--app-ink2);
 }
+/* The kicker is in capitals; a handle is shown as it was typed. */
+.handle { text-transform: none; letter-spacing: normal; white-space: nowrap; }
 /* The size is written on the element (heroTitleSize): 72 px, 52 px for a long title. */
 .title {
   margin: 0;

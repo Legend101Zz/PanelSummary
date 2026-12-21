@@ -21,6 +21,37 @@
   .soon { padding: 20px 14px 24px; }
   .soon .h1 { font-size: 34px; }
 }
+
+/* The empty state of "Making your own manga opens soon." (MakeSoon). Speed lines behind the title (the same ring that fades out as the 404's),
+   the title, one line, the way back. The page is centred in the height the tab bar leaves, like the 404. */
+.empty {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: calc(100dvh - var(--app-tabbar-h, 0px));
+  padding: 40px 96px;
+  color: var(--app-ink);
+  /* the speed lines are far wider than the box: they never make the page scroll sideways */
+  overflow: clip;
+}
+.emptyBox { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: flex-start; gap: 20px; max-width: 620px; min-width: 0; }
+/* a zero-size anchor at 30 % of the box: the lines centre on that point and sit behind the words */
+.emptyAnchor { position: absolute; left: 30%; top: 30%; width: 0; height: 0; z-index: -1; }
+.emptyH1 { position: relative; margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 44px; line-height: 1.1; letter-spacing: 0.005em; overflow-wrap: break-word; text-wrap: balance; }
+.emptyText { position: relative; margin: 0; font-size: 20px; line-height: 1.45; }
+.emptyActions { position: relative; display: flex; flex-wrap: wrap; gap: 14px; }
+.emptyActions > * { min-height: 56px; }
+@media (max-width: 820px) {
+  .empty { padding: 16px 20px; }
+  .emptyBox { gap: 16px; max-width: 360px; }
+  /* the lines carry their size inline (the prop of the kit part): the phone value wins with !important */
+  .emptyAnchor > span { width: 560px !important; height: 560px !important; }
+  .emptyH1 { font-size: 34px; }
+  .emptyText { font-size: 17px; }
+  .emptyActions { align-self: stretch; }
+  .emptyActions > * { width: 100%; }
+}
 .chapter { align-self: flex-start; }
 .title { display: flex; flex-direction: column; }
 .head { display: flex; align-items: center; gap: 6px; }

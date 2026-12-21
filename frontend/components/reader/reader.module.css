@@ -120,10 +120,13 @@
   font-family: var(--app-font-display);
   font-weight: 400;
   font-size: 22px;
-  line-height: 1.2;
+  /* tall enough for the display font's ascenders and descenders: the box clips the overflow, so it must hold the glyphs */
+  line-height: 1.45;
 }
 .counter {
   margin: 0 auto;
+  /* a fixed width, so "The end" sits where "Page N of M" was */
+  min-width: 7.5em;
   font-size: 18px;
   font-weight: 900;
   font-variant-numeric: tabular-nums;
@@ -144,7 +147,11 @@
 .tools {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 12px;
+  /* the row keeps its box when it is empty (FIN) */
+  min-height: 50px;
+  min-width: 328px;
 }
 .modes {
   display: inline-flex;
@@ -211,11 +218,13 @@
   }
   .counter {
     margin: 0;
+    min-width: 7.5em;
     font-size: 16px;
     text-align: right;
   }
   .tools {
     justify-content: space-between;
+    min-width: 0;
     gap: 8px;
   }
 }
@@ -427,6 +436,10 @@
   padding: 24px;
   text-align: center;
   font-size: 17px;
+}
+/* "This manga is not here." never leaves "here." alone on a line */
+.fatal p {
+  text-wrap: balance;
 }
 .fatal :global(.btn) {
   min-height: 48px;

@@ -69,4 +69,10 @@ export function MeProvider({ children, value }: { children?: ReactNode; value?: 
 }
 
 export const useMe = (): MeState => useContext(MeContext);
+
+/** Whether this person is the maker. False until the server has answered: no word and no control comes from anything stored in the browser. */
+export const useCanMake = (): boolean => {
+  const me = useMe();
+  return me.status === "ready" && me.canMake;
+};
 export { MeContext };

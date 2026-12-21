@@ -24,7 +24,6 @@ import {
   SETTINGS_CREDITS,
   SETTINGS_DATA,
   SETTINGS_LEAVES,
-  SETTINGS_LEDE,
   SETTINGS_MODELS_NOTE,
   SETTINGS_READING_LEGEND,
   SETTINGS_READING_PANELS,
@@ -33,8 +32,10 @@ import {
   SETTINGS_THEME_LEGEND,
   SETTINGS_THEME_NOTE,
   STEP_NAMES,
+  aboutHeading,
   limitsSettingsLine,
   settingSaved,
+  settingsLede,
   settingsVersion,
   thinkingSent,
 } from "@/lib/words";
@@ -264,16 +265,18 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
             <ExternalIcon size={18} />
           </a>
         </div>
-        <Sub title="What leaves your computer">
+        <Sub title={aboutHeading(canMake)}>
           <p className={styles.note}>{SETTINGS_LEAVES}</p>
         </Sub>
         <Sub title="Limits">{status ? <p>{limitsSettingsLine({ ...status.limits })}</p> : <p>A book can be up to 60 MB, 75 PDF pages and 17,500 words.</p>}</Sub>
         <Sub title="Where the data is">
           <p>{SETTINGS_DATA}</p>
         </Sub>
-        <Sub title="Cost">
-          <p>{SETTINGS_COST}</p>
-        </Sub>
+        {canMake ? (
+          <Sub title="Cost">
+            <p>{SETTINGS_COST}</p>
+          </Sub>
+        ) : null}
         <Sub title="Credits and licences">
           <p>{SETTINGS_CREDITS}</p>
         </Sub>
@@ -307,7 +310,8 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
         </nav>
       </div>
       <div className={styles.chapters}>
-        <p className={styles.lede}>{SETTINGS_LEDE}</p>
+        {/* with accounts off nobody can sign in: the lede stays as it was */}
+        <p className={styles.lede}>{settingsLede(me.user !== null || !features.accounts)}</p>
         {chapters.map((c) => (
           <section key={c.id} id={c.id} className={styles.chapter} aria-labelledby={`${c.id}-title`}>
             <div className={styles.label}>

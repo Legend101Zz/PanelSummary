@@ -129,6 +129,12 @@ export interface ProviderStopLines {
   detail: string | null;
 }
 
+/**
+ * The phone bar's one line after a provider stop (it fits one line at 360 px). The maker's view only: the server sends
+ * no provider_stop to anyone who cannot edit the book, so a guest or member never gets a provider word.
+ */
+export const BAR_PROVIDER_STOP = "MiniMax stopped the drawing.";
+
 /** What a person who runs the site is told when the key is refused. Anyone else is not asked to fix a key. */
 export const PROVIDER_AUTH_OPERATOR_NEXT = "Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.";
 export const PROVIDER_AUTH_PLAIN_NEXT = "The drawing stopped on our side. Try again later.";
@@ -334,6 +340,10 @@ export function sampleLandingSentence(title: string, sections: number, pdfPages:
 
 // Settings and about (design section 8). Copy marked [suggested] in the design.
 export const SETTINGS_LEDE = "Your reading settings, your privacy and your account.";
+/** The line under the Settings title: a guest has no privacy settings, only the way to sign in. */
+export const settingsLede = (signedIn: boolean): string => (signedIn ? SETTINGS_LEDE : "Your reading settings, and how to sign in.");
+/** The first part of the About chapter. "What leaves your computer" stays the maker's own; it does not fit someone reading on a hosted site. */
+export const aboutHeading = (canMake: boolean): string => (canMake ? "What leaves your computer" : "About PanelSummary");
 export const SETTINGS_BROWSER_ONLY = "This choice is kept in this browser only.";
 export const SETTINGS_READING_LEGEND = "In the reader, show";
 export const SETTINGS_READING_WHOLE = "A whole page";
@@ -698,23 +708,32 @@ export const sourcesIntro = (canSeeSource: boolean): string =>
 /** A manga the person may not see, or that is not there: the reader's page, the book page and the source viewer say the same. */
 export const NOT_HERE = {
   title: "This manga is not here.",
-  hint: "Check the link, or go to your shelf.",
   /** The source viewer, when the PDF file is gone but the person may see the source. */
   pdfGone: "The manga pages are still here.",
 } as const;
 
+/** The line under a not-here title: the maker has a shelf of their own, everyone else has "the shelf". */
+export const notHereHint = (canMake: boolean): string => `Check the link, or go to ${canMake ? "your" : "the"} shelf.`;
+
+/** The word for the shelf in the rail, the tab bar and the back links. "My shelf" is the maker's only; before we know who this is, it is "Shelf". */
+export const shelfLabel = (canMake: boolean): string => (canMake ? "My shelf" : "Shelf");
+/** The button that goes to the shelf, on the 404, the Make screens and the reader's dead end. */
+export const shelfButton = (canMake: boolean): string => (canMake ? "Go to my shelf" : "Go to the shelf");
+
 /**
  * The reader's dead ends. `load`: the manga could not be loaded; `missing`: no such edition (or one that is another book's, or
  * private: a private one answers like a missing one); `empty`: the book has no edition. The maker's words say what to do next;
- * a visitor's say nothing of making, and a missing edition reads like every other not-here page.
+ * a visitor's say nothing of making, and a missing edition reads like every other not-here page. `canMake` comes from the book
+ * (null when there is no such book); `viewerCanMake` comes from the person and picks "your shelf" or "the shelf" in the hint of a
+ * not-here page, so the hint and the button under it (`shelfButton`) agree.
  */
 export type ReaderEndKind = "load" | "missing" | "empty";
-export function readerEnd(kind: ReaderEndKind, canMake: boolean, hints: boolean): { lines: string[] } {
+export function readerEnd(kind: ReaderEndKind, canMake: boolean, hints: boolean, viewerCanMake = false): { lines: string[] } {
   if (kind === "load") {
     const way = hints ? "Check that the PanelSummary server is running." : "Try again in a minute.";
     return { lines: [`The manga could not be loaded. ${way}`] };
   }
-  if (kind === "missing") return { lines: canMake ? ["This edition does not exist."] : [NOT_HERE.title, NOT_HERE.hint] };
+  if (kind === "missing") return { lines: canMake ? ["This edition does not exist."] : [NOT_HERE.title, notHereHint(viewerCanMake)] };
   return { lines: [canMake ? "This book has no manga yet. Generate it from the book's page." : VISITOR.noManga] };
 }
 
@@ -761,6 +780,8 @@ export const ACCOUNT = {
   deleteButton: "Delete account…",
   /** In place of the button for the owner account. */
   ownerCantDelete: "The owner account can't be deleted here.",
+  /** In place of the button for a member who holds the site's sample book (the server's 409 sentence). */
+  sampleCantDelete: "This account holds the site's sample book, so it can't be deleted here.",
   deleteTitle: "Delete your account?",
   deleteBody: "This deletes your account and the manga you made. You can't undo this.",
   deleteField: (handle: string): string => `Type @${handle} to confirm`,
@@ -784,9 +805,10 @@ export const VISITOR = {
   noManga: "No manga to read yet.",
   /** Under the stand for a signed-in member, and the title of the Make screen. */
   soon: "Making your own manga opens soon.",
+  /** Under the "opens soon" title on /upload for a member who cannot make manga yet. */
+  soonLine: "Until then, read the public manga on the shelf.",
   /** Over the sign-in dialog on /upload for a guest. */
   signInToMake: "Sign in to make your own manga.",
-  backToShelf: "Go to my shelf",
   /** The volume's accessible name and tip for a book only its owner sees. */
   privateWord: "Private.",
   /** What a picked-up volume says when it was not finished: only what can be read. */
@@ -812,9 +834,22 @@ export function madeByLine(author: string | null | undefined, handle: string | n
   return by ? `Made by @${handle}` : "";
 }
 
-/** The Keep private switch of a book: its label, and the line under it for each state. */
+/**
+ * The kicker over a title, in two parts so the page can set the handle as it was typed (the kicker is in capitals, a handle is not).
+ * For a person who did not make the book `lead + handle` is `madeByLine`. For the maker the handle is null and the lead says "made by you".
+ */
+export function kickerParts(author: string | null | undefined, handle: string | null, mine: boolean): { lead: string; handle: string | null } {
+  const who = author?.trim();
+  if (mine) return { lead: who ? `Book by ${who} · made by you` : "Made by you", handle: null };
+  const tag = handle ? `@${handle}` : null;
+  if (who && tag) return { lead: `Book by ${who} · made by `, handle: tag };
+  if (who) return { lead: `Book by ${who}`, handle: null };
+  return tag ? { lead: "Made by ", handle: tag } : { lead: "", handle: null };
+}
+
+/** The Keep private switch of a book: its label, and the line under it for each state. The switch itself says On or Off. */
 export const KEEP_PRIVATE = {
   label: "Keep private",
-  off: "Off · Public, anyone with the link can read it",
-  on: "On · Private, only you see it",
+  off: "Public, anyone with the link can read it",
+  on: "Private, only you see it",
 } as const;

@@ -206,8 +206,11 @@
 
 @media (max-width: 820px) {
   .main { --pad: 16px; padding-bottom: 28px; }
-  /* 117 px, and a gap; at the foot the tab bar (74 px and the home-indicator strip, as the shell sets it) and a gap */
-  :global(html):has(.main) { scroll-padding-top: 129px; scroll-padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px)); }
+  /* 117 px with the strip on one row, 161 px when it wraps onto a second (44 px), and a gap; at the foot the tab bar (74 px and the home-indicator strip, as the shell sets it) and a gap */
+  :global(html):has(.main) { scroll-padding-top: 173px; scroll-padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px)); }
+  /* the strip wraps onto two rows instead of scrolling sideways, so no chapter is ever off the screen */
+  .tocList { flex-wrap: wrap; overflow-x: visible; }
+  .tocLink { flex: 0 0 auto; }
   .h1 { font-size: 30px; }
   .top { padding-top: 12px; padding-bottom: 0; }
   .chapters { gap: 20px; }
