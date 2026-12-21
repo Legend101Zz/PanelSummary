@@ -5,30 +5,24 @@ import { useRef, useState } from "react";
 import { ChapterLabel, cx } from "@/components/ui";
 import { moveOnShelf, rovingStop, stopOnNextLine } from "./shelfKeys";
 import type { ShelfBook } from "./spine";
+import { NightLamp } from "./Lamp";
 import { ADD_STOP, AddSlot, Volume } from "./Volume";
 import styles from "./stand.module.css";
-
-/** The night lamp over the stand. Drawn only when --app-lampdisp is block (dark). */
-function Lamp() {
-  return (
-    <svg aria-hidden="true" focusable="false" width="120" height="90" viewBox="0 0 120 90" className={styles.lamp} data-lamp="">
-      <path d="M60 0 V26" className={styles.lampCord} />
-      <path d="M38 50 L48 26 H72 L82 50 Z" className={styles.lampShade} />
-      <ellipse cx="60" cy="54" rx="10" ry="6" className={styles.lampBulb} />
-      <path d="M44 66 L36 84 M60 68 V88 M76 66 L84 84" className={styles.lampRays} />
-    </svg>
-  );
-}
 
 /** When the plate (the stand's title) shows: always, or only from 821 px, where the page's own heading is not right above it. */
 export type PlateShows = "always" | "wide";
 
-/** The ink-drawn stand (B2): a wall with a dot screen, two wooden uprights, the lamp at night. */
+/**
+ * The ink-drawn stand (B2): a wall with a dot screen, two wooden uprights, the lamp over it and the lamp's light.
+ * The light is its own layer under the books, drawn from the bulb (--lamp-at); the lamp comes last in the page, so Tab
+ * reaches the shelf's own stop first.
+ */
 export function StandFrame({ children, className, plate = "always" }: { children: ReactNode; className?: string; plate?: PlateShows }) {
   return (
     <div className={cx(styles.stand, className)} data-stand="" data-plate={plate}>
-      <Lamp />
+      <div aria-hidden="true" className={styles.light} data-light="" />
       {children}
+      <NightLamp />
     </div>
   );
 }

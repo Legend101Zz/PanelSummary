@@ -1,5 +1,6 @@
 /** Plain-language wording for statuses, shared by the shelf, book page and reader. */
 import type { Features } from "./features";
+import type { ResolvedTheme } from "./theme";
 import type { Book, EditionScope, EditionPageSummary, EditionStatus, Fidelity, Preflight, ProviderStop, Range, TextKind } from "./api";
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -891,3 +892,10 @@ export const KEEP_PRIVATE = {
   off: "Public, anyone with the link can read it",
   on: "Private, only you see it",
 } as const;
+
+/** The night lamp over the shelf is a button: its name says what a click does. */
+export const LAMP = { turnOff: "Turn the lamp off (light theme)", turnOn: "Turn the lamp on (dark theme)" } as const;
+/** Dark is night, with the lamp lit: a click turns it off. In light the lamp hangs unlit: a click lights it. */
+export const lampLabel = (resolved: ResolvedTheme): string => (resolved === "dark" ? LAMP.turnOff : LAMP.turnOn);
+/** The theme a click on the lamp asks for. */
+export const lampNext = (resolved: ResolvedTheme): "light" | "dark" => (resolved === "dark" ? "light" : "dark");

@@ -84,7 +84,15 @@ export function switchTheme(o: {
   root.style.setProperty("--reveal-r", `${revealRadius(o.origin, o.view)}px`);
   let transition: ReturnType<NonNullable<SwitchDoc["startViewTransition"]>>;
   try {
-    transition = doc.startViewTransition!(applyOnce);
+    transition = doc.startViewTransition!(() => {
+      // the browser turns a throw here into a rejected promise that nobody reads: say it once, then let it skip the transition
+      try {
+        applyOnce();
+      } catch (e) {
+        console.error("The theme could not be changed:", e);
+        throw e;
+      }
+    });
   } catch {
     // The browser refused to start one: change the theme without it.
     clear();

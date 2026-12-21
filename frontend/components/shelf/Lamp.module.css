@@ -1,0 +1,44 @@
+/* The night lamp button. --lamp-at (the stand's one shared value) says where it hangs; the light uses the same one.
+   The bulb is lit or unlit through --app-lampdisp, so the first paint is right before any script runs. */
+.lamp {
+  position: absolute;
+  top: 0;
+  left: var(--lamp-at);
+  z-index: 2;
+  display: block;
+  width: 60px;
+  height: 90px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--app-radius);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  transform: translateX(-50%);
+  -webkit-tap-highlight-color: transparent;
+  /* its own live layer in the view transition (globals.css): the bulb changes at once and the swing shows above the reveal */
+  view-transition-name: ps-lamp;
+}
+.lamp:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+
+.body {
+  display: block;
+  overflow: visible;
+  /* the swing turns about the top of the cord */
+  transform-origin: 50% 0;
+}
+
+.lit { display: var(--app-lampdisp); }
+
+.cord { fill: none; stroke: var(--app-line); stroke-width: 3; }
+.cap { fill: var(--app-line); }
+.shade { fill: var(--app-line); stroke: var(--app-line); stroke-width: 3; stroke-linejoin: round; }
+.shine { fill: none; stroke: var(--app-wall); stroke-width: 3; stroke-linecap: round; opacity: 0.55; }
+
+/* unlit: a paper bulb with the house line; lit: the lamp's light colour (the same at any hour) */
+.bulbOff { fill: var(--app-card); stroke: var(--app-line); stroke-width: 3; }
+.bulbOn { fill: #FFD9A0; stroke: var(--app-line); stroke-width: 3; }
+.haloOuter { fill: #FFD9A0; opacity: 0.16; }
+.haloInner { fill: #FFD9A0; opacity: 0.26; }
+.rays { fill: none; stroke: #FFD9A0; stroke-width: 3; stroke-linecap: round; }

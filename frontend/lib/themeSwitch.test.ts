@@ -215,4 +215,50 @@ describe("switchTheme", () => {
     expect(attrs).toEqual({});
     expect(switchTheme({ ...o, apply: vi.fn() })).toBe("fade");
   });
+
+  it("marks the page and sets the three reveal properties BEFORE startViewTransition is called", () => {
+    const seen: { attr: string | null; props: Record<string, string> }[] = [];
+    let fake!: ReturnType<typeof fakeDoc>;
+    fake = fakeDoc(() => {
+      seen.push({ attr: fake.attrs["data-theme-switch"] ?? null, props: { ...fake.props } });
+      return { finished: new Promise(() => undefined) };
+    });
+    switchTheme({ apply: vi.fn(), origin: { x: 110, y: 26 }, view, doc: fake.doc, reducedMotion: false });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].attr).toBe("reveal");
+    expect(Object.keys(seen[0].props).sort()).toEqual(["--reveal-r", "--reveal-x", "--reveal-y"]);
+    expect(seen[0].props["--reveal-x"]).toBe("110px");
+  });
+
+  it("a throw inside apply during a reveal is reported once with console.error, and the page is freed", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const finished = deferred();
+      const boom = new Error("boom");
+      const { doc, attrs, props } = fakeDoc((cb) => {
+        // the browser runs the callback and turns a throw into a rejected promise
+        try {
+          cb();
+        } catch {
+          /* rejected updateCallbackDone */
+        }
+        return { finished: finished.promise };
+      });
+      const apply = vi.fn(() => {
+        throw boom;
+      });
+      expect(switchTheme({ apply, origin: { x: 1, y: 2 }, view, doc, reducedMotion: false })).toBe("reveal");
+      finished.reject(new DOMException("skipped", "AbortError"));
+      await flush();
+      expect(apply).toHaveBeenCalledTimes(1);
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error.mock.calls[0]).toContain(boom);
+      expect(attrs).toEqual({});
+      expect(props).toEqual({});
+      await new Promise((r) => setTimeout(r, 0));
+      expect(unhandled).toEqual([]);
+    } finally {
+      error.mockRestore();
+    }
+  });
 });

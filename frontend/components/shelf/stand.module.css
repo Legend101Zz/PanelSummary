@@ -10,16 +10,22 @@
   --gap: 10px;
   --row-pad: 22px;
   --add-row-h: var(--row-h);
-  --lamp-bulb: #FFD9A0; /* the lamp's light, the same at any hour (only drawn at night) */
+  /* The lamp and its light share one place, --lamp-at (measured from the stand's padding box). The lamp hangs at --lamp-x, but never
+     over the plate: its centre is at least the plate's inline end (--plate-end, measured on the longest title) plus half its width
+     plus 12 px from the start, and always 8 px inside the end. --bulb-y is the bulb's centre below the top of the stand. */
+  --lamp-half: 30px;
+  --lamp-x: 50%;
+  --plate-end: 314px;
+  --bulb-y: 58px;
+  --lamp-min: calc(var(--plate-end) + var(--lamp-half) + 12px);
+  --lamp-at: clamp(var(--lamp-min), var(--lamp-x), calc(100% - var(--lamp-half) - 8px));
 
   position: relative;
   padding: 0 15px 18px;
   border: var(--app-border) solid var(--app-line);
   background-color: var(--app-wall);
-  background-image:
-    radial-gradient(ellipse 70% 55% at 50% 0, var(--app-lamp), transparent 100%),
-    radial-gradient(circle, var(--app-dot) 1.1px, transparent 1.6px);
-  background-size: 100% 100%, 9px 9px;
+  background-image: radial-gradient(circle, var(--app-dot) 1.1px, transparent 1.6px);
+  background-size: 9px 9px;
   box-shadow:
     inset 12px 0 0 var(--app-plank),
     inset 15px 0 0 var(--app-line),
@@ -30,19 +36,25 @@
   overflow-x: clip;
 }
 
-.lamp {
+/* The lamp's light: a cone from the bulb that widens as it falls, soft at its edges and fading with distance, under the books.
+   The colour is the token; by day it is transparent and the layer is not drawn at all. Two masks cut it: the cone (a conic
+   gradient centred on the bulb, pointing down) and the fall-off (a radial one); where both let light through it shows. */
+.light {
   display: var(--app-lampdisp);
   position: absolute;
-  top: 0;
-  left: 50%;
-  z-index: 2;
-  transform: translateX(-50%);
+  inset: 0;
+  z-index: 0;
   pointer-events: none;
+  background: var(--app-lamp);
+  -webkit-mask-image:
+    conic-gradient(from 180deg at var(--lamp-at) var(--bulb-y), #000 0 27deg, transparent 43deg 317deg, #000 333deg 360deg),
+    radial-gradient(circle at var(--lamp-at) var(--bulb-y), #000 0, rgba(0, 0, 0, 0.75) 110px, rgba(0, 0, 0, 0.3) 320px, transparent 620px);
+  mask-image:
+    conic-gradient(from 180deg at var(--lamp-at) var(--bulb-y), #000 0 27deg, transparent 43deg 317deg, #000 333deg 360deg),
+    radial-gradient(circle at var(--lamp-at) var(--bulb-y), #000 0, rgba(0, 0, 0, 0.75) 110px, rgba(0, 0, 0, 0.3) 320px, transparent 620px);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
 }
-.lampCord { stroke: var(--app-line); stroke-width: 3; }
-.lampShade { fill: var(--app-line); stroke: var(--app-line); stroke-width: 3; stroke-linejoin: round; }
-.lampBulb { fill: var(--lamp-bulb); }
-.lampRays { fill: none; stroke: var(--lamp-bulb); stroke-width: 3; stroke-linecap: round; opacity: 0.7; }
 
 .section { position: relative; }
 .labelWrap { padding: 18px 20px 0; }
@@ -203,7 +215,10 @@
       inset -11px 0 0 var(--app-line),
       6px 6px 0 var(--app-shadow);
   }
-  .lamp { left: 84%; }
+  .stand {
+    --lamp-x: 84%;
+    --plate-end: 250px;
+  }
   .labelWrap { padding: 14px 8px 0; }
   /* ChapterLabel writes its size inline: the phone sizes are 18 (shelf) and 16 (skeleton). */
   .labelWrap > * { font-size: 18px !important; }

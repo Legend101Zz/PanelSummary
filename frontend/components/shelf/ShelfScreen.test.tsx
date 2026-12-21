@@ -165,7 +165,10 @@ describe("the shelf while it loads shows no maker control", () => {
     const html = unescape(renderToStaticMarkup(createElement(ShelfLoading)));
     expect(html).not.toContain('href="/upload"');
     expect(html).not.toContain("Add a book");
-    expect(html).not.toMatch(/<(a|button|input)\b/);
+    // the lamp is the one control the loading shelf has (it is the theme switch, not a maker control)
+    const rest = html.replace(/<button type="button" data-lamp="".*?<\/button>/, "");
+    expect(rest).not.toMatch(/<(a|button|input)\b/);
+    expect(html.match(/<button\b/g)).toHaveLength(1);
     expect(html).toContain('data-reserve="add"');
   });
   it("shows no heading words before /auth/me has answered: no My shelf, no h1, the heading's space is held aria-hidden", () => {
