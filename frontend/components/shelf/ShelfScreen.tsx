@@ -168,7 +168,7 @@ export interface ShelfViewProps {
 /** The full shelf, or the failed load: the offline band or the error above the title column and the stand. */
 export function ShelfView({ books, error, limits, onRetry, onPick, pickedId = null, canAdd = true }: ShelfViewProps) {
   return (
-    <main id="main" className={cx(styles.main, !books && styles.noStand)}>
+    <main id="main" className={styles.main}>
       {error?.offline ? (
         <div className={styles.full}>
           <OfflineGate onRetry={onRetry} />
@@ -182,13 +182,15 @@ export function ShelfView({ books, error, limits, onRetry, onPick, pickedId = nu
           </Button>
         </div>
       ) : null}
-      <ShelfHead volumes={books ? books.length : null} limits={limits} canAdd={canAdd} />
-      {books ? (
-        <div className={styles.standCol}>
-          <Stand books={books} onPick={onPick} outId={pickedId} addSlot={canAdd} />
-          <p className={styles.tapHint}>Tap a volume to pick it up.</p>
-        </div>
-      ) : null}
+      <div className={cx(styles.cols, !books && styles.noStand)}>
+        <ShelfHead volumes={books ? books.length : null} limits={limits} canAdd={canAdd} />
+        {books ? (
+          <div className={styles.standCol}>
+            <Stand books={books} onPick={onPick} outId={pickedId} addSlot={canAdd} />
+            <p className={styles.tapHint}>Tap a volume to pick it up.</p>
+          </div>
+        ) : null}
+      </div>
     </main>
   );
 }
@@ -211,7 +213,7 @@ export interface PublicShelfProps {
  */
 export function PublicShelf({ books, error, signedIn, onRetry, onPick, pickedId = null }: PublicShelfProps) {
   return (
-    <main id="main" className={cx(styles.main, !books && styles.noStand)}>
+    <main id="main" className={styles.main}>
       {error?.offline ? (
         <div className={styles.full}>
           <OfflineGate onRetry={onRetry} />
@@ -225,46 +227,48 @@ export function PublicShelf({ books, error, signedIn, onRetry, onPick, pickedId 
           </Button>
         </div>
       ) : null}
-      <header className={cx(styles.head, styles.publicHead)}>
-        <h1 className={cx(styles.h1, styles.publicH1)}>{VISITOR.publicTitle}</h1>
-        {signedIn ? <p className={styles.soonLine}>{VISITOR.soon}</p> : null}
+      <div className={cx(styles.cols, styles.publicCols, !books && styles.noStand)}>
+        <header className={cx(styles.head, styles.publicHead)}>
+          <h1 className={cx(styles.h1, styles.publicH1)}>{VISITOR.publicTitle}</h1>
+          {signedIn ? <p className={styles.soonLine}>{VISITOR.soon}</p> : null}
+          {books && books.length > 0 ? (
+            <div className={styles.keys}>
+              <span className={styles.keyPair}>
+                <kbd className={styles.kbd}>←</kbd>
+                <kbd className={styles.kbd}>→</kbd>
+                <kbd className={styles.kbd}>↑</kbd>
+                <kbd className={styles.kbd}>↓</kbd>
+              </span>
+              <span>Move along the shelf</span>
+              <kbd className={styles.kbd}>Enter</kbd>
+              <span>Pick up a volume</span>
+              <kbd className={styles.kbd}>Esc</kbd>
+              <span>Put it back</span>
+            </div>
+          ) : null}
+        </header>
         {books && books.length > 0 ? (
-          <div className={styles.keys}>
-            <span className={styles.keyPair}>
-              <kbd className={styles.kbd}>←</kbd>
-              <kbd className={styles.kbd}>→</kbd>
-              <kbd className={styles.kbd}>↑</kbd>
-              <kbd className={styles.kbd}>↓</kbd>
-            </span>
-            <span>Move along the shelf</span>
-            <kbd className={styles.kbd}>Enter</kbd>
-            <span>Pick up a volume</span>
-            <kbd className={styles.kbd}>Esc</kbd>
-            <span>Put it back</span>
+          <div className={styles.standCol}>
+            <Stand books={books} onPick={onPick} outId={pickedId} title={VISITOR.publicTitle} addSlot={false} plate="wide" />
+            <p className={styles.tapHint}>Tap a volume to pick it up.</p>
           </div>
         ) : null}
-      </header>
-      {books && books.length > 0 ? (
-        <div className={styles.standCol}>
-          <Stand books={books} onPick={onPick} outId={pickedId} title={VISITOR.publicTitle} addSlot={false} plate="wide" />
-          <p className={styles.tapHint}>Tap a volume to pick it up.</p>
-        </div>
-      ) : null}
-      {books && books.length === 0 ? (
-        <div className={styles.standCol}>
-          <StandFrame plate="wide">
-            <section aria-labelledby="shelf-public" className={stand.section}>
-              <ShelfLabel id="shelf-public" title={VISITOR.publicTitle} />
-              <div className={stand.emptyRow}>
-                <div className={stand.emptyText}>
-                  <p className={styles.emptyHeading}>{VISITOR.noManga}</p>
+        {books && books.length === 0 ? (
+          <div className={styles.standCol}>
+            <StandFrame plate="wide">
+              <section aria-labelledby="shelf-public" className={stand.section}>
+                <ShelfLabel id="shelf-public" title={VISITOR.publicTitle} />
+                <div className={stand.emptyRow}>
+                  <div className={stand.emptyText}>
+                    <p className={styles.emptyHeading}>{VISITOR.noManga}</p>
+                  </div>
                 </div>
-              </div>
-              <Plank />
-            </section>
-          </StandFrame>
-        </div>
-      ) : null}
+                <Plank />
+              </section>
+            </StandFrame>
+          </div>
+        ) : null}
+      </div>
     </main>
   );
 }
@@ -343,23 +347,25 @@ export function ShelfLoading() {
       <p role="status" className="sr-only">
         Loading your shelf
       </p>
-      <ShelfHead volumes={0} loading />
-      <div className={styles.standCol}>
-        <StandFrame>
-          <ShelfLabel number="··" loading />
-          <div className={stand.skRow} aria-hidden="true">
-            {SKELETON.map((s, i) => (
-              <span
-                key={i}
-                className={cx(stand.skSpine, s.wp === 0 && stand.skSix)}
-                style={{ "--w": `${s.w}px`, "--h": `${s.h}px`, "--w-phone": `${s.wp}px`, "--h-phone": `${s.hp}px` } as CSSProperties}
-              >
-                <Skeleton shape="block" />
-              </span>
-            ))}
-          </div>
-          <Plank />
-        </StandFrame>
+      <div className={styles.cols}>
+        <ShelfHead volumes={0} loading />
+        <div className={styles.standCol}>
+          <StandFrame>
+            <ShelfLabel number="··" loading />
+            <div className={stand.skRow} aria-hidden="true">
+              {SKELETON.map((s, i) => (
+                <span
+                  key={i}
+                  className={cx(stand.skSpine, s.wp === 0 && stand.skSix)}
+                  style={{ "--w": `${s.w}px`, "--h": `${s.h}px`, "--w-phone": `${s.wp}px`, "--h-phone": `${s.hp}px` } as CSSProperties}
+                >
+                  <Skeleton shape="block" />
+                </span>
+              ))}
+            </div>
+            <Plank />
+          </StandFrame>
+        </div>
       </div>
     </main>
   );

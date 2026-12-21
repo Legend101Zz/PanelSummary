@@ -101,6 +101,10 @@
   padding: 0 var(--row-pad);
 }
 .row.row > * { margin: calc(var(--row-h) - var(--spine-h)) 0 var(--plank); }
+/* from 821 px the books stand in the middle of the stand, under the lamp (the phone's row fills its width: "Room for more") */
+@media (min-width: 821px) {
+  .row { justify-content: center; justify-content: safe center; }
+}
 /* the Add a book slot and "Room for more": a line holding only them is --add-row-h tall */
 .row.row > .end,
 .row.row > .room { margin-top: calc(var(--add-row-h) - var(--spine-h)); }
@@ -197,6 +201,10 @@
 }
 .skSpine { flex: none; display: block; width: var(--w); height: var(--h); }
 .skSpine > span { width: 100%; height: 100%; border-radius: 3px 3px 0 0; }
+/* the skeleton's spines stand in the middle too, so the books do not move sideways when they arrive */
+@media (min-width: 821px) {
+  .skRow { justify-content: center; justify-content: safe center; }
+}
 
 .phoneOnly { display: none; }
 

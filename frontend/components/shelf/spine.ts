@@ -239,16 +239,19 @@ const TITLE_LINE_HEIGHT = 1.1;
 /**
  * The room a spine gives its title: columns from the spine's width (less the border, the box's padding and, when there is an
  * author, the 20 px author column, which hides itself when the box is under 35 px), over the title's line height; characters
- * per column from the height of the title box over the average advance of the display font.
+ * per column from the height of the title box over the average advance of the display font. `size` is the title's type size in px
+ * (the spine's own when not given).
  */
-export function spineTitleRoom(book: LibraryBook, phone: boolean, withAuthor: boolean): SpineTitleRoom {
+export function spineTitleRoom(book: LibraryBook, phone: boolean, withAuthor: boolean, size?: number): SpineTitleRoom {
   const m = phone ? SPINE_MEASURES.phone : SPINE_MEASURES.desktop;
+  // the type size the room is for: the spine's own, or a smaller one (spineTitleFit steps down to the floor)
+  const font = size ?? m.font;
   const across = spineWidth(book, phone) - TITLE_BOX_PADDING_X;
   const authorRoom = withAuthor && across >= AUTHOR_HIDDEN_BELOW ? AUTHOR_COLUMN : 0;
-  const columns = Math.max(1, Math.floor((across - authorRoom) / (m.font * TITLE_LINE_HEIGHT)));
+  const columns = Math.max(1, Math.floor((across - authorRoom) / (font * TITLE_LINE_HEIGHT)));
   const pageBand = spineState(book) === "not-drawn" ? 0 : m.pageBand;
   const down = m.height - 2 * 3 - m.markBand - pageBand - m.foot - TITLE_BOX_PADDING_Y;
-  const perColumn = Math.max(1, Math.floor(down / (m.font * TITLE_ADVANCE_EM)));
+  const perColumn = Math.max(1, Math.floor(down / (font * TITLE_ADVANCE_EM)));
   return { columns, perColumn };
 }
 
@@ -290,4 +293,23 @@ export function fitSpineTitle(title: string, room: SpineTitleRoom): string {
     kept += ch;
   }
   return `${kept}…`;
+}
+
+/** The smallest a spine title is ever set (px). Under it the lettering would be too small to read. */
+export const SPINE_TITLE_FLOOR = 14;
+
+/**
+ * The spine's title as it is set: the text and its type size in px. A thin spine steps the size down before it cuts: the title is
+ * set whole at the full size when it fits; otherwise whole at the largest whole-pixel size down to SPINE_TITLE_FLOOR (14 px) at
+ * which all of it fits; otherwise at 14 px, cut at a whole word and ending in "…" (fitSpineTitle). The full size is 16 px, and 14 px
+ * on a phone, where it is already the floor. The button's name keeps the whole title whatever the lettering shows.
+ */
+export function spineTitleFit(book: LibraryBook, phone: boolean, withAuthor: boolean): { text: string; size: number } {
+  const full = (phone ? SPINE_MEASURES.phone : SPINE_MEASURES.desktop).font;
+  const words = book.title.trim().split(/\s+/).filter(Boolean);
+  for (let size = full; size > SPINE_TITLE_FLOOR; size--) {
+    if (fits(words, spineTitleRoom(book, phone, withAuthor, size))) return { text: words.join(" "), size };
+  }
+  const size = Math.min(full, SPINE_TITLE_FLOOR);
+  return { text: fitSpineTitle(book.title, spineTitleRoom(book, phone, withAuthor, size)), size };
 }

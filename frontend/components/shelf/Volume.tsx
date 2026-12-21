@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useFirstPage } from "@/components/CoverArt";
 import { useMedia } from "@/lib/hooks";
 import { Badge, CheckIcon, CloseIcon, LockIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
-import { authorLine, surname, finishedShort, inkedFraction, pageOneKey, fitSpineTitle, pageOneWanted, spineColour, spineLabel, spineState, spineTitleRoom, spineWidth, spineWord, type ShelfBook, type SpineState } from "./spine";
+import { authorLine, surname, finishedShort, inkedFraction, pageOneKey, pageOneWanted, spineColour, spineLabel, spineState, spineTitleFit, spineWidth, spineWord, type ShelfBook, type SpineState } from "./spine";
 import styles from "./volume.module.css";
 
 // the author helpers live in spine.ts (spineLabel needs them, and spine.ts cannot import this file); the pages import them from here
@@ -141,7 +141,8 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
   const author = surname(book.author ?? "");
   // the phone's spine is narrower and its type smaller (the CSS breakpoint of volume.module.css); the title is fitted to what it has
   const phone = useMedia("(max-width: 820px)");
-  const title = fitSpineTitle(book.title, spineTitleRoom(book, phone, !!author));
+  // a thin spine sets it a little smaller (never under 14 px) before it cuts it
+  const title = spineTitleFit(book, phone, !!author);
   const Tip = TIP_ICON[state];
   const { tipRef, keepIn } = useTipInside();
   const style = {
@@ -202,8 +203,8 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
           ) : null}
           <span className={cx(styles.titles, author && styles.withAuthor)}>
             {/* the full title is in the button's name; the lettering shows what fits, in whole words */}
-            <span className={cx(styles.vt, styles.title)} data-part="title">
-              {title}
+            <span className={cx(styles.vt, styles.title)} data-part="title" style={{ fontSize: `${title.size}px` }}>
+              {title.text}
             </span>
             {author ? (
               <span className={cx(styles.vt, styles.author)} data-part="author">
