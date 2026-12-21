@@ -65,7 +65,8 @@ server. There are four exceptions to read about, and all are on purpose:
     ticked, "How the estimate is made" is opened (it moves what is under it with no render of the page), a second section is
     ticked, and the block under the estimate box (it holds Generate manga) and the page under the hero are read every frame: each
     goes one way, never past its end place, never by more than 70 % of its way in one frame (a block that moves more than a
-    screen must already be at its end place in the first frame). Every size, light and dark. Run:
+    screen must already be at its end place in the first frame); either one not moving at all fails (nothing was tested). Every
+    size, light and dark. Without `--choose`, or with `--reduced`, it stops with one line and checks nothing. Run:
     `node scripts/look/book-check.mjs slide-choose $C --expect choose --choose --slide`.
   - `--transition`: where a paid control of the new state takes another control's pixels on a phone, a real
     tap there right after the change. It must be refused: NO attempt.
@@ -184,8 +185,8 @@ indented lines under the FAIL line, so a hydration error keeps the name of the a
 | `account-check.mjs` | The account screens, as a guest, the owner and a member, at 1440 and 390 px, light and dark: the rail foot and tab bar, the sign-in dialog and sheet, Settings (Account, Privacy), the handle dialog, the two sign-in notices, and the Back button after a notice (a full load of `?signin=closed` or `?signin=failed`, a client move, then Back shows the shelf, or the reader, at its clean address; run it again at every Next.js upgrade). No sideways scroll, targets, text sizes, focus inside a dialog and back, the Google link points at the API's `/auth/google/start`, and exactly the writes each case expects were attempted (all aborted). It never clicks "Continue with Google". | `node scripts/look/account-check.mjs [--out <dir>]` (state `done` or `complete`; the stack as started with sign-up open) |
 | `visitor-check.mjs` | What a person who did not make a book sees. As a guest and as a member (Sample Reader), at 1440 and 390 px, light and dark: the shelf's "Public manga" stand, the finished and the stopped volume picked up, a public book page and the stopped book's page, the reader (a drawn page with the Sources drawer open, the stopped book's pages, FIN), a private book's address (the book page, the reader and the source viewer are the same "not here" screen as an address that is not there, and say nothing of the book) and `/upload`. It fails on any of these texts, in any letter case: Generate manga, Draw the pages, Resume drawing, Retry failed pages, Draw this page again, Continue with the next section, PDF page, MiniMax, "plan ran out", "Drawing stopped with an error.", "Check that the backend is running", MINIMAX_API_KEY, ./start.sh; and on a file input, a Keep private switch or a paid button. At the network, the private book's book, edition, page, PDF and job addresses answer 404 for both (200 for the owner). As the owner: the book page with Keep private in both positions, the private book's own page, the picked-up finished volume. The shelf's spine titles are whole or end in "…" and no "Room for more" shows (`shelfChecks` in `kit.mjs`, also run by `shots.mjs`), and the maker's @handle on a picked-up cover is one line. Same size, overflow and focus checks as `account-check.mjs`. | `node scripts/look/visitor-check.mjs [--out <dir>]` (seed `done` or `complete` **with `--with-visitor-books`**; the stack as started with sign-up open) |
 | `settings-check.mjs` | `/settings`: chapters, contents links, the theme choice, the saved choices. | `node scripts/look/settings-check.mjs [label]` |
-| `errors-check.mjs` | The 404, the not-found book, the crash page and the loading views. | `node scripts/look/errors-check.mjs [label]` |
-| `shift-check.mjs` | How far a page jumps while it loads (layout shift): for every page, person (guest, member, owner), width (390 and 1440; `--w` takes any whole width from 320 to 2000, for example to read the book page's `.top` at 1000) and API speed (fast, and every API GET held 800 ms), and for every state of the book page (finished, partial, stopped, private, not drawn, drawing). A row fails above 0.1. A book-page row also fails when the empty space between the bottom of the last visible child of the hero's `.top` and the bottom of `.top` is more than 24 px (the page keeps its own height, no floor), and, in the not-drawn state, when "Generate manga" moves more than 8 px after it was first drawn (the estimate card holds its own height; the row prints how far it moved). A row that finds no `.top` (or, for the owner's not-drawn book, no Generate manga) fails, and an empty box does not count as content. The skeleton is checked as well (`book:skeleton <who> <w>`, always at 390, 1000 and 1440): the book request is held, the skeleton's top is read, and it must be within 24 px of the settled top of the finished book. Its safety part comes first: as a guest with a remembered maker view and `/auth/me` held for 3 s, no file input, no visible link to `/upload` and none of the words "Make your own manga", "Generate manga" or "Keep private". | `SEED_BOOKS_DIR=<the folder with the three PDFs> node scripts/look/shift-check.mjs [--who ...] [--w ...] [--delay ...] [--pages ...] [--states ...] [--max 0.1] [--jobs 4] [--json <file>] [--no-reseed]` (it seeds the states itself and ends with `done`; see "Layout shift") |
+| `errors-check.mjs` | The 404 (read once the app knows who this is: its button is the person's), the not-found book, the crash page and the loading views. | `node scripts/look/errors-check.mjs [label]` |
+| `shift-check.mjs` | How far a page jumps while it loads (layout shift): for every page, person (guest, member, owner), width (390 and 1440; `--w` takes any whole width from 320 to 2000, for example to read the book page's `.top` at 1000) and API speed (fast, and every API GET held 800 ms), and for every state of the book page (finished, partial, stopped, private, not drawn, drawing). A row fails above 0.1. A book-page row also fails when the empty space between the bottom of the last visible child of the hero's `.top` and the bottom of `.top` is more than 24 px (the page keeps its own height, no floor), and, in the not-drawn state, when "Generate manga" moves more than 8 px after it was first drawn (the estimate card holds its own height; the row prints how far it moved). A row where either of its two loads finds no `.top` (or, for the owner's not-drawn book, no Generate manga) fails, and an empty box does not count as content. The skeletons are checked as well: the request that ends a skeleton is held, the skeleton is read, then the request goes through and the settled page is read in the same load, and the two must be within 24 px. `book:skeleton <who> <w>` (always at 390, 1000 and 1440): the hero's `.top` against the finished book's. `shelf:skeleton` (`/auth/me` held; always at 390 and 1440): how far under the top of `<main>` the first plank is. `upload:skeleton` (`/auth/me` held; always at 390 and 1440): the height of `<main>`. `book:skeleton-not-drawn` is printed as `info`, not judged: one skeleton stands for every book before it has answered, and the not-drawn book's top is not the finished one's (for the owner it is about 200 px taller: the estimate card and Generate manga). Its safety part comes first: as a guest with a remembered maker view and `/auth/me` held for 3 s, no file input, no visible link to `/upload` and none of the words "Make your own manga", "Generate manga" or "Keep private". | `SEED_BOOKS_DIR=<the folder with the three PDFs> node scripts/look/shift-check.mjs [--who ...] [--w ...] [--delay ...] [--pages ...] [--states ...] [--max 0.1] [--jobs 4] [--json <file>] [--no-reseed]` (it seeds the states itself and ends with `done`; see "Layout shift") |
 
 The Happy Prince book id is `1299c0bd0f84fc7722eeb820`, and its edition is `8bd807c518ebcbba9dc61bee`. The Civil
 Disobedience book id is `fa51abc2f62e287bf07874c3`. They stay the same after a reseed.
@@ -203,7 +204,8 @@ book row, the height of the hero's `.top`.
 
 The book page has six states, and they come from three seeds that the script runs itself: `done --with-visitor-books` (partial, not
 drawn, private, stopped, and every page that needs no state), `complete` (finished) and `drawing`. `SEED_BOOKS_DIR` must be set (or pass
-`--no-reseed`, which measures what is seeded now: only the rows of the `done --with-visitor-books` seed). It ends by seeding plain `done`.
+`--no-reseed`, which measures what is seeded now: only the rows of the `done --with-visitor-books` seed, with one `skipped ...` line for every
+row it does not measure). It ends by seeding plain `done`.
 The script gives the seed a clean environment: `SEED_BOOKS_DIR`, `SEED_MONGODB_URL` (only when it is set), `PATH`, `HOME`, `TMPDIR` (only
 when it is set) and `_ZO_DOCTOR`. It never passes `SEED_DB_NAME` (the seed's own name for the database stays), and the stack's own
 `PANELSUMMARY_*`, `DB_NAME` and `MONGODB_URL` have no business in it. However the run ends (a failed seed, an interrupt with SIGINT or SIGTERM), it seeds plain `done` last. The 800 ms rows are the real test: with a fast API the answer may land before the first paint, so a row at 0 ms can pass today and still jump on another run. `--jobs N` (1 to 8, default 4) measures up to N rows at the same time, each in its own browser contexts (at most N pages open at once).
@@ -230,13 +232,14 @@ node scripts/look/run-set.mjs [--only shots,reader,...] [--jobs 2] [--out <dir>]
 node scripts/look/run-set.mjs --only list
 ```
 
-It runs the gate's checks by name, each with the command line the gate was run with: `shift` (`shift-check.mjs --pages book`), the twelve
+It runs the gate's checks by name, each with the command line the gate was run with: `shift` (`shift-check.mjs --pages book`, the book page in
+its six states), `shift-pages` (`shift-check.mjs --pages shelf,welcome,reader,upload,settings,404`, every other page), the twelve
 press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped`, `guard-partial`, `guard-failed`, `guard-continue`,
 `guard-reading`, `guard-cost`, `scroll-review`, `scroll-choose`), `edge`, `shots`, `bc-partial`, `bc-before`, `bc-choose`, `line-choose`,
 `line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `settings`, `errors` and `visitor`. (`line-choose` is the twelfth guard run. `upload-send` is
 `upload-check.mjs --upload`, which lets the upload through; it runs only when named with `--only`, and needs `LOOK_PDF`.) They run in that order.
 
-- **What runs together.** A check that reseeds (`shift`, the guard runs, `edge`), lets a write through (`upload-send`) or reads the page frame
+- **What runs together.** A check that reseeds (`shift`, `shift-pages`, the guard runs, `edge`), lets a write through (`upload-send`) or reads the page frame
   by frame (`slide-choose`: it can fail falsely when frames are lost on a busy machine) always runs alone: nothing else runs while it does.
   The run seeds the state a check needs (`done`, or `done` with the visitor books for `visitor`) before it starts, and never while another
   check runs. A check that only reads the database, in the same seed state, may run beside others, up to `--jobs` (default 2).
@@ -258,8 +261,8 @@ press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped
   so something in it, or in the page it reads, depends on timing. The same check named in two runs in a row counts as a fault of the page
   or of the check, to be fixed.
 - **The end.** The run always ends on the plain `done` seed (also after a signal; a check that is stopped is asked to end first, and the seeds
-  it started are ended with it, so no seed is left running when the last one starts; the database counts as being on `done` after `shift` only
-  when `shift` passed), and its last line is `RUN-SET END pass` or
+  it started are ended with it, so no seed is left running when the last one starts; the database counts as being on `done` after `shift` or `shift-pages` only
+  when that check passed), and its last line is `RUN-SET END pass` or
   `RUN-SET END fail`. The exit code is 1 on any FAIL. Each check keeps its own abort rule for requests that write, so nothing here writes
   through the app.
 
@@ -280,7 +283,9 @@ The seed writes the database named by `SEED_MONGODB_URL` (default `mongodb://127
 `mongodb://127.0.0.1:27019` (and a private `launch_t5*` database on another local port); anything else is refused before it connects.
 **Seeding without `SEED_MONGODB_URL` writes the first stack's data.** So when `LOOK_API` is not `http://localhost:8000` and `SEED_MONGODB_URL`
 is not set, a script that would seed (`shift-check.mjs` without `--no-reseed`, `book-check.mjs` with `--arrive`, `--transition` or `--guard`,
-`edge-check.mjs`, `run-set.mjs`) stops with one line, before any database is touched. Stop the second stack with its own `./stop.sh`, and check
+`edge-check.mjs`, `run-set.mjs`) stops with one line, before any database is touched. It stops the same way when `LOOK_API` is one stack's
+and `SEED_MONGODB_URL` the other's (for example a `SEED_MONGODB_URL` left set in the shell of the first stack): the seed would write under
+the other stack. Stop the second stack with its own `./stop.sh`, and check
 that 3110, 8010, 8798 and 27019 are free.
 
 ## About the pictures

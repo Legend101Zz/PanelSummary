@@ -1,19 +1,60 @@
 // The pure parts of the look scripts' running: no browser, no seed, no file here, so each can be tested alone
 // (frontend/scripts/look-lib.test.ts). Used by shift-check.mjs, run-set.mjs and kit.mjs.
 
+// ---------------------------------------------------------------------------- shift-check
+/** The pages shift-check.mjs measures (its --pages). run-set.mjs measures them in two checks: `shift` the book page, `shift-pages` the others. */
+export const SHIFT_PAGES = ["shelf", "welcome", "book", "reader", "upload", "settings", "404"];
+
+/**
+ * The book page's own height in one row of shift-check, from the row's two measured loads ({ gap, gen } each: gap is null when the load
+ * found no .top, gen is null when it never drew "Generate manga"). Each load must have what the row measures: a row fails when EITHER load
+ * lacks it, not only when both do. Only the private book's rows for a guest and a member (the not-found screen) may have no .top; only the
+ * owner's not-drawn row needs "Generate manga". The worse load counts. Returns { gap, genMove, gapMissing, genMissing, gapBad, genBad }.
+ */
+export function bookHeightVerdict(loads, { state, who, gapMax, genMax }) {
+  const known = (x) => x !== null && x !== undefined;
+  const gaps = loads.map((l) => l.gap).filter(known);
+  const moves = loads.map((l) => l.gen?.move).filter(known);
+  const gap = gaps.length ? Math.max(...gaps) : null;
+  const genMove = moves.length ? Math.max(...moves) : null;
+  const gapMissing = !(state === "private" && who !== "owner") && gaps.length < loads.length;
+  const genMissing = state === "not-drawn" && who === "owner" && moves.length < loads.length;
+  return { gap, genMove, gapMissing, genMissing, gapBad: gapMissing || (gap !== null && gap > gapMax), genBad: genMissing || (genMove !== null && genMove > genMax) };
+}
+
+/** A skeleton against the page it stands for, in px ({ skeleton, real }, null when not found). Returns { ok, diff, missing: null | "skeleton" | "page" }. */
+export function skeletonVerdict({ skeleton, real }, limit) {
+  const missing = skeleton === null || skeleton === undefined ? "skeleton" : real === null || real === undefined ? "page" : null;
+  const diff = missing ? null : skeleton - real;
+  return { ok: !missing && Math.abs(diff) <= limit, diff, missing };
+}
+
 // ---------------------------------------------------------------------------- the second stack
 /** The API of the first stack. A script that seeds against any other API must be told which database that API uses. */
 export const FIRST_API = "http://localhost:8000";
+/** The two stacks that run side by side (README.md, "A second stack"): each one's API and the port of its own MongoDB. */
+const STACKS = [
+  { api: FIRST_API, mongo: "27018" },
+  { api: "http://localhost:8010", mongo: "27019" },
+];
 
 /**
- * One plain line when a script that would seed is aimed at another stack than the first and has not been told that stack's database
- * (SEED_MONGODB_URL): the seed would then write the first stack's data. Null when it is safe to seed. Decided from the
- * environment alone, before any database is touched.
+ * One plain line when a script that would seed is not aimed at one stack: another API than the first with no database named
+ * (SEED_MONGODB_URL: the seed would then write the first stack's data), or a database that belongs to another stack than the API (a
+ * SEED_MONGODB_URL left over in the shell: the seed would write the other stack's data, under a run that may be going on there). Null when
+ * it is safe to seed. Decided from the environment alone, before any database is touched.
  */
 export function seedTargetProblem(env) {
   const api = (env.LOOK_API ?? FIRST_API).replace(/\/+$/, "");
-  if (api === FIRST_API || (env.SEED_MONGODB_URL ?? "") !== "") return null;
-  return `look: LOOK_API is ${api}, not ${FIRST_API}, and SEED_MONGODB_URL is not set: a seed would overwrite the first stack's data. Set SEED_MONGODB_URL (the second stack: mongodb://127.0.0.1:27019) and run again. Nothing was seeded.`;
+  const database = env.SEED_MONGODB_URL ?? "";
+  if (database === "") {
+    if (api === FIRST_API) return null;
+    return `look: LOOK_API is ${api}, not ${FIRST_API}, and SEED_MONGODB_URL is not set: a seed would overwrite the first stack's data. Set SEED_MONGODB_URL (the second stack: mongodb://127.0.0.1:27019) and run again. Nothing was seeded.`;
+  }
+  const port = /^mongodb:\/\/[^/?]*:(\d+)/.exec(database)?.[1];
+  const owner = STACKS.find((s) => s.mongo === port);
+  if (!owner || owner.api === api) return null;
+  return `look: LOOK_API is ${api}, but SEED_MONGODB_URL names port ${port}, the database of the stack at ${owner.api}: a seed would overwrite that stack's data. Set both for the same stack and run again. Nothing was seeded.`;
 }
 
 // ---------------------------------------------------------------------------- running things side by side

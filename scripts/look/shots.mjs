@@ -304,7 +304,9 @@ async function screen(page, { slug, path, status = 200, ready = "main", prep, ch
   // the component gallery shows every state of every part on one page, by design: it is not a screen with one main action
   if (!gallery) check(s.orangeControls.length <= 1, `${label}: at most one orange control (${s.orangeControls.length}${s.orangeControls.length ? `: ${s.orangeControls.join(" | ")}` : ""})`);
   if (checks) await checks(page, s);
-  await page.screenshot({ path: join(OUT, `${slug}-${tag}.png`), fullPage: true, animations: "disabled" });
+  // caret "initial": the default hides the caret with a style put into the page, which can land before hydration and make React report a
+  // mismatch that is the script's own. Hydration is not certain here, so the page is left as it is
+  await page.screenshot({ path: join(OUT, `${slug}-${tag}.png`), fullPage: true, animations: "disabled", caret: "initial" });
   if (extra) await extra(page, tag);
 }
 
@@ -390,7 +392,7 @@ for (const theme of ["light", "dark"]) {
             await p.waitForTimeout(500);
             const s = await readScreen(p);
             check(s.orangeControls.length <= 1, `reader-${id8} ${t} (Sources open): at most one orange control (${s.orangeControls.length})`);
-            await p.screenshot({ path: join(OUT, `reader-${id8}-sources-${t}.png`), fullPage: true, animations: "disabled" });
+            await p.screenshot({ path: join(OUT, `reader-${id8}-sources-${t}.png`), fullPage: true, animations: "disabled", caret: "initial" });
           },
         });
       }

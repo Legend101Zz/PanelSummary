@@ -27,7 +27,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { endSeeds, seedFixture } from "./kit.mjs";
-import { endGroup, firstFailLine, nextStep, parseJobs, readResult, seedTargetProblem, stateAfter, summarize, summaryLine } from "./lib.mjs";
+import { SHIFT_PAGES, endGroup, firstFailLine, nextStep, parseJobs, readResult, seedTargetProblem, stateAfter, summarize, summaryLine } from "./lib.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const H = "1299c0bd0f84fc7722eeb820"; // Happy Prince
@@ -46,7 +46,9 @@ const SEEDS = { done: ["--state", "done"], visitor: ["--state", "done", "--with-
  */
 const guard = (name, book, seedState, expect, ...more) => ({ name, args: ["book-check.mjs", name, book, "--guard", seedState, "--expect", expect, ...more], seed: "own", exclusive: true, limit: 12 * MIN });
 export const CHECKS = [
+  // layout shift in two checks: the book page in its six states, and every other page shift-check knows
   { name: "shift", args: ["shift-check.mjs", "--pages", "book"], seed: "own", exclusive: true, limit: 60 * MIN, leaves: "done" },
+  { name: "shift-pages", args: ["shift-check.mjs", "--pages", SHIFT_PAGES.filter((p) => p !== "book").join(",")], seed: "own", exclusive: true, limit: 60 * MIN, leaves: "done" },
   guard("guard-before", C, "done", "before"),
   guard("guard-choose", C, "done", "choose", "--choose"),
   guard("guard-review", H, "review", "review"),

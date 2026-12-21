@@ -1,12 +1,12 @@
 // The pure parts of the look scripts' running (scripts/look/lib.mjs): which checks may run together, how a check's output is read,
 // the order of results that were measured side by side, and the line that stops a seed aimed at the wrong stack.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error a plain .mjs module, not typed
-import { endGroup, finalOf, firstFailLine, nextStep, orderedPool, parseJobs, readResult, rerunPassLines, seedTargetProblem, stateAfter, summarize, summaryLine } from "../../scripts/look/lib.mjs";
+import { SHIFT_PAGES, bookHeightVerdict, endGroup, finalOf, firstFailLine, nextStep, orderedPool, parseJobs, readResult, rerunPassLines, seedTargetProblem, skeletonVerdict, stateAfter, summarize, summaryLine } from "../../scripts/look/lib.mjs";
 
 const check = (name: string, seed = "done", exclusive = false) => ({ name, seed, exclusive });
 
@@ -24,6 +24,81 @@ describe("seedTargetProblem", () => {
   });
   it("lets another API seed when it is told its database", () => {
     expect(seedTargetProblem({ LOOK_API: "http://localhost:8010", SEED_MONGODB_URL: "mongodb://127.0.0.1:27019" })).toBeNull();
+    expect(seedTargetProblem({ LOOK_API: "http://localhost:8000", SEED_MONGODB_URL: "mongodb://127.0.0.1:27018" })).toBeNull();
+  });
+  it("stops the API of one stack with the database of the other, both ways, with one line that names both", () => {
+    const first = seedTargetProblem({ SEED_MONGODB_URL: "mongodb://127.0.0.1:27019" }); // LOOK_API not set is the first stack's
+    expect(first).toMatch(/http:\/\/localhost:8000/);
+    expect(first).toMatch(/27019/);
+    expect(first).not.toMatch(/\n/);
+    expect(seedTargetProblem({ LOOK_API: "http://localhost:8000", SEED_MONGODB_URL: "mongodb://127.0.0.1:27019" })).toBe(first);
+    const second = seedTargetProblem({ LOOK_API: "http://localhost:8010", SEED_MONGODB_URL: "mongodb://127.0.0.1:27018" });
+    expect(second).toMatch(/http:\/\/localhost:8010/);
+    expect(second).toMatch(/27018/);
+  });
+  it("knows a stack's database however its address is written", () => {
+    for (const url of ["mongodb://localhost:27019", "mongodb://127.0.0.1:27019/", "mongodb://127.0.0.1:27019/?directConnection=true"])
+      expect(seedTargetProblem({ LOOK_API: "http://localhost:8000", SEED_MONGODB_URL: url })).not.toBeNull();
+  });
+  it("leaves a database that is neither stack's to the seed, which has its own list", () => {
+    expect(seedTargetProblem({ LOOK_API: "http://localhost:8010", SEED_MONGODB_URL: "mongodb://127.0.0.1:27028" })).toBeNull();
+  });
+});
+
+describe("bookHeightVerdict (shift-check: a row's two loads must each have what the row measures)", () => {
+  const load = (gap: number | null, move?: number) => ({ gap, gen: move === undefined ? null : { first: 120, move } });
+  const row = { gapMax: 24, genMax: 8 };
+  it("passes when both loads found a .top with little empty space under it", () => {
+    const v = bookHeightVerdict([load(4), load(10)], { ...row, state: "partial", who: "owner" });
+    expect(v).toMatchObject({ gap: 10, gapMissing: false, gapBad: false, genBad: false });
+  });
+  it("fails when EITHER load found no .top, not only when both did", () => {
+    for (const loads of [[load(4), load(null)], [load(null), load(4)], [load(null), load(null)]]) {
+      const v = bookHeightVerdict(loads, { ...row, state: "partial", who: "guest" });
+      expect(v.gapMissing).toBe(true);
+      expect(v.gapBad).toBe(true);
+    }
+  });
+  it("lets the private book's not-found screen for a guest and a member have no .top, and not the owner's", () => {
+    expect(bookHeightVerdict([load(null), load(null)], { ...row, state: "private", who: "member" }).gapBad).toBe(false);
+    expect(bookHeightVerdict([load(null), load(null)], { ...row, state: "private", who: "owner" }).gapBad).toBe(true);
+  });
+  it("fails the owner's not-drawn row when EITHER load drew no Generate manga; other rows do not need it", () => {
+    for (const loads of [[load(4, 0), load(4)], [load(4), load(4, 0)], [load(4), load(4)]]) {
+      const v = bookHeightVerdict(loads, { ...row, state: "not-drawn", who: "owner" });
+      expect(v.genMissing).toBe(true);
+      expect(v.genBad).toBe(true);
+    }
+    expect(bookHeightVerdict([load(4, 0), load(4, 2)], { ...row, state: "not-drawn", who: "owner" })).toMatchObject({ genMove: 2, genBad: false });
+    expect(bookHeightVerdict([load(4), load(4)], { ...row, state: "not-drawn", who: "guest" }).genBad).toBe(false);
+  });
+  it("judges the worse of the two loads", () => {
+    expect(bookHeightVerdict([load(4), load(30)], { ...row, state: "partial", who: "owner" })).toMatchObject({ gap: 30, gapBad: true });
+    expect(bookHeightVerdict([load(4, 9), load(4, 0)], { ...row, state: "not-drawn", who: "owner" })).toMatchObject({ genMove: 9, genBad: true });
+  });
+});
+
+describe("skeletonVerdict (a skeleton against the page it stands for)", () => {
+  it("passes within the limit, either way", () => {
+    expect(skeletonVerdict({ skeleton: 424, real: 400 }, 24)).toMatchObject({ ok: true, diff: 24 });
+    expect(skeletonVerdict({ skeleton: 376, real: 400 }, 24)).toMatchObject({ ok: true, diff: -24 });
+  });
+  it("fails past the limit", () => {
+    expect(skeletonVerdict({ skeleton: 425, real: 400 }, 24)).toMatchObject({ ok: false, diff: 25 });
+    expect(skeletonVerdict({ skeleton: 44, real: 856 }, 24).ok).toBe(false);
+  });
+  it("fails when either was not found", () => {
+    expect(skeletonVerdict({ skeleton: null, real: 400 }, 24)).toMatchObject({ ok: false, missing: "skeleton" });
+    expect(skeletonVerdict({ skeleton: 400, real: null }, 24)).toMatchObject({ ok: false, missing: "page" });
+  });
+});
+
+describe("run-set's list", () => {
+  it("measures layout shift on every page shift-check knows: `shift` the book page, `shift-pages` all the others", () => {
+    const root = resolve(__dirname, "../..");
+    const names = execFileSync(process.execPath, ["scripts/look/run-set.mjs", "--only", "list"], { cwd: root, encoding: "utf8" }).trim().split("\n");
+    expect(names.slice(0, 2)).toEqual(["shift", "shift-pages"]);
+    expect(SHIFT_PAGES).toEqual(["shelf", "welcome", "book", "reader", "upload", "settings", "404"]);
   });
 });
 

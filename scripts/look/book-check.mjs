@@ -83,13 +83,13 @@
 // --no-limits (with --choose --line): the GETs of the book's preflight and of the server status answer 503, so the page has
 // no limits: no estimate, no live total, and on a phone the bar holds Generate manga alone. The line checks then prove the
 // bar keeps its box when Generate's line shows there too.
-// --slide (with --choose, the plain checks, light and dark, every size; not with --reduced): the chooser's slide starts from where
+// --slide (with --choose, the plain checks, light and dark, every size; it stops with one line without --choose or with --reduced): the chooser's slide starts from where
 // the block is. A section is ticked and its estimate arrives, "How the estimate is made" is opened (it grows the estimate and
 // moves what is under it with no render of the page), then a second section is ticked. Every frame from the tick on, the place
 // of the block under the estimate box (the one that holds Generate manga) and of the page under the hero is read: each goes ONE
 // way, from where it was to where it ends (never past its end place, never back), and never by more than 70 % of its way in one
 // frame (a jump the slide does not explain). A block that moves more than a screen does not slide: it must be at its end place
-// in the first frame. Nothing presses a button.
+// in the first frame. Either part not moving at all FAILS (the second tick moves both, so nothing was tested). Nothing presses a button.
 // Safety, before the first press in --guard, --line and the transition proof: the API must list only the fixture's books (the
 // run stops otherwise), and a probe POST from the page must be aborted and counted by the route below (the run stops
 // otherwise). Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted; a
@@ -139,6 +139,11 @@ const longChooser = args.includes("--long-chooser");
 const noLimits = args.includes("--no-limits");
 // --slide (with --choose): see the head
 const slideMode = args.includes("--slide");
+// the slide is the chooser's, and reduced motion has none: anywhere else --slide would check nothing, so it stops instead of passing
+if (slideMode && (!choose || reduced)) {
+  console.error(`book-check: --slide needs --choose and runs without --reduced (${!choose ? "--choose is missing" : "--reduced is set"}); nothing was checked.`);
+  process.exit(2);
+}
 const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
 const API = process.env.LOOK_API ?? "http://localhost:8000";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
@@ -1947,7 +1952,8 @@ async function slideCheck(page, tag) {
     const way = E - p0;
     const dist = Math.abs(way);
     if (dist < 1) {
-      check(Math.max(...series) - Math.min(...series) < 1, `${tag} slide: ${name} did not move (${p0.toFixed(1)} to ${E.toFixed(1)})`);
+      // the second tick moves both (it grows the estimate above them): a run where one stayed put tested no slide at all
+      fail(`${tag} slide: ${name} did not move (${p0.toFixed(1)} to ${E.toFixed(1)}), so there was no slide to check`);
       continue;
     }
     const dir = Math.sign(way);
