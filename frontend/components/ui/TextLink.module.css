@@ -30,7 +30,7 @@
 .secondary { color: var(--app-ink2); font-size: 16px; }
 
 /* Navigation (design notes components.md section 6): plain; the current page is filled with ink. */
-.nav { composes: hoverFill press from "./interact.module.css"; gap: 12px; min-height: 48px; padding: 0 12px; border: var(--app-border) solid transparent; font-size: 17px; }
+.nav { composes: hoverOutline press from "./interact.module.css"; gap: 12px; min-height: 48px; padding: 0 12px; border: var(--app-border) solid transparent; font-size: 17px; }
 .nav .label { text-decoration: none; }
 .nav[aria-current="page"] { background: var(--app-ink); color: var(--app-paper); border-color: var(--app-ink); }
 .navMenu { min-height: 56px; width: 100%; font-size: 19px; }

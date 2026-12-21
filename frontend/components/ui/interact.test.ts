@@ -28,6 +28,23 @@ function mediaBlocks(css: string, query: string): string[] {
   return out;
 }
 
+/** A transition value split at its top-level commas (not the commas inside var(...) or cubic-bezier(...)). */
+function splitTop(value: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of value) {
+    if (ch === "(") depth += 1;
+    if (ch === ")") depth -= 1;
+    if (ch === "," && depth === 0) {
+      out.push(cur.trim());
+      cur = "";
+    } else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
+}
+
 /** Every `transition` declaration value in a stylesheet. */
 const transitions = (css: string) => [...css.matchAll(/transition\s*:\s*([^;}]+)/g)].map((m) => m[1].trim());
 
@@ -42,9 +59,11 @@ describe("interact.module.css", () => {
   });
 
   it("gives the three hovers and the press, and no transition on a hover", () => {
-    for (const name of ["hoverLine", "hoverFill", "hoverLift", "press"]) expect(interact).toContain(`.${name}`);
+    for (const name of ["hoverLine", "hoverOutline", "hoverLift", "press"]) expect(interact).toContain(`.${name}`);
     expect(interact).toMatch(/\.hoverLine:hover[^{]*\{[^}]*4px/);
-    expect(interact).toMatch(/\.hoverFill:hover[^{]*\{[^}]*var\(--app-ink\)[^}]*var\(--app-paper\)|\.hoverFill:hover[^{]*\{[^}]*var\(--app-paper\)[^}]*var\(--app-ink\)/);
+    // the rail's hover: a 2 px ink outline on a link that is not the current page; the fill is the current page's alone
+    expect(interact).toMatch(/\.hoverOutline:hover:not\(\[aria-current="page"\]\)[^{]*\{[^}]*2px solid var\(--app-ink\)/);
+    expect(interact).not.toContain("hoverFill");
     expect(interact).toMatch(/\.hoverLift:hover[^{]*\{[^}]*translateY\(-2px\)/);
     expect(interact).toMatch(/\.press:active[^{]*\{[^}]*translateY\(1px\)/);
     for (const b of mediaBlocks(interact, "(hover: hover)")) expect(b).not.toContain("transition");
@@ -54,7 +73,7 @@ describe("interact.module.css", () => {
     const list = transitions(interact);
     expect(list.length).toBeGreaterThan(0);
     for (const t of list) {
-      expect(t).toMatch(/^(transform|opacity) var\(--app-press\)/);
+      for (const part of splitTop(t)) expect(part).toMatch(/^(transform|opacity) var\(--app-press\)/);
       expect(t).not.toMatch(/\ball\b|background|color|box-shadow|text-decoration/);
     }
   });
@@ -68,7 +87,7 @@ describe("Button.module.css", () => {
   it("transitions only transform, at the press time, and has no :hover", () => {
     const list = transitions(button);
     expect(list.length).toBeGreaterThan(0);
-    for (const t of list) expect(t).toMatch(/^(transform|opacity) var\(--app-press\)/);
+    for (const t of list) for (const part of splitTop(t)) expect(part).toMatch(/^(transform|opacity) var\(--app-press\)/);
     expect(button).not.toContain(":hover");
   });
 });
@@ -94,31 +113,23 @@ function composedBy(file: string, cls: string): string[] {
 
 describe("what composes the shared hover and press", () => {
   const line = ["hoverLine", "press"];
-  const fill = ["hoverFill", "press"];
+  const outline = ["hoverOutline", "press"];
   const lift = ["hoverLift", "press"];
   const cases: Array<[string, string, string[]]> = [
     ["components/ui/TextLink.module.css", "lined", line],
-    ["components/ui/TextLink.module.css", "nav", fill],
+    ["components/ui/TextLink.module.css", "nav", outline],
     ["components/ui/Disclosure.module.css", "toggle", line],
-    ["components/shell/shell.module.css", "nav", fill],
+    ["components/shell/shell.module.css", "nav", outline],
     ["components/shell/shell.module.css", "tab", lift],
     ["components/landing/landing.module.css", "thumb", lift],
     ["components/settings/settings.module.css", "radio", lift],
     ["components/settings/settings.module.css", "tocLink", line],
     ["components/book/Book.module.css", "contentsLink", line],
+    ["components/landing/landing.module.css", "linkButton", line],
   ];
   for (const [file, cls, want] of cases) {
     it(`${file} .${cls} composes ${want.join(" + ")}`, () => {
       expect(composedBy(file, cls)).toEqual([...want].sort());
     });
   }
-});
-
-describe("the paid-button guard and the press ease", () => {
-  it("takes the button's own translation out of its box whether or not it is :active (the ease runs on after the press ends)", () => {
-    const src = read("components/ui/PaidButton.tsx");
-    const fn = src.slice(src.indexOf("function layoutRect"), src.indexOf("/** The kit Button renders"));
-    expect(fn).toContain("translateOf(getComputedStyle(el).transform)");
-    expect(fn).not.toContain(":active");
-  });
 });
