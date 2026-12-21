@@ -32,7 +32,7 @@ import { readReviewPlan } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
 import { useCanMake } from "@/lib/me";
 import { PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton, shelfLabel } from "@/lib/words";
-import { BottomBar, Button, Notice, PaidButton, PencilIcon, Skeleton, StepList, TextLink } from "@/components/ui";
+import { BottomBar, Button, Notice, PaidButton, PencilIcon, StepList, TextLink } from "@/components/ui";
 import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
 import { ChoiceTotals, ChooseSections } from "@/components/book/ChooseSections";
@@ -48,7 +48,7 @@ import { VisitorBook } from "@/components/book/VisitorBook";
 import { bookView } from "@/components/shelf/views";
 import { BookNotFound } from "@/components/shelf/NotFoundScreen";
 import { phoneBar } from "@/components/book/phoneBar";
-import { bookPageState } from "@/components/book/pageState";
+import { EDITIONS_STALL_MS, bookGate, bookPageState, bookReady } from "@/components/book/pageState";
 import {
   actionErrorText,
   continueBody,
@@ -128,6 +128,20 @@ export default function BookPage() {
     loadEdition().catch(() => setEditionsLoaded(true));
     getStatus().then(setStatus);
   }, [loadBook, loadEdition]);
+
+  // The page draws its top once, when the book and its editions have both answered (bookReady). A book whose editions never answer
+  // does not keep the skeleton for ever: after EDITIONS_STALL_MS it says the book could not be loaded, with Try again.
+  const waitingForEditions = book !== null && !editionsLoaded;
+  const [stalled, setStalled] = useState(false);
+  useEffect(() => {
+    if (!waitingForEditions) {
+      setStalled(false);
+      return;
+    }
+    const t = setTimeout(() => setStalled(true), EDITIONS_STALL_MS);
+    return () => clearTimeout(t);
+  }, [waitingForEditions, stalled]); // Try again clears `stalled`, which starts the wait again
+  const gate = bookGate(book, editionsLoaded, stalled);
 
   useEffect(() => {
     document.title = `${book?.title ?? (loadError?.kind === "notfound" ? "Book not found" : "Book")} | PanelSummary`;
@@ -349,8 +363,9 @@ export default function BookPage() {
   const sectionTitles = useMemo(() => Object.fromEntries((book?.sections ?? []).map((s) => [s.id, s.title])), [book?.sections]);
 
   // ---- whole-page states -------------------------------------------------------------
-  if (loadError && !book) {
-    if (loadError.kind === "notfound") {
+  if ((loadError && !book) || gate === "stalled") {
+    const failure: NonNullable<LoadError> = loadError ?? { kind: "error", offline: false };
+    if (failure.kind === "notfound") {
       return <BookNotFound />;
     }
     return (
@@ -360,10 +375,10 @@ export default function BookPage() {
         </div>
         <div className={styles.loadError}>
           <Notice tone="needs" role="alert" title="The book could not be loaded.">
-            {loadError.offline ? bookOfflineLine(hints) : bookLoadErrorLine(hints)}
+            {failure.offline ? bookOfflineLine(hints) : bookLoadErrorLine(hints)}
           </Notice>
           <div className={styles.actions}>
-            <Button variant="primary" size="md" onClick={() => { setLoadError(null); loadBook(); loadEdition().catch(() => setEditionsLoaded(true)); }}>
+            <Button variant="primary" size="md" onClick={() => { setLoadError(null); setStalled(false); loadBook(); loadEdition().catch(() => setEditionsLoaded(true)); }}>
               Try again
             </Button>
           </div>
@@ -371,7 +386,8 @@ export default function BookPage() {
       </main>
     );
   }
-  if (!book) return <BookSkeleton />;
+  // Nothing of the top is drawn before both answers are here: the skeleton, then the whole top in one step.
+  if (!book || !bookReady(book, editionsLoaded)) return <BookSkeleton />;
 
   // ---- who is looking ------------------------------------------------------------------------------------------
   // Only the maker has the making controls. A reader gets the reader's page, and an owner who may edit but not make (cannot
@@ -411,9 +427,7 @@ export default function BookPage() {
     ? "reading"
     : unreadable
       ? "unreadable"
-      : book.status === "parsed" && !editionsLoaded
-        ? "loading"
-        : bookPageState(book, edition, { choosing: chooserOpen, firstPageJustArrived });
+      : bookPageState(book, edition, { choosing: chooserOpen, firstPageJustArrived });
   const runState: RunState | null =
     edition && !awaiting && (pageState === "drawing" || pageState === "ready1" || pageState === "stopped" || pageState === "partial" || pageState === "finished" || pageState === "run-failed")
       ? pageState
@@ -454,15 +468,7 @@ export default function BookPage() {
 
   // ---- the body of the state ---------------------------------------------------------------------------------
   let body: ReactNode = null;
-  if (pageState === "loading") {
-    body = (
-      <div className={styles.skRows} aria-hidden="true">
-        <Skeleton shape="line" width="50%" height={26} />
-        <Skeleton shape="line" width="70%" height={20} />
-        <Skeleton shape="line" width="60%" height={20} />
-      </div>
-    );
-  } else if (pageState === "reading") {
+  if (pageState === "reading") {
     body = (
       <>
         <div className={styles.panel}>
@@ -587,7 +593,7 @@ export default function BookPage() {
         <PagesGrid
           bookId={bookId}
           edition={edition}
-          state={pageState === "reading" || pageState === "loading" ? "drawing" : pageState}
+          state={pageState === "reading" ? "drawing" : pageState}
           sectionTitles={sectionTitles}
           canRedraw={!active && !awaiting}
           redrawing={redrawing}

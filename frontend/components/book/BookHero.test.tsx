@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -5,6 +6,7 @@ import type { BookDetail, EditionDetail, EditionPageSummary, EditionStatus } fro
 import { MeContext, type MeState } from "@/lib/me";
 import { BookHero, heroMadeBy, type HeroState } from "./BookHero";
 import { softHyphens } from "./Volume";
+import { BookSkeleton } from "./BookSkeleton";
 
 function book(over: Partial<BookDetail> = {}): BookDetail {
   return {
@@ -182,5 +184,65 @@ describe("BookHero made-by on the maker page (the page passes heroMadeBy(book))"
     const html = maker(book({ mine: false, owner_handle: "sample", author: "" }));
     expect(kickerText(html)).toBe("Made by @sample");
     expect(html).not.toMatch(/by you/i);
+  });
+});
+
+describe("the skeleton and the hero draw the same top", () => {
+  const hero = () => renderToStaticMarkup(createElement(BookHero, { book: book(), edition: null, state: "before", coverSvg: null }));
+  const skeleton = () => renderToStaticMarkup(createElement(BookSkeleton));
+
+  it("the skeleton and the hero draw the burst at the same size", () => {
+    expect(skeleton()).toContain('style="width:820px;height:820px"');
+    expect(hero()).toContain('style="width:820px;height:820px"');
+  });
+
+  it("both put the burst in the cover's box, aria-hidden, behind everything", () => {
+    for (const html of [hero(), skeleton()]) {
+      const wrap = /<div class="[^"]*coverWrap[^"]*">([\s\S]*?)<div class="[^"]*(?:skVolume|volume)_/.exec(html)?.[1] ?? "";
+      expect(wrap).toMatch(/<span aria-hidden="true"[^>]*style="width:820px;height:820px"/);
+    }
+  });
+
+  it("both are one .top, the same element with the same class", () => {
+    const top = (html: string) => /<div class="([^"]*top[^"]*)"/.exec(html)?.[1];
+    expect(top(skeleton())).toBeTruthy();
+    expect(top(skeleton())).toBe(top(hero()));
+  });
+
+  it("the skeleton says Loading to a screen reader, holds no heading, link or button, and its blocks are hidden", () => {
+    const html = skeleton();
+    expect(html).toContain("Loading the book");
+    expect(html).not.toMatch(/<(h1|a|button|input)\b/);
+  });
+});
+
+describe("the top holds its tallest height from the first frame (book-hero.module.css)", () => {
+  const css = readFileSync(new URL("./book-hero.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  /** The min-height of `.top` inside a block that starts at `start` and runs to the first line that closes it at the same level. */
+  const topFloor = (scope: RegExp): number | null => {
+    const m = scope.exec(css);
+    return m ? Number(m[1]) : null;
+  };
+
+  it(".top has a min-height at each of the three widths: 1180 and up, 821 to 1179, and the phone (820 and below)", () => {
+    const wide = topFloor(/^\.top \{[^}]*min-height: (\d+)px/m);
+    const mid = topFloor(/@media \(max-width: 1179px\) \{ \.top \{ min-height: (\d+)px/);
+    const phone = topFloor(/@media \(max-width: 820px\) \{[^@]*?\.top \{[^}]*min-height: (\d+)px/);
+    expect([wide, mid, phone]).toEqual([895, 1205, 1002]);
+    // the middle is the tallest (the cover and the column stack there), and every floor is taller than a guest's whole top
+    expect(mid!).toBeGreaterThanOrEqual(wide!);
+  });
+
+  it("the volume's box is fixed (286 x 500, phone 136 x 314) and the burst sits at fixed pixel offsets in it, never at 50%", () => {
+    expect(css).toMatch(/\.coverWrap \{[^}]*padding: 18px 0 0 14px;[^}]*min-height: 518px/);
+    expect(css).toMatch(/@media \(max-width: 820px\) \{[^@]*\.coverWrap \{[^}]*padding: 12px 0 0 6px;[^}]*min-height: 326px/);
+    expect(css).toMatch(/\n\.burst \{ left: 157px; top: 268px; \}/);
+    expect(css).toMatch(/\.burst \{ left: 74px; top: 169px;/);
+    expect(css).not.toMatch(/\.burst \{[^}]*(?:left|top): 50%/);
+  });
+
+  it("the skeleton's volume is that box: 286 x 500, phone 136 x 314", () => {
+    expect(css).toMatch(/\.skVolume \{[^}]*width: 286px; height: 500px;/);
+    expect(css).toMatch(/\.skVolume \{ width: 136px; height: 314px; \}/);
   });
 });

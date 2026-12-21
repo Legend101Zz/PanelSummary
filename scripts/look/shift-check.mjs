@@ -4,7 +4,7 @@
 //
 // Options (every value listed is the default):
 //   --who guest,member,owner      who looks (the owner is Sample Owner, the member Sample Reader, the guest is signed out)
-//   --w 390,1440                  widths; the height is 844 at 390 and 900 at 1440
+//   --w 390,1440                  widths, any whole number from 320 to 2000; the height is 844 below 1000 and 900 from 1000 up
 //   --delay 0,800                 ms every API GET is held (0 = fast, 800 = a slow API)
 //   --pages shelf,welcome,book,reader,upload,settings,404
 //   --states finished,partial,stopped,private,not-drawn,drawing     (the book page's states)
@@ -74,7 +74,13 @@ const list = (name, all, convert = (x) => x) => {
 const KNOWN = new Set(["who", "w", "delay", "pages", "states", "max", "json", "no-reseed"]);
 for (const a of argv) if (a.startsWith("--") && !KNOWN.has(a.slice(2))) stop(`shift-check: I do not know ${a}.`);
 const WHO = list("who", ["guest", "member", "owner"]);
-const WIDTHS = list("w", [390, 1440], Number);
+// any whole width from 320 to 2000 (the height is 844 below 1000, else 900); the default is the two the gate runs at
+const WIDTHS = (() => {
+  const given = option("w", "390,1440").split(",").map((x) => x.trim()).filter(Boolean);
+  if (!given.length) stop("shift-check: --w is empty.");
+  for (const x of given) if (!/^\d+$/.test(x) || Number(x) < 320 || Number(x) > 2000) stop(`shift-check: --w takes whole widths from 320 to 2000, not "${x}".`);
+  return given.map(Number);
+})();
 const DELAYS = list("delay", [0, 800], Number);
 const PAGES = list("pages", ["shelf", "welcome", "book", "reader", "upload", "settings", "404"]);
 const STATES = list("states", ["finished", "partial", "stopped", "private", "not-drawn", "drawing"]);

@@ -25,7 +25,7 @@ export function visitorState(book: Pick<BookDetail, "status">, edition: EditionD
 export interface VisitorBookProps {
   bookId: string;
   book: BookDetail;
-  /** The newest edition, or null before the first run (or while it loads). */
+  /** The newest edition, or null before the first run. The page passes this only once the editions list has answered (bookReady). */
   edition: EditionDetail | null;
   coverSvg: string | null;
   /** The saved reading place of this browser (a drawn page 2 or later), or null. */

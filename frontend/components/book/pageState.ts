@@ -43,6 +43,28 @@ export function bookPageState(book: Pick<BookDetail, "status">, edition: Edition
   }
 }
 
+/**
+ * The book page draws its top once, when both the book and its editions have answered: until then it shows the skeleton, so the badge,
+ * the state and the buttons never arrive one after another. An editions list that failed counts as answered (the page then shows the
+ * book with no edition, as it always did); one that never answers does not count: see bookGate.
+ */
+export function bookReady(book: BookDetail | null, editionsLoaded: boolean): boolean {
+  return book !== null && editionsLoaded;
+}
+
+/** How long the book page waits for the editions (the book is there) before it says the book could not be loaded, with Try again. */
+export const EDITIONS_STALL_MS = 15000;
+
+/**
+ * What the page shows: the skeleton while it waits, the page when bookReady, and, when the book is there but the editions list has not
+ * answered for EDITIONS_STALL_MS (`stalled`), a message with Try again, never a skeleton for ever. A book that did not come has its
+ * own error (not found, offline), so a stall only counts once there is a book.
+ */
+export function bookGate(book: BookDetail | null, editionsLoaded: boolean, stalled: boolean): "waiting" | "ready" | "stalled" {
+  if (bookReady(book, editionsLoaded)) return "ready";
+  return book !== null && stalled ? "stalled" : "waiting";
+}
+
 export type BadgeTone = "plain" | "sky" | "sun" | "warn" | "ink";
 
 /**

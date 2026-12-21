@@ -314,6 +314,8 @@ function layout(page) {
         // the speed lines and other decoration are hidden and wider than the screen; a skeleton block is a real box
         return r.width > 0 && r.height > 0 && r.width <= innerWidth;
       })
+      // the speed lines behind the book's volume (in the skeleton and in the page) are decoration, not a block
+      .filter((el) => !/burst/i.test(typeof el.className === "string" ? el.className : ""))
       // the back link of the book page is 44 px tall; its skeleton is a line in the middle of a 44 px box: the box is what stands for the link
       .map((el) => ({ el, r: (el.closest('[class*="skBack"]') ?? el).getBoundingClientRect() }))
       .sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left);

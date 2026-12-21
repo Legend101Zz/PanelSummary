@@ -76,7 +76,6 @@
 /* ----------------------------------------------------------------- reading the PDF, loading */
 .headline { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 26px; line-height: 1.15; overflow-wrap: anywhere; }
 @media (max-width: 820px) { .headline { font-size: 22px; } }
-.skRows { display: flex; flex-direction: column; gap: 14px; }
 .skActions { display: flex; flex-wrap: wrap; gap: 14px; }
 
 /* ----------------------------------------------------------------- 2a and 2b, before drawing and choosing */

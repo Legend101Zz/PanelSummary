@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BookDetail, EditionDetail, EditionStatus, PageStatus } from "@/lib/api";
-import { bookPageState, stateBadge, type BookPageState } from "./pageState";
+import { bookGate, bookPageState, bookReady, stateBadge, EDITIONS_STALL_MS, type BookPageState } from "./pageState";
 
 type Ed = Pick<EditionDetail, "status" | "pages" | "page_total" | "provider_stop">;
 
@@ -115,5 +115,37 @@ describe("stateBadge", () => {
 
   it("uses the typographic apostrophe", () => {
     expect(stateBadge("unreadable").text).toContain("\u2019");
+  });
+});
+
+const BOOK = { status: "parsed" } as unknown as BookDetail;
+
+describe("bookReady: the page draws its top only once the book and its editions have both answered", () => {
+  it("is false until there is a book", () => {
+    expect(bookReady(null, true)).toBe(false);
+    expect(bookReady(null, false)).toBe(false);
+  });
+  it("is false until the editions have answered, even with the book there", () => {
+    expect(bookReady(BOOK, false)).toBe(false);
+  });
+  it("is true with both", () => {
+    expect(bookReady(BOOK, true)).toBe(true);
+  });
+});
+
+describe("bookGate: what the page shows while it waits, and when a wait that does not end becomes a message", () => {
+  it("shows the skeleton while it waits, the page when both are here", () => {
+    expect(bookGate(null, false, false)).toBe("waiting");
+    expect(bookGate(BOOK, false, false)).toBe("waiting");
+    expect(bookGate(BOOK, true, false)).toBe("ready");
+  });
+  it("a book whose editions never answer ends in a message with Try again, not in a skeleton for ever", () => {
+    expect(bookGate(BOOK, false, true)).toBe("stalled");
+    expect(EDITIONS_STALL_MS).toBeGreaterThanOrEqual(8000);
+    expect(EDITIONS_STALL_MS).toBeLessThanOrEqual(30000);
+  });
+  it("a stall never hides a page that is ready, and never shows for a book that has not come (that has its own error)", () => {
+    expect(bookGate(BOOK, true, true)).toBe("ready");
+    expect(bookGate(null, false, true)).toBe("waiting");
   });
 });

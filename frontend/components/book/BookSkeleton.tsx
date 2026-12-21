@@ -1,10 +1,11 @@
-import { Skeleton, cx } from "@/components/ui";
+import { Burst, Skeleton, cx } from "@/components/ui";
 import styles from "./Book.module.css";
 import hero from "./book-hero.module.css";
 
 /**
- * The loading state of the book page, in the shape of the hero: the back link, the volume, the info column and the card under it
- * (the boxes have the sizes of the loaded page at 1440 and at 390: the page does not jump when the book arrives).
+ * The loading state of the book page, in the shape of the hero: the back link, the volume, the info column and the card under it, in the
+ * same `.top` (which holds its tallest height from the first frame) and with the same speed lines behind the volume. The page shows it until
+ * the book and its editions have both answered (bookReady), then draws the whole top in one step.
  * A skeleton has no edge and no text, so it never looks like a cover with no art. The page says "Loading" to screen readers.
  */
 export function BookSkeleton() {
@@ -20,6 +21,7 @@ export function BookSkeleton() {
         </div>
         <div className={hero.hero}>
           <div className={hero.coverWrap}>
+            <Burst size={820} className={hero.burst} />
             <div className={hero.skVolume}>
               <Skeleton shape="block" width="100%" height="100%" />
             </div>
