@@ -51,16 +51,50 @@ export function writeTheme(pref: ThemePref, storage?: Pick<Storage, "setItem" | 
   }
 }
 
+/** The two papers, as the browser bar shows them. They match --app-paper in tokens.css. */
+export const THEME_COLORS: Record<ResolvedTheme, string> = { light: "#F4EFE3", dark: "#0E1424" };
+export const THEME_COLOR_ID = "ps-theme-color";
+
+/**
+ * The browser bar follows an explicit choice. Light or Dark puts one theme-color meta FIRST in <head>
+ * (the first matching meta wins, so it beats the two media-query metas of the layout). System removes it,
+ * and the media-query metas follow the system setting again. Pass null for "no document".
+ */
+export function applyThemeColor(pref: ThemePref, doc?: Document | null): void {
+  const d = doc === undefined ? (typeof document === "undefined" ? null : document) : doc;
+  if (!d) return;
+  const existing = d.getElementById(THEME_COLOR_ID);
+  if (pref === "system") {
+    existing?.remove();
+    return;
+  }
+  if (existing) {
+    existing.setAttribute("content", THEME_COLORS[pref]);
+    return;
+  }
+  const meta = d.createElement("meta");
+  meta.setAttribute("name", "theme-color");
+  meta.setAttribute("id", THEME_COLOR_ID);
+  meta.setAttribute("content", THEME_COLORS[pref]);
+  d.head.insertBefore(meta, d.head.firstChild);
+}
+
 export function applyTheme(pref: ThemePref, root?: Pick<HTMLElement, "setAttribute" | "removeAttribute">): void {
   const el = root ?? (typeof document === "undefined" ? null : document.documentElement);
   if (!el) return;
   const attr = themeAttribute(pref);
   if (attr) el.setAttribute("data-theme", attr);
   else el.removeAttribute("data-theme");
+  applyThemeColor(pref);
 }
 
 /**
  * The blocking script for <head> of the root layout. It runs before the first paint, so the
- * page never flashes the wrong theme. Keep it tiny and keep the try/catch: storage can throw.
+ * page never flashes the wrong theme, and the browser bar has the chosen colour from the start.
+ * Keep it tiny and keep the try/catch: storage can throw. The attribute is set first, so a
+ * failure in the meta part never costs the theme.
  */
-export const THEME_SCRIPT = `try{var t=localStorage.getItem("${THEME_KEY}");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}`;
+export const THEME_SCRIPT =
+  `try{var t=localStorage.getItem("${THEME_KEY}");if(t==="light"||t==="dark"){document.documentElement.setAttribute("data-theme",t);` +
+  `var m=document.createElement("meta");m.setAttribute("name","theme-color");m.setAttribute("id","${THEME_COLOR_ID}");` +
+  `m.setAttribute("content",t==="dark"?"${THEME_COLORS.dark}":"${THEME_COLORS.light}");document.head.insertBefore(m,document.head.firstChild)}}catch(e){}`;

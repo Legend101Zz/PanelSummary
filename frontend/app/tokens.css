@@ -122,6 +122,7 @@
   --app-radius: 6px;
   --app-ease: cubic-bezier(.2,.7,.2,1);
   --app-ease-back: cubic-bezier(.4,0,.2,1);
+  --app-reveal: 500ms;               /* The night lamp's reveal: the new theme grows from the bulb */
 }
 
 :root[data-theme="dark"] {

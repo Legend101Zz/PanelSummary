@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { THEME_KEY, THEME_SCRIPT, applyTheme, parseTheme, readTheme, resolveTheme, themeAttribute, toggleTheme, writeTheme } from "./theme";
+import { THEME_COLORS, THEME_COLOR_ID, THEME_KEY, THEME_SCRIPT, applyTheme, applyThemeColor, parseTheme, readTheme, resolveTheme, themeAttribute, toggleTheme, writeTheme } from "./theme";
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const data = { ...initial };
@@ -94,5 +94,115 @@ describe("theme", () => {
     expect(run("system")).toBeUndefined();
     expect(run(null)).toBeUndefined();
     expect(run("dark", true)).toBeUndefined();
+  });
+
+  it("keeps the storage read in the inline script", () => {
+    expect(THEME_SCRIPT).toContain('localStorage.getItem("ps-theme")');
+  });
+});
+
+// A tiny head: children in order, a meta that can be found by id and removed.
+function fakeHead() {
+  const children: Array<Record<string, unknown>> = [{ tag: "meta", name: "theme-color", media: "(prefers-color-scheme: light)" }];
+  const document = {
+    documentElement: { setAttribute: () => undefined, removeAttribute: () => undefined },
+    createElement: (tag: string) => {
+      const el: Record<string, unknown> = { tag };
+      el.remove = () => void children.splice(children.indexOf(el), 1);
+      el.setAttribute = (k: string, v: string) => void (el[k] = v);
+      return el;
+    },
+    getElementById: (id: string) => children.find((c) => c.id === id) ?? null,
+    head: {
+      get firstChild() {
+        return children[0] ?? null;
+      },
+      insertBefore: (el: Record<string, unknown>, ref: Record<string, unknown> | null) => {
+        const i = ref ? children.indexOf(ref) : children.length;
+        children.splice(i < 0 ? children.length : i, 0, el);
+      },
+    },
+  };
+  return { document, children };
+}
+
+describe("the browser bar follows the choice", () => {
+  it("has the two colours of the night and day papers", () => {
+    expect(THEME_COLORS).toEqual({ light: "#F4EFE3", dark: "#0E1424" });
+    expect(THEME_COLOR_ID).toBe("ps-theme-color");
+  });
+
+  const runScript = (stored: string | null, throws = false) => {
+    const { document, children } = fakeHead();
+    const localStorage = {
+      getItem: () => {
+        if (throws) throw new Error("blocked");
+        return stored;
+      },
+    };
+    new Function("localStorage", "document", THEME_SCRIPT)(localStorage, document);
+    return children;
+  };
+
+  it("the inline script puts the colour first in the head for a stored Dark", () => {
+    const children = runScript("dark");
+    expect(children).toHaveLength(2);
+    expect(children[0]).toMatchObject({ tag: "meta", name: "theme-color", id: THEME_COLOR_ID, content: "#0E1424" });
+    expect(children[1]).toMatchObject({ media: "(prefers-color-scheme: light)" });
+  });
+
+  it("the inline script does the same for a stored Light, and adds nothing otherwise", () => {
+    expect(runScript("light")[0]).toMatchObject({ id: THEME_COLOR_ID, content: "#F4EFE3" });
+    expect(runScript(null)).toHaveLength(1);
+    expect(runScript("system")).toHaveLength(1);
+    expect(runScript("dark", true)).toHaveLength(1);
+  });
+
+  it("the inline script keeps the attribute when the head cannot take the meta", () => {
+    const attrs: Record<string, string> = {};
+    const document = {
+      documentElement: { setAttribute: (k: string, v: string) => void (attrs[k] = v) },
+      createElement: () => {
+        throw new Error("no head yet");
+      },
+    };
+    expect(() => new Function("localStorage", "document", THEME_SCRIPT)({ getItem: () => "dark" }, document)).not.toThrow();
+    expect(attrs["data-theme"]).toBe("dark");
+  });
+
+  it("applyThemeColor adds, updates in place and removes the meta", () => {
+    const { document, children } = fakeHead();
+    const doc = document as unknown as Document;
+    applyThemeColor("dark", doc);
+    expect(children).toHaveLength(2);
+    expect(children[0]).toMatchObject({ id: THEME_COLOR_ID, name: "theme-color", content: "#0E1424" });
+    applyThemeColor("light", doc);
+    expect(children).toHaveLength(2);
+    expect(children[0]).toMatchObject({ id: THEME_COLOR_ID, content: "#F4EFE3" });
+    applyThemeColor("system", doc);
+    expect(children).toHaveLength(1);
+    expect(document.getElementById(THEME_COLOR_ID)).toBeNull();
+    applyThemeColor("system", doc);
+    expect(children).toHaveLength(1);
+  });
+
+  it("applyThemeColor does nothing without a document", () => {
+    expect(() => applyThemeColor("dark", null)).not.toThrow();
+  });
+
+  it("applyTheme sets the meta too", () => {
+    const { document, children } = fakeHead();
+    const attrs: Record<string, string> = {};
+    const el = { setAttribute: (k: string, v: string) => void (attrs[k] = v), removeAttribute: (k: string) => void delete attrs[k] };
+    const orig = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = document;
+    try {
+      applyTheme("dark", el);
+      expect(children[0]).toMatchObject({ id: THEME_COLOR_ID, content: "#0E1424" });
+      applyTheme("system", el);
+      expect(children).toHaveLength(1);
+    } finally {
+      (globalThis as { document?: unknown }).document = orig;
+    }
   });
 });
