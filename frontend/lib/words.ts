@@ -700,6 +700,16 @@ export const PAID_AGAIN = {
   redraw: "Press again to draw this page again.",
 } as const;
 
+/**
+ * A paid request that was sent: what the page says while it finds out whether a drawing started. None of these says "did not start"
+ * or "nothing was spent" unless the server refused the request (the words of a refusal stay as they were).
+ */
+export const START_LOADING = "The drawing has started. This page is still loading it.";
+export const START_UNSURE = "We got no clear answer, so we cannot tell if the drawing started. Checking now.";
+export const START_NONE = "We looked twice and found no drawing. You can try again.";
+/** The reason beside a paid button that is off while the page finds out. */
+export const START_HELD_WHY = "Off while we find out if a drawing started.";
+
 /** The label of the Continue button: one section by its title, or a count. Never "Generate manga". */
 export function continueLabel(titles: string[]): string {
   if (titles.length === 0) return "Choose a section to continue";

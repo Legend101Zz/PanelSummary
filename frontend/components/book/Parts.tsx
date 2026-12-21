@@ -16,9 +16,11 @@ import {
   partLabel,
   partStatusWord,
   preflightLines,
+  START_HELD_WHY,
 } from "@/lib/words";
 import { Button, Card, Checkbox, Notice, PaidButton, TextLink, formatCount } from "@/components/ui";
 import { continueSelection, pdfRange, toggleSection } from "./bookLogic";
+import type { StartNote } from "./startCheck";
 import styles from "./Parts.module.css";
 
 /**
@@ -67,6 +69,8 @@ export function ContinueNext({
   parts,
   pending,
   refusal,
+  held = false,
+  note = null,
   narrow,
   onContinue,
 }: {
@@ -74,6 +78,10 @@ export function ContinueNext({
   parts: BookParts;
   pending: boolean;
   refusal: string | null;
+  /** The page is finding out whether a drawing started: the button is off. */
+  held?: boolean;
+  /** The words of that check (startCheck.ts); they show where the refusal shows. */
+  note?: StartNote | null;
   narrow: boolean;
   onContinue: (continueFrom: string, sectionIds: string[]) => void;
 }) {
@@ -106,8 +114,8 @@ export function ContinueNext({
   }, [bookId, key]);
 
   const lines = estimate ? preflightLines(estimate) : null;
-  const off = selected.length === 0 || pending || estimate?.within_limits === false;
-  const why = pending ? undefined : selected.length === 0 ? "Choose at least one section." : estimate?.within_limits === false ? estimate.blocking_reasons.join(" ") : undefined;
+  const off = selected.length === 0 || pending || held || estimate?.within_limits === false;
+  const why = pending ? undefined : held ? START_HELD_WHY : selected.length === 0 ? "Choose at least one section." : estimate?.within_limits === false ? estimate.blocking_reasons.join(" ") : undefined;
   const from = parts.continue_from;
   if (!from) return null;
 
@@ -179,6 +187,10 @@ export function ContinueNext({
       {refusal ? (
         <Notice tone="needs" title="The next part did not start." role="alert">
           {refusal}
+        </Notice>
+      ) : note ? (
+        <Notice tone={note.tone} role="status">
+          {note.text}
         </Notice>
       ) : null}
     </Card>

@@ -1,0 +1,159 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { BookDetail, BookParts, EditionDetail } from "@/lib/api";
+import { START_HELD_WHY, START_LOADING, START_NONE, START_UNSURE } from "@/lib/words";
+import { ContinueNext } from "./Parts";
+import { EstimateCard } from "./EstimateCard";
+import { PlanReview, PlanReviewBarButton } from "./PlanReview";
+import { BeatRow, PagesGrid } from "./PagesGrid";
+import { RunPanel } from "./RunPanel";
+
+// While the page finds out whether a drawing started, no paid button can be pressed and the words of the check show in the place
+// where an action's words already show. None of the words says "did not start" (only a refusal does, with its own title).
+
+const NOTE = { tone: "wait", text: START_UNSURE } as const;
+const BOOK = { id: "b1", title: "T", author: "A", status: "parsed", sections: [], page_count: 8, word_count: 900, can_edit: true } as unknown as BookDetail;
+const PARTS = {
+  parts: [],
+  remaining: [{ id: "s2", title: "Two", page_start: 3, page_end: 4, word_count: 300 }],
+  can_continue: true,
+  continue_from: "e1",
+} as unknown as BookParts;
+const ed = (status: string, pages = ["accepted", "failed"]) =>
+  ({
+    id: "e1", book_id: "b1", status, page_total: pages.length, pages_accepted: 1, pages_failed: 1, coverage: {}, totals: { input_tokens: 0, output_tokens: 0, cost_usd: 0.04 },
+    policy: {}, error: null, provider_stop: null, job_id: "j1", created_at: "2026-12-18T00:00:00Z", finished_at: null, job: null, has_plan: true,
+    book: { logline: null, cast: [], claims: [] }, plan_omitted: [],
+    pages: pages.map((s, i) => ({ page_number: i + 1, section_id: "s1", status: s, attempts: 1, beat: "b", error: null })),
+  }) as unknown as EditionDetail;
+const buttons = (html: string) => [...html.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
+/** The paid buttons of a screen (the kit's PaidButton marks its button with data-paid). */
+const paid = (html: string) => buttons(html).filter((b) => b.includes("data-paid"));
+/** A kit button that is off carries aria-disabled (not a disabled attribute: it stays focusable and can describe its reason). */
+const isOff = (tag: string) => tag.includes('aria-disabled="true"');
+/** The opening tag of the button whose text contains `text`. */
+const buttonWith = (html: string, text: string) => {
+  const m = [...html.matchAll(/<button\b[^>]*>((?:(?!<\/button>)[\s\S])*)<\/button>/g)].find((x) => x[1].includes(text));
+  return m?.[0].match(/^<button\b[^>]*>/)?.[0] ?? "";
+};
+const noClaim = (html: string) => expect(html).not.toMatch(/did not start|Nothing was started|nothing was spent/i);
+
+describe("Continue", () => {
+  const render = (over: object) => renderToStaticMarkup(createElement(ContinueNext, { bookId: "b1", parts: PARTS, pending: false, refusal: null, narrow: false, onContinue: () => {}, ...over }));
+  it("held: the button is off, with its reason, and the note takes the refusal's place without the title", () => {
+    const html = render({ held: true, note: NOTE });
+    expect(isOff(buttons(html)[0])).toBe(true);
+    expect(html).toContain(START_HELD_WHY);
+    expect(html).toContain(START_UNSURE);
+    expect(html).not.toContain("The next part did not start.");
+    noClaim(html);
+  });
+  it("not held: the button is on and no note shows", () => {
+    const html = render({});
+    expect(isOff(buttons(html)[0])).toBe(false);
+    expect(html).not.toContain(START_HELD_WHY);
+  });
+  it("a refusal keeps its title and its words", () => {
+    const html = render({ refusal: "No. Nothing was started and nothing was spent." });
+    expect(html).toContain("The next part did not start.");
+  });
+  it("the note after two empty looks shows with the button on again", () => {
+    const html = render({ note: { tone: "info", text: START_NONE } });
+    expect(html).toContain(START_NONE);
+    expect(isOff(buttons(html)[0])).toBe(false);
+  });
+});
+
+describe("Generate's card", () => {
+  const props = { book: BOOK, preflight: undefined, scope: null, limits: null, chooser: null, totals: null, toggle: null, button: createElement("button", null, "Generate manga"), refusal: null, wholeBlocked: false, chooserOpen: false };
+  it("shows the note under the button, with no 'did not start' title", () => {
+    const html = renderToStaticMarkup(createElement(EstimateCard, { ...props, note: { tone: "wait", text: START_LOADING } }));
+    expect(html).toContain(START_LOADING);
+    expect(html.indexOf(START_LOADING)).toBeGreaterThan(html.indexOf("Generate manga"));
+    noClaim(html);
+  });
+  it("shows it in the chooser view too", () => {
+    const html = renderToStaticMarkup(createElement(EstimateCard, { ...props, chooserOpen: true, chooser: createElement("ul"), note: NOTE }));
+    expect(html).toContain(START_UNSURE);
+  });
+  it("a refusal keeps its title", () => {
+    expect(renderToStaticMarkup(createElement(EstimateCard, { ...props, refusal: "Too long." }))).toContain("Generate did not start.");
+  });
+});
+
+describe("Resume, Retry, Draw this page again, Approve", () => {
+  const run = (state: "stopped" | "partial", status: string, over: object = {}) =>
+    renderToStaticMarkup(
+      createElement(RunPanel, {
+        bookId: "b1", book: BOOK, edition: ed(status), state, now: 0, stopping: false, pending: null, readHref: "/x", readLabel: "Start reading", lastRead: null, readHint: null, canRead: true, narrow: false,
+        resultPreflight: null, actionError: null, pageConcurrency: 4, onStop: () => {}, onResume: () => {}, onRetry: () => {}, ...over,
+      }),
+    );
+  it("Resume drawing is off while held, and the note is in the action's place", () => {
+    const on = run("stopped", "cancelled");
+    expect(paid(on).length).toBe(1);
+    expect(paid(on).some(isOff)).toBe(false);
+    const held = run("stopped", "cancelled", { held: true, note: NOTE });
+    expect(paid(held).length).toBe(1);
+    expect(paid(held).every(isOff)).toBe(true);
+    expect(held).toContain(START_UNSURE);
+    noClaim(held);
+  });
+  it("Retry failed pages is off while held", () => {
+    const held = run("partial", "completed_with_failures", { held: true, note: { tone: "wait", text: START_LOADING } });
+    expect(paid(held).length).toBeGreaterThan(0);
+    expect(paid(held).every(isOff)).toBe(true);
+    expect(held).toContain(START_LOADING);
+  });
+  it("the server's refusal still shows as the action's error, and a note does not replace it", () => {
+    const html = run("stopped", "cancelled", { actionError: "Drawing could not be resumed. No.", note: NOTE });
+    expect(html).toContain("Drawing could not be resumed. No.");
+    expect(html).not.toContain(START_UNSURE);
+  });
+  it("Stop is not held: a person can always stop a run", () => {
+    const html = renderToStaticMarkup(
+      createElement(RunPanel, {
+        bookId: "b1", book: BOOK, edition: ed("drawing"), state: "drawing", now: 0, stopping: false, pending: null, readHref: "/x", readLabel: "r", lastRead: null, readHint: null, canRead: false, narrow: false,
+        resultPreflight: null, actionError: null, pageConcurrency: 4, onStop: () => {}, onResume: () => {}, onRetry: () => {}, held: true, note: NOTE,
+      }),
+    );
+    const stop = buttonWith(html, "Stop drawing");
+    expect(stop).not.toBe("");
+    expect(isOff(stop)).toBe(false);
+  });
+  const review = (over: object = {}) =>
+    renderToStaticMarkup(createElement(PlanReview, { book: BOOK, edition: ed("awaiting_plan_review", ["pending", "pending"]), pending: null, actionError: null, narrow: false, onApprove: () => {}, onStop: () => {}, ...over }));
+  it("Draw the pages (approve) is off while held, with the note; Stop stays on", () => {
+    const held = review({ held: true, note: NOTE });
+    expect(paid(held).length).toBe(1);
+    expect(isOff(paid(held)[0])).toBe(true);
+    expect(held).toContain(START_UNSURE);
+    expect(review()).not.toContain(START_UNSURE);
+    expect(isOff(buttonWith(held, "Stop"))).toBe(false);
+    expect(isOff(paid(review())[0])).toBe(false);
+  });
+  it("the phone bar's Draw the pages is off while held", () => {
+    const held = renderToStaticMarkup(createElement(PlanReviewBarButton, { pending: null, onApprove: () => {}, held: true }));
+    expect(isOff(buttons(held)[0])).toBe(true);
+    expect(isOff(buttons(renderToStaticMarkup(createElement(PlanReviewBarButton, { pending: null, onApprove: () => {} })))[0])).toBe(false);
+  });
+});
+
+describe("Draw this page again", () => {
+  // the buttons are in the beat list (Show page beats); a row is one drawn page
+  const row = (held?: boolean) =>
+    renderToStaticMarkup(
+      createElement("ol", null, createElement(BeatRow, { bookId: "b1", editionId: "e1", page: ed("complete").pages[0], canRedraw: true, redrawing: false, onRedraw: () => {}, held })),
+    );
+  it("the button is off while held, and on otherwise", () => {
+    expect(paid(row()).length).toBe(1);
+    expect(isOff(paid(row())[0])).toBe(false);
+    expect(paid(row(true)).length).toBe(1);
+    expect(isOff(paid(row(true))[0])).toBe(true);
+  });
+  it("PagesGrid takes the hold and passes it to every row", () => {
+    const grid = createElement(PagesGrid, { bookId: "b1", edition: ed("complete", ["accepted"]), state: "finished", sectionTitles: {}, canRedraw: true, redrawing: null, onRedraw: () => {}, held: true });
+    expect(renderToStaticMarkup(grid)).toContain("Pages");
+  });
+});
