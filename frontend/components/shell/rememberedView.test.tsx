@@ -53,8 +53,12 @@ afterEach(() => vi.unstubAllGlobals());
 describe("the remembered view sizes empty space and shows nothing", () => {
   it("with a stored maker view and /auth/me unanswered, no maker control is rendered", () => {
     vi.stubGlobal("localStorage", { getItem: (k: string) => (k === "ps-view" ? "maker" : null), setItem: () => undefined, removeItem: () => undefined });
+    let scanned = 0;
     for (const me of [LOADING, OFFLINE]) {
       for (const [name, html] of Object.entries(screens(me))) {
+        // a screen that rendered nothing would pass every line below: each one must have drawn something to look at
+        expect(html, `${name} (${me.status}) rendered nothing`).toMatch(/<[a-z]/);
+        scanned++;
         expect(html, `${name} (${me.status})`).not.toContain('href="/upload"');
         expect(html, `${name} (${me.status})`).not.toContain('type="file"');
         expect(html, `${name} (${me.status})`).not.toContain("Make your own manga");
@@ -63,6 +67,7 @@ describe("the remembered view sizes empty space and shows nothing", () => {
         if (name !== "upload") expect(html, `${name} (${me.status})`).not.toContain("Add a book");
       }
     }
+    expect(scanned, "screens looked at").toBe(2 * Object.keys(screens(LOADING)).length);
   });
 });
 
@@ -133,13 +138,16 @@ describe("an element that a view rule sizes holds nothing to press", () => {
 
   it("every element carrying such a class is aria-hidden or a data-reserve, and has no link, button or input inside it", () => {
     const targeted = new Set(targetedClasses());
+    expect(targeted.size, "classes a view rule targets").toBeGreaterThan(0);
     const seen = new Set<string>();
+    let checked = 0;
     for (const me of ALL_ME) {
       for (const [name, html] of Object.entries(screens(me))) {
         for (const el of walkEls(parse(html))) {
           const hit = classesOf(el).filter((c) => targeted.has(c));
           if (!hit.length) continue;
           hit.forEach((c) => seen.add(c));
+          checked++;
           const where = `${name} (${me.status}${me.user ? ", signed in" : ""}) .${hit.join(" .")}`;
           expect(/\saria-hidden="true"/.test(" " + el.attrs) || /\sdata-reserve(=|\s|$)/.test(" " + el.attrs), `${where} is not aria-hidden or a data-reserve`).toBe(true);
           expect([...walkEls(el)].filter((d) => CONTROLS.has(d.tag)).map((d) => d.tag), `${where} holds a control`).toEqual([]);
@@ -147,6 +155,8 @@ describe("an element that a view rule sizes holds nothing to press", () => {
         }
       }
     }
+    // a run that found no such element proved nothing
+    expect(checked, "elements a view rule sizes, looked at").toBeGreaterThan(0);
     // each targeted class is on a box in at least one state: a rule for a class nothing carries would be dead
     expect([...targeted].filter((c) => !seen.has(c)), "classes a view rule targets that no screen renders").toEqual([]);
   });
