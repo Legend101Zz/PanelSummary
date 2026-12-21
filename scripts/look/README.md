@@ -26,6 +26,9 @@ server. There are four exceptions to read about, and all are on purpose:
 - `edge-check.mjs` presses "Resume drawing" on purpose, to test the shelf's press guard. The browser aborts
   that request, so it never reaches the API. The run expects exactly the attempts its cases list, and it
   fails on any other.
+- `press-check.mjs` presses every paid button of the book page on purpose, and Stop, against an API that is entirely faked in the browser (see "The press check"
+  below). A request that writes is answered by the script (`route.fulfill` or `route.abort`), never continued: it never leaves the browser, and no server
+  of any kind is asked. A request that no fake answers is a FAIL that names it.
 - `book-check.mjs` presses the book page's paid buttons on purpose, to test their press guard, in three
   modes: `--guard` (with or without `--scroll`), `--line` and the proof part of `--transition`. Before the first press it reads
   `GET /books` and stops (exit 1) unless the API lists only the fixture's books, and the page sends a probe
@@ -86,7 +89,7 @@ that writes: `reader-check.mjs` (to make a long manga), `edge-check.mjs`, `error
 the fixture cannot reach by itself), `--long-chooser` (24 more sections in the book GET) or `--no-limits` (the
 preflight and server status GETs answer 503, so the chooser has no live total).
 
-No other script presses a paid button. The paid buttons are: "Generate manga", "Draw the pages", "Resume
+No other script presses a paid button (`press-check.mjs` does, against fakes: it is the one that tests what the page SAYS after a press). The paid buttons are: "Generate manga", "Draw the pages", "Resume
 drawing", "Try again" (on the book page), "Retry failed pages", "Continue with the next section" and "Draw
 page N again". Pressing "Sources" in the reader, picking a volume up on the shelf and "Draw only part of the
 book" are free. Never copy `edge-check.mjs` or the guard modes of `book-check.mjs` as a template for a new
@@ -236,13 +239,15 @@ It runs the gate's checks by name, each with the command line the gate was run w
 its six states), `shift-pages` (`shift-check.mjs --pages shelf,welcome,reader,upload,settings,404`, every other page), the twelve
 press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped`, `guard-partial`, `guard-failed`, `guard-continue`,
 `guard-reading`, `guard-cost`, `scroll-review`, `scroll-choose`), `edge`, `shots`, `bc-partial`, `bc-before`, `bc-choose`, `line-choose`,
-`line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `settings`, `errors` and `visitor`. (`line-choose` is the twelfth guard run. `upload-send` is
+`line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `settings`, `errors`, `visitor` and `press`. (`line-choose` is the twelfth guard run. `upload-send` is
 `upload-check.mjs --upload`, which lets the upload through; it runs only when named with `--only`, and needs `LOOK_PDF`.) They run in that order.
 
 - **What runs together.** A check that reseeds (`shift`, `shift-pages`, the guard runs, `edge`), lets a write through (`upload-send`) or reads the page frame
   by frame (`slide-choose`: it can fail falsely when frames are lost on a busy machine) always runs alone: nothing else runs while it does.
   The run seeds the state a check needs (`done`, or `done` with the visitor books for `visitor`) before it starts, and never while another
   check runs. A check that only reads the database, in the same seed state, may run beside others, up to `--jobs` (default 2).
+  `press` needs no database state at all (it fakes every API answer): it is marked `seed: "none"`, no seed is made for it, it runs beside
+  any check that is not alone, and `--only press` needs no `SEED_BOOKS_DIR`. It needs only the web server of `LOOK_URL`.
   Each check opens its own browser, so `--jobs 2` is two browsers at once (and `--jobs 3` three).
   A read-only check can fail when it runs beside others on a busy Mac: on this one, in runs of twelve reading checks with other work going on
   (the other stack's checks too), `--jobs 2` and `--jobs 3` each gave one to three such failures (a hydration warning in `shots`, a browser that
@@ -265,6 +270,62 @@ press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped
   when that check passed), and its last line is `RUN-SET END pass` or
   `RUN-SET END fail`. The exit code is 1 on any FAIL. Each check keeps its own abort rule for requests that write, so nothing here writes
   through the app.
+
+## The press check: `press-check.mjs`
+
+Presses every paid button of the book page and gets no answer, a refusal or a late answer, and checks that the page never says something false
+about money: never that a drawing "did not start" or that nothing was spent unless the server refused the press, never a "Stopping" on a run nobody
+stopped, never a second paid request. **It needs only the web server.** No API, no database, no seed, no model: every answer of the API is
+faked in the browser, one fake world for each case (the book, its editions, its parts, the estimates), so a case can count what the page asked
+for. A write is never continued; a request that no fake answers is a FAIL that names it; every case starts from a fresh browser context.
+
+```zsh
+cd frontend && NEXT_PUBLIC_API_URL=http://localhost:3139 npx next dev -p 3130        # any web server of this worktree; nothing listens on 3139
+LOOK_URL=http://localhost:3130 LOOK_API=http://localhost:3139 node scripts/look/press-check.mjs [--only press,stop,...] [--widths 390,1440] [--out <dir>] [--jobs 3]
+```
+
+`LOOK_API` is the origin the page asks (the `NEXT_PUBLIC_API_URL` the web server was started with; default `http://localhost:8000`, so it also runs
+against the fixture stack's web server, where it still never reaches the API). `--only` takes case names; `--only press:generate/no-answer` runs
+only the cases of `press` whose label has that text. `--widths` default 390 and 1440 (the phone cases run at 390 only). `--jobs` is how many cases run at
+once (default 3, 1 to 8). Pictures of the cases that failed go to `<out>/press/`. It ends, like the others, with `PASSED|FAILED: N ok, M failed.`, and zero checks is a FAIL.
+
+The cases, each with its promises (a case prints one `ok` / `FAIL` line for each):
+
+- `press`: Generate, Continue, Resume drawing, Retry failed pages, Draw the pages and Draw this page again, each with four answers: no answer
+  (abort), a 500, a 409 with the run found, and accepted with a reload that fails. The page is in the state that has the button (Retry also has
+  Continue and the redraw buttons on it, so there are other paid buttons to hold). Promises: one paid request at most, whatever is pressed while it is
+  out (the button again, every other paid button); every paid button off while the request is out and while the check lasts; after no answer or a 500 the
+  words are START_UNSURE (and the phone bar's START_BAR_UNSURE), before the second look nothing changes, after it the check ends with START_NONE
+  (START_BAR_NONE) and every button is on; a run that turns up later is shown and the words go; a 409 with the run found shows the run and no
+  refusal (for Continue the newer part, see `second-tab`); accepted and not loaded says START_LOADING, keeps asking, and the run shows once it loads;
+  at no point the words "did not start", "could not be started/resumed/drawn again", "nothing was started/spent".
+- `once`: a double click, Enter held down and Space held down on each paid button send exactly one request.
+- `refusal`: a 422 with a reason: the server's sentence is on the page, no check starts, no read of the run is made, the buttons are on again and a second press goes out.
+- `stop`: Stop refused (the server's sentence), with no answer (STOP_UNSURE, Stop back), accepted with a reload that fails ("Stopping", no error; from the
+  plan review the state comes from the answer), accepted late (held 9 s); then the next run: a Stop that met Approve half way and a Stop answered while another
+  tab started the run again leave no "Stopping" on a run nobody stopped (the wave's item 18, both ways); and a Stop that failed leaves no old message once
+  Retry, Resume, Draw this page again, Continue or Draw the pages starts the next run (`stop then ...`).
+- `editions`: the editions request fails (abort, a 500) or never answers: no Generate is offered and Try again is, Try again while the server is still down
+  changes nothing, and Try again with the server back shows the page (or the manga, with no Generate when the book has one).
+- `second-tab`: a newer part exists, Continue is answered 409: the newer part is shown with NEWER_PART_SHOWN, nothing is sent twice; if the newer part
+  or the editions cannot be read the server's own sentence stands.
+- `phone`: 390 px, scrolled to the bottom: the bar says why its paid button is off (a check's START_BAR line for Generate and for Draw the pages, its
+  START_BAR_NONE for 6 s, "No section chosen" and "N words over the limit." for a Generate that is off for its own reason).
+- `estimate`: after Continue the result of the new part is compared with the estimate of that part, not of the part before.
+- `late-read`: an older read of the edition that arrives after a newer one does not take the page back (Stop, then Resume, then the old answer; a poll
+  asked for before Stop that answers after it).
+
+**The words** come from `frontend/lib/words.ts`, read by name when the script starts (`START_UNSURE`, `START_NONE`, `START_LOADING`, `STOP_UNSURE`,
+`NEWER_PART_SHOWN`, the `START_BAR_*` lines): a constant it cannot find stops the run with one line, so a rename fails loudly, and a change of the words
+changes no line of the script.
+
+**The clock.** The page is loaded on the real clock; then Playwright's fake clock (`page.clock`) is paused and the script moves it. So the 400 ms of the
+press guard, the looks every 5 s, the loads every 2 s and the 15 s the editions may take cost milliseconds, and every case lasts a few seconds. The
+real clock is used only for the load and for the few milliseconds the script waits for an answer to be drawn: no case needs it for a wait of the
+page. (A case that needs real time would be one that watches an animation or a transition; none does.) The whole script, 390 and 1440, takes about
+3.5 minutes at the default `--jobs 3` on this Mac (1,363 checks). The page's own timing (how long after an answer a look is made) is the page's; the fake clock does not change what the
+page does, only how long the script waits. The press guard itself (a press 400 ms after a move) is tested by `book-check.mjs --guard`; here a button is pressed
+only when it says `data-paid="ready"`.
 
 ## A second stack
 
