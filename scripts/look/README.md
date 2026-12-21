@@ -314,6 +314,12 @@ The cases, each with its promises (a case prints one `ok` / `FAIL` line for each
 - `estimate`: after Continue the result of the new part is compared with the estimate of that part, not of the part before.
 - `late-read`: an older read of the edition that arrives after a newer one does not take the page back (Stop, then Resume, then the old answer; a poll
   asked for before Stop that answers after it).
+- `reader`: the reader's "Retry failed pages" (page 3 of an edition could not be drawn; the fake page route answers as the edition says), with no answer,
+  a 500, a 409 with the run found, accepted with a reload that fails, a refusal (422) and a double click. The same promises as the book page's six
+  buttons: one paid request at most; Retry off while the request is out and while the reader does not know, with the note (`#start-note`) that the button points
+  at; START_UNSURE then START_NONE after two looks (Retry back on); START_LOADING while the run is loaded again every 2 s; a run that turns up is shown
+  and the words go; a refusal shows the server's own sentence and Retry is on again; never "did not start" or "nothing was spent" unless the
+  server refused, and never a raw error ("Could not start again. ...") on the page.
 
 **The words** come from `frontend/lib/words.ts`, read by name when the script starts (`START_UNSURE`, `START_NONE`, `START_LOADING`, `STOP_UNSURE`,
 `NEWER_PART_SHOWN`, the `START_BAR_*` lines): a constant it cannot find stops the run with one line, so a rename fails loudly, and a change of the words
@@ -323,7 +329,7 @@ changes no line of the script.
 press guard, the looks every 5 s, the loads every 2 s and the 15 s the editions may take cost milliseconds, and every case lasts a few seconds. The
 real clock is used only for the load and for the few milliseconds the script waits for an answer to be drawn: no case needs it for a wait of the
 page. (A case that needs real time would be one that watches an animation or a transition; none does.) The whole script, 390 and 1440, takes about
-3.5 minutes at the default `--jobs 3` on this Mac (1,363 checks). The page's own timing (how long after an answer a look is made) is the page's; the fake clock does not change what the
+3.6 minutes at the default `--jobs 3` on this Mac (1,535 checks). The page's own timing (how long after an answer a look is made) is the page's; the fake clock does not change what the
 page does, only how long the script waits. The press guard itself (a press 400 ms after a move) is tested by `book-check.mjs --guard`; here a button is pressed
 only when it says `data-paid="ready"`.
 

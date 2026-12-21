@@ -26,6 +26,8 @@
 //   phone        390 px, scrolled down: the bar says why its paid button is off
 //   estimate     after Continue, the result of the new part is not compared with the estimate of the old one
 //   late-read    an older read of the edition arriving after a newer one does not take the page back
+//   reader       the reader's "Retry failed pages" on a page that could not be drawn: no answer, a 500, a 409 with a run, accepted with a
+//                reload that fails, a refusal, and a double click
 //
 // The words are the ones of frontend/lib/words.ts, read from the file when the script starts (a constant it cannot find stops the run).
 // Last line: PASSED|FAILED: N ok, M failed. Screenshots: <dir>
@@ -51,7 +53,7 @@ for (let i = 0; i < argv.length; i++) {
   if (argv[i + 1] === undefined || argv[i + 1].startsWith("--")) die(`press-check: ${argv[i]} needs a value.`);
   opt[argv[i].slice(2)] = argv[++i];
 }
-const CASES = ["press", "once", "refusal", "stop", "editions", "second-tab", "phone", "estimate", "late-read"];
+const CASES = ["press", "once", "refusal", "stop", "editions", "second-tab", "phone", "estimate", "late-read", "reader"];
 // --only press,stop; for a single case of one: --only press:generate/no-answer (the name of a case, a colon, a part of its label)
 const picks = (opt.only ? opt.only.split(",").map((x) => x.trim()).filter(Boolean) : CASES).map((x) => x.split(":"));
 const only = picks.map(([n]) => n);
@@ -128,6 +130,7 @@ function makeWorld(spec) {
     canContinue: spec.canContinue ?? false,
     words: spec.words ?? 900,
     limits: spec.limits ?? { max_pdf_pages: 100, max_source_words: 50000 },
+    pagesFollowEdition: spec.pagesFollowEdition ?? false, // the reader's cases: a page is as the edition says (failed, pending), not always drawn
     listAnswer: spec.list ?? null, // null: the editions; else () => array | "abort" | 500 | "hang"
     read: spec.read ?? {},
     down: new Set(), // edition ids whose read gets no answer
@@ -266,7 +269,12 @@ async function runCase(label, spec, width, body) {
         return await (typeof v === "number" ? json(v, { detail: "Bad gateway" }) : json(200, v));
       }
       const pg = /^\/editions\/([^/]+)\/pages\/(\d+)$/.exec(p);
-      if (pg) return await json(200, { page_number: +pg[2], section_id: "s1", status: "accepted", beat: "b", svg: SVG, svg_hash: "h", renderer_version: "1", panels: [], texts: [], claims: [], claim_details: [], speakers: {}, sources: [], error: null });
+      if (pg) {
+        const st = w.pagesFollowEdition ? (w.eds.find((e) => e.id === pg[1])?.pages[+pg[2] - 1]?.status ?? "accepted") : "accepted";
+        const drawn = st === "accepted";
+        const error = st === "failed" ? { message: "The drawing model returned a page with no panels." } : null;
+        return await json(200, { page_number: +pg[2], section_id: "s1", status: st, beat: "b", svg: drawn ? SVG : null, svg_hash: drawn ? "h" : null, renderer_version: "1", panels: [], texts: [], claims: [], claim_details: [], speakers: {}, sources: [], error });
+      }
       w.unfaked.push(`GET ${p}`);
       return await json(404, { detail: "no fake answer" });
     } finally {
@@ -1052,6 +1060,145 @@ async function lateReadCase(S, which) {
   S.check(at >= 0 && seen.slice(at).every((x) => /Stopping/.test(x)), `after Stop the button says Stopping, and the poll's older answer does not take it back (it read: ${JSON.stringify(seen)})`);
 }
 
+// ---------------------------------------------------------------------------- the reader's Retry failed pages
+// The reader is a second page with a paid button: page 3 of the edition could not be drawn, and "Retry failed pages" sends the resume request.
+// The same promises as the book page's six buttons: one paid request at most, the button off while the request is out and while the reader does
+// not know, and never "did not start" or "nothing was spent" unless the server refused.
+const READER_PATH = `/books/${B}/read?edition=${E1}&page=3`;
+const readerSpec = () => ({ eds: [detail(E1, "completed_with_failures", "j1", ["accepted", "accepted", "failed"])], pagesFollowEdition: true });
+const retryButton = (S) => S.page.getByRole("button", { name: /^(Retry failed pages|Retrying)$/ });
+const retryOn = async (S) => (await retryButton(S).count()) > 0 && !(await retryButton(S).first().isDisabled());
+const retryText = async (S) => norm(await retryButton(S).first().innerText().catch(() => ""));
+/** A real mouse press at the middle of the button (the reader's Retry has no press guard; it is a plain button). */
+const retryPress = async (S) => {
+  const b = retryButton(S).first();
+  await b.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await S.settle();
+  const box = await b.boundingBox();
+  if (!box) throw new Error("the button has no box");
+  await S.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await S.settle();
+};
+/** A run is on the page: Retry is gone (the page is being drawn) and the reader's words of a check are gone. */
+const readerShowsRun = async (S) => (await S.note()) === null && (await retryButton(S).count()) === 0 && /being drawn|waiting to be drawn|will appear here/.test(await S.text());
+
+async function readerCase(S, answer) {
+  const { w } = S;
+  await S.load(READER_PATH, "text=Retry failed pages");
+  S.check(await retryOn(S), "the reader of a page that could not be drawn offers Retry failed pages, and it is on");
+  S.check((await S.text()).includes("This page could not be drawn"), "and says that the page could not be drawn");
+  S.always("at most ONE paid request left the page", async () => (w.paid().length > (answer === "refusal" ? 2 : 1) ? `${w.paid().length} paid requests: ${w.paid().map((p) => p.path).join(", ")}` : null));
+  S.always("what a check says is the words of lib/words.ts", async () => {
+    const t = await S.note();
+    return t === null || [W.loading, W.unsure, W.none].includes(t) ? null : `the note says "${t}"`;
+  });
+  S.always("no raw error text of the request is on the page", async () => {
+    const t = await S.text();
+    return /Internal Server Error|Failed to fetch|Could not start again|Bad gateway|connectionfailed/i.test(t) ? "a raw error is on the page" : null;
+  });
+  if (answer === "refusal") S.falseWordsAllowed = true; // the server said no: "could not be resumed" is true here
+  const held = async () => (await retryButton(S).count()) > 0 && !(await retryOn(S));
+
+  if (answer === "refusal") {
+    const REASON = "This edition has no pages to retry.";
+    w.write = async () => ({ status: 422, body: { detail: REASON } });
+    await retryPress(S);
+    const said = await S.eventually(async () => (await S.text()).includes(REASON));
+    await S.sample("after the refusal");
+    S.check(said, `the server's own sentence is on the page: "${REASON}"`);
+    S.check(w.paid().length === 1 && /\/resume$/.test(w.paid()[0].path), `one request, to the resume endpoint, and no read of the run (paid ${w.paid().length}, reads of the edition: ${w.gets.filter((g) => g.startsWith(`/editions/${E1}`) && !g.includes("/pages/")).length})`);
+    S.check((await S.note()) === null, `no check starts after a refusal (note: ${await S.note()})`);
+    S.check(await retryOn(S), "Retry failed pages is on again");
+    await S.tick(1000);
+    await retryPress(S);
+    S.check(w.paid().length === 2, `a press after the refusal goes out again (paid ${w.paid().length})`);
+    return;
+  }
+  if (answer === "double-click") {
+    w.write = async () => ({ abort: true });
+    const box = await retryButton(S).first().boundingBox();
+    await S.page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    await S.sample("after a double click");
+    await S.tick(2000);
+    S.check(w.paid().length === 1, `a double click sends exactly ONE request (${w.paid().length})`);
+    return;
+  }
+
+  w.hold();
+  w.write =
+    answer === "no-answer"
+      ? async () => ({ abort: true })
+      : answer === "500"
+        ? async () => ({ status: 500, body: { detail: "Internal Server Error" } })
+        : answer === "409"
+          ? async () => {
+              w.starts("retry");
+              return { status: 409, body: { detail: SENTENCE } };
+            }
+          : async () => {
+              const run = w.starts("retry");
+              w.down.add(run.id);
+              return { status: 200, body: answerBody(run) };
+            };
+  await retryPress(S);
+  S.check(w.paid().length === 1 && /\/resume$/.test(w.paid()[0]?.path ?? ""), `the press sends one request, to the resume endpoint (sent: ${w.paid().map((p) => p.path.replace(/[0-9a-f]{24}/g, "<id>")).join(", ") || "none"})`);
+  S.check(await held(), "Retry is off while the request is out");
+  await retryPress(S).catch(() => {});
+  await retryPress(S).catch(() => {});
+  S.check(w.paid().length === 1, `more presses while the request is out send nothing (paid requests: ${w.paid().length})`);
+  await S.sample("while the request is out");
+  w.release();
+  await S.settle();
+
+  if (answer === "no-answer" || answer === "500") {
+    const first = await S.eventually(async () => (await S.note()) === W.unsure);
+    await S.sample("after the answer that is no answer");
+    S.check(first, `the words are START_UNSURE, not "did not start": "${await S.note()}"`);
+    S.check(await held(), "Retry is off, and the note is what it points at");
+    S.check((await retryButton(S).first().getAttribute("aria-describedby")) === "start-note", "the button that went off points at the note (aria-describedby)");
+    S.check(/Retry failed pages/.test(await retryText(S)), `the button still says Retry failed pages: "${await retryText(S)}"`);
+    await retryPress(S).catch(() => {});
+    await S.tick(3000);
+    S.check((await S.note()) === W.unsure && (await held()), "before the second look the check goes on: the same words, Retry still off");
+    await S.tick(3000);
+    const none = await S.eventually(async () => (await S.note()) === W.none);
+    await S.sample("6 s after: the second look has ended the check");
+    S.check(none, `the second look ends the check, with START_NONE: "${await S.note()}"`);
+    S.check(await retryOn(S), "after the second look Retry is on again");
+    S.check(w.paid().length === 1, "no second request was sent by the page itself, whatever the looks found");
+    if (answer === "no-answer") {
+      w.starts("retry"); // the run turns up later
+      await S.tick(7000);
+      const shown = await S.eventually(() => readerShowsRun(S));
+      S.check(shown, `a run that turns up is shown and the words of the check are gone (note ${await S.note()})`);
+      S.check((await S.alerts()).length === 0, `no alert stays after the run is found: ${JSON.stringify(await S.alerts())}`);
+    }
+    return;
+  }
+  if (answer === "409") {
+    const shown = await S.eventually(() => readerShowsRun(S));
+    S.check(shown, `a 409 and a run that is found: the run is shown, with no words of a check (note ${await S.note()})`);
+    S.check((await S.alerts()).length === 0, `and no refusal or error stays on the page: ${JSON.stringify(await S.alerts())}`);
+    await S.tick(8000);
+    S.check((await S.alerts()).length === 0 && w.paid().length === 1, `8 s later still no refusal and still ONE request (${w.paid().length})`);
+    return;
+  }
+  // accepted, and the reader cannot load the run
+  const loading = await S.eventually(async () => (await S.note()) === W.loading);
+  await S.sample("accepted, the reload fails");
+  S.check(loading, `accepted and not loaded: START_LOADING ("The drawing has started"), not "did not start": "${await S.note()}"`);
+  S.check(await held(), "Retry is off while the reader loads the run");
+  await retryPress(S).catch(() => {});
+  const gets0 = w.gets.length;
+  await S.tick(5000);
+  S.check((await S.note()) === W.loading && w.gets.slice(gets0).filter((g) => g.startsWith(`/editions/${w.eds[0].id}`) && !g.includes("/pages/")).length >= 2, "the reader asks for the run again and again (every 2 s) and goes on saying START_LOADING");
+  w.down.clear();
+  await S.tick(3000);
+  const shown = await S.eventually(() => readerShowsRun(S));
+  S.check(shown, `the run loads: it is shown and the words are gone (note ${await S.note()})`);
+  S.check((await S.alerts()).length === 0 && w.paid().length === 1, `no alert, and still ONE paid request (${w.paid().length})`);
+}
+
 // ---------------------------------------------------------------------------- the list of cases to run
 const jobs = [];
 const add = (label, spec, width, body) => wanted(label.split(" ")[0] === "estimate" ? "estimate" : label.split(" ")[0], label) && jobs.push({ label: `${label} @${width}`, spec, width, body });
@@ -1069,6 +1216,7 @@ for (const width of WIDTHS) {
     if (name === "phone" && width <= 820) for (const which of ["generate", "generate-limit", "review"]) add(`phone ${which}`, {}, width, (S) => phoneBarCase(S, which));
     if (name === "estimate") add("estimate after Continue", {}, width, (S) => estimateCase(S));
     if (name === "late-read") for (const which of ["after-resume", "poll-before-stop"]) add(`late-read ${which}`, {}, width, (S) => lateReadCase(S, which));
+    if (name === "reader") for (const a of ["no-answer", "500", "409", "accepted-reload-fails", "refusal", "double-click"]) add(`reader retry/${a}`, readerSpec(), width, (S) => readerCase(S, a));
   }
 }
 

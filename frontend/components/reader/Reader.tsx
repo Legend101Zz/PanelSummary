@@ -21,6 +21,22 @@ import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
 import { plainReason, plural, providerStopLines, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
 import { useCanMake } from "@/lib/me";
+import {
+  RUN_LOAD_MS,
+  RUN_LOOK_MS,
+  START_NOTE_ID,
+  afterEdition,
+  afterLoad,
+  afterLook,
+  beforeFor,
+  discountEarlyLook,
+  holdsPaidButtons,
+  loadOnce,
+  lookOnce,
+  runFound,
+  type FlowDeps,
+  type StartCheck,
+} from "@/components/book/startCheck";
 import { SvgPage } from "@/components/SvgPage";
 import { Sheet } from "@/components/Paper";
 import { PageIcon, ZoomReset } from "@/components/Icons";
@@ -35,6 +51,7 @@ import {
 } from "@/components/ui";
 import { PAGE, chipBesidePage, maxZoom, overflows, panelCam, restScale, scrollStep, toPage, useCameraRig, zoomCam, type PageView, type Size } from "./camera";
 import { canShowFin } from "./fin";
+import { retryView, runRetry, type RetryKind } from "./retryCheck";
 import { Fin } from "./FinView";
 import { PagePicker } from "./PagePicker";
 import { CHIP_BTN_W, groupPages, pageLabel, stripFits, ticksAreButtons } from "./picker";
@@ -84,8 +101,11 @@ export function Reader({ bookId }: { bookId: string }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [chrome, setChrome] = useState(true);
   const [stage, setStage] = useState<Size | null>(null);
+  // Retry failed pages / Resume drawing: a paid request. `retrying`: the request is out. `retryCheck`: it got no clear answer (or the run could not be
+  // loaded), so the reader finds out. `retryRefusal`: the server's own sentence, for a refused press only. See retryCheck.ts.
   const [retrying, setRetrying] = useState(false);
-  const [retryError, setRetryError] = useState<string | null>(null);
+  const [retryCheck, setRetryCheck] = useState<StartCheck | null>(null);
+  const [retryRefusal, setRetryRefusal] = useState<string | null>(null);
   // the end of a finished manga, shown over the last page; the address bar does not change
   const [finOpen, setFinOpen] = useState(false);
 
@@ -510,19 +530,102 @@ export function Reader({ bookId }: { bookId: string }) {
     });
   };
 
-  const retry = async () => {
-    if (!editionId) return;
-    setRetrying(true);
-    setRetryError(null);
+  // The one place that changes the check: once it shows that a run exists, no refusal of an earlier press stays on the page.
+  const checkRef = useRef<StartCheck | null>(null);
+  const sendingRef = useRef(false);
+  const checkCount = useRef(0);
+  const lookBusy = useRef(false);
+  const lastCountedLook = useRef(0);
+  const epoch = useRef(0);
+  const changeCheck = useCallback((next: StartCheck | null) => {
+    checkRef.current = next;
+    setRetryCheck(next);
+    if (runFound(next)) setRetryRefusal(null);
+  }, []);
+  // The person opened another book or edition: nothing from an earlier press may reach the page.
+  useEffect(() => {
+    epoch.current += 1;
+    sendingRef.current = false;
+    setRetrying(false);
+    changeCheck(null);
+    setRetryRefusal(null);
+    return () => {
+      epoch.current += 1;
+    };
+  }, [bookId, editionId, changeCheck]);
+  // What the engine asks and applies for one press or one check: dropped once the person left or the check is over.
+  const flowFor = useCallback(
+    (checkId: number | null): FlowDeps => {
+      const mine = epoch.current;
+      return {
+        fetch: (id) => getEdition(id),
+        apply: (next) => {
+          if (!wrongBook(next, bookId)) setEdition(next);
+        },
+        stale: () => epoch.current !== mine || (checkId !== null && checkRef.current?.id !== checkId),
+      };
+    },
+    [bookId],
+  );
+  const lookNow = useCallback(async () => {
+    const c = checkRef.current;
+    if (!c || (c.phase !== "looking" && c.phase !== "none") || lookBusy.current) return;
+    lookBusy.current = true;
     try {
-      await resumeEdition(editionId);
-      await loadEdition();
-    } catch (e) {
-      setRetryError(e instanceof Error ? e.message : "That did not work.");
+      const looksBefore = c.phase === "looking" ? c.looks : 0;
+      const startedAt = Date.now();
+      const asked = await lookOnce({ before: c.before, looks: looksBefore }, { ...flowFor(c.id), list: async () => [] });
+      const outcome = discountEarlyLook(asked, looksBefore, startedAt - lastCountedLook.current);
+      if (outcome.kind === "again" && outcome.looks > looksBefore) lastCountedLook.current = startedAt;
+      const now = checkRef.current;
+      if (!now || now.id !== c.id || (now.phase !== "looking" && now.phase !== "none")) return;
+      const next = afterLook(now, outcome);
+      if (next !== undefined) changeCheck(next);
     } finally {
-      setRetrying(false);
+      lookBusy.current = false;
+    }
+  }, [flowFor, changeCheck]);
+  const loadNow = useCallback(async () => {
+    const c = checkRef.current;
+    if (!c || c.phase !== "loading") return;
+    const next = afterLoad(c, await loadOnce(c.editionId, flowFor(c.id)));
+    if (next !== undefined && checkRef.current?.id === c.id) changeCheck(next);
+  }, [flowFor, changeCheck]);
+  // The reader asks again, at the book page's pace: for a run it accepted but could not load, and for a run it cannot see. A look that finds
+  // nothing is asked once more before the page says so, then now and then.
+  usePoll(loadNow, RUN_LOAD_MS, retryCheck?.phase === "loading");
+  usePoll(lookNow, RUN_LOOK_MS, retryCheck?.phase === "looking" || retryCheck?.phase === "none");
+  // The reader's own edition (its poll) may show the run before the check does.
+  useEffect(() => {
+    const next = afterEdition(retryCheck, edition);
+    if (next !== undefined) changeCheck(next);
+  }, [retryCheck, edition, changeCheck]);
+
+  // One paid request per press: a second press, while one is out or while the reader finds out, sends nothing.
+  const retry = async (kind: RetryKind) => {
+    if (!editionId || !edition || sendingRef.current || holdsPaidButtons(checkRef.current)) return;
+    sendingRef.current = true;
+    setRetrying(true);
+    setRetryRefusal(null);
+    lastCountedLook.current = 0;
+    const mine = epoch.current;
+    const id = ++checkCount.current;
+    try {
+      const done = await runRetry(kind, beforeFor(kind, edition), id, { ...flowFor(null), send: () => resumeEdition(editionId) });
+      if (done.stale || epoch.current !== mine) return;
+      // first the check: one that shows the run takes the refusal of an earlier press with it, and this press's own is set after it
+      if (done.check !== undefined) changeCheck(done.check);
+      if (done.refusal) setRetryRefusal(done.refusal);
+      // no answer: look at once, then at the reader's own pace (usePoll above)
+      if (done.check?.phase === "looking") void lookNow();
+    } finally {
+      if (epoch.current === mine) {
+        sendingRef.current = false;
+        setRetrying(false);
+      }
     }
   };
+  const retryState = retryView(retryCheck, retrying, retryRefusal);
 
   // ---------------------------------------------------------------- render
 
@@ -642,7 +745,9 @@ export function Reader({ bookId }: { bookId: string }) {
               missing={!!current.missing}
               error={current.error}
               retrying={retrying}
-              retryError={retryError}
+              retryHeld={retryState.held}
+              retryNote={retryState.note}
+              retryError={retryState.refusal}
               onRetry={retry}
             />
           )}
@@ -833,6 +938,8 @@ export function PageState({
   missing,
   error,
   retrying,
+  retryHeld,
+  retryNote,
   retryError,
   onRetry,
 }: {
@@ -845,9 +952,15 @@ export function PageState({
   missing: boolean;
   bookId: string;
   error?: string;
+  /** A request is out. */
   retrying: boolean;
+  /** Retry is off: a request is out, or the reader is finding out whether a drawing started (retryCheck.ts). */
+  retryHeld: boolean;
+  /** What the reader knows while it finds out (words.ts START_*), or null. The button that went off points at it. */
+  retryNote: string | null;
+  /** The server's own sentence about a refused press, or null. */
   retryError: string | null;
-  onRetry: () => void;
+  onRetry: (kind: RetryKind) => void;
 }) {
   const hints = useOperatorHints();
   const active = isActive(edition.status);
@@ -897,7 +1010,7 @@ export function PageState({
     );
     if (canResume) {
       action = (
-        <button type="button" className="btn btn-redpen" onClick={onRetry} disabled={retrying}>
+        <button type="button" className="btn btn-redpen" onClick={() => onRetry("retry")} disabled={retryHeld} aria-describedby={retryHeld && retryNote ? START_NOTE_ID : undefined}>
           {retrying ? "Retrying" : "Retry failed pages"}
         </button>
       );
@@ -918,7 +1031,7 @@ export function PageState({
     );
     if (canResume) {
       action = (
-        <button type="button" className="btn" onClick={onRetry} disabled={retrying}>
+        <button type="button" className="btn" onClick={() => onRetry("resume")} disabled={retryHeld} aria-describedby={retryHeld && retryNote ? START_NOTE_ID : undefined}>
           {retrying ? "Resuming" : "Resume drawing"}
         </button>
       );
@@ -933,7 +1046,16 @@ export function PageState({
             <p className={styles.stateTitle}>{title}</p>
             {body}
             {action}
-            {retryError ? <p className={styles.reason} role="alert">{`Could not start again. ${retryError}`}</p> : null}
+            {canMake && retryNote ? (
+              <p id={START_NOTE_ID} className={styles.reason}>
+                {retryNote}
+              </p>
+            ) : null}
+            {canMake && retryError ? (
+              <p className={styles.reason} role="alert">
+                {retryError}
+              </p>
+            ) : null}
             <Link href={`/books/${bookId}`} className={styles.stateBack}>
               Back to the book
             </Link>
