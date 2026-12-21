@@ -144,6 +144,15 @@ describe("bookGate: what the page shows while it waits, and when a wait that doe
     expect(EDITIONS_STALL_MS).toBeGreaterThanOrEqual(8000);
     expect(EDITIONS_STALL_MS).toBeLessThanOrEqual(30000);
   });
+  it("a failed editions request is the same as a silent one: the message with Try again, for everyone, never the book with no edition (a paid button)", () => {
+    expect(bookGate(BOOK, false, false, true)).toBe("stalled");
+    expect(bookGate(BOOK, false, true, true)).toBe("stalled");
+  });
+  it("a book that truly has no edition (an empty answer) is ready, and a failure never hides a page that is ready", () => {
+    expect(bookGate(BOOK, true, false, false)).toBe("ready");
+    expect(bookGate(BOOK, true, false, true)).toBe("ready");
+    expect(bookGate(null, false, false, true)).toBe("waiting");
+  });
   it("a stall never hides a page that is ready, and never shows for a book that has not come (that has its own error)", () => {
     expect(bookGate(BOOK, true, true)).toBe("ready");
     expect(bookGate(null, false, true)).toBe("waiting");

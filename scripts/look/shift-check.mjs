@@ -16,7 +16,13 @@
 // On a book row it also checks the page's own height (nothing is padded to a floor): once settled, the empty space between the bottom of
 // the lowest thing the hero's .top holds (text, a control, a drawing, a block, or a painted box such as a panel; the speed lines are decoration) and the bottom of .top is
 // at most 24 px, and "Generate manga" moves at most 8 px after it is first drawn (the target is 0; the line prints the number). A row
-// fails above either, and its FAIL line names the state, the person, the width and the px.
+// fails above either, and its FAIL line names the state, the person, the width and the px. A row that finds no .top (or, for the owner's
+// not-drawn book, no "Generate manga") FAILS: only the private book's rows for a guest and a member may have neither (they are the
+// not-found screen). An empty box (no text, no control, no drawing, nothing painted) does not count as something the top holds.
+//
+// The skeleton is checked too (rows `book:skeleton <who> <w>`, the finished book, at the widths asked for and always at 390, 1000 and
+// 1440): the book request is held, the height of the skeleton's top is read, then the request is let go and the settled .top of the
+// finished book is read in the same load (not with --no-reseed: it needs the `complete` seed). A row fails when the two differ by more than 24 px (SK_MAX), or when no skeleton or no .top was found.
 //
 // What a row is: (page, state, who, width, delay). For each row one warm-up load in a context of its own (not measured: it keeps the dev
 // server's compile time out of the number), then two measured loads, each in a NEW context (nothing cached). The row's value is the
@@ -89,6 +95,7 @@ const WIDTHS = (() => {
 const DELAYS = list("delay", [0, 800], Number);
 const PAGES = list("pages", ["shelf", "welcome", "book", "reader", "upload", "settings", "404"]);
 const STATES = list("states", ["finished", "partial", "stopped", "private", "not-drawn", "drawing"]);
+const SK_MAX = 24; // the skeleton's top and the finished book's settled top differ by at most this (px)
 const MAX = Number(option("max", "0.1"));
 if (!Number.isFinite(MAX) || MAX < 0) stop("shift-check: --max is a number such as 0.1.");
 const JSON_OUT = option("json", null);
@@ -284,26 +291,23 @@ function readGap() {
   if (!top) return null;
   const bottom = top.getBoundingClientRect().bottom;
   let lowest = top.getBoundingClientRect().top;
+  const painted = (cs) =>
+    (parseFloat(cs.borderBottomWidth) > 0 && cs.borderBottomStyle !== "none" && cs.borderBottomColor !== "rgba(0, 0, 0, 0)") ||
+    (cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent");
+  const CONTROLS = new Set(["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA", "IMG", "CANVAS", "VIDEO"]);
   for (const el of top.querySelectorAll("*")) {
-    if (el.children.length && !(el instanceof SVGElement)) continue; // a leaf: text, a control, a drawing, a block
-    if (el.closest("svg") && el.tagName !== "svg") continue;
     if (typeof el.className === "string" && /burst/i.test(el.className)) continue; // speed lines are decoration
+    if (el.closest("[data-reserve]")) continue; // a held place is empty space, not content
+    if (el.closest("svg") && el.tagName !== "svg") continue;
     const cs = getComputedStyle(el);
     if (cs.visibility === "hidden" || cs.display === "none") continue;
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) continue;
-    lowest = Math.max(lowest, r.bottom);
-  }
-  // a painted box (a panel, a card, a badge: a border or a background) is a thing in itself, so its own padding is not empty space
-  for (const el of top.querySelectorAll("*")) {
-    if (typeof el.className === "string" && /burst/i.test(el.className)) continue;
-    const cs = getComputedStyle(el);
-    if (cs.visibility === "hidden" || cs.display === "none") continue;
-    const painted = (parseFloat(cs.borderBottomWidth) > 0 && cs.borderBottomStyle !== "none" && cs.borderBottomColor !== "rgba(0, 0, 0, 0)") || (cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent");
-    if (!painted) continue;
-    const r = el.getBoundingClientRect();
-    if (!r.width || !r.height) continue;
-    lowest = Math.max(lowest, r.bottom);
+    const isLeaf = !el.children.length || el instanceof SVGElement;
+    // a thing the top holds: a leaf with text, a control, a drawing, or any box that is painted (a panel's own padding is part of the panel).
+    // An empty, unpainted box (a spacer, a hold) is not.
+    const content = (isLeaf && ((el.textContent ?? "").trim() !== "" || CONTROLS.has(el.tagName) || el.tagName === "svg")) || painted(cs);
+    if (content) lowest = Math.max(lowest, r.bottom);
   }
   return Math.round(bottom - lowest);
 }
@@ -342,6 +346,37 @@ async function measure(browser, { w, h, who, delay, path, wantTop }) {
       return { value: real.reduce((a, e) => a + e.v, 0), sources, top, gap: wantTop ? readGap() : null, gen };
     }, { wantTop, readGapSrc: readGap.toString() });
     return { value: Math.round(got.value * 10000) / 10000, sources: got.sources, top: got.top, gap: got.gap, gen: got.gen };
+  } catch (e) {
+    return { error: String(e).slice(0, 160) };
+  } finally {
+    await ctx.close();
+  }
+}
+
+/**
+ * The skeleton against the page it stands for: the book's GET is held (HOLD_MS), the skeleton's top is read, then the request goes
+ * through and the settled .top of the finished book is read in the same load. { skeleton, real } in px (null when not found).
+ */
+const HOLD_MS = 5000;
+async function skeletonVsPage(browser, { w, h, who }) {
+  const hold = { path: `/books/${HAPPY}`, ms: HOLD_MS, seen: false };
+  const { ctx, page } = await openContext(browser, { w, h, who, view: viewOf(who), hold, observe: false });
+  try {
+    await page.goto(`${WEB}/books/${HAPPY}`, { waitUntil: "commit", timeout: 60000 });
+    await hideDev(page);
+    await page.waitForTimeout(2000);
+    const skeleton = await page.evaluate(() => {
+      const el = document.querySelector('[data-reserve="book-top"]');
+      return el ? Math.round(el.getBoundingClientRect().height) : null;
+    });
+    await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
+    await page.waitForTimeout(3000);
+    const real = await page.evaluate(() => {
+      const el = Array.from(document.querySelectorAll("main *")).find((n) => typeof n.className === "string" && /(^|\s)book-hero_top__/.test(n.className) && !n.hasAttribute("aria-hidden"));
+      return el ? Math.round(el.getBoundingClientRect().height) : null;
+    });
+    if (!hold.seen) return { error: "the book request was never held (no GET of the book was seen)" };
+    return { skeleton, real };
   } catch (e) {
     return { error: String(e).slice(0, 160) };
   } finally {
@@ -467,19 +502,54 @@ try {
             const gap = gaps.length ? Math.max(...gaps) : null;
             const moves = loads.map((l) => l.gen?.move).filter((x) => x !== undefined);
             const genMove = moves.length ? Math.max(...moves) : null;
-            const gapBad = gap !== null && gap > GAP_MAX;
-            const genBad = genMove !== null && genMove > GEN_MAX;
+            // a check that finds nothing is not a pass: only the private book's rows for a guest and a member (the not-found screen) may have no .top,
+            // and the owner's not-drawn row must have drawn "Generate manga"
+            const noTopAllowed = r.state === "private" && who !== "owner";
+            const gapMissing = r.page === "book" && gap === null && !noTopAllowed;
+            const genMissing = r.page === "book" && r.state === "not-drawn" && who === "owner" && genMove === null;
+            const gapBad = (gap !== null && gap > GAP_MAX) || gapMissing;
+            const genBad = (genMove !== null && genMove > GEN_MAX) || genMissing;
             const ok = worse.value <= MAX && !gapBad && !genBad;
             const top = worse.sources[0];
             const why = top ? (Math.abs(top.dy) >= Math.abs(top.dh) && Math.abs(top.dy) >= Math.abs(top.dx) ? `${top.n} moved ${Math.abs(top.dy)} px` : Math.abs(top.dx) >= Math.abs(top.dh) ? `${top.n} moved ${Math.abs(top.dx)} px sideways` : `${top.n} changed height by ${Math.abs(top.dh)} px`) : "";
             const notes = [];
             if (worse.value > MAX && why) notes.push(why);
-            if (gapBad) notes.push(`${r.name} ${who} ${w}: ${gap} px of empty space under the top's last child, the limit is ${GAP_MAX}`);
-            if (genBad) notes.push(`${r.name} ${who} ${w}: Generate manga moved ${genMove} px after it was first drawn, the limit is ${GEN_MAX}`);
+            if (gapMissing) notes.push(`${r.name} ${who} ${w}: no .top was found, so the empty space could not be measured`);
+            else if (gapBad) notes.push(`${r.name} ${who} ${w}: ${gap} px of empty space under the top's last child, the limit is ${GAP_MAX}`);
+            if (genMissing) notes.push(`${r.name} ${who} ${w}: no "Generate manga" was found, so its move could not be measured`);
+            else if (genBad) notes.push(`${r.name} ${who} ${w}: Generate manga moved ${genMove} px after it was first drawn, the limit is ${GEN_MAX}`);
             const info = r.page === "book" ? ` [top ${worse.top ?? "-"} px, gap ${gap ?? "-"} px${genMove !== null ? `, Generate moved ${genMove} px` : ""}]` : "";
             say(ok, `${tag} ${worse.value.toFixed(3)}${info}${notes.length ? ` (${notes.join("; ")})` : ""}`);
             results.push({ row: tag, page: r.page, state: r.state, who, w, delay, value: worse.value, loads: loads.map((l) => l.value), max: MAX, ok, sources: worse.sources, ...(r.page === "book" ? { top: worse.top, gap, genMove } : {}) });
           }
+  }
+
+  // the skeleton against the finished book (needs the `complete` seed: the finished Happy Prince)
+  if (PAGES.includes("book") && STATES.includes("finished")) {
+    if (RESEED) seed("complete", "--state", "complete");
+    if (RESEED) {
+      const skWidths = [...new Set([...WIDTHS, 390, 1000, 1440])].sort((a, b) => a - b);
+      for (const who of WHO)
+        for (const w of skWidths) {
+          const { h } = sizeOf(w);
+          await warmUp(browser, { w, h, who, path: `/books/${HAPPY}` });
+          const got = await skeletonVsPage(browser, { w, h, who });
+          const tag = `book:skeleton ${who} ${w}`;
+          if (got.error) {
+            say(false, `${tag} could not be measured (${got.error})`);
+            results.push({ row: tag, page: "book", state: "skeleton", who, w, error: got.error, ok: false });
+            continue;
+          }
+          const diff = got.skeleton !== null && got.real !== null ? got.skeleton - got.real : null;
+          const missing = got.skeleton === null || got.real === null;
+          const ok = !missing && Math.abs(diff) <= SK_MAX;
+          const why = missing
+            ? `${tag}: ${got.skeleton === null ? "no skeleton top was found while the book request was held" : "no .top was found on the settled finished book"}`
+            : `${tag}: the skeleton's top is ${got.skeleton} px, the finished book's settled top is ${got.real} px: ${Math.abs(diff)} px apart, the limit is ${SK_MAX}`;
+          say(ok, `${tag} [skeleton ${got.skeleton ?? "-"} px, finished top ${got.real ?? "-"} px, ${diff === null ? "-" : `${diff > 0 ? "+" : ""}${diff}`} px]${ok ? "" : ` (${why})`}`);
+          results.push({ row: tag, page: "book", state: "skeleton", who, w, skeleton: got.skeleton, real: got.real, diff, ok });
+        }
+    }
   }
 } catch (e) {
   fatal = e;

@@ -45,8 +45,9 @@ export function bookPageState(book: Pick<BookDetail, "status">, edition: Edition
 
 /**
  * The book page draws its top once, when both the book and its editions have answered: until then it shows the skeleton, so the badge,
- * the state and the buttons never arrive one after another. An editions list that failed counts as answered (the page then shows the
- * book with no edition, as it always did); one that never answers does not count: see bookGate.
+ * the state and the buttons never arrive one after another. An editions list that failed or never answers does not count as answered
+ * (the page would show the book with no edition, and with it "Generate manga" on a book that may already have a manga): see bookGate.
+ * Only an answer, even an empty one, makes the page ready.
  */
 export function bookReady(book: BookDetail | null, editionsLoaded: boolean): boolean {
   return book !== null && editionsLoaded;
@@ -57,12 +58,13 @@ export const EDITIONS_STALL_MS = 15000;
 
 /**
  * What the page shows: the skeleton while it waits, the page when bookReady, and, when the book is there but the editions list has not
- * answered for EDITIONS_STALL_MS (`stalled`), a message with Try again, never a skeleton for ever. A book that did not come has its
+ * answered for EDITIONS_STALL_MS (`stalled`) or its request failed (`failed`), a message with Try again, never a skeleton for ever and never
+ * a paid button on a book whose editions are not known. A book that did not come has its
  * own error (not found, offline), so a stall only counts once there is a book.
  */
-export function bookGate(book: BookDetail | null, editionsLoaded: boolean, stalled: boolean): "waiting" | "ready" | "stalled" {
+export function bookGate(book: BookDetail | null, editionsLoaded: boolean, stalled: boolean, failed = false): "waiting" | "ready" | "stalled" {
   if (bookReady(book, editionsLoaded)) return "ready";
-  return book !== null && stalled ? "stalled" : "waiting";
+  return book !== null && (stalled || failed) ? "stalled" : "waiting";
 }
 
 /** How long the page waits for the parts of the book (the list of its parts and Continue) before it draws without them. */

@@ -126,7 +126,7 @@ const CONTROLS = new Set(["a", "button", "input", "select", "textarea"]);
 
 describe("an element that a view rule sizes holds nothing to press", () => {
   it("the stylesheets have view rules for these screens (so the check below is not empty)", () => {
-    expect(targetedClasses()).toEqual(expect.arrayContaining(["makeSlot", "makeRoom", "makeRoomZone", "footRoom", "skelBox", "skelZone", "addRoom", "sideSlot", "sampleRoom", "skTop"]));
+    expect(targetedClasses()).toEqual(expect.arrayContaining(["makeSlot", "makeRoom", "makeRoomZone", "footRoom", "skelBox", "skelZone", "addRoom", "sideSlot", "sampleRoom", "skTop", "skCard"]));
   });
 
   it("every element carrying such a class is aria-hidden or a data-reserve, and has no link, button or input inside it", () => {

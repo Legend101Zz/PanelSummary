@@ -4,7 +4,7 @@ import hero from "./book-hero.module.css";
 
 /**
  * The loading state of the book page, in the shape of the hero: the back link, the volume, the info column and the card under it, in the
- * same `.top` (which holds its tallest height from the first frame) and with the same speed lines behind the volume. The page shows it until
+ * same `.top` (its blocks fit inside the height the finished page has: a guest's, or the maker's for the remembered maker view) and with the same speed lines behind the volume. The page shows it until
  * the book and its editions have both answered (bookReady), then draws the whole top in one step.
  * A skeleton has no edge and no text, so it never looks like a cover with no art. The page says "Loading" to screen readers.
  */
@@ -32,12 +32,12 @@ export function BookSkeleton() {
             <Skeleton shape="line" width="45%" height={30} />
           </div>
           <div className={hero.body}>
-            <Skeleton shape="block" width="100%" height="var(--sk-card)" />
-            <Skeleton shape="line" width="60%" height={20} />
-            <Skeleton shape="line" width="30%" height={20} />
+            {/* the maker's finished book has a card here (the run summary); a guest's has the one button. The card is empty and only the remembered maker view shows it */}
+            <div className={hero.skCard} aria-hidden="true" data-reserve="book-card">
+              <Skeleton shape="block" width="100%" height="100%" />
+            </div>
             <div className={styles.skActions}>
               <Skeleton shape="block" width={222} height={56} />
-              <Skeleton shape="block" width={150} height={56} />
             </div>
           </div>
         </div>

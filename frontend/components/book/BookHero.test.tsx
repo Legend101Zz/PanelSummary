@@ -250,8 +250,24 @@ describe("the real top keeps its own height; only the skeleton holds one (book-h
     expect(css).not.toMatch(/\.burst \{[^}]*(?:left|top): 50%/);
   });
 
-  it("the skeleton's volume is that box: 286 x 500, phone 136 x 314", () => {
+  it("the skeleton's volume is that box: 286 x 500, phone 136 x 289", () => {
     expect(css).toMatch(/\.skVolume \{[^}]*width: 286px; height: 500px;/);
-    expect(css).toMatch(/\.skVolume \{ width: 136px; height: 314px; \}/);
+    expect(css).toMatch(/\.skVolume \{ width: 136px; height: 289px; \}/);
+  });
+
+  it("the skeleton's blocks fit in the hold: a guest's body is the one button, the maker's view adds the card (display and height by the view rule, on an aria-hidden reserve box)", () => {
+    const skeleton = renderToStaticMarkup(createElement(BookSkeleton));
+    const card = /<div class="[^"]*skCard[^"]*"[^>]*>/.exec(skeleton)?.[0] ?? "";
+    expect(card, "the card block carries skCard").not.toBe("");
+    expect(card).toContain('aria-hidden="true"');
+    expect(card).toContain('data-reserve="book-card"');
+    // a guest sees no card: it is display none until the remembered view is the maker's
+    expect(css).toMatch(/^\.skCard \{ display: none; \}/m);
+    expect(css).toMatch(/^:global\(html\[data-view="maker"\]\) \.skCard \{ display: block; height: \d+px; \}/m);
+    expect(css).toMatch(/@media \(max-width: 1179px\) \{[^@]*:global\(html\[data-view="maker"\]\) \.skCard \{ height: \d+px; \}/);
+    expect(css).toMatch(/@media \(max-width: 820px\) \{[^@]*:global\(html\[data-view="maker"\]\) \.skCard \{ height: \d+px; \}/);
+    // the two text lines that made the skeleton taller than any finished top are gone, and the card's height is not a variable shared with the guest
+    expect(skeleton.match(/skActions/g)).toHaveLength(1);
+    expect(skeleton).not.toMatch(/width:60%|width:30%/);
   });
 });

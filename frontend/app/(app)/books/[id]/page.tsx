@@ -75,6 +75,8 @@ export default function BookPage() {
   const [book, setBook] = useState<BookDetail | null>(null);
   const [edition, setEdition] = useState<EditionDetail | null>(null);
   const [editionsLoaded, setEditionsLoaded] = useState(false);
+  // the editions request failed (not an empty answer): the book's editions are not known, so the page says so and offers Try again
+  const [editionsFailed, setEditionsFailed] = useState(false);
   const [loadError, setLoadError] = useState<LoadError>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -130,12 +132,13 @@ export default function BookPage() {
 
   useEffect(() => {
     loadBook();
-    loadEdition().catch(() => setEditionsLoaded(true));
+    loadEdition().catch(() => setEditionsFailed(true));
     getStatus().then(setStatus);
   }, [loadBook, loadEdition]);
 
   // The page draws its top once, when the book and its editions have both answered (bookReady). A book whose editions never answer
-  // does not keep the skeleton for ever: after EDITIONS_STALL_MS it says the book could not be loaded, with Try again.
+  // does not keep the skeleton for ever: after EDITIONS_STALL_MS it says the book could not be loaded, with Try again. So does one whose
+  // editions request failed: the editions are not known, and a page drawn without them would offer Generate manga on a book that may have a manga.
   const waitingForEditions = book !== null && !editionsLoaded;
   const [stalled, setStalled] = useState(false);
   useEffect(() => {
@@ -146,7 +149,7 @@ export default function BookPage() {
     const t = setTimeout(() => setStalled(true), EDITIONS_STALL_MS);
     return () => clearTimeout(t);
   }, [waitingForEditions, stalled]); // Try again clears `stalled`, which starts the wait again
-  const gate = bookGate(book, editionsLoaded, stalled);
+  const gate = bookGate(book, editionsLoaded, stalled, editionsFailed);
 
   useEffect(() => {
     document.title = `${book?.title ?? (loadError?.kind === "notfound" ? "Book not found" : "Book")} | PanelSummary`;
@@ -232,7 +235,7 @@ export default function BookPage() {
     getBookParts(bookId)
       .then((p) => live && setParts(p))
       .catch(() => undefined)
-      .finally(() => setPartsAnswered(true));
+      .finally(() => live && setPartsAnswered(true));
     return () => {
       live = false;
     };
@@ -399,7 +402,7 @@ export default function BookPage() {
             {failure.offline ? bookOfflineLine(hints) : bookLoadErrorLine(hints)}
           </Notice>
           <div className={styles.actions}>
-            <Button variant="primary" size="md" onClick={() => { setLoadError(null); setStalled(false); loadBook(); loadEdition().catch(() => setEditionsLoaded(true)); }}>
+            <Button variant="primary" size="md" onClick={() => { setLoadError(null); setStalled(false); setEditionsFailed(false); loadBook(); loadEdition().catch(() => setEditionsFailed(true)); }}>
               Try again
             </Button>
           </div>
