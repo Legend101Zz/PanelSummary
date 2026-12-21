@@ -30,7 +30,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const H = "1299c0bd0f84fc7722eeb820"; // Happy Prince
 const C = "fa51abc2f62e287bf07874c3"; // Civil Disobedience
 const READING = "bdb96b664a9ad530bf66e4fb";
-const MIN = 60;
+const MIN = 60_000; // milliseconds
 
 /** The seeds a check can need: the plain `done` state, and `done` with the two visitor books. */
 const SEEDS = { done: ["--state", "done"], visitor: ["--state", "done", "--with-visitor-books"] };
