@@ -416,6 +416,17 @@ describe("settledBy: the page's own edition shows the run, so the check is over"
       expect(settledBy(looking(kind), e("e2", "queued", "j2"))).toBe(false);
     }
   });
+  it("Approve: a plan that was stopped meanwhile answers the question too, in the page's own edition and in a look: nothing started and nothing can", async () => {
+    const before = beforeFor("approve", { id: "e1", status: "awaiting_plan_review", job_id: "j1" });
+    for (const phase of ["looking", "none"] as const) {
+      const c = { id: 1, kind: "approve", phase, before, looks: 0 } as StartCheck;
+      expect(settledBy(c, e("e1", "cancelled", "j1"))).toBe(true);
+      expect(settledBy(c, e("e1", "awaiting_plan_review", "j1"))).toBe(false);
+    }
+    const d = deps({ fetch: async () => detail("e1", "cancelled", "j1") });
+    expect(await lookOnce({ before, looks: 0 }, d)).toEqual({ kind: "found-loaded", editionId: "e1" });
+    expect(d.apply).toHaveBeenCalledTimes(1);
+  });
   it("an edition the page could not load: it is settled when the page has it (a new-edition kind only: the others always have it)", () => {
     expect(settledBy({ id: 1, kind: "generate", phase: "loading", editionId: "e2" }, e("e2", "queued", "j2"))).toBe(true);
     expect(settledBy({ id: 1, kind: "generate", phase: "loading", editionId: "e2" }, null)).toBe(false);
@@ -458,6 +469,11 @@ describe("settleRefusal: a 409 proves only that this press started nothing", () 
   it("409 and the run cannot be loaded yet: it is running, the page says so", async () => {
     const d = deps({ list: async () => [{ id: "e2" }], fetch: async () => { throw gone; } });
     expect(await settleRefusal(409, nb, d)).toEqual({ kind: "running", editionId: "e2", loaded: false });
+  });
+  it("409 because the plan was stopped meanwhile (a Stop with no answer, another tab): the page shows the stopped plan instead of offering it again", async () => {
+    const d = deps({ fetch: async () => detail("e1", "cancelled", "j1") });
+    expect(await settleRefusal(409, beforeFor("approve", { id: "e1", status: "awaiting_plan_review", job_id: "j1" }), d)).toEqual({ kind: "running", editionId: "e1", loaded: true });
+    expect(d.apply.mock.calls[0][0].status).toBe("cancelled");
   });
   it("409 and nothing is going: the refusal stands (read once)", async () => {
     const d = deps({ fetch: async () => detail("e1", "awaiting_plan_review", "j1") });

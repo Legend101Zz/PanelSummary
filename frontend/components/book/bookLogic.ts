@@ -1,6 +1,7 @@
 // Pure logic of the book page (the control room). No React, no fetch: the page and its parts call these.
-import type { BookDetail, BookParts, BookRemaining, BookSection, GenerateBody, EditionDetail, EditionPageSummary, EditionScope, Preflight, Timings } from "../../lib/api";
-import { plural, type StopStage } from "../../lib/words";
+import { isActive, type BookDetail, type BookParts, type BookRemaining, type BookSection, type GenerateBody, type EditionDetail, type EditionPageSummary, type EditionScope, type EditionStatus, type Preflight, type Timings } from "../../lib/api";
+import { STOP_UNSURE, plural, type StopStage } from "../../lib/words";
+import { classifyFailure, type PaidKind } from "./startCheck";
 
 // ---------------------------------------------------------------------------
 // Time
@@ -325,30 +326,74 @@ export function estimateFor(scope: EditionScope | null | undefined, scopeKey: st
 // ---------------------------------------------------------------------------
 
 /**
- * Ask the server to stop a run, then reload the edition. Only a Stop the server did not accept is a failure: once it was accepted, a
- * reload that fails says nothing (the page's own poll brings the state), so the page never says "could not be stopped" of a Stop that went through.
+ * Ask the server to stop a run, then reload the edition. Only a Stop the server did not accept is a failure: `accepted` gets the server's
+ * answer, which the page shows at once (stopAnswer, afterStop), so a reload that fails takes nothing away and says nothing.
  */
-export async function stopRun(d: { cancel: () => Promise<unknown>; reload: () => Promise<unknown>; accepted: () => void }): Promise<{ kind: "stopped" } | { kind: "failed"; error: unknown }> {
+export async function stopRun(d: { cancel: () => Promise<unknown>; reload: () => Promise<unknown>; accepted: (answer: unknown) => void }): Promise<{ kind: "stopped" } | { kind: "failed"; error: unknown }> {
+  let answer: unknown;
   try {
-    await d.cancel();
+    answer = await d.cancel();
   } catch (error) {
     return { kind: "failed", error };
   }
-  d.accepted();
+  d.accepted(answer);
   try {
     await d.reload();
   } catch {
-    /* the poll brings the state */
+    /* the page already shows the server's answer to Stop */
   }
   return { kind: "stopped" };
+}
+
+/** Where the server's answer to an accepted Stop says the edition stands: stopped, or still running (it stops after the pages in progress). null: the answer does not say it. */
+export type StopAnswer = { id: string; status: EditionStatus; job_id: string | null };
+
+export function stopAnswer(answer: unknown, editionId: string): StopAnswer | null {
+  const a = answer as { id?: unknown; status?: EditionStatus; job_id?: unknown } | null | undefined;
+  if (a?.id !== editionId || !a.status || !(a.status === "cancelled" || isActive(a.status))) return null;
+  return { id: editionId, status: a.status, job_id: typeof a.job_id === "string" ? a.job_id : null };
+}
+
+/**
+ * The edition the page shows after an accepted Stop. Nothing polls a plan that waits for review, so there the page takes the state from the
+ * answer. A run that is active stays as it is: the page says that it is stopping, and its poll brings the end with the pages drawn until then
+ * (the answer has no pages, and an ended edition is not polled, so its page count would stay behind).
+ */
+export function afterStop(held: EditionDetail | null, told: StopAnswer | null): EditionDetail | null {
+  if (!held || !told || held.id !== told.id || held.status !== "awaiting_plan_review") return held;
+  const job_id = told.job_id ?? held.job_id;
+  return { ...held, status: told.status, job_id, job: job_id === held.job_id ? held.job : null };
+}
+
+/** What a Stop that failed says: that it could not be stopped only when the server said no. Without a clear answer the server may have taken it. */
+export function stopErrorText(error: unknown): string {
+  const f = classifyFailure(error);
+  return f.kind === "refused" ? actionErrorText("cancel", f.reason, f.status) : STOP_UNSURE;
 }
 
 /** The error of a Stop that failed, kept with the edition it was for. */
 export type StopError = { editionId: string; text: string };
 
-/** What the page shows of it: while that edition has not ended (a run, or a plan that waits for review). It is not wiped by a check. */
-export function stopErrorFor(error: StopError | null, edition: { id: string; status: string } | null): string | null {
-  if (!error || !edition || edition.id !== error.editionId) return null;
-  const ended = edition.status === "complete" || edition.status === "completed_with_failures" || edition.status === "failed" || edition.status === "cancelled";
-  return ended ? null : error.text;
+type StoppableEdition = Pick<EditionDetail, "id" | "status"> & { job?: { cancel_requested?: boolean } | null };
+
+/** There is nothing left to stop: the run has ended, or the server shows that it was asked to stop (a Stop that got no answer did arrive). */
+export function stopSettled(e: Omit<StoppableEdition, "id">): boolean {
+  if (e.status === "complete" || e.status === "completed_with_failures" || e.status === "failed" || e.status === "cancelled") return true;
+  return isActive(e.status) && !!e.job?.cancel_requested;
+}
+
+/** What the page shows of it: while there is something left to stop in that edition (a run, or a plan that waits for review). */
+export function stopErrorFor(error: StopError | null, edition: StoppableEdition | null): string | null {
+  return error && edition && edition.id === error.editionId && !stopSettled(edition) ? error.text : null;
+}
+
+/**
+ * The error after something happened. It belongs to the run it was about, so it ends, for good, with a paid press that goes out (the next run
+ * is another one, often in the same edition) and with an edition on the page that no longer shows it. A check is not in this list: while
+ * it holds the page no paid press goes out, and the run it finds is one the person tried to stop. That run has a new job, so the error is
+ * not tied to the job.
+ */
+export function stopErrorAfter(error: StopError | null, event: { press: PaidKind } | { edition: StoppableEdition | null }): StopError | null {
+  if ("press" in event) return null;
+  return event.edition && stopErrorFor(error, event.edition) === null ? null : error;
 }

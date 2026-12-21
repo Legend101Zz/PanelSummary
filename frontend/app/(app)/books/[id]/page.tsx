@@ -52,14 +52,19 @@ import { phoneBar } from "@/components/book/phoneBar";
 import { EDITIONS_STALL_MS, PARTS_WAIT_MS, bookGate, bookPageState, bookReady, partsReady } from "@/components/book/pageState";
 import {
   actionErrorText,
+  afterStop,
   continueBody,
   estimateFor,
   showParts,
   generateOffReason,
   limitState,
   scopeOf,
+  stopAnswer,
+  stopErrorAfter,
   stopErrorFor,
+  stopErrorText,
   stopRun,
+  stopSettled,
   usageOf,
   WHOLE_BOOK,
   type ActionKind,
@@ -115,8 +120,10 @@ export default function BookPage() {
   const [loadError, setLoadError] = useState<LoadError>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
-  // A Stop the server did not take. It is not a paid press's error: no check hides it or clears it.
+  // A Stop the server did not take. It is not a paid press's error: no check hides it or clears it. It ends with the run it was about (stopErrorAfter).
   const [stopError, setStopError] = useState<StopError | null>(null);
+  // The Stop whose answer still counts: the next Stop, a paid press and the end of its run each change this, so a late answer says nothing about another run.
+  const stopCount = useRef(0);
   // The phone bar's result line ("No new drawing found") is up for 6 s after the look, and goes when the choice changes or a press goes out.
   const [resultArmed, setResultArmed] = useState(false);
   const [pending, setPending] = useState<Pending>(null);
@@ -332,6 +339,12 @@ export default function BookPage() {
   useEffect(() => {
     if (!active) setLocalStop(false);
   }, [active]);
+  // The run a Stop was about has ended, or shows that it is stopping: its error is over, not only hidden, and so is a Stop that has no answer yet.
+  useEffect(() => {
+    if (!edition) return;
+    if (stopSettled(edition)) stopCount.current += 1;
+    setStopError((e) => stopErrorAfter(e, { edition }));
+  }, [edition]);
 
   // ---- estimate (A) and scope (6A) ------------------------------------------------
   // The estimate is the maker's: nobody who may not edit the book asks for it (the server answers them 404).
@@ -454,25 +467,39 @@ export default function BookPage() {
   }, [edition?.id, editionTotal, readableKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- actions -----------------------------------------------------------------
-  // Stop is not a paid button: it keeps this path. Only a Stop the server did not take is an error (and it keeps its own place); a Stop it took,
-  // whose reload then failed, says nothing: the poll brings the state.
+  // Stop is not a paid button: it keeps this path. Only a Stop the server did not take is an error (and it keeps its own place). A Stop it took
+  // shows at once, from the server's own answer: a run that is going says that it is stopping, and its poll brings the end; a plan that waited for
+  // review, which nothing polls, takes its new state from the answer. The reload brings the rest, and nothing is lost when it fails.
   const stopThe = async (markStopped: boolean) => {
     if (!edition) return;
     const id = edition.id;
     const mine = epoch.current;
+    const thisStop = ++stopCount.current;
+    const counts = () => epoch.current === mine && stopCount.current === thisStop;
+    // a paid press after this Stop (the stopped state offers Resume before the reload has answered) makes the reload an old answer
+    const press = checkCount.current;
+    const reloadIsOld = () => epoch.current !== mine || checkCount.current !== press;
     setPending("cancel");
     setActionError(null);
     setRefusal(null);
     setStopError(null);
     try {
-      const r = await stopRun({ cancel: () => cancelEdition(id), accepted: () => markStopped && setLocalStop(true), reload: () => loadEdition(id) });
-      if (r.kind === "failed" && epoch.current === mine) {
-        const reason = r.error instanceof Error ? r.error.message : "";
-        const code = r.error instanceof ApiError ? r.error.status : null;
-        setStopError({ editionId: id, text: actionErrorText("cancel", reason, code) });
-      }
+      const r = await stopRun({
+        cancel: () => cancelEdition(id),
+        accepted: (answer) => {
+          if (!counts()) return;
+          const told = stopAnswer(answer, id);
+          if (markStopped || isActive(told?.status)) setLocalStop(true);
+          if (!told) return;
+          // the answer says where the edition stands, so a check that asks whether a drawing started has nothing left to find out
+          changeCheck(null);
+          setEdition((held) => afterStop(held, told));
+        },
+        reload: () => loadOnce(id, { fetch: getEdition, apply: applyEdition, stale: reloadIsOld }),
+      });
+      if (r.kind === "failed" && counts()) setStopError({ editionId: id, text: stopErrorText(r.error) });
     } finally {
-      setPending(null);
+      setPending((p) => (p === "cancel" ? null : p));
     }
   };
 
@@ -492,6 +519,9 @@ export default function BookPage() {
     setActionError(null);
     setRefusal(null);
     setContinueRefusal(null);
+    // the run this press starts is another run than the one a failed Stop was about
+    stopCount.current += 1;
+    setStopError((e) => stopErrorAfter(e, { press: kind }));
     lastCountedLook.current = 0;
     if (kind === "continue") setContinuing(true);
     else setPending(kind);

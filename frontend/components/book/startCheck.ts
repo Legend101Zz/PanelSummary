@@ -120,6 +120,13 @@ export function startedSince(before: Extract<Before, { mode: "same" }>, after: {
   return after.job_id !== before.jobId || (isActive(after.status) && !isActive(before.status));
 }
 
+/**
+ * The same edition is no longer where it was at the press: a run was made or is going, or its status changed without one (the plan was
+ * stopped, by a Stop that got no answer or in another tab, so nothing started and nothing can). Both answer what the check asks, and
+ * the page shows the edition as it is now.
+ */
+export const movedOn = (before: Extract<Before, { mode: "same" }>, after: { status: EditionStatus; job_id: string | null }): boolean => startedSince(before, after) || after.status !== before.status;
+
 export interface LookDeps extends FlowDeps {
   list: () => Promise<readonly { id: string }[]>;
 }
@@ -145,7 +152,7 @@ export async function lookOnce(c: Looking, d: LookDeps): Promise<LookOutcome> {
       return d.stale() ? { kind: "stale" } : { kind: "no-answer" };
     }
     if (d.stale()) return { kind: "stale" };
-    if (startedSince(before, edition)) {
+    if (movedOn(before, edition)) {
       d.apply(edition);
       return { kind: "found-loaded", editionId: before.editionId };
     }
@@ -214,7 +221,8 @@ export type RefusalOutcome = { kind: "refusal" } | { kind: "running"; editionId:
 
 /**
  * A 409 can mean that a run is already going (a late run from an earlier press, another tab). Before the page says the press failed, it
- * reads once: a run found is drawn and the refusal is dropped; a read that answers and finds nothing leaves the refusal. Another refusal
+ * reads once: a run found is drawn and the refusal is dropped (so is it when the plan was stopped meanwhile: the page then shows that);
+ * a read that answers and finds nothing leaves the refusal. Another refusal
  * proves nothing about a run and asks nothing. A read that does not answer is "cannot tell" (unsure): a run may be going, so the page
  * looks, as after no answer, and does not state the refusal.
  */
@@ -270,7 +278,7 @@ export function settledBy(c: StartCheck | null, edition: { id: string; status: E
   if (!c || !edition) return false;
   if (c.phase === "loading") return (c.kind === "generate" || c.kind === "continue" || c.kind === "found") && edition.id === c.editionId;
   if (c.before.mode === "new") return edition.id !== c.before.newest;
-  return edition.id === c.before.editionId && startedSince(c.before, edition);
+  return edition.id === c.before.editionId && movedOn(c.before, edition);
 }
 
 /**

@@ -714,6 +714,8 @@ export const START_BAR_LOADING = "The drawing has started.";
 export const START_BAR_FOUND = "This book has a manga.";
 export const START_BAR_UNSURE = "Checking if a drawing started.";
 export const START_BAR_NONE = "No new drawing found. You can try again.";
+/** The server may have taken a Stop that got no clear answer, so this does not say that the drawing could not be stopped. It names Stop: the words of a check can be beside it. */
+export const STOP_UNSURE = "Stop got no clear answer, so the drawing may not have stopped. You can press Stop again.";
 
 /** The label of the Continue button: one section by its title, or a count. Never "Generate manga". */
 export function continueLabel(titles: string[]): string {
