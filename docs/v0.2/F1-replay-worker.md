@@ -109,7 +109,7 @@ Cancel is honoured: the call ends at once with `CANCELLED`. A dropped connection
 ## What was measured
 
 Stack on the F1 ports (web 3280, API 8180, worker 8880, MongoDB 27180, database `v02_f1`). Evidence is in
-`/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/f1/evidence/`.
+`<scratch>/v02/f1/evidence/`.
 
 | Run | Result |
 |---|---|

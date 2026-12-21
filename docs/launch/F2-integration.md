@@ -31,7 +31,7 @@ Load average at the time of the screenshots: 3.46 5.99 6.70.
 - Generate is disabled for the 34-page book. React ignores a click on a disabled button, so the refusal was reached with the preflight request blocked in the browser (button enabled, as for an older backend). The real backend answered 422 and the page showed: "Generate did not start. This book has 34 PDF pages ... Nothing was started and nothing was spent."
 - Generate was never clicked on a book inside the limits.
 
-## Screenshots (scratch dir `/Volumes/Mrigesh SSD/Book-Reel-scratch/launch/f2-impl/shots/`)
+## Screenshots (scratch dir `<scratch>/launch/f2-impl/shots/`)
 
 Prefix `before-` is the state before the frontend changes, `final-` the last state.
 - `final-ok-desktop.png`, `final-ok-phone.png`: book inside the limits (limit line, estimates, cost basis, model note).

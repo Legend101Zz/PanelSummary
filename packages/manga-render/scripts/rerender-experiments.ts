@@ -1,7 +1,10 @@
 /**
  * Re-render the real MiniMax-authored experiment pages with the current code.
  *
- *   npx tsx scripts/rerender-experiments.ts [--out <dir>] [--only <arm>-<book>] [--debug] [--tone]
+ *   SCRATCH_DIR=<dir> npx tsx scripts/rerender-experiments.ts [--out <dir>] [--only <arm>-<book>] [--debug] [--tone]
+ *
+ * The experiments folder is $EXPERIMENTS_DIR, or $SCRATCH_DIR/experiments. The output folder is
+ * --out, or $RERENDER_OUT, or <system temp>/manga-render/v2.
  *
  * Each experiment page file (`<arm dir>/page-N.json`) holds `{ spec, issues }`;
  * the cast and locations come from the book's understanding
@@ -21,10 +24,10 @@ import type { BookUnderstanding, RenderedPanel } from "../src/contracts.js";
 import { isAcceptable, renderPageDetailed } from "../src/index.js";
 import { svgToPng } from "../src/raster.js";
 import { esc, n } from "../src/svg.js";
+import { defaultOut, scratchDir } from "./scratch-dir.js";
 
-const EXPERIMENTS = process.env.EXPERIMENTS_DIR ?? "/Volumes/Mrigesh SSD/Book-Reel-scratch/experiments";
-const DEFAULT_OUT =
-  "/private/tmp/claude-501/-Users-comreton-Desktop/3b1640fe-8ce0-4ed7-b544-0b35ca3ba64d/scratchpad/render/v2";
+const EXPERIMENTS = process.env.EXPERIMENTS_DIR ?? path.join(scratchDir(), "experiments");
+const DEFAULT_OUT = defaultOut("v2");
 
 const RUNS: { arm: string; book: string }[] = [
   { arm: "G", book: "happy-prince-and-other-tales" },

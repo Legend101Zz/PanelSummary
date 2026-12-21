@@ -29,7 +29,7 @@ Tab titles: "Your shelf", "Add a book", "Settings and about", "Your book's PDF, 
 
 ## 3. Evidence
 
-All evidence is in `/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/u1/`.
+All evidence is in `<scratch>/v02/u1/`.
 
 - `shots/{screen}-{width}-{theme}.png`: `shelf`, `upload`, `welcome`, `settings`, `notfound` at 1440 and 390, light and dark. `firstrun-*` the same (taken on an empty database). `pdf-*` at 1440 and 390 (dark only). `error-*` and `loading-*` at 1440 and 390 in both themes.
 - Files with `MOCK` in the name used a Playwright request route for one request (no server, no key, error answer, a delayed answer). The page code ran as in use. They are not a live state.
@@ -103,4 +103,4 @@ Files outside the owned paths (small changes):
 - `backend/app/samples.py`, `backend/tests/test_samples.py`: `hero` in the preview and its test.
 - `frontend/lib/words.ts`: the U1 block at the end has the new copy. The note `SETTINGS_MODELS_NOTE` is higher in the file; its text changed ("The column shows what the server sends ...").
 
-Evidence is in `/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/fx1/` (`shots/`, `impeccable/`, `tools/`). Files with `MOCK` in the name used a Playwright route for one request.
+Evidence is in `<scratch>/v02/fx1/` (`shots/`, `impeccable/`, `tools/`). Files with `MOCK` in the name used a Playwright route for one request.
