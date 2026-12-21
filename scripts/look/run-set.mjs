@@ -192,18 +192,20 @@ async function main() {
     const p = runCheck(check, { rerun }).then((entry) => {
       inFlight.delete(p);
       if (check.leaves) seedNow = check.leaves;
-      finishedCount++;
       if (rerun) {
         const first = entries.get(check.name);
         entries.set(check.name, { ...first, again: entry });
+        finishedCount++;
         note(`[${finishedCount}/${total}] again alone: ${summaryLine({ ...entry, name: check.name })}`);
       } else {
         entries.set(check.name, entry);
-        note(`[${finishedCount}/${total}] ${summaryLine(entry)}`);
-        // a failure while others were running is run once more, alone, before the others behind it
+        // a failure while others were running is run once more, alone, before the others behind it (it is counted when it ends again)
         if (entry.result === "FAIL" && entry.overlap && !check.exclusive) {
+          note(`failed with others running, to run again alone: ${summaryLine(entry)}`);
           pending.unshift({ ...check, exclusive: true, rerun: true });
-          finishedCount--;
+        } else {
+          finishedCount++;
+          note(`[${finishedCount}/${total}] ${summaryLine(entry)}`);
         }
       }
       wake.resolve?.();
