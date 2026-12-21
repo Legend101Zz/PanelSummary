@@ -88,6 +88,8 @@ export function themeColorStale(pref: ThemePref, first: { id: string; content: s
 /**
  * Next.js rebuilds the theme-color metas of <head> on a client move to another page, and drops ours. This watches the head and
  * puts the choice's meta back in front, so the browser bar keeps the chosen colour on every page. Returns the stop function.
+ * It is global on purpose: the root layout mounts it once for every page, and it does nothing while the choice is System
+ * and ours is not in the head.
  */
 export function keepThemeColor(): () => void {
   if (typeof document === "undefined" || typeof MutationObserver === "undefined") return () => undefined;

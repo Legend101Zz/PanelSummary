@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { THEME_COLORS, THEME_COLOR_ID, THEME_KEY, THEME_SCRIPT, applyTheme, applyThemeColor, parseTheme, readTheme, resolveTheme, themeAttribute, themeColorStale, toggleTheme, writeTheme } from "./theme";
+import { THEME_COLORS, THEME_COLOR_ID, THEME_KEY, THEME_SCRIPT, applyTheme, applyThemeColor, keepThemeColor, parseTheme, readTheme, resolveTheme, themeAttribute, themeColorStale, toggleTheme, writeTheme } from "./theme";
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const data = { ...initial };
@@ -216,5 +216,129 @@ describe("the browser bar follows the choice", () => {
     expect(themeColorStale("system", null)).toBe(false);
     expect(themeColorStale("system", { id: "", content: "#0E1424" })).toBe(false);
     expect(themeColorStale("system", mine("#0E1424"))).toBe(true);
+  });
+
+  describe("keepThemeColor", () => {
+    type Meta = { tag: string; id: string; name: string; content: string; media?: string; remove: () => void };
+    /** A head with a MutationObserver that fires on demand: enough to see what keepThemeColor does. */
+    function setup(stored: string | null) {
+      const children: Meta[] = [];
+      const mk = (id: string, content: string, media?: string): Meta => {
+        const m: Meta = {
+          tag: "meta",
+          id,
+          name: "theme-color",
+          content,
+          media,
+          remove: () => void children.splice(children.indexOf(m), 1),
+        };
+        return m;
+      };
+      children.push(mk("", "#F4EFE3", "(prefers-color-scheme: light)"), mk("", "#0E1424", "(prefers-color-scheme: dark)"));
+      let fire: (() => void) | null = null;
+      let disconnected = 0;
+      let observed: unknown = null;
+      const head = {
+        querySelector: () => children.find((c) => c.name === "theme-color") ?? null,
+        insertBefore: (el: Meta, ref: Meta | null) => {
+          const i = ref ? children.indexOf(ref) : children.length;
+          children.splice(i < 0 ? children.length : i, 0, el);
+        },
+        get firstChild() {
+          return children[0] ?? null;
+        },
+      };
+      const document = {
+        head,
+        getElementById: (id: string) => children.find((c) => c.id === id) ?? null,
+        createElement: () => {
+          const el: Meta = {
+            tag: "meta",
+            id: "",
+            name: "",
+            content: "",
+            remove: () => void children.splice(children.indexOf(el), 1),
+          };
+          return Object.assign(el, {
+            setAttribute: (k: string, v: string) => void ((el as unknown as Record<string, string>)[k] = v),
+            getAttribute: (k: string) => (k === "content" ? el.content : null),
+          });
+        },
+      };
+      // a node's getAttribute for the content, as keepThemeColor reads it
+      for (const c of children) Object.assign(c, { getAttribute: (k: string) => (k === "content" ? c.content : null) });
+      const g = globalThis as Record<string, unknown>;
+      const saved = { document: g.document, MutationObserver: g.MutationObserver, localStorage: g.localStorage };
+      g.document = document;
+      g.localStorage = { getItem: () => stored };
+      g.MutationObserver = class {
+        constructor(cb: () => void) {
+          fire = cb;
+        }
+        observe(target: unknown) {
+          observed = target;
+        }
+        disconnect() {
+          disconnected++;
+          fire = null;
+        }
+      };
+      return {
+        children,
+        head,
+        fire: () => fire?.(),
+        disconnected: () => disconnected,
+        observed: () => observed,
+        restore: () => Object.assign(g, saved),
+        mine: () => children.find((c) => c.id === THEME_COLOR_ID),
+      };
+    }
+
+    it("puts the chosen colour back first after the head was rebuilt, and settles (no loop)", () => {
+      const t = setup("dark");
+      try {
+        const stop = keepThemeColor();
+        expect(t.observed()).toBe(t.head);
+        expect(t.children[0]).toMatchObject({ id: THEME_COLOR_ID, content: "#0E1424" });
+        // Next.js rebuilds the head's metas and drops ours
+        t.children.splice(0, t.children.length, ...t.children.filter((c) => c.id !== THEME_COLOR_ID));
+        expect(t.mine()).toBeUndefined();
+        t.fire();
+        expect(t.children[0]).toMatchObject({ id: THEME_COLOR_ID, content: "#0E1424" });
+        const n = t.children.length;
+        t.fire();
+        t.fire();
+        expect(t.children).toHaveLength(n);
+        stop();
+        expect(t.disconnected()).toBe(1);
+      } finally {
+        t.restore();
+      }
+    });
+
+    it("for System it removes ours, and leaves the two media metas", () => {
+      const t = setup("dark");
+      try {
+        keepThemeColor();
+        expect(t.mine()).toBeDefined();
+        (globalThis as { localStorage: unknown }).localStorage = { getItem: () => null };
+        t.fire();
+        expect(t.mine()).toBeUndefined();
+        expect(t.children).toHaveLength(2);
+      } finally {
+        t.restore();
+      }
+    });
+
+    it("does nothing without a document", () => {
+      const g = globalThis as Record<string, unknown>;
+      const saved = g.document;
+      delete g.document;
+      try {
+        expect(() => keepThemeColor()()).not.toThrow();
+      } finally {
+        g.document = saved;
+      }
+    });
   });
 });

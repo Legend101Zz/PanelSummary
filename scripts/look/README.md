@@ -221,6 +221,10 @@ stand, no lamp, no key column, an empty crop) fails; so does a kind of check tha
   over keeps nothing of that try, and the case runs once more in a fresh context; "could not test" twice is a FAIL. A theme that changed,
   or a reveal cleared by a press, is a FAIL at once. A MutationObserver on `<html>`, set before the click, must count exactly one change of
   `data-theme` after the reveal and 1.2 s more. `--cpu <n>` slows the CPU of that case n times; it must pass with 6.
+- Two more cases per person at the first width: a held Enter (the first press, then repeats every 33 ms for 1.5 s, with and without reduced
+  motion; the case counts the repeat keydowns in the page and fails when there were fewer than 10) must change `data-theme` exactly once; and
+  with two pages of one context (two tabs), a click on the lamp in A changes `data-theme`, the lamp's name and the browser-bar meta in B once
+  and at once (no reveal), B's next click goes back to the first theme, and A follows it.
 - `--measure` prints, for each page, the boxes of the lamp, the plate, the stand and the key column, the light ratio, and the computed
   widths of `main`, its head and the key column with its grid tracks. `--out` is where the pictures go (the 250 ms picture of each switch,
   and a picture of any page whose light check failed).

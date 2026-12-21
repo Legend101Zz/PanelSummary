@@ -3,6 +3,7 @@
 import { useRef } from "react";
 import { flushSync } from "react-dom";
 import { bulbCentre, switchTheme } from "@/lib/themeSwitch";
+import type { SwitchMode } from "@/lib/themeSwitch";
 import { useTheme } from "@/lib/useTheme";
 import { lampLabel, lampNext } from "@/lib/words";
 import { cx } from "@/components/ui";
@@ -20,6 +21,19 @@ export const SWING_KEYFRAMES: Keyframe[] = [
   { transform: "rotate(-1deg)", easing: "ease-in-out" },
   { transform: "rotate(0deg)" },
 ];
+
+/** The lamp swings only when the page animates the change. An instant switch, or a click that was ignored (null), leaves it still. */
+export function shouldSwing(mode: SwitchMode | null): boolean {
+  return mode === "reveal" || mode === "fade";
+}
+
+/**
+ * A key held down repeats keydown, and on a button each repeat of Enter would click again: the page would flip between light and
+ * dark as fast as the key repeats (with reduced motion there is no reveal to hold it back). Only the first press counts.
+ */
+export function lampKeyDown(e: { key: string; repeat: boolean; preventDefault: () => void }): void {
+  if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+}
 
 /**
  * The night lamp over the shelf, and the theme switch. Dark is night with the lamp lit; a click turns it off and daylight
@@ -43,14 +57,13 @@ export function NightLamp({ className }: { className?: string }) {
       doc: document,
       reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     });
-    // a switch that did not animate (instant, or one already under way) leaves the lamp still
-    if ((mode === "reveal" || mode === "fade") && typeof bodyRef.current?.animate === "function") {
+    if (shouldSwing(mode) && typeof bodyRef.current?.animate === "function") {
       bodyRef.current.animate(SWING_KEYFRAMES, { duration: SWING_MS });
     }
   }
 
   return (
-    <button type="button" data-lamp="" aria-label={lampLabel(resolved)} className={cx(styles.lamp, className)} onClick={onClick}>
+    <button type="button" data-lamp="" aria-label={lampLabel(resolved)} className={cx(styles.lamp, className)} onClick={onClick} onKeyDown={lampKeyDown}>
       <svg ref={bodyRef} aria-hidden="true" focusable="false" width="60" height="90" viewBox="0 0 60 90" className={styles.body}>
         <path d="M30 0 V22" className={styles.cord} />
         {/* the halo and the rays: drawn only while the lamp is lit (display from the theme token) */}

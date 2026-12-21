@@ -33,6 +33,9 @@
 // does not turn the 500 ms reveal into a false FAIL; if a press still lands after the reveal is over, nothing is kept from that try and
 // the case runs once more in a fresh context (twice "late" is a FAIL). A changed theme or a reveal cleared by a press is a FAIL at once.
 // A MutationObserver on <html>, set before the click, must count exactly one change of data-theme after the reveal and 1.2 s more.
+// A held Enter (first press, then repeats for 1.5 s, with and without reduced motion) must change data-theme exactly once. With two pages
+// of one context, a click in A changes data-theme, the lamp's name and the browser-bar meta in B once and at once, and B's next click goes
+// the right way.
 // --cpu <n> slows the CPU of that case n times (Chrome): the case must pass with it too.
 //
 // --measure prints, for each page, the boxes of the lamp, the plate, the stand and the key column, the light ratio, and the computed widths
@@ -630,6 +633,106 @@ async function switchCase(who, w, theme, tag) {
   }
 }
 
+/** Counts the changes of data-theme from the writes the observer saw (each write holds the value it replaced) and where the theme ended. */
+const themeChanges = (writes, now) => {
+  const path = [...writes, now];
+  return { n: path.slice(1).filter((v, i) => v !== path[i]).length, path: path.map((v) => v ?? "none").join(" > ") };
+};
+const WRITES_OBSERVER = () => {
+  window.__themeWrites = [];
+  new MutationObserver((recs) => {
+    for (const r of recs) window.__themeWrites.push(r.oldValue);
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"], attributeOldValue: true });
+};
+
+/**
+ * A key held down on the lamp: the first press switches the theme once, the repeats (1.5 s of them, one every 33 ms) do nothing, with
+ * and without reduced motion. Playwright sends a keydown with repeat set when the key is already down; the case counts those repeats
+ * in the page, and a run that produced none is a FAIL (nothing was tested).
+ */
+async function heldEnterCase(who, w, reduced) {
+  const tag = `lamp ${who} ${w} dark held Enter${reduced ? " reduced motion" : ""}`;
+  const ctx = await openContext(w, { theme: "dark", who, reduced: reduced ? "reduce" : "no-preference" });
+  try {
+    const page = await ctx.newPage();
+    if (!(await openShelf(page, tag, who))) return;
+    await page.evaluate(WRITES_OBSERVER);
+    await page.evaluate(() => {
+      window.__keys = { down: 0, repeats: 0 };
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        window.__keys.down++;
+        if (e.repeat) window.__keys.repeats++;
+      }, true);
+    });
+    await page.locator("button[data-lamp]").first().focus();
+    await page.keyboard.down("Enter");
+    const until = Date.now() + 1500;
+    while (Date.now() < until) {
+      await page.keyboard.down("Enter");
+      await page.waitForTimeout(33);
+    }
+    await page.keyboard.up("Enter");
+    await page.waitForTimeout(700);
+    const s = await page.evaluate(() => ({ keys: window.__keys, writes: window.__themeWrites, now: document.documentElement.getAttribute("data-theme"), name: document.querySelector("button[data-lamp]")?.getAttribute("aria-label") ?? "" }));
+    check(s.keys.repeats >= 10, `${tag}: the held key produced repeat keydowns (${s.keys.repeats} of ${s.keys.down}; at least 10, or nothing was tested)`);
+    const c = themeChanges(s.writes, s.now);
+    check(c.n === 1 && s.now === "light" && s.name === NAME.light, `${tag}: data-theme changed exactly once in 1.5 s of a held Enter (${c.n} change(s): ${c.path}; the name is "${s.name}")`);
+  } finally {
+    await ctx.close();
+  }
+}
+
+/**
+ * Two pages of one browser context (two tabs of one person): a click on the lamp in A changes data-theme, the lamp's name and the
+ * browser-bar meta in B once and at once (no reveal, no animation), and B's next click goes the right way (back to the first theme).
+ */
+async function twoTabsCase(who, w, theme) {
+  const tag = `lamp ${who} ${w} ${theme} two tabs`;
+  const next = other(theme);
+  const ctx = await openContext(w, { theme, who });
+  try {
+    const a = await ctx.newPage();
+    const b = await ctx.newPage();
+    if (!(await openShelf(a, `${tag} (A)`, who)) || !(await openShelf(b, `${tag} (B)`, who))) return;
+    await b.evaluate(WRITES_OBSERVER);
+    await a.bringToFront();
+    await a.locator("button[data-lamp]").first().click();
+    const sees = ([t, n, c]) => document.documentElement.getAttribute("data-theme") === t && document.querySelector("button[data-lamp]")?.getAttribute("aria-label") === n && (document.querySelector("meta#ps-theme-color")?.getAttribute("content") ?? "").toUpperCase() === c;
+    let followed = true;
+    try {
+      await b.waitForFunction(sees, [next, NAME[next], COLOUR[next]], { timeout: 3000 });
+    } catch {
+      followed = false;
+    }
+    const sb = await b.evaluate(() => ({ theme: document.documentElement.getAttribute("data-theme"), name: document.querySelector("button[data-lamp]")?.getAttribute("aria-label") ?? "", meta: document.querySelector("meta#ps-theme-color")?.getAttribute("content") ?? null, sw: document.documentElement.getAttribute("data-theme-switch"), anims: document.getAnimations().length, writes: window.__themeWrites }));
+    check(followed, `${tag}: a click in A changes B at once: data-theme "${sb.theme}", name "${sb.name}", meta ${sb.meta} (wanted "${next}", "${NAME[next]}", ${COLOUR[next]})`);
+    check(sb.sw === null, `${tag}: B does not reveal (data-theme-switch ${sb.sw})`);
+    const c = themeChanges(sb.writes, sb.theme);
+    check(c.n === 1, `${tag}: B's data-theme changed exactly once (${c.n} change(s): ${c.path})`);
+    // B's next click goes the right way: back to the first theme, and A follows
+    await b.bringToFront();
+    await b.locator("button[data-lamp]").first().click();
+    let back = true;
+    try {
+      await b.waitForFunction(([t, n]) => document.documentElement.getAttribute("data-theme") === t && document.querySelector("button[data-lamp]")?.getAttribute("aria-label") === n, [theme, NAME[theme]], { timeout: 3000 });
+    } catch {
+      back = false;
+    }
+    const sb2 = await b.evaluate(() => document.documentElement.getAttribute("data-theme"));
+    check(back, `${tag}: B's next click goes back to "${theme}" (B shows "${sb2}")`);
+    let aBack = true;
+    try {
+      await a.waitForFunction(([t, n]) => document.documentElement.getAttribute("data-theme") === t && document.querySelector("button[data-lamp]")?.getAttribute("aria-label") === n, [theme, NAME[theme]], { timeout: 3000 });
+    } catch {
+      aBack = false;
+    }
+    check(aBack, `${tag}: A follows B's click back to "${theme}"`);
+  } finally {
+    await ctx.close();
+  }
+}
+
 async function lampSection() {
   if (BROWSER !== "chrome") return info("the lamp checks run in Chrome only");
   const widths = [1440, 390].filter((w) => WIDTHS.includes(w));
@@ -710,6 +813,9 @@ async function lampSection() {
         }
       }
     }
+    // 4. a held Enter switches once, and every open tab follows a switch (once, with no reveal)
+    for (const reduced of [false, true]) await heldEnterCase(who, widths[0], reduced);
+    for (const theme of THEME) await twoTabsCase(who, widths[0], theme);
   }
 }
 await lampSection();

@@ -3,17 +3,31 @@
 // The React hook for the theme. The pure parts (and the blocking script) are in ./theme.ts,
 // which server components can import.
 import { useCallback, useSyncExternalStore } from "react";
-import { THEME_EVENT, applyTheme, parseTheme, readTheme, resolveTheme, toggleTheme, writeTheme } from "./theme";
+import { THEME_EVENT, THEME_KEY, applyTheme, parseTheme, readTheme, resolveTheme, toggleTheme, writeTheme } from "./theme";
 import type { ResolvedTheme, ThemePref } from "./theme";
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
-function subscribe(onChange: () => void): () => void {
+/**
+ * Another tab changed the theme (or cleared storage): this tab shows the stored theme at once, with no reveal and no swing.
+ * Without it the other tab's lamp would change its name while the page and the browser bar stayed on the old theme.
+ */
+export function followStoredTheme(e: { key: string | null }, apply: (pref: ThemePref) => void = applyTheme, read: () => ThemePref = readTheme): void {
+  if (e.key === null || e.key === THEME_KEY) apply(read());
+}
+
+// One listener for the whole tab, however many components use the theme: the first to subscribe adds it, the last to leave removes it.
+let followers = 0;
+const follow = (e: StorageEvent) => followStoredTheme(e);
+
+export function subscribeTheme(onChange: () => void): () => void {
+  if (followers++ === 0) window.addEventListener("storage", follow);
   window.addEventListener("storage", onChange);
   window.addEventListener(THEME_EVENT, onChange);
   const mq = window.matchMedia ? window.matchMedia(DARK_QUERY) : null;
   mq?.addEventListener("change", onChange);
   return () => {
+    if (--followers === 0) window.removeEventListener("storage", follow);
     window.removeEventListener("storage", onChange);
     window.removeEventListener(THEME_EVENT, onChange);
     mq?.removeEventListener("change", onChange);
@@ -38,7 +52,7 @@ export interface ThemeState {
 }
 
 export function useTheme(): ThemeState {
-  const snap = useSyncExternalStore(subscribe, snapshot, serverSnapshot);
+  const snap = useSyncExternalStore(subscribeTheme, snapshot, serverSnapshot);
   const [rawPref, rawDark] = snap.split("|");
   const pref = parseTheme(rawPref);
   const systemDark = rawDark === "1";

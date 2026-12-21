@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { LAMP, lampLabel, lampNext } from "@/lib/words";
-import { NightLamp, SWING_KEYFRAMES, SWING_MS } from "./Lamp";
+import { NightLamp, SWING_KEYFRAMES, SWING_MS, lampKeyDown, shouldSwing } from "./Lamp";
 
 const html = renderToStaticMarkup(createElement(NightLamp, {}));
 
@@ -23,8 +25,17 @@ describe("NightLamp", () => {
   });
 
   it("draws the unlit bulb as the first ellipse, which the look check measures the bulb from", () => {
-    expect(html.indexOf("<ellipse")).toBeGreaterThan(-1);
+    const first = html.match(/<ellipse\b[^>]*>/)?.[0] ?? "";
+    expect(first).toContain("bulbOff");
+    expect(first).not.toContain("bulbOn");
     expect(html.indexOf("<ellipse")).toBeGreaterThan(html.indexOf("<svg"));
+  });
+
+  it("the bulb's colour is one local property, not four literals", () => {
+    const css = readFileSync(resolve(__dirname, "Lamp.module.css"), "utf8");
+    expect(css.match(/#FFD9A0/gi)).toHaveLength(1);
+    expect(css).toMatch(/--lamp-bulb\s*:\s*#FFD9A0/i);
+    expect(css.match(/var\(--lamp-bulb\)/g)?.length).toBeGreaterThanOrEqual(4);
   });
 });
 
@@ -65,5 +76,35 @@ describe("the swing", () => {
     for (let i = 1; i < turns.length; i++) expect(turns[i]).toBeLessThan(turns[i - 1]);
     // it swings both ways
     expect(a.some((x) => x > 0) && a.some((x) => x < 0)).toBe(true);
+  });
+});
+
+describe("a held key", () => {
+  const press = (key: string, repeat: boolean) => {
+    let prevented = 0;
+    lampKeyDown({ key, repeat, preventDefault: () => void prevented++ });
+    return prevented;
+  };
+
+  it("the first press of Enter or Space goes through, a repeat of either does not", () => {
+    expect(press("Enter", false)).toBe(0);
+    expect(press(" ", false)).toBe(0);
+    expect(press("Enter", true)).toBe(1);
+    expect(press(" ", true)).toBe(1);
+  });
+
+  it("other keys are left alone, repeat or not (Tab must still move on)", () => {
+    expect(press("Tab", true)).toBe(0);
+    expect(press("ArrowRight", true)).toBe(0);
+    expect(press("a", false)).toBe(0);
+  });
+});
+
+describe("when the lamp swings", () => {
+  it("only when the page animates the change: a reveal or a fade", () => {
+    expect(shouldSwing("reveal")).toBe(true);
+    expect(shouldSwing("fade")).toBe(true);
+    expect(shouldSwing("instant")).toBe(false);
+    expect(shouldSwing(null)).toBe(false);
   });
 });
