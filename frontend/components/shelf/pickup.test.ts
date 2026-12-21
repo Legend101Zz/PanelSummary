@@ -320,9 +320,21 @@ describe("resumeAndOpen (Resume drawing; the paid call is mocked here)", () => {
     expect(go).not.toHaveBeenCalled();
   });
 
-  it("no server: says to check it", async () => {
-    const resume = vi.fn().mockRejectedValue(new ApiError("offline", 0));
-    expect(await resumeAndOpen(CANCELLED, { resume, go: vi.fn() })).toBe("Drawing could not be resumed. Check that the server is running, then try again.");
+  it("no clear answer (no server, a time-out, a server error, a request that broke): does not claim that it did not resume", async () => {
+    for (const failure of [new ApiError("offline", 0), new ApiError("Request timeout", 408), new ApiError("Bad gateway", 502), new ApiError("Service unavailable", 503), new TypeError("Failed to fetch")]) {
+      const go = vi.fn();
+      const said = await resumeAndOpen(CANCELLED, { resume: vi.fn().mockRejectedValue(failure), go });
+      expect(said).toBe("We could not confirm that the drawing resumed. Open the book to see.");
+      expect(said).not.toMatch(/could not be resumed/);
+      expect(go).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a real refusal keeps the server's sentence", async () => {
+    for (const status of [400, 403, 404, 409, 422]) {
+      const said = await resumeAndOpen(CANCELLED, { resume: vi.fn().mockRejectedValue(new ApiError("Edition not found", status)), go: vi.fn() });
+      expect(said).toBe("Drawing could not be resumed. Edition not found. Try again in a moment.");
+    }
   });
 
   it("a book with no edition never calls the server", async () => {

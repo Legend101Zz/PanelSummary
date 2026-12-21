@@ -346,7 +346,7 @@ export function ShelfLoading() {
       <ShelfHead volumes={0} loading />
       <div className={styles.standCol}>
         <StandFrame>
-          <ShelfLabel number="··" loading />
+          <ShelfLabel loading />
           <div className={stand.skRow} aria-hidden="true">
             {SKELETON.map((s, i) => (
               <span

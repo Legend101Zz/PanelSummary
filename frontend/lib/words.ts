@@ -718,6 +718,8 @@ export const START_BAR_NONE = "No new drawing found. You can try again.";
 export const NEWER_PART_SHOWN = "This book already has a newer part. It is shown now.";
 /** The server may have taken a Stop that got no clear answer, so this does not say that the drawing could not be stopped. It names Stop: the words of a check can be beside it. */
 export const STOP_UNSURE = "Stop got no clear answer, so the drawing may not have stopped. You can press Stop again.";
+/** The shelf's "Resume drawing" got no clear answer: the server may have taken it, so this does not say that it did not resume. */
+export const RESUME_UNSURE = "We could not confirm that the drawing resumed. Open the book to see.";
 
 /** The label of the Continue button: one section by its title, or a count. Never "Generate manga". */
 export function continueLabel(titles: string[]): string {
