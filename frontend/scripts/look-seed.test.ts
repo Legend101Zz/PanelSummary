@@ -1,7 +1,7 @@
 // The look scripts' seed call (scripts/look/kit.mjs `seedFixture`): a limit for each try, one more try with a printed line, a plain failure
 // after the second, and no seed at all when the script is aimed at another stack without its database. The seed program is replaced by a
 // small shell script in a temporary folder, so no database is touched.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,6 +9,43 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error a plain .mjs module, not typed
 import { cleanSeedEnv, endSeeds, errorBlock, errorText, seedFixture } from "../../scripts/look/kit.mjs";
+
+/**
+ * Is this process running? A killed process whose parent has not collected it yet is a zombie: it is dead, but `process.kill(pid, 0)` still
+ * succeeds for it. On Linux a killed child of a killed shell goes to init (or a subreaper) and stays a zombie until that one collects it,
+ * which can be a moment after the shell's own "close"; on macOS launchd collects it at once. So the state is read: "Z" (zombie) and "X"
+ * (dead) count as gone, anything else (running, sleeping, stopped) counts as alive.
+ */
+const processAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  let state = "";
+  try {
+    // /proc/<pid>/stat is "pid (comm) S ...": the state letter comes after the last ")" (the name may hold spaces and brackets)
+    state = readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\)\s+/s, "").charAt(0);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT" && existsSync("/proc/self/stat")) return false; // /proc works and the process is not in it
+    try {
+      state = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().charAt(0);
+    } catch {
+      return false; // ps finds no such process
+    }
+  }
+  return state !== "" && state !== "Z" && state !== "X";
+};
+/** Waits up to `ms` for every pid to be gone (killed, and a zombie counts as gone). Returns the pids still alive then. */
+const stillAlive = async (pids: number[], ms = 3000) => {
+  const until = Date.now() + ms;
+  let left = pids.filter(processAlive);
+  while (left.length && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 50));
+    left = left.filter(processAlive);
+  }
+  return left;
+};
 
 const roots: string[] = [];
 /** A fake repo root whose seed program is `body` (a shell script). The script gets the seed's arguments and environment. */
@@ -63,16 +100,8 @@ describe("seedFixture", () => {
     expect(q.lines[0]).toMatch(/failed: no answer in .* \(killed\); trying once more/);
     const pids = readFileSync(join(root, "apps/agent-worker/node_modules/.bin/tsx.pids"), "utf8").trim().split("\n").map(Number);
     expect(pids.length).toBeGreaterThanOrEqual(2); // a busy machine may kill a try before its shell wrote anything; each written pid is a shell or its sleep
-    for (const pid of pids) {
-      let alive = true;
-      try {
-        process.kill(pid, 0);
-      } catch {
-        alive = false;
-      }
-      expect(alive).toBe(false);
-    }
-  });
+    expect(await stillAlive(pids)).toEqual([]); // a pid that is still running after 3 s is a real survivor; a zombie is not
+  }, 20_000); // two tries of 1.5 s, then up to 3 s of waiting: more than the default 5 s, so a survivor fails the check and does not run out of time
 
   it("does not run any seed for another stack without SEED_MONGODB_URL", async () => {
     const root = fakeRoot(`touch "$0.ran"`);
@@ -95,14 +124,6 @@ describe("cleanSeedEnv", () => {
   });
 });
 
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const pidsOf = (root: string) => {
   const f = join(root, "apps/agent-worker/node_modules/.bin/tsx.pids");
@@ -113,8 +134,7 @@ const untilPids = async (root: string, n = 2) => {
   expect(pidsOf(root).length).toBeGreaterThanOrEqual(n);
 };
 const untilDead = async (pids: number[]) => {
-  for (let i = 0; i < 100 && pids.some(alive); i++) await wait(50);
-  for (const pid of pids) expect(alive(pid)).toBe(false);
+  expect(await stillAlive(pids)).toEqual([]);
 };
 const HUNG = `echo $$ >> "$0.pids"; sleep 60 & echo $! >> "$0.pids"; wait`;
 const env = () => ({ PATH: process.env.PATH, HOME: "/h", SEED_BOOKS_DIR: "/b" });
