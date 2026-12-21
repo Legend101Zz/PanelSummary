@@ -9,7 +9,7 @@ This module holds the rules that do not belong to one route:
 - the versioned understandings of a book (``book_understandings``);
 - the parts of a book as one series, and what remains after the last part.
 
-Every reason is plain words. ``ContinuationError`` carries them and the API answers 422.
+Every reason is plain words. ``ContinuationError`` carries them and the API answers 422 (409 for ``NewerPartError``).
 """
 
 from __future__ import annotations
@@ -28,6 +28,15 @@ MAX_CHAIN = 200
 
 class ContinuationError(ValueError):
     """``continue_from`` cannot be used. ``str(error)`` is the plain reason."""
+
+
+class NewerPartError(ContinuationError):
+    """``continue_from`` is not the newest edition of the book: the page that asked is behind."""
+
+
+async def newest_edition(book_id: str) -> Optional[Edition]:
+    """The one edition of a book that can be continued, and the last part of the series the pages show."""
+    return await Edition.find(Edition.book_id == book_id).sort("-created_at").first_or_none()
 
 
 def _unit_ids(source_sections: list[dict[str, Any]], units: list[dict[str, Any]], page_count: int, scope: Optional[dict[str, Any]]) -> set[str]:
@@ -122,10 +131,16 @@ async def check_continue(
 ) -> tuple[BookUnderstanding, int]:
     """Check ``continue_from`` and return the prior understanding and the first page number of the new part.
 
+    Only the newest edition of the book can be continued, whatever its state: a page opened before the next part was
+    drawn would otherwise draw that part, and pay for it, once more. (A newer part that failed or was stopped has Resume.)
+
     Raises ``ContinuationError`` with a plain reason.
     """
     if earlier.book_id != book_id:
         raise ContinuationError("The edition to continue belongs to another book.")
+    newest = await newest_edition(book_id)
+    if newest is not None and newest.id != earlier.id:
+        raise NewerPartError("This book already has a newer part. Reload the page to see it.")
     if earlier.status not in CONTINUABLE:
         raise ContinuationError("The earlier part has not finished. Continue after it is complete.")
     prior = await understanding_of_edition(earlier)
@@ -155,7 +170,7 @@ async def parts_view(book_id: str, page_count: int, sections: list[dict[str, Any
     part that no part of the series touched, in book order. ``can_continue`` is true when the newest part is
     finished with pages and something remains.
     """
-    newest = await Edition.find(Edition.book_id == book_id).sort("-created_at").first_or_none()
+    newest = await newest_edition(book_id)
     if newest is None:
         return {"book_id": book_id, "parts": [], "remaining": [], "can_continue": False, "continue_from": None}
     chain = await chain_of(newest)
