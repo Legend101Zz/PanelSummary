@@ -91,6 +91,34 @@
 .before { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; max-width: 640px; }
 .before > * { max-width: 100%; }
 .estimate { width: 100%; }
+/* the estimate box: while choosing it is always there and as tall as a filled estimate (an invisible copy sizes it), so
+   ticking a section, or switching to PDF pages, does not move what is under it; before choosing it holds nothing of its own */
+.estimateSlot { width: 100%; }
+.estimateSlotHeld { display: grid; }
+/* its height is the invisible filled estimate's (EstimateGhost), whatever the width: the real content sits on it, at the top */
+.estimateSlotHeld > * { grid-area: 1 / 1; min-width: 0; align-self: start; }
+.estimateSlotHeld > .ghost { visibility: hidden; pointer-events: none; align-self: stretch; }
+.estimateSlotHeld .estimateHold { min-height: 0; align-self: stretch; }
+/* nothing chosen: words, no number, and no look of a price */
+.estimatePick {
+  margin: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border: var(--app-border) dashed var(--app-line);
+  color: var(--app-ink2);
+  font-size: 18px;
+  font-weight: 700;
+  text-align: center;
+}
+/* the block under the box (Generate manga, Keep private): it slides by transform to its new place (flip.ts), 200 ms */
+.slide { display: flex; flex-direction: column; gap: 22px; }
+@media (max-width: 820px) { .slide { gap: 18px; } }
+/* the line that appears when a choice is made is uncovered from the top, in the same 200 ms; none of it under reduced motion */
+@keyframes reveal { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
+@media (prefers-reduced-motion: no-preference) { .reveal { animation: reveal 200ms cubic-bezier(.2, .7, .2, 1) backwards; } }
 .intro { margin: 0; font-size: 18px; line-height: 1.45; max-width: 36em; }
 .chooseGrid { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 28px; }
 .chooseLeft { flex: 1 1 400px; min-width: 0; }

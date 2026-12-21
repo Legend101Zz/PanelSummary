@@ -660,6 +660,8 @@ export const PARTS_NOTE = "Each part is read on its own, and its pages count fro
 export const CONTINUE_TITLE = "Continue with the next section";
 /** A typical estimate line of the next part, drawn invisibly while the real one loads, so the card has its height from the first frame. */
 export const CONTINUE_ESTIMATE_HOLD = "This part: about 12 to 17 pages, $0.33 to $0.87, ready in 2 to 19 min. Estimates, not a bill.";
+/** The estimate box while the chooser is open with no section picked: a word to do, never a number. */
+export const ESTIMATE_PICK = "Pick a section";
 export const CONTINUE_LEAD = "The next part keeps the same cast, the same looks and the same places as the parts before it.";
 export const CONTINUE_CHOOSE = "Choose other sections";
 export const CONTINUE_CHOOSE_DONE = "Use the next section";

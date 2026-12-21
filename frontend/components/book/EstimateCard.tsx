@@ -1,11 +1,12 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { Fragment, useRef, type ReactNode } from "react";
 import type { BookDetail, EditionScope, Preflight } from "@/lib/api";
-import { preflightLines } from "@/lib/words";
+import { ESTIMATE_PICK, preflightLines } from "@/lib/words";
 import { Button, EstimatePanel, Notice, ProblemIcon, Skeleton, TextLink, UploadIcon, formatCount } from "@/components/ui";
 import { drawsLine } from "./bookLogic";
 import { RunNote } from "./RunNote";
+import { useFlip } from "./flip";
 import styles from "./Book.module.css";
 
 /** The detail behind "How the estimate is made": the long basis text from the server, in plain words. */
@@ -13,6 +14,30 @@ function basisDetail(basis: string | undefined) {
   const text = (basis ?? "").trim();
   if (!text) return null;
   return <p>{text.replace(/^Pi catalog estimate, not a bill\.\s*/i, "These are estimates, not a bill. ")}</p>;
+}
+
+/**
+ * A filled estimate of a typical choice, drawn invisibly in the chooser's estimate box so the box is as tall as a filled
+ * estimate at every width (the labels wrap differently in the narrow column beside the chooser). It is never read or reached:
+ * hidden, aria-hidden, nothing in it takes focus. The words are only the right length; they are not an estimate of anything.
+ */
+function EstimateGhost() {
+  return (
+    <div className={styles.ghost} aria-hidden="true" data-reserve="estimate">
+      <EstimatePanel
+        className={styles.estimate}
+        tab="Estimate for your choice"
+        rows={[
+          { label: "Manga pages", value: "00 to 00 pages" },
+          { label: "Page 1 is ready in", value: "0 to 0 min" },
+          { label: "The chosen pages are ready in", value: "0 to 00 min" },
+          { label: "Cost (estimate)", value: "0.00 to 0.00" },
+        ]}
+        basis="Estimate at MiniMax-M3 rates, not a bill."
+        detail={<p>-</p>}
+      />
+    </div>
+  );
 }
 
 /**
@@ -33,6 +58,7 @@ export function EstimateCard({
   wholeBlocked,
   chooserOpen,
   keepPrivate,
+  mode,
 }: {
   book: BookDetail;
   /** undefined = not asked yet; null = no estimate for this book (the panel is hidden, Generate still works). */
@@ -48,7 +74,13 @@ export function EstimateCard({
   chooserOpen: boolean;
   /** The maker's Keep private row: under Generate (the sticky column when choosing, B3BookChoose). */
   keepPrivate?: ReactNode;
+  /** What the chooser is on (default: some sections): with nothing chosen, sections say "Pick a section", PDF pages say nothing. */
+  mode?: "whole" | "sections" | "range";
 }) {
+  // The block under the estimate box (Generate manga, Keep private, the refusal) slides to its new place when the choice changes.
+  const slideRef = useRef<HTMLDivElement>(null);
+  useFlip(slideRef, `${chooserOpen ? "choose" : "before"}|${mode ?? "sections"}|${scope === undefined ? "-" : JSON.stringify(scope)}`);
+
   const l = preflight ? preflightLines(preflight) : null;
   const scoped = scope !== null && scope !== undefined;
   const rows = l
@@ -61,7 +93,7 @@ export function EstimateCard({
     : [];
   const inside = preflight?.within_limits !== false;
 
-  const estimate =
+  const content =
     l && inside ? (
       <EstimatePanel
         className={styles.estimate}
@@ -83,6 +115,18 @@ export function EstimateCard({
           <Skeleton shape="line" width="50%" height={20} />
         </div>
       </div>
+    ) : chooserOpen && scope === undefined && (mode ?? "sections") === "sections" ? (
+      // nothing chosen yet: the box stays, with words and no number
+      <p className={styles.estimatePick}>{ESTIMATE_PICK}</p>
+    ) : null;
+  // The chooser's estimate box is always there, as tall as a filled estimate, so nothing under it moves when a choice is made.
+  // Before the chooser it is drawn only when it has something in it (the hold, the estimate or its note).
+  const estimate =
+    chooserOpen || content ? (
+      <div className={chooserOpen ? `${styles.estimateSlot} ${styles.estimateSlotHeld}` : styles.estimateSlot} data-slot="estimate">
+        {chooserOpen ? <EstimateGhost /> : null}
+        {content}
+      </div>
     ) : null;
 
   const refusalNote = refusal ? (
@@ -103,6 +147,17 @@ export function EstimateCard({
     );
   }
 
+  const below: ReactNode[] = [];
+  if (button) below.push(<Fragment key="button">{button}</Fragment>);
+  if (keepPrivate) below.push(<Fragment key="keep">{keepPrivate}</Fragment>);
+  if (wholeBlocked && !scoped)
+    below.push(
+      <p key="soft" className={styles.soft}>
+        You can still read the PDF here. <TextLink href="/upload">Add a shorter book</TextLink> or go back to <TextLink href="/">My shelf</TextLink>.
+      </p>,
+    );
+  if (refusalNote) below.push(<Fragment key="refusal">{refusalNote}</Fragment>);
+
   return (
     <>
       {wholeBlocked && limits ? (
@@ -116,15 +171,12 @@ export function EstimateCard({
         <div className={styles.chooseRight}>
           {totals}
           {estimate}
-          {scoped ? <p className={styles.drawsLine}>{drawsLine(book, scope)}</p> : null}
-          {button}
-          {keepPrivate}
-          {wholeBlocked && !scoped ? (
-            <p className={styles.soft}>
-              You can still read the PDF here. <TextLink href="/upload">Add a shorter book</TextLink> or go back to <TextLink href="/">My shelf</TextLink>.
-            </p>
+          {scoped ? <p className={`${styles.drawsLine} ${styles.reveal}`}>{drawsLine(book, scope)}</p> : null}
+          {below.length > 0 ? (
+            <div ref={slideRef} className={styles.slide} data-slide="below">
+              {below}
+            </div>
           ) : null}
-          {refusalNote}
         </div>
       </div>
     </>

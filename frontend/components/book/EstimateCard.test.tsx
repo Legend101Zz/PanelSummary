@@ -67,3 +67,62 @@ describe("the estimate card holds its own height while the estimate loads", () =
     expect(css).toMatch(/@media \(max-width: 352px\) \{[^@]*\.estimateHold \{[^}]*min-height: 301px/);
   });
 });
+
+import { ESTIMATE_PICK } from "@/lib/words";
+
+describe("the estimate box of the chooser is always there (Task 10)", () => {
+  const open = (extra: object) => renderToStaticMarkup(createElement(EstimateCard, { ...props(true), scope: undefined, wholeBlocked: false, ...extra } as never));
+  it("the chooser open with nothing picked keeps the estimate box and says what to do", () => {
+    const html = open({});
+    expect(ESTIMATE_PICK).toBe("Pick a section");
+    expect(html).toContain('data-slot="estimate"');
+    expect(html).toContain("Pick a section");
+    expect(html.indexOf('data-slot="estimate"')).toBeLessThan(html.indexOf("Generate manga"));
+  });
+  it("there is one estimate box, with no price in it, and nothing to press", () => {
+    const html = open({});
+    expect(html.match(/data-slot="estimate"/g)).toHaveLength(1);
+    const slot = /<div[^>]*data-slot="estimate"[^>]*>([\s\S]*?)<\/div>/.exec(html)![1];
+    expect(slot).not.toMatch(/\$|<(a|button|input|select|textarea)\b/);
+  });
+  it("range mode with an empty box has the box and no Pick a section", () => {
+    const html = open({ mode: "range" });
+    expect(html).toContain('data-slot="estimate"');
+    expect(html).not.toContain("Pick a section");
+  });
+  it("sections mode says it, whole book does not (it has an estimate or is loading)", () => {
+    expect(open({ mode: "sections" })).toContain("Pick a section");
+    expect(open({ mode: "whole", scope: null })).not.toContain("Pick a section");
+  });
+  it("a choice with its estimate still loading holds the box with the loading rows, not the pick words", () => {
+    const html = open({ scope: { section_ids: ["s1"] } });
+    expect(html).toContain('data-slot="estimate"');
+    expect(html).not.toContain("Pick a section");
+    expect(html).toContain("estimateHold");
+  });
+  it("a failed estimate keeps today's words inside the box", () => {
+    const html = open({ scope: { section_ids: ["s1"] }, preflight: null });
+    expect(html).toContain('data-slot="estimate"');
+    expect(html).toContain("There is no estimate for this book");
+  });
+  it("the box is not drawn before the chooser as a second reserve: before the chooser it is the one hold", () => {
+    const html = renderToStaticMarkup(createElement(EstimateCard, props(false)));
+    expect(html.match(/data-slot="estimate"/g)).toHaveLength(1);
+    expect(html.match(/data-reserve="estimate"/g)).toHaveLength(1);
+  });
+  it("the block under it (Generate manga, Keep private) is one block that slides, and the line that appears is revealed", () => {
+    const html = open({ scope: { section_ids: ["s1"] }, preflight: undefined });
+    expect(html).toContain('data-slide="below"');
+    expect(html.indexOf('data-slide="below"')).toBeLessThan(html.indexOf("Generate manga"));
+    expect(html.indexOf('data-slide="below"')).toBeLessThan(html.indexOf("data-kp"));
+    expect(html.indexOf("Draws ")).toBeLessThan(html.indexOf('data-slide="below"'));
+    expect(html.match(/Generate manga/g)).toHaveLength(1);
+  });
+  it("the css: the box holds the height of a filled estimate, the slide moves by transform only, the reveal is clip-path in 200 ms, none of it under reduced motion", () => {
+    const css = readFileSync(new URL("./Book.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.estimateSlotHeld \{[^}]*display: grid/);
+    expect(css).toMatch(/\.estimateSlotHeld > \.ghost \{[^}]*visibility: hidden/);
+    expect(css).toMatch(/@keyframes reveal \{[\s\S]*?clip-path: inset\(0 0 100% 0\)[\s\S]*?clip-path: inset\(0\)/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{[^@]*\.reveal \{[^}]*animation: reveal 200ms/);
+  });
+});

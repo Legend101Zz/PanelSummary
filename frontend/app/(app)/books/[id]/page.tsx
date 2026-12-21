@@ -37,6 +37,7 @@ import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero
 import { BookSkeleton } from "@/components/book/BookSkeleton";
 import { ChoiceTotals, ChooseSections } from "@/components/book/ChooseSections";
 import { EstimateCard, UnreadableCard } from "@/components/book/EstimateCard";
+import { useFlip } from "@/components/book/flip";
 import { PlanReview } from "@/components/book/PlanReview";
 import { PagesGrid } from "@/components/book/PagesGrid";
 import { ContinueNext, PartsList } from "@/components/book/Parts";
@@ -103,6 +104,9 @@ export default function BookPage() {
   const [continueRefusal, setContinueRefusal] = useState<string | null>(null);
   const initialReady = useRef<boolean | null>(null);
   const chose = useRef(false);
+  // The chooser opens by itself for a book over the limit; the page below slides only for what the person does (a click, a pick).
+  const [touched, setTouched] = useState(false);
+  const lowerRef = useRef<HTMLDivElement>(null);
 
   // ---- loading ---------------------------------------------------------------
   const loadBook = useCallback(async () => {
@@ -204,6 +208,7 @@ export default function BookPage() {
 
   const scope: EditionScope | null | undefined = book ? scopeOf(choice, book.page_count) : null;
   const scopeKey = JSON.stringify(scope ?? null);
+  useFlip(lowerRef, touched ? `${chooserOpen ? "choose" : "before"}|${choice.mode}|${scope === undefined ? "-" : scopeKey}` : "idle");
   useEffect(() => {
     if (!needsPreflight || scope === undefined || scope === null) return;
     let live = true;
@@ -486,6 +491,7 @@ export default function BookPage() {
 
   const openChooser = () => {
     chose.current = true;
+    setTouched(true);
     setChooserOpen(true);
     setChoice({ ...WHOLE_BOOK, mode: book.sections.length > 1 ? "sections" : "range" });
   };
@@ -522,10 +528,11 @@ export default function BookPage() {
         limits={limits}
         wholeBlocked={wholeBlocked && scope === null}
         chooserOpen={chooserOpen}
+        mode={choice.mode}
         refusal={refusal}
         keepPrivate={keepPrivate}
         button={bar.generate === "body" ? generateButton : null}
-        chooser={chooserOpen ? <ChooseSections book={book} choice={choice} onChange={setChoice} wholeBlocked={wholeBlocked} /> : null}
+        chooser={chooserOpen ? <ChooseSections book={book} choice={choice} onChange={(c) => { setTouched(true); setChoice(c); }} wholeBlocked={wholeBlocked} /> : null}
         // a phone: the live total sits in the bottom bar above Generate (2b phone), not in the body
         totals={chooserOpen && !narrow ? <ChoiceTotals book={book} choice={choice} limits={limits} /> : null}
         toggle={
@@ -626,7 +633,7 @@ export default function BookPage() {
         />
       ) : null}
 
-      <div className={styles.lower}>
+      <div className={styles.lower} ref={lowerRef}>
         <Contents bookId={bookId} book={book} edition={edition} parts={parts} canSeeSource={book.can_see_source} />
         {edition && !active && !awaiting && edition.pages_accepted + edition.pages_failed > 0 ? <About edition={edition} /> : null}
       </div>
