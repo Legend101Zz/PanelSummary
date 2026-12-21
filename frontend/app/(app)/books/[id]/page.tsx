@@ -48,7 +48,7 @@ import { VisitorBook } from "@/components/book/VisitorBook";
 import { bookView } from "@/components/shelf/views";
 import { BookNotFound } from "@/components/shelf/NotFoundScreen";
 import { phoneBar } from "@/components/book/phoneBar";
-import { EDITIONS_STALL_MS, bookGate, bookPageState, bookReady } from "@/components/book/pageState";
+import { EDITIONS_STALL_MS, PARTS_WAIT_MS, bookGate, bookPageState, bookReady, partsReady } from "@/components/book/pageState";
 import {
   actionErrorText,
   continueBody,
@@ -92,6 +92,11 @@ export default function BookPage() {
   const [localStop, setLocalStop] = useState(false);
   // D39: the parts of the book as one series, and the Continue control.
   const [parts, setParts] = useState<BookParts | null>(null);
+  // The parts arrive with the page (they grow the top): `partsAnswered` once the request answered or failed; `partsWaitedOut` if it stays silent.
+  const [partsAnswered, setPartsAnswered] = useState(false);
+  const [partsWaitedOut, setPartsWaitedOut] = useState(false);
+  // The estimate the finished run's summary compares with is asked for after the page is drawn: its row is held until it answers or fails.
+  const [resultSettled, setResultSettled] = useState(false);
   const [continuing, setContinuing] = useState(false);
   const [continueRefusal, setContinueRefusal] = useState<string | null>(null);
   const initialReady = useRef<boolean | null>(null);
@@ -224,19 +229,35 @@ export default function BookPage() {
       return;
     }
     let live = true;
-    getBookParts(bookId).then((p) => live && setParts(p));
+    getBookParts(bookId)
+      .then((p) => live && setParts(p))
+      .catch(() => undefined)
+      .finally(() => setPartsAnswered(true));
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookId, partsKey]);
+  const hasEdition = !!edition;
+  useEffect(() => {
+    if (!hasEdition || partsAnswered) return;
+    const t = setTimeout(() => setPartsWaitedOut(true), PARTS_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [hasEdition, partsAnswered]);
+  // The page is drawn once, when the book, its editions and (with an edition) its parts are here; after that it stays drawn (a new run starting
+  // asks for the parts again, and must not bring the skeleton back).
+  const revealed = useRef(false);
+  if (bookReady(book, editionsLoaded) && partsReady({ hasEdition, answered: partsAnswered, waitedOut: partsWaitedOut })) revealed.current = true;
 
   // ---- after the run ---------------------------------------------------------
   const terminalWithResult = (edition?.status === "complete" || edition?.status === "completed_with_failures") && !!book?.can_edit;
   useEffect(() => {
     if (!terminalWithResult || resultPreflight || !edition) return;
     let live = true;
-    getPreflight(bookId, edition.scope ?? null).then((p) => live && setResultPreflight(p));
+    getPreflight(bookId, edition.scope ?? null)
+      .then((p) => live && setResultPreflight(p))
+      .catch(() => undefined)
+      .finally(() => setResultSettled(true));
     return () => {
       live = false;
     };
@@ -387,7 +408,7 @@ export default function BookPage() {
     );
   }
   // Nothing of the top is drawn before both answers are here: the skeleton, then the whole top in one step.
-  if (!book || !bookReady(book, editionsLoaded)) return <BookSkeleton />;
+  if (!book || !revealed.current) return <BookSkeleton />;
 
   // ---- who is looking ------------------------------------------------------------------------------------------
   // Only the maker has the making controls. A reader gets the reader's page, and an owner who may edit but not make (cannot
@@ -532,6 +553,7 @@ export default function BookPage() {
         canRead={canRead}
         narrow={narrow}
         resultPreflight={resultPreflight}
+        resultPending={terminalWithResult && !resultSettled}
         actionError={actionError}
         pageConcurrency={pageConcurrency}
         onStop={stop}

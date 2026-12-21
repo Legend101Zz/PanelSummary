@@ -14,7 +14,7 @@ export function BookSkeleton() {
       <p className="sr-only" role="status">
         Loading the book
       </p>
-      <div className={hero.top}>
+      <div className={cx(hero.top, hero.skTop)} aria-hidden="true" data-reserve="book-top">
         {/* the back link is 44 px tall; the block is a line in the middle of that height */}
         <div className={cx(hero.back, hero.skBack)}>
           <Skeleton shape="line" width={110} height={22} />

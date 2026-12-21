@@ -65,6 +65,18 @@ export function bookGate(book: BookDetail | null, editionsLoaded: boolean, stall
   return book !== null && stalled ? "stalled" : "waiting";
 }
 
+/** How long the page waits for the parts of the book (the list of its parts and Continue) before it draws without them. */
+export const PARTS_WAIT_MS = 4000;
+
+/**
+ * The parts of the book grow the top (the parts list, Continue), so a book with an edition waits for them with the book and its
+ * editions. A request that failed counts as answered (`answered`, set by the caller), and one that stays silent stops holding the page
+ * after PARTS_WAIT_MS (`waitedOut`): the page then draws without them, as it did before.
+ */
+export function partsReady(o: { hasEdition: boolean; answered: boolean; waitedOut: boolean }): boolean {
+  return !o.hasEdition || o.answered || o.waitedOut;
+}
+
 export type BadgeTone = "plain" | "sky" | "sun" | "warn" | "ink";
 
 /**

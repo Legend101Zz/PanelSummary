@@ -75,10 +75,13 @@ export function EstimateCard({
     ) : l && !inside && scoped ? (
       <p className={styles.note}>{preflight?.blocking_reasons.join(" ")}</p>
     ) : preflight === undefined && !(chooserOpen && scope === undefined) ? (
-      <div className={styles.skRows} aria-hidden="true">
-        <Skeleton shape="line" width="60%" height={20} />
-        <Skeleton shape="line" width="80%" height={20} />
-        <Skeleton shape="line" width="50%" height={20} />
+      // the estimate panel's own height, so Generate manga and Keep private do not move when the estimate arrives
+      <div className={styles.estimateHold} aria-hidden="true" data-reserve="estimate">
+        <div className={styles.skRows}>
+          <Skeleton shape="line" width="60%" height={20} />
+          <Skeleton shape="line" width="80%" height={20} />
+          <Skeleton shape="line" width="50%" height={20} />
+        </div>
       </div>
     ) : null;
 

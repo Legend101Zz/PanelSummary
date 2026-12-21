@@ -1054,15 +1054,44 @@ function guardTargets(editionId) {
 }
 
 /** Seeds the state, opens the book page, and brings it to the state the target lives in (the chooser, the beats). */
-async function openGuarded(theme, w, h, tag, { press } = {}) {
+async function openGuarded(theme, w, h, tag, { press, hold } = {}) {
   seed(guard);
   const opened = await openPage(theme, w, h);
   const { page } = opened;
+  // the probe, before anything is pressed: the abort route covers every page of this context. A press case (c) runs it on a
+  // plain page of the app (its robots.txt, any answer), before the book page is opened.
+  if (press) {
+    await page.goto(`${WEB}/robots.txt`, { waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => {});
+    await assertRoute(page, tag);
+  }
+  if (press && hold) {
+    // A button that arrives with the page (the book page draws its top in one step, parts and all) has no moment of its own
+    // for a press to be timed from: this script would still be loading the page, and then be late. So the page's first answer
+    // (the book's editions) is held until the script is waiting for the button; `release` lets it through, the page draws, and
+    // the button's first frame is the moment the press is timed from, as a person's tap is.
+    let release = () => {};
+    const gate = new Promise((resolve) => (release = resolve));
+    await opened.ctx.route(new RegExp(`^${API.replace(/[.]/g, "\\.")}/books/${bookId}/editions(\\?.*)?$`), async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      await gate;
+      return route.fallback();
+    });
+    try {
+      const resp = await page.goto(`${WEB}/books/${bookId}`, { waitUntil: "commit", timeout: 45000 });
+      if (!resp || !resp.ok()) {
+        fail(`${tag}: the page did not load: status ${resp ? resp.status() : "none"}`);
+        return { ...opened, okLoad: false };
+      }
+    } catch (e) {
+      fail(`${tag}: the page did not load: ${String(e).slice(0, 200)}`);
+      return { ...opened, okLoad: false };
+    }
+    return { ...opened, okLoad: true, release };
+  }
   if (!(await load(page, tag))) return { ...opened, okLoad: false };
   await hideDev(page);
   await page.waitForFunction((s) => document.querySelector("main")?.getAttribute("data-state") === s, choose ? "before" : expect, { timeout: 20000 }).catch(() => {});
-  // the probe, before anything is pressed: the abort route covers this page
-  await assertRoute(page, tag);
+  if (!press) await assertRoute(page, tag);
   if (choose && !press) {
     await page.getByRole("button", { name: "Draw only part of the book" }).click();
     await page.waitForFunction(() => document.querySelector("main")?.getAttribute("data-state") === "choose", null, { timeout: 10000 }).catch(() => {});
@@ -1517,7 +1546,8 @@ if (guard) {
 
       // (c) a real press within 100 ms of the button's first appearance: refused, the line; 450 ms later: taken
       {
-        const g = await openGuarded(theme, w, h, `${tag} (c)`, { press: true });
+        const needsClick = (beatsOn && /^Draw page/.test(nm)) || choose;
+        const g = await openGuarded(theme, w, h, `${tag} (c)`, { press: true, hold: !needsClick });
         if (g.okLoad) {
           const { page } = g;
           const from = attempts.length;
@@ -1528,7 +1558,7 @@ if (guard) {
           // in the chooser it appears when the chooser opens, turned off until a section is chosen: open it and choose the
           // first section by script (free controls), as fast as the page allows, so the press comes right after it appeared
           if (choose) await page.evaluate(() => Array.from(document.querySelectorAll("main button")).find((b) => b.textContent.trim() === "Draw only part of the book")?.click());
-          const at = await page
+          const atP = page
             .waitForFunction(
               ([src, picking]) => {
                 if (picking) {
@@ -1558,6 +1588,10 @@ if (guard) {
             )
             .then((hnd) => hnd.jsonValue())
             .catch(() => null);
+          // the page's held answer goes now, with the script already waiting (see openGuarded)
+          if (g.release) g.release();
+          const at = await atP;
+          if (g.release) await hideDev(page).catch(() => {});
           if (!at) fail(`${tag} (c): the button never came where a tap can reach it`);
           else {
             await page.mouse.click(at.x, at.y);

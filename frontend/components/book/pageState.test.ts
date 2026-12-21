@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BookDetail, EditionDetail, EditionStatus, PageStatus } from "@/lib/api";
-import { bookGate, bookPageState, bookReady, stateBadge, EDITIONS_STALL_MS, type BookPageState } from "./pageState";
+import { PARTS_WAIT_MS, bookGate, bookPageState, bookReady, partsReady, stateBadge, EDITIONS_STALL_MS, type BookPageState } from "./pageState";
 
 type Ed = Pick<EditionDetail, "status" | "pages" | "page_total" | "provider_stop">;
 
@@ -147,5 +147,20 @@ describe("bookGate: what the page shows while it waits, and when a wait that doe
   it("a stall never hides a page that is ready, and never shows for a book that has not come (that has its own error)", () => {
     expect(bookGate(BOOK, true, true)).toBe("ready");
     expect(bookGate(null, false, true)).toBe("waiting");
+  });
+});
+
+describe("partsReady: the parts of the book arrive with the page, but a request that fails or is silent never holds it", () => {
+  it("a book with no edition has no parts to wait for", () => {
+    expect(partsReady({ hasEdition: false, answered: false, waitedOut: false })).toBe(true);
+  });
+  it("a book with an edition waits for its parts", () => {
+    expect(partsReady({ hasEdition: true, answered: false, waitedOut: false })).toBe(false);
+    expect(partsReady({ hasEdition: true, answered: true, waitedOut: false })).toBe(true);
+  });
+  it("a failed request counts as answered (the caller sets answered), and a silent one stops holding the page after PARTS_WAIT_MS", () => {
+    expect(partsReady({ hasEdition: true, answered: false, waitedOut: true })).toBe(true);
+    expect(PARTS_WAIT_MS).toBeGreaterThanOrEqual(2000);
+    expect(PARTS_WAIT_MS).toBeLessThan(EDITIONS_STALL_MS);
   });
 });

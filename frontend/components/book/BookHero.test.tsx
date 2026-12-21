@@ -203,10 +203,10 @@ describe("the skeleton and the hero draw the same top", () => {
     }
   });
 
-  it("both are one .top, the same element with the same class", () => {
-    const top = (html: string) => /<div class="([^"]*top[^"]*)"/.exec(html)?.[1];
-    expect(top(skeleton())).toBeTruthy();
-    expect(top(skeleton())).toBe(top(hero()));
+  it("both are one .top: the skeleton's box has the hero's own top class (and holds its height with .skTop)", () => {
+    const top = (html: string) => (/<div class="([^"]*top[^"]*)"/.exec(html)?.[1] ?? "").split(/\s+/);
+    expect(top(hero())[0]).toMatch(/top/);
+    expect(top(skeleton())[0]).toBe(top(hero())[0]);
   });
 
   it("the skeleton says Loading to a screen reader, holds no heading, link or button, and its blocks are hidden", () => {
@@ -216,26 +216,35 @@ describe("the skeleton and the hero draw the same top", () => {
   });
 });
 
-describe("the top holds its tallest height from the first frame (book-hero.module.css)", () => {
+describe("the real top keeps its own height; only the skeleton holds one (book-hero.module.css)", () => {
   const css = readFileSync(new URL("./book-hero.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  /** The min-height of `.top` inside a block that starts at `start` and runs to the first line that closes it at the same level. */
-  const topFloor = (scope: RegExp): number | null => {
-    const m = scope.exec(css);
-    return m ? Number(m[1]) : null;
-  };
+  /** Every rule `.top { ... }` (the hero's top, not .skTop) with its declarations, at any media width. */
+  const topRules = [...css.matchAll(/(?:^|[{}\s])\.top\s*\{([^}]*)\}/g)].map((m) => m[1]);
 
-  it(".top has a min-height at each of the three widths: 1180 and up, 821 to 1179, and the phone (820 and below)", () => {
-    const wide = topFloor(/^\.top \{[^}]*min-height: (\d+)px/m);
-    const mid = topFloor(/@media \(max-width: 1179px\) \{ \.top \{ min-height: (\d+)px/);
-    const phone = topFloor(/@media \(max-width: 820px\) \{[^@]*?\.top \{[^}]*min-height: (\d+)px/);
-    expect([wide, mid, phone]).toEqual([895, 1205, 1002]);
-    // the middle is the tallest (the cover and the column stack there), and every floor is taller than a guest's whole top
-    expect(mid!).toBeGreaterThanOrEqual(wide!);
+  it(".top has no min-height or height at any width (it has its natural height, so no page is padded to a tallest state)", () => {
+    expect(topRules.length).toBeGreaterThan(0);
+    for (const body of topRules) expect(body).not.toMatch(/(?:^|;|\s)(?:min-)?height\s*:/);
   });
 
-  it("the volume's box is fixed (286 x 500, phone 136 x 314) and the burst sits at fixed pixel offsets in it, never at 50%", () => {
+  it("the skeleton holds a height: a guest's by default, the maker's finished book for the remembered maker view, per breakpoint", () => {
+    expect(css).toMatch(/^\.skTop \{ min-height: \d+px; \}/m);
+    expect(css).toMatch(/^:global\(html\[data-view="maker"\]\) \.skTop \{ min-height: \d+px; \}/m);
+    expect(css).toMatch(/@media \(max-width: 1179px\) \{\s*\.skTop \{ min-height: \d+px; \}\s*:global\(html\[data-view="maker"\]\) \.skTop \{ min-height: \d+px; \}/);
+    expect(css).toMatch(/@media \(max-width: 820px\) \{[^@]*\.skTop \{ min-height: \d+px; \}\s*:global\(html\[data-view="maker"\]\) \.skTop \{ min-height: \d+px; \}/);
+  });
+
+  it("the skeleton's top is an aria-hidden box with no control in it, marked as a reserve; the real top is not", () => {
+    const skeleton = renderToStaticMarkup(createElement(BookSkeleton));
+    const box = /<div class="[^"]*skTop[^"]*"[^>]*>/.exec(skeleton)?.[0] ?? "";
+    expect(box).toContain('aria-hidden="true"');
+    expect(box).toContain('data-reserve="book-top"');
+    const hero = renderToStaticMarkup(createElement(BookHero, { book: book(), edition: null, state: "before", coverSvg: null }));
+    expect(hero).not.toContain("skTop");
+  });
+
+  it("the volume's box is fixed (286 x 500, phone 136 x 289) and the burst sits at fixed pixel offsets in it, never at 50%", () => {
     expect(css).toMatch(/\.coverWrap \{[^}]*padding: 18px 0 0 14px;[^}]*min-height: 518px/);
-    expect(css).toMatch(/@media \(max-width: 820px\) \{[^@]*\.coverWrap \{[^}]*padding: 12px 0 0 6px;[^}]*min-height: 326px/);
+    expect(css).toMatch(/@media \(max-width: 820px\) \{[^@]*\.coverWrap \{[^}]*padding: 12px 0 0 6px;[^}]*min-height: 301px/);
     expect(css).toMatch(/\n\.burst \{ left: 157px; top: 268px; \}/);
     expect(css).toMatch(/\.burst \{ left: 74px; top: 169px;/);
     expect(css).not.toMatch(/\.burst \{[^}]*(?:left|top): 50%/);

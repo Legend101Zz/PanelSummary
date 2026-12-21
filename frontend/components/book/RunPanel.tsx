@@ -78,6 +78,8 @@ export interface RunPanelProps {
   narrow: boolean;
   /** The estimate before the run, for the result. */
   resultPreflight: Preflight | null;
+  /** The estimate that the summary compares the result with has been asked for and has not answered yet: its place is held. */
+  resultPending?: boolean;
   actionError: string | null;
   pageConcurrency: number | null;
   onStop: () => void;
@@ -473,14 +475,14 @@ export function RunPanel(p: RunPanelProps) {
       {placeHint}
       {/* after the line that belongs to "Continue from page N" (the place hint), before the run summary */}
       {state === "finished" ? p.keepPrivate : null}
-      <Summary edition={e} total={total} preflight={p.resultPreflight} scope={scope} />
+      <Summary edition={e} total={total} preflight={p.resultPreflight} pending={!!p.resultPending} scope={scope} />
       {failures}
     </>
   );
 }
 
 /** The run summary (finished, B3 phone frame): what it took and cost, the pages drawn, and the estimate beside the result. */
-function Summary({ edition: e, total, preflight, scope }: { edition: EditionDetail; total: number; preflight: Preflight | null; scope: string | null }) {
+function Summary({ edition: e, total, preflight, pending, scope }: { edition: EditionDetail; total: number; preflight: Preflight | null; pending: boolean; scope: string | null }) {
   const took = tookSeconds(e);
   const first = firstPageSeconds(e);
   const cost = e.totals.cost_usd;
@@ -524,6 +526,9 @@ function Summary({ edition: e, total, preflight, scope }: { edition: EditionDeta
           </div>
           <p className={styles.soft}>The grey band is the estimate from before the run.</p>
         </Disclosure>
+      ) : took !== null && pending ? (
+        // the closed comparison is on its way (the estimate is asked for after the page is drawn): its row is held, so nothing below it moves
+        <div className={styles.resultHold} aria-hidden="true" data-reserve="result" />
       ) : null}
     </div>
   );

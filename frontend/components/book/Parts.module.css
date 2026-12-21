@@ -7,6 +7,7 @@
 .meta, .lead, .estimate, .next { margin: 0; font-size: 16px; line-height: 1.5; color: var(--app-ink2); }
 .next { color: var(--app-ink); font-size: 17px; }
 .estimate { color: var(--app-ink); }
+.estimateHold { visibility: hidden; }
 
 .list { list-style: none; margin: 0; padding: 0; border-top: 2px dotted var(--app-ink2); }
 .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; min-height: 44px; padding: 8px 0; box-sizing: border-box; border-bottom: 2px dotted var(--app-ink2); }

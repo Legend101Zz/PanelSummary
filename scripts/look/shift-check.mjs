@@ -13,6 +13,11 @@
 //   --no-reseed                   do not touch the database: measure what is seeded (a `done --with-visitor-books` seed; only the rows that
 //                                 seed holds are measured: partial, not-drawn, private and stopped, and the pages that need no state)
 //
+// On a book row it also checks the page's own height (nothing is padded to a floor): once settled, the empty space between the bottom of
+// the lowest thing the hero's .top holds (text, a control, a drawing, a block, or a painted box such as a panel; the speed lines are decoration) and the bottom of .top is
+// at most 24 px, and "Generate manga" moves at most 8 px after it is first drawn (the target is 0; the line prints the number). A row
+// fails above either, and its FAIL line names the state, the person, the width and the px.
+//
 // What a row is: (page, state, who, width, delay). For each row one warm-up load in a context of its own (not measured: it keeps the dev
 // server's compile time out of the number), then two measured loads, each in a NEW context (nothing cached). The row's value is the
 // worse of the two. A measured load: the person is signed in, localStorage["ps-view"] holds the person's own view (`maker` for the owner,
@@ -247,16 +252,74 @@ async function safety(browser, pathOf) {
   }
 }
 
+// ---------------------------------------------------------------------------- the book page's own height
+/** The book page's top has no floor: once settled, the empty space under what it holds is at most this many px. */
+const GAP_MAX = 24;
+/** "Generate manga" may move at most this many px after it is first drawn (the target is 0). */
+const GEN_MAX = 8;
+/** Watches the visible "Generate manga" button from the first frame: where it first was, and the most it ever moved. */
+const GEN_WATCH = `(() => {
+  const g = (window.__gen = { first: null, move: 0, seen: 0 });
+  const find = () => {
+    for (const b of document.querySelectorAll("button")) {
+      if (!/^Generate manga/.test((b.innerText || "").trim()) || !b.getClientRects().length) continue;
+      const cs = getComputedStyle(b);
+      if (cs.visibility === "hidden" || cs.display === "none") continue;
+      return b;
+    }
+    return null;
+  };
+  setInterval(() => {
+    const b = find();
+    if (!b) return;
+    g.seen++;
+    const y = b.getBoundingClientRect().top + (b.closest('[data-bar]') ? 0 : scrollY);
+    if (g.first === null) g.first = y;
+    else g.move = Math.max(g.move, Math.abs(y - g.first));
+  }, 16);
+})();`;
+/** In the page: the empty space between the bottom of the lowest thing the book page's .top holds and the bottom of .top. */
+function readGap() {
+  const top = Array.from(document.querySelectorAll("main *")).find((n) => typeof n.className === "string" && /(^|\s)book-hero_top__/.test(n.className));
+  if (!top) return null;
+  const bottom = top.getBoundingClientRect().bottom;
+  let lowest = top.getBoundingClientRect().top;
+  for (const el of top.querySelectorAll("*")) {
+    if (el.children.length && !(el instanceof SVGElement)) continue; // a leaf: text, a control, a drawing, a block
+    if (el.closest("svg") && el.tagName !== "svg") continue;
+    if (typeof el.className === "string" && /burst/i.test(el.className)) continue; // speed lines are decoration
+    const cs = getComputedStyle(el);
+    if (cs.visibility === "hidden" || cs.display === "none") continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    lowest = Math.max(lowest, r.bottom);
+  }
+  // a painted box (a panel, a card, a badge: a border or a background) is a thing in itself, so its own padding is not empty space
+  for (const el of top.querySelectorAll("*")) {
+    if (typeof el.className === "string" && /burst/i.test(el.className)) continue;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === "hidden" || cs.display === "none") continue;
+    const painted = (parseFloat(cs.borderBottomWidth) > 0 && cs.borderBottomStyle !== "none" && cs.borderBottomColor !== "rgba(0, 0, 0, 0)") || (cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent");
+    if (!painted) continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    lowest = Math.max(lowest, r.bottom);
+  }
+  return Math.round(bottom - lowest);
+}
+
 // ---------------------------------------------------------------------------- one load
 /** Opens `path`, reads the score after the page settled. Returns { value, sources, top } or { error }. */
 async function measure(browser, { w, h, who, delay, path, wantTop }) {
   const { ctx, page } = await openContext(browser, { w, h, who, view: viewOf(who), delay });
   try {
+    if (wantTop) await ctx.addInitScript(GEN_WATCH);
     await page.goto(`${WEB}${path}`, { waitUntil: "load", timeout: 60000 });
     await hideDev(page);
     await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
     await page.waitForTimeout(2500 + 2 * delay);
-    const got = await page.evaluate((wantTop) => {
+    const got = await page.evaluate(({ wantTop, readGapSrc }) => {
+      const readGap = new Function(`return (${readGapSrc})`)();
       const ls = window.__ls || [];
       const real = ls.filter((e) => !e.input);
       const by = new Map();
@@ -275,9 +338,10 @@ async function measure(browser, { w, h, who, delay, path, wantTop }) {
         const el = Array.from(document.querySelectorAll("main *")).find((n) => typeof n.className === "string" && /(^|\s)book-hero_top__/.test(n.className));
         top = el ? Math.round(el.getBoundingClientRect().height) : null;
       }
-      return { value: real.reduce((a, e) => a + e.v, 0), sources, top };
-    }, wantTop);
-    return { value: Math.round(got.value * 10000) / 10000, sources: got.sources, top: got.top };
+      const gen = wantTop && window.__gen && window.__gen.seen ? { first: Math.round(window.__gen.first), move: Math.round(window.__gen.move * 10) / 10 } : null;
+      return { value: real.reduce((a, e) => a + e.v, 0), sources, top, gap: wantTop ? readGap() : null, gen };
+    }, { wantTop, readGapSrc: readGap.toString() });
+    return { value: Math.round(got.value * 10000) / 10000, sources: got.sources, top: got.top, gap: got.gap, gen: got.gen };
   } catch (e) {
     return { error: String(e).slice(0, 160) };
   } finally {
@@ -398,11 +462,23 @@ try {
               continue;
             }
             const worse = loads[0].value >= loads[1].value ? loads[0] : loads[1];
-            const ok = worse.value <= MAX;
+            // the book page's own height (book rows only): no empty space under the top's last child, and "Generate manga" stays put
+            const gaps = loads.map((l) => l.gap).filter((x) => x !== null && x !== undefined);
+            const gap = gaps.length ? Math.max(...gaps) : null;
+            const moves = loads.map((l) => l.gen?.move).filter((x) => x !== undefined);
+            const genMove = moves.length ? Math.max(...moves) : null;
+            const gapBad = gap !== null && gap > GAP_MAX;
+            const genBad = genMove !== null && genMove > GEN_MAX;
+            const ok = worse.value <= MAX && !gapBad && !genBad;
             const top = worse.sources[0];
             const why = top ? (Math.abs(top.dy) >= Math.abs(top.dh) && Math.abs(top.dy) >= Math.abs(top.dx) ? `${top.n} moved ${Math.abs(top.dy)} px` : Math.abs(top.dx) >= Math.abs(top.dh) ? `${top.n} moved ${Math.abs(top.dx)} px sideways` : `${top.n} changed height by ${Math.abs(top.dh)} px`) : "";
-            say(ok, `${tag} ${worse.value.toFixed(3)}${ok ? "" : why ? ` (${why})` : ""}`);
-            results.push({ row: tag, page: r.page, state: r.state, who, w, delay, value: worse.value, loads: loads.map((l) => l.value), max: MAX, ok, sources: worse.sources, ...(r.page === "book" ? { top: worse.top } : {}) });
+            const notes = [];
+            if (worse.value > MAX && why) notes.push(why);
+            if (gapBad) notes.push(`${r.name} ${who} ${w}: ${gap} px of empty space under the top's last child, the limit is ${GAP_MAX}`);
+            if (genBad) notes.push(`${r.name} ${who} ${w}: Generate manga moved ${genMove} px after it was first drawn, the limit is ${GEN_MAX}`);
+            const info = r.page === "book" ? ` [top ${worse.top ?? "-"} px, gap ${gap ?? "-"} px${genMove !== null ? `, Generate moved ${genMove} px` : ""}]` : "";
+            say(ok, `${tag} ${worse.value.toFixed(3)}${info}${notes.length ? ` (${notes.join("; ")})` : ""}`);
+            results.push({ row: tag, page: r.page, state: r.state, who, w, delay, value: worse.value, loads: loads.map((l) => l.value), max: MAX, ok, sources: worse.sources, ...(r.page === "book" ? { top: worse.top, gap, genMove } : {}) });
           }
   }
 } catch (e) {

@@ -6,6 +6,7 @@ import {
   CONTINUE_CHOOSE,
   CONTINUE_CHOOSE_DONE,
   CONTINUE_CHOOSE_LEGEND,
+  CONTINUE_ESTIMATE_HOLD,
   CONTINUE_LEAD,
   CONTINUE_TITLE,
   PAID_AGAIN,
@@ -92,7 +93,10 @@ export function ContinueNext({
     let live = true;
     setEstimate(undefined);
     const t = setTimeout(() => {
-      getPreflight(bookId, { section_ids: key.split(",") }).then((p) => live && setEstimate(p));
+      // a failed estimate is no estimate (null): the held line then goes, it never stays as a blank
+      getPreflight(bookId, { section_ids: key.split(",") })
+        .then((p) => live && setEstimate(p))
+        .catch(() => live && setEstimate(null));
     }, 200);
     return () => {
       live = false;
@@ -146,6 +150,12 @@ export function ContinueNext({
         </p>
       ) : null}
       {estimate?.within_limits === false ? <p className={styles.estimate}>{estimate.blocking_reasons.join(" ")}</p> : null}
+      {estimate === undefined && selected.length > 0 ? (
+        // the estimate is on its way: its line is held (same words as a typical one, not drawn), so the button below does not move
+        <p className={`${styles.estimate} ${styles.estimateHold}`} aria-hidden="true" data-reserve="continue-estimate">
+          {CONTINUE_ESTIMATE_HOLD}
+        </p>
+      ) : null}
       <div className={styles.actions}>
         <PaidButton
           again={PAID_AGAIN.continueNext}

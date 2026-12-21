@@ -2,12 +2,10 @@
    with speed lines behind it, the kicker, the title, the badge and the PDF line. Desktop values first; the phone values
    (820 px and below, where the tab bar shows) in the media query at the end. */
 
-/* The top holds the tallest height it will reach, from the first frame (the skeleton is this same box): the largest .top among the six states
-   (finished, partial, stopped, private, not drawn, drawing) for the maker, the tallest person, at each width, from `shift-check.mjs --pages book`
-   (the phone at 390, the widest range at 1000, and from 1180 up at 1440). What arrives late (the estimate, the parts, the cover) then
-   grows nothing the page below it has to make room for. */
-.top { display: flex; flex-direction: column; gap: 20px; min-height: 895px; }
-@media (max-width: 1179px) { .top { min-height: 1205px; } }
+/* The real top has its natural height at every width: no floor, no padding. The page draws it once, when the book and its editions have
+   answered, and what arrives after that holds its own place (the estimate card, the run's summary, the parts). Only the skeleton holds a
+   height (.skTop, below). */
+.top { display: flex; flex-direction: column; gap: 20px; }
 .back { align-self: flex-start; }
 
 /* The hero: the volume on the left, the info column beside it. On a wide desktop the body of the state sits in the column
@@ -24,7 +22,7 @@
 }
 /* no stacking context here: the burst (z-index -1) sits in the page's (.main isolates), so it paints behind every panel,
    not over the section list or the contents box */
-/* The volume's box is fixed: 286 x 500 (phone 136 x 314) inside the padding, so a title of one line or of two does not move what is beside
+/* The volume's box is fixed: 286 x 500 (phone 136 x 289, the real volume's height) inside the padding, so a title of one line or of two does not move what is beside
    or below it. The speed lines behind it are centred at fixed pixel offsets in that box (14 + 143, 18 + 250; phone 6 + 68, 12 + 157), so
    neither their size nor their place changes when the book arrives. */
 .coverWrap { grid-area: cover; position: relative; padding: 18px 0 0 14px; min-height: 518px; box-sizing: border-box; }
@@ -188,6 +186,15 @@
 /* the loading shape of the volume (BookSkeleton) */
 .skVolume { display: block; width: 286px; height: 500px; }
 .skBack { display: flex; align-items: center; height: 44px; }
+/* The skeleton's own height, close to what most people get: a guest's top (the default), and for the remembered maker view the maker's
+   finished book. Measured from the real top (shift-check.mjs --pages book, the finished state), 1180 and up / 821 to 1179 / 820 and below.
+   The skeleton's top is an aria-hidden box with nothing to press; the real top has no such floor. */
+.skTop { min-height: 587px; }
+:global(html[data-view="maker"]) .skTop { min-height: 615px; }
+@media (max-width: 1179px) {
+  .skTop { min-height: 663px; }
+  :global(html[data-view="maker"]) .skTop { min-height: 928px; }
+}
 /* the title block is two lines of the 52 px title, the card is the first card of the body (the notice or the estimate) */
 .info { --sk-title: 112px; }
 .body { --sk-card: 210px; }
@@ -201,10 +208,10 @@
 
 /* ---- phone ---- */
 @media (max-width: 820px) {
-  .top { gap: 4px; min-height: 1002px; }
+  .top { gap: 4px; }
   .back { margin-left: -8px; }
   .hero { gap: 18px 16px; }
-  .coverWrap { padding: 12px 0 0 6px; min-height: 326px; }
+  .coverWrap { padding: 12px 0 0 6px; min-height: 301px; }
   .info { gap: 8px; padding-top: 6px; }
   /* the phone size of the title (heroTitleSize): 30 px, 24 px for a long title; it overrides the desktop size on the element */
   .title { font-size: var(--title-phone) !important; }
@@ -216,6 +223,8 @@
 
   .volume { width: 136px; gap: 6px; padding: 10px 12px 10px 28px; }
   .skVolume { width: 136px; height: 314px; }
+  .skTop { min-height: 423px; }
+  :global(html[data-view="maker"]) .skTop { min-height: 632px; }
   .info { --sk-title: 78px; }
   .body { --sk-card: 160px; }
   .vName { font-size: 15px; }

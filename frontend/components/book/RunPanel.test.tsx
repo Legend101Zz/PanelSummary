@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -335,5 +336,23 @@ describe("Keep private in the run panel (B3BookFinishedPhone, B4ShareBook)", () 
     ] as [RunState, EditionDetail][]) {
       expect(panel(state, e, { keepPrivate: KP }), state).not.toContain("data-kp");
     }
+  });
+});
+
+describe("the run's summary holds the place of its estimate comparison while the estimate is on its way", () => {
+  const done = () => edition("complete", [A, A, A], { finished_at: "2026-12-18T00:20:00Z", totals: { input_tokens: 1, output_tokens: 1, cost_usd: 0.4 } } as Partial<EditionDetail>);
+  it("pending: an aria-hidden reserve box with no control, in the summary panel", () => {
+    const html = panel("finished", done(), { resultPending: true } as Partial<RunPanelProps>);
+    const hold = /<div[^>]*data-reserve="result"[^>]*>/.exec(html)?.[0] ?? "";
+    expect(hold).toContain('aria-hidden="true"');
+    expect(html).not.toContain("The estimate and the result");
+  });
+  it("not pending and no estimate (it failed, or this is a reader): no box and no gap", () => {
+    expect(panel("finished", done(), { resultPending: false } as Partial<RunPanelProps>)).not.toContain('data-reserve="result"');
+    expect(panel("finished", done())).not.toContain('data-reserve="result"');
+  });
+  it("is as tall as the closed comparison: 44 px", () => {
+    const css = readFileSync(new URL("./Book.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.resultHold \{[^}]*min-height: 44px/);
   });
 });
