@@ -281,9 +281,9 @@ function ShelfHead({ volumes, limits, loading = false, canAdd = true }: { volume
     <header className={styles.head}>
       {loading ? (
         // no heading words before /auth/me has answered ("My shelf" is the maker's): the heading's line is held, hidden from assistive technology
-        <div aria-hidden="true" className={styles.h1} data-reserve="title">
+        <span aria-hidden="true" className={styles.h1} data-reserve="title">
           {"\u00a0"}
-        </div>
+        </span>
       ) : (
         <h1 className={styles.h1}>{shelfLabel(canAdd)}</h1>
       )}
