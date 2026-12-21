@@ -3,6 +3,7 @@ import {
   createPaidGate,
   createSampler,
   isHeldKey,
+  layoutBox,
   linePlace,
   nextSettledAt,
   PAID_GUARD_MS,
@@ -340,6 +341,34 @@ describe("translateOf: the pressed look moves a button by its shadow (a CSS tran
     expect(translateOf("")).toEqual({ x: 0, y: 0 });
     expect(translateOf("matrix(1.1, 0, 0, 1.1, 4, 4)")).toEqual({ x: 0, y: 0 });
     expect(translateOf("matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 4, 4, 0, 1)")).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe("layoutBox: only what the kit's press makes is taken out of a button's box", () => {
+  const rest = { left: 100, top: 200, width: 120, height: 48 };
+  const at = (dx: number, dy: number) => ({ ...rest, left: rest.left + dx, top: rest.top + dy });
+  it("a box offset by the full press (4, 4) gives the rest box", () => {
+    expect(layoutBox(at(4, 4), "matrix(1, 0, 0, 1, 4, 4)")).toEqual(rest);
+    expect(layoutBox(at(3, 3), "matrix(1, 0, 0, 1, 3, 3)")).toEqual(rest);
+  });
+  it("a box mid-ease (2, 2), going in or out, gives the rest box", () => {
+    expect(layoutBox(at(2, 2), "matrix(1, 0, 0, 1, 2, 2)")).toEqual(rest);
+    expect(layoutBox(at(0.31, 0.31), "matrix(1, 0, 0, 1, 0.31, 0.31)")).toEqual(rest);
+  });
+  it("a box moved 48 px with no transform is a move: it is not changed", () => {
+    expect(layoutBox(at(0, 48), "none")).toEqual(at(0, 48));
+  });
+  it("the button's own slide is a move: translateY(40px), translateX(40px), a diagonal beyond the press", () => {
+    expect(layoutBox(at(0, 40), "matrix(1, 0, 0, 1, 0, 40)")).toEqual(at(0, 40));
+    expect(layoutBox(at(40, 0), "matrix(1, 0, 0, 1, 40, 0)")).toEqual(at(40, 0));
+    expect(layoutBox(at(40, 40), "matrix(1, 0, 0, 1, 40, 40)")).toEqual(at(40, 40));
+    expect(layoutBox(at(5, 5), "matrix(1, 0, 0, 1, 5, 5)")).toEqual(at(5, 5));
+  });
+  it("a slide up or to the left is a move (the press only goes down and right)", () => {
+    expect(layoutBox(at(-4, -4), "matrix(1, 0, 0, 1, -4, -4)")).toEqual(at(-4, -4));
+  });
+  it("a scale or a turn is a move, as before", () => {
+    expect(layoutBox(at(4, 4), "matrix(1.1, 0, 0, 1.1, 4, 4)")).toEqual(at(4, 4));
   });
 });
 

@@ -118,8 +118,9 @@ export function isHeldKey(e: { key: string; repeat: boolean }): boolean {
 
 /**
  * The translation of a computed `transform` (getComputedStyle(el).transform). The kit's pressed look moves a button by its
- * shadow (`translate(4px, 4px)`, 3 px small) while it is held: that is the press itself, not a move, so the sampler takes it
- * back out. Only a pure translation is read; anything else (a scale, a turn) gives nothing back and so counts as a move.
+ * shadow (`translate(4px, 4px)`, 3 px small) while it is held, and eases it back over --app-press (70 ms) when it is let go:
+ * that is the press itself, not a move. Only a pure translation is read; anything else (a scale, a turn) gives nothing back
+ * and so counts as a move. Whether a translation is the press is `layoutBox`'s call, not this function's.
  */
 export function translateOf(transform: string): { x: number; y: number } {
   const m = /^matrix\(([^)]*)\)$/.exec(transform.trim());
@@ -128,6 +129,23 @@ export function translateOf(transform: string): { x: number; y: number } {
   if (v.length !== 6 || v.some((n) => !Number.isFinite(n))) return { x: 0, y: 0 };
   const [a, b, c, d, e, f] = v;
   return a === 1 && b === 0 && c === 0 && d === 1 ? { x: e, y: f } : { x: 0, y: 0 };
+}
+
+/** The most the kit's press moves a button, in px on each axis (Button.module.css: translate 4 px, 3 px small). */
+const PRESS_MAX = 4;
+/** Both axes of the press ease together; this much is allowed between them for the rounding of a computed value. */
+const PRESS_AXES = 0.01;
+
+/**
+ * A button's box without its pressed look: `rect` is getBoundingClientRect, `transform` is the button's own computed
+ * transform. It takes away only what the kit's press can make: a pure translation with x equal to y, from 0 to 4 px (a value
+ * in the middle of the ease, going in or out, meets this too). Anything else is left in the box, so a slide of the button's
+ * own transform (an entrance, a FLIP, a translateY) is seen as a move, and the 400 ms guard holds for it.
+ */
+export function layoutBox<T extends { left: number; top: number }>(rect: T, transform: string): T {
+  const t = translateOf(transform);
+  const press = Math.abs(t.x - t.y) <= PRESS_AXES && t.x >= 0 && t.x <= PRESS_MAX + PRESS_AXES;
+  return press ? { ...rect, left: rect.left - t.x, top: rect.top - t.y } : rect;
 }
 
 /**
@@ -157,7 +175,7 @@ export interface SamplerHost {
 
 /** A button the sampler watches. */
 export interface Watched {
-  /** The button's box in the viewport now (getBoundingClientRect, minus its pressed look), or null when it is not on the page. */
+  /** The button's box in the viewport now (getBoundingClientRect, minus the press only: see `layoutBox`), or null when it is not on the page. */
   rect(): { left: number; top: number; width: number; height: number } | null;
   /** Its clock changed: since when it has had the box it has now (null: it is not on the page). */
   settle(at: number | null): void;

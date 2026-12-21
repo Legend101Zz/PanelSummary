@@ -4,7 +4,7 @@ import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutE
 import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from "react";
 import { Button, type ButtonProps } from "./Button";
 import { cx } from "./cx";
-import { createPaidGate, createSampler, isHeldKey, linePlace, PAID_GUARD_MS, translateOf, type Gate, type Sampler, type SamplerCost, type Watched } from "./paidGuard";
+import { createPaidGate, createSampler, isHeldKey, layoutBox, linePlace, PAID_GUARD_MS, type Gate, type Sampler, type SamplerCost, type Watched } from "./paidGuard";
 import styles from "./PaidButton.module.css";
 
 // The server render (and the static tests) have no layout: the button is measured on the client only.
@@ -39,15 +39,15 @@ function sampler(): Sampler {
 /**
  * The button's box in the viewport now, or null when it is not on the page (not connected, or display: none). While it is
  * held, the kit's pressed look moves it by its shadow (Button.module.css: translate 4 px, 3 px small), and it takes 70 ms
- * (--app-press) to move back when the press ends, after :active has gone: that is the press, not a move, so the
- * button's own translation is taken back out, held or not.
+ * (--app-press) to move back when the press ends, after :active has gone: that is the press, not a move. `layoutBox` takes
+ * out that, held or not, and nothing else: any other transform of the button itself counts as a move.
  */
 function layoutRect(el: HTMLElement | null): { left: number; top: number; width: number; height: number } | null {
   if (!el || !el.isConnected) return null;
   const r = el.getBoundingClientRect();
   if (r.width === 0 && r.height === 0) return null;
-  const t = translateOf(getComputedStyle(el).transform);
-  return { left: r.left - t.x, top: r.top - t.y, width: r.width, height: r.height };
+  const { left, top, width, height } = layoutBox(r, getComputedStyle(el).transform);
+  return { left, top, width, height };
 }
 
 /** The kit Button renders the <button> itself, or (an off button with a reason) a wrapper holding it: just before the region. */
