@@ -10,7 +10,7 @@ import { SHELF_LOAD_ERROR, VISITOR, limitsSentence, shelfIntro, shelfLabel, type
 import { FirstRun } from "./FirstRun";
 import { OfflineGate } from "./OfflineGate";
 import { usePickUp } from "./PickedVolume";
-import { Plank, ShelfLabel, Stand, StandFrame } from "./Stand";
+import { BareStand, Plank, ShelfLabel, Stand, StandFrame } from "./Stand";
 import type { ShelfBook } from "./spine";
 import { useServerStatus } from "./useServerStatus";
 import { makeView, publicStand, shelfView, type LoadError } from "./views";
@@ -182,14 +182,19 @@ export function ShelfView({ books, error, limits, onRetry, onPick, pickedId = nu
           </Button>
         </div>
       ) : null}
-      <div className={cx(styles.cols, !books && styles.noStand)}>
+      <div className={styles.cols}>
         <ShelfHead volumes={books ? books.length : null} limits={limits} canAdd={canAdd} />
-        {books ? (
-          <div className={styles.standCol}>
-            <Stand books={books} onPick={onPick} outId={pickedId} addSlot={canAdd} />
-            <p className={styles.tapHint}>Tap a volume to pick it up.</p>
-          </div>
-        ) : null}
+        {/* the stand is always there: a shelf that could not load shows it bare, so the books arrive onto it and nothing else moves */}
+        <div className={styles.standCol}>
+          {books ? (
+            <>
+              <Stand books={books} onPick={onPick} outId={pickedId} addSlot={canAdd} />
+              <p className={styles.tapHint}>Tap a volume to pick it up.</p>
+            </>
+          ) : (
+            <BareStand />
+          )}
+        </div>
       </div>
     </main>
   );
@@ -227,7 +232,7 @@ export function PublicShelf({ books, error, signedIn, onRetry, onPick, pickedId 
           </Button>
         </div>
       ) : null}
-      <div className={cx(styles.cols, styles.publicCols, !books && styles.noStand)}>
+      <div className={cx(styles.cols, styles.publicCols)}>
         <header className={cx(styles.head, styles.publicHead)}>
           <h1 className={cx(styles.h1, styles.publicH1)}>{VISITOR.publicTitle}</h1>
           {signedIn ? <p className={styles.soonLine}>{VISITOR.soon}</p> : null}
@@ -245,12 +250,20 @@ export function PublicShelf({ books, error, signedIn, onRetry, onPick, pickedId 
               <kbd className={styles.kbd}>Esc</kbd>
               <span>Put it back</span>
             </div>
+          ) : !books ? (
+            // the keys' room, with nothing in it: where the title column sits above the stand (1281 to 1363 px) the stand must not move when they arrive
+            <span aria-hidden="true" className={styles.keysRoom} />
           ) : null}
         </header>
         {books && books.length > 0 ? (
           <div className={styles.standCol}>
             <Stand books={books} onPick={onPick} outId={pickedId} title={VISITOR.publicTitle} addSlot={false} plate="wide" />
             <p className={styles.tapHint}>Tap a volume to pick it up.</p>
+          </div>
+        ) : null}
+        {!books ? (
+          <div className={styles.standCol}>
+            <BareStand title={VISITOR.publicTitle} plate="wide" />
           </div>
         ) : null}
         {books && books.length === 0 ? (
@@ -293,18 +306,21 @@ function ShelfHead({ volumes, limits, loading = false, canAdd = true }: { volume
       )}
       {loading ? (
         <>
-          <Skeleton shape="block" width="90%" height={18} className={styles.introSk} />
-          <Skeleton shape="block" width="70%" height={18} className={styles.introSk} />
+          <div aria-hidden="true" className={styles.introSk}>
+            <Skeleton shape="block" width="90%" height={18} />
+            <Skeleton shape="block" width="70%" height={18} />
+          </div>
           <Skeleton shape="block" width="100%" className={styles.limitsSk} />
         </>
       ) : (
         <>
-          {known ? <p className={styles.intro}>{shelfIntro(volumes)}</p> : null}
+          {known ? <p className={styles.intro}>{shelfIntro(volumes)}</p> : volumes === null ? <span aria-hidden="true" className={styles.introRoom} /> : null}
           <p className={styles.limitsLine}>{limitsSentence(limits)}</p>
         </>
       )}
-      {loading ? (
+      {loading || volumes === null ? (
         // the room of the maker's button, with nothing in it: no link, no word. The stylesheet shows it for the remembered maker view only.
+        // A shelf that could not load holds it too, so the page does not rearrange when Try again works.
         <span aria-hidden="true" className={styles.addRoom} data-reserve="add" />
       ) : known && canAdd ? (
         <Button href="/upload" variant="secondary" size="lg" iconStart={<UploadIcon size={20} />} className={styles.addButton}>
@@ -351,7 +367,7 @@ export function ShelfLoading() {
         <ShelfHead volumes={0} loading />
         <div className={styles.standCol}>
           <StandFrame>
-            <ShelfLabel number="··" loading />
+            <ShelfLabel number="··" />
             <div className={stand.skRow} aria-hidden="true">
               {SKELETON.map((s, i) => (
                 <span

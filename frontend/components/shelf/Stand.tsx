@@ -33,13 +33,36 @@ export function Plank() {
 }
 
 /** "01 Made by you" on its plate, at the frame's padding. The title is "Public manga" on the stand a reader sees. */
-export function ShelfLabel({ id, number = "01", loading = false, title = "Made by you" }: { id?: string; number?: string; loading?: boolean; title?: string }) {
+export function ShelfLabel({ id, number = "01", title = "Made by you" }: { id?: string; number?: string; title?: string }) {
   return (
-    <div className={loading ? styles.skLabel : styles.labelWrap} data-plate-row="">
-      <ChapterLabel number={number} id={id} size={loading ? 18 : 22}>
+    <div className={styles.labelWrap} data-plate-row="">
+      <ChapterLabel number={number} id={id} size={22}>
         {title}
       </ChapterLabel>
     </div>
+  );
+}
+
+/**
+ * The stand of a shelf that could not load: the same wall, plate, plank and lamp, with nothing on it (no book, no Add a book slot,
+ * no bookend, no "Room for more"), so that when Try again works the books arrive onto it and nothing else moves. Its one row holds
+ * a blank spine's height, which gives the plank the place it has under the books. The section is hidden from assistive technology:
+ * it holds nothing to read; the lamp stays.
+ */
+export function BareStand({ title, plate = "always" }: { title?: string; plate?: PlateShows }) {
+  return (
+    <StandFrame plate={plate}>
+      <section aria-hidden="true" className={styles.section}>
+        <ShelfLabel title={title} />
+        <div className={styles.shelf}>
+          <div aria-hidden="true" className={styles.planks} />
+          <div aria-hidden="true" className={cx(styles.plank, styles.lastPlank)} />
+          <div className={styles.row}>
+            <span className={styles.bare} />
+          </div>
+        </div>
+      </section>
+    </StandFrame>
   );
 }
 

@@ -47,6 +47,27 @@ describe("ShelfView when the shelf could not be loaded", () => {
     expect(html).not.toContain("Move along the shelf");
   });
 
+  it("the stand is drawn under the error with no books on it, so the books arrive onto it (the page does not rearrange)", () => {
+    for (const offline of [true, false]) {
+      const html = unescape(view(null, { message: SHELF_LOAD_ERROR, offline }));
+      expect(html.match(/data-stand=/g)).toHaveLength(1);
+      expect(html).toContain('data-plate="always"');
+      expect(html).toContain("Made by you");
+      expect(html.match(/data-lamp=""/g)).toHaveLength(1);
+      // nothing to pick, add or read on it: no book, no Add a book slot, no Room for more, no bookend, no key hints, no count
+      expect(html).not.toContain("data-stop");
+      expect(html).not.toContain("Add a book");
+      expect(html).not.toContain("Room for more");
+      expect(html).not.toContain("Tap a volume");
+      expect(html).not.toContain("Move along the shelf");
+      // the error words and Try again come first in the page, before the title column and the stand
+      expect(html.indexOf("Try again")).toBeLessThan(html.indexOf("<h1"));
+      expect(html.indexOf("<h1")).toBeLessThan(html.indexOf("data-stand="));
+      // the stand is the same one: its section is hidden from assistive technology while it holds nothing
+      expect(html).toMatch(/<section aria-hidden="true"/);
+    }
+  });
+
   it("books already on the shelf stay, with their count, under the offline band", () => {
     const html = unescape(view([BOOK], { message: SHELF_LOAD_ERROR, offline: true }));
     expect(html).toContain("1 volume made by you.");
@@ -123,6 +144,17 @@ describe("PublicShelf: the shelf of a person who cannot make manga", () => {
   it("no word of making anywhere on it", () => {
     const html = shelf([reader(BOOK), stopped]);
     expect(html).not.toMatch(/Resume drawing|Generate manga|Retry failed pages|Start drawing|Make your own manga/);
+  });
+
+  it("the public shelf that could not load draws the same stand with no books on it", () => {
+    for (const html of [shelf(null, false, { message: SHELF_LOAD_ERROR, offline: false }), shelf(null, true, { message: SHELF_LOAD_ERROR, offline: true })]) {
+      expect(html.match(/data-stand=/g)).toHaveLength(1);
+      expect(html).toContain('data-plate="wide"');
+      expect(html.match(/data-lamp=""/g)).toHaveLength(1);
+      expect(html).not.toContain("data-stop");
+      expect(html).not.toContain("Room for more");
+      expect(html).not.toContain("No manga to read yet.");
+    }
   });
 
   it("the load error still shows, with the offline band when the server cannot be reached", () => {

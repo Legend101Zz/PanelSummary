@@ -274,7 +274,7 @@ press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped
 `guard-reading`, `guard-cost`, `scroll-review`, `scroll-choose`), `edge`, `shots`, `bc-partial`, `bc-before`, `bc-choose`, `line-choose`,
 `line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `settings`, `errors`, `visitor` and `shelf`. (`line-choose` is the twelfth guard run. `upload-send` is
 `upload-check.mjs --upload`, which lets the upload through; it runs only when named with `--only`, and needs `LOOK_PDF`. `shelf` is
-`shelf-check.mjs` in Chrome; it runs only when named while the lamp, the wall and the key hints are still being built, and a later task turns it on.) They run in that order.
+`shelf-check.mjs --require-lamp` in Chrome.) They run in that order.
 
 - **What runs together.** A check that reseeds (`shift`, the guard runs, `edge`), lets a write through (`upload-send`) or reads the page frame
   by frame (`slide-choose`: it can fail falsely when frames are lost on a busy machine) always runs alone: nothing else runs while it does.
