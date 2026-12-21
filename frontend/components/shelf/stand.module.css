@@ -13,10 +13,11 @@
   /* The lamp and its light share one place, --lamp-at (measured from the stand's padding box). The lamp hangs at --lamp-x, but never
      over the plate: its centre is at least the plate's inline end (--plate-end, measured on the longest title) plus half its width
      plus 12 px from the start, and always 8 px inside the end. --bulb-y is the bulb's centre below the top of the stand. */
-  --lamp-half: 30px;
+  --lamp-w: 60px;
+  --lamp-half: calc(var(--lamp-w) / 2);
   --lamp-x: 50%;
-  --plate-end: 314px;
-  --bulb-y: 58px;
+  --plate-end: 314px; /* the end of "Public manga", the longest title, from the start of the stand */
+  --bulb-y: calc(var(--lamp-w) * 58 / 60);
   --lamp-min: calc(var(--plate-end) + var(--lamp-half) + 12px);
   --lamp-at: clamp(var(--lamp-min), var(--lamp-x), calc(100% - var(--lamp-half) - 8px));
 
@@ -48,10 +49,10 @@
   background: var(--app-lamp);
   -webkit-mask-image:
     conic-gradient(from 180deg at var(--lamp-at) var(--bulb-y), #000 0 27deg, transparent 43deg 317deg, #000 333deg 360deg),
-    radial-gradient(circle at var(--lamp-at) var(--bulb-y), #000 0, rgba(0, 0, 0, 0.75) 110px, rgba(0, 0, 0, 0.3) 320px, transparent 620px);
+    radial-gradient(circle at var(--lamp-at) var(--bulb-y), #000 0, rgba(0, 0, 0, 0.72) 100px, rgba(0, 0, 0, 0.2) 280px, transparent 560px);
   mask-image:
     conic-gradient(from 180deg at var(--lamp-at) var(--bulb-y), #000 0 27deg, transparent 43deg 317deg, #000 333deg 360deg),
-    radial-gradient(circle at var(--lamp-at) var(--bulb-y), #000 0, rgba(0, 0, 0, 0.75) 110px, rgba(0, 0, 0, 0.3) 320px, transparent 620px);
+    radial-gradient(circle at var(--lamp-at) var(--bulb-y), #000 0, rgba(0, 0, 0, 0.72) 100px, rgba(0, 0, 0, 0.2) 280px, transparent 560px);
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
 }
@@ -217,8 +218,10 @@
   }
   .stand {
     --lamp-x: 84%;
-    --plate-end: 250px;
+    --plate-end: 248px;
   }
+  /* the public shelf shows no plate on a phone (its h1 says the same), so the lamp has nothing to keep clear of */
+  .stand[data-plate="wide"] { --plate-end: 0px; }
   .labelWrap { padding: 14px 8px 0; }
   /* ChapterLabel writes its size inline: the phone sizes are 18 (shelf) and 16 (skeleton). */
   .labelWrap > * { font-size: 18px !important; }
@@ -242,4 +245,9 @@
 
   .phoneOnly { display: revert; }
   .deskOnly { display: none; }
+}
+
+/* A narrow phone: the lamp draws smaller, so it clears the plate and the upright (--lamp-w sets its width, --lamp-half follows). */
+@media (max-width: 400px) {
+  .stand { --lamp-w: 50px; }
 }
