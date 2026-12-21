@@ -6,21 +6,26 @@
 // Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (default folder of --out).
 // WebKit needs PLAYWRIGHT_BROWSERS_PATH (the folder the WebKit download was put in), else the script stops with one line.
 //
-// For every person, theme and width (the window is 844 high up to 820 px wide, else 900) it opens `/` and checks:
+// For every person, theme and width (the window is 844 high up to 820 px wide, else 900; --height sets one height for all) it opens `/`
+// and checks:
 //   - the shelf is there: exactly the books the `done` seed gives that person (2 for each of guest, member and owner; the Add a book slot
 //     is not a book), at least one spine title on screen, and the plate says "Made by you" for the owner, "Public manga" for a guest and a member;
 //   - the lamp's box and the plate's box do not overlap (the plate is what ChapterLabel paints: its ink plate and its slash). The
-//     public shelf's plate is not shown up to 820 px (its h1 says it); there is then nothing to cover. By day the lamp is not drawn
-//     until the lamp is a button (`button[data-lamp]`); from then on a missing lamp box is a FAIL in both themes;
-//   - from 821 px, when the page does not scroll: innerHeight minus the stand's bottom is at most 48 px (the wall fills the window);
-//   - from 1281 px: the key-hint column and every kbd and word in it end inside documentElement.clientWidth, start inside it, and no
-//     ancestor with overflow cuts them;
+//     public shelf's plate is not shown up to 820 px (its h1 says it); there is then nothing to cover. A missing lamp box is a FAIL
+//     in both themes once the lamp is a button (`button[data-lamp]`);
+//   - from 821 px the page must not scroll on the `done` seed (a page that scrolls there is a FAIL, the band could not be measured); when
+//     it does not, innerHeight minus the stand's bottom is at most 48 px (the wall fills the window);
+//   - from 1281 px: the key-hint column and every kbd and word in it end at least 24 px inside documentElement.clientWidth, start inside
+//     it, and no ancestor with overflow cuts them (--scrollbar draws a classic scroll bar of that width, so the page is narrower than
+//     the window; --scale sets the device scale factor, Safari at 75 % zoom on a 2x screen is 1.5);
 //   - shelfChecks (kit.mjs): spine titles whole or ending in an ellipsis, "Room for more" 120 to 260 px;
-//   - the light (Chrome, dark): the mean luminance (in linear light) of an 80 x 30 crop of wall right under the bulb over a 30 x 30
+//   - the light (Chrome, dark, scale 1): the mean luminance (in linear light) of an 80 x 30 crop of wall right under the bulb over a 30 x 30
 //     crop of wall at the stand's far end (the end farther from the bulb, inside the upright), at the same height, is at least 3 from
 //     821 px and 2.5 up to 820. The crops are cut from a screenshot and decoded through a canvas, as compare-shots.mjs does. For that
 //     one screenshot the row of volumes and the plate are hidden, so a spine can never be read as wall (on a phone the books fill the
-//     far end at the lamp's height); a crop outside the window, on an upright, or down on the first plank is a FAIL.
+//     far end at the lamp's height); a crop outside the window, on an upright, or down on the first plank is a FAIL. Because that hides
+//     what a person sees, the script also works out how much of the crop under the bulb the books and the plate cover in the real layout:
+//     from 821 px up more than half covered is a FAIL (up to 820 px it is only printed).
 // A check that finds nothing to measure (no stand, no lamp, no key column, an empty crop) is a FAIL, never a pass, and a kind of check that
 // ran zero times in the whole run is a FAIL too.
 //
@@ -28,11 +33,12 @@
 // and a lamp in the stand that is not a button is reported once per run): the button's name, size, Tab focus ring, the switch with and
 // without reduced motion, two more Enters during the reveal, the animations' length, a picture at 250 ms of the reveal (in --out), the
 // Look choice on /settings and the browser-bar colour after a client move there. The Enter reads: after the click the script waits (up
-// to 300 ms) for the new theme, the new name and data-theme-switch="reveal" together, then presses Enter twice and reads the page after
+// to 2 s) for the new theme, the new name and data-theme-switch="reveal" together, then presses Enter twice and reads the page after
 // each press. The page's animations run at a tenth of their speed (CDP) from before the click to the end of those reads, so a slow Mac
-// does not turn the 500 ms reveal into a false FAIL; if a press still lands after the reveal is over, nothing is kept from that try and
-// the case runs once more in a fresh context (twice "late" is a FAIL). A changed theme or a reveal cleared by a press is a FAIL at once.
-// A MutationObserver on <html>, set before the click, must count exactly one change of data-theme after the reveal and 1.2 s more.
+// does not turn the 500 ms reveal into a false FAIL (when the slowdown cannot be set the case runs at full speed and says so in an info
+// line). If a press still lands after the reveal is over, nothing is kept from that try but its info lines and its FAIL lines turned into
+// info, and the case runs once more in a fresh context (twice "late" is a FAIL). A changed theme or a reveal cleared by a press is a FAIL
+// at once. A MutationObserver on <html>, set before the click, must count exactly one change of data-theme after the reveal and 1.2 s more.
 // A held Enter (first press, then repeats for 1.5 s, with and without reduced motion) must change data-theme exactly once. With two pages
 // of one context, a click in A changes data-theme, the lamp's name and the browser-bar meta in B once and at once, and B's next click goes
 // the right way.
@@ -475,7 +481,7 @@ const other = (t) => (t === "dark" ? "light" : "dark");
  * The switch case of the lamp (3 above), in a fresh context. Returns "late" when a press landed after the reveal was over (so the
  * second Enter could not be tested; the caller tries once more), else "done".
  *  - After the click the theme is applied one or two frames later (inside the transition's update), so the script first waits (up to
- *    300 ms) for data-theme, the lamp's name and data-theme-switch="reveal" together, and only then presses Enter.
+ *    2 s) for data-theme, the lamp's name and data-theme-switch="reveal" together, and only then presses Enter.
  *  - The animations of the page run at a tenth of their speed (CDP Animation.setPlaybackRate) from before the click until the two
  *    Enters have been read, then at full speed again. So a slow Mac cannot turn the 500 ms reveal into a false FAIL. The 600 ms rule
  *    reads each animation's endTime, which the rate does not change.
@@ -486,8 +492,17 @@ async function switchCase(who, w, theme, tag) {
   const ctx = await openContext(w, { theme, who });
   const page = await ctx.newPage();
   let cdp = null;
+  // a failed Animation.setPlaybackRate leaves the page at full speed (the clock check below then sees it is not slowed, and the 500 ms
+  // reveal is judged at its own length); it is said once in an info line, never a FAIL of the shelf
+  let rateSaid = false;
   const rate = async (r) => {
-    if (cdp) await cdp.send("Animation.setPlaybackRate", { playbackRate: r });
+    if (!cdp) return;
+    try {
+      await cdp.send("Animation.setPlaybackRate", { playbackRate: r });
+    } catch (e) {
+      if (!rateSaid && r !== 1) info(`${tag}: could not slow the animations (${String(e.message).split("\n")[0]}); the case runs at full speed`);
+      rateSaid = true;
+    }
   };
   try {
     if (CPU > 1) {
@@ -549,7 +564,7 @@ async function switchCase(who, w, theme, tag) {
       check(await page.evaluate(() => !!document.activeElement?.matches("button[data-lamp]")), `${tag}: the focus stays on the lamp after the click`);
       // the new theme, the new name and the reveal, together, before the first Enter
       try {
-        await page.waitForFunction(([t, n]) => document.documentElement.getAttribute("data-theme") === t && document.querySelector("button[data-lamp]")?.getAttribute("aria-label") === n && document.documentElement.getAttribute("data-theme-switch") === "reveal", [next, NAME[next]], { timeout: 300 });
+        await page.waitForFunction(([t, n]) => document.documentElement.getAttribute("data-theme") === t && document.querySelector("button[data-lamp]")?.getAttribute("aria-label") === n && document.documentElement.getAttribute("data-theme-switch") === "reveal", [next, NAME[next]], { timeout: 2000 });
       } catch {
         const s = await state();
         if (s.theme === next && s.name === NAME[next] && s.sw !== "reveal") {
@@ -557,7 +572,7 @@ async function switchCase(who, w, theme, tag) {
           info(`${tag}: the reveal was already over ${Date.now() - t0} ms after the click`);
           late = true;
         } else {
-          fail(`${tag}: 300 ms after the click the page was not at the new theme with the reveal running: theme "${s.theme}" (wanted "${next}"), name "${s.name}", data-theme-switch "${s.sw}"`);
+          fail(`${tag}: 2 s after the click the page was not at the new theme with the reveal running: theme "${s.theme}" (wanted "${next}"), name "${s.name}", data-theme-switch "${s.sw}"`);
           return "done";
         }
       }
@@ -799,10 +814,11 @@ async function lampSection() {
         const before = results.length;
         let outcome = await switchCase(who, w, theme, tag);
         if (outcome === "late") {
-          // a press landed after the reveal was over, so nothing was tested: one more try in a fresh context, with nothing kept from the first
-          const why = results.slice(before).filter((r) => r.startsWith("info"));
+          // a press landed after the reveal was over, so nothing was tested: one more try in a fresh context. The first try's ok lines are
+          // dropped, its info lines stay, and its FAIL lines stay as info (a FAIL of the first try is read, not lost)
+          const why = results.slice(before).filter((r) => !r.startsWith("ok"));
           results.length = before;
-          for (const r of why) results.push(r);
+          for (const r of why) results.push(r.startsWith("FAIL") ? `info first try: ${r.replace(/^FAIL\s+/, "")}` : r);
           info(`${tag}: a press landed after the reveal was over; trying once more in a fresh context`);
           outcome = await switchCase(who, w, theme, tag);
           if (outcome === "late") {

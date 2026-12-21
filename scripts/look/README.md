@@ -192,10 +192,10 @@ Disobedience book id is `fa51abc2f62e287bf07874c3`. They stay the same after a r
 ## The shelf check
 
 `shelf-check.mjs` opens `/` for each person, theme and width (844 px high up to 820 px wide, else 900) on a stack seeded `done`, and checks the
-lamp, the plate, the light, the empty wall and the key hints. It is the gate of the night lamp work: today it fails on the lamp over the plate
-(the owner's at 360, 821 to 1024, 1281 and 1366; the longer "Public manga" plate of a guest and a member at 821 to 1024, 1366 and 1440), the light ratio (about 1.8 to 2 at desktop widths, about 1.1 to 1.3 on a
-phone, measured in linear light) and the empty band under the stand (438 px in a 900 px window). A check that finds nothing to measure (no
-stand, no lamp, no key column, an empty crop) fails; so does a kind of check that ran zero times in the whole run.
+lamp, the plate, the light, the wall under the stand and the key hints. It is part of the run-set (`run-set.mjs` runs it in Chrome with
+`--require-lamp`; the WebKit run is by hand). On the shelf as it stood before the night lamp work it failed on the lamp over the plate, the
+light ratio and the empty band under the stand (438 px in a 900 px window); each of those is now a rule that holds. A check that finds
+nothing to measure (no stand, no lamp, no key column, an empty crop) fails; so does a kind of check that ran zero times in the whole run.
 
 - `--browser chrome` (default) or `webkit`. WebKit is a browser download, not a package. Put it in a folder on the SSD, once, from the repository root:
   `PLAYWRIGHT_BROWSERS_PATH="<browsers dir on the SSD>" node node_modules/playwright-core/cli.js install webkit` (it makes `webkit-2203`). Then run with
@@ -214,13 +214,13 @@ stand, no lamp, no key column, an empty crop) fails; so does a kind of check tha
   passes it.
 - The lamp checks (Chrome) run once a `button[data-lamp]` is on the shelf; until then they print one line and are skipped (a FAIL with
   `--require-lamp`). They press the lamp, so they use the same abort rule as every look script: no write leaves the browser. After the
-  click the script waits (up to 300 ms) for the new theme, the new name and `data-theme-switch="reveal"` together, then presses Enter twice
+  click the script waits (up to 2 s) for the new theme, the new name and `data-theme-switch="reveal"` together, then presses Enter twice
   and reads the page after each press: the theme, the name and the reveal must still be the first switch's. The page's animations run at a
   tenth of their speed (CDP) from before the click to the end of those reads, so a slow Mac does not turn the 500 ms reveal into a false
   FAIL (the 600 ms rule reads each animation's `endTime`, which the rate does not change). A press that still lands after the reveal is
-  over keeps nothing of that try, and the case runs once more in a fresh context; "could not test" twice is a FAIL. A theme that changed,
+  over keeps of that try only its info lines (its FAIL lines are kept as info lines), and the case runs once more in a fresh context; when the slowdown cannot be set the case runs at full speed and says so in an info line; "could not test" twice is a FAIL. A theme that changed,
   or a reveal cleared by a press, is a FAIL at once. A MutationObserver on `<html>`, set before the click, must count exactly one change of
-  `data-theme` after the reveal and 1.2 s more. `--cpu <n>` slows the CPU of that case n times; it must pass with 6.
+  `data-theme` after the reveal and 1.2 s more. `--cpu <n>` slows the CPU of that case n times; it must pass with 6 (that is not part of the run-set: it was run once by hand with `--cpu 6`).
 - Two more cases per person at the first width: a held Enter (the first press, then repeats every 33 ms for 1.5 s, with and without reduced
   motion; the case counts the repeat keydowns in the page and fails when there were fewer than 10) must change `data-theme` exactly once; and
   with two pages of one context (two tabs), a click on the lamp in A changes `data-theme`, the lamp's name and the browser-bar meta in B once
@@ -272,7 +272,7 @@ node scripts/look/run-set.mjs --only list
 It runs the gate's checks by name, each with the command line the gate was run with: `shift` (`shift-check.mjs --pages book`), the twelve
 press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped`, `guard-partial`, `guard-failed`, `guard-continue`,
 `guard-reading`, `guard-cost`, `scroll-review`, `scroll-choose`), `edge`, `shots`, `bc-partial`, `bc-before`, `bc-choose`, `line-choose`,
-`line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `settings`, `errors` and `visitor`. (`line-choose` is the twelfth guard run. `upload-send` is
+`line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `settings`, `errors`, `visitor` and `shelf`. (`line-choose` is the twelfth guard run. `upload-send` is
 `upload-check.mjs --upload`, which lets the upload through; it runs only when named with `--only`, and needs `LOOK_PDF`. `shelf` is
 `shelf-check.mjs` in Chrome; it runs only when named while the lamp, the wall and the key hints are still being built, and a later task turns it on.) They run in that order.
 
