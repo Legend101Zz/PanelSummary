@@ -375,6 +375,26 @@ describe("spineTitleFit (a thin spine steps the title's size down before it cuts
     }
   });
 
+  it("an empty or blank title is shown as nothing, at the full size", () => {
+    expect(fit("", 8)).toEqual({ text: "", size: 16 });
+    expect(fit("   ", 8)).toEqual({ text: "", size: 16 });
+    expect(fit("", 8, true)).toEqual({ text: "", size: 14 });
+  });
+
+  it("a CJK title and an emoji title never go under 14 px and are never emptied", () => {
+    // the 0.72 em advance is a Latin estimate (an upright CJK character is about 1 em), so a long CJK word with no spaces can be clipped
+    // by the box without an ellipsis: this is how it was at 16 px, and it is no worse in kind at 14 px
+    for (const title of ["吾輩は猫である 名前はまだ無い", "吾輩は猫である", "🌸🌸🌸 🌸🌸🌸 🌸🌸🌸 🌸🌸🌸", "📚", "Café 📚 Naïve"]) {
+      for (const pages of [4, 8, 18, 40]) {
+        const sized = fit(title, pages);
+        expect(sized.size).toBeGreaterThanOrEqual(14);
+        expect(sized.size).toBeLessThanOrEqual(16);
+        expect(sized.text.length).toBeGreaterThan(0);
+        expect(sized.text === title.trim().split(/\s+/).join(" ") || sized.text.endsWith("…")).toBe(true);
+      }
+    }
+  });
+
   it("the room at a smaller size has more columns and more characters per column, and 16 is the room as before", () => {
     const b = thin(8);
     expect(spineTitleRoom(b, false, true, 16)).toEqual(spineTitleRoom(b, false, true));

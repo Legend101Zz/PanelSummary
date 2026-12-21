@@ -260,6 +260,19 @@ describe("the author line and the spine title", () => {
     expect(attr(buttonTag(html), "aria-label")).toContain(longTitle);
   });
 
+  it("the stepped-down size is a custom property the stylesheet reads from 821 px up, never an inline font size (a phone's first paint is 14 px)", () => {
+    const html = render(book({ title: "Stopped Pages" }, edition("complete", 12, 12)));
+    const tag = /<span[^>]*data-part="title"[^>]*>/.exec(html)?.[0] ?? "";
+    expect(tag).toMatch(/--title-size:\s*15px/);
+    expect(tag).not.toMatch(/font-size/);
+    const css = readFileSync(new URL("./volume.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const wide = /@media\s*\(min-width:\s*821px\)\s*\{([\s\S]*?\n\})/.exec(css)?.[1] ?? "";
+    expect(wide).toMatch(/\.title\s*\{[^}]*font-size:\s*var\(--title-size,\s*16px\)/);
+    // the base rule and the phone rule keep their own sizes
+    expect(css).toMatch(/\.title\s*\{[^}]*font-family[^}]*font-size:\s*16px/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*820px\)\s*\{[\s\S]*\.title\s*\{\s*font-size:\s*14px/);
+  });
+
   it("the title never breaks inside a word", () => {
     const css = readFileSync(new URL("./volume.module.css", import.meta.url), "utf8");
     const title = /\.title\s*\{([^}]*font-family[^}]*)\}/.exec(css)?.[1] ?? "";

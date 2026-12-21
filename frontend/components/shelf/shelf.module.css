@@ -21,9 +21,6 @@
   align-items: stretch;
   gap: 32px;
 }
-/* the shelf could not be loaded: the title and the limits at the start (no stand beside them) */
-.cols.noStand { flex: none; flex-direction: column; }
-.noStand > * { flex: none; }
 /* a column that holds the stand: the stand grows with it (from 821 px .cols stretches this to the window's height) */
 .standCol { flex: 999 1 600px; min-width: 0; display: flex; flex-direction: column; }
 .standCol > [data-stand] { flex: 1 0 auto; }
@@ -54,6 +51,8 @@
 :global(html[data-view="maker"]) .addRoom { display: block; min-height: 56px; }
 /* the loading view: a block stands for the limits line (two lines), so what is under it does not move when the line arrives */
 .head .limitsSk { height: 46px; }
+/* the loading view's two intro lines: one box, so its height can follow the real intro's (see the 821 to 1280 block) */
+.introSk { display: flex; flex-direction: column; gap: 18px; }
 .keys { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px 12px; font-size: 16px; color: var(--app-ink2); }
 .keyPair { display: flex; gap: 4px; }
 .kbd {
@@ -74,6 +73,10 @@
   color: var(--app-ink);
 }
 .tapHint { display: none; }
+/* A shelf that could not load keeps the room of what is not there yet, as empty boxes (no words), so the books arrive onto the same
+   page: the line of the intro (up to 1160 px it wraps to two lines, then one), and the key hints of the public title column where it
+   sits above the stand (1281 to 1363 px). They show nowhere else: beside the stand or on a phone nothing under them moves. */
+.introRoom, .keysRoom { display: none; }
 
 .block { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 70ch; }
 .block > :first-child { align-self: stretch; }
@@ -110,11 +113,25 @@
   .head .addButton, .head .addRoom { grid-column: 2; grid-row: 1 / span 3; }
   .h1 { font-size: 40px; }
   .head .keys { display: none; }
+  /* The intro is 18 px lines at 1.45 and the limits 16 px lines at 1.45: two lines each at the narrow end, one each from 1025 px (intro)
+     and 1100 px (limits), measured on the fixture shelf. The loading view and a shelf that could not load hold the same heights. */
+  .head .introRoom { display: block; min-height: 52.2px; }
+  .head .introSk { height: 52.2px; gap: 8px; overflow: hidden; }
+  .head .limitsSk { height: 46.4px; }
+}
+@media (min-width: 1025px) and (max-width: 1280px) {
+  .head .introRoom { min-height: 26.1px; }
+  .head .introSk { height: 26.1px; }
+  .head .introSk > :nth-child(2) { display: none; }
+}
+@media (min-width: 1100px) and (max-width: 1280px) {
+  .head .limitsSk { height: 23.2px; }
 }
 /* the public shelf's title column is wider (420 px): up to 1363 px it takes the top line on its own, as the others do to 1280 */
 @media (min-width: 1281px) and (max-width: 1363px) {
   .publicCols { flex-direction: column; }
   .publicCols > .head { flex: none; }
+  .publicCols > .head .keysRoom { display: block; min-height: 112px; }
   .publicCols > .standCol { flex: 1 0 auto; }
 }
 
@@ -131,7 +148,7 @@
   .head .introSk { display: none; }
   .head .soonLine { order: 3; flex: 1 1 100%; font-size: 16px; padding-bottom: 10px; }
   .head .limitsLine { order: 3; flex: 1 1 100%; padding-bottom: 10px; }
-  .head .limitsSk { order: 3; flex: 1 1 100%; height: 40px; margin-bottom: 10px; }
+  .head .limitsSk { order: 3; flex: 1 1 100%; height: 46.4px; margin-bottom: 10px; }
   .head .addButton { min-height: 44px; padding: 0 14px; font-size: 16px; box-shadow: 3px 3px 0 var(--app-shadow); }
   .head .addRoom { width: 144.2px; }
   :global(html[data-view="maker"]) .addRoom { min-height: 44px; }

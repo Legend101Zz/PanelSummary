@@ -110,6 +110,9 @@
 .row.row > .room { margin-top: calc(var(--add-row-h) - var(--spine-h)); }
 .plank.lastPlank { position: absolute; right: 0; bottom: 0; left: 0; z-index: 0; }
 
+/* the bare stand's one blank spine (a shelf that could not load): the height of a book, nothing to see, so the plank is where it is under the books */
+.bare { flex: none; display: block; width: 0; height: var(--spine-h); }
+
 /* The Add a book slot and the bookend stay together at the end of the shelf. */
 .end { flex: none; display: flex; align-items: flex-end; height: var(--spine-h); }
 .bookend {
@@ -191,12 +194,11 @@
 }
 
 /* ---- the loading skeleton (B12): flat blocks with a sheen, the shelf's widths stepping down in height ---- */
-.skLabel { margin: 10px 0 0 10px; }
 .skRow {
   display: flex;
   align-items: flex-end;
   gap: 6px;
-  height: 296px;
+  height: var(--row-h);
   padding: 0 10px;
 }
 .skSpine { flex: none; display: block; width: var(--w); height: var(--h); }
@@ -235,7 +237,6 @@
   .labelWrap > * { font-size: 18px !important; }
   /* the public shelf: its h1 says "Public manga" right above, so on a phone the plate stays out (the section keeps its name through aria-labelledby) */
   .stand[data-plate="wide"] .labelWrap { display: none; }
-  .skLabel > * { font-size: 16px !important; }
 
   /* the phone's "Made by you" row has no bookend (B2 phone: only the lower shelf has one) */
   .bookend { display: none; }
@@ -247,7 +248,6 @@
   .firstWord { font-size: 14px; }
   .emptyText { padding: 0 0 0 10px; }
 
-  .skRow { height: 244px; }
   .skSpine { width: var(--w-phone); height: var(--h-phone); }
   .skSix { display: none; }
 
