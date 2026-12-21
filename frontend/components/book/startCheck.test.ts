@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type EditionDetail } from "@/lib/api";
-import { START_HELD_WHY, START_LOADING, START_NONE, START_UNSURE } from "@/lib/words";
+import { START_BAR_FOUND, START_BAR_LOADING, START_BAR_UNSURE, START_FOUND, START_LOADING, START_NONE, START_UNSURE } from "@/lib/words";
 import {
   RUN_LOAD_MS,
   RUN_LOOK_MS,
@@ -8,10 +8,13 @@ import {
   afterStart,
   beforeFor,
   classifyFailure,
+  discountEarlyLook,
   holdsPaidButtons,
   loadOnce,
   lookOnce,
   newEditionIn,
+  settleRefusal,
+  startBarLine,
   startNote,
   startRun,
   settledBy,
@@ -230,9 +233,13 @@ describe("loadOnce: accepted, still loading the edition", () => {
 describe("what the page does with each outcome, for every paid button", () => {
   const before = (kind: PaidKind): Before => beforeFor(kind, { id: "e1", status: "cancelled", job_id: "j1" });
 
-  it.each(KINDS)("%s refused: a refusal with the server's words, no check, buttons stay on", (kind) => {
+  it.each(KINDS)("%s refused: a refusal with the server's words, and the check an earlier press left open stays as it is", (kind) => {
     const r = afterStart({ kind: "refused", status: 409, reason: "No." }, kind, before(kind), 7);
-    expect(r).toEqual({ refusal: { status: 409, reason: "No." }, check: null });
+    expect(r).toEqual({ refusal: { status: 409, reason: "No." }, check: undefined });
+  });
+  it.each(KINDS)("%s: a run that was going when the press was refused is drawn, with no refusal", (kind) => {
+    expect(afterStart({ kind: "running", editionId: "e2", loaded: true }, kind, before(kind), 7)).toEqual({ refusal: null, check: null });
+    expect(afterStart({ kind: "running", editionId: "e2", loaded: false }, kind, before(kind), 7)).toEqual({ refusal: null, check: { id: 7, kind, phase: "loading", editionId: "e2" } });
   });
   it.each(KINDS)("%s accepted and loaded: nothing to say, no check", (kind) => {
     expect(afterStart({ kind: "loaded", editionId: "e2" }, kind, before(kind), 7)).toEqual({ refusal: null, check: null });
@@ -322,15 +329,104 @@ describe("settledBy: the page's own edition shows the run, so the check is over"
   });
 });
 
+describe("one paid request at a time, whichever button", () => {
+  it("a request that is out holds every paid button, before any check exists", () => {
+    expect(holdsPaidButtons(null, "retry")).toBe(true);
+    expect(holdsPaidButtons(null, null)).toBe(false);
+    expect(holdsPaidButtons({ id: 1, kind: "generate", phase: "none", before: { mode: "new", newest: null } }, "redraw")).toBe(true);
+  });
+  it("a check holds them with or without a request out", () => {
+    expect(holdsPaidButtons({ id: 1, kind: "resume", phase: "loading", editionId: "e1" }, null)).toBe(true);
+  });
+});
+
+describe("settleRefusal: a 409 proves only that this press started nothing", () => {
+  const nb: Before = { mode: "new", newest: "e1" };
+  const sb: Before = { mode: "same", editionId: "e1", jobId: "j1", status: "awaiting_plan_review" };
+  it("any other refusal is the refusal, and nothing is asked", async () => {
+    const d = deps({ list: async () => [{ id: "e2" }] });
+    for (const status of [400, 401, 403, 404, 422]) expect(await settleRefusal(status, nb, d)).toEqual({ kind: "refusal" });
+    expect(d.list).not.toHaveBeenCalled();
+    expect(d.fetch).not.toHaveBeenCalled();
+  });
+  it("409 and a run is going (Approve: the edition has a new job): it is drawn and there is no refusal", async () => {
+    const d = deps({ fetch: async () => detail("e1", "queued", "j2") });
+    expect(await settleRefusal(409, sb, d)).toEqual({ kind: "running", editionId: "e1", loaded: true });
+    expect(d.apply.mock.calls[0][0].job_id).toBe("j2");
+  });
+  it("409 and a new edition is in the list (Generate, Continue): it is drawn and there is no refusal", async () => {
+    const d = deps({ list: async () => [{ id: "e2" }, { id: "e1" }] });
+    expect(await settleRefusal(409, nb, d)).toEqual({ kind: "running", editionId: "e2", loaded: true });
+  });
+  it("409 and the run cannot be loaded yet: it is running, the page says so", async () => {
+    const d = deps({ list: async () => [{ id: "e2" }], fetch: async () => { throw gone; } });
+    expect(await settleRefusal(409, nb, d)).toEqual({ kind: "running", editionId: "e2", loaded: false });
+  });
+  it("409 and nothing is going: the refusal stands (read once)", async () => {
+    const d = deps({ fetch: async () => detail("e1", "awaiting_plan_review", "j1") });
+    expect(await settleRefusal(409, sb, d)).toEqual({ kind: "refusal" });
+    expect(d.fetch).toHaveBeenCalledTimes(1);
+  });
+  it("409 and the read does not answer: the refusal stands, it says only what this press did", async () => {
+    const d = deps({ fetch: async () => { throw gone; } });
+    expect(await settleRefusal(409, sb, d)).toEqual({ kind: "refusal" });
+  });
+  it("409 and the person left: nothing", async () => {
+    const d = deps({ list: async () => [{ id: "e2" }], stale: () => true });
+    expect(await settleRefusal(409, nb, d)).toEqual({ kind: "stale" });
+    expect(d.apply).not.toHaveBeenCalled();
+  });
+});
+
+describe("discountEarlyLook: a look is the second one only a full poll interval after the last counted one", () => {
+  it("nothing found less than RUN_LOOK_MS after the last counted look is not a look", () => {
+    expect(discountEarlyLook({ kind: "nothing" }, 1, 865)).toEqual({ kind: "again", looks: 1 });
+    expect(discountEarlyLook({ kind: "nothing" }, 1, RUN_LOOK_MS - 1)).toEqual({ kind: "again", looks: 1 });
+  });
+  it("nothing found a full interval later counts", () => {
+    expect(discountEarlyLook({ kind: "nothing" }, 1, RUN_LOOK_MS)).toEqual({ kind: "nothing" });
+    expect(discountEarlyLook({ kind: "nothing" }, 1, 60000)).toEqual({ kind: "nothing" });
+  });
+  it("a run that is found counts at any time, and so does every other outcome", () => {
+    for (const o of [{ kind: "found-loaded", editionId: "e" }, { kind: "found-not-loaded", editionId: "e" }, { kind: "no-answer" }, { kind: "stale" }, { kind: "again", looks: 1 }] as const) {
+      expect(discountEarlyLook(o, 1, 10)).toEqual(o);
+    }
+  });
+});
+
+describe("a run the page found on its own (the run watch), not by a press", () => {
+  const found: StartCheck = { id: 5, kind: "found", phase: "loading", editionId: "e2" };
+  it("holds the paid buttons and says the book has a manga, which is true for a finished edition too", () => {
+    expect(holdsPaidButtons(found)).toBe(true);
+    expect(startNote(found)).toEqual({ tone: "wait", text: START_FOUND });
+    expect(START_FOUND).toBe("This book has a manga. This page is still loading it.");
+  });
+  it("ends when the page has that edition", () => {
+    expect(settledBy(found, { id: "e2", status: "complete", job_id: "j" })).toBe(true);
+    expect(settledBy(found, { id: "e1", status: "complete", job_id: "j" })).toBe(false);
+  });
+});
+
+describe("the bar's line on a phone", () => {
+  it("is short, and only while the paid buttons are held", () => {
+    expect(startBarLine({ id: 1, kind: "generate", phase: "looking", before: { mode: "new", newest: null }, looks: 0 })).toBe(START_BAR_UNSURE);
+    expect(startBarLine({ id: 1, kind: "generate", phase: "loading", editionId: "e" })).toBe(START_BAR_LOADING);
+    expect(startBarLine({ id: 1, kind: "found", phase: "loading", editionId: "e" })).toBe(START_BAR_FOUND);
+    expect(startBarLine({ id: 1, kind: "generate", phase: "none", before: { mode: "new", newest: null } })).toBeNull();
+    expect(startBarLine(null)).toBeNull();
+    for (const s of [START_BAR_UNSURE, START_BAR_LOADING, START_BAR_FOUND]) expect(s.length).toBeLessThanOrEqual(40);
+  });
+});
+
 describe("the words", () => {
-  const all = [START_LOADING, START_UNSURE, START_NONE, START_HELD_WHY];
+  const all = [START_LOADING, START_UNSURE, START_NONE, START_FOUND];
   it("an accepted request never says it did not start or that nothing was spent", () => {
-    for (const s of [START_LOADING, START_UNSURE, START_HELD_WHY]) {
+    for (const s of [START_LOADING, START_UNSURE, START_FOUND, START_BAR_LOADING, START_BAR_UNSURE]) {
       expect(s).not.toMatch(/did not start|not start|nothing was spent|no drawing has started/i);
     }
   });
-  it("only the words after two empty looks say that nothing was found, and they say what was done", () => {
-    expect(START_NONE).toMatch(/looked/i);
+  it("only the words after two empty looks say that nothing was found, and they say it of a NEW drawing and what was done", () => {
+    expect(START_NONE).toBe("We looked twice and found no new drawing. You can try again.");
     expect(START_NONE).not.toMatch(/nothing was spent/i);
   });
   it("short, plain and without a figure of speech", () => {

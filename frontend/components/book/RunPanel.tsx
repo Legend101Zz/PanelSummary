@@ -45,7 +45,7 @@ import {
 import { failedStage, firstPageSeconds, pageCounts, queuedDrawKind, runningSeconds, tookSeconds } from "./bookLogic";
 import type { BookPageState } from "./pageState";
 import type { PhoneBarKind } from "./phoneBar";
-import type { StartNote } from "./startCheck";
+import { START_NOTE_ID, type StartNote } from "./startCheck";
 import { RunNote } from "./RunNote";
 import styles from "./Book.module.css";
 
@@ -207,7 +207,7 @@ export function RunPanel(p: RunPanelProps) {
       {p.actionError}
     </Notice>
   ) : p.note ? (
-    <Notice tone={p.note.tone} role="status">
+    <Notice tone={p.note.tone} id={START_NOTE_ID}>
       {p.note.text}
     </Notice>
   ) : null;

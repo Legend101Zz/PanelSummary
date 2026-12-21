@@ -5,7 +5,7 @@ import type { BookDetail, EditionScope, Preflight } from "@/lib/api";
 import { ESTIMATE_HOLD_BASIS, ESTIMATE_HOLD_LINES, ESTIMATE_PICK, ESTIMATE_TAB, ESTIMATE_TAB_CHOICE, estimateRows, preflightLines } from "@/lib/words";
 import { Button, EstimatePanel, Notice, ProblemIcon, Skeleton, TextLink, UploadIcon, formatCount } from "@/components/ui";
 import { drawsLine } from "./bookLogic";
-import type { StartNote } from "./startCheck";
+import { START_NOTE_ID, type StartNote } from "./startCheck";
 import { RunNote } from "./RunNote";
 import { useFlip } from "./flip";
 import styles from "./Book.module.css";
@@ -130,7 +130,7 @@ export function EstimateCard({
       {refusal}
     </Notice>
   ) : note ? (
-    <Notice tone={note.tone} role="status">
+    <Notice tone={note.tone} id={START_NOTE_ID}>
       {note.text}
     </Notice>
   ) : null;

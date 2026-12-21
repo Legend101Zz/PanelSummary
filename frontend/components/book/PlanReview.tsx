@@ -4,7 +4,7 @@ import type { BookDetail, EditionDetail } from "@/lib/api";
 import { PAID_AGAIN, readableReason, scopeLabel, stageLine } from "@/lib/words";
 import { Button, Disclosure, EstimatePanel, Notice, PaidButton, PencilIcon, StepList, formatCount, formatUsd } from "@/components/ui";
 import type { Pending } from "./RunPanel";
-import type { StartNote } from "./startCheck";
+import { START_NOTE_ID, type StartNote } from "./startCheck";
 import styles from "./Book.module.css";
 
 const CAST_SHOWN = 12;
@@ -62,7 +62,7 @@ export function PlanReview({
           {actionError}
         </Notice>
       ) : note ? (
-        <Notice tone={note.tone} role="status">
+        <Notice tone={note.tone} id={START_NOTE_ID}>
           {note.text}
         </Notice>
       ) : null}

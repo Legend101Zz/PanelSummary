@@ -19,12 +19,14 @@ export interface NoticeProps {
   inCard?: boolean;
   role?: "alert" | "status";
   className?: string;
+  /** For aria-describedby: the button a note is about points at it. */
+  id?: string;
 }
 
-export function Notice({ tone, title, children, detail, inCard = false, role, className }: NoticeProps) {
+export function Notice({ tone, title, children, detail, inCard = false, role, className, id }: NoticeProps) {
   const icon = tone === "needs" ? <ProblemIcon size={24} /> : tone === "info" ? <InfoIcon size={24} /> : tone === "wait" ? <ClockIcon size={24} /> : null;
   return (
-    <div className={cx(styles.notice, styles[tone], inCard && styles.inCard, className)} role={role}>
+    <div id={id} className={cx(styles.notice, styles[tone], inCard && styles.inCard, className)} role={role}>
       {icon ? <span className={styles.icon}>{icon}</span> : null}
       <div className={styles.body}>
         {title ? <p className={styles.title}>{title}</p> : null}

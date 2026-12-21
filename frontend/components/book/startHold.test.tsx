@@ -2,7 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookDetail, BookParts, EditionDetail } from "@/lib/api";
-import { START_HELD_WHY, START_LOADING, START_NONE, START_UNSURE } from "@/lib/words";
+import { START_LOADING, START_NONE, START_UNSURE } from "@/lib/words";
+import { PaidButton } from "@/components/ui";
 import { ContinueNext } from "./Parts";
 import { EstimateCard } from "./EstimateCard";
 import { PlanReview, PlanReviewBarButton } from "./PlanReview";
@@ -41,10 +42,11 @@ const noClaim = (html: string) => expect(html).not.toMatch(/did not start|Nothin
 
 describe("Continue", () => {
   const render = (over: object) => renderToStaticMarkup(createElement(ContinueNext, { bookId: "b1", parts: PARTS, pending: false, refusal: null, narrow: false, onContinue: () => {}, ...over }));
-  it("held: the button is off, with its reason, and the note takes the refusal's place without the title", () => {
+  it("held: the button is off and described by the note, which takes the refusal's place without the title", () => {
     const html = render({ held: true, note: NOTE });
     expect(isOff(buttons(html)[0])).toBe(true);
-    expect(html).toContain(START_HELD_WHY);
+    expect(buttons(html)[0]).toContain('aria-describedby="start-note"');
+    expect(html).toMatch(/<div id="start-note"/);
     expect(html).toContain(START_UNSURE);
     expect(html).not.toContain("The next part did not start.");
     noClaim(html);
@@ -52,7 +54,17 @@ describe("Continue", () => {
   it("not held: the button is on and no note shows", () => {
     const html = render({});
     expect(isOff(buttons(html)[0])).toBe(false);
-    expect(html).not.toContain(START_HELD_WHY);
+    expect(html).not.toContain("start-note");
+  });
+  it("going off on a press does not change what holds the <button>, so the keyboard keeps its place", () => {
+    // the same element sits straight in the actions row, off or on: no wrapper that React would have to replace
+    const actions = (html: string) => /<div class="[^"]*actions[^"]*">(<button[^>]*>)/.exec(html)?.[1];
+    expect(actions(render({}))).toBeDefined();
+    expect(actions(render({ held: true, note: NOTE }))).toBeDefined();
+    expect(actions(render({ pending: true }))).toBeDefined();
+  });
+  it("the words are not live twice: the standing live region of the page says them, the box does not", () => {
+    expect(render({ held: true, note: NOTE })).not.toMatch(/<div id="start-note"[^>]*role=/);
   });
   it("a refusal keeps its title and its words", () => {
     const html = render({ refusal: "No. Nothing was started and nothing was spent." });
@@ -71,6 +83,8 @@ describe("Generate's card", () => {
     const html = renderToStaticMarkup(createElement(EstimateCard, { ...props, note: { tone: "wait", text: START_LOADING } }));
     expect(html).toContain(START_LOADING);
     expect(html.indexOf(START_LOADING)).toBeGreaterThan(html.indexOf("Generate manga"));
+    expect(html).toContain('id="start-note"');
+    expect(html).not.toMatch(/<div id="start-note"[^>]*role=/);
     noClaim(html);
   });
   it("shows it in the chooser view too", () => {
@@ -152,8 +166,25 @@ describe("Draw this page again", () => {
     expect(paid(row(true)).length).toBe(1);
     expect(isOff(paid(row(true))[0])).toBe(true);
   });
-  it("PagesGrid takes the hold and passes it to every row", () => {
-    const grid = createElement(PagesGrid, { bookId: "b1", edition: ed("complete", ["accepted"]), state: "finished", sectionTitles: {}, canRedraw: true, redrawing: null, onRedraw: () => {}, held: true });
-    expect(renderToStaticMarkup(grid)).toContain("Pages");
+  it("PagesGrid with the beats shown: every Draw this page again is off while held, on otherwise", () => {
+    const grid = (held: boolean) =>
+      renderToStaticMarkup(
+        createElement(PagesGrid, { bookId: "b1", edition: ed("complete", ["accepted", "accepted", "accepted"]), state: "finished", sectionTitles: {}, canRedraw: true, redrawing: null, onRedraw: () => {}, held, defaultBeats: true }),
+      );
+    expect(paid(grid(false)).length).toBe(3);
+    expect(paid(grid(false)).some(isOff)).toBe(false);
+    expect(paid(grid(true)).length).toBe(3);
+    expect(paid(grid(true)).every(isOff)).toBe(true);
+  });
+});
+
+describe("an off paid button keeps the element it had", () => {
+  it("without a reason line the kit button is not wrapped, off or on (the wrapper appears only with `why`)", () => {
+    const on = renderToStaticMarkup(createElement(PaidButton, { again: "Press again.", children: "Go" }));
+    const off = renderToStaticMarkup(createElement(PaidButton, { again: "Press again.", children: "Go", disabled: true, "aria-describedby": "start-note" }));
+    expect(on.startsWith("<button")).toBe(true);
+    expect(off.startsWith("<button")).toBe(true);
+    const wrapped = renderToStaticMarkup(createElement(PaidButton, { again: "Press again.", children: "Go", disabled: true, why: "Because." }));
+    expect(wrapped.startsWith("<span")).toBe(true);
   });
 });
