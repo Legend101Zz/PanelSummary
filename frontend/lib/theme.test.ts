@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { THEME_COLORS, THEME_COLOR_ID, THEME_KEY, THEME_SCRIPT, applyTheme, applyThemeColor, parseTheme, readTheme, resolveTheme, themeAttribute, toggleTheme, writeTheme } from "./theme";
+import { THEME_COLORS, THEME_COLOR_ID, THEME_KEY, THEME_SCRIPT, applyTheme, applyThemeColor, parseTheme, readTheme, resolveTheme, themeAttribute, themeColorStale, toggleTheme, writeTheme } from "./theme";
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const data = { ...initial };
@@ -204,5 +204,17 @@ describe("the browser bar follows the choice", () => {
     } finally {
       (globalThis as { document?: unknown }).document = orig;
     }
+  });
+
+  it("themeColorStale: a chosen theme needs its own meta first; system needs none of ours", () => {
+    const mine = (content: string) => ({ id: THEME_COLOR_ID, content });
+    expect(themeColorStale("dark", mine("#0E1424"))).toBe(false);
+    expect(themeColorStale("light", mine("#F4EFE3"))).toBe(false);
+    expect(themeColorStale("dark", mine("#F4EFE3"))).toBe(true);
+    expect(themeColorStale("dark", { id: "", content: "#0E1424" })).toBe(true);
+    expect(themeColorStale("dark", null)).toBe(true);
+    expect(themeColorStale("system", null)).toBe(false);
+    expect(themeColorStale("system", { id: "", content: "#0E1424" })).toBe(false);
+    expect(themeColorStale("system", mine("#0E1424"))).toBe(true);
   });
 });

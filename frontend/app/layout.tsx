@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./tokens.css";
 import { SignInProvider } from "@/components/account/SignInProvider";
+import { ThemeColorKeeper } from "@/components/ThemeColorKeeper";
 import { MeProvider } from "@/lib/me";
 import { THEME_SCRIPT } from "@/lib/theme";
 import { VIEW_SCRIPT } from "@/lib/view";
@@ -46,6 +47,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         ))}
       </head>
       <body>
+        <ThemeColorKeeper />
         <MeProvider>
           <SignInProvider>{children}</SignInProvider>
         </MeProvider>

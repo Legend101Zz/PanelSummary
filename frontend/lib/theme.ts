@@ -79,6 +79,31 @@ export function applyThemeColor(pref: ThemePref, doc?: Document | null): void {
   d.head.insertBefore(meta, d.head.firstChild);
 }
 
+/** True when the first theme-color meta of the head is not the one the choice needs (a client move can make Next.js rebuild them). */
+export function themeColorStale(pref: ThemePref, first: { id: string; content: string } | null): boolean {
+  if (pref === "system") return first?.id === THEME_COLOR_ID;
+  return !first || first.id !== THEME_COLOR_ID || first.content !== THEME_COLORS[pref];
+}
+
+/**
+ * Next.js rebuilds the theme-color metas of <head> on a client move to another page, and drops ours. This watches the head and
+ * puts the choice's meta back in front, so the browser bar keeps the chosen colour on every page. Returns the stop function.
+ */
+export function keepThemeColor(): () => void {
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") return () => undefined;
+  const fix = () => {
+    const el = document.head.querySelector('meta[name="theme-color"]');
+    const pref = readTheme();
+    if (!themeColorStale(pref, el ? { id: el.id, content: el.getAttribute("content") ?? "" } : null)) return;
+    document.getElementById(THEME_COLOR_ID)?.remove();
+    applyThemeColor(pref);
+  };
+  const watch = new MutationObserver(fix);
+  watch.observe(document.head, { childList: true });
+  fix();
+  return () => watch.disconnect();
+}
+
 export function applyTheme(pref: ThemePref, root?: Pick<HTMLElement, "setAttribute" | "removeAttribute">): void {
   const el = root ?? (typeof document === "undefined" ? null : document.documentElement);
   if (!el) return;
