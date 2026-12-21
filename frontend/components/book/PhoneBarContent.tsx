@@ -22,6 +22,8 @@ export interface PhoneBarContentProps {
   generateButton: ReactNode;
   /** "review" and the run kinds. */
   pending: Pending;
+  /** The page is finding out whether a drawing started (startCheck.ts): the paid button of the bar is off. */
+  held?: boolean;
   onApprove: () => void;
   runState: RunState | null;
   readHref: string;
@@ -61,7 +63,7 @@ export function PhoneBarContent(p: PhoneBarContentProps) {
             <p className={styles.barStatus} aria-hidden="true">
               {line ? <PaidLineText>{line}</PaidLineText> : stageLine("awaiting_plan_review", edition.pages, edition.page_total || edition.pages.length)}
             </p>
-            <PlanReviewBarButton pending={p.pending} onApprove={p.onApprove} />
+            <PlanReviewBarButton pending={p.pending} onApprove={p.onApprove} held={p.held} />
           </>
         )}
       </PaidLineSlot>

@@ -3,6 +3,7 @@ import {
   actionErrorText,
   checkRange,
   drawsLine,
+  estimateFor,
   failedStage,
   firstPageSeconds,
   generateOffReason,
@@ -196,5 +197,26 @@ describe("Contents ranges of a continued book", () => {
     const e1 = { id: "e1", pages: [pg(1, "accepted", "s1"), pg(2, "accepted", "s1")] };
     expect(seriesRanges(one, e1).get("s1")).toEqual([1, 2]);
     expect(seriesRanges(null, e1).get("s1")).toEqual([1, 2]);
+  });
+});
+
+describe("the estimate of the chosen scope belongs to that scope", () => {
+  const whole = { id: "whole" } as never;
+  const a = { id: "a" } as never;
+  const A = JSON.stringify({ section_ids: ["s1"] });
+  const B = JSON.stringify({ section_ids: ["s1", "s2"] });
+  it("the whole book shows the whole book's estimate, a choice not made shows none", () => {
+    expect(estimateFor(null, "null", whole, { key: A, estimate: a })).toBe(whole);
+    expect(estimateFor(undefined, "null", whole, { key: A, estimate: a })).toBeUndefined();
+  });
+  it("a choice shows the estimate asked for that choice", () => {
+    expect(estimateFor({ section_ids: ["s1"] }, A, whole, { key: A, estimate: a })).toBe(a);
+  });
+  it("when the choice changes the old estimate is gone in the same render (undefined: loading), and a late answer for the old choice never shows", () => {
+    expect(estimateFor({ section_ids: ["s1", "s2"] }, B, whole, { key: A, estimate: a })).toBeUndefined();
+    expect(estimateFor({ section_ids: ["s1", "s2"] }, B, whole, null)).toBeUndefined();
+  });
+  it("a failed estimate of this choice is null (no estimate), not loading", () => {
+    expect(estimateFor({ section_ids: ["s1"] }, A, whole, { key: A, estimate: null })).toBeNull();
   });
 });

@@ -14,6 +14,7 @@ import { LandingScreen, MakeArea } from "@/components/landing/LandingScreen";
 import { AddBookScreen } from "@/components/shelf/AddBookScreen";
 import { ShelfLoading } from "@/components/shelf/ShelfScreen";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
+import { SettingsScreen } from "@/components/settings/SettingsScreen";
 import { AppShell } from "./AppShell";
 import { SideRail } from "./SideRail";
 import { TabBar } from "./TabBar";
@@ -43,6 +44,7 @@ function screens(me: MeState): Record<string, string> {
     upload: within(me, createElement(AddBookScreen)),
     shelf: renderToStaticMarkup(createElement(ShelfLoading)),
     bookSkeleton: renderToStaticMarkup(createElement(BookSkeleton)),
+    settings: within(me, createElement(SettingsScreen)),
   };
 }
 
@@ -126,7 +128,7 @@ const CONTROLS = new Set(["a", "button", "input", "select", "textarea"]);
 
 describe("an element that a view rule sizes holds nothing to press", () => {
   it("the stylesheets have view rules for these screens (so the check below is not empty)", () => {
-    expect(targetedClasses()).toEqual(expect.arrayContaining(["makeSlot", "makeRoom", "makeRoomZone", "footRoom", "skelBox", "skelZone", "addRoom", "sideSlot", "sampleRoom", "skTop", "skCard"]));
+    expect(targetedClasses()).toEqual(expect.arrayContaining(["makeSlot", "makeRoom", "makeRoomZone", "footRoom", "skelBox", "skelZone", "addRoom", "sideSlot", "sampleRoom", "skTop", "skCard", "skelStrip", "skelLede"]));
   });
 
   it("every element carrying such a class is aria-hidden or a data-reserve, and has no link, button or input inside it", () => {

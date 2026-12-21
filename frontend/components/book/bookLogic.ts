@@ -302,3 +302,20 @@ export function seriesRanges(parts: BookParts | null | undefined, edition: Pick<
   }
   return out;
 }
+
+/** The estimate of the chosen scope, kept with the scope it was asked for. */
+export interface ScopedEstimate {
+  key: string;
+  estimate: Preflight | null;
+}
+
+/**
+ * The estimate the page shows: the whole book's for the whole book, none for a choice not made yet, and for a choice only the
+ * estimate that was asked for THAT choice (its key). An answer for an earlier choice is undefined (still loading), so the old
+ * estimate leaves in the same render as the choice changes, and a late answer for an old choice is never shown.
+ */
+export function estimateFor(scope: EditionScope | null | undefined, scopeKey: string, whole: Preflight | null | undefined, scoped: ScopedEstimate | null): Preflight | null | undefined {
+  if (scope === null) return whole;
+  if (scope === undefined) return undefined;
+  return scoped?.key === scopeKey ? scoped.estimate : undefined;
+}

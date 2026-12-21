@@ -61,6 +61,12 @@ server. There are four exceptions to read about, and all are on purpose:
     first bare click), then the line checks of (d), at every size and theme. A line pushes down what is below
     it, as any line of text would: a paid button below another button's line moves (its clock starts again),
     and the run says so as "info".
+  - `--slide` (with `--choose`, the plain checks; no presses): the chooser's slide starts from where the block is. A section is
+    ticked, "How the estimate is made" is opened (it moves what is under it with no render of the page), a second section is
+    ticked, and the block under the estimate box (it holds Generate manga) and the page under the hero are read every frame: each
+    goes one way, never past its end place, never by more than 70 % of its way in one frame (a block that moves more than a
+    screen must already be at its end place in the first frame). Every size, light and dark. Run:
+    `node scripts/look/book-check.mjs slide-choose $C --expect choose --choose --slide`.
   - `--transition`: where a paid control of the new state takes another control's pixels on a phone, a real
     tap there right after the change. It must be refused: NO attempt.
 
@@ -168,7 +174,7 @@ checks. PASS means every check held and zero writes were attempted. Any FAIL lin
 | `shots.mjs` | A full-page picture of every screen at 390 and 1440 px, light and dark. Checks the first paint colour, sideways overflow, the test hooks (Generate manga, Retry failed pages, the file input, Sources and its drawer), at most one orange control per screen, and (at 390 by 664, with only Tab pressed) that no fixed bar covers a control that takes Tab focus. | `node scripts/look/shots.mjs --fixture --out <dir>` (state `done`, or `complete`). Other books: `--book <id>`. |
 | `all-screens.mjs` | One steady screenshot of every screen (animations off), for a before and after comparison. | `node scripts/look/all-screens.mjs <dir>` (state `done`) |
 | `compare-shots.mjs` | Compares two folders of pictures pixel by pixel. `--allow <part>,<part>` lets the pairs whose file name contains a part differ (printed as "allowed"). Any other difference exits with 1. | `node scripts/look/compare-shots.mjs <before> <after> [--allow book] [--diff <dir>]` |
-| `book-check.mjs` | The book page in each state: the right buttons, nothing overlaps, the estimate's words stay inside its frame (in the chooser too, with a section chosen, under `--line`), the phone bar and tab bar, state changes under a fixed finger position, and the press guard of the paid buttons. | `node scripts/look/book-check.mjs <label> <bookId> --expect <state>` (see the head of the file for `--choose`, `--arrive`, `--transition`, `--line`, `--guard`) |
+| `book-check.mjs` | The book page in each state: the right buttons, nothing overlaps, the estimate's words stay inside its frame (in the chooser too, with a section chosen, under `--line`), the phone bar and tab bar, state changes under a fixed finger position, and the press guard of the paid buttons. | `node scripts/look/book-check.mjs <label> <bookId> --expect <state>` (see the head of the file for `--choose`, `--arrive`, `--transition`, `--line`, `--slide`, `--guard`) |
 | `pickup-check.mjs` | Picking a volume up on the shelf: one dialog, focus, Tab, Esc and putting it back. | `node scripts/look/pickup-check.mjs <label> <bookId>[,<bookId>]` (state `cancelled` shows Resume drawing). `--saved[=N]` (state `complete` or `done`): the finished volume's "Read" becomes "Continue from page N" when the reader has a saved place. |
 | `edge-check.mjs` | Edge cases of the picked-up volume: polls, held keys, double taps, the press guard on Resume drawing. It reseeds the fixture itself. | `node scripts/look/edge-check.mjs` |
 | `upload-check.mjs` | `/upload` in every state: targets, text size, focus, the live regions. Without `--upload` nothing is uploaded. | `node scripts/look/upload-check.mjs [label]` |

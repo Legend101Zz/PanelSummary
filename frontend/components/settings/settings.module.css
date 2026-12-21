@@ -221,3 +221,40 @@
   .table tbody th { min-width: 6.5em; }
   .table th, .table td { padding-right: 8px; }
 }
+
+/* Sign-out: the place of the problem is always there. On a phone the button has the row to itself, so the empty line below it is held one line
+   high (16 px at 1.4); on a wide screen the problem stands beside the button and needs no height. */
+.signOutProblem { min-width: 0; }
+@media (max-width: 820px) {
+  .signOutProblem { min-height: 1.4em; }
+}
+
+/* Settings while /auth/me is unanswered: the title, a shape for the contents strip, and the shapes of Reading and Look (the first two chapters of every
+   person). It stands where the real page does: same grid, same title, and the heights below were measured on the fixture stack from the real pages.
+   Only the strip (at 1180 px and up, where the contents is a column of one link each) and the lede (a phone wraps the member's and the maker's lede
+   onto a second line) differ by view, and only in height; nothing else is drawn from the remembered view. */
+.skelStrip { display: block; height: 200px; margin-top: 28px; }
+.skelLede { width: min(60ch, 100%); height: 26px; }
+.skelCard { display: flex; flex-direction: column; gap: 14px; padding: 14px 22px 0; box-sizing: border-box; background: var(--app-card); border: var(--app-border) solid var(--app-line); box-shadow: 5px 5px 0 var(--app-shadow); overflow: hidden; }
+.skelLabel { width: 34%; height: 36px; flex: none; }
+.skelRow { height: 52px; flex: none; }
+.skelReading { height: 318px; }
+.skelLook { height: 382px; }
+:global(html[data-view="member"]) .skelStrip { height: 246px; }
+:global(html[data-view="maker"]) .skelStrip { height: 292px; }
+/* under 1180 px the strip is a row of links under the title (one row), and there is no "Contents" label above it */
+@media (max-width: 1179px) {
+  .skelStrip { margin-top: 0; height: 61px; }
+  :global(html[data-view="member"]) .skelStrip { height: 61px; }
+  :global(html[data-view="maker"]) .skelStrip { height: 61px; }
+}
+@media (max-width: 820px) {
+  .skelStrip { height: 105px; } /* the links wrap onto two rows */
+  :global(html[data-view="member"]) .skelStrip { height: 105px; }
+  :global(html[data-view="maker"]) .skelStrip { height: 105px; }
+  .skelLede { height: 23.2px; }
+  :global(html[data-view="member"]) .skelLede { height: 46.4px; }
+  :global(html[data-view="maker"]) .skelLede { height: 46.4px; }
+  .skelCard { padding: 14px 18px 0; }
+  .skelLook { height: 406px; }
+}

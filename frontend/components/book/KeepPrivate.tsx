@@ -16,8 +16,17 @@ export interface KeepPrivateProps {
 }
 
 /**
+ * The one line under the switch. It says what the state means; when a save was refused, the refusal takes the same line's place, so the
+ * page keeps its height. Only the refusal is an alert.
+ */
+export function keepPrivateLine(on: boolean, error: string | null): { text: string; alert: boolean } {
+  if (error) return { text: error, alert: true };
+  return { text: on ? KEEP_PRIVATE.on : KEEP_PRIVATE.off, alert: false };
+}
+
+/**
  * The Keep private switch of a book: off means anyone with the link can read it, on means only its owner sees it (and the
- * site owner). The switch answers at once and sends the choice; a refusal puts it back and says so in one plain line. Only the
+ * site owner). The switch answers at once and sends the choice; a refusal puts it back and says so in one plain line, in the place of the hint. Only the
  * book's owner is shown it: the pages decide that (bookView), the server decides it again.
  */
 export function KeepPrivate({ book, onChanged, className }: KeepPrivateProps) {
@@ -28,6 +37,7 @@ export function KeepPrivate({ book, onChanged, className }: KeepPrivateProps) {
   const latest = useRef(0);
   const visibility = asked ?? book.visibility;
   const on = visibility === "private";
+  const line = keepPrivateLine(on, error);
 
   async function change(next: "public" | "private") {
     const mine = ++latest.current;
@@ -49,15 +59,11 @@ export function KeepPrivate({ book, onChanged, className }: KeepPrivateProps) {
   return (
     <div className={cx(styles.keep, className)} data-keep-private={visibility}>
       <Switch label={KEEP_PRIVATE.label} checked={on} aria-describedby={lineId} onChange={(e) => void change(e.target.checked ? "private" : "public")} />
-      <p id={lineId} className={styles.line}>
-        {on ? <LockIcon size={18} className={styles.lock} /> : null}
-        {on ? KEEP_PRIVATE.on : KEEP_PRIVATE.off}
+      {/* the key makes the refusal a new element, so a screen reader hears it as it arrives */}
+      <p id={lineId} key={line.alert ? "alert" : "hint"} className={cx(styles.line, line.alert && styles.alert)} role={line.alert ? "alert" : undefined}>
+        {on && !line.alert ? <LockIcon size={18} className={styles.lock} /> : null}
+        {line.text}
       </p>
-      {error ? (
-        <p className={styles.problem} role="alert">
-          {error}
-        </p>
-      ) : null}
     </div>
   );
 }

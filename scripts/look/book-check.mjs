@@ -83,6 +83,13 @@
 // --no-limits (with --choose --line): the GETs of the book's preflight and of the server status answer 503, so the page has
 // no limits: no estimate, no live total, and on a phone the bar holds Generate manga alone. The line checks then prove the
 // bar keeps its box when Generate's line shows there too.
+// --slide (with --choose, the plain checks, light and dark, every size; not with --reduced): the chooser's slide starts from where
+// the block is. A section is ticked and its estimate arrives, "How the estimate is made" is opened (it grows the estimate and
+// moves what is under it with no render of the page), then a second section is ticked. Every frame from the tick on, the place
+// of the block under the estimate box (the one that holds Generate manga) and of the page under the hero is read: each goes ONE
+// way, from where it was to where it ends (never past its end place, never back), and never by more than 70 % of its way in one
+// frame (a jump the slide does not explain). A block that moves more than a screen does not slide: it must be at its end place
+// in the first frame. Nothing presses a button.
 // Safety, before the first press in --guard, --line and the transition proof: the API must list only the fixture's books (the
 // run stops otherwise), and a probe POST from the page must be aborted and counted by the route below (the run stops
 // otherwise). Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted; a
@@ -130,6 +137,8 @@ const longChooser = args.includes("--long-chooser");
 // --no-limits (the plain checks, with --choose): the preflight and the server status GETs fail, so the page has no limits
 // and the chooser no live total (see the head)
 const noLimits = args.includes("--no-limits");
+// --slide (with --choose): see the head
+const slideMode = args.includes("--slide");
 const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
 const API = process.env.LOOK_API ?? "http://localhost:8000";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
@@ -1849,13 +1858,15 @@ if (guard) {
 /**
  * The estimate panel's words stay inside its frame: every line of text of each visible estimate (a <dl> in a framed box
  * whose words say "estimate") lies within the box's inner edges. A narrow column (the desktop chooser) once pushed the
- * values past the frame.
+ * values past the frame. A panel inside [data-reserve] (the chooser's invisible copy that holds the box's height) is not counted.
  */
 async function estimateInBox(page, tag) {
   const r = await page.evaluate(() => {
     const past = [];
     let panels = 0;
     for (const dl of document.querySelectorAll("main dl")) {
+      // an invisible copy that only holds the box's height ([data-reserve]) is not an estimate (as shift-check.mjs)
+      if (dl.closest("[data-reserve]")) continue;
       const panel = dl.closest("section") ?? dl.parentElement;
       if (!panel || !panel.getClientRects().length || !/estimate/i.test(`${panel.getAttribute("aria-label") ?? ""} ${panel.textContent ?? ""}`)) continue;
       panels++;
@@ -1877,6 +1888,82 @@ async function estimateInBox(page, tag) {
   });
   if (r.panels) check(r.past.length === 0, `${tag}: the estimate's words stay inside its frame (${r.panels} estimate${r.past.length ? `; past it: ${r.past.join("; ")}` : ""})`);
   return r.panels;
+}
+
+/**
+ * --slide: tick a section, open "How the estimate is made" (it moves what is under it with no render of the page), tick a
+ * second section, and follow the block under the estimate box and the page under the hero frame by frame (see the head).
+ */
+async function slideCheck(page, tag) {
+  const boxes = page.locator("main input[type=checkbox]");
+  if ((await boxes.count()) < 2) return fail(`${tag} slide: the chooser has fewer than two sections to tick`);
+  await boxes.nth(0).evaluate((el) => el.click());
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('[data-slot="estimate"] section')).some((x) => !x.closest("[data-reserve]")), null, { timeout: 10000 }).catch(() => {});
+  await page.waitForTimeout(900);
+  const opened = await page.evaluate(() => {
+    const b = Array.from(document.querySelectorAll('[data-slot="estimate"] button')).find((x) => /How the estimate is made/.test(x.textContent ?? "") && !x.closest("[data-reserve]"));
+    if (!b) return false;
+    b.click();
+    return true;
+  });
+  if (!opened) return fail(`${tag} slide: no "How the estimate is made" to open`);
+  await page.waitForTimeout(500);
+  const run = await page.evaluate(
+    (ms) =>
+      new Promise((resolve) => {
+        const place = () => {
+          const slide = document.querySelector('[data-slide="below"]');
+          const lower = document.querySelector('main [class*="lower"]');
+          const top = (el) => (el ? el.getBoundingClientRect().top + window.scrollY : null);
+          return { slide: top(slide), lower: top(lower) };
+        };
+        const before = place();
+        const frames = [];
+        const t0 = performance.now();
+        let stop = false;
+        const tick = () => {
+          frames.push({ t: Math.round(performance.now() - t0), ...place() });
+          if (!stop) requestAnimationFrame(tick);
+        };
+        document.querySelectorAll("main input[type=checkbox]")[1].click();
+        tick();
+        setTimeout(() => {
+          stop = true;
+          resolve({ before, frames, screen: window.innerHeight });
+        }, ms);
+      }),
+    900,
+  );
+  const end = run.frames[run.frames.length - 1];
+  for (const what of ["slide", "lower"]) {
+    const name = what === "slide" ? "the block under the estimate box" : "the page under the hero";
+    const p0 = run.before[what];
+    const E = end[what];
+    if (p0 === null || E === null) {
+      fail(`${tag} slide: ${name} was not found`);
+      continue;
+    }
+    const series = [p0, ...run.frames.map((f) => f[what])];
+    const way = E - p0;
+    const dist = Math.abs(way);
+    if (dist < 1) {
+      check(Math.max(...series) - Math.min(...series) < 1, `${tag} slide: ${name} did not move (${p0.toFixed(1)} to ${E.toFixed(1)})`);
+      continue;
+    }
+    const dir = Math.sign(way);
+    const lo = Math.min(p0, E) - 0.5;
+    const hi = Math.max(p0, E) + 0.5;
+    const outside = series.filter((v) => v < lo || v > hi);
+    const back = series.some((v, i) => i > 0 && (v - series[i - 1]) * dir < -0.5);
+    const steps = series.slice(1).map((v, i) => Math.abs(v - series[i]));
+    const biggest = Math.max(...steps);
+    const long = dist > run.screen;
+    const trace = series.filter((v, i) => i === 0 || Math.abs(v - series[i - 1]) > 0.5).map((v) => v.toFixed(1)).join(" > ");
+    check(outside.length === 0, `${tag} slide: ${name} never goes past its end place (from ${p0.toFixed(1)} to ${E.toFixed(1)}; ${outside.length} frame(s) outside; ${trace})`);
+    check(!back, `${tag} slide: ${name} goes one way (${trace})`);
+    if (long) check(Math.abs(series[1] - E) < 1, `${tag} slide: ${name} moves ${Math.round(dist)} px, more than a screen (${run.screen} px): it is at its end place in the first frame (${series[1].toFixed(1)})`);
+    else check(biggest <= 0.7 * dist + 2, `${tag} slide: ${name} never jumps by more than the slide explains (largest frame step ${biggest.toFixed(1)} px of ${Math.round(dist)} px; limit ${(0.7 * dist + 2).toFixed(1)})`);
+  }
 }
 
 if (lineMode) await assertFixture();
@@ -1984,6 +2071,7 @@ for (const theme of transition || guard ? [] : ["light", "dark"]) {
     await page.screenshot({ path: `${OUT}${label}-${tag}.png` });
     await page.screenshot({ path: `${OUT}${label}-${tag}-full.png`, fullPage: true });
     await estimateInBox(page, tag);
+    if (slideMode && choose && !reduced) await slideCheck(page, tag);
     if (lineMode) {
       // the line-shown variant: one bare click on every enabled paid button (refused: no press began on it, and no line
       // showed before, so the guard cannot take it), then the line checks
