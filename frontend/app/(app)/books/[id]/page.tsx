@@ -53,6 +53,7 @@ import { EDITIONS_STALL_MS, PARTS_WAIT_MS, bookGate, bookPageState, bookReady, p
 import {
   actionErrorText,
   continueBody,
+  estimateFor,
   showParts,
   generateOffReason,
   limitState,
@@ -61,6 +62,7 @@ import {
   WHOLE_BOOK,
   type ActionKind,
   type Choice,
+  type ScopedEstimate,
 } from "@/components/book/bookLogic";
 import styles from "@/components/book/Book.module.css";
 
@@ -86,7 +88,9 @@ export default function BookPage() {
   const [status, setStatus] = useState<ServerStatus | null>(null);
   // undefined = not asked yet; null = no estimate (older backend or an error): the panel is hidden and Generate still works.
   const [whole, setWhole] = useState<Preflight | null | undefined>(undefined);
-  const [scoped, setScoped] = useState<Preflight | null | undefined>(undefined);
+  // The estimate of the chosen scope, kept with the scope it was asked for (its scopeKey): it shows only for that scope, so it leaves in
+  // the same render as the choice changes, and a late answer for an earlier choice is never shown.
+  const [scoped, setScoped] = useState<ScopedEstimate | null>(null);
   const [choice, setChoice] = useState<Choice>(WHOLE_BOOK);
   const [chooserOpen, setChooserOpen] = useState(false);
   const [resultPreflight, setResultPreflight] = useState<Preflight | null>(null);
@@ -208,13 +212,14 @@ export default function BookPage() {
 
   const scope: EditionScope | null | undefined = book ? scopeOf(choice, book.page_count) : null;
   const scopeKey = JSON.stringify(scope ?? null);
-  useFlip(lowerRef, touched ? `${chooserOpen ? "choose" : "before"}|${choice.mode}|${scope === undefined ? "-" : scopeKey}` : "idle");
+  // What the blocks under the chooser slide on: they slide when the choice changes (the page below only once the person has acted)
+  const slideKey = `${chooserOpen ? "choose" : "before"}|${choice.mode}|${scope === undefined ? "-" : scopeKey}`;
+  useFlip(lowerRef, touched ? slideKey : "idle");
   useEffect(() => {
     if (!needsPreflight || scope === undefined || scope === null) return;
     let live = true;
-    setScoped(undefined);
     const t = setTimeout(() => {
-      getPreflight(bookId, scope).then((p) => live && setScoped(p));
+      getPreflight(bookId, scope).then((p) => live && setScoped({ key: scopeKey, estimate: p }));
     }, 250);
     return () => {
       live = false;
@@ -223,7 +228,7 @@ export default function BookPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needsPreflight, scopeKey, bookId]);
 
-  const preflight: Preflight | null | undefined = scope === null ? whole : scope === undefined ? undefined : scoped;
+  const preflight: Preflight | null | undefined = estimateFor(scope, scopeKey, whole, scoped);
   const usage = book && scope !== undefined ? usageOf(book, scope) : null;
   const overLimit = usage && limits ? !limitState(usage, limits).inside : false;
   const serverRefuses = preflight ? !preflight.within_limits : false;
@@ -529,6 +534,7 @@ export default function BookPage() {
         wholeBlocked={wholeBlocked && scope === null}
         chooserOpen={chooserOpen}
         mode={choice.mode}
+        slideKey={slideKey}
         refusal={refusal}
         keepPrivate={keepPrivate}
         button={bar.generate === "body" ? generateButton : null}

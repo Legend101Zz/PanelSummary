@@ -46,6 +46,16 @@ describe("flipPlan: when the slide plays", () => {
     // it sat at 400, was sliding (60 px short of its place), and now belongs at 340: it shows at 460, so it starts 120 px below
     expect(flipPlan({ key: "a", top: 400 }, { key: "b", top: 340 }, { reduced: false, offset: 60 })).toBe("translateY(120px)");
   });
+  it("a block that moves farther than a screen does not slide: it is at its new place", () => {
+    expect(flipPlan({ key: "a", top: 1620 }, { key: "b", top: 0 }, { ...still, screen: 844 })).toBeNull();
+    expect(flipPlan({ key: "a", top: 0 }, { key: "b", top: 1124 }, { ...still, screen: 900 })).toBeNull();
+    // the distance counts from where the block shows, slide still running included
+    expect(flipPlan({ key: "a", top: 400 }, { key: "b", top: 0 }, { reduced: false, offset: 500, screen: 844 })).toBeNull();
+  });
+  it("a distance of a screen or less still slides", () => {
+    expect(flipPlan({ key: "a", top: 844 }, { key: "b", top: 0 }, { ...still, screen: 844 })).toBe("translateY(844px)");
+    expect(flipPlan({ key: "a", top: 400 }, { key: "b", top: 31 }, { ...still, screen: 844 })).toBe("translateY(369px)");
+  });
   it("compares keys by identity of value, so an unchanged scope is not a change", () => {
     expect(flipPlan({ key: JSON.stringify({ a: 1 }), top: 10 }, { key: JSON.stringify({ a: 1 }), top: 90 }, still)).toBeNull();
     expect(flipPlan({ key: NaN, top: 10 }, { key: NaN, top: 90 }, still)).toBeNull();

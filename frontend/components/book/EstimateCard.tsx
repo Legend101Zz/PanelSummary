@@ -2,7 +2,7 @@
 
 import { Fragment, useRef, type ReactNode } from "react";
 import type { BookDetail, EditionScope, Preflight } from "@/lib/api";
-import { ESTIMATE_PICK, preflightLines } from "@/lib/words";
+import { ESTIMATE_HOLD_BASIS, ESTIMATE_HOLD_LINES, ESTIMATE_PICK, ESTIMATE_TAB, ESTIMATE_TAB_CHOICE, estimateRows, preflightLines } from "@/lib/words";
 import { Button, EstimatePanel, Notice, ProblemIcon, Skeleton, TextLink, UploadIcon, formatCount } from "@/components/ui";
 import { drawsLine } from "./bookLogic";
 import { RunNote } from "./RunNote";
@@ -19,21 +19,16 @@ function basisDetail(basis: string | undefined) {
 /**
  * A filled estimate of a typical choice, drawn invisibly in the chooser's estimate box so the box is as tall as a filled
  * estimate at every width (the labels wrap differently in the narrow column beside the chooser). It is never read or reached:
- * hidden, aria-hidden, nothing in it takes focus. The words are only the right length; they are not an estimate of anything.
+ * hidden, aria-hidden, nothing in it takes focus. The words (lib/words.ts) are only the right length; they are not an estimate of anything.
  */
 function EstimateGhost() {
   return (
     <div className={styles.ghost} aria-hidden="true" data-reserve="estimate">
       <EstimatePanel
         className={styles.estimate}
-        tab="Estimate for your choice"
-        rows={[
-          { label: "Manga pages", value: "00 to 00 pages" },
-          { label: "Page 1 is ready in", value: "0 to 0 min" },
-          { label: "The chosen pages are ready in", value: "0 to 00 min" },
-          { label: "Cost (estimate)", value: "0.00 to 0.00" },
-        ]}
-        basis="Estimate at MiniMax-M3 rates, not a bill."
+        tab={ESTIMATE_TAB_CHOICE}
+        rows={estimateRows(ESTIMATE_HOLD_LINES, true)}
+        basis={ESTIMATE_HOLD_BASIS}
         detail={<p>-</p>}
       />
     </div>
@@ -59,6 +54,7 @@ export function EstimateCard({
   chooserOpen,
   keepPrivate,
   mode,
+  slideKey,
 }: {
   book: BookDetail;
   /** undefined = not asked yet; null = no estimate for this book (the panel is hidden, Generate still works). */
@@ -76,28 +72,23 @@ export function EstimateCard({
   keepPrivate?: ReactNode;
   /** What the chooser is on (default: some sections): with nothing chosen, sections say "Pick a section", PDF pages say nothing. */
   mode?: "whole" | "sections" | "range";
+  /** What the block under the box slides on (the page builds it once): when it changes, the block slides to its new place. */
+  slideKey?: string;
 }) {
   // The block under the estimate box (Generate manga, Keep private, the refusal) slides to its new place when the choice changes.
   const slideRef = useRef<HTMLDivElement>(null);
-  useFlip(slideRef, `${chooserOpen ? "choose" : "before"}|${mode ?? "sections"}|${scope === undefined ? "-" : JSON.stringify(scope)}`);
+  useFlip(slideRef, slideKey ?? "");
 
   const l = preflight ? preflightLines(preflight) : null;
   const scoped = scope !== null && scope !== undefined;
-  const rows = l
-    ? [
-        { label: "Manga pages", value: l.pages },
-        { label: "Page 1 is ready in", value: l.firstPage },
-        { label: scoped ? "The chosen pages are ready in" : "The whole book is ready in", value: l.total },
-        { label: "Cost (estimate)", value: l.cost },
-      ]
-    : [];
+  const rows = l ? estimateRows(l, scoped) : [];
   const inside = preflight?.within_limits !== false;
 
   const content =
     l && inside ? (
       <EstimatePanel
         className={styles.estimate}
-        tab={chooserOpen ? "Estimate for your choice" : "Estimate"}
+        tab={chooserOpen ? ESTIMATE_TAB_CHOICE : ESTIMATE_TAB}
         rows={rows}
         basis={preflight?.estimated_cost_usd.basis_short ?? "Estimates, not a bill."}
         detail={basisDetail(preflight?.estimated_cost_usd.basis)}
@@ -107,8 +98,9 @@ export function EstimateCard({
     ) : l && !inside && scoped ? (
       <p className={styles.note}>{preflight?.blocking_reasons.join(" ")}</p>
     ) : preflight === undefined && !(chooserOpen && scope === undefined) ? (
-      // the estimate panel's own height, so Generate manga and Keep private do not move when the estimate arrives
-      <div className={styles.estimateHold} aria-hidden="true" data-reserve="estimate">
+      // the estimate panel's own height, so Generate manga and Keep private do not move when the estimate arrives (in the chooser the
+      // invisible copy holds the height, and is the one reserve)
+      <div className={styles.estimateHold} aria-hidden="true" data-reserve={chooserOpen ? undefined : "estimate"}>
         <div className={styles.skRows}>
           <Skeleton shape="line" width="60%" height={20} />
           <Skeleton shape="line" width="80%" height={20} />

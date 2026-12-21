@@ -224,6 +224,25 @@ export function preflightLines(p: Preflight) {
   };
 }
 
+/** The rows of the estimate panel, with their labels: the real panel and the invisible copy that holds its height both use this. */
+export function estimateRows(lines: ReturnType<typeof preflightLines>, scoped: boolean) {
+  return [
+    { label: "Manga pages", value: lines.pages },
+    { label: "Page 1 is ready in", value: lines.firstPage },
+    { label: scoped ? "The chosen pages are ready in" : "The whole book is ready in", value: lines.total },
+    { label: "Cost (estimate)", value: lines.cost },
+  ];
+}
+/** The tab words of the estimate panel (the second while choosing). */
+export const ESTIMATE_TAB = "Estimate";
+export const ESTIMATE_TAB_CHOICE = "Estimate for your choice";
+/**
+ * The words of the invisible estimate that holds the chooser's box open: only their length matters (the longest the labels and values
+ * of a real estimate come to), they are never shown or read, and they are not an estimate of anything.
+ */
+export const ESTIMATE_HOLD_LINES = { pages: "00 to 00 pages", firstPage: "0 to 0 min", total: "0 to 00 min", cost: "0.00 to 0.00" };
+export const ESTIMATE_HOLD_BASIS = "Estimate at MiniMax-M3 rates, not a bill.";
+
 // ---------------------------------------------------------------------------
 // U1 screens: shelf, first run, Add a book, landing, Settings, PDF viewer.
 // Copy marked [suggested] in docs/design/SCREENS-AND-STATES.md is listed in docs/v0.2/U1-screens.md.

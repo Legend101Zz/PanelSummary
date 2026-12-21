@@ -68,7 +68,31 @@ describe("the estimate card holds its own height while the estimate loads", () =
   });
 });
 
-import { ESTIMATE_PICK } from "@/lib/words";
+import { ESTIMATE_HOLD_BASIS, ESTIMATE_HOLD_LINES, ESTIMATE_PICK, estimateRows } from "@/lib/words";
+
+/** The html of the element that starts at `start` (an opening tag), to its balanced closing tag. */
+function balanced(html: string, start: number): string {
+  const tag = /^<(\w+)/.exec(html.slice(start))![1];
+  const re = new RegExp(`<(/?)${tag}\\b`, "g");
+  re.lastIndex = start;
+  let depth = 0;
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    depth += m[1] ? -1 : 1;
+    if (depth === 0) return html.slice(start, html.indexOf(">", m.index) + 1);
+  }
+  return html.slice(start);
+}
+/** Everything inside the estimate box, whole (not to the first closing tag). */
+const slotOf = (html: string) => balanced(html, html.lastIndexOf("<div", html.indexOf('data-slot="estimate"')));
+/** The same with every [data-reserve] element taken out. */
+function withoutReserve(html: string): string {
+  let out = html;
+  for (let i = out.indexOf("data-reserve"); i >= 0; i = out.indexOf("data-reserve")) {
+    const start = out.lastIndexOf("<", i);
+    out = out.slice(0, start) + out.slice(start + balanced(out, start).length);
+  }
+  return out;
+}
 
 describe("the estimate box of the chooser is always there (Task 10)", () => {
   const open = (extra: object) => renderToStaticMarkup(createElement(EstimateCard, { ...props(true), scope: undefined, wholeBlocked: false, ...extra } as never));
@@ -79,11 +103,30 @@ describe("the estimate box of the chooser is always there (Task 10)", () => {
     expect(html).toContain("Pick a section");
     expect(html.indexOf('data-slot="estimate"')).toBeLessThan(html.indexOf("Generate manga"));
   });
-  it("there is one estimate box, with no price in it, and nothing to press", () => {
+  it("there is one estimate box; what is left in it once the invisible copy is taken out has no price and nothing to press", () => {
     const html = open({});
     expect(html.match(/data-slot="estimate"/g)).toHaveLength(1);
-    const slot = /<div[^>]*data-slot="estimate"[^>]*>([\s\S]*?)<\/div>/.exec(html)![1];
-    expect(slot).not.toMatch(/\$|<(a|button|input|select|textarea)\b/);
+    const slot = slotOf(html);
+    expect(slot).toContain("Pick a section");
+    const visible = withoutReserve(slot);
+    expect(visible).not.toContain("data-reserve");
+    expect(visible).not.toMatch(/<(a|button|input|select|textarea)\b/);
+    expect(visible.replace(/<[^>]*>/g, " ")).not.toMatch(/[$\d]/); // the words only: no number, no price
+  });
+  it("the invisible copy is hidden from people, holds the box open, and is the only reserve in the chooser, loading or not", () => {
+    for (const extra of [{}, { scope: { section_ids: ["s1"] } }, { scope: { section_ids: ["s1"] }, preflight: null }]) {
+      const html = open(extra);
+      expect(html.match(/data-reserve="estimate"/g)).toHaveLength(1);
+      expect(slotOf(html)).toMatch(/class="[^"]*ghost[^"]*" aria-hidden="true" data-reserve="estimate"/);
+    }
+  });
+  it("the invisible copy takes its words from lib/words.ts and its labels from the real rows", () => {
+    const real = estimateRows({ pages: "1", firstPage: "2", total: "3", cost: "4" }, true).map((r) => r.label);
+    const copy = estimateRows(ESTIMATE_HOLD_LINES, true).map((r) => r.label);
+    expect(copy).toEqual(real);
+    const ghost = /data-reserve="estimate">([\s\S]*)$/.exec(slotOf(open({})))![1];
+    for (const label of real) expect(ghost).toContain(label);
+    expect(ghost).toContain(ESTIMATE_HOLD_BASIS);
   });
   it("range mode with an empty box has the box and no Pick a section", () => {
     const html = open({ mode: "range" });
