@@ -1,17 +1,28 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type EditionDetail } from "@/lib/api";
-import { START_HELD_WHY, START_LOADING, START_NONE, START_UNSURE } from "@/lib/words";
+import { PAID_LINE_MS } from "@/components/ui/paidGuard";
+import { START_BAR_FOUND, START_BAR_LOADING, START_BAR_NONE, START_BAR_UNSURE, START_FOUND, START_LOADING, START_NONE, START_UNSURE } from "@/lib/words";
 import {
   RUN_LOAD_MS,
+  RESULT_LINE_MS,
   RUN_LOOK_MS,
+  afterEdition,
+  afterLoad,
   afterLook,
   afterStart,
+  barResultUp,
   beforeFor,
   classifyFailure,
+  discountEarlyLook,
   holdsPaidButtons,
   loadOnce,
   lookOnce,
   newEditionIn,
+  refusalsShown,
+  runFound,
+  saidByCheck,
+  settleRefusal,
+  startBarLine,
   startNote,
   startRun,
   settledBy,
@@ -230,9 +241,13 @@ describe("loadOnce: accepted, still loading the edition", () => {
 describe("what the page does with each outcome, for every paid button", () => {
   const before = (kind: PaidKind): Before => beforeFor(kind, { id: "e1", status: "cancelled", job_id: "j1" });
 
-  it.each(KINDS)("%s refused: a refusal with the server's words, no check, buttons stay on", (kind) => {
+  it.each(KINDS)("%s refused: a refusal with the server's words, and the check an earlier press left open stays as it is", (kind) => {
     const r = afterStart({ kind: "refused", status: 409, reason: "No." }, kind, before(kind), 7);
-    expect(r).toEqual({ refusal: { status: 409, reason: "No." }, check: null });
+    expect(r).toEqual({ refusal: { status: 409, reason: "No." }, check: undefined });
+  });
+  it.each(KINDS)("%s: a run that was going when the press was refused is drawn, with no refusal", (kind) => {
+    expect(afterStart({ kind: "running", editionId: "e2", loaded: true }, kind, before(kind), 7)).toEqual({ refusal: null, check: null });
+    expect(afterStart({ kind: "running", editionId: "e2", loaded: false }, kind, before(kind), 7)).toEqual({ refusal: null, check: { id: 7, kind, phase: "loading", editionId: "e2" } });
   });
   it.each(KINDS)("%s accepted and loaded: nothing to say, no check", (kind) => {
     expect(afterStart({ kind: "loaded", editionId: "e2" }, kind, before(kind), 7)).toEqual({ refusal: null, check: null });
@@ -253,6 +268,13 @@ describe("what the page does with each outcome, for every paid button", () => {
   });
   it.each(KINDS)("%s stale: the page is not touched", (kind) => {
     expect(afterStart({ kind: "stale" }, kind, before(kind), 7)).toEqual({ refusal: null, check: undefined });
+  });
+  it.each(KINDS)("%s refused with a 409 whose read got no answer: the same as no answer, a check that looks with the same before, and no refusal", (kind) => {
+    const { refusal, check } = afterStart({ kind: "unsure" }, kind, before(kind), 7);
+    expect(refusal).toBeNull();
+    expect(check).toEqual({ id: 7, kind, phase: "looking", before: before(kind), looks: 0 });
+    expect(holdsPaidButtons(check)).toBe(true);
+    expect(startNote(check)?.text).toBe(START_UNSURE);
   });
 
   const looking = (kind: PaidKind, looks = 0): Extract<StartCheck, { phase: "looking" }> => ({ id: 3, kind, phase: "looking", before: before(kind), looks });
@@ -295,6 +317,88 @@ describe("what the page does with each outcome, for every paid button", () => {
   });
 });
 
+describe("a run that was found ends every refusal of a paid press (one rule, whichever way the check ends)", () => {
+  const before = (kind: PaidKind): Before => beforeFor(kind, { id: "e1", status: "cancelled", job_id: "j1" });
+  const looking = (kind: PaidKind): Extract<StartCheck, { phase: "looking" }> => ({ id: 3, kind, phase: "looking", before: before(kind), looks: 1 });
+  const none = (kind: PaidKind): Extract<StartCheck, { phase: "none" }> => ({ id: 3, kind, phase: "none", before: before(kind) });
+  it("runFound: a check that is over (null) or that loads an accepted run says a run exists; the others do not", () => {
+    expect(runFound(null)).toBe(true);
+    expect(runFound({ id: 1, kind: "retry", phase: "loading", editionId: "e" })).toBe(true);
+    expect(runFound({ id: 1, kind: "found", phase: "loading", editionId: "e" })).toBe(true);
+    expect(runFound(undefined)).toBe(false);
+    expect(runFound(looking("retry"))).toBe(false);
+    expect(runFound(none("retry"))).toBe(false);
+  });
+  it.each(KINDS)("%s: every way a check can end in a run is a found run: the look (loaded or not), the page's own edition, the read after a 409, the answer", (kind) => {
+    // afterLook, from the looking and from the none phase
+    for (const c of [looking(kind), none(kind)]) {
+      expect(runFound(afterLook(c, { kind: "found-loaded", editionId: "e2" }))).toBe(true);
+      expect(runFound(afterLook(c, { kind: "found-not-loaded", editionId: "e2" }))).toBe(true);
+      for (const o of [{ kind: "again", looks: 1 }, { kind: "nothing" }, { kind: "no-answer" }, { kind: "stale" }] as const) expect(runFound(afterLook(c, o))).toBe(false);
+    }
+    // the page's own edition: the helper the page's effect uses ends the check with null when the edition shows the run
+    const open = looking(kind);
+    const edition = open.before.mode === "new" ? { id: "e2", status: "queued" as const, job_id: "j2" } : { id: "e1", status: "queued" as const, job_id: "j2" };
+    expect(settledBy(open, edition)).toBe(true);
+    expect(runFound(afterEdition(open, edition))).toBe(true);
+    // an edition that shows nothing new (Generate has none to compare with: any edition is new to it)
+    if (kind !== "generate") expect(afterEdition(open, { id: "e1", status: "cancelled" as const, job_id: "j1" })).toBeUndefined();
+    expect(afterEdition(null, edition)).toBeUndefined();
+    // loadNow: a loading check whose edition loaded is over; one that did not load, or the person left, is left as it is
+    const loading: Extract<StartCheck, { phase: "loading" }> = { id: 3, kind, phase: "loading", editionId: "e2" };
+    expect(runFound(afterLoad(loading, "loaded"))).toBe(true);
+    expect(afterLoad(loading, "waiting")).toBeUndefined();
+    expect(afterLoad(loading, "stale")).toBeUndefined();
+    // the read after a 409 and the answer itself
+    expect(runFound(afterStart({ kind: "running", editionId: "e2", loaded: true }, kind, before(kind), 7).check)).toBe(true);
+    expect(runFound(afterStart({ kind: "running", editionId: "e2", loaded: false }, kind, before(kind), 7).check)).toBe(true);
+    expect(runFound(afterStart({ kind: "loaded", editionId: "e2" }, kind, before(kind), 7).check)).toBe(true);
+    expect(runFound(afterStart({ kind: "accepted-not-loaded", editionId: "e2" }, kind, before(kind), 7).check)).toBe(true);
+    // what is no proof of a run
+    expect(runFound(afterStart({ kind: "refused", status: 409, reason: "No." }, kind, before(kind), 7).check)).toBe(false);
+    expect(runFound(afterStart({ kind: "no-answer" }, kind, before(kind), 7).check)).toBe(false);
+    expect(runFound(afterStart({ kind: "unsure" }, kind, before(kind), 7).check)).toBe(false);
+    expect(runFound(afterStart({ kind: "stale" }, kind, before(kind), 7).check)).toBe(false);
+  });
+});
+
+describe("the run watch's check ends the same way", () => {
+  const found: Extract<StartCheck, { phase: "loading" }> = { id: 5, kind: "found", phase: "loading", editionId: "e2" };
+  it("its edition loading, or the page showing that edition, ends it as a found run", () => {
+    expect(runFound(afterLoad(found, "loaded"))).toBe(true);
+    expect(runFound(afterEdition(found, { id: "e2", status: "complete", job_id: "j" }))).toBe(true);
+    expect(afterEdition(found, { id: "e1", status: "complete", job_id: "j" })).toBeUndefined();
+  });
+});
+
+describe("what the check's live region says", () => {
+  it("is the note's words, and nothing while a refusal is on the screen in the note's place (an old sentence is not read out again)", () => {
+    expect(saidByCheck({ tone: "info", text: START_NONE }, false)).toBe(START_NONE);
+    expect(saidByCheck({ tone: "info", text: START_NONE }, true)).toBeNull();
+    expect(saidByCheck({ tone: "wait", text: START_UNSURE }, true)).toBeNull();
+    expect(saidByCheck(null, false)).toBeNull();
+  });
+});
+
+describe("while a check holds the page, its words show and the refusals wait", () => {
+  it("refusals show with no check and after two empty looks; they wait while the page is loading or looking (the buttons point at the note)", () => {
+    expect(refusalsShown(null)).toBe(true);
+    expect(refusalsShown({ id: 1, kind: "retry", phase: "none", before: { mode: "new", newest: null } })).toBe(true);
+    expect(refusalsShown({ id: 1, kind: "retry", phase: "looking", before: { mode: "new", newest: null }, looks: 0 })).toBe(false);
+    expect(refusalsShown({ id: 1, kind: "retry", phase: "loading", editionId: "e" })).toBe(false);
+    expect(refusalsShown({ id: 1, kind: "found", phase: "loading", editionId: "e" })).toBe(false);
+  });
+  it("refusalsShown is false exactly when the paid buttons are held by the check (so the note is there for them to point at)", () => {
+    const checks: (StartCheck | null)[] = [
+      null,
+      { id: 1, kind: "generate", phase: "none", before: { mode: "new", newest: null } },
+      { id: 1, kind: "generate", phase: "looking", before: { mode: "new", newest: null }, looks: 1 },
+      { id: 1, kind: "generate", phase: "loading", editionId: "e" },
+    ];
+    for (const c of checks) expect(refusalsShown(c)).toBe(!holdsPaidButtons(c));
+  });
+});
+
 describe("settledBy: the page's own edition shows the run, so the check is over", () => {
   const e = (id: string, status: EditionDetail["status"], job_id: string | null) => ({ id, status, job_id });
   const looking = (kind: PaidKind): StartCheck => ({ id: 1, kind, phase: "looking", before: beforeFor(kind, { id: "e1", status: "cancelled", job_id: "j1" }), looks: 0 });
@@ -322,15 +426,148 @@ describe("settledBy: the page's own edition shows the run, so the check is over"
   });
 });
 
+describe("one paid request at a time, whichever button", () => {
+  it("a request that is out holds every paid button, before any check exists", () => {
+    expect(holdsPaidButtons(null, "retry")).toBe(true);
+    expect(holdsPaidButtons(null, null)).toBe(false);
+    expect(holdsPaidButtons({ id: 1, kind: "generate", phase: "none", before: { mode: "new", newest: null } }, "redraw")).toBe(true);
+  });
+  it("a check holds them with or without a request out", () => {
+    expect(holdsPaidButtons({ id: 1, kind: "resume", phase: "loading", editionId: "e1" }, null)).toBe(true);
+  });
+});
+
+describe("settleRefusal: a 409 proves only that this press started nothing", () => {
+  const nb: Before = { mode: "new", newest: "e1" };
+  const sb: Before = { mode: "same", editionId: "e1", jobId: "j1", status: "awaiting_plan_review" };
+  it("any other refusal is the refusal, and nothing is asked", async () => {
+    const d = deps({ list: async () => [{ id: "e2" }] });
+    for (const status of [400, 401, 403, 404, 422]) expect(await settleRefusal(status, nb, d)).toEqual({ kind: "refusal" });
+    expect(d.list).not.toHaveBeenCalled();
+    expect(d.fetch).not.toHaveBeenCalled();
+  });
+  it("409 and a run is going (Approve: the edition has a new job): it is drawn and there is no refusal", async () => {
+    const d = deps({ fetch: async () => detail("e1", "queued", "j2") });
+    expect(await settleRefusal(409, sb, d)).toEqual({ kind: "running", editionId: "e1", loaded: true });
+    expect(d.apply.mock.calls[0][0].job_id).toBe("j2");
+  });
+  it("409 and a new edition is in the list (Generate, Continue): it is drawn and there is no refusal", async () => {
+    const d = deps({ list: async () => [{ id: "e2" }, { id: "e1" }] });
+    expect(await settleRefusal(409, nb, d)).toEqual({ kind: "running", editionId: "e2", loaded: true });
+  });
+  it("409 and the run cannot be loaded yet: it is running, the page says so", async () => {
+    const d = deps({ list: async () => [{ id: "e2" }], fetch: async () => { throw gone; } });
+    expect(await settleRefusal(409, nb, d)).toEqual({ kind: "running", editionId: "e2", loaded: false });
+  });
+  it("409 and nothing is going: the refusal stands (read once)", async () => {
+    const d = deps({ fetch: async () => detail("e1", "awaiting_plan_review", "j1") });
+    expect(await settleRefusal(409, sb, d)).toEqual({ kind: "refusal" });
+    expect(d.fetch).toHaveBeenCalledTimes(1);
+  });
+  it("409 and the read does not answer: it cannot be told, so it is not stated as a refusal (a run may be going)", async () => {
+    const same = deps({ fetch: async () => { throw gone; } });
+    expect(await settleRefusal(409, sb, same)).toEqual({ kind: "unsure" });
+    const fresh = deps({ list: async () => { throw refused(503); } });
+    expect(await settleRefusal(409, nb, fresh)).toEqual({ kind: "unsure" });
+    expect(same.fetch).toHaveBeenCalledTimes(1);
+    expect(fresh.list).toHaveBeenCalledTimes(1);
+  });
+  it("409 and the person left while the read was out: nothing, not even unsure", async () => {
+    const d = deps({ fetch: async () => { throw gone; }, stale: () => true });
+    expect(await settleRefusal(409, sb, d)).toEqual({ kind: "stale" });
+  });
+  it("409 and the person left: nothing", async () => {
+    const d = deps({ list: async () => [{ id: "e2" }], stale: () => true });
+    expect(await settleRefusal(409, nb, d)).toEqual({ kind: "stale" });
+    expect(d.apply).not.toHaveBeenCalled();
+  });
+});
+
+describe("discountEarlyLook: a look is the second one only a full poll interval after the last counted one", () => {
+  it("nothing found less than RUN_LOOK_MS after the last counted look is not a look", () => {
+    expect(discountEarlyLook({ kind: "nothing" }, 1, 865)).toEqual({ kind: "again", looks: 1 });
+    expect(discountEarlyLook({ kind: "nothing" }, 1, RUN_LOOK_MS - 1)).toEqual({ kind: "again", looks: 1 });
+  });
+  it("nothing found a full interval later counts", () => {
+    expect(discountEarlyLook({ kind: "nothing" }, 1, RUN_LOOK_MS)).toEqual({ kind: "nothing" });
+    expect(discountEarlyLook({ kind: "nothing" }, 1, 60000)).toEqual({ kind: "nothing" });
+  });
+  it("a run that is found counts at any time, and so does every other outcome", () => {
+    for (const o of [{ kind: "found-loaded", editionId: "e" }, { kind: "found-not-loaded", editionId: "e" }, { kind: "no-answer" }, { kind: "stale" }, { kind: "again", looks: 1 }] as const) {
+      expect(discountEarlyLook(o, 1, 10)).toEqual(o);
+    }
+  });
+});
+
+describe("a run the page found on its own (the run watch), not by a press", () => {
+  const found: StartCheck = { id: 5, kind: "found", phase: "loading", editionId: "e2" };
+  it("holds the paid buttons and says the book has a manga, which is true for a finished edition too", () => {
+    expect(holdsPaidButtons(found)).toBe(true);
+    expect(startNote(found)).toEqual({ tone: "wait", text: START_FOUND });
+    expect(START_FOUND).toBe("This book has a manga. This page is still loading it.");
+  });
+  it("ends when the page has that edition", () => {
+    expect(settledBy(found, { id: "e2", status: "complete", job_id: "j" })).toBe(true);
+    expect(settledBy(found, { id: "e1", status: "complete", job_id: "j" })).toBe(false);
+  });
+});
+
+describe("the bar's line on a phone", () => {
+  const nonec: StartCheck = { id: 1, kind: "generate", phase: "none", before: { mode: "new", newest: null } };
+  it("is short, and says what the check is doing while it holds the paid buttons", () => {
+    expect(startBarLine({ id: 1, kind: "generate", phase: "looking", before: { mode: "new", newest: null }, looks: 0 })).toBe(START_BAR_UNSURE);
+    expect(startBarLine({ id: 1, kind: "generate", phase: "loading", editionId: "e" })).toBe(START_BAR_LOADING);
+    expect(startBarLine({ id: 1, kind: "found", phase: "loading", editionId: "e" })).toBe(START_BAR_FOUND);
+    expect(startBarLine(null)).toBeNull();
+    for (const s of [START_BAR_UNSURE, START_BAR_LOADING, START_BAR_FOUND, START_BAR_NONE]) expect(s.length).toBeLessThanOrEqual(40);
+  });
+  it("also gives the result of the look (the note is behind the bar on a phone), only while it is up and no request is out", () => {
+    expect(startBarLine(nonec, null, true)).toBe(START_BAR_NONE);
+    expect(startBarLine(nonec)).toBeNull();
+    expect(startBarLine(nonec, null, false)).toBeNull();
+    expect(START_BAR_NONE).toBe("No new drawing found. You can try again.");
+    expect(startBarLine(nonec, "generate", true)).toBeNull();
+    expect(startBarLine({ id: 1, kind: "generate", phase: "looking", before: { mode: "new", newest: null }, looks: 0 }, "generate")).toBe(START_BAR_UNSURE);
+  });
+});
+
+describe("the result line on a phone makes way for the choice", () => {
+  const up = { armed: true, sending: null, refusal: false, generateOff: false } as const;
+  it("shows for as long as 'Press again' does", () => {
+    expect(RESULT_LINE_MS).toBe(PAID_LINE_MS);
+    expect(RESULT_LINE_MS).toBe(6000);
+  });
+  it("is up only while it is armed, and goes at once when a press goes out, when a press is refused, or when Generate is off for its own reason", () => {
+    expect(barResultUp(up)).toBe(true);
+    expect(barResultUp({ ...up, armed: false })).toBe(false);
+    expect(barResultUp({ ...up, sending: "generate" })).toBe(false);
+    expect(barResultUp({ ...up, refusal: true })).toBe(false);
+    expect(barResultUp({ ...up, generateOff: true })).toBe(false);
+  });
+});
+
+describe("the note of a finished look is hidden while a paid request is out", () => {
+  const nonec: StartCheck = { id: 1, kind: "retry", phase: "none", before: { mode: "same", editionId: "e1", jobId: "j1", status: "completed_with_failures" } };
+  it.each(KINDS)("%s: the 'We looked twice' words show with the buttons on, and not while any request is out", (sending) => {
+    expect(startNote(nonec)).toEqual({ tone: "info", text: START_NONE });
+    expect(startNote(nonec, null)).toEqual({ tone: "info", text: START_NONE });
+    expect(startNote(nonec, sending)).toBeNull();
+  });
+  it("the words of a check that holds the page stay while a request is out", () => {
+    expect(startNote({ id: 1, kind: "retry", phase: "looking", before: nonec.before, looks: 0 }, "continue")?.text).toBe(START_UNSURE);
+    expect(startNote({ id: 1, kind: "retry", phase: "loading", editionId: "e" }, "continue")?.text).toBe(START_LOADING);
+  });
+});
+
 describe("the words", () => {
-  const all = [START_LOADING, START_UNSURE, START_NONE, START_HELD_WHY];
+  const all = [START_LOADING, START_UNSURE, START_NONE, START_FOUND];
   it("an accepted request never says it did not start or that nothing was spent", () => {
-    for (const s of [START_LOADING, START_UNSURE, START_HELD_WHY]) {
+    for (const s of [START_LOADING, START_UNSURE, START_FOUND, START_BAR_LOADING, START_BAR_UNSURE]) {
       expect(s).not.toMatch(/did not start|not start|nothing was spent|no drawing has started/i);
     }
   });
-  it("only the words after two empty looks say that nothing was found, and they say what was done", () => {
-    expect(START_NONE).toMatch(/looked/i);
+  it("only the words after two empty looks say that nothing was found, and they say it of a NEW drawing and what was done", () => {
+    expect(START_NONE).toBe("We looked twice and found no new drawing. You can try again.");
     expect(START_NONE).not.toMatch(/nothing was spent/i);
   });
   it("short, plain and without a figure of speech", () => {

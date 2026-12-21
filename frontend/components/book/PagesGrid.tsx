@@ -197,6 +197,7 @@ export function PagesGrid({
   onRedraw,
   held = false,
   showBeats = true,
+  defaultBeats = false,
 }: {
   bookId: string;
   edition: EditionDetail;
@@ -209,8 +210,10 @@ export function PagesGrid({
   held?: boolean;
   /** The "Show page beats" switch: a reader of someone else's book has no use for the plan's beats. */
   showBeats?: boolean;
+  /** The beat list is shown from the start (the tests render it so). */
+  defaultBeats?: boolean;
 }) {
-  const [beats, setBeats] = useState(false);
+  const [beats, setBeats] = useState(defaultBeats);
   const total = edition.page_total || edition.pages.length;
   if (edition.pages.length === 0) return null;
   const drawn = edition.pages.filter((p) => p.status === "accepted").length;

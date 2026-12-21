@@ -2,9 +2,9 @@ import { Skeleton, cx } from "@/components/ui";
 import styles from "./settings.module.css";
 
 /** The shape of a chapter: a label and its rows, in a card as tall as the chapter it stands for (the stylesheet holds the height). */
-function ChapterShape({ className, rows }: { className: string; rows: number }) {
+function ChapterShape({ chapter, className, rows }: { chapter: string; className: string; rows: number }) {
   return (
-    <div className={cx(styles.skelCard, className)}>
+    <div className={cx(styles.skelCard, className)} data-skeleton-chapter={chapter}>
       <Skeleton shape="block" className={styles.skelLabel} />
       {Array.from({ length: rows }, (_, i) => (
         <Skeleton key={i} shape="block" className={styles.skelRow} />
@@ -33,8 +33,8 @@ export function SettingsSkeleton() {
       </div>
       <div className={styles.chapters} aria-hidden="true">
         <Skeleton shape="block" className={styles.skelLede} />
-        <ChapterShape className={styles.skelReading} rows={2} />
-        <ChapterShape className={styles.skelLook} rows={3} />
+        <ChapterShape chapter="reading" className={styles.skelReading} rows={2} />
+        <ChapterShape chapter="look" className={styles.skelLook} rows={3} />
       </div>
     </main>
   );

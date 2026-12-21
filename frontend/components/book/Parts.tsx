@@ -16,11 +16,10 @@ import {
   partLabel,
   partStatusWord,
   preflightLines,
-  START_HELD_WHY,
 } from "@/lib/words";
 import { Button, Card, Checkbox, Notice, PaidButton, TextLink, formatCount } from "@/components/ui";
 import { continueSelection, pdfRange, toggleSection } from "./bookLogic";
-import type { StartNote } from "./startCheck";
+import { START_NOTE_ID, type StartNote } from "./startCheck";
 import styles from "./Parts.module.css";
 
 /**
@@ -115,7 +114,7 @@ export function ContinueNext({
 
   const lines = estimate ? preflightLines(estimate) : null;
   const off = selected.length === 0 || pending || held || estimate?.within_limits === false;
-  const why = pending ? undefined : held ? START_HELD_WHY : selected.length === 0 ? "Choose at least one section." : estimate?.within_limits === false ? estimate.blocking_reasons.join(" ") : undefined;
+  const why = pending ? undefined : selected.length === 0 ? "Choose at least one section." : estimate?.within_limits === false ? estimate.blocking_reasons.join(" ") : undefined;
   const from = parts.continue_from;
   if (!from) return null;
 
@@ -174,6 +173,7 @@ export function ContinueNext({
           accessibleName={pending ? "Continue: starting" : undefined}
           disabled={off}
           why={off && !pending ? why : undefined}
+          aria-describedby={held && note ? START_NOTE_ID : undefined}
           onClick={() => onContinue(from, selected)}
         >
           {pending ? "Starting" : continueLabel(titles)}
@@ -189,7 +189,7 @@ export function ContinueNext({
           {refusal}
         </Notice>
       ) : note ? (
-        <Notice tone={note.tone} role="status">
+        <Notice tone={note.tone} id={START_NOTE_ID}>
           {note.text}
         </Notice>
       ) : null}

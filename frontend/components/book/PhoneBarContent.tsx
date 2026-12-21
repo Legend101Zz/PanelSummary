@@ -24,6 +24,8 @@ export interface PhoneBarContentProps {
   pending: Pending;
   /** The page is finding out whether a drawing started (startCheck.ts): the paid button of the bar is off. */
   held?: boolean;
+  /** The words of a check that holds Generate, short, for the bar's status line (over the live total, as "Press again" is). */
+  heldLine?: string | null;
   onApprove: () => void;
   runState: RunState | null;
   readHref: string;
@@ -43,7 +45,7 @@ export function PhoneBarContent(p: PhoneBarContentProps) {
       <PaidLineSlot>
         {(line) => (
           <>
-            <PaidLineCover line={line}>
+            <PaidLineCover line={line ?? p.heldLine ?? null}>
               <ChoiceTotals book={p.book} choice={p.choice} limits={p.limits} compact id="choice-total" />
             </PaidLineCover>
             {p.generateButton}

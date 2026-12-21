@@ -31,7 +31,7 @@ import { continuePage, readPosition } from "@/lib/position";
 import { readReviewPlan } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
 import { useCanMake } from "@/lib/me";
-import { PAID_AGAIN, START_HELD_WHY, bookLoadErrorLine, bookOfflineLine, readButton, shelfLabel } from "@/lib/words";
+import { PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton, shelfLabel } from "@/lib/words";
 import { BottomBar, Button, Notice, PaidButton, PencilIcon, StepList, TextLink } from "@/components/ui";
 import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
@@ -58,28 +58,44 @@ import {
   generateOffReason,
   limitState,
   scopeOf,
+  stopErrorFor,
+  stopRun,
   usageOf,
   WHOLE_BOOK,
   type ActionKind,
   type Choice,
   type ScopedEstimate,
+  type StopError,
 } from "@/components/book/bookLogic";
 import {
   RUN_LOAD_MS,
   RUN_LOOK_MS,
+  START_NOTE_ID,
+  afterEdition,
+  afterLoad,
   afterLook,
   afterStart,
+  barResultUp,
   beforeFor,
+  discountEarlyLook,
   holdsPaidButtons,
   loadOnce,
   lookOnce,
-  settledBy,
+  refusalsShown,
+  RESULT_LINE_MS,
+  runFound,
+  saidByCheck,
+  settleRefusal,
+  startBarLine,
   startNote,
   startRun,
+  type CheckKind,
   type FlowDeps,
   type PaidKind,
+  type PressOutcome,
   type StartCheck,
 } from "@/components/book/startCheck";
+import { StatusRegions } from "@/components/book/StatusRegions";
 import styles from "@/components/book/Book.module.css";
 
 type LoadError = { kind: "notfound" | "error"; offline: boolean } | null;
@@ -99,6 +115,10 @@ export default function BookPage() {
   const [loadError, setLoadError] = useState<LoadError>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  // A Stop the server did not take. It is not a paid press's error: no check hides it or clears it.
+  const [stopError, setStopError] = useState<StopError | null>(null);
+  // The phone bar's result line ("No new drawing found") is up for 6 s after the look, and goes when the choice changes or a press goes out.
+  const [resultArmed, setResultArmed] = useState(false);
   const [pending, setPending] = useState<Pending>(null);
   const [redrawing, setRedrawing] = useState<number | null>(null);
   const [status, setStatus] = useState<ServerStatus | null>(null);
@@ -126,8 +146,11 @@ export default function BookPage() {
   const [check, setCheck] = useState<StartCheck | null>(null);
   const checkRef = useRef<StartCheck | null>(null);
   const checkCount = useRef(0);
-  // A paid kind whose request is out: a second press of the same button does not send a second request.
-  const inflight = useRef(new Set<PaidKind>());
+  // The one paid request that is out, whichever button sent it (the ref is set before the first await; the state turns the other paid buttons off).
+  const sendingRef = useRef<PaidKind | null>(null);
+  const [sending, setSending] = useState<PaidKind | null>(null);
+  // When the last look that counted began: a look is the second one only a full poll interval after it.
+  const lastCountedLook = useRef(0);
   // Changes when the person leaves the page or opens another book: what an earlier press or check was waiting for is then dropped.
   const epoch = useRef(0);
   const initialReady = useRef<boolean | null>(null);
@@ -166,18 +189,27 @@ export default function BookPage() {
   );
 
   // ---- a paid request that may have started a run ----------------------------------------------------------
+  // The one place that changes the check. When the new check shows that a run exists (the check is over because it was found, or it loads
+  // the run), every refusal and error of a paid press goes: whichever way the run was found, none can stay on the page and say it did not start.
   const changeCheck = useCallback((next: StartCheck | null) => {
     checkRef.current = next;
     setCheck(next);
+    if (runFound(next)) {
+      setActionError(null);
+      setRefusal(null);
+      setContinueRefusal(null);
+    }
   }, []);
   // The person left the page or opened another book: nothing from an earlier press may reach the page, and the page is as new.
   useEffect(() => {
     epoch.current += 1;
-    inflight.current.clear();
+    sendingRef.current = null;
+    setSending(null);
     changeCheck(null);
     setPending(null);
     setRedrawing(null);
     setContinuing(false);
+    setStopError(null);
     return () => {
       epoch.current += 1;
     };
@@ -200,7 +232,11 @@ export default function BookPage() {
     if (!c || (c.phase !== "looking" && c.phase !== "none") || lookBusy.current) return;
     lookBusy.current = true;
     try {
-      const outcome = await lookOnce({ before: c.before, looks: c.phase === "looking" ? c.looks : 0 }, { ...flowFor(c.id), list: () => listEditions(bookId) });
+      const looksBefore = c.phase === "looking" ? c.looks : 0;
+      const startedAt = Date.now();
+      const asked = await lookOnce({ before: c.before, looks: looksBefore }, { ...flowFor(c.id), list: () => listEditions(bookId) });
+      const outcome = discountEarlyLook(asked, looksBefore, startedAt - lastCountedLook.current);
+      if (outcome.kind === "again" && outcome.looks > looksBefore) lastCountedLook.current = startedAt;
       const now = checkRef.current;
       if (!now || now.id !== c.id || (now.phase !== "looking" && now.phase !== "none")) return;
       const next = afterLook(now, outcome);
@@ -213,7 +249,8 @@ export default function BookPage() {
     const c = checkRef.current;
     if (!c || c.phase !== "loading") return;
     const outcome = await loadOnce(c.editionId, flowFor(c.id));
-    if (outcome === "loaded" && checkRef.current?.id === c.id) changeCheck(null);
+    const next = afterLoad(c, outcome);
+    if (next !== undefined && checkRef.current?.id === c.id) changeCheck(next);
   }, [flowFor, changeCheck]);
   // Keep asking, at the page's own pace: for an accepted edition that did not load, and for a run that cannot be seen. A look that finds
   // nothing is asked once more before the page says so, then now and then, so a run still being made is not left unreported.
@@ -221,8 +258,24 @@ export default function BookPage() {
   usePoll(lookNow, RUN_LOOK_MS, check?.phase === "looking" || check?.phase === "none");
   // The page's own edition (its polls, another tab's run) may show the run before the check does.
   useEffect(() => {
-    if (settledBy(check, edition)) changeCheck(null);
+    const next = afterEdition(check, edition);
+    if (next !== undefined) changeCheck(next);
   }, [check, edition, changeCheck]);
+  // The result line of a finished look: up for as long as "Press again" is, gone when the choice changes or a press goes out.
+  const noneId = check?.phase === "none" ? check.id : null;
+  useEffect(() => {
+    if (noneId === null) {
+      setResultArmed(false);
+      return;
+    }
+    setResultArmed(true);
+    const t = setTimeout(() => setResultArmed(false), RESULT_LINE_MS);
+    return () => clearTimeout(t);
+  }, [noneId]);
+  useEffect(() => setResultArmed(false), [choice]);
+  useEffect(() => {
+    if (sending !== null) setResultArmed(false);
+  }, [sending]);
 
   useEffect(() => {
     loadBook();
@@ -254,11 +307,19 @@ export default function BookPage() {
   const active = isActive(edition?.status);
   usePoll(() => (edition ? loadEdition(edition.id) : undefined), 2000, !!edition && active);
   // A page opened before Generate (another tab) must notice a run that starts elsewhere: ask for the editions while none is shown.
-  const watchForRun = book?.status === "parsed" && editionsLoaded && !edition;
+  // It rests while a check is on (the check asks for the same list), and an edition it finds but cannot load is a run the page knows of: the
+  // paid buttons go off and the page keeps asking for it, as after an accepted press (the book may already have a finished manga).
+  const watchForRun = book?.status === "parsed" && editionsLoaded && !edition && check === null;
   const lookForRun = useCallback(async () => {
+    const mine = epoch.current;
     const first = (await listEditions(bookId))[0];
-    if (first) await loadEdition(first.id);
-  }, [bookId, loadEdition]);
+    if (!first || epoch.current !== mine || checkRef.current) return;
+    try {
+      await loadEdition(first.id);
+    } catch {
+      if (epoch.current === mine && !checkRef.current) changeCheck({ id: ++checkCount.current, kind: "found", phase: "loading", editionId: first.id });
+    }
+  }, [bookId, loadEdition, changeCheck]);
   usePoll(lookForRun, 5000, watchForRun);
   useEffect(() => {
     if (!watchForRun) return;
@@ -393,19 +454,23 @@ export default function BookPage() {
   }, [edition?.id, editionTotal, readableKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- actions -----------------------------------------------------------------
-  // Stop is not a paid button: it keeps this path.
-  const run = async (kind: ActionKind, work: () => Promise<void>, page?: number) => {
-    setPending(kind);
+  // Stop is not a paid button: it keeps this path. Only a Stop the server did not take is an error (and it keeps its own place); a Stop it took,
+  // whose reload then failed, says nothing: the poll brings the state.
+  const stopThe = async (markStopped: boolean) => {
+    if (!edition) return;
+    const id = edition.id;
+    const mine = epoch.current;
+    setPending("cancel");
     setActionError(null);
     setRefusal(null);
+    setStopError(null);
     try {
-      await work();
-    } catch (e) {
-      const reason = e instanceof Error ? e.message : "";
-      const code = e instanceof ApiError ? e.status : null;
-      const text = actionErrorText(kind, reason, code, page);
-      if (kind === "generate") setRefusal(text.replace(/^Generate did not start\.\s*/, ""));
-      else setActionError(text);
+      const r = await stopRun({ cancel: () => cancelEdition(id), accepted: () => markStopped && setLocalStop(true), reload: () => loadEdition(id) });
+      if (r.kind === "failed" && epoch.current === mine) {
+        const reason = r.error instanceof Error ? r.error.message : "";
+        const code = r.error instanceof ApiError ? r.error.status : null;
+        setStopError({ editionId: id, text: actionErrorText("cancel", reason, code) });
+      }
     } finally {
       setPending(null);
     }
@@ -418,21 +483,30 @@ export default function BookPage() {
    * the page finds out, sends nothing.
    */
   const paid = async (kind: PaidKind, send: () => Promise<unknown>, page?: number) => {
-    if (inflight.current.has(kind) || holdsPaidButtons(checkRef.current)) return;
-    inflight.current.add(kind);
+    if (sendingRef.current !== null || holdsPaidButtons(checkRef.current)) return;
+    sendingRef.current = kind;
+    setSending(kind);
     const mine = epoch.current;
     const before = beforeFor(kind, edition);
-    changeCheck(null);
+    // an earlier press's check stays until this press has an answer that settles it (a refusal does not)
     setActionError(null);
     setRefusal(null);
     setContinueRefusal(null);
+    lastCountedLook.current = 0;
     if (kind === "continue") setContinuing(true);
     else setPending(kind);
     if (kind === "redraw" && page !== undefined) setRedrawing(page);
     const id = ++checkCount.current;
     try {
-      const outcome = await startRun({ ...flowFor(null), send });
+      const sent = await startRun({ ...flowFor(null), send });
       if (epoch.current !== mine) return;
+      let outcome: PressOutcome = sent;
+      if (sent.kind === "refused") {
+        // a 409 proves only that THIS press started nothing: read once, and draw a run that is going instead of calling the press a failure
+        const settled = await settleRefusal(sent.status, before, { ...flowFor(null), list: () => listEditions(bookId) });
+        if (epoch.current !== mine || settled.kind === "stale") return;
+        if (settled.kind === "running" || settled.kind === "unsure") outcome = settled;
+      }
       const after = afterStart(outcome, kind, before, id);
       if (after.refusal) {
         const { status, reason } = after.refusal;
@@ -444,8 +518,9 @@ export default function BookPage() {
       // no answer: look at once, then at the page's own pace (usePoll above)
       if (after.check?.phase === "looking") void lookNow();
     } finally {
-      inflight.current.delete(kind);
       if (epoch.current === mine) {
+        sendingRef.current = null;
+        setSending(null);
         setPending(null);
         setContinuing(false);
         setRedrawing(null);
@@ -468,22 +543,11 @@ export default function BookPage() {
     const review = readReviewPlan() ?? status?.plan_review_default;
     return paid("continue", () => continueEdition(bookId, continueBody(continueFrom, sectionIds, review)));
   };
-  const stop = () =>
-    run("cancel", async () => {
-      if (!edition) return;
-      await cancelEdition(edition.id);
-      setLocalStop(true);
-      await loadEdition(edition.id);
-    });
+  const stop = () => stopThe(true);
   const resume = (kind: "resume" | "retry") => (edition ? paid(kind, () => resumeEdition(edition.id)) : undefined);
   const approve = () => (edition ? paid("approve", () => approvePlan(edition.id)) : undefined);
   const redraw = (n: number) => (edition ? paid("redraw", () => redrawPage(edition.id, n), n) : undefined);
-  const stopFromReview = () =>
-    run("cancel", async () => {
-      if (!edition) return;
-      await cancelEdition(edition.id);
-      await loadEdition(edition.id);
-    });
+  const stopFromReview = () => stopThe(false);
 
   const sectionTitles = useMemo(() => Object.fromEntries((book?.sections ?? []).map((s) => [s.id, s.title])), [book?.sections]);
 
@@ -540,10 +604,17 @@ export default function BookPage() {
     overLimit: !!overLimit || (scope !== null && serverRefuses),
   });
   const generateOff = offReason !== null;
-  // While the page finds out whether a drawing started, every paid button is off and the words of the check show where the press's words show.
-  const held = holdsPaidButtons(check);
-  const checkNote = startNote(check);
-  const noteFor = (...kinds: PaidKind[]) => (check && kinds.includes(check.kind) ? checkNote : null);
+  // While a paid request is out, or the page finds out whether a drawing started, every paid button is off; the words of a check show where the press's words show.
+  const held = holdsPaidButtons(check, sending);
+  const checkNote = startNote(check, sending);
+  // While a check holds the page its words show in the place of the press's words, so the buttons that went off always have their note to point at
+  const showRefusals = refusalsShown(check);
+  const shownRefusal = showRefusals ? refusal : null;
+  const shownActionError = showRefusals ? actionError : null;
+  const shownContinueRefusal = showRefusals ? continueRefusal : null;
+  const shownStopError = stopErrorFor(stopError, edition);
+  const refusalOnScreen = shownRefusal !== null || shownActionError !== null || shownContinueRefusal !== null;
+  const noteFor = (...kinds: CheckKind[]) => (check && kinds.includes(check.kind) ? checkNote : null);
 
   const pageConcurrency = status?.limits.page_concurrency ?? null;
   const page1Ready = page1?.status === "accepted";
@@ -581,8 +652,8 @@ export default function BookPage() {
       loading={pending === "generate"}
       accessibleName={pending === "generate" ? "Generate manga: starting" : undefined}
       disabled={generateOff || held}
-      why={generateOff && !reasonInTotals ? offReason : held && !generateInBar ? START_HELD_WHY : undefined}
-      aria-describedby={generateOff && reasonInTotals ? "choice-total" : undefined}
+      why={generateOff && !reasonInTotals ? offReason : undefined}
+      aria-describedby={generateOff && reasonInTotals ? "choice-total" : held && noteFor("generate", "found") ? START_NOTE_ID : undefined}
       onClick={generate}
     >
       {pending === "generate" ? "Starting" : "Generate manga"}
@@ -630,8 +701,8 @@ export default function BookPage() {
         chooserOpen={chooserOpen}
         mode={choice.mode}
         slideKey={slideKey}
-        refusal={refusal}
-        note={noteFor("generate")}
+        refusal={shownRefusal}
+        note={noteFor("generate", "found")}
         keepPrivate={keepPrivate}
         button={bar.generate === "body" ? generateButton : null}
         chooser={chooserOpen ? <ChooseSections book={book} choice={choice} onChange={(c) => { setTouched(true); setChoice(c); }} wholeBlocked={wholeBlocked} /> : null}
@@ -647,7 +718,7 @@ export default function BookPage() {
       />
     );
   } else if (edition && awaiting) {
-    body = <PlanReview book={book} edition={edition} pending={pending} actionError={actionError} held={held} note={noteFor("approve")} narrow={narrow} onApprove={approve} onStop={stopFromReview} />;
+    body = <PlanReview book={book} edition={edition} pending={pending} actionError={shownActionError} stopError={shownStopError} held={held} note={noteFor("approve")} narrow={narrow} onApprove={approve} onStop={stopFromReview} />;
   } else if (edition && runState) {
     body = (
       <RunPanel
@@ -666,7 +737,8 @@ export default function BookPage() {
         narrow={narrow}
         resultPreflight={resultPreflight}
         resultPending={terminalWithResult && !resultSettled}
-        actionError={actionError}
+        actionError={shownActionError}
+        stopError={shownStopError}
         held={held}
         note={noteFor("resume", "retry", "redraw")}
         pageConcurrency={pageConcurrency}
@@ -707,20 +779,19 @@ export default function BookPage() {
 
   return (
     <main id="main" className={styles.main} data-state={pageState}>
-      <p className="sr-only" role="status">
-        {liveLine}
-      </p>
+      {/* the words of a check have a standing region of their own (their boxes are not live), so they are read out once and not run together with the run's line */}
+      <StatusRegions run={liveLine} note={saidByCheck(checkNote, refusalOnScreen)} />
       <BookHero book={book} edition={edition} state={pageState} coverSvg={coverSvg} madeBy={heroMadeBy(book)}>
         {body}
         {/* Keep private sits where the frames put it: under Generate (before, choose: EstimateCard) and right after the read button, before the run summary (finished: RunPanel). Partial has it last, after the retry estimate. Not while drawing, in the plan review, stopped or failed. */}
         {pageState === "partial" ? keepPrivate : null}
         {edition && !awaiting && parts && showParts(parts.parts) ? <PartsList bookId={bookId} parts={parts} /> : null}
         {edition && !awaiting && !active && parts?.can_continue ? (
-          <ContinueNext bookId={bookId} parts={parts} pending={continuing} refusal={continueRefusal} held={held} note={noteFor("continue")} narrow={narrow} onContinue={continueWith} />
+          <ContinueNext bookId={bookId} parts={parts} pending={continuing} refusal={shownContinueRefusal} held={held} note={noteFor("continue")} narrow={narrow} onContinue={continueWith} />
         ) : null}
-        {!edition && actionError ? (
+        {!edition && shownActionError ? (
           <Notice tone="needs" role="alert">
-            {actionError}
+            {shownActionError}
           </Notice>
         ) : null}
       </BookHero>
@@ -755,6 +826,7 @@ export default function BookPage() {
               generateButton={generateButton}
               pending={pending}
               held={held}
+              heldLine={startBarLine(check, sending, barResultUp({ armed: resultArmed, sending, refusal: refusal !== null, generateOff }))}
               onApprove={approve}
               runState={runState}
               readHref={readHref}

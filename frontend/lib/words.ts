@@ -706,9 +706,14 @@ export const PAID_AGAIN = {
  */
 export const START_LOADING = "The drawing has started. This page is still loading it.";
 export const START_UNSURE = "We got no clear answer, so we cannot tell if the drawing started. Checking now.";
-export const START_NONE = "We looked twice and found no drawing. You can try again.";
-/** The reason beside a paid button that is off while the page finds out. */
-export const START_HELD_WHY = "Off while we find out if a drawing started.";
+export const START_NONE = "We looked twice and found no new drawing. You can try again.";
+/** The page found an edition of this book by itself and cannot load it yet: true for a finished manga too. */
+export const START_FOUND = "This book has a manga. This page is still loading it.";
+/** The same, short, for the status line of a phone's bottom bar. */
+export const START_BAR_LOADING = "The drawing has started.";
+export const START_BAR_FOUND = "This book has a manga.";
+export const START_BAR_UNSURE = "Checking if a drawing started.";
+export const START_BAR_NONE = "No new drawing found. You can try again.";
 
 /** The label of the Continue button: one section by its title, or a count. Never "Generate manga". */
 export function continueLabel(titles: string[]): string {
