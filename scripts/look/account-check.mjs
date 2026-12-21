@@ -146,8 +146,8 @@ async function expectWrites(page, name, expected, fn) {
 }
 
 /** A context: the abort rule first, then the person, then (for a variant of the answer) GET /auth/me rewritten. */
-async function openContext(w, h, theme, who, edit = null) {
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: "reduce", deviceScaleFactor: 1, serviceWorkers: "block" });
+async function openContext(w, h, theme, who, edit = null, motion = false) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: motion ? "no-preference" : "reduce", deviceScaleFactor: 1, serviceWorkers: "block" });
   ctx.on("requestfinished", (req) => {
     if (req.method() !== "GET" && req.method() !== "HEAD") fail(`a ${req.method()} reached the network: ${req.url()}`);
   });
@@ -221,6 +221,31 @@ const checkLook = async (page, scope, tag) => checkAll(await lookChecks(page, sc
 const checkFocusIn = async (page, tag) => checkAll(await focusInChecks(page, tag));
 /** After a dialog closed: nothing inert, the page scrolls again. */
 const checkPageLive = async (page, tag) => checkAll(await pageLiveChecks(page, tag));
+/**
+ * Just after Esc, Close or the scrim on a dialog (the press has returned): the dialog is already leaving (hidden from a screen reader,
+ * inert, so it takes no click or key), the page behind is live, focus is on `opener` within 50 ms (where there is one), and the dialog
+ * is gone from the page within 300 ms.
+ */
+async function checkLeaves(page, tag, opener) {
+  if (opener) {
+    const back = await opener.evaluate((el) => new Promise((resolve) => {
+      const t0 = performance.now();
+      const look = () => (document.activeElement === el ? resolve(Math.round(performance.now() - t0)) : performance.now() - t0 > 50 ? resolve(-1) : requestAnimationFrame(look));
+      look();
+    }));
+    check(back >= 0, t_(tag, `focus is back on the opener within 50 ms (${back < 0 ? "not by then" : `after ${back} ms`})`));
+  }
+  const leaving = await page.evaluate(() => {
+    const d = document.querySelector("[role=dialog]");
+    return d ? { hidden: d.getAttribute("aria-hidden") === "true", inert: d.hasAttribute("inert"), closing: d.hasAttribute("data-closing") } : null;
+  });
+  // a dialog already gone is fine too (reduced motion unmounts at once)
+  check(!leaving || (leaving.hidden && leaving.inert && leaving.closing), t_(tag, `while it leaves, the dialog is hidden from a screen reader and takes no input ${JSON.stringify(leaving)}`));
+  check(!(await page.evaluate(() => document.body.querySelector("[inert]:not([role=dialog])"))), t_(tag, "the page behind is live while the dialog leaves"));
+  const gone = await page.locator("[role=dialog]").waitFor({ state: "detached", timeout: 300 }).then(() => true, () => false);
+  check(gone, t_(tag, "the dialog is gone within 300 ms"));
+}
+const t_ = (tag, what) => `${tag}: ${what}`;
 
 /** The Google link of `root`: its host must be the API's, its path /auth/google/start, and next a path of this site. Never pressed. */
 async function checkGoogleLink(page, root, tag) {
@@ -297,20 +322,43 @@ for (const [w, h] of SIZES) {
         await checkFocusIn(page, t("dialog"));
         await shot(page, `sign-in-dialog-${sz}`);
         await page.keyboard.press("Escape");
-        await page.waitForTimeout(250);
+        await checkLeaves(page, t("after Esc"), opener);
         await checkPageLive(page, t("after Esc"));
         check(await opener.evaluate((el) => document.activeElement === el), t("after Esc focus is back on the Sign in button"));
+        // opened again while it leaves: the same dialog is live again (one dialog, focus in it, the page behind inert, one Esc closes it)
+        await opener.click();
+        await dlg.waitFor();
+        await page.waitForTimeout(350);
+        await page.keyboard.press("Escape");
+        await opener.click();
+        await page.waitForTimeout(400);
+        check((await page.locator("[data-account-modal]").count()) === 1 && (await dlg.count()) === 1, t("opened again during its exit: still one dialog"));
+        check(await page.evaluate(() => { const d = document.querySelector("[role=dialog]"); return !!d && !d.hasAttribute("inert") && !d.hasAttribute("data-closing") && d.getAttribute("aria-hidden") !== "true"; }), t("opened again during its exit: the dialog is live (not inert, not leaving)"));
+        check(await page.evaluate(() => !!document.activeElement?.closest("[role=dialog]")), t("opened again during its exit: focus is in the dialog"));
+        await checkFocusIn(page, t("opened again during its exit"));
+        check(await page.evaluate(() => !!document.querySelector("aside")?.closest("[inert]")), t("opened again during its exit: the page behind is inert again"));
+        await page.keyboard.press("Escape");
+        await checkLeaves(page, t("opened again during its exit, then Esc"), opener);
+        await checkPageLive(page, t("opened again during its exit, then Esc"));
+        // pressing Esc twice in a row closes it once (no second dialog, nothing doubled)
+        await opener.click();
+        await dlg.waitFor();
+        await page.waitForTimeout(350);
+        await page.keyboard.press("Escape");
+        await page.keyboard.press("Escape");
+        await checkLeaves(page, t("Esc twice"), opener);
+        await checkPageLive(page, t("Esc twice"));
         // Close and the scrim
         await opener.click();
         await dlg.waitFor();
         await page.getByRole("button", { name: "Close" }).click();
-        await page.waitForTimeout(250);
+        await checkLeaves(page, t("after Close"), opener);
         await checkPageLive(page, t("after Close"));
         check(await opener.evaluate((el) => document.activeElement === el), t("after Close focus is back on the Sign in button"));
         await opener.click();
         await dlg.waitFor();
         await page.mouse.click(30, 450);
-        await page.waitForTimeout(250);
+        await checkLeaves(page, t("after a click on the scrim"), opener);
         await checkPageLive(page, t("after a click on the scrim"));
         check(await opener.evaluate((el) => document.activeElement === el), t("after the scrim focus is back on the Sign in button"));
         // the same dialog as the sheet: the window made narrow while it is open
@@ -324,7 +372,7 @@ for (const [w, h] of SIZES) {
         await checkFocusIn(page, `guest 390x844 ${theme} (the dialog made narrow): sheet`);
         await shot(page, `sign-in-sheet-390-${theme}`);
         await page.keyboard.press("Escape");
-        await page.waitForTimeout(250);
+        await checkLeaves(page, `guest 390x844 ${theme} (the dialog made narrow): after Esc on the sheet`, null);
         await checkPageLive(page, `guest 390x844 ${theme} (the dialog made narrow): after Esc on the sheet`);
         await page.setViewportSize({ width: w, height: h });
       }
@@ -683,13 +731,122 @@ for (const [w, h] of SIZES) {
         await open();
         await expectWrites(page, t(how), ["POST /auth/me"], async () => {
           await press();
-          await page.waitForTimeout(250);
           check((await page.getByRole("dialog").count()) === 0, t(`${how} closes the dialog at once`));
+          await checkLeaves(page, t(how), null);
         });
         await checkPageLive(page, t(`after ${how}`));
       }
       check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
       await ctx.close();
+    }
+  }
+}
+
+// ===================================================================== the exit, with motion on (every other case here runs with reduced motion, where a dialog is unmounted at once)
+// A dialog that is leaving takes no click, key or submit, hands the page back at once, and a dialog opened again during its exit is the
+// live one: one dialog, focus in it, the page behind inert, and the exit's timer does not take it away afterwards.
+{
+  const leaving = (page) =>
+    page.evaluate(() => {
+      const d = document.querySelector("[role=dialog]");
+      const sc = document.querySelector("[data-account-modal]")?.previousElementSibling;
+      if (!d) return null;
+      const link = d.querySelector("a");
+      const r = link?.getBoundingClientRect();
+      const top = r ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null;
+      return {
+        count: document.querySelectorAll("[data-account-modal]").length,
+        closing: d.hasAttribute("data-closing"),
+        hidden: d.getAttribute("aria-hidden") === "true",
+        inert: d.hasAttribute("inert"),
+        animated: getComputedStyle(d).animationName !== "none" && getComputedStyle(d).animationName.includes("-out") || getComputedStyle(d).animationName.includes("sink"),
+        noClicks: getComputedStyle(d).pointerEvents === "none" && getComputedStyle(sc).pointerEvents === "none",
+        linkReachable: !!top && d.contains(top),
+        focusIn: !!document.activeElement?.closest("[role=dialog]"),
+        pageInert: !!document.querySelector("aside")?.closest("[inert]"),
+      };
+    });
+  for (const theme of THEMES) {
+    const tg = (what) => `exit with motion 1440x900 ${theme}: ${what}`;
+    const { ctx, page, errors } = await openContext(1440, 900, theme, "guest", null, true);
+    await go(page, "/");
+    const opener = page.locator("aside").getByRole("button", { name: "Sign in" });
+    const dlg = page.getByRole("dialog", { name: "Sign in" });
+    const openIt = async () => {
+      await opener.focus();
+      await opener.click();
+      await dlg.waitFor();
+      await page.waitForTimeout(350);
+    };
+    // Esc: leaving at once, then gone
+    await openIt();
+    await page.keyboard.press("Escape");
+    const a = await leaving(page);
+    check(!!a && a.closing && a.hidden && a.inert && a.animated && a.noClicks, tg(`it is leaving at once: marked, hidden, inert, no clicks, the exit plays ${JSON.stringify(a)}`));
+    check(!!a && !a.linkReachable && !a.focusIn && !a.pageInert, tg(`the Google link cannot be reached by the pointer, focus is out of it and the page is live ${JSON.stringify(a)}`));
+    await checkLeaves(page, tg("Esc"), opener);
+    // Tab and Enter while it leaves go to the page, never into the dialog
+    await openIt();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Tab");
+    check(await page.evaluate(() => !document.activeElement?.closest("[role=dialog]")), tg("Tab while it leaves does not go into it"));
+    await page.keyboard.press("Shift+Tab");
+    check(await page.evaluate(() => !document.activeElement?.closest("[role=dialog]")), tg("Shift+Tab while it leaves does not go into it"));
+    await checkLeaves(page, tg("Tab"), null);
+    // opened again straight away
+    await openIt();
+    await page.keyboard.press("Escape");
+    await opener.click();
+    for (const wait of [60, 300, 500]) {
+      await page.waitForTimeout(wait);
+      const b = await leaving(page);
+      check(!!b && b.count === 1 && !b.closing && !b.hidden && !b.inert && b.focusIn && b.pageInert, tg(`opened again during its exit, ${wait} ms later: one dialog, live, focus in it, page behind inert ${JSON.stringify(b)}`));
+    }
+    await checkFocusIn(page, tg("opened again during its exit"));
+    await page.keyboard.press("Escape");
+    await checkLeaves(page, tg("opened again during its exit, then Esc"), opener);
+    await checkPageLive(page, tg("opened again during its exit, then Esc"));
+    // opened again at the very end of the exit (150 ms of 160), and the same again closed and opened twice in a row
+    await openIt();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    await opener.click();
+    await page.waitForTimeout(500);
+    const c = await leaving(page);
+    check(!!c && c.count === 1 && !c.closing && !c.inert && c.focusIn && c.pageInert, tg(`opened again at the end of its exit: one dialog, live ${JSON.stringify(c)}`));
+    await page.keyboard.press("Escape");
+    await opener.click();
+    await page.keyboard.press("Escape");
+    await opener.click();
+    await page.waitForTimeout(500);
+    const d = await leaving(page);
+    check(!!d && d.count === 1 && !d.closing && !d.inert && d.focusIn && d.pageInert, tg(`closed and opened twice in a row: one dialog, live ${JSON.stringify(d)}`));
+    await shot(page, `exit-sign-in-reopened-${theme}`);
+    await page.keyboard.press("Escape");
+    await checkLeaves(page, tg("after the double reopen"), opener);
+    await checkPageLive(page, tg("after the double reopen"));
+    check(errors.length === 0, tg(`no console errors ${errors.join(" | ")}`));
+    await ctx.close();
+
+    // the handle dialog: Esc, then gone; its buttons do nothing while it leaves
+    {
+      const tm = (what) => `exit with motion (first sign-in) 1440x900 ${theme}: ${what}`;
+      const notWelcomed = (b) => ({ ...b, user: b.user && { ...b.user, welcomed: false } });
+      const m = await openContext(1440, 900, theme, "member", notWelcomed, true);
+      const hd = m.page.getByRole("dialog", { name: W.handleTitle });
+      await go(m.page, "/");
+      await hd.waitFor({ timeout: 10000 });
+      await m.page.waitForTimeout(350);
+      await expectWrites(m.page, tm("Esc"), ["POST /auth/me"], async () => {
+        await m.page.keyboard.press("Escape");
+        const e = await leaving(m.page);
+        check(!!e && e.closing && e.hidden && e.inert && e.animated && e.noClicks, tm(`it is leaving at once ${JSON.stringify(e)}`));
+        await m.page.keyboard.press("Escape");
+        await checkLeaves(m.page, tm("Esc"), null);
+      });
+      await checkPageLive(m.page, tm("after Esc"));
+      check(m.errors.length === 0, tm(`no console errors ${m.errors.join(" | ")}`));
+      await m.ctx.close();
     }
   }
 }

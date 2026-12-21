@@ -124,6 +124,7 @@
   --app-ease-back: cubic-bezier(.4,0,.2,1);
   --app-reveal: 500ms;               /* The night lamp's reveal: the new theme grows from the bulb */
   --app-press: 70ms;                 /* The press of links, tabs, rows and buttons: short, so it answers the finger */
+  --app-exit: 160ms;                 /* A dialog or sheet leaving: the reverse of its opening */
 }
 
 :root[data-theme="dark"] {

@@ -9,6 +9,7 @@ import { SIGN_IN } from "@/lib/words";
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 
 import { SideRail } from "@/components/shell/SideRail";
+import { Modal } from "./Modal";
 import { SignInDialog } from "./SignInDialog";
 import { SignInNoticeBox } from "./SignInNotice";
 import { SignInProvider, useSignIn } from "./SignInProvider";
@@ -106,6 +107,27 @@ describe("the sign-in dialog", () => {
     expect(out).not.toContain("10 free");
     expect(out).not.toMatch(/free manga/i);
     expect(Object.values(SIGN_IN).join(" ")).not.toMatch(/free/i);
+  });
+});
+
+describe("a dialog that is leaving", () => {
+  const modal = (closing: boolean) => renderToStaticMarkup(createElement(Modal, { label: "Sign in", onClose: () => {}, closing, children: createElement("p", null, "x") }));
+
+  it("is hidden from a screen reader, takes no input and is marked as closing, yet is still the dialog", () => {
+    const out = modal(true);
+    expect(out).toMatch(/<section[^>]*role="dialog"/);
+    expect(out).toMatch(/<section[^>]*data-closing=""/);
+    expect(out).toMatch(/<section[^>]*aria-hidden="true"/);
+    expect(out).toMatch(/<section[^>]*inert=""/);
+    expect(out).toMatch(/<div class="[^"]*scrim[^"]*"[^>]*data-closing=""/);
+  });
+
+  it("while it stays open it has none of those", () => {
+    for (const out of [modal(false), renderToStaticMarkup(createElement(Modal, { label: "Sign in", onClose: () => {}, children: createElement("p", null, "x") }))]) {
+      expect(out).not.toContain("data-closing");
+      expect(out).not.toContain("inert");
+      expect(out).not.toMatch(/<section[^>]*aria-hidden/);
+    }
   });
 });
 

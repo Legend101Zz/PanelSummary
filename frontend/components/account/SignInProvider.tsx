@@ -3,10 +3,12 @@
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import type { MeUser } from "@/lib/api";
 import { useMe } from "@/lib/me";
 import { HandleDialog } from "./HandleDialog";
 import { shouldAskHandle } from "./handle";
 import { SignInDialog } from "./SignInDialog";
+import { usePresence } from "./presence";
 import { dialogClosesOnPath, nextForSignIn } from "./signin";
 
 export interface SignInControl {
@@ -24,7 +26,10 @@ const SignInContext = createContext<SignInControl>({ open: () => {} });
  * (no router hook: the root layout must stay static) and remembers the control that opened it, so focus can go back there.
  */
 export function SignInProvider({ children }: { children?: ReactNode }) {
+  // What the dialog shows is kept after it closes, so the dialog that is leaving still says what it said; `wanted` is whether it should be there.
   const [shown, setShown] = useState<{ next: string; opener: HTMLElement | null } | null>(null);
+  const [wanted, setWanted] = useState(false);
+  const signInPresence = usePresence(wanted);
   // The path the dialog was opened on (null: it is not open).
   const openedAt = useRef<string | null>(null);
 
@@ -36,10 +41,11 @@ export function SignInProvider({ children }: { children?: ReactNode }) {
     // an event passed by mistake (onClick={signIn.open}) is not an element: fall back to the focused one
     const from = opener instanceof HTMLElement ? opener : active instanceof HTMLElement && active !== document.body ? active : null;
     setShown({ next: nextForSignIn(window.location.pathname, window.location.search), opener: from });
+    setWanted(true);
   }, []);
   const close = useCallback(() => {
     openedAt.current = null;
-    setShown(null);
+    setWanted(false);
   }, []);
 
   // The dialog belongs to the page it was opened on: a move to another path (Back, Forward, a link) closes it, so its cleanup
@@ -56,13 +62,21 @@ export function SignInProvider({ children }: { children?: ReactNode }) {
   // Closing it (Close, Esc, the scrim) is final for this page view, whatever the request that follows does: it comes back on the next load.
   const [handleDismissed, setHandleDismissed] = useState(false);
   const askHandle = shouldAskHandle(me.status, me.user, handleDismissed) && typeof document !== "undefined";
+  // The person is kept after the dialog is asked to go, for the length of its exit (it may be that nobody is signed in any more).
+  const handleUser = useRef<MeUser | null>(null);
+  if (askHandle && me.user) handleUser.current = me.user;
+  const handlePresence = usePresence(askHandle && !!me.user);
 
   const value = useMemo<SignInControl>(() => ({ open }), [open]);
   return (
     <SignInContext.Provider value={value}>
       {children}
-      {shown ? createPortal(<SignInDialog next={shown.next} onClose={close} returnFocusTo={shown.opener} />, document.body) : null}
-      {askHandle && me.user ? createPortal(<HandleDialog user={me.user} refresh={me.refresh} onDismiss={() => setHandleDismissed(true)} />, document.body) : null}
+      {shown && signInPresence.mounted
+        ? createPortal(<SignInDialog next={shown.next} onClose={close} returnFocusTo={shown.opener} closing={signInPresence.closing} />, document.body)
+        : null}
+      {handleUser.current && handlePresence.mounted
+        ? createPortal(<HandleDialog user={handleUser.current} refresh={me.refresh} onDismiss={() => setHandleDismissed(true)} closing={handlePresence.closing} />, document.body)
+        : null}
     </SignInContext.Provider>
   );
 }

@@ -17,6 +17,8 @@ export interface HandleDialogProps {
   refresh: () => Promise<void>;
   /** Close, Esc and the scrim: the page does not show the dialog again until it is loaded again. */
   onDismiss: () => void;
+  /** The dialog is leaving: it plays its exit and does nothing more (no save, no second dismiss). */
+  closing?: boolean;
 }
 
 /**
@@ -26,7 +28,7 @@ export interface HandleDialogProps {
  * background and do not wait for it (a Close that does not close would leave the page inert). It has no frame of its own: it is the
  * sign-in dialog's look with a field.
  */
-export function HandleDialog({ user, refresh, onDismiss }: HandleDialogProps) {
+export function HandleDialog({ user, refresh, onDismiss, closing = false }: HandleDialogProps) {
   const [value, setValue] = useState(user.handle);
   // `invalid`: the handle itself was refused (the check here, or a 422 on Save). Any other failure is a line only.
   const [error, setError] = useState<{ text: string; invalid: boolean } | null>(null);
@@ -35,7 +37,7 @@ export function HandleDialog({ user, refresh, onDismiss }: HandleDialogProps) {
   const errorId = useId();
 
   async function run(patch: { handle: string } | { welcomed: true }) {
-    if (busy) return;
+    if (busy || closing) return;
     setBusy(true);
     setError(null);
     try {
@@ -51,7 +53,7 @@ export function HandleDialog({ user, refresh, onDismiss }: HandleDialogProps) {
 
   function save(e?: FormEvent) {
     e?.preventDefault();
-    if (busy) return;
+    if (busy || closing) return;
     const handle = cleanHandle(value);
     const problem = handleProblem(handle);
     if (problem) {
@@ -63,12 +65,13 @@ export function HandleDialog({ user, refresh, onDismiss }: HandleDialogProps) {
   const keep = () => void run({ welcomed: true });
   /** Close, Esc, scrim: gone now. `welcomed: true` goes out on the side (not while a request of the dialog is running); nothing waits for it. */
   function dismiss() {
+    if (closing) return;
     onDismiss();
     if (!busy) void updateMe({ welcomed: true }).then(refresh, () => {});
   }
 
   return (
-    <Modal label={ACCOUNT.dialogTitle} onClose={dismiss}>
+    <Modal label={ACCOUNT.dialogTitle} onClose={dismiss} closing={closing}>
       <h2 className={`${modal.title} ${styles.title}`}>{ACCOUNT.dialogTitle}</h2>
       <p className={modal.text}>{ACCOUNT.dialogBody}</p>
       <form className={styles.form} onSubmit={save} noValidate>
