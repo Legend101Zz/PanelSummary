@@ -1,7 +1,8 @@
 // The shelf, in Chrome and in WebKit: the lamp, the plate, the light, the empty wall and the key hints. Run against the fixture stack
 // (README.md in this folder), seeded `done`. From the repo root:
 //   node scripts/look/shelf-check.mjs [--browser chrome|webkit] [--who guest,member,owner] [--theme light,dark]
-//     [--widths 360,390,820,821,900,1024,1180,1280,1281,1366,1440,1920] [--measure] [--out <dir>]
+//     [--widths 360,390,820,821,900,1024,1180,1280,1281,1366,1440,1920] [--scale <n>] [--height <px>] [--scrollbar <px>]
+//     [--require-lamp] [--measure] [--out <dir>]
 // Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (default folder of --out).
 // WebKit needs PLAYWRIGHT_BROWSERS_PATH (the folder the WebKit download was put in), else the script stops with one line.
 //
@@ -45,6 +46,8 @@ const DEFAULT_WIDTHS = [360, 390, 820, 821, 900, 1024, 1180, 1280, 1281, 1366, 1
 const PEOPLE = ["guest", "member", "owner"];
 const THEMES = ["light", "dark"];
 const TITLE = { guest: "Public manga", member: "Public manga", owner: "Made by you" };
+/** The books each person sees on the shelf of the `done` seed (the Add a book slot is not a book). */
+const BOOKS = { guest: 2, member: 2, owner: 2 };
 
 // ---------------------------------------------------------------------------- arguments
 const stop = (line) => {
@@ -53,10 +56,10 @@ const stop = (line) => {
   process.exit(2);
 };
 const argv = process.argv.slice(2);
-const FLAGS = new Set(["browser", "who", "theme", "widths", "out"]);
+const FLAGS = new Set(["browser", "who", "theme", "widths", "out", "scale", "height", "scrollbar"]);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
-  if (a === "--measure") continue;
+  if (a === "--measure" || a === "--require-lamp") continue;
   if (!a.startsWith("--") || !FLAGS.has(a.slice(2))) stop(`shelf-check: I do not know "${a}".`);
   if (argv[i + 1] === undefined || argv[i + 1].startsWith("--")) stop(`shelf-check: ${a} needs a value.`);
   i++;
@@ -81,6 +84,18 @@ for (const t of THEME) if (!THEMES.includes(t)) stop(`shelf-check: --theme takes
 const WIDTHS = list("widths", DEFAULT_WIDTHS, (x) => (/^\d+$/.test(x) ? Number(x) : NaN));
 for (const w of WIDTHS) if (!(w >= 320 && w <= 3000)) stop("shelf-check: --widths takes whole widths from 320 to 3000.");
 const MEASURE = argv.includes("--measure");
+const REQUIRE_LAMP = argv.includes("--require-lamp");
+const num = (name, fallback, inRange) => {
+  const v = opt(name);
+  if (v === null) return fallback;
+  if (!/^\d+(\.\d+)?$/.test(v) || !inRange(Number(v))) stop(`shelf-check: --${name} "${v}" is not a number in range.`);
+  return Number(v);
+};
+/** --scale: the device scale factor (Safari at 75 % zoom on a 2x screen is 1.5); --height: one window height for every width; --scrollbar: a classic bar of this many px. */
+const SCALE = num("scale", 1, (n) => n >= 0.5 && n <= 4);
+const HEIGHT = num("height", null, (n) => n >= 400 && n <= 3000);
+const SCROLLBAR = num("scrollbar", 0, (n) => n <= 40);
+const heightFor = (w) => HEIGHT ?? (w <= 820 ? 844 : 900);
 const OUT = resolve(opt("out") ?? join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), "shelf"));
 mkdirSync(OUT, { recursive: true });
 if (BROWSER === "webkit" && !process.env.PLAYWRIGHT_BROWSERS_PATH) stop("shelf-check: WebKit needs PLAYWRIGHT_BROWSERS_PATH set to the folder that holds webkit-2203 (see scripts/look/README.md).");
@@ -108,8 +123,7 @@ const decoder = BROWSER === "chrome" ? await browser.newPage() : null;
 if (decoder) await decoder.setContent("<!doctype html><title>decode</title>");
 
 async function openContext(w, { theme, who, reduced = "no-preference" }) {
-  const h = w <= 820 ? 844 : 900;
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: reduced, deviceScaleFactor: 1, serviceWorkers: "block" });
+  const ctx = await browser.newContext({ viewport: { width: w, height: heightFor(w) }, colorScheme: theme, reducedMotion: reduced, deviceScaleFactor: SCALE, serviceWorkers: "block" });
   // nothing but GET and HEAD leaves the browser, to any host
   ctx.on("requestfinished", (req) => {
     if (req.method() !== "GET" && req.method() !== "HEAD") fail(`a ${req.method()} reached the network: ${req.url()}`);
@@ -130,20 +144,30 @@ async function openContext(w, { theme, who, reduced = "no-preference" }) {
       localStorage.setItem("ps-theme", t);
     } catch {}
   }, theme);
+  // a classic scroll bar that takes room from the window (Chrome and WebKit both draw one for this style, whatever the system setting)
+  if (SCROLLBAR > 0) {
+    await ctx.addInitScript((px) => {
+      document.addEventListener("DOMContentLoaded", () => {
+        const st = document.createElement("style");
+        st.textContent = `html{overflow-y:scroll}html::-webkit-scrollbar{width:${px}px;background:#ccc}html::-webkit-scrollbar-thumb{background:#888}`;
+        document.head.appendChild(st);
+      });
+    }, SCROLLBAR);
+  }
   return ctx;
 }
 
-/** Opens `/` and waits for the shelf of this person: the plate with its title and one volume. Returns false (after a FAIL) when it never shows. */
+/** Opens `/` and waits for the shelf of this person: the plate with its title and one book (not the Add a book slot). Returns false (after a FAIL) when it never shows. */
 async function openShelf(page, tag, who) {
   await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded" });
   try {
     await page.waitForFunction(
-      (title) => !!document.querySelector("[data-stand] [data-stop]") && (document.querySelector("[data-stand] [data-plate]")?.textContent ?? "").includes(title),
+      (title) => !!document.querySelector('[data-stand] [data-stop]:not([data-stop="add"])') && (document.querySelector("[data-stand] [data-plate-row]")?.textContent ?? "").includes(title),
       TITLE[who],
       { timeout: 30000 },
     );
   } catch {
-    fail(`${tag}: the shelf did not show "${TITLE[who]}" with a volume within 30 s`);
+    fail(`${tag}: the shelf did not show "${TITLE[who]}" with a book within 30 s`);
     return false;
   }
   await page.evaluate(async () => {
@@ -174,7 +198,8 @@ function measure(page) {
     const de = document.documentElement;
     const stand = document.querySelector("[data-stand]");
     const lamp = stand?.querySelector("[data-lamp]") ?? null;
-    const wrap = stand?.querySelector("[data-plate]") ?? null;
+    const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+    const wrap = stand?.querySelector("[data-plate-row]") ?? null;
     // the plate is what ChapterLabel paints: the children of its label (the ink plate and the slash)
     const label = wrap?.firstElementChild ?? null;
     const plate = label ? union(Array.from(label.children)) : null;
@@ -205,6 +230,8 @@ function measure(page) {
     const main = document.querySelector("main");
     const head = keysEl?.parentElement ?? null;
     const spines = Array.from(stand?.querySelectorAll("[data-stop]") ?? []).map(rect).filter(Boolean);
+    const books = Array.from(stand?.querySelectorAll('[data-stop]:not([data-stop="add"])') ?? []).filter(visible).length;
+    const titles = Array.from(stand?.querySelectorAll('[data-part="title"]') ?? []).filter(visible).length;
     return {
       vw: de.clientWidth,
       iw: innerWidth,
@@ -215,7 +242,10 @@ function measure(page) {
       theme: de.getAttribute("data-theme"),
       stand: rect(stand),
       standPlate: stand?.getAttribute("data-plate") ?? null,
-      volumes: spines.length,
+      volumes: books,
+      titles,
+      lampIsButton: lamp ? lamp.tagName === "BUTTON" : null,
+      sbar: innerWidth - de.clientWidth,
       spines,
       lampButton: !!document.querySelector("button[data-lamp]"),
       lamp: rect(lamp),
@@ -262,18 +292,26 @@ async function lightRatio(page, m) {
     if (c.b > plank) return { problem: `${name} reaches the first plank, which starts at ${plank} (${where})` };
   }
   if (overlap(a, b)) return { problem: `the two crops overlap (${where})` };
+  // how much of the crop under the bulb the books and the plate cover in the real layout (the screenshot below hides them to read the wall)
+  const area = (r) => Math.max(0, r.r - r.l) * Math.max(0, r.b - r.t);
+  const cut = (p, q) => ({ l: Math.max(p.l, q.l), t: Math.max(p.t, q.t), r: Math.min(p.r, q.r), b: Math.min(p.b, q.b) });
+  const covered = [...m.spines, ...(m.plate ? [m.plate] : [])].reduce((sum, r) => sum + area(cut(a, r)), 0) / area(a);
   // wall only: the row of volumes (with the Add a book slot and the bookend) and the plate are hidden for the screenshot
   const hide = await page.evaluate(() => {
-    const els = [document.querySelector("[data-stand] [data-stop]")?.parentElement, document.querySelector("[data-stand] [data-plate]")].filter(Boolean);
+    const els = [document.querySelector("[data-stand] [data-stop]")?.parentElement, document.querySelector("[data-stand] [data-plate-row]")].filter(Boolean);
     window.__hidden = els.map((e) => [e, e.style.visibility]);
     for (const e of els) e.style.visibility = "hidden";
     return els.length;
   });
   if (hide !== 2) return { problem: `could not hide the volumes and the plate (${hide} of 2 found)` };
-  const png = await page.screenshot({ animations: "disabled", caret: "hide" });
-  await page.evaluate(() => {
-    for (const [e, v] of window.__hidden ?? []) e.style.visibility = v;
-  });
+  let png;
+  try {
+    png = await page.screenshot({ animations: "disabled", caret: "hide" });
+  } finally {
+    await page.evaluate(() => {
+      for (const [e, v] of window.__hidden ?? []) e.style.visibility = v;
+    });
+  }
   const got = await decoder.evaluate(
     async ([b64, crops]) => {
       const img = await new Promise((res, rej) => {
@@ -308,13 +346,14 @@ async function lightRatio(page, m) {
   if (got.size[0] !== m.iw || got.size[1] !== m.ih) return { problem: `the picture is ${got.size.join("x")}, not the window ${m.iw}x${m.ih} (${where})` };
   const [ma, mb] = got.means;
   if (!ma.n || !mb.n || !(mb.gamma > 0) || !(mb.linear > 0)) return { problem: `a crop is empty or black (${where})` };
-  return { gamma: ma.gamma / mb.gamma, linear: ma.linear / mb.linear, a, b, png, where };
+  return { gamma: ma.gamma / mb.gamma, linear: ma.linear / mb.linear, a, b, png, where, covered };
 }
 
 // ---------------------------------------------------------------------------- the shelf, per person, theme and width
 const wantBand = WIDTHS.some((w) => w >= 821);
 const wantKeys = WIDTHS.some((w) => w >= 1281);
-const wantLight = BROWSER === "chrome" && THEME.includes("dark");
+if (BROWSER === "chrome" && THEME.includes("dark") && SCALE !== 1) results.push("info the light is measured at scale 1 only (--scale is " + SCALE + "), so it is skipped");
+const wantLight = BROWSER === "chrome" && THEME.includes("dark") && SCALE === 1;
 
 for (const who of WHO) {
   for (const theme of THEME) {
@@ -322,27 +361,38 @@ for (const who of WHO) {
     const page = await ctx.newPage();
     for (const w of WIDTHS) {
       const tag = `${BROWSER} ${who} ${theme} ${w}`;
-      await page.setViewportSize({ width: w, height: w <= 820 ? 844 : 900 });
+      await page.setViewportSize({ width: w, height: heightFor(w) });
       if (!(await openShelf(page, tag, who))) continue;
       const m = await measure(page);
       ran.shelf++;
       check(m.theme === theme, `${tag}: <html data-theme> is "${m.theme}" (wanted "${theme}")`);
-      check(m.volumes >= 1 && !!m.stand, `${tag}: the stand holds ${m.volumes} volume(s)`);
+      check(!!m.stand && m.volumes === BOOKS[who], `${tag}: the stand holds ${m.volumes} book(s) (the done seed gives ${who} ${BOOKS[who]}; the Add a book slot is not counted)`);
+      check(m.titles >= 1, `${tag}: ${m.titles} spine title(s) on screen (at least 1)`);
 
       // the lamp and the plate
-      ran.overlap++;
       const lampDrawn = !!m.lamp;
       const lampDue = theme === "dark" || m.lampButton;
       const plateHiddenByDesign = !m.plateShown && m.standPlate === "wide" && w <= 820;
+      if (m.lamp && m.lampIsButton === false && REQUIRE_LAMP) fail(`${tag}: the lamp in the stand is not a button (--require-lamp): an <svg> hook is not the lamp control`);
       if (!m.plate && !plateHiddenByDesign) fail(`${tag}: no plate on the shelf (text "${m.plateText}", shown ${m.plateShown})`);
-      else if (!lampDrawn && lampDue) fail(`${tag}: no lamp box on the page (the lamp is due: ${theme === "dark" ? "dark theme" : "a lamp button is on the page"})`);
-      else if (!lampDrawn) info(`${tag}: the lamp is not drawn by day yet; nothing to overlap`);
-      else if (plateHiddenByDesign) ok(`${tag}: the plate is not shown up to 820 px on the public shelf; the lamp ${R(m.lamp)} covers nothing`);
-      else check(!overlap(m.lamp, m.plate), `${tag}: the lamp ${R(m.lamp)} and the plate "${m.plateText}" ${R(m.plate)} ${overlap(m.lamp, m.plate) ? "OVERLAP" : "do not overlap"}`);
+      else if (!lampDrawn && lampDue) {
+        ran.overlap++;
+        fail(`${tag}: no lamp box on the page (the lamp is due: ${theme === "dark" ? "dark theme" : "a lamp button is on the page"})`);
+      } else if (!lampDrawn) info(`${tag}: the lamp is not drawn by day yet; nothing to overlap`);
+      else if (m.lamp.w < 40 || m.lamp.h < 40) {
+        ran.overlap++;
+        fail(`${tag}: the lamp's box is only ${m.lamp.w}x${m.lamp.h} (at least 40x40), so it covers nothing by being nothing`);
+      } else if (plateHiddenByDesign) {
+        ran.overlap++;
+        ok(`${tag}: the plate is not shown up to 820 px on the public shelf; the lamp ${R(m.lamp)} covers nothing`);
+      } else {
+        ran.overlap++;
+        check(!overlap(m.lamp, m.plate), `${tag}: the lamp ${R(m.lamp)} and the plate "${m.plateText}" ${R(m.plate)} ${overlap(m.lamp, m.plate) ? "OVERLAP" : "do not overlap"}`);
+      }
 
       // the empty band under the stand (from 821 px, when the page does not scroll)
       if (w >= 821) {
-        if (m.scrolls) info(`${tag}: the page scrolls (${m.scrollH} px in a ${m.ih} px window), so the band under the stand is not measured`);
+        if (m.scrolls) fail(`${tag}: the page scrolls (${m.scrollH} px in a ${m.ih} px window) on the done seed, so the band under the stand cannot be measured`);
         else if (!m.stand) fail(`${tag}: no stand to measure the band from`);
         else {
           ran.band++;
@@ -351,13 +401,14 @@ for (const who of WHO) {
         }
       }
 
-      // the key hints
+      // the key hints: inside the window by at least 24 px (Chrome shows 66), whole, and not cut by an ancestor
       if (w >= 1281) {
-        if (!m.keys || !m.keyCount) fail(`${tag}: no key-hint column on the shelf`);
+        if (!m.keys || !m.keyCount) fail(`${tag}: no key-hint column on the shelf${m.sbar > 0 && m.vw <= 1280 ? ` (the window is ${m.iw} px but the page is ${m.vw} px wide after a ${m.sbar} px scroll bar, and the shelf took the narrow layout)` : ""}`);
         else {
           ran.keys++;
-          const inside = m.keyMaxRight <= m.vw + 0.5 && m.keyMinLeft >= -0.5;
-          check(inside && !m.keyCut, `${tag}: the key hints ${R(m.keys)} (${m.keyCount} keys) span ${m.keyMinLeft} to ${m.keyMaxRight} in a window ${m.vw} px wide${m.keyCut ? `; cut by ${m.keyCut}` : ""}${inside ? "" : "; CUT"}`);
+          const slack = Math.round((m.vw - m.keyMaxRight) * 10) / 10;
+          const inside = slack >= 24 && m.keyMinLeft >= -0.5;
+          check(inside && !m.keyCut, `${tag}: the key hints ${R(m.keys)} (${m.keyCount} keys) span ${m.keyMinLeft} to ${m.keyMaxRight} in a window ${m.vw} px wide: ${slack} px inside (at least 24)${m.keyCut ? `; cut by ${m.keyCut}` : ""}${inside ? "" : "; CUT or too close to the edge"}`);
         }
       }
 
@@ -376,13 +427,17 @@ for (const who of WHO) {
           const need = w <= 820 ? 2.5 : 3;
           check(ratio.linear >= need, `${tag}: the light under the bulb is ${ratio.linear.toFixed(2)}x the far wall (at least ${need}; by gamma-coded luma ${ratio.gamma.toFixed(2)}x; ${ratio.where})`);
           if (ratio.linear < need) await page.screenshot({ path: join(OUT, `${tag.replaceAll(" ", "-")}.png`) });
+          const pct = Math.round(ratio.covered * 100);
+          const line = `${tag}: the books and the plate cover ${pct}% of the lit wall under the bulb (the light above is read with them hidden)`;
+          if (w >= 821) check(ratio.covered <= 0.5, `${line}; at most 50% from 821 px up`);
+          else info(`${line}; printed only up to 820 px`);
         }
       }
 
       if (MEASURE) {
         const s = m.sizes;
         info(
-          `measure ${tag}: window ${m.iw}x${m.ih} (clientWidth ${m.vw}, scrollbar ${s.scrollbar}); lamp ${R(m.lamp)}; plate ${R(m.plate)}; stand ${R(m.stand)}; keys ${R(m.keys)} (${m.keyMinLeft} to ${m.keyMaxRight}); light ${ratio && !ratio.problem ? `${ratio.linear.toFixed(2)}x (gamma luma ${ratio.gamma.toFixed(2)}x)` : ratio ? "n/a: " + ratio.problem : "n/a"}`,
+          `measure ${tag}: window ${m.iw}x${m.ih} at scale ${SCALE} (clientWidth ${m.vw}, scrollbar ${s.scrollbar}, page ${m.scrollW}x${m.scrollH}); lamp ${R(m.lamp)}; plate ${R(m.plate)}; stand ${R(m.stand)}; keys ${R(m.keys)} (${m.keyMinLeft} to ${m.keyMaxRight}); light ${ratio && !ratio.problem ? `${ratio.linear.toFixed(2)}x (gamma luma ${ratio.gamma.toFixed(2)}x, ${Math.round(ratio.covered * 100)}% covered)` : ratio ? "n/a: " + ratio.problem : "n/a"}`,
         );
         info(`measure ${tag}: main ${JSON.stringify(s.main)}; head ${JSON.stringify(s.head)}; keys ${JSON.stringify(s.keys)}`);
       }
@@ -408,7 +463,7 @@ async function lampSection() {
     await ctx.close();
   }
   if (present === null) return;
-  if (!present) return info("lamp: no button[data-lamp] on the shelf yet, so the lamp checks are skipped");
+  if (!present) return REQUIRE_LAMP ? fail("lamp: --require-lamp is set and there is no button[data-lamp] on the shelf") : info("lamp: no button[data-lamp] on the shelf yet, so the lamp checks are skipped");
   for (const who of WHO) {
     for (const w of widths) {
       const base = `lamp ${who} ${w}`;
@@ -486,10 +541,18 @@ async function lampSection() {
           await lamp.click();
           const sw = await page.evaluate(() => document.documentElement.getAttribute("data-theme-switch"));
           check(sw === "reveal", `${tag}: a click sets data-theme-switch="reveal" (${sw})`);
-          // the click left the focus on the lamp, so the two Enters really are presses on it
+          // the click left the focus on the lamp, so the Enters really are presses on it
           check(await page.evaluate(() => !!document.activeElement?.matches("button[data-lamp]")), `${tag}: the focus stays on the lamp after the click`);
-          await page.keyboard.press("Enter");
-          await page.keyboard.press("Enter");
+          // two more Enters while the reveal runs: after each one, at once, the theme, the name and the reveal must still be the first switch's
+          // (two toggles would give back the old theme by parity, so only a read between them can see whether the guard held)
+          const state = () => page.evaluate(() => ({ theme: document.documentElement.getAttribute("data-theme"), name: document.querySelector("button[data-lamp]")?.getAttribute("aria-label") ?? "", sw: document.documentElement.getAttribute("data-theme-switch") }));
+          for (const n of [1, 2]) {
+            const before = await state();
+            await page.keyboard.press("Enter");
+            const now = await state();
+            if (before.sw !== "reveal" || now.sw !== "reveal") fail(`${tag}: could not test Enter ${n}: the reveal was already over (data-theme-switch "${before.sw}" before the press, "${now.sw}" after, ${Date.now() - t0} ms after the click)`);
+            else check(now.theme === next && now.name === NAME[next], `${tag}: Enter ${n} during the reveal changes nothing at once: theme "${now.theme}" (the first switch set "${next}"), name "${now.name}", reveal still running`);
+          }
           const wait = 250 - (Date.now() - t0);
           if (wait > 0) await page.waitForTimeout(wait);
           await page.screenshot({ path: join(OUT, `lamp-${who}-${w}-${theme}-250ms.png`) });
@@ -502,7 +565,7 @@ async function lampSection() {
           check(ended, `${tag}: the reveal ends (data-theme-switch is gone within 4 s)`);
           await page.waitForTimeout(1200);
           const after = await page.evaluate(() => ({ theme: document.documentElement.getAttribute("data-theme"), name: document.querySelector("button[data-lamp]")?.getAttribute("aria-label") ?? "", anims: window.__anims }));
-          check(after.theme === next && after.name === NAME[next], `${tag}: two more Enters during the reveal change nothing: the theme is "${after.theme}" (the first switch set "${next}") and the name "${after.name}"`);
+          check(after.theme === next && after.name === NAME[next], `${tag}: after the reveal the theme is "${after.theme}" (the first switch set "${next}") and the name "${after.name}"`);
           check(after.anims.n > 0, `${tag}: animations were seen running (${after.anims.n} samples)`);
           check(after.anims.infinite === 0 && after.anims.longest <= 600, `${tag}: every animation is 600 ms or less (longest ${Math.round(after.anims.longest)} ms, ${after.anims.longestName}; ${after.anims.infinite} without an end)`);
           // a client move to /settings: no full load (a marker on window must survive)

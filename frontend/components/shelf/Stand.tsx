@@ -41,7 +41,7 @@ export function Plank() {
 /** "01 Made by you" on its plate, at the frame's padding. The title is "Public manga" on the stand a reader sees. */
 export function ShelfLabel({ id, number = "01", loading = false, title = "Made by you" }: { id?: string; number?: string; loading?: boolean; title?: string }) {
   return (
-    <div className={loading ? styles.skLabel : styles.labelWrap} data-plate="">
+    <div className={loading ? styles.skLabel : styles.labelWrap} data-plate-row="">
       <ChapterLabel number={number} id={id} size={loading ? 18 : 22}>
         {title}
       </ChapterLabel>

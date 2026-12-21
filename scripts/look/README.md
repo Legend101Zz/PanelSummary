@@ -200,10 +200,22 @@ stand, no lamp, no key column, an empty crop) fails; so does a kind of check tha
 - `--browser chrome` (default) or `webkit`. WebKit is a browser download, not a package. Put it in a folder on the SSD, once, from the repository root:
   `PLAYWRIGHT_BROWSERS_PATH="<browsers dir on the SSD>" node node_modules/playwright-core/cli.js install webkit` (it makes `webkit-2203`). Then run with
   the same `PLAYWRIGHT_BROWSERS_PATH`; without it the script stops with one line.
-- The light is Chrome, dark only. It is cut from one screenshot (the volumes and the plate are hidden for it, so a spine is never read as wall)
-  and compared in linear light: an 80 x 30 crop under the bulb over a 30 x 30 crop at the far end of the stand, at the same height.
-- The lamp checks (Chrome) run once a `button[data-lamp]` is on the shelf; until then they print one line and are skipped.
-  They press the lamp, so they use the same abort rule as every look script: no write leaves the browser.
+- The shelf must hold the books the `done` seed gives the person (2 for each of guest, member and owner; the Add a book slot is not a book)
+  and at least one spine title on screen; a shelf with none is a FAIL. From 821 px up a page that scrolls on the `done` seed is a FAIL (the
+  band under the stand cannot be measured). The key-hint column must end at least 24 px inside the page's width (Chrome shows 66).
+- The light is Chrome, dark only, scale 1. It is cut from one screenshot (the volumes and the plate are hidden for it, so a spine is never
+  read as wall) and compared in linear light: an 80 x 30 crop under the bulb over a 30 x 30 crop at the far end of the stand, at the same
+  height. Because that hides what a person sees, the check also prints, at every width, how much of the crop under the bulb the books and
+  the plate cover in the real layout; from 821 px up more than half covered is a FAIL (up to 820 px, where the books stand under the lamp
+  by design, it is only printed).
+- `--scale <n>` is the device scale factor (Safari at 75 % zoom on a 2x screen is 1.5), `--height <px>` one window height for every width,
+  `--scrollbar <px>` a classic scroll bar of that width (Chrome and WebKit both draw one for the style the script adds, so the page is
+  narrower than the window). `--require-lamp` makes the lamp part a FAIL when the lamp in the stand is not a `button[data-lamp]`; run-set
+  passes it.
+- The lamp checks (Chrome) run once a `button[data-lamp]` is on the shelf; until then they print one line and are skipped (a FAIL with
+  `--require-lamp`). They press the lamp, so they use the same abort rule as every look script: no write leaves the browser. After the
+  click, each of two more Enters is read at once: the theme, the name and `data-theme-switch="reveal"` must still be the first switch's; a
+  press that lands after the reveal is over is a FAIL ("could not test"), not a pass.
 - `--measure` prints, for each page, the boxes of the lamp, the plate, the stand and the key column, the light ratio, and the computed
   widths of `main`, its head and the key column with its grid tracks. `--out` is where the pictures go (the 250 ms picture of each switch,
   and a picture of any page whose light check failed).

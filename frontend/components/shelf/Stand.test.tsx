@@ -61,9 +61,9 @@ describe("Stand", () => {
     expect(add).toContain('aria-label="Add a book"');
   });
 
-  it("carries the hooks the look check reads: one data-lamp, and data-plate on the plate's row (the stand's own data-plate is the mode)", () => {
+  it("carries the hooks the look check reads: one data-lamp, and data-plate-row on the plate's row (the stand's own data-plate is the mode)", () => {
     expect(html.match(/data-lamp=""/g)).toHaveLength(1);
-    expect(html.match(/data-plate=""/g)).toHaveLength(1);
+    expect(html.match(/data-plate-row=""/g)).toHaveLength(1);
     expect(html).toContain('data-plate="always"');
   });
 });
