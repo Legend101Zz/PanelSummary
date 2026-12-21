@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FADE_MS, bulbCentre, revealRadius, switchMode, switchTheme } from "./themeSwitch";
 import type { SwitchDoc } from "./themeSwitch";
@@ -260,5 +262,14 @@ describe("switchTheme", () => {
     } finally {
       error.mockRestore();
     }
+  });
+});
+
+describe("the reveal's look in globals.css", () => {
+  const css = readFileSync(resolve(__dirname, "../app/globals.css"), "utf8");
+  it("the circle takes the whole 500 ms at a pace the eye can follow: the gentle ease, not the front-loaded one", () => {
+    const rule = css.match(/::view-transition-new\(root\)\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(rule).toContain("animation: ps-reveal var(--app-reveal) var(--app-ease-back) both");
+    expect(rule).not.toMatch(/var\(--app-ease\)/);
   });
 });

@@ -317,7 +317,7 @@ html[data-theme-switch="reveal"]::view-transition-old(root) {
   animation: none;
 }
 html[data-theme-switch="reveal"]::view-transition-new(root) {
-  animation: ps-reveal var(--app-reveal) var(--app-ease) both;
+  animation: ps-reveal var(--app-reveal) var(--app-ease-back) both;
   mix-blend-mode: normal;
 }
 /* The lamp's bulb changes at once: no cross-fade, no move. */
