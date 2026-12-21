@@ -49,15 +49,18 @@ import { VisitorBook } from "@/components/book/VisitorBook";
 import { bookView } from "@/components/shelf/views";
 import { BookNotFound } from "@/components/shelf/NotFoundScreen";
 import { phoneBar } from "@/components/book/phoneBar";
+import { editionReads } from "@/components/book/editionReads";
 import { EDITIONS_STALL_MS, PARTS_WAIT_MS, bookGate, bookPageState, bookReady, partsReady } from "@/components/book/pageState";
 import {
   actionErrorText,
   afterStop,
   continueBody,
+  continueRefusalText,
   estimateFor,
   showParts,
   generateOffReason,
   limitState,
+  resultEstimate,
   scopeOf,
   stopAnswer,
   stopErrorAfter,
@@ -65,10 +68,12 @@ import {
   stopErrorText,
   stopRun,
   stopSettled,
+  stopStillAsked,
   usageOf,
   WHOLE_BOOK,
   type ActionKind,
   type Choice,
+  type EditionEstimate,
   type ScopedEstimate,
   type StopError,
 } from "@/components/book/bookLogic";
@@ -136,7 +141,9 @@ export default function BookPage() {
   const [scoped, setScoped] = useState<ScopedEstimate | null>(null);
   const [choice, setChoice] = useState<Choice>(WHOLE_BOOK);
   const [chooserOpen, setChooserOpen] = useState(false);
-  const [resultPreflight, setResultPreflight] = useState<Preflight | null>(null);
+  // The estimate the finished run's summary compares with, kept with the edition it was asked for: it is asked for after the page is drawn,
+  // its row is held until it answers or fails, and the next part never shows it.
+  const [resultHeld, setResultHeld] = useState<EditionEstimate | null>(null);
   const [coverSvg, setCoverSvg] = useState<string | null>(null);
   const [lastRead, setLastRead] = useState<number | null>(null);
   const [localStop, setLocalStop] = useState(false);
@@ -145,8 +152,6 @@ export default function BookPage() {
   // The parts arrive with the page (they grow the top): `partsAnswered` once the request answered or failed; `partsWaitedOut` if it stays silent.
   const [partsAnswered, setPartsAnswered] = useState(false);
   const [partsWaitedOut, setPartsWaitedOut] = useState(false);
-  // The estimate the finished run's summary compares with is asked for after the page is drawn: its row is held until it answers or fails.
-  const [resultSettled, setResultSettled] = useState(false);
   const [continuing, setContinuing] = useState(false);
   const [continueRefusal, setContinueRefusal] = useState<string | null>(null);
   // After a paid request that may have started a run (startCheck.ts): while the page finds out, the paid buttons are off and a note says so.
@@ -160,6 +165,8 @@ export default function BookPage() {
   const lastCountedLook = useRef(0);
   // Changes when the person leaves the page or opens another book: what an earlier press or check was waiting for is then dropped.
   const epoch = useRef(0);
+  // Every read of an edition goes through here, so an answer older than what the page shows is dropped (editionReads.ts).
+  const reads = useRef(editionReads(getEdition));
   const initialReady = useRef<boolean | null>(null);
   const chose = useRef(false);
   // The chooser opens by itself for a book over the limit; the page below slides only for what the person does (a click, a pick).
@@ -178,6 +185,8 @@ export default function BookPage() {
   }, [bookId]);
 
   const applyEdition = useCallback((next: EditionDetail) => {
+    if (!reads.current.take(next)) return;
+    if (!stopStillAsked(next)) setLocalStop(false);
     if (initialReady.current === null) initialReady.current = next.pages.some((p) => p.page_number === 1 && p.status === "accepted");
     setEdition(next);
     setEditionsLoaded(true);
@@ -190,7 +199,7 @@ export default function BookPage() {
         setEditionsLoaded(true);
         return;
       }
-      applyEdition(await getEdition(id));
+      applyEdition(await reads.current.read(id));
     },
     [bookId, applyEdition],
   );
@@ -210,6 +219,7 @@ export default function BookPage() {
   // The person left the page or opened another book: nothing from an earlier press may reach the page, and the page is as new.
   useEffect(() => {
     epoch.current += 1;
+    reads.current = editionReads(getEdition);
     sendingRef.current = null;
     setSending(null);
     changeCheck(null);
@@ -226,7 +236,7 @@ export default function BookPage() {
     (checkId: number | null): FlowDeps => {
       const mine = epoch.current;
       return {
-        fetch: getEdition,
+        fetch: (id) => reads.current.read(id),
         apply: applyEdition,
         stale: () => epoch.current !== mine || (checkId !== null && checkRef.current?.id !== checkId),
       };
@@ -424,17 +434,19 @@ export default function BookPage() {
 
   // ---- after the run ---------------------------------------------------------
   const terminalWithResult = (edition?.status === "complete" || edition?.status === "completed_with_failures") && !!book?.can_edit;
+  const resultPreflight = resultEstimate(resultHeld, edition?.id);
+  const resultWanted = terminalWithResult && resultPreflight === undefined;
   useEffect(() => {
-    if (!terminalWithResult || resultPreflight || !edition) return;
+    if (!resultWanted || !edition) return;
     let live = true;
     getPreflight(bookId, edition.scope ?? null)
-      .then((p) => live && setResultPreflight(p))
-      .catch(() => undefined)
-      .finally(() => setResultSettled(true));
+      .catch(() => null)
+      .then((estimate) => live && setResultHeld({ editionId: edition.id, estimate }));
     return () => {
       live = false;
     };
-  }, [terminalWithResult, resultPreflight, edition, bookId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resultWanted, edition?.id, bookId]);
 
   const page1 = edition?.pages.find((p) => p.page_number === 1);
   useEffect(() => {
@@ -476,9 +488,6 @@ export default function BookPage() {
     const mine = epoch.current;
     const thisStop = ++stopCount.current;
     const counts = () => epoch.current === mine && stopCount.current === thisStop;
-    // a paid press after this Stop (the stopped state offers Resume before the reload has answered) makes the reload an old answer
-    const press = checkCount.current;
-    const reloadIsOld = () => epoch.current !== mine || checkCount.current !== press;
     setPending("cancel");
     setActionError(null);
     setRefusal(null);
@@ -488,6 +497,7 @@ export default function BookPage() {
         cancel: () => cancelEdition(id),
         accepted: (answer) => {
           if (!counts()) return;
+          reads.current.fence();
           const told = stopAnswer(answer, id);
           if (markStopped || isActive(told?.status)) setLocalStop(true);
           if (!told) return;
@@ -495,7 +505,7 @@ export default function BookPage() {
           changeCheck(null);
           setEdition((held) => afterStop(held, told));
         },
-        reload: () => loadOnce(id, { fetch: getEdition, apply: applyEdition, stale: reloadIsOld }),
+        reload: () => loadOnce(id, flowFor(null)),
       });
       if (r.kind === "failed" && counts()) setStopError({ editionId: id, text: stopErrorText(r.error) });
     } finally {
@@ -535,16 +545,17 @@ export default function BookPage() {
         // a 409 proves only that THIS press started nothing: read once, and draw a run that is going instead of calling the press a failure
         const settled = await settleRefusal(sent.status, before, { ...flowFor(null), list: () => listEditions(bookId) });
         if (epoch.current !== mine || settled.kind === "stale") return;
-        if (settled.kind === "running" || settled.kind === "unsure") outcome = settled;
+        outcome = settled.kind === "refusal" ? { ...sent, newerShown: settled.newerShown } : settled;
       }
       const after = afterStart(outcome, kind, before, id);
+      // first the check: one that is over takes the refusals of earlier presses with it, and this press's own is set after it
+      if (after.check !== undefined) changeCheck(after.check);
       if (after.refusal) {
-        const { status, reason } = after.refusal;
+        const { status, reason, newerShown } = after.refusal;
         if (kind === "generate") setRefusal(actionErrorText("generate", reason, status).replace(/^Generate did not start\.\s*/, ""));
-        else if (kind === "continue") setContinueRefusal(`${reason.trim().replace(/\.?$/, ".")} Nothing was started and nothing was spent. Choose other sections and try again.`.trim());
+        else if (kind === "continue") setContinueRefusal(continueRefusalText(status, reason, !!newerShown));
         else setActionError(actionErrorText(kind, reason, status, page));
       }
-      if (after.check !== undefined) changeCheck(after.check);
       // no answer: look at once, then at the page's own pace (usePoll above)
       if (after.check?.phase === "looking") void lookNow();
     } finally {
@@ -640,8 +651,10 @@ export default function BookPage() {
   // While a check holds the page its words show in the place of the press's words, so the buttons that went off always have their note to point at
   const showRefusals = refusalsShown(check);
   const shownRefusal = showRefusals ? refusal : null;
-  const shownActionError = showRefusals ? actionError : null;
-  const shownContinueRefusal = showRefusals ? continueRefusal : null;
+  // Continue's refusal shows in its own card, or with the run's errors when that card is not on the page (the newer part has nothing left to continue with)
+  const showContinue = !!edition && !awaiting && !active && !!parts?.can_continue;
+  const shownActionError = showRefusals ? (actionError ?? (showContinue ? null : continueRefusal)) : null;
+  const shownContinueRefusal = showRefusals && showContinue ? continueRefusal : null;
   const shownStopError = stopErrorFor(stopError, edition);
   const refusalOnScreen = shownRefusal !== null || shownActionError !== null || shownContinueRefusal !== null;
   const noteFor = (...kinds: CheckKind[]) => (check && kinds.includes(check.kind) ? checkNote : null);
@@ -765,8 +778,8 @@ export default function BookPage() {
         readHint={readHint}
         canRead={canRead}
         narrow={narrow}
-        resultPreflight={resultPreflight}
-        resultPending={terminalWithResult && !resultSettled}
+        resultPreflight={resultPreflight ?? null}
+        resultPending={resultWanted}
         actionError={shownActionError}
         stopError={shownStopError}
         held={held}
@@ -816,7 +829,7 @@ export default function BookPage() {
         {/* Keep private sits where the frames put it: under Generate (before, choose: EstimateCard) and right after the read button, before the run summary (finished: RunPanel). Partial has it last, after the retry estimate. Not while drawing, in the plan review, stopped or failed. */}
         {pageState === "partial" ? keepPrivate : null}
         {edition && !awaiting && parts && showParts(parts.parts) ? <PartsList bookId={bookId} parts={parts} /> : null}
-        {edition && !awaiting && !active && parts?.can_continue ? (
+        {showContinue && parts ? (
           <ContinueNext bookId={bookId} parts={parts} pending={continuing} refusal={shownContinueRefusal} held={held} note={noteFor("continue")} narrow={narrow} onContinue={continueWith} />
         ) : null}
         {!edition && shownActionError ? (
@@ -856,7 +869,7 @@ export default function BookPage() {
               generateButton={generateButton}
               pending={pending}
               held={held}
-              heldLine={startBarLine(check, sending, barResultUp({ armed: resultArmed, sending, refusal: refusal !== null, generateOff }))}
+              heldLine={startBarLine(check, sending, barResultUp({ kind: bar.kind, armed: resultArmed, sending, refusal: refusal !== null || actionError !== null, generateOff }))}
               onApprove={approve}
               runState={runState}
               readHref={readHref}

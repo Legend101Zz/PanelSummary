@@ -2,10 +2,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookDetail, BookParts, EditionDetail } from "@/lib/api";
-import { START_LOADING, START_NONE, START_UNSURE } from "@/lib/words";
+import { START_BAR_NONE, START_BAR_UNSURE, START_LOADING, START_NONE, START_UNSURE } from "@/lib/words";
 import { PaidButton } from "@/components/ui";
 import { ContinueNext } from "./Parts";
 import { EstimateCard } from "./EstimateCard";
+import { PhoneBarContent, type PhoneBarContentProps } from "./PhoneBarContent";
 import { PlanReview, PlanReviewBarButton } from "./PlanReview";
 import { BeatRow, PagesGrid } from "./PagesGrid";
 import { RunPanel } from "./RunPanel";
@@ -163,6 +164,28 @@ describe("Resume, Retry, Draw this page again, Approve", () => {
     const held = renderToStaticMarkup(createElement(PlanReviewBarButton, { pending: null, onApprove: () => {}, held: true }));
     expect(isOff(buttons(held)[0])).toBe(true);
     expect(isOff(buttons(renderToStaticMarkup(createElement(PlanReviewBarButton, { pending: null, onApprove: () => {} })))[0])).toBe(false);
+  });
+});
+
+describe("the phone's bar says what a check is doing, for each paid button it holds", () => {
+  const bar = (over: Partial<PhoneBarContentProps>) =>
+    renderToStaticMarkup(
+      createElement(PhoneBarContent, {
+        kind: "review", book: BOOK, edition: ed("awaiting_plan_review", ["pending", "pending"]), choice: { mode: "whole", sectionIds: [], from: "", to: "" } as never, limits: { max_pdf_pages: 100, max_source_words: 50000 },
+        generateButton: createElement("button", null, "Generate manga"), pending: null, onApprove: () => {}, runState: null, readHref: "/x", readLabel: "r", stopping: false, onStop: () => {}, ...over,
+      }),
+    );
+  const PLAN = "The plan is ready: 2 pages";
+  it.each([START_BAR_UNSURE, START_BAR_NONE])("Draw the pages: '%s' stands in place of the plan's sentence, in the same one line", (heldLine) => {
+    expect(bar({})).toContain(PLAN);
+    const html = bar({ held: true, heldLine });
+    expect(html).toContain(heldLine);
+    expect(html).not.toContain(PLAN);
+    const line = (h: string) => [...h.matchAll(/<p class="[^"]*barStatus[^"]*"/g)].length;
+    expect(line(html)).toBe(line(bar({})));
+  });
+  it("Generate manga: the same, over the live total", () => {
+    expect(bar({ kind: "generate", edition: null, heldLine: START_BAR_UNSURE })).toContain(START_BAR_UNSURE);
   });
 });
 

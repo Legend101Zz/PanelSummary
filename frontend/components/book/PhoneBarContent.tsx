@@ -24,7 +24,7 @@ export interface PhoneBarContentProps {
   pending: Pending;
   /** The page is finding out whether a drawing started (startCheck.ts): the paid button of the bar is off. */
   held?: boolean;
-  /** The words of a check that holds Generate, short, for the bar's status line (over the live total, as "Press again" is). */
+  /** The words of a check that holds the bar's paid button, or its result, short, for the bar's status line (where "Press again" shows). */
   heldLine?: string | null;
   onApprove: () => void;
   runState: RunState | null;
@@ -57,13 +57,13 @@ export function PhoneBarContent(p: PhoneBarContentProps) {
   if (!p.edition) return null;
   if (p.kind === "review") {
     const edition = p.edition;
-    // a refused press of Draw the pages shows its line in place of the status sentence: the bar keeps its height
+    // a refused press of Draw the pages, and a check of one, show their line in place of the status sentence: the bar keeps its height
     return (
       <PaidLineSlot>
         {(line) => (
           <>
             <p className={styles.barStatus} aria-hidden="true">
-              {line ? <PaidLineText>{line}</PaidLineText> : stageLine("awaiting_plan_review", edition.pages, edition.page_total || edition.pages.length)}
+              {line ? <PaidLineText>{line}</PaidLineText> : p.heldLine ? p.heldLine : stageLine("awaiting_plan_review", edition.pages, edition.page_total || edition.pages.length)}
             </p>
             <PlanReviewBarButton pending={p.pending} onApprove={p.onApprove} held={p.held} />
           </>

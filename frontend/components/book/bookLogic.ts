@@ -1,6 +1,6 @@
 // Pure logic of the book page (the control room). No React, no fetch: the page and its parts call these.
 import { isActive, type BookDetail, type BookParts, type BookRemaining, type BookSection, type GenerateBody, type EditionDetail, type EditionPageSummary, type EditionScope, type EditionStatus, type Preflight, type Timings } from "../../lib/api";
-import { STOP_UNSURE, plural, type StopStage } from "../../lib/words";
+import { NEWER_PART_SHOWN, STOP_UNSURE, plural, type StopStage } from "../../lib/words";
 import { classifyFailure, type PaidKind } from "./startCheck";
 
 // ---------------------------------------------------------------------------
@@ -281,6 +281,16 @@ export function continueBody(continueFrom: string, sectionIds: readonly string[]
   return body;
 }
 
+/**
+ * What a refused Continue says. A 409 is about the page, not the choice (it is behind: the book has a newer part), so it is the server's
+ * sentence, or, once the page shows that part, that it does. Any other refusal is about the choice: the reason, then what to do.
+ */
+export function continueRefusalText(status: number, reason: string, newerShown: boolean): string {
+  if (newerShown) return NEWER_PART_SHOWN;
+  const said = reason.trim() ? reason.trim().replace(/\.?$/, ".") : "";
+  return status === 409 && said ? said : `${said} Nothing was started and nothing was spent. Choose other sections and try again.`.trim();
+}
+
 /** Whether the parts list is worth showing: two parts or more. One part is the edition the page already shows. */
 export const showParts = (parts: readonly unknown[] | undefined): boolean => (parts?.length ?? 0) >= 2;
 
@@ -319,6 +329,17 @@ export function estimateFor(scope: EditionScope | null | undefined, scopeKey: st
   if (scope === null) return whole;
   if (scope === undefined) return undefined;
   return scoped?.key === scopeKey ? scoped.estimate : undefined;
+}
+
+/** The estimate a finished run is compared with, kept with the edition it was asked for. */
+export interface EditionEstimate {
+  editionId: string;
+  estimate: Preflight | null;
+}
+
+/** The estimate for the edition on the page: undefined until its own has answered (another part's is never used), null when there is none. */
+export function resultEstimate(held: EditionEstimate | null, editionId: string | undefined): Preflight | null | undefined {
+  return held && held.editionId === editionId ? held.estimate : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -364,6 +385,12 @@ export function afterStop(held: EditionDetail | null, told: StopAnswer | null): 
   const job_id = told.job_id ?? held.job_id;
   return { ...held, status: told.status, job_id, job: job_id === held.job_id ? held.job : null };
 }
+
+/**
+ * Whether a read of a run that is going leaves the page's own "stopping" standing (a Stop the server took). From then on the reads decide:
+ * a run nobody asked to stop is not stopping. (Stop can meet Approve half way and stop nothing; another tab can start the run again.)
+ */
+export const stopStillAsked = (read: Pick<EditionDetail, "job">): boolean => read.job?.cancel_requested !== false;
 
 /** What a Stop that failed says: that it could not be stopped only when the server said no. Without a clear answer the server may have taken it. */
 export function stopErrorText(error: unknown): string {
