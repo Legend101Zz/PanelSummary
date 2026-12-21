@@ -1,8 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { KEEP_PRIVATE } from "@/lib/words";
-import { KeepPrivate } from "./KeepPrivate";
+import { ACCOUNT, KEEP_PRIVATE } from "@/lib/words";
+import { KeepPrivate, keepPrivateLine } from "./KeepPrivate";
 
 const render = (visibility: "public" | "private") => renderToStaticMarkup(createElement(KeepPrivate, { book: { id: "b1", visibility } }));
 const unescape = (s: string) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
@@ -48,5 +48,23 @@ describe("KeepPrivate", () => {
 
   it("has no paid button and no word of making", () => {
     for (const v of ["public", "private"] as const) expect(render(v)).not.toMatch(/Generate|Retry|Resume/);
+  });
+});
+
+describe("keepPrivateLine: one line, one place", () => {
+  it("says what the state means when nothing went wrong", () => {
+    expect(keepPrivateLine(true, null)).toEqual({ text: KEEP_PRIVATE.on, alert: false });
+    expect(keepPrivateLine(false, null)).toEqual({ text: KEEP_PRIVATE.off, alert: false });
+  });
+
+  it("a refusal takes the hint's place, and is the alert", () => {
+    expect(keepPrivateLine(false, ACCOUNT.saveFailed)).toEqual({ text: "Saving did not work. Try again.", alert: true });
+    expect(keepPrivateLine(true, ACCOUNT.saveFailed)).toEqual({ text: "Saving did not work. Try again.", alert: true });
+  });
+
+  it("the markup has one line under the switch, with the hint and no alert", () => {
+    const html = render("private");
+    expect(html.match(/<p[ >]/g)).toHaveLength(1);
+    expect(html).not.toContain('role="alert"');
   });
 });
