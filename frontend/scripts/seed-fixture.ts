@@ -12,8 +12,9 @@
  * (the public-domain texts, made into PDFs outside this repository). The seed stops with one line when the variable is
  * not set or a file is not there.
  *
- * What it writes (mongodb://127.0.0.1:27018/ps_frontend_fixture only; the
- * Python side refuses anything else):
+ * What it writes (the database ps_frontend_fixture, on mongodb://127.0.0.1:27018 (the first stack) or, with
+ * SEED_MONGODB_URL=mongodb://127.0.0.1:27019, the second stack; the Python side refuses any other address, before it
+ * connects):
  * - "The Happy Prince and Other Tales" (the real PDF, parsed by the backend's
  *   own parser) with one edition of 8 planned pages: pages 1-6 accepted
  *   (rendered now by @panelsummary/manga-render from its Happy Prince

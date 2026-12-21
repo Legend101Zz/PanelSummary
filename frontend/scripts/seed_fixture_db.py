@@ -8,8 +8,11 @@ Run with the backend venv, never directly against a real database:
     backend/.venv/bin/python frontend/scripts/seed_fixture_db.py insert < docs.json
         -> wipes and fills the disposable fixture database
 
-The target is the disposable MongoDB on 127.0.0.1:27018 / "ps_frontend_fixture", or
-a private "launch_t5*" database on another local port. Anything else is refused.
+The target is the disposable fixture database "ps_frontend_fixture" on one of two exact MongoDB addresses,
+mongodb://127.0.0.1:27018 (the first stack) and mongodb://127.0.0.1:27019 (the second stack, in the other worktree), or
+a private "launch_t5*" database on another local port. Anything else is refused, before any connection
+(`target_allowed`). The two addresses are listed in full, never matched by a pattern: `insert` wipes the
+database it is given.
 
 A book may carry `pdf_extra` (a short text added after the end of its PDF, so the file's hash is new). Every book belongs to Sample Owner (`owner_id`, the id below); a book document may say `"visibility": "private"`, else it is
 public. A database seeded before accounts has the old unique index on `pdf_hash` alone: `insert` drops it (the server
@@ -33,7 +36,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-FIXTURE_URL = "mongodb://127.0.0.1:27018"
+# The two stacks a fixture seed may fill, by exact address (the second is the other worktree's stack). Not a pattern.
+FIXTURE_URLS = ("mongodb://127.0.0.1:27018", "mongodb://127.0.0.1:27019")
 FIXTURE_DB = "ps_frontend_fixture"
 REPO = Path(__file__).resolve().parents[2]
 BACKEND = REPO / "backend"
@@ -171,18 +175,30 @@ def write_private(path: Path, text: str) -> None:
             os.close(fd)
 
 
+def target_allowed(url: str, name: str) -> bool:
+    """Whether a seed may wipe and fill this database. Decided from the two strings alone, before any connection.
+
+    Allowed: the fixture database on one of the two exact fixture addresses (a trailing slash does not matter), or a database
+    named launch_t5* on a 127.0.0.1 address that is not the first stack's. `localhost`, another host, another port, a user
+    in the address or any other database name is refused."""
+    bare = url.rstrip("/")
+    if name == FIXTURE_DB and bare in FIXTURE_URLS:
+        return True
+    return bare.startswith("mongodb://127.0.0.1:") and bare != FIXTURE_URLS[0] and name.startswith("launch_t5")
+
+
 def insert(payload: dict) -> None:
     from bson import ObjectId
     from pymongo import MongoClient
     from pymongo.errors import OperationFailure
 
-    url = os.environ.get("MONGODB_URL", FIXTURE_URL)
+    url = os.environ.get("MONGODB_URL", FIXTURE_URLS[0])
     name = os.environ.get("DB_NAME", FIXTURE_DB)
-    allowed = (url.rstrip("/") == FIXTURE_URL and name == FIXTURE_DB) or (
-        url.startswith("mongodb://127.0.0.1:") and url.rstrip("/") != FIXTURE_URL and name.startswith("launch_t5")
-    )
-    if not allowed:
-        raise SystemExit(f"refusing to seed {url}/{name}: only {FIXTURE_URL}/{FIXTURE_DB} or a private launch_t5* database is allowed")
+    if not target_allowed(url, name):
+        raise SystemExit(
+            f"refusing to seed {url}/{name}: only {FIXTURE_DB} on {' or '.join(FIXTURE_URLS)} "
+            "or a private launch_t5* database is allowed"
+        )
 
     storage = Path(payload["storage_dir"]).resolve()
     pdf_dir = storage / "pdfs"
