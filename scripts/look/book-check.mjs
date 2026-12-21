@@ -89,7 +89,7 @@
 // run passes only when the attempts are exactly the ones its cases expect, and none reached the network. The plain checks
 // (without --line) and --arrive never press a paid button: any attempt there fails the run.
 import { createRequire } from "node:module";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -97,6 +97,8 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
+import { seedFixture } from "./kit.mjs";
+import { seedTargetProblem } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const args = process.argv.slice(2);
@@ -138,6 +140,11 @@ if (!expect) throw new Error("--expect <state> is required");
 const reseeds = arrive || !!guard || (!!transition && !(transition.split(":")[0] === "-" && transition.split(":")[1] === "choose"));
 if (reseeds && !process.env.SEED_BOOKS_DIR) {
   console.error("book-check: --arrive, --transition and --guard reseed the fixture: set SEED_BOOKS_DIR to the folder of the seed's three PDFs (see frontend/scripts/seed-fixture.ts)");
+  process.exit(2);
+}
+// aimed at another stack without its database: stop before any seed (a seed would write the first stack's data)
+if (reseeds && seedTargetProblem(process.env)) {
+  console.error(seedTargetProblem(process.env));
   process.exit(2);
 }
 
@@ -204,18 +211,17 @@ async function assertRoute(page, tag) {
   }
 }
 
-/** The fixture seed (it only ever writes the fixture database; its Python side refuses any other). */
-const SEED_CMD = [join(REPO, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(REPO, "storage"), "--state"]];
-// SEED_BOOKS_DIR goes through to the seed with the rest of the environment
-const seedEnv = () => ({ ...process.env, _ZO_DOCTOR: "0", SEED_BOOKS_DIR: process.env.SEED_BOOKS_DIR });
+/** The fixture seed (it only ever writes the fixture database; its Python side refuses any other). seed-run.mjs gives it a 90 s limit and one more try. */
+const SEED_RUN = join(REPO, "scripts/look/seed-run.mjs");
+const seedArgs = (state) => ["--state", state, ...(withReading ? ["--with-reading"] : [])];
 function seed(state) {
-  const r = spawnSync(SEED_CMD[0], [...SEED_CMD[1], state, ...(withReading ? ["--with-reading"] : [])], {
+  const r = spawnSync(process.execPath, [SEED_RUN, ...seedArgs(state)], {
     cwd: REPO,
-    env: seedEnv(),
+    env: process.env,
     encoding: "utf8",
-    // a seed takes a few seconds; one that hangs (seen once: its database helper waited on its input) fails the run instead
-    timeout: 120000,
+    timeout: 400000, // the backstop: seed-run ends itself after two tries of 90 s
   });
+  if (r.stdout) process.stdout.write(r.stdout);
   if (r.error || r.status !== 0) throw new Error(`seed ${state} failed: ${r.error ? String(r.error) : r.stderr.slice(0, 400)}`);
 }
 /** After a reseed the page must still be signed in as the owner: the seed keeps the two sample sessions (the same tokens). A GET /auth/me from the page itself. */
@@ -232,19 +238,7 @@ async function ownerStill(page, tag) {
   check(who === "sample_owner (owner)", `${tag}: after the reseed the page is still signed in as the owner (${who})`);
 }
 /** The same seed, not blocking: the transition proof watches the page (and taps) while it runs. */
-function seedAsync(state) {
-  return new Promise((done, reject) => {
-    const child = spawn(SEED_CMD[0], [...SEED_CMD[1], state, ...(withReading ? ["--with-reading"] : [])], { cwd: REPO, env: seedEnv(), stdio: ["ignore", "ignore", "pipe"] });
-    let err = "";
-    child.stderr.on("data", (d) => (err += d));
-    const timer = setTimeout(() => child.kill(), 120000);
-    child.on("exit", (code) => {
-      clearTimeout(timer);
-      if (code === 0) done();
-      else reject(new Error(`seed ${state} failed: ${err.slice(0, 400)}`));
-    });
-  });
-}
+const seedAsync = (state) => seedFixture(REPO, seedArgs(state)).then(() => {});
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 // a desktop and three phones: 390x844, 390x664 (an iPhone with Safari's bars showing) and 360x740

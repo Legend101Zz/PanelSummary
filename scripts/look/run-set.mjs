@@ -1,0 +1,288 @@
+// Runs the gate's look checks, some of them side by side, and prints one summary line for each. From the repo root, against the fixture
+// stack (README.md in this folder), with SEED_BOOKS_DIR set:
+//
+//   node scripts/look/run-set.mjs [--only shots,reader,...] [--jobs 3] [--out <dir>]
+//
+//   --only   the checks to run, by name (default: all; `--only list` prints the names); they run in the order of the list below
+//   --jobs   how many checks that only read may run at once (1 to 8, default 3)
+//   --out    where each check's output goes, as <out>/<name>.txt (default: a new folder in the temp dir); pictures go under <out>/pictures/
+//
+// What may run together. Every check below is a command line of its own (the commands the gate was run with). A check that only READS the
+// fixture database, in the same seed state, runs beside others up to --jobs. A check that reseeds, lets a write through (`upload-send`) or reads the page frame by frame (`slide-choose`: lost frames fail it falsely),
+// runs alone: nothing else runs while it does. The run seeds the state a check needs before it starts, never while another check runs.
+// Each check has a time limit; one that is still running then is killed and is a FAIL. Each check's output is read for its result line: a
+// check that printed none, or ran zero checks, or exited with another code than 0 is a FAIL. A check that fails while others were running is
+// run once more alone: the summary line says both results, the summary lists such reruns, and it counts as a FAIL only if it fails alone too.
+//
+// The run always ends on the plain `done` seed (also on a signal), and its last line is `RUN-SET END pass` or `RUN-SET END fail`; the exit
+// code is 1 on any FAIL. Safety: this script opens no page itself; every check keeps its own rule that aborts requests that write, and the
+// exceptions are the ones README.md lists ("The safety rule"; `upload-send` is the one that lets the upload through, and runs only when
+// named). The second stack: set LOOK_URL, LOOK_API and SEED_MONGODB_URL (README.md).
+import { spawn } from "node:child_process";
+import { createWriteStream, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { seedFixture } from "./kit.mjs";
+import { nextStep, parseJobs, readResult, seedTargetProblem, summarize, summaryLine } from "./lib.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const H = "1299c0bd0f84fc7722eeb820"; // Happy Prince
+const C = "fa51abc2f62e287bf07874c3"; // Civil Disobedience
+const READING = "bdb96b664a9ad530bf66e4fb";
+const MIN = 60;
+
+/** The seeds a check can need: the plain `done` state, and `done` with the two visitor books. */
+const SEEDS = { done: ["--state", "done"], visitor: ["--state", "done", "--with-visitor-books"] };
+
+/**
+ * Every check, in the order they run. { name, args (after `node scripts/look/`; "{out}" is this check's picture folder), seed, exclusive, limit,
+ * leaves }. `seed` is the state it reads, or "own" when it seeds by itself. `exclusive`: it reseeds, lets a write through or reads the page frame by frame (`slide-choose`), so it runs alone.
+ * `leaves`: the state it leaves the database in, when that is known (shift-check ends on `done`). `writes`: it adds to the database.
+ * `optional`: not run unless named with --only (it needs something the plain run does not have).
+ */
+const guard = (name, book, seedState, expect, ...more) => ({ name, args: ["book-check.mjs", name, book, "--guard", seedState, "--expect", expect, ...more], seed: "own", exclusive: true, limit: 12 * MIN });
+export const CHECKS = [
+  { name: "shift", args: ["shift-check.mjs", "--pages", "book"], seed: "own", exclusive: true, limit: 60 * MIN, leaves: "done" },
+  guard("guard-before", C, "done", "before"),
+  guard("guard-choose", C, "done", "choose", "--choose"),
+  guard("guard-review", H, "review", "review"),
+  guard("guard-stopped", H, "cancelled", "stopped"),
+  guard("guard-partial", H, "done", "partial", "--beats"),
+  guard("guard-failed", H, "failed", "run-failed"),
+  guard("guard-continue", H, "complete", "finished", "--continue"),
+  guard("guard-reading", READING, "done", "reading", "--with-reading", "--steady"),
+  guard("guard-cost", H, "complete", "finished", "--beats", "--cost"),
+  guard("scroll-review", H, "review", "review", "--scroll"),
+  guard("scroll-choose", C, "done", "choose", "--choose", "--scroll", "--long-chooser"),
+  { name: "edge", args: ["edge-check.mjs"], seed: "own", exclusive: true, limit: 20 * MIN },
+  { name: "shots", args: ["shots.mjs", "--fixture", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
+  { name: "bc-partial", args: ["book-check.mjs", "bc-partial", H, "--expect", "partial"], seed: "done", exclusive: false, limit: 15 * MIN },
+  { name: "bc-before", args: ["book-check.mjs", "bc-before", C, "--expect", "before"], seed: "done", exclusive: false, limit: 15 * MIN },
+  { name: "bc-choose", args: ["book-check.mjs", "bc-choose", C, "--expect", "choose", "--choose"], seed: "done", exclusive: false, limit: 15 * MIN },
+  { name: "line-choose", args: ["book-check.mjs", "line-choose", C, "--expect", "choose", "--choose", "--line"], seed: "done", exclusive: false, limit: 15 * MIN },
+  { name: "line-nolimits", args: ["book-check.mjs", "line-nolimits", C, "--expect", "choose", "--choose", "--no-limits", "--line"], seed: "done", exclusive: false, limit: 15 * MIN },
+  // reads the page frame by frame: frames lost on a busy machine fail it falsely, so nothing runs beside it (it reseeds nothing)
+  { name: "slide-choose", args: ["book-check.mjs", "slide-choose", C, "--expect", "choose", "--choose", "--slide"], seed: "done", exclusive: true, limit: 15 * MIN },
+  { name: "pickup", args: ["pickup-check.mjs", "pickup", `${H},${C}`], seed: "done", exclusive: false, limit: 15 * MIN },
+  { name: "upload", args: ["upload-check.mjs", "upload"], seed: "done", exclusive: false, limit: 15 * MIN },
+  { name: "reader", args: ["reader-check.mjs", "reader", H], seed: "done", exclusive: false, limit: 15 * MIN },
+  { name: "account", args: ["account-check.mjs", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
+  { name: "settings", args: ["settings-check.mjs", "settings"], seed: "done", exclusive: false, limit: 15 * MIN },
+  { name: "errors", args: ["errors-check.mjs", "errors"], seed: "done", exclusive: false, limit: 15 * MIN },
+  { name: "visitor", args: ["visitor-check.mjs", "--out", "{out}"], seed: "visitor", exclusive: false, limit: 20 * MIN },
+  { name: "upload-send", args: ["upload-check.mjs", "upload-send", "--upload"], seed: "done", exclusive: true, writes: true, limit: 20 * MIN, optional: true },
+];
+
+// ---------------------------------------------------------------------------- arguments
+const stopLine = (line) => {
+  console.error(line);
+  console.log("RUN-SET END fail");
+  process.exit(2);
+};
+const argv = process.argv.slice(2);
+const KNOWN = new Set(["only", "jobs", "out"]);
+for (let i = 0; i < argv.length; i++) {
+  if (!argv[i].startsWith("--")) stopLine(`run-set: I do not know "${argv[i]}".`);
+  if (!KNOWN.has(argv[i].slice(2))) stopLine(`run-set: I do not know ${argv[i]}.`);
+  if (argv[i + 1] === undefined || argv[i + 1].startsWith("--")) stopLine(`run-set: ${argv[i]} needs a value.`);
+  i++;
+}
+const option = (name) => {
+  const i = argv.indexOf(`--${name}`);
+  return i < 0 ? null : argv[i + 1];
+};
+if (option("only") === "list") {
+  console.log(CHECKS.map((c) => `${c.name}${c.optional ? " (only when named)" : ""}`).join("\n"));
+  process.exit(0);
+}
+const JOBS = parseJobs(option("jobs"), 3);
+if (typeof JOBS === "string") stopLine(`run-set: ${JOBS}`);
+const named = option("only") === null ? null : option("only").split(",").map((x) => x.trim()).filter(Boolean);
+if (named) for (const n of named) if (!CHECKS.some((c) => c.name === n)) stopLine(`run-set: --only knows ${CHECKS.map((c) => c.name).join(", ")}, not "${n}".`);
+const chosen = CHECKS.filter((c) => (named ? named.includes(c.name) : !c.optional));
+if (!chosen.length) stopLine("run-set: --only names no check.");
+if (!process.env.SEED_BOOKS_DIR) stopLine("run-set: set SEED_BOOKS_DIR to the folder that holds the three fixture PDFs (see README.md).");
+if (seedTargetProblem(process.env)) stopLine(seedTargetProblem(process.env));
+const OUT = resolve(option("out") ?? mkdtempSync(join(tmpdir(), "look-run-set-")));
+mkdirSync(join(OUT, "pictures"), { recursive: true });
+
+// ---------------------------------------------------------------------------- running one check
+/** The checks that run now, by name, each with its child. */
+const running = new Map();
+const killGroup = (child) => {
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    try {
+      child.kill("SIGKILL");
+    } catch {}
+  }
+};
+
+/** Runs a check's command, writes its output to <out>/<name>.txt (a rerun to <name>.again.txt) and reads its result. Resolves to the entry. */
+function runCheck(check, { rerun }) {
+  return new Promise((done) => {
+    const file = join(OUT, `${check.name}${rerun ? ".again" : ""}.txt`);
+    const pictures = join(OUT, "pictures", check.name);
+    mkdirSync(pictures, { recursive: true });
+    const args = check.args.map((a) => a.replace("{out}", pictures));
+    const stream = createWriteStream(file);
+    const started = Date.now();
+    const child = spawn(process.execPath, [join("scripts/look", args[0]), ...args.slice(1)], {
+      cwd: ROOT,
+      env: { ...process.env, LOOK_OUT: pictures, _ZO_DOCTOR: "0" },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    });
+    const record = { child, check, overlap: running.size > 0 };
+    for (const other of running.values()) other.overlap = true;
+    running.set(check.name, record);
+    child.stdout.pipe(stream, { end: false });
+    child.stderr.pipe(stream, { end: false });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killGroup(child);
+    }, check.limit);
+    const finish = (code, signal, spawnError) => {
+      clearTimeout(timer);
+      running.delete(check.name);
+      const seconds = (Date.now() - started) / 1000;
+      const note = spawnError ? `could not start: ${spawnError}` : timedOut ? `killed: still running after ${Math.round(check.limit / 1000)} s` : signal ? `killed by ${signal}` : `exit code ${code}`;
+      stream.end(`\n[run-set] ${note} after ${Math.round(seconds)} s\n`, () => {
+        const text = readFileSync(file, "utf8");
+        let read = readResult(text, spawnError || timedOut || signal ? 1 : code);
+        if (timedOut || signal || spawnError) read = { ...read, result: "FAIL", why: note };
+        done({ name: check.name, ...read, seconds, overlap: record.overlap, file });
+      });
+    };
+    child.on("error", (e) => finish(null, null, e.message));
+    child.on("close", (code, signal) => finish(code, signal, null));
+  });
+}
+
+// ---------------------------------------------------------------------------- the run
+let seedNow = null; // the state the database is in, when known
+let touched = false; // a seed or a check has run: the run must end on the plain done seed
+const entries = new Map(); // name -> entry
+const note = (line) => console.log(line);
+let ended = null;
+let signalCode = 0;
+
+async function seedState(state) {
+  touched = true;
+  const label = state === "done" ? "done" : "done --with-visitor-books";
+  const seconds = await seedFixture(ROOT, SEEDS[state], { label });
+  seedNow = state;
+  note(`seeded ${label} (${Math.round(seconds)} s)`);
+}
+
+async function main() {
+  const pending = [...chosen];
+  const total = chosen.length;
+  const inFlight = new Set();
+  let finishedCount = 0;
+  const wake = { resolve: null };
+  const woken = () => new Promise((r) => (wake.resolve = r));
+  const startCheck = (check, rerun) => {
+    touched = true;
+    if (check.seed === "own" || check.writes) seedNow = null; // it reseeds, or adds a book: the state is not known any more
+    note(`start ${check.name}${rerun ? " (again, alone)" : ""}${running.size ? ` (with ${[...running.keys()].join(", ")})` : ""}`);
+    const p = runCheck(check, { rerun }).then((entry) => {
+      inFlight.delete(p);
+      if (check.leaves) seedNow = check.leaves;
+      finishedCount++;
+      if (rerun) {
+        const first = entries.get(check.name);
+        entries.set(check.name, { ...first, again: entry });
+        note(`[${finishedCount}/${total}] again alone: ${summaryLine({ ...entry, name: check.name })}`);
+      } else {
+        entries.set(check.name, entry);
+        note(`[${finishedCount}/${total}] ${summaryLine(entry)}`);
+        // a failure while others were running is run once more, alone, before the others behind it
+        if (entry.result === "FAIL" && entry.overlap && !check.exclusive) {
+          pending.unshift({ ...check, exclusive: true, rerun: true });
+          finishedCount--;
+        }
+      }
+      wake.resolve?.();
+    });
+    inFlight.add(p);
+  };
+
+  for (;;) {
+    if (signalCode) break;
+    const step = nextStep({ pending, running: [...running.values()].map((r) => r.check), seedNow, jobs: JOBS });
+    if (step.action === "done") break;
+    if (step.action === "wait") {
+      await woken();
+      continue;
+    }
+    if (step.action === "seed") {
+      try {
+        await seedState(step.seed);
+      } catch (e) {
+        // a second failure fails the check that needed it, with the reason; the run goes on with the rest
+        const failed = pending.shift();
+        note(`${e.message}`);
+        entries.set(failed.name, { name: failed.name, result: "FAIL", passed: 0, failed: 0, seconds: 0, why: `seed failed: ${e.message}`.slice(0, 300), overlap: false });
+        finishedCount++;
+        note(`[${finishedCount}/${total}] ${summaryLine(entries.get(failed.name))}`);
+        seedNow = null;
+      }
+      continue;
+    }
+    for (const c of step.checks) {
+      pending.splice(pending.indexOf(c), 1);
+      startCheck(c, !!c.rerun);
+    }
+  }
+  while (inFlight.size) await Promise.race(inFlight);
+}
+
+/** The end of every run, however it ends: nothing running, the database on the plain done seed, then the summary and the last line. */
+async function finish(crash) {
+  for (const { child } of running.values()) killGroup(child);
+  let seedProblem = null;
+  if (touched && seedNow !== "done") {
+    try {
+      await seedState("done");
+    } catch (e) {
+      seedProblem = `${e.message} (the fixture database may not be on the plain done seed: seed it by hand)`;
+    }
+  }
+  const list = chosen.filter((c) => entries.has(c.name)).map((c) => entries.get(c.name));
+  const missing = chosen.filter((c) => !entries.has(c.name)).map((c) => c.name);
+  const { lines, pass } = summarize(list);
+  console.log("");
+  console.log(`summary (${OUT}):`);
+  for (const l of lines) console.log(l);
+  if (missing.length) console.log(`not run: ${missing.join(", ")}`);
+  if (crash) console.log(`run-set stopped: ${crash.message ?? crash}`);
+  if (seedProblem) console.log(seedProblem);
+  const ok = pass && !missing.length && !crash && !seedProblem && !signalCode;
+  console.log(`RUN-SET END ${ok ? "pass" : "fail"}`);
+  return ok;
+}
+
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+  process.on(signal, async () => {
+    if (ended) return;
+    console.error(`run-set: ${signal}: stopping what runs, then seeding the plain done state`);
+    signalCode = code;
+    ended = finish(null);
+    await ended;
+    process.exit(code);
+  });
+}
+
+let crash = null;
+try {
+  await main();
+} catch (e) {
+  crash = e;
+}
+if (!ended) ended = finish(crash);
+const ok = await ended;
+process.exit(signalCode || (ok ? 0 : 1));

@@ -1,0 +1,147 @@
+// The pure parts of the look scripts' running: no browser, no seed, no file here, so each can be tested alone
+// (frontend/scripts/look-lib.test.ts). Used by shift-check.mjs, run-set.mjs and kit.mjs.
+
+// ---------------------------------------------------------------------------- the second stack
+/** The API of the first stack. A script that seeds against any other API must be told which database that API uses. */
+export const FIRST_API = "http://localhost:8000";
+
+/**
+ * One plain line when a script that would seed is aimed at another stack than the first and has not been told that stack's database
+ * (SEED_MONGODB_URL): the seed would then write the first stack's data. Null when it is safe to seed. Decided from the
+ * environment alone, before any database is touched.
+ */
+export function seedTargetProblem(env) {
+  const api = (env.LOOK_API ?? FIRST_API).replace(/\/+$/, "");
+  if (api === FIRST_API || (env.SEED_MONGODB_URL ?? "") !== "") return null;
+  return `look: LOOK_API is ${api}, not ${FIRST_API}, and SEED_MONGODB_URL is not set: a seed would overwrite the first stack's data. Set SEED_MONGODB_URL (the second stack: mongodb://127.0.0.1:27019) and run again. Nothing was seeded.`;
+}
+
+// ---------------------------------------------------------------------------- running things side by side
+/**
+ * Runs `fn(item, index)` over `items` with at most `limit` running at once. `onResult(value, index)` is called for each result in the order of
+ * `items`, as soon as every result before it is in (so a printed list keeps its order while the work overlaps). Resolves to the results in
+ * order. If `fn` throws, nothing new is started, the ones running finish, and the first error is thrown.
+ */
+export async function orderedPool(items, limit, fn, onResult = () => {}) {
+  const results = new Array(items.length);
+  const done = new Array(items.length).fill(false);
+  let next = 0;
+  let flushed = 0;
+  let failure = null;
+  const flush = () => {
+    while (flushed < items.length && done[flushed]) {
+      onResult(results[flushed], flushed);
+      flushed++;
+    }
+  };
+  const worker = async () => {
+    while (failure === null && next < items.length) {
+      const i = next++;
+      try {
+        results[i] = await fn(items[i], i);
+        done[i] = true;
+        flush();
+      } catch (e) {
+        failure ??= e;
+      }
+    }
+  };
+  const width = Math.max(1, Math.min(Math.floor(limit) || 1, items.length));
+  await Promise.all(Array.from({ length: width }, worker));
+  if (failure !== null) throw failure;
+  return results;
+}
+
+/** `--jobs`: a whole number from 1 to 8. Returns the number, or a string that says what is wrong. */
+export function parseJobs(text, fallback) {
+  if (text === null || text === undefined) return fallback;
+  if (!/^\d+$/.test(String(text)) || Number(text) < 1 || Number(text) > 8) return `--jobs takes a whole number from 1 to 8, not "${text}".`;
+  return Number(text);
+}
+
+// ---------------------------------------------------------------------------- what a check printed
+/**
+ * Reads a check's output. A check passes only when it printed a result line that says it passed, at least one check ran, none failed, and
+ * (when the exit code is known) it exited with 0. Returns { result: "PASS" | "FAIL", passed, failed, why }.
+ *
+ * The result lines the look scripts print:
+ *   `ALL CHECKS PASSED` / `SOME CHECKS FAILED`            book-check, pickup-check, edge-check (lines `ok   ...` and `FAIL ...`)
+ *   `PASSED: N ok, M FAIL.` / `FAILED: N ok, M failed.`   upload, account, visitor, settings
+ *   `N PASS, M FAIL`                                       shots
+ *   `N ok, M FAIL`                                         reader, errors
+ *   `R rows, F failed`                                     shift (R rows, so R - F passed)
+ */
+export function readResult(text, exitCode = null) {
+  const lines = String(text).split("\n").map((l) => l.replace(/\s+$/, ""));
+  let verdict = null; // { pass: boolean, passed?: number, failed?: number }
+  for (const line of lines) {
+    let m;
+    if (line === "ALL CHECKS PASSED") verdict = { pass: true };
+    else if (line === "SOME CHECKS FAILED") verdict = { pass: false };
+    else if ((m = /^(PASSED|FAILED): (\d+) ok, (\d+) (?:FAIL|failed)\b/.exec(line))) verdict = { pass: m[1] === "PASSED", passed: Number(m[2]), failed: Number(m[3]) };
+    else if ((m = /^(\d+) PASS, (\d+) FAIL$/.exec(line))) verdict = { pass: Number(m[2]) === 0, passed: Number(m[1]), failed: Number(m[2]) };
+    else if ((m = /^(\d+) ok, (\d+) FAIL\b/.exec(line))) verdict = { pass: Number(m[2]) === 0, passed: Number(m[1]), failed: Number(m[2]) };
+    else if ((m = /^(\d+) rows, (\d+) failed\b/.exec(line))) verdict = { pass: Number(m[2]) === 0, passed: Number(m[1]) - Number(m[2]), failed: Number(m[2]) };
+  }
+  const okLines = lines.filter((l) => /^(ok|PASS)\s/.test(l)).length;
+  const failLines = lines.filter((l) => /^FAIL\b/.test(l)).length;
+  const passed = verdict?.passed ?? okLines;
+  const failed = Math.max(verdict?.failed ?? 0, failLines);
+  const out = (result, why) => ({ result, passed, failed, why });
+  if (verdict === null) return out("FAIL", "no result line");
+  if (passed + failed === 0) return out("FAIL", "no checks ran");
+  if (!verdict.pass) return out("FAIL", "the check says it failed");
+  if (failed > 0) return out("FAIL", `${failed} FAIL line(s)`);
+  if (exitCode !== null && exitCode !== 0) return out("FAIL", `exit code ${exitCode}`);
+  return out("PASS", "");
+}
+
+// ---------------------------------------------------------------------------- which checks may run together
+/**
+ * What the run-set does next. A check is { name, seed, exclusive }: `seed` is the fixture state it reads (a name such as "done"), or "own"
+ * when it seeds by itself; `exclusive` means it reseeds, writes or measures the whole stack, so nothing else runs beside it.
+ * `pending` is what is left, in order; `running` is what runs now; `seedNow` is the state the database is in (null when unknown).
+ * Order is kept: the first pending check decides, so a check that must run alone is never starved by the ones behind it.
+ * Returns { action: "start", checks } | { action: "seed", seed } | { action: "wait" } | { action: "done" }.
+ */
+export function nextStep({ pending, running, seedNow, jobs }) {
+  if (!pending.length) return running.length ? { action: "wait" } : { action: "done" };
+  if (running.some((c) => c.exclusive)) return { action: "wait" };
+  const first = pending[0];
+  if (first.exclusive) {
+    if (running.length) return { action: "wait" };
+    if (first.seed !== "own" && first.seed !== seedNow) return { action: "seed", seed: first.seed };
+    return { action: "start", checks: [first] };
+  }
+  if (first.seed !== seedNow) return running.length ? { action: "wait" } : { action: "seed", seed: first.seed };
+  const room = Math.max(1, jobs) - running.length;
+  const checks = [];
+  for (const c of pending) {
+    if (checks.length >= room || c.exclusive || c.seed !== seedNow) break;
+    checks.push(c);
+  }
+  return checks.length ? { action: "start", checks } : { action: "wait" };
+}
+
+// ---------------------------------------------------------------------------- the summary
+/** A check's own result, or its result alone when it was run again: the one that counts. */
+export const finalOf = (entry) => entry.again ?? entry;
+
+/** One summary line: name, result, how many checks passed and failed, seconds. A rerun says both results. */
+export function summaryLine(entry) {
+  const seconds = (e) => `${Math.round(e.seconds)} s`;
+  const base = `${entry.name.padEnd(16)} ${entry.result} ${String(entry.passed).padStart(5)} passed ${String(entry.failed).padStart(3)} failed ${seconds(entry)}`;
+  if (!entry.again) return entry.result === "FAIL" && entry.why ? `${base} (${entry.why})` : base;
+  const a = entry.again;
+  return `${base} (${entry.why || "failed"}) | run again alone: ${a.result} ${a.passed} passed ${a.failed} failed ${seconds(a)}${a.result === "FAIL" && a.why ? ` (${a.why})` : ""}`;
+}
+
+/** The whole summary: a line per check in the order of `entries`, the reruns listed, and the verdict. */
+export function summarize(entries) {
+  const lines = entries.map(summaryLine);
+  const reruns = entries.filter((e) => e.again);
+  if (reruns.length)
+    lines.push(`run again alone (${reruns.length}): ${reruns.map((e) => `${e.name} (${e.result} with others, ${e.again.result} alone)`).join(", ")}`);
+  const pass = entries.length > 0 && entries.every((e) => finalOf(e).result === "PASS");
+  return { lines, pass };
+}

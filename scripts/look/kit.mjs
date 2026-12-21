@@ -1,6 +1,9 @@
 // Helpers that account-check.mjs and visitor-check.mjs share: the measuring of a screen, and the checks of a dialog.
 // Each check function returns its checks as [passed, message] pairs; the calling script feeds them to its own check().
+import { spawn } from "node:child_process";
+import { join } from "node:path";
 import { signInAs } from "./session.mjs";
+import { seedTargetProblem } from "./lib.mjs";
 
 const API = (process.env.LOOK_API ?? "http://localhost:8000").replace(/\/+$/, "");
 export const HAPPY = "1299c0bd0f84fc7722eeb820";
@@ -194,4 +197,71 @@ export function stackProblem(seen) {
   if (!happy?.latest_edition || !["completed_with_failures", "complete"].includes(happy.latest_edition.status)) return "the Happy Prince book is not finished: seed the state done or complete";
   if (happy.visibility !== "public") return "the Happy Prince book is not public";
   return null;
+}
+
+
+// ---------------------------------------------------------------------------- the fixture seed
+/** One seed may take this long (it takes 3 to 9 s when the Mac is busy). A seed that is still running then is killed. */
+export const SEED_LIMIT_MS = 90_000;
+
+/**
+ * The environment a seed gets: only what it reads (SEED_BOOKS_DIR, and SEED_MONGODB_URL when it is set, so a second stack's database is the
+ * one that is seeded), plus PATH and HOME for the tools. Never the stack's own PANELSUMMARY_*, DB_NAME or MONGODB_URL.
+ */
+export function cleanSeedEnv(env = process.env) {
+  const out = { PATH: env.PATH ?? "", HOME: env.HOME ?? "", SEED_BOOKS_DIR: env.SEED_BOOKS_DIR, _ZO_DOCTOR: "0" };
+  if (env.TMPDIR) out.TMPDIR = env.TMPDIR;
+  if (env.SEED_MONGODB_URL) out.SEED_MONGODB_URL = env.SEED_MONGODB_URL;
+  return out;
+}
+
+/** One try of the seed, in a process group of its own so that a hung seed is killed with everything it started. Resolves to null, or to why it failed. */
+function seedOnce(root, args, env, limitMs) {
+  return new Promise((resolve) => {
+    const child = spawn(join(root, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(root, "storage"), ...args], {
+      cwd: root,
+      env,
+      stdio: ["ignore", "ignore", "pipe"],
+      detached: true,
+    });
+    let err = "";
+    let timedOut = false;
+    child.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+    }, limitMs);
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      resolve(`could not start: ${e.message}`);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (timedOut) resolve(`no answer in ${Math.round(limitMs / 1000)} s (killed)`);
+      else if (code === 0) resolve(null);
+      else resolve(`${signal ? `signal ${signal}` : `exit ${code}`}: ${err.trim().split("\n").slice(-2).join(" ").slice(0, 300)}`);
+    });
+  });
+}
+
+/**
+ * Seeds the fixture database with `args` (for example ["--state", "done"]). Each try has a limit of `limitMs` (90 s); a failed try is
+ * printed and tried once more; a second failure throws with both reasons. Stops first, before any database is touched, when the script is aimed
+ * at another stack and SEED_MONGODB_URL is not set. Resolves to the seconds the seed took.
+ */
+export async function seedFixture(root, args, { label = args.filter((a) => !a.startsWith("--storage")).join(" "), env = process.env, limitMs = SEED_LIMIT_MS, log = console.log } = {}) {
+  const problem = seedTargetProblem(env);
+  if (problem) throw new Error(problem);
+  const seedEnv = cleanSeedEnv(env);
+  const started = Date.now();
+  const first = await seedOnce(root, args, seedEnv, limitMs);
+  if (first === null) return (Date.now() - started) / 1000;
+  log(`seed (${label}) failed: ${first}; trying once more`);
+  const second = await seedOnce(root, args, seedEnv, limitMs);
+  if (second === null) return (Date.now() - started) / 1000;
+  throw new Error(`the seed (${label}) failed twice: first ${first}; then ${second}`);
 }

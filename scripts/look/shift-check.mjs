@@ -10,6 +10,8 @@
 //   --states finished,partial,stopped,private,not-drawn,drawing     (the book page's states)
 //   --max 0.1                     a row fails above this score
 //   --json <file>                 every row with its value, its three largest moving parts and, on a book row, the height of the hero's .top
+//   --jobs 4                      how many rows are measured at once (1 to 8; each in its own browser contexts); the rows print in the order
+//                                 below whatever finishes first, and each is measured exactly as with --jobs 1
 //   --no-reseed                   do not touch the database: measure what is seeded (a `done --with-visitor-books` seed; only the rows that
 //                                 seed holds are measured: partial, not-drawn, private and stopped, and the pages that need no state)
 //
@@ -24,8 +26,9 @@
 // 1440): the book request is held, the height of the skeleton's top is read, then the request is let go and the settled .top of the
 // finished book is read in the same load (not with --no-reseed: it needs the `complete` seed). A row fails when the two differ by more than 24 px (SK_MAX), or when no skeleton or no .top was found.
 //
-// What a row is: (page, state, who, width, delay). For each row one warm-up load in a context of its own (not measured: it keeps the dev
-// server's compile time out of the number), then two measured loads, each in a NEW context (nothing cached). The row's value is the
+// What a row is: (page, state, who, width, delay). At the start of each seed group, one warm-up load for each page path and person (not
+// measured: it keeps the dev server's compile time out of the number; the warm-ups run side by side too). Then, for each row, two measured
+// loads, each in a NEW context (nothing cached); up to --jobs rows are measured at the same time. The row's value is the
 // worse of the two. A measured load: the person is signed in, localStorage["ps-view"] holds the person's own view (`maker` for the owner,
 // else `member` or `guest`: what the app will remember from the last visit), the layout-shift observer is installed before the page starts
 // (buffered; it sums the entries that no click or key caused, and keeps the three largest moving parts), and every API GET is held `delay`
@@ -41,19 +44,22 @@
 //   `complete`                   finished (Happy Prince)
 //   `drawing`                    drawing (Happy Prince)
 // It ends by seeding plain `done` again. The seed runs with a clean environment: only the variables the seed reads (SEED_BOOKS_DIR, and
-// PATH and HOME for the tools), never PANELSUMMARY_*, DB_NAME or MONGODB_URL, which belong to the stack.
+// SEED_MONGODB_URL when it is set, with PATH and HOME for the tools), never PANELSUMMARY_*, DB_NAME or MONGODB_URL, which belong to the stack.
+// Each seed has a limit of 90 s and is tried once more (a printed line says so); a second failure fails the run with its reason. When
+// LOOK_API is not http://localhost:8000 (the second stack) and SEED_MONGODB_URL is not set, the run stops before it seeds anything.
+// Seeding never overlaps a measurement: the rows of a group run side by side, and the next seed starts when all of them are done.
 //
 // Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted. No row expects one.
 // Exit 1 when a row fails.
 import { createRequire } from "node:module";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { HAPPY, readStack, stackProblem } from "./kit.mjs";
+import { HAPPY, readStack, seedFixture, stackProblem } from "./kit.mjs";
+import { orderedPool, parseJobs, seedTargetProblem } from "./lib.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const WEB = (process.env.LOOK_URL ?? "http://localhost:3100").replace(/\/+$/, "");
@@ -82,7 +88,7 @@ const list = (name, all, convert = (x) => x) => {
   for (const x of items) if (!all.map(String).includes(x)) stop(`shift-check: --${name} knows ${all.join(", ")}, not "${x}".`);
   return items.map(convert);
 };
-const KNOWN = new Set(["who", "w", "delay", "pages", "states", "max", "json", "no-reseed"]);
+const KNOWN = new Set(["who", "w", "delay", "pages", "states", "max", "json", "no-reseed", "jobs"]);
 for (const a of argv) if (a.startsWith("--") && !KNOWN.has(a.slice(2))) stop(`shift-check: I do not know ${a}.`);
 const WHO = list("who", ["guest", "member", "owner"]);
 // any whole width from 320 to 2000 (the height is 844 below 1000, else 900); the default is the two the gate runs at
@@ -100,32 +106,19 @@ const MAX = Number(option("max", "0.1"));
 if (!Number.isFinite(MAX) || MAX < 0) stop("shift-check: --max is a number such as 0.1.");
 const JSON_OUT = option("json", null);
 const RESEED = !flag("no-reseed");
+const JOBS = parseJobs(option("jobs", null), 4);
+if (typeof JOBS === "string") stop(`shift-check: ${JOBS}`);
 if (RESEED && !process.env.SEED_BOOKS_DIR) stop("shift-check: set SEED_BOOKS_DIR to the folder that holds the three fixture PDFs (see README.md), or pass --no-reseed.");
+if (RESEED && seedTargetProblem(process.env)) stop(seedTargetProblem(process.env));
 
 // ---------------------------------------------------------------------------- the seed
-/** The seed's own environment: what it reads and nothing of the stack's (PANELSUMMARY_*, DB_NAME, MONGODB_URL, SEED_DB_NAME, SEED_MONGODB_URL). */
-function seedEnv() {
-  const env = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", SEED_BOOKS_DIR: process.env.SEED_BOOKS_DIR };
-  if (process.env.TMPDIR) env.TMPDIR = process.env.TMPDIR;
-  return env;
-}
 /** Set once any seed has started: from then on the run must end on the plain `done` seed, whatever happens. */
 let touched = false;
-/** Runs the seed. Throws (never exits) when it fails, so the run can still end on `done`. */
-function seed(label, ...args) {
-  const started = Date.now();
+/** Runs the seed (kit.mjs: 90 s a try, one more try, a plain reason). Throws (never exits) when it fails, so the run can still end on `done`. */
+async function seed(label, ...args) {
   touched = true;
-  try {
-    execFileSync(join(ROOT, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(ROOT, "storage"), ...args], {
-      cwd: ROOT,
-      env: seedEnv(),
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-  } catch (e) {
-    const tail = String(e.stderr ?? e.message).trim().split("\n").slice(-2).join(" ").slice(0, 300);
-    throw new Error(`shift-check: the seed (${label}) failed: ${tail}`);
-  }
-  console.log(`seeded ${label} (${Math.round((Date.now() - started) / 1000)} s)`);
+  const seconds = await seedFixture(ROOT, args, { label });
+  console.log(`seeded ${label} (${Math.round(seconds)} s)`);
 }
 
 // ---------------------------------------------------------------------------- the browser
@@ -218,46 +211,49 @@ const say = (ok, text) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${text}`);
 };
 
-async function safety(browser, pathOf) {
+/** One look of the safety part. Returns [ok, text]. */
+async function safetyLook(browser, [label, path]) {
   const WORDS = ["Make your own manga", "Generate manga", "Keep private"];
-  for (const [label, path] of pathOf) {
-    const hold = { path: "/auth/me", ms: 3000, seen: false };
-    const { ctx, page } = await openContext(browser, { w: 390, h: 844, who: "guest", view: "maker", hold, observe: false });
-    try {
-      await page.goto(`${WEB}${path}`, { waitUntil: "load", timeout: 60000 });
-      await hideDev(page);
-      // wait until the app asked who this is, then look while the answer is still held (the hold is 3 s; look after 1.2 s)
-      const began = Date.now();
-      while (!hold.seen && Date.now() - began < 8000) await sleep(100);
-      const asked = Date.now();
-      await sleep(1200);
-      const facts = await page.evaluate((words) => {
-        const visible = (el) => {
-          if (!el.getClientRects().length) return false;
-          const cs = getComputedStyle(el);
-          return cs.visibility !== "hidden" && cs.display !== "none";
-        };
-        const text = document.body.innerText.toLowerCase();
-        return {
-          files: document.querySelectorAll("input[type=file]").length,
-          upload: Array.from(document.querySelectorAll('a[href="/upload"]')).filter(visible).length,
-          words: words.filter((w) => text.includes(w.toLowerCase())),
-        };
-      }, WORDS);
-      const stillHeld = Date.now() - asked < 3000;
-      if (!hold.seen) say(false, `safety ${label}: the page never asked GET /auth/me, so the hold was not tested`);
-      else if (!stillHeld) say(false, `safety ${label}: the look came after the hold ended, so it proves nothing`);
-      else if (facts.files || facts.upload || facts.words.length)
-        say(false, `safety ${label}: a maker control shows before /auth/me answers (file inputs ${facts.files}, links to /upload ${facts.upload}, words ${JSON.stringify(facts.words)})`);
-      else say(true, `safety ${label}: no maker control before /auth/me answers`);
-      await sleep(Math.max(0, 3200 - (Date.now() - asked))); // the answer is released
-    } catch (e) {
-      say(false, `safety ${label}: could not look (${String(e).slice(0, 120)})`);
-    } finally {
-      await ctx.close();
-    }
+  const hold = { path: "/auth/me", ms: 3000, seen: false };
+  const { ctx, page } = await openContext(browser, { w: 390, h: 844, who: "guest", view: "maker", hold, observe: false });
+  try {
+    await page.goto(`${WEB}${path}`, { waitUntil: "load", timeout: 60000 });
+    await hideDev(page);
+    // wait until the app asked who this is, then look while the answer is still held (the hold is 3 s; look after 1.2 s)
+    const began = Date.now();
+    while (!hold.seen && Date.now() - began < 8000) await sleep(100);
+    const asked = Date.now();
+    await sleep(1200);
+    const facts = await page.evaluate((words) => {
+      const visible = (el) => {
+        if (!el.getClientRects().length) return false;
+        const cs = getComputedStyle(el);
+        return cs.visibility !== "hidden" && cs.display !== "none";
+      };
+      const text = document.body.innerText.toLowerCase();
+      return {
+        files: document.querySelectorAll("input[type=file]").length,
+        upload: Array.from(document.querySelectorAll('a[href="/upload"]')).filter(visible).length,
+        words: words.filter((w) => text.includes(w.toLowerCase())),
+      };
+    }, WORDS);
+    const stillHeld = Date.now() - asked < 3000;
+    let verdict;
+    if (!hold.seen) verdict = [false, `safety ${label}: the page never asked GET /auth/me, so the hold was not tested`];
+    else if (!stillHeld) verdict = [false, `safety ${label}: the look came after the hold ended, so it proves nothing`];
+    else if (facts.files || facts.upload || facts.words.length)
+      verdict = [false, `safety ${label}: a maker control shows before /auth/me answers (file inputs ${facts.files}, links to /upload ${facts.upload}, words ${JSON.stringify(facts.words)})`];
+    else verdict = [true, `safety ${label}: no maker control before /auth/me answers`];
+    await sleep(Math.max(0, 3200 - (Date.now() - asked))); // the answer is released
+    return verdict;
+  } catch (e) {
+    return [false, `safety ${label}: could not look (${String(e).slice(0, 120)})`];
+  } finally {
+    await ctx.close();
   }
 }
+/** The safety part: up to JOBS looks at once, printed in the order of `pathOf`. It runs before any group is reseeded. */
+const safety = (browser, pathOf) => orderedPool(pathOf, JOBS, (item) => safetyLook(browser, item), ([ok, text]) => say(ok, text));
 
 // ---------------------------------------------------------------------------- the book page's own height
 /** The book page's top has no floor: once settled, the empty space under what it holds is at most this many px. */
@@ -397,6 +393,47 @@ async function warmUp(browser, { w, h, who, path }) {
   }
 }
 
+/**
+ * One row: two measured loads (the worse counts), then what the book page's own height asks. Returns { ok, text, record }; it prints
+ * nothing, so rows measured side by side can be printed in order.
+ */
+async function measureRow(browser, { r, who, w, delay }) {
+  const { h } = sizeOf(w);
+  const loads = [];
+  for (let i = 0; i < 2; i++) loads.push(await measure(browser, { w, h, who, delay, path: r.path, wantTop: r.page === "book" }));
+  const tag = `${r.name} ${who} ${w} ${delay}ms`;
+  const bad = loads.find((l) => l.error);
+  if (bad) return { ok: false, text: `${tag} could not be measured (${bad.error})`, record: { row: tag, page: r.page, state: r.state, who, w, delay, error: bad.error, ok: false } };
+  const worse = loads[0].value >= loads[1].value ? loads[0] : loads[1];
+  // the book page's own height (book rows only): no empty space under the top's last child, and "Generate manga" stays put
+  const gaps = loads.map((l) => l.gap).filter((x) => x !== null && x !== undefined);
+  const gap = gaps.length ? Math.max(...gaps) : null;
+  const moves = loads.map((l) => l.gen?.move).filter((x) => x !== undefined);
+  const genMove = moves.length ? Math.max(...moves) : null;
+  // a check that finds nothing is not a pass: only the private book's rows for a guest and a member (the not-found screen) may have no .top,
+  // and the owner's not-drawn row must have drawn "Generate manga"
+  const noTopAllowed = r.state === "private" && who !== "owner";
+  const gapMissing = r.page === "book" && gap === null && !noTopAllowed;
+  const genMissing = r.page === "book" && r.state === "not-drawn" && who === "owner" && genMove === null;
+  const gapBad = (gap !== null && gap > GAP_MAX) || gapMissing;
+  const genBad = (genMove !== null && genMove > GEN_MAX) || genMissing;
+  const ok = worse.value <= MAX && !gapBad && !genBad;
+  const top = worse.sources[0];
+  const why = top ? (Math.abs(top.dy) >= Math.abs(top.dh) && Math.abs(top.dy) >= Math.abs(top.dx) ? `${top.n} moved ${Math.abs(top.dy)} px` : Math.abs(top.dx) >= Math.abs(top.dh) ? `${top.n} moved ${Math.abs(top.dx)} px sideways` : `${top.n} changed height by ${Math.abs(top.dh)} px`) : "";
+  const notes = [];
+  if (worse.value > MAX && why) notes.push(why);
+  if (gapMissing) notes.push(`${r.name} ${who} ${w}: no .top was found, so the empty space could not be measured`);
+  else if (gapBad) notes.push(`${r.name} ${who} ${w}: ${gap} px of empty space under the top's last child, the limit is ${GAP_MAX}`);
+  if (genMissing) notes.push(`${r.name} ${who} ${w}: no "Generate manga" was found, so its move could not be measured`);
+  else if (genBad) notes.push(`${r.name} ${who} ${w}: Generate manga moved ${genMove} px after it was first drawn, the limit is ${GEN_MAX}`);
+  const info = r.page === "book" ? ` [top ${worse.top ?? "-"} px, gap ${gap ?? "-"} px${genMove !== null ? `, Generate moved ${genMove} px` : ""}]` : "";
+  return {
+    ok,
+    text: `${tag} ${worse.value.toFixed(3)}${info}${notes.length ? ` (${notes.join("; ")})` : ""}`,
+    record: { row: tag, page: r.page, state: r.state, who, w, delay, value: worse.value, loads: loads.map((l) => l.value), max: MAX, ok, sources: worse.sources, ...(r.page === "book" ? { top: worse.top, gap, genMove } : {}) },
+  };
+}
+
 // ---------------------------------------------------------------------------- the rows
 const started = Date.now();
 // Playwright would exit on SIGINT/SIGTERM by itself, before the run could end on the done seed: the run handles both signals itself.
@@ -414,7 +451,7 @@ async function finish() {
   await browser.close().catch(() => {});
   if (RESEED && touched) {
     try {
-      seed("done", "--state", "done");
+      await seed("done", "--state", "done");
     } catch (e) {
       fatal = fatal ?? e;
       console.error(`${e.message} (the fixture database may not be on the plain done seed: seed it by hand)`);
@@ -439,7 +476,7 @@ try {
   }
   if (mine.owner?.user?.handle !== "sample_owner") throw new Error("shift-check: the stack is not the fixture stack (the owner's session is not Sample Owner). Start it as README.md says and seed it.");
 
-  if (RESEED) seed("done --with-visitor-books", "--state", "done", "--with-visitor-books");
+  if (RESEED) await seed("done --with-visitor-books", "--state", "done", "--with-visitor-books");
   const seen = await readStack(browser);
   const problem = stackProblem(seen);
   if (problem) throw new Error(`The stack is not as this check needs it: ${problem}.`);
@@ -480,65 +517,38 @@ try {
       console.log(`--no-reseed: skipped ${mine.length} rows of the ${g.id} seed (${[...new Set(mine.map((r) => r.name))].join(", ")}): the database holds the done seed, not ${g.id}`);
       continue;
     }
-    if (RESEED && !g.seeded) seed(...g.seed);
-    for (const r of mine)
-      for (const who of WHO)
-        for (const w of WIDTHS)
-          for (const delay of DELAYS) {
-            const { h } = sizeOf(w);
-            await warmUp(browser, { w, h, who, path: r.path });
-            const loads = [];
-            for (let i = 0; i < 2; i++) loads.push(await measure(browser, { w, h, who, delay, path: r.path, wantTop: r.page === "book" }));
-            const tag = `${r.name} ${who} ${w} ${delay}ms`;
-            const bad = loads.find((l) => l.error);
-            if (bad) {
-              say(false, `${tag} could not be measured (${bad.error})`);
-              results.push({ row: tag, page: r.page, state: r.state, who, w, delay, error: bad.error, ok: false });
-              continue;
-            }
-            const worse = loads[0].value >= loads[1].value ? loads[0] : loads[1];
-            // the book page's own height (book rows only): no empty space under the top's last child, and "Generate manga" stays put
-            const gaps = loads.map((l) => l.gap).filter((x) => x !== null && x !== undefined);
-            const gap = gaps.length ? Math.max(...gaps) : null;
-            const moves = loads.map((l) => l.gen?.move).filter((x) => x !== undefined);
-            const genMove = moves.length ? Math.max(...moves) : null;
-            // a check that finds nothing is not a pass: only the private book's rows for a guest and a member (the not-found screen) may have no .top,
-            // and the owner's not-drawn row must have drawn "Generate manga"
-            const noTopAllowed = r.state === "private" && who !== "owner";
-            const gapMissing = r.page === "book" && gap === null && !noTopAllowed;
-            const genMissing = r.page === "book" && r.state === "not-drawn" && who === "owner" && genMove === null;
-            const gapBad = (gap !== null && gap > GAP_MAX) || gapMissing;
-            const genBad = (genMove !== null && genMove > GEN_MAX) || genMissing;
-            const ok = worse.value <= MAX && !gapBad && !genBad;
-            const top = worse.sources[0];
-            const why = top ? (Math.abs(top.dy) >= Math.abs(top.dh) && Math.abs(top.dy) >= Math.abs(top.dx) ? `${top.n} moved ${Math.abs(top.dy)} px` : Math.abs(top.dx) >= Math.abs(top.dh) ? `${top.n} moved ${Math.abs(top.dx)} px sideways` : `${top.n} changed height by ${Math.abs(top.dh)} px`) : "";
-            const notes = [];
-            if (worse.value > MAX && why) notes.push(why);
-            if (gapMissing) notes.push(`${r.name} ${who} ${w}: no .top was found, so the empty space could not be measured`);
-            else if (gapBad) notes.push(`${r.name} ${who} ${w}: ${gap} px of empty space under the top's last child, the limit is ${GAP_MAX}`);
-            if (genMissing) notes.push(`${r.name} ${who} ${w}: no "Generate manga" was found, so its move could not be measured`);
-            else if (genBad) notes.push(`${r.name} ${who} ${w}: Generate manga moved ${genMove} px after it was first drawn, the limit is ${GEN_MAX}`);
-            const info = r.page === "book" ? ` [top ${worse.top ?? "-"} px, gap ${gap ?? "-"} px${genMove !== null ? `, Generate moved ${genMove} px` : ""}]` : "";
-            say(ok, `${tag} ${worse.value.toFixed(3)}${info}${notes.length ? ` (${notes.join("; ")})` : ""}`);
-            results.push({ row: tag, page: r.page, state: r.state, who, w, delay, value: worse.value, loads: loads.map((l) => l.value), max: MAX, ok, sources: worse.sources, ...(r.page === "book" ? { top: worse.top, gap, genMove } : {}) });
-          }
+    if (RESEED && !g.seeded) await seed(...g.seed);
+    // one warm-up for each page path and person at the start of the group (side by side); then the rows
+    const warm = [];
+    for (const r of mine) for (const who of WHO) if (!warm.some((x) => x.path === r.path && x.who === who)) warm.push({ path: r.path, who });
+    await orderedPool(warm, JOBS, (x) => warmUp(browser, { ...sizeOf(WIDTHS[0]), who: x.who, path: x.path }));
+    const units = [];
+    for (const r of mine) for (const who of WHO) for (const w of WIDTHS) for (const delay of DELAYS) units.push({ r, who, w, delay });
+    await orderedPool(units, JOBS, (u) => measureRow(browser, u), ({ ok, text, record }) => {
+      say(ok, text);
+      results.push(record);
+    });
   }
 
   // the skeleton against the finished book (needs the `complete` seed: the finished Happy Prince)
   if (PAGES.includes("book") && STATES.includes("finished")) {
-    if (RESEED) seed("complete", "--state", "complete");
+    if (RESEED) await seed("complete", "--state", "complete");
     if (RESEED) {
       const skWidths = [...new Set([...WIDTHS, 390, 1000, 1440])].sort((a, b) => a - b);
-      for (const who of WHO)
-        for (const w of skWidths) {
-          const { h } = sizeOf(w);
-          await warmUp(browser, { w, h, who, path: `/books/${HAPPY}` });
-          const got = await skeletonVsPage(browser, { w, h, who });
+      const units = [];
+      for (const who of WHO) for (const w of skWidths) units.push({ who, w });
+      // one warm-up for each person (the same page for every width), then the rows, up to JOBS at once
+      await orderedPool(WHO, JOBS, (who) => warmUp(browser, { ...sizeOf(skWidths[0]), who, path: `/books/${HAPPY}` }));
+      await orderedPool(
+        units,
+        JOBS,
+        async ({ who, w }) => ({ who, w, got: await skeletonVsPage(browser, { w, h: sizeOf(w).h, who }) }),
+        ({ who, w, got }) => {
           const tag = `book:skeleton ${who} ${w}`;
           if (got.error) {
             say(false, `${tag} could not be measured (${got.error})`);
             results.push({ row: tag, page: "book", state: "skeleton", who, w, error: got.error, ok: false });
-            continue;
+            return;
           }
           const diff = got.skeleton !== null && got.real !== null ? got.skeleton - got.real : null;
           const missing = got.skeleton === null || got.real === null;
@@ -548,7 +558,8 @@ try {
             : `${tag}: the skeleton's top is ${got.skeleton} px, the finished book's settled top is ${got.real} px: ${Math.abs(diff)} px apart, the limit is ${SK_MAX}`;
           say(ok, `${tag} [skeleton ${got.skeleton ?? "-"} px, finished top ${got.real ?? "-"} px, ${diff === null ? "-" : `${diff > 0 ? "+" : ""}${diff}`} px]${ok ? "" : ` (${why})`}`);
           results.push({ row: tag, page: "book", state: "skeleton", who, w, skeleton: got.skeleton, real: got.real, diff, ok });
-        }
+        },
+      );
     }
   }
 } catch (e) {

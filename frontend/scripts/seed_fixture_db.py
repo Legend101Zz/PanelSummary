@@ -205,7 +205,8 @@ def insert(payload: dict) -> None:
     pdf_dir.mkdir(parents=True, exist_ok=True)
 
     now = datetime.now(timezone.utc)
-    client = MongoClient(url, tz_aware=True)
+    # bounded waits: a database that does not answer fails the seed with an error (the default has no limit on a reply)
+    client = MongoClient(url, tz_aware=True, serverSelectionTimeoutMS=15000, socketTimeoutMS=45000)
     db = client[name]
     for collection in COLLECTIONS:
         db[collection].delete_many({})
