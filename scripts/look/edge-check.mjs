@@ -39,6 +39,8 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
+import { errorBlock } from "./kit.mjs";
+import { seedTargetProblem } from "./lib.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
@@ -61,6 +63,12 @@ const attempts = [];
 const expected = [];
 /** Requests other than GET / HEAD that finished on the network (must stay empty: an aborted request only fails). */
 const reached = [];
+
+// aimed at another stack without its database: stop before the first reseed (a seed would write the first stack's data)
+if (seedTargetProblem(process.env)) {
+  console.error(seedTargetProblem(process.env));
+  process.exit(2);
+}
 
 // Is this the fixture stack? Only its books, by their stable ids, and its always-there book among them. Anything else (a
 // real shelf, an empty database, no answer) stops the run before the first reseed.
@@ -100,11 +108,9 @@ async function ownerStill(page, tag) {
   check(who === "sample_owner (owner)", `${tag}: after the reseed the page is still signed in as the owner (${who})`);
 }
 
+/** The fixture seed: seed-run.mjs gives it a 90 s limit and one more try (a plain line, and exit 1, when it fails twice). */
 function seed(state) {
-  execFileSync(join(ROOT, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(ROOT, "storage"), "--state", state], {
-    cwd: ROOT,
-    stdio: "ignore",
-  });
+  execFileSync(process.execPath, [join(ROOT, "scripts/look/seed-run.mjs"), "--state", state], { cwd: ROOT, env: process.env, stdio: ["ignore", "inherit", "inherit"], timeout: 400000 });
 }
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -527,7 +533,7 @@ for (const [w, h] of [
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
 
-  check(errors.length === 0, `${w} no page errors ${errors.join(" | ")}`);
+  check(errors.length === 0, `${w} no page errors${errorBlock(errors)}`);
   await ctx.close();
 }
 await browser.close();

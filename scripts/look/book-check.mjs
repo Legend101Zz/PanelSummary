@@ -96,7 +96,7 @@
 // run passes only when the attempts are exactly the ones its cases expect, and none reached the network. The plain checks
 // (without --line) and --arrive never press a paid button: any attempt there fails the run.
 import { createRequire } from "node:module";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -104,6 +104,8 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
+import { errorBlock, seedFixture } from "./kit.mjs";
+import { seedTargetProblem } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const args = process.argv.slice(2);
@@ -147,6 +149,11 @@ if (!expect) throw new Error("--expect <state> is required");
 const reseeds = arrive || !!guard || (!!transition && !(transition.split(":")[0] === "-" && transition.split(":")[1] === "choose"));
 if (reseeds && !process.env.SEED_BOOKS_DIR) {
   console.error("book-check: --arrive, --transition and --guard reseed the fixture: set SEED_BOOKS_DIR to the folder of the seed's three PDFs (see frontend/scripts/seed-fixture.ts)");
+  process.exit(2);
+}
+// aimed at another stack without its database: stop before any seed (a seed would write the first stack's data)
+if (reseeds && seedTargetProblem(process.env)) {
+  console.error(seedTargetProblem(process.env));
   process.exit(2);
 }
 
@@ -213,18 +220,17 @@ async function assertRoute(page, tag) {
   }
 }
 
-/** The fixture seed (it only ever writes the fixture database; its Python side refuses any other). */
-const SEED_CMD = [join(REPO, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(REPO, "storage"), "--state"]];
-// SEED_BOOKS_DIR goes through to the seed with the rest of the environment
-const seedEnv = () => ({ ...process.env, _ZO_DOCTOR: "0", SEED_BOOKS_DIR: process.env.SEED_BOOKS_DIR });
+/** The fixture seed (it only ever writes the fixture database; its Python side refuses any other). seed-run.mjs gives it a 90 s limit and one more try. */
+const SEED_RUN = join(REPO, "scripts/look/seed-run.mjs");
+const seedArgs = (state) => ["--state", state, ...(withReading ? ["--with-reading"] : [])];
 function seed(state) {
-  const r = spawnSync(SEED_CMD[0], [...SEED_CMD[1], state, ...(withReading ? ["--with-reading"] : [])], {
+  const r = spawnSync(process.execPath, [SEED_RUN, ...seedArgs(state)], {
     cwd: REPO,
-    env: seedEnv(),
+    env: process.env,
     encoding: "utf8",
-    // a seed takes a few seconds; one that hangs (seen once: its database helper waited on its input) fails the run instead
-    timeout: 120000,
+    timeout: 400000, // the backstop: seed-run ends itself after two tries of 90 s
   });
+  if (r.stdout) process.stdout.write(r.stdout);
   if (r.error || r.status !== 0) throw new Error(`seed ${state} failed: ${r.error ? String(r.error) : r.stderr.slice(0, 400)}`);
 }
 /** After a reseed the page must still be signed in as the owner: the seed keeps the two sample sessions (the same tokens). A GET /auth/me from the page itself. */
@@ -241,19 +247,7 @@ async function ownerStill(page, tag) {
   check(who === "sample_owner (owner)", `${tag}: after the reseed the page is still signed in as the owner (${who})`);
 }
 /** The same seed, not blocking: the transition proof watches the page (and taps) while it runs. */
-function seedAsync(state) {
-  return new Promise((done, reject) => {
-    const child = spawn(SEED_CMD[0], [...SEED_CMD[1], state, ...(withReading ? ["--with-reading"] : [])], { cwd: REPO, env: seedEnv(), stdio: ["ignore", "ignore", "pipe"] });
-    let err = "";
-    child.stderr.on("data", (d) => (err += d));
-    const timer = setTimeout(() => child.kill(), 120000);
-    child.on("exit", (code) => {
-      clearTimeout(timer);
-      if (code === 0) done();
-      else reject(new Error(`seed ${state} failed: ${err.slice(0, 400)}`));
-    });
-  });
-}
+const seedAsync = (state) => seedFixture(REPO, seedArgs(state)).then(() => {});
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 // a desktop and three phones: 390x844, 390x664 (an iPhone with Safari's bars showing) and 360x740
@@ -958,7 +952,7 @@ if (transition) {
           }
           info(`${tag}: any scroll: ${barCtl.length ? (risks.length ? risks.join("; ") : "no paid control in the body can be under the bar's old controls at any scroll") : "the bar held no enabled control before"}`);
         }
-        check(v.errors.length === 0, `${tag}: no console errors ${v.errors.join(" | ").slice(0, 400)}`);
+        check(v.errors.length === 0, `${tag}: no console errors${errorBlock(v.errors)}`);
       }
       for (const c of ctxs) await c.close();
     }
@@ -1035,7 +1029,7 @@ if (transition) {
         L.lines.some((l) => /^Press again to /.test(l.text));
       check(guarded, `${tag}: guarded (a real tap there right after the change is refused): ${facts}`);
       if (p.theme === "light") await page.screenshot({ path: `${OUT}${label}-proof-${p.w}x${p.h}-${p.scroll}.png` });
-      check(errors.length === 0, `${tag}: no console errors ${errors.join(" | ").slice(0, 400)}`);
+      check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
     } finally {
       await ctx.close();
     }
@@ -1228,7 +1222,7 @@ async function scrollProof(t, w, h, theme, size) {
     );
     if (at.kind !== "flow") info(`${tag}: under the old rule (page coordinates only) the box moved ${docMoved} px on the page in this scroll, so the clock restarted and this press was refused`);
     await page.screenshot({ path: `${OUT}${label}-scroll-${size}-${nm.replace(/[^A-Za-z0-9]+/g, "-")}.png` });
-    check(g.errors.length === 0, `${tag}: no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+    check(g.errors.length === 0, `${tag}: no console errors${errorBlock(g.errors)}`);
   } finally {
     await g.ctx.close();
   }
@@ -1275,7 +1269,7 @@ async function addressBarProof(t, w, h, theme, size) {
       tried1.length === 0 && L.lines.length > 0 && tried2.length === 1 && isTo(tried2[0], t.path),
       `${tag}: the screen grows 56 px: the bar moves ${moved} px on the screen, data-paid ${r.dp} then ${flips.join(" -> ") || "no change"}; a real press right after: refused (${tried1.length}, the line: ${L.lines.length > 0}); 450 ms later: exactly one request, to ${t.path} (aborted): ${tried2.join(" | ") || "none"}`,
     );
-    check(g.errors.length === 0, `${tag}: no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+    check(g.errors.length === 0, `${tag}: no console errors${errorBlock(g.errors)}`);
   } finally {
     await g.ctx.close();
   }
@@ -1325,7 +1319,7 @@ async function letGoProof(t, w, h, theme, size) {
       `${tag}: scrolled ${steps.length} steps of 37 px; stuck for ${stuck}; the crossing step: screen top ${prev?.top} -> ${cross?.top} (moved ${cross && prev ? Math.round((cross.top - prev.top) * 10) / 10 : "?"} px on the screen, ${cross && prev ? Math.round((cross.top + cross.y - prev.top - prev.y) * 10) / 10 : "?"} px on the page); data-paid changes: ${flips.join(", ") || "none"}`,
     );
     check(steps.length > 2 && crossing > 0, `${tag}: the column stuck, then let go (${steps.length} steps, crossing at step ${crossing})`);
-    check(g.errors.length === 0, `${tag}: no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+    check(g.errors.length === 0, `${tag}: no console errors${errorBlock(g.errors)}`);
   } finally {
     await g.ctx.close();
   }
@@ -1461,7 +1455,7 @@ if (guard) {
         const u2 = await frames();
         check(left === 0 && u1 === u2, `${tag}: with no paid button on the page the loop stops (${left} paid buttons; frames ${u1} then ${u2}, 600 ms later)`);
         await page.screenshot({ path: `${OUT}${label}-cost-${size}.png` });
-        check(g.errors.length === 0, `${tag}: no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+        check(g.errors.length === 0, `${tag}: no console errors${errorBlock(g.errors)}`);
       }
       await g.ctx.close();
       continue;
@@ -1547,7 +1541,7 @@ if (guard) {
             check(okB, `${tag} (b): one real press while ready sends exactly one request, to ${t.path} (aborted): ${tried.join(" | ") || "none"}`);
             check(busy, `${tag} (b): while its request is out the button is busy (aria-busy), and a second real press then sends nothing more (attempts ${tried.length})`);
           }
-          check(g.errors.length === 0, `${tag} (a, b): no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+          check(g.errors.length === 0, `${tag} (a, b): no console errors${errorBlock(g.errors)}`);
         }
         await g.ctx.close();
       }
@@ -1652,7 +1646,7 @@ if (guard) {
               );
             }
           }
-          check(g.errors.length === 0, `${tag} (c): no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+          check(g.errors.length === 0, `${tag} (c): no console errors${errorBlock(g.errors)}`);
         }
         await g.ctx.close();
       }
@@ -1693,7 +1687,7 @@ if (guard) {
             tried2.length === 1 && isTo(tried2[0], t.path),
             `${tag} (d): the second bare click, ${Math.round(t2 - t1)} ms after the first, sends exactly one request, to ${t.path} (aborted): ${tried2.join(" | ") || "none"}`,
           );
-          check(g.errors.length === 0, `${tag} (d): no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+          check(g.errors.length === 0, `${tag} (d): no console errors${errorBlock(g.errors)}`);
         }
         await g.ctx.close();
       }
@@ -1762,7 +1756,7 @@ if (guard) {
             if (tried.length === 1) expected.push(tried[0]);
             check(focused && tried.length === 1 && isTo(tried[0], t.path), `${tag} (e ${kn}): ${kn} on the focused, ready button, held for 6 repeats, sends exactly one request, to ${t.path} (aborted): ${tried.join(" | ") || "none"}`);
           }
-          check(g.errors.length === 0, `${tag} (e ${kn}): no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+          check(g.errors.length === 0, `${tag} (e ${kn}): no console errors${errorBlock(g.errors)}`);
         }
         await g.ctx.close();
       }
@@ -1853,7 +1847,7 @@ if (guard) {
               `${tag} (f): the next bare click, ${Math.round(t3 - t2)} ms later (the button still), is taken: exactly one request, to ${t.path} (aborted): ${tried3.join(" | ") || "none"}`,
             );
           }
-          check(g.errors.length === 0, `${tag} (f): no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+          check(g.errors.length === 0, `${tag} (f): no console errors${errorBlock(g.errors)}`);
         }
         await g.ctx.close();
       }
@@ -2126,7 +2120,7 @@ for (const theme of transition || guard ? [] : ["light", "dark"]) {
         await page.screenshot({ path: `${OUT}${label}-${tag}-line.png` });
       }
     }
-    check(errors.length === 0, `${tag}: no console errors ${errors.join(" | ").slice(0, 400)}`);
+    check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
     await ctx.close();
   }
 }

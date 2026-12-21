@@ -12,8 +12,9 @@
  * (the public-domain texts, made into PDFs outside this repository). The seed stops with one line when the variable is
  * not set or a file is not there.
  *
- * What it writes (mongodb://127.0.0.1:27018/ps_frontend_fixture only; the
- * Python side refuses anything else):
+ * What it writes (the database ps_frontend_fixture, on mongodb://127.0.0.1:27018 (the first stack) or, with
+ * SEED_MONGODB_URL=mongodb://127.0.0.1:27019, the second stack; the Python side refuses any other address, before it
+ * connects):
  * - "The Happy Prince and Other Tales" (the real PDF, parsed by the backend's
  *   own parser) with one edition of 8 planned pages: pages 1-6 accepted
  *   (rendered now by @panelsummary/manga-render from its Happy Prince
@@ -109,14 +110,20 @@ function sha(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+/** A step of the Python helper takes about a second; one that is still running after this long is killed and named in the error, so a hang cannot stay silent. */
+const PYTHON_LIMIT_MS = 60_000;
+
 function python(args: string[], input?: string): string {
   const run = spawnSync(PYTHON, [HELPER, ...args], {
     cwd: path.join(REPO, "backend"),
     input,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
+    timeout: PYTHON_LIMIT_MS,
+    killSignal: "SIGKILL",
     env: { ...process.env, MONGODB_URL: process.env.SEED_MONGODB_URL ?? "mongodb://127.0.0.1:27018", DB_NAME: process.env.SEED_DB_NAME ?? "ps_frontend_fixture" },
   });
+  if ((run.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") throw new Error(`seed_fixture_db.py ${args[0]} did not finish in ${PYTHON_LIMIT_MS / 1000} s (killed)`);
   if (run.status !== 0) throw new Error(`seed_fixture_db.py ${args[0]} failed:\n${run.stderr}`);
   return run.stdout;
 }

@@ -29,6 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { errorBlock } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -453,7 +454,7 @@ async function runFor(w, h, theme) {
         await shot(page, `${file}-5-after-last-drawn`);
       }
     }
-    check(errors.length === 0, `${tag}: no console errors${errors.length ? ": " + errors[0].slice(0, 160) : ""}`);
+    check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
 
     // which fonts the reader really used (desktop light, once)
     if (w === 1440 && theme === "light") {
@@ -596,7 +597,7 @@ async function longRun(w, h, theme, n, { shotName = "" } = {}) {
     info(`${tag}: ${r.strip ? `strip shown, ${Math.round(r.stripW)} px wide` : "no strip (it does not fit; the top bar says the page)"}; Whole page chip ${r.chip ? "in" : "not in"} the bar`);
     longSeen.push({ tag, strip: r.strip, chip: r.chip });
     if (shotName) await shot(page, shotName);
-    check(errors.length === 0, `${tag}: no console errors (${errors.slice(0, 2).join(" | ").slice(0, 160)})`);
+    check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
   } catch (e) {
     fail(`${tag}: the script stopped: ${String(e).slice(0, 300)}`);
   } finally {

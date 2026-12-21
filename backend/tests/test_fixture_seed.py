@@ -145,7 +145,7 @@ def _run_insert(seed, monkeypatch, tmp_path, *, db_name, as_fixture):
     monkeypatch.setenv("DB_NAME", db_name)
     monkeypatch.setattr(seed, "SESSIONS_FILE", target)
     if as_fixture:
-        monkeypatch.setattr(seed, "FIXTURE_URL", MONGO_URL)
+        monkeypatch.setattr(seed, "FIXTURE_URLS", (MONGO_URL,))
         monkeypatch.setattr(seed, "FIXTURE_DB", db_name)
     seed.insert({"storage_dir": str(tmp_path / "storage"), "books": []})
     return target
@@ -217,6 +217,7 @@ def test_insert_into_a_launch_t5_database_writes_no_token_file(seed, monkeypatch
     from test_preflight import MONGO_URL
 
     db_name = f"launch_t5_{uuid.uuid4().hex[:8]}"
+    monkeypatch.setattr(seed, "SHARED_TEST_URL", "")  # this test runs against the test MongoDB on purpose; the rule itself is tested by address below
     try:
         target = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=False)
         capsys.readouterr()
@@ -238,6 +239,79 @@ def test_insert_still_refuses_any_other_database(seed, monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         seed.insert({"storage_dir": str(tmp_path), "books": []})
     assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    "url, name, allowed",
+    [
+        ("mongodb://127.0.0.1:27018", "ps_frontend_fixture", True),  # the first stack, as before
+        ("mongodb://127.0.0.1:27018/", "ps_frontend_fixture", True),
+        ("mongodb://127.0.0.1:27019", "ps_frontend_fixture", True),  # the second stack
+        ("mongodb://127.0.0.1:27019/", "ps_frontend_fixture", True),
+        ("mongodb://127.0.0.1:27020", "ps_frontend_fixture", False),  # no other port
+        ("mongodb://127.0.0.1:27028", "ps_frontend_fixture", False),
+        ("mongodb://127.0.0.1:27017", "ps_frontend_fixture", False),
+        ("mongodb://10.0.0.5:27019", "ps_frontend_fixture", False),  # not this host
+        ("mongodb://localhost:27019", "ps_frontend_fixture", False),  # not its name
+        ("mongodb://localhost:27018", "ps_frontend_fixture", False),
+        ("mongodb://127.0.0.1:27019", "panelsummary", False),  # not another database
+        ("mongodb://127.0.0.1:27019", "ps_frontend_fixture2", False),
+        ("mongodb://127.0.0.1:27018", "panelsummary", False),
+        ("mongodb://user@127.0.0.1:27019", "ps_frontend_fixture", False),
+        ("mongodb://127.0.0.1:27019,evil.example:27017", "ps_frontend_fixture", False),
+        ("mongodb://127.0.0.1:27020", "launch_t5_x", True),  # the private launch database stays
+        ("mongodb://127.0.0.1:27018", "launch_t5_x", False),
+        ("mongodb://localhost:27020", "launch_t5_x", False),
+        ("mongodb://127.0.0.1:27020,evil.example:27017", "launch_t5_x", False),  # a second host after the port
+        ("mongodb://127.0.0.1:1@evil.example:27017", "launch_t5_x", False),  # "127.0.0.1:1" is a user name here
+        ("mongodb://127.0.0.1:27028", "launch_t5_x", False),  # the shared test MongoDB is never wiped
+        ("mongodb://127.0.0.1:27028/", "launch_t5_x", False),
+        ("mongodb://127.0.0.1:27020/", "launch_t5_x", True),  # a trailing slash is used today
+        ("mongodb://127.0.0.1:", "launch_t5_x", False),
+        ("mongodb://127.0.0.1:27020/admin", "launch_t5_x", False),
+        ("", "ps_frontend_fixture", False),
+    ],
+)
+def test_the_seed_target_is_decided_by_exact_names(seed, url, name, allowed):
+    """A pure decision (no connection): the two fixture stacks by exact url, or a private launch_t5* database on another local port."""
+    assert seed.target_allowed(url, name) is allowed
+
+
+def test_the_fixture_urls_are_a_tuple_of_the_two_exact_stacks(seed):
+    assert seed.FIXTURE_URLS == ("mongodb://127.0.0.1:27018", "mongodb://127.0.0.1:27019")
+
+
+@pytest.mark.parametrize(
+    "url, name",
+    [
+        ("mongodb://127.0.0.1:27020", "ps_frontend_fixture"),
+        ("mongodb://10.0.0.5:27019", "ps_frontend_fixture"),
+        ("mongodb://127.0.0.1:27019", "panelsummary"),
+        ("mongodb://localhost:27019", "ps_frontend_fixture"),
+    ],
+)
+def test_insert_refuses_the_other_targets_before_any_connection(seed, monkeypatch, tmp_path, url, name):
+    """A refused target never reaches pymongo: a connection attempt here would fail the test."""
+    import pymongo
+
+    def no_connection(*args, **kwargs):
+        raise AssertionError("insert opened a connection to a refused target")
+
+    monkeypatch.setattr(pymongo, "MongoClient", no_connection)
+    target = tmp_path / ".dev" / "fixture-sessions.json"
+    monkeypatch.setattr(seed, "SESSIONS_FILE", target)
+    monkeypatch.setenv("MONGODB_URL", url)
+    monkeypatch.setenv("DB_NAME", name)
+    with pytest.raises(SystemExit) as refused:
+        seed.insert({"storage_dir": str(tmp_path), "books": []})
+    assert "27018" in str(refused.value) and "27019" in str(refused.value)  # the line names both targets
+    assert not target.exists()
+
+
+def test_the_token_file_is_per_worktree(seed):
+    """Each worktree has its own .dev/fixture-sessions.json (the seed's REPO is the folder above frontend/), so the second stack signs in with its own sessions."""
+    assert seed.SESSIONS_FILE == seed.REPO / ".dev" / "fixture-sessions.json"
+    assert seed.REPO == SEED.parents[2]
 
 
 @needs_mongo
@@ -383,7 +457,7 @@ def test_every_fixture_book_belongs_to_sample_owner_and_the_old_pdf_index_goes(s
             monkeypatch.setenv("MONGODB_URL", MONGO_URL)
             monkeypatch.setenv("DB_NAME", db_name)
             monkeypatch.setattr(seed, "SESSIONS_FILE", tmp_path / ".dev" / "fixture-sessions.json")
-            monkeypatch.setattr(seed, "FIXTURE_URL", MONGO_URL)
+            monkeypatch.setattr(seed, "FIXTURE_URLS", (MONGO_URL,))
             monkeypatch.setattr(seed, "FIXTURE_DB", db_name)
             seed.insert(_book_payload(tmp_path, private=True))
             capsys.readouterr()
@@ -419,7 +493,7 @@ def test_a_copy_of_a_pdf_with_extra_bytes_is_a_second_book_with_its_own_hash(see
             monkeypatch.setenv("MONGODB_URL", MONGO_URL)
             monkeypatch.setenv("DB_NAME", db_name)
             monkeypatch.setattr(seed, "SESSIONS_FILE", tmp_path / ".dev" / "fixture-sessions.json")
-            monkeypatch.setattr(seed, "FIXTURE_URL", MONGO_URL)
+            monkeypatch.setattr(seed, "FIXTURE_URLS", (MONGO_URL,))
             monkeypatch.setattr(seed, "FIXTURE_DB", db_name)
             payload = _book_payload(tmp_path, private=False)
             # book 2 is book 1's file with a marker added after its end
