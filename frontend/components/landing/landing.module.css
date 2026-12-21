@@ -55,8 +55,11 @@
 .list { margin: 0; padding-left: 1.3em; max-width: 62ch; font-size: 17px; line-height: 1.55; display: flex; flex-direction: column; gap: 8px; }
 .thumbs { display: flex; flex-wrap: wrap; gap: 16px; margin: 0; padding: 0; list-style: none; }
 .thumbs li { width: 112px; }
-.thumb { background: none; border: 0; padding: 0; font-family: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 6px; color: var(--app-ink); text-decoration: none; font-size: 14px; font-weight: 700; }
-.thumb:hover span { text-decoration: underline; }
+.thumb { composes: hoverLift press from "../ui/interact.module.css"; background: none; border: 0; padding: 0; font-family: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 6px; color: var(--app-ink); text-decoration: none; font-size: 14px; font-weight: 700; }
+.thumb:disabled:active { transform: none; }
+@media (hover: hover) { .thumb:disabled:hover { transform: none; } }
+/* The same page as a plain label when the sample cannot be opened: no hover, no press. */
+.thumbStill { display: flex; flex-direction: column; gap: 6px; color: var(--app-ink); font-size: 14px; font-weight: 700; text-align: left; }
 
 @media (max-width: 1099px) {
   .firstGrid { grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 32px; }

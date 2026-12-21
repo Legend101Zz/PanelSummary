@@ -38,14 +38,14 @@ function sampler(): Sampler {
 
 /**
  * The button's box in the viewport now, or null when it is not on the page (not connected, or display: none). While it is
- * held, the kit's pressed look moves it by its shadow (Button.module.css: translate 4 px, 3 px small): that is the press,
- * not a move, so the translation is taken back out.
+ * held, the kit's pressed look moves it by its shadow (Button.module.css: translate 4 px, 3 px small), and it takes 70 ms
+ * (--app-press) to move back when the press ends, after :active has gone: that is the press, not a move, so the
+ * button's own translation is taken back out, held or not.
  */
 function layoutRect(el: HTMLElement | null): { left: number; top: number; width: number; height: number } | null {
   if (!el || !el.isConnected) return null;
   const r = el.getBoundingClientRect();
   if (r.width === 0 && r.height === 0) return null;
-  if (!el.matches(":active")) return { left: r.left, top: r.top, width: r.width, height: r.height };
   const t = translateOf(getComputedStyle(el).transform);
   return { left: r.left - t.x, top: r.top - t.y, width: r.width, height: r.height };
 }

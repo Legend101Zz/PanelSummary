@@ -1,5 +1,5 @@
 /* Design B buttons (design notes components.md section 1). No hover look is designed: none here.
-   Pressed drops the shadow and moves by its size. */
+   Pressed drops the shadow at once and moves by its size, with the short ease of the other controls (--app-press). */
 .btn {
   position: relative;
   display: inline-flex;
@@ -24,6 +24,7 @@
   white-space: nowrap;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: transform var(--app-press) var(--app-ease);
 }
 .btn svg { flex: none; }
 .btn:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }

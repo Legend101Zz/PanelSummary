@@ -280,7 +280,7 @@
 .contentsNum { font-family: var(--app-font-num); font-size: 18px; line-height: 1; }
 .contentsTitle { font-size: 17px; overflow-wrap: anywhere; }
 .contentsLinks { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 16px; }
-.contentsLink { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--app-ink); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; border-radius: var(--app-radius); }
+.contentsLink { composes: hoverLine press from "../ui/interact.module.css"; display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--app-ink); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; border-radius: var(--app-radius); }
 .contentsLink:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
 .contentsManga { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; font-weight: 700; color: var(--app-ink2); }
 @media (max-width: 820px) {
