@@ -2,12 +2,13 @@
 // (README.md in this folder), seeded `done`. From the repo root:
 //   node scripts/look/shelf-check.mjs [--browser chrome|webkit] [--who guest,member,owner] [--theme light,dark]
 //     [--widths 360,390,820,821,900,1024,1180,1280,1281,1366,1440,1920] [--scale <n>] [--height <px>] [--scrollbar <px>]
-//     [--require-lamp] [--measure] [--out <dir>]
+//     [--require-lamp] [--cpu <n>] [--measure] [--out <dir>]
 // Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (default folder of --out).
 // WebKit needs PLAYWRIGHT_BROWSERS_PATH (the folder the WebKit download was put in), else the script stops with one line.
 //
 // For every person, theme and width (the window is 844 high up to 820 px wide, else 900) it opens `/` and checks:
-//   - the shelf is there (at least one volume, and the plate says "Made by you" for the owner, "Public manga" for a guest and a member);
+//   - the shelf is there: exactly the books the `done` seed gives that person (2 for each of guest, member and owner; the Add a book slot
+//     is not a book), at least one spine title on screen, and the plate says "Made by you" for the owner, "Public manga" for a guest and a member;
 //   - the lamp's box and the plate's box do not overlap (the plate is what ChapterLabel paints: its ink plate and its slash). The
 //     public shelf's plate is not shown up to 820 px (its h1 says it); there is then nothing to cover. By day the lamp is not drawn
 //     until the lamp is a button (`button[data-lamp]`); from then on a missing lamp box is a FAIL in both themes;
@@ -23,9 +24,16 @@
 // A check that finds nothing to measure (no stand, no lamp, no key column, an empty crop) is a FAIL, never a pass, and a kind of check that
 // ran zero times in the whole run is a FAIL too.
 //
-// The lamp (Chrome, from the night lamp on; skipped with one line while no `button[data-lamp]` is on the page): the button's name,
-// size, Tab focus ring, the switch with and without reduced motion, a second Enter during the reveal, the animations' length, a
-// picture at 250 ms (in --out), the Look choice on /settings and the browser-bar colour after a client move there.
+// The lamp (Chrome, from the night lamp on; skipped with one line while no `button[data-lamp]` is on the page, a FAIL with --require-lamp,
+// and a lamp in the stand that is not a button is reported once per run): the button's name, size, Tab focus ring, the switch with and
+// without reduced motion, two more Enters during the reveal, the animations' length, a picture at 250 ms of the reveal (in --out), the
+// Look choice on /settings and the browser-bar colour after a client move there. The Enter reads: after the click the script waits (up
+// to 300 ms) for the new theme, the new name and data-theme-switch="reveal" together, then presses Enter twice and reads the page after
+// each press. The page's animations run at a tenth of their speed (CDP) from before the click to the end of those reads, so a slow Mac
+// does not turn the 500 ms reveal into a false FAIL; if a press still lands after the reveal is over, nothing is kept from that try and
+// the case runs once more in a fresh context (twice "late" is a FAIL). A changed theme or a reveal cleared by a press is a FAIL at once.
+// A MutationObserver on <html>, set before the click, must count exactly one change of data-theme after the reveal and 1.2 s more.
+// --cpu <n> slows the CPU of that case n times (Chrome): the case must pass with it too.
 //
 // --measure prints, for each page, the boxes of the lamp, the plate, the stand and the key column, the light ratio, and the computed widths
 // of `main`, its head and the key column with its grid tracks (these also tell why a column is cut in one browser and not in the other).
@@ -56,7 +64,7 @@ const stop = (line) => {
   process.exit(2);
 };
 const argv = process.argv.slice(2);
-const FLAGS = new Set(["browser", "who", "theme", "widths", "out", "scale", "height", "scrollbar"]);
+const FLAGS = new Set(["browser", "who", "theme", "widths", "out", "scale", "height", "scrollbar", "cpu"]);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--measure" || a === "--require-lamp") continue;
@@ -95,6 +103,8 @@ const num = (name, fallback, inRange) => {
 const SCALE = num("scale", 1, (n) => n >= 0.5 && n <= 4);
 const HEIGHT = num("height", null, (n) => n >= 400 && n <= 3000);
 const SCROLLBAR = num("scrollbar", 0, (n) => n <= 40);
+/** --cpu: slow the CPU of the lamp's switch case by this factor (Chrome only), to see that a slow machine does not fail it. */
+const CPU = num("cpu", 1, (n) => n >= 1 && n <= 20);
 const heightFor = (w) => HEIGHT ?? (w <= 820 ? 844 : 900);
 const OUT = resolve(opt("out") ?? join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), "shelf"));
 mkdirSync(OUT, { recursive: true });
@@ -109,6 +119,8 @@ const info = (m) => results.push("info " + m);
 const check = (cond, msg) => (cond ? ok(msg) : fail(msg));
 /** How many times each kind of check could run (a kind that never ran is a FAIL at the end). */
 const ran = { shelf: 0, overlap: 0, band: 0, keys: 0, titles: 0, light: 0 };
+/** The "not a button" FAIL is printed once per run. */
+let notButtonSaid = false;
 const R = (r) => (r ? `${r.l},${r.t} ${r.w}x${r.h}` : "none");
 
 // ---------------------------------------------------------------------------- browser
@@ -373,7 +385,10 @@ for (const who of WHO) {
       const lampDrawn = !!m.lamp;
       const lampDue = theme === "dark" || m.lampButton;
       const plateHiddenByDesign = !m.plateShown && m.standPlate === "wide" && w <= 820;
-      if (m.lamp && m.lampIsButton === false && REQUIRE_LAMP) fail(`${tag}: the lamp in the stand is not a button (--require-lamp): an <svg> hook is not the lamp control`);
+      if (m.lamp && m.lampIsButton === false && REQUIRE_LAMP && !notButtonSaid) {
+        notButtonSaid = true;
+        fail(`${tag}: the lamp in the stand is not a button (--require-lamp): an <svg> hook is not the lamp control (said once; the same holds at every width)`);
+      }
       if (!m.plate && !plateHiddenByDesign) fail(`${tag}: no plate on the shelf (text "${m.plateText}", shown ${m.plateShown})`);
       else if (!lampDrawn && lampDue) {
         ran.overlap++;
@@ -448,8 +463,172 @@ for (const who of WHO) {
 
 // ---------------------------------------------------------------------------- the lamp (Chrome, once a button[data-lamp] exists)
 const NAME = { dark: "Turn the lamp off (light theme)", light: "Turn the lamp on (dark theme)" };
+/** The reveal's length in ms (--app-reveal in tokens.css). */
+const REVEAL_MS = 500;
 const COLOUR = { light: "#F4EFE3", dark: "#0E1424" };
 const other = (t) => (t === "dark" ? "light" : "dark");
+
+/**
+ * The switch case of the lamp (3 above), in a fresh context. Returns "late" when a press landed after the reveal was over (so the
+ * second Enter could not be tested; the caller tries once more), else "done".
+ *  - After the click the theme is applied one or two frames later (inside the transition's update), so the script first waits (up to
+ *    300 ms) for data-theme, the lamp's name and data-theme-switch="reveal" together, and only then presses Enter.
+ *  - The animations of the page run at a tenth of their speed (CDP Animation.setPlaybackRate) from before the click until the two
+ *    Enters have been read, then at full speed again. So a slow Mac cannot turn the 500 ms reveal into a false FAIL. The 600 ms rule
+ *    reads each animation's endTime, which the rate does not change.
+ *  - A MutationObserver on <html>, set before the click, records every write of data-theme: after the reveal and the 1.2 s wait the
+ *    theme must have changed exactly once (two toggles would give back the old theme by parity, so the count is the proof).
+ */
+async function switchCase(who, w, theme, tag) {
+  const ctx = await openContext(w, { theme, who });
+  const page = await ctx.newPage();
+  let cdp = null;
+  const rate = async (r) => {
+    if (cdp) await cdp.send("Animation.setPlaybackRate", { playbackRate: r });
+  };
+  try {
+    if (CPU > 1) {
+      const c = await ctx.newCDPSession(page);
+      await c.send("Emulation.setCPUThrottlingRate", { rate: CPU });
+    }
+    if (!(await openShelf(page, tag, who))) return "done";
+    cdp = await ctx.newCDPSession(page);
+    await cdp.send("Animation.enable");
+    const next = other(theme);
+    await page.evaluate(() => {
+      window.__anims = { n: 0, longest: 0, longestName: "", infinite: 0 };
+      const until = performance.now() + 1500;
+      const tick = () => {
+        for (const a of document.getAnimations()) {
+          const t = a.effect?.getComputedTiming?.();
+          if (!t) continue;
+          window.__anims.n++;
+          if (!Number.isFinite(t.endTime)) window.__anims.infinite++;
+          else if (t.endTime > window.__anims.longest) {
+            window.__anims.longest = t.endTime;
+            window.__anims.longestName = a.animationName ?? a.constructor.name;
+          }
+        }
+        if (performance.now() < until) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      // every write of data-theme, with the value it replaced
+      window.__themeWrites = [];
+      new MutationObserver((recs) => {
+        for (const r of recs) window.__themeWrites.push(r.oldValue);
+      }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"], attributeOldValue: true });
+    });
+    const lamp = page.locator("button[data-lamp]").first();
+    const state = () => page.evaluate(() => ({ theme: document.documentElement.getAttribute("data-theme"), name: document.querySelector("button[data-lamp]")?.getAttribute("aria-label") ?? "", sw: document.documentElement.getAttribute("data-theme-switch") }));
+    let t0 = Date.now();
+    let late = false;
+    try {
+      await rate(0.1);
+      // does the slowdown hold? the animation clock (the document timeline) against the wall clock, over 120 ms
+      const clock = await page.evaluate(async () => {
+        const t1 = document.timeline.currentTime;
+        const p1 = performance.now();
+        await new Promise((r) => setTimeout(r, 120));
+        return (document.timeline.currentTime - t1) / (performance.now() - p1);
+      });
+      const slowed = clock < 0.5;
+      // when the reveal can have ended on its own, in wall-clock time (a little early is allowed for): 500 ms, or ten times that when slowed
+      const naturalMs = (REVEAL_MS / (slowed ? 0.1 : 1)) * 0.9;
+      const early = (what) => {
+        fail(`${tag}: ${what}, ${Date.now() - t0} ms after the click; the reveal lasts ${REVEAL_MS} ms of animation time (animation clock ${clock.toFixed(2)}x the wall clock), so it could not have ended on its own`);
+        return "done";
+      };
+      t0 = Date.now();
+      await lamp.click();
+      const sw = await page.evaluate(() => document.documentElement.getAttribute("data-theme-switch"));
+      check(sw === "reveal", `${tag}: a click sets data-theme-switch="reveal" (${sw})`);
+      // the click left the focus on the lamp, so the Enters really are presses on it
+      check(await page.evaluate(() => !!document.activeElement?.matches("button[data-lamp]")), `${tag}: the focus stays on the lamp after the click`);
+      // the new theme, the new name and the reveal, together, before the first Enter
+      try {
+        await page.waitForFunction(([t, n]) => document.documentElement.getAttribute("data-theme") === t && document.querySelector("button[data-lamp]")?.getAttribute("aria-label") === n && document.documentElement.getAttribute("data-theme-switch") === "reveal", [next, NAME[next]], { timeout: 300 });
+      } catch {
+        const s = await state();
+        if (s.theme === next && s.name === NAME[next] && s.sw !== "reveal") {
+          if (Date.now() - t0 < naturalMs) return early(`data-theme-switch was "${s.sw}" before the first Enter`);
+          info(`${tag}: the reveal was already over ${Date.now() - t0} ms after the click`);
+          late = true;
+        } else {
+          fail(`${tag}: 300 ms after the click the page was not at the new theme with the reveal running: theme "${s.theme}" (wanted "${next}"), name "${s.name}", data-theme-switch "${s.sw}"`);
+          return "done";
+        }
+      }
+      // two more Enters while the reveal runs: after each one, at once, the theme, the name and the reveal must still be the first switch's
+      for (const n of [1, 2]) {
+        if (late) break;
+        const was = await state();
+        if (was.sw !== "reveal") {
+          // over because the time ran out (the theme is the first switch's, written once), or because a press undid it (a FAIL at once)
+          const writes = await page.evaluate(() => window.__themeWrites.length);
+          if (Date.now() - t0 < naturalMs) return early(`the reveal was gone before Enter ${n} (data-theme-switch "${was.sw}", theme "${was.theme}", ${writes} write(s) of data-theme)`);
+          if (was.theme !== next || was.name !== NAME[next] || writes !== 1) {
+            fail(`${tag}: before Enter ${n} the reveal was gone and the page had changed: theme "${was.theme}" (the first switch set "${next}"), name "${was.name}", ${writes} write(s) of data-theme (wanted 1), data-theme-switch "${was.sw}"`);
+            return "done";
+          }
+          info(`${tag}: before Enter ${n} the reveal was over (${Date.now() - t0} ms after the click); the theme is still the first switch's`);
+          late = true;
+          break;
+        }
+        await page.keyboard.press("Enter");
+        const now = await state();
+        if (now.theme !== next || now.name !== NAME[next]) fail(`${tag}: Enter ${n} during the reveal changed the page: theme "${now.theme}" (the first switch set "${next}"), name "${now.name}"`);
+        else if (now.sw !== "reveal") fail(`${tag}: Enter ${n} cleared the reveal: data-theme-switch is "${now.sw}" (it was "reveal" just before, ${Date.now() - t0} ms after the click, at a tenth of the speed)`);
+        else ok(`${tag}: Enter ${n} during the reveal changes nothing at once: theme "${now.theme}", name "${now.name}", reveal still running`);
+      }
+    } finally {
+      await rate(1).catch(() => undefined);
+    }
+    if (late) return "late";
+    // the picture at 250 ms of the reveal (the animation's own clock: it ran slowly while the presses were read)
+    await page
+      .waitForFunction(() => {
+        const a = document.getAnimations().find((x) => x.animationName === "ps-reveal");
+        return !a || Number(a.currentTime) >= 250;
+      }, null, { timeout: 3000, polling: "raf" })
+      .catch(() => undefined);
+    await page.screenshot({ path: join(OUT, `lamp-${who}-${w}-${theme}-250ms.png`) });
+    let ended = true;
+    try {
+      await page.waitForFunction(() => !document.documentElement.hasAttribute("data-theme-switch"), null, { timeout: 4000 });
+    } catch {
+      ended = false;
+    }
+    check(ended, `${tag}: the reveal ends (data-theme-switch is gone within 4 s)`);
+    await page.waitForTimeout(1200);
+    const after = await page.evaluate(() => ({ theme: document.documentElement.getAttribute("data-theme"), name: document.querySelector("button[data-lamp]")?.getAttribute("aria-label") ?? "", anims: window.__anims, writes: window.__themeWrites, now: document.documentElement.getAttribute("data-theme") }));
+    check(after.theme === next && after.name === NAME[next], `${tag}: after the reveal the theme is "${after.theme}" (the first switch set "${next}") and the name "${after.name}"`);
+    // the values data-theme went through: each one it replaced, then where it ended; a change is a step to another value
+    const path = [...after.writes, after.now];
+    const changes = path.slice(1).filter((v, i) => v !== path[i]).length;
+    check(changes === 1, `${tag}: data-theme changed exactly once (${changes} change(s), ${after.writes.length} write(s): ${path.map((v) => v ?? "none").join(" > ")})`);
+    check(after.anims.n > 0, `${tag}: animations were seen running (${after.anims.n} samples)`);
+    check(after.anims.infinite === 0 && after.anims.longest <= 600, `${tag}: every animation is 600 ms or less (longest ${Math.round(after.anims.longest)} ms, ${after.anims.longestName}; ${after.anims.infinite} without an end)`);
+    // a client move to /settings: no full load (a marker on window must survive)
+    await page.evaluate(() => (window.__marker = 1));
+    const link = page.locator('a[href="/settings"]:visible').first();
+    if ((await link.count()) === 0) fail(`${tag}: no visible link to /settings to move to`);
+    else {
+      await link.click();
+      try {
+        await page.waitForFunction(() => location.pathname === "/settings" && !!document.querySelector('input[name="theme"]'), null, { timeout: 15000 });
+        const s = await page.evaluate(() => ({ marker: window.__marker === 1, checked: document.querySelector('input[name="theme"]:checked')?.value ?? null, meta: document.querySelector("meta#ps-theme-color")?.getAttribute("content") ?? null }));
+        check(s.marker, `${tag}: the move to /settings was a client move (no full load)`);
+        check(s.checked === next, `${tag}: Settings shows the Look choice "${s.checked}" (wanted "${next}")`);
+        check((s.meta ?? "").toUpperCase() === COLOUR[next], `${tag}: meta#ps-theme-color is ${s.meta} (wanted ${COLOUR[next]})`);
+      } catch {
+        fail(`${tag}: /settings did not show the Look choices within 15 s`);
+      }
+    }
+    return "done";
+  } finally {
+    await ctx.close();
+  }
+}
 
 async function lampSection() {
   if (BROWSER !== "chrome") return info("the lamp checks run in Chrome only");
@@ -511,81 +690,24 @@ async function lampSection() {
         }
         await ctx.close();
       }
-      // 3. with motion: the reveal, a second Enter during it, the animations' length, the picture at 250 ms, then /settings
+      // 3. with motion: the reveal, two more Enters during it, the animations' length, the picture at 250 ms, then /settings
       for (const theme of THEME) {
         const tag = `${base} ${theme} switch`;
-        const ctx = await openContext(w, { theme, who });
-        const page = await ctx.newPage();
-        if (await openShelf(page, tag, who)) {
-          const next = other(theme);
-          await page.evaluate(() => {
-            window.__anims = { n: 0, longest: 0, longestName: "", infinite: 0 };
-            const until = performance.now() + 1500;
-            const tick = () => {
-              for (const a of document.getAnimations()) {
-                const t = a.effect?.getComputedTiming?.();
-                if (!t) continue;
-                window.__anims.n++;
-                if (!Number.isFinite(t.endTime)) window.__anims.infinite++;
-                else if (t.endTime > window.__anims.longest) {
-                  window.__anims.longest = t.endTime;
-                  window.__anims.longestName = a.animationName ?? a.constructor.name;
-                }
-              }
-              if (performance.now() < until) requestAnimationFrame(tick);
-            };
-            requestAnimationFrame(tick);
-          });
-          const lamp = page.locator("button[data-lamp]").first();
-          const t0 = Date.now();
-          await lamp.click();
-          const sw = await page.evaluate(() => document.documentElement.getAttribute("data-theme-switch"));
-          check(sw === "reveal", `${tag}: a click sets data-theme-switch="reveal" (${sw})`);
-          // the click left the focus on the lamp, so the Enters really are presses on it
-          check(await page.evaluate(() => !!document.activeElement?.matches("button[data-lamp]")), `${tag}: the focus stays on the lamp after the click`);
-          // two more Enters while the reveal runs: after each one, at once, the theme, the name and the reveal must still be the first switch's
-          // (two toggles would give back the old theme by parity, so only a read between them can see whether the guard held)
-          const state = () => page.evaluate(() => ({ theme: document.documentElement.getAttribute("data-theme"), name: document.querySelector("button[data-lamp]")?.getAttribute("aria-label") ?? "", sw: document.documentElement.getAttribute("data-theme-switch") }));
-          for (const n of [1, 2]) {
-            const before = await state();
-            await page.keyboard.press("Enter");
-            const now = await state();
-            if (before.sw !== "reveal" || now.sw !== "reveal") fail(`${tag}: could not test Enter ${n}: the reveal was already over (data-theme-switch "${before.sw}" before the press, "${now.sw}" after, ${Date.now() - t0} ms after the click)`);
-            else check(now.theme === next && now.name === NAME[next], `${tag}: Enter ${n} during the reveal changes nothing at once: theme "${now.theme}" (the first switch set "${next}"), name "${now.name}", reveal still running`);
-          }
-          const wait = 250 - (Date.now() - t0);
-          if (wait > 0) await page.waitForTimeout(wait);
-          await page.screenshot({ path: join(OUT, `lamp-${who}-${w}-${theme}-250ms.png`) });
-          let ended = true;
-          try {
-            await page.waitForFunction(() => !document.documentElement.hasAttribute("data-theme-switch"), null, { timeout: 4000 });
-          } catch {
-            ended = false;
-          }
-          check(ended, `${tag}: the reveal ends (data-theme-switch is gone within 4 s)`);
-          await page.waitForTimeout(1200);
-          const after = await page.evaluate(() => ({ theme: document.documentElement.getAttribute("data-theme"), name: document.querySelector("button[data-lamp]")?.getAttribute("aria-label") ?? "", anims: window.__anims }));
-          check(after.theme === next && after.name === NAME[next], `${tag}: after the reveal the theme is "${after.theme}" (the first switch set "${next}") and the name "${after.name}"`);
-          check(after.anims.n > 0, `${tag}: animations were seen running (${after.anims.n} samples)`);
-          check(after.anims.infinite === 0 && after.anims.longest <= 600, `${tag}: every animation is 600 ms or less (longest ${Math.round(after.anims.longest)} ms, ${after.anims.longestName}; ${after.anims.infinite} without an end)`);
-          // a client move to /settings: no full load (a marker on window must survive)
-          await page.evaluate(() => (window.__marker = 1));
-          const link = page.locator('a[href="/settings"]:visible').first();
-          if ((await link.count()) === 0) fail(`${tag}: no visible link to /settings to move to`);
-          else {
-            await link.click();
-            try {
-              await page.waitForFunction(() => location.pathname === "/settings" && !!document.querySelector('input[name="theme"]'), null, { timeout: 15000 });
-              const s = await page.evaluate(() => ({ marker: window.__marker === 1, checked: document.querySelector('input[name="theme"]:checked')?.value ?? null, meta: document.querySelector("meta#ps-theme-color")?.getAttribute("content") ?? null }));
-              check(s.marker, `${tag}: the move to /settings was a client move (no full load)`);
-              check(s.checked === next, `${tag}: Settings shows the Look choice "${s.checked}" (wanted "${next}")`);
-              check((s.meta ?? "").toUpperCase() === COLOUR[next], `${tag}: meta#ps-theme-color is ${s.meta} (wanted ${COLOUR[next]})`);
-            } catch {
-              fail(`${tag}: /settings did not show the Look choices within 15 s`);
-            }
+        const before = results.length;
+        let outcome = await switchCase(who, w, theme, tag);
+        if (outcome === "late") {
+          // a press landed after the reveal was over, so nothing was tested: one more try in a fresh context, with nothing kept from the first
+          const why = results.slice(before).filter((r) => r.startsWith("info"));
+          results.length = before;
+          for (const r of why) results.push(r);
+          info(`${tag}: a press landed after the reveal was over; trying once more in a fresh context`);
+          outcome = await switchCase(who, w, theme, tag);
+          if (outcome === "late") {
+            const why2 = results.slice(before).filter((r) => r.startsWith("info")).map((r) => r.replace(/^info\s+/, "")).join(" / ");
+            results.length = before;
+            fail(`${tag}: could not test the Enters during the reveal: the reveal was over before a press landed, twice (with the animations slowed to a tenth): ${why2}`);
           }
         }
-        await ctx.close();
       }
     }
   }
