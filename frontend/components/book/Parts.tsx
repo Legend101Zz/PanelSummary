@@ -172,7 +172,7 @@ export function ContinueNext({
           loading={pending}
           accessibleName={pending ? "Continue: starting" : undefined}
           disabled={off}
-          why={off && !pending && !held ? why : undefined}
+          why={off && !pending ? why : undefined}
           aria-describedby={held && note ? START_NOTE_ID : undefined}
           onClick={() => onContinue(from, selected)}
         >

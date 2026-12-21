@@ -9,6 +9,7 @@ import { EstimateCard } from "./EstimateCard";
 import { PlanReview, PlanReviewBarButton } from "./PlanReview";
 import { BeatRow, PagesGrid } from "./PagesGrid";
 import { RunPanel } from "./RunPanel";
+import { StatusRegions } from "./StatusRegions";
 
 // While the page finds out whether a drawing started, no paid button can be pressed and the words of the check show in the place
 // where an action's words already show. None of the words says "did not start" (only a refusal does, with its own title).
@@ -69,6 +70,17 @@ describe("Continue", () => {
   it("a refusal keeps its title and its words", () => {
     const html = render({ refusal: "No. Nothing was started and nothing was spent." });
     expect(html).toContain("The next part did not start.");
+  });
+  it("Continue's own reason stays while another button's request is out (nothing chosen: the button was off for that reason already)", () => {
+    const none = { ...PARTS, remaining: [] } as unknown as BookParts;
+    const html = render({ parts: none });
+    expect(html).toContain("Choose at least one section.");
+    const held = render({ parts: none, held: true, note: NOTE });
+    expect(held).toContain("Choose at least one section.");
+    expect(isOff(buttons(held)[0])).toBe(true);
+  });
+  it("a button that could be pressed has no reason line, held or not", () => {
+    expect(render({ held: true, note: NOTE })).not.toContain("Choose at least one section.");
   });
   it("the note after two empty looks shows with the button on again", () => {
     const html = render({ note: { tone: "info", text: START_NONE } });
@@ -186,5 +198,17 @@ describe("an off paid button keeps the element it had", () => {
     expect(off.startsWith("<button")).toBe(true);
     const wrapped = renderToStaticMarkup(createElement(PaidButton, { again: "Press again.", children: "Go", disabled: true, why: "Because." }));
     expect(wrapped.startsWith("<span")).toBe(true);
+  });
+});
+
+describe("the check's words have a standing live region of their own", () => {
+  const regions = (html: string) => [...html.matchAll(/<p class="sr-only" role="status"[^>]*>([\s\S]*?)<\/p>/g)].map((m) => m[1]);
+  it("the run's line and the check's words are two regions, never run together", () => {
+    const r = regions(renderToStaticMarkup(createElement(StatusRegions, { run: "Finished, but 1 page is missing", note: START_UNSURE })));
+    expect(r).toEqual(["Finished, but 1 page is missing", START_UNSURE]);
+  });
+  it("both regions are there from the first paint, empty when there is nothing to say, so a change is announced once", () => {
+    expect(regions(renderToStaticMarkup(createElement(StatusRegions, { run: "", note: null })))).toEqual(["", ""]);
+    expect(regions(renderToStaticMarkup(createElement(StatusRegions, { run: "Drawing now", note: null })))).toEqual(["Drawing now", ""]);
   });
 });

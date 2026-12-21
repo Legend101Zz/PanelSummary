@@ -1,7 +1,7 @@
 // What the book page says after a paid request was sent: never that a drawing did not start, or that nothing was spent, unless the
 // server refused the request. No React, no DOM, no fetch: the page passes in what it can ask, so every outcome is tested here.
 import { ApiError, isActive, type EditionDetail, type EditionStatus } from "../../lib/api";
-import { START_BAR_FOUND, START_BAR_LOADING, START_BAR_UNSURE, START_FOUND, START_LOADING, START_NONE, START_UNSURE } from "../../lib/words";
+import { START_BAR_FOUND, START_BAR_LOADING, START_BAR_NONE, START_BAR_UNSURE, START_FOUND, START_LOADING, START_NONE, START_UNSURE } from "../../lib/words";
 
 /** The paid buttons of the book page. Retry and Resume send the same request; the page words them differently. */
 export type PaidKind = "generate" | "continue" | "resume" | "retry" | "approve" | "redraw";
@@ -185,7 +185,7 @@ export type StartCheck =
   | { id: number; kind: PaidKind; phase: "none"; before: Before };
 
 /** A refused press, after the page read once whether a run is going (settleRefusal). */
-export type PressOutcome = StartOutcome | { kind: "running"; editionId: string; loaded: boolean };
+export type PressOutcome = StartOutcome | { kind: "running"; editionId: string; loaded: boolean } | { kind: "unsure" };
 
 /**
  * What the page does with the outcome of a press: the refusal to show (the server's words), and the check to keep (undefined: leave
@@ -202,18 +202,20 @@ export function afterStart(outcome: PressOutcome, kind: PaidKind, before: Before
     case "accepted-not-loaded":
       return { refusal: null, check: { id, kind, phase: "loading", editionId: outcome.editionId } };
     case "no-answer":
+    case "unsure":
       return { refusal: null, check: { id, kind, phase: "looking", before, looks: 0 } };
     case "stale":
       return { refusal: null, check: undefined };
   }
 }
 
-export type RefusalOutcome = { kind: "refusal" } | { kind: "running"; editionId: string; loaded: boolean } | { kind: "stale" };
+export type RefusalOutcome = { kind: "refusal" } | { kind: "running"; editionId: string; loaded: boolean } | { kind: "unsure" } | { kind: "stale" };
 
 /**
  * A 409 can mean that a run is already going (a late run from an earlier press, another tab). Before the page says the press failed, it
- * reads once: a run found is drawn and the refusal is dropped; otherwise the refusal stands. Another refusal proves nothing about a run
- * and asks nothing. A read that does not answer leaves the refusal: it says only what this press did.
+ * reads once: a run found is drawn and the refusal is dropped; a read that answers and finds nothing leaves the refusal. Another refusal
+ * proves nothing about a run and asks nothing. A read that does not answer is "cannot tell" (unsure): a run may be going, so the page
+ * looks, as after no answer, and does not state the refusal.
  */
 export async function settleRefusal(status: number, before: Before, d: LookDeps): Promise<RefusalOutcome> {
   if (status !== 409) return { kind: "refusal" };
@@ -221,6 +223,7 @@ export async function settleRefusal(status: number, before: Before, d: LookDeps)
   if (seen.kind === "stale") return { kind: "stale" };
   if (seen.kind === "found-loaded") return { kind: "running", editionId: seen.editionId, loaded: true };
   if (seen.kind === "found-not-loaded") return { kind: "running", editionId: seen.editionId, loaded: false };
+  if (seen.kind === "no-answer") return { kind: "unsure" };
   return { kind: "refusal" };
 }
 
@@ -259,22 +262,41 @@ export function settledBy(c: StartCheck | null, edition: { id: string; status: E
   return edition.id === c.before.editionId && startedSince(c.before, edition);
 }
 
+/**
+ * True when the check the page has after this change shows that a run exists: the check is over because the run was found (null), or it
+ * is the run's own loading. The page ends every refusal and error of a paid press then, in the one place that changes the check, so no
+ * way of finding the run can leave an old "did not start" on the page. undefined (leave the check as it is) is no proof.
+ */
+export const runFound = (next: StartCheck | null | undefined): boolean => next === null || next?.phase === "loading";
+
 /** The paid buttons are off while one request is out (any button's) and while the page finds out whether a drawing started. */
 export const holdsPaidButtons = (c: StartCheck | null, sending: PaidKind | null = null): boolean => sending !== null || (c !== null && c.phase !== "none");
 
 /** The words of the check, with the tone of the notice that carries them. */
 export type StartNote = { tone: "wait" | "info"; text: string };
 
-export function startNote(c: StartCheck | null): StartNote | null {
+export function startNote(c: StartCheck | null, sending: PaidKind | null = null): StartNote | null {
   if (!c) return null;
+  // the result of a finished look says "you can try again": not while a request for that is out
+  if (c.phase === "none" && sending !== null) return null;
   if (c.phase === "loading") return { tone: "wait", text: c.kind === "found" ? START_FOUND : START_LOADING };
   if (c.phase === "looking") return { tone: "wait", text: START_UNSURE };
   return { tone: "info", text: START_NONE };
 }
 
-/** The one short line for a phone's bottom bar (its status line has one line of fixed height), only while the paid buttons are held by a check. */
-export function startBarLine(c: StartCheck | null): string | null {
-  if (!c || c.phase === "none") return null;
+/**
+ * Refusals and errors of a paid press show unless a check holds the paid buttons: the check's words are in the place of the press's
+ * words then, and the buttons that went off point at them. (After two empty looks the buttons are on and a refusal shows again.)
+ */
+export const refusalsShown = (c: StartCheck | null): boolean => !holdsPaidButtons(c);
+
+/**
+ * The one short line for a phone's bottom bar (its status line has one line of fixed height): what a check is doing while it holds the
+ * paid buttons, and the result of a finished look (the note is behind the bar there), unless a request is out.
+ */
+export function startBarLine(c: StartCheck | null, sending: PaidKind | null = null): string | null {
+  if (!c) return null;
+  if (c.phase === "none") return sending !== null ? null : START_BAR_NONE;
   if (c.phase === "loading") return c.kind === "found" ? START_BAR_FOUND : START_BAR_LOADING;
   return START_BAR_UNSURE;
 }

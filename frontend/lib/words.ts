@@ -713,6 +713,7 @@ export const START_FOUND = "This book has a manga. This page is still loading it
 export const START_BAR_LOADING = "The drawing has started.";
 export const START_BAR_FOUND = "This book has a manga.";
 export const START_BAR_UNSURE = "Checking if a drawing started.";
+export const START_BAR_NONE = "No new drawing found. You can try again.";
 
 /** The label of the Continue button: one section by its title, or a count. Never "Generate manga". */
 export function continueLabel(titles: string[]): string {
