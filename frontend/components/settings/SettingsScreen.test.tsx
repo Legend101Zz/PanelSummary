@@ -8,6 +8,7 @@ import { MeContext } from "@/lib/me";
 import type { MeState } from "@/lib/me";
 import { APP_VERSION } from "@/lib/version";
 import { ACCOUNT } from "@/lib/words";
+import { SignOutRow } from "./AccountPanel";
 import { SettingsScreen } from "./SettingsScreen";
 
 const person: MeUser = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null };
@@ -331,5 +332,27 @@ describe("Settings while we ask who this is", () => {
       expect(h).not.toContain('role="alert"');
     }
     expect(html(FEATURES, GUEST)).not.toContain("sign-out-problem");
+  });
+});
+
+describe("Sign out row: the place of the problem", () => {
+  const row = (error: string | null, busy = false) => renderToStaticMarkup(createElement(SignOutRow, { busy, error, onSignOut: () => undefined }));
+  const slot = (h: string) => h.match(/<p [^>]*data-slot="sign-out-problem"[^>]*>[\s\S]*?<\/p>/)?.[0] ?? "";
+
+  it("is there before any failure, empty, with no alert role", () => {
+    expect(slot(row(null))).toMatch(/^<p [^>]*><\/p>$/);
+    expect(slot(row(null))).not.toContain("role=");
+  });
+
+  it("after a failure it is the same place, now an alert with the words", () => {
+    const h = row(ACCOUNT.signOutFailed);
+    expect(slot(h)).toContain('role="alert"');
+    expect(slot(h)).toContain(ACCOUNT.signOutFailed);
+    expect(h.match(/data-slot="sign-out-problem"/g)).toHaveLength(1);
+    expect(h.indexOf("Sign out")).toBeLessThan(h.indexOf('data-slot="sign-out-problem"'));
+  });
+
+  it("the button is off while the sign-out runs", () => {
+    expect(row(null, true)).toMatch(/<button[^>]*aria-disabled="true"|<button[^>]*disabled/);
   });
 });
