@@ -1,10 +1,10 @@
 // Runs the gate's look checks, some of them side by side, and prints one summary line for each. From the repo root, against the fixture
 // stack (README.md in this folder), with SEED_BOOKS_DIR set:
 //
-//   node scripts/look/run-set.mjs [--only shots,reader,...] [--jobs 3] [--out <dir>]
+//   node scripts/look/run-set.mjs [--only shots,reader,...] [--jobs 2] [--out <dir>]
 //
 //   --only   the checks to run, by name (default: all; `--only list` prints the names); they run in the order of the list below
-//   --jobs   how many checks that only read may run at once (1 to 8, default 3)
+//   --jobs   how many checks that only read may run at once (1 to 8, default 2)
 //   --out    where each check's output goes, as <out>/<name>.txt (default: a new folder in the temp dir); pictures go under <out>/pictures/
 //
 // What may run together. Every check below is a command line of its own (the commands the gate was run with). A check that only READS the
@@ -96,7 +96,7 @@ if (option("only") === "list") {
   console.log(CHECKS.map((c) => `${c.name}${c.optional ? " (only when named)" : ""}`).join("\n"));
   process.exit(0);
 }
-const JOBS = parseJobs(option("jobs"), 3);
+const JOBS = parseJobs(option("jobs"), 2);
 if (typeof JOBS === "string") stopLine(`run-set: ${JOBS}`);
 const named = option("only") === null ? null : option("only").split(",").map((x) => x.trim()).filter(Boolean);
 if (named) for (const n of named) if (!CHECKS.some((c) => c.name === n)) stopLine(`run-set: --only knows ${CHECKS.map((c) => c.name).join(", ")}, not "${n}".`);

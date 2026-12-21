@@ -224,7 +224,7 @@ every look script; the run ends with `writes attempted: N (all aborted)` and `R 
 
 ```zsh
 export SEED_BOOKS_DIR=<the folder with the three PDFs>
-node scripts/look/run-set.mjs [--only shots,reader,...] [--jobs 3] [--out <dir>]
+node scripts/look/run-set.mjs [--only shots,reader,...] [--jobs 2] [--out <dir>]
 node scripts/look/run-set.mjs --only list
 ```
 
@@ -234,11 +234,17 @@ press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped
 `line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `settings`, `errors` and `visitor`. (`line-choose` is the twelfth guard run. `upload-send` is
 `upload-check.mjs --upload`, which lets the upload through; it runs only when named with `--only`, and needs `LOOK_PDF`.) They run in that order.
 
-- **What runs together.** A check that only reads the database, in the same seed state, runs beside others, up to `--jobs` (default 3). A check
-  that reseeds (`shift`, the guard runs, `edge`), lets a write through (`upload-send`) or reads the page frame by frame (`slide-choose`: it
-  can fail falsely when frames are lost on a busy machine) runs alone: nothing else runs while it does. The run
-  seeds the state a check needs (`done`, or `done` with the visitor books for `visitor`) before it starts, and never while another check runs.
-  Each check opens its own browser, so `--jobs 3` is three browsers at once; use `--jobs 1` when the Mac is short of memory.
+- **What runs together.** A check that reseeds (`shift`, the guard runs, `edge`), lets a write through (`upload-send`) or reads the page frame
+  by frame (`slide-choose`: it can fail falsely when frames are lost on a busy machine) always runs alone: nothing else runs while it does.
+  The run seeds the state a check needs (`done`, or `done` with the visitor books for `visitor`) before it starts, and never while another
+  check runs. A check that only reads the database, in the same seed state, may run beside others, up to `--jobs` (default 2).
+  Each check opens its own browser, so `--jobs 2` is two browsers at once (and `--jobs 3` three).
+  A read-only check can fail when it runs beside others on a busy Mac: on this one, in runs of twelve reading checks with other work going on
+  (the other stack's checks too), `--jobs 2` and `--jobs 3` each gave one to three such failures (a hydration warning in `shots`, a browser that
+  closed under `reader`, a reset API connection and a 404 page read before the person was known in `errors`), and every one passed when
+  run again alone. That is what the rerun rule below is for: such a run still ends `pass`, with the reruns listed and their time spent.
+  **Use `--jobs 1` (one check at a time) when the Mac is busy with other work, for example when the other stack is running its own
+  checks on the same Mac.**
 - **The result of each check.** Each has a time limit (12 to 60 minutes); a check still running then is killed and is a FAIL. Its output goes to
   `<out>/<name>.txt` and is read for its result line. A check that printed no result line, or ran zero checks, or exited with another code
   than 0, is a FAIL. The summary has one line for each check: name, result, number of checks passed and failed, seconds.
