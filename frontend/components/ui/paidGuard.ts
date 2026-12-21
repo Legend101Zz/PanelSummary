@@ -140,12 +140,18 @@ const PRESS_AXES = 0.01;
  * A button's box without its pressed look: `rect` is getBoundingClientRect, `transform` is the button's own computed
  * transform. It takes away only what the kit's press can make: a pure translation with x equal to y, from 0 to 4 px (a value
  * in the middle of the ease, going in or out, meets this too). Anything else is left in the box, so a slide of the button's
- * own transform (an entrance, a FLIP, a translateY) is seen as a move, and the 400 ms guard holds for it.
+ * own transform (an entrance, a FLIP, a translateY) is seen as a move, and the 400 ms guard holds for it. The box comes back
+ * as a plain object with all four fields (the size too), whatever `rect` is.
  */
-export function layoutBox<T extends { left: number; top: number }>(rect: T, transform: string): T {
+export function layoutBox(
+  rect: { left: number; top: number; width: number; height: number },
+  transform: string,
+): { left: number; top: number; width: number; height: number } {
   const t = translateOf(transform);
   const press = Math.abs(t.x - t.y) <= PRESS_AXES && t.x >= 0 && t.x <= PRESS_MAX + PRESS_AXES;
-  return press ? { ...rect, left: rect.left - t.x, top: rect.top - t.y } : rect;
+  const [dx, dy] = press ? [t.x, t.y] : [0, 0];
+  // named fields, not a spread: a DOMRect keeps left, top, width and height as getters on its prototype, and a spread copies none of them
+  return { left: rect.left - dx, top: rect.top - dy, width: rect.width, height: rect.height };
 }
 
 /**

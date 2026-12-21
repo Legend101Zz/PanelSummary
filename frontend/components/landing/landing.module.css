@@ -43,7 +43,7 @@
 /* the proof link: the theme text colour (a link in the reader's ink would vanish on graphite) and a 44 px target */
 .linkButton { composes: hoverLine press from "../ui/interact.module.css"; display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; padding: 0 4px; background: none; border: 0; font: inherit; color: var(--app-ink); text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; cursor: pointer; }
 .linkButton:disabled:active { transform: none; }
-@media (hover: hover) { .linkButton:disabled:hover { text-decoration-thickness: 1.5px; } }
+@media (hover: hover) { .linkButton:disabled:hover { text-decoration-thickness: 1.5px; text-underline-offset: 3px; } }
 .linkButton:disabled { cursor: progress; color: var(--app-ink2); }
 .pdf { width: 100%; border: var(--app-border) solid var(--app-line); background: var(--app-page-paper); border-radius: var(--app-radius); box-shadow: 6px 6px 0 var(--app-shadow); overflow: hidden; }
 .pdf img { display: block; width: 100%; height: auto; }
