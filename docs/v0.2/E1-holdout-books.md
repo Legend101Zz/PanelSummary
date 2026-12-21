@@ -14,7 +14,7 @@ Two test books that PanelSummary was never tuned on. They measure generalisation
 
 ## Why these texts
 
-Proof that they are new. I searched the repo (docs, scripts, README) and `/Volumes/Mrigesh SSD/Book-Reel-scratch/launch` for Kipling, Emerson, "Just So", "Elephant's Child", "Acres of Diamonds" and other candidate authors. The only matches were inside the Next.js build chunks of a scratch copy, which are not book text. The tuning books are the Wilde tales (pg902), Thoreau (pg71) and the Andersen tales used in earlier experiments. No hold-out text or author appears in them.
+Proof that they are new. I searched the repo (docs, scripts, README) and `<scratch>/launch` for Kipling, Emerson, "Just So", "Elephant's Child", "Acres of Diamonds" and other candidate authors. The only matches were inside the Next.js build chunks of a scratch copy, which are not book text. The tuning books are the Wilde tales (pg902), Thoreau (pg71) and the Andersen tales used in earlier experiments. No hold-out text or author appears in them.
 
 Fiction. Kipling's tales have few named characters, much dialogue, and clear settings the closed renderer vocabulary can draw: people, animals, a cave, a river bank, a hut, wild woods. Three tales give three separate plots of different length (2,412, 3,145 and 3,862 words). The language is hard on purpose: invented words, a storyteller who speaks to the reader ("O Best Beloved"), repetition as a device. This tests generalisation better than a second Wilde book. I left out the tales with ethnic stereotypes or violence ("How the Leopard Got His Spots", "How the Rhinoceros Got His Skin"). Verse between the tales is removed.
 
@@ -28,7 +28,7 @@ Limits of this choice. The nonfiction source has no headings. The essay is split
 
 ## Verification (offline: no model, no spend)
 
-Command (backend venv, Python 3.12; script in my scratch dir): `backend/.venv/bin/python -I "/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/e1/verify_parse.py" backend just-so-three-tales self-reliance`. It calls `app.sources.pdf_source.parse_pdf` and `app.preflight.build_preflight` with default `Settings()`, the same calls the API makes. Full output: `/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/e1/parse-preflight.txt`.
+Command (backend venv, Python 3.12; script in my scratch dir): `backend/.venv/bin/python -I "<scratch>/v02/e1/verify_parse.py" backend just-so-three-tales self-reliance`. It calls `app.sources.pdf_source.parse_pdf` and `app.preflight.build_preflight` with default `Settings()`, the same calls the API makes. Full output: `<scratch>/v02/e1/parse-preflight.txt`.
 
 | | just-so-three-tales | self-reliance |
 |---|---|---|

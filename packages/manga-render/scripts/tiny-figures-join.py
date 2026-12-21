@@ -1,9 +1,12 @@
 """Gate 2a: join figure sizes (tiny-figures-measure.ts) with the judges' hero_tiny defects.
-Usage: python3 tiny-figures-join.py before.json"""
+Usage: SCRATCH_DIR=<dir> python3 tiny-figures-join.py before.json"""
 import json, sys, os, itertools, collections
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../scripts/acceptance/judge"))
 import kinds
-V2="/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/"; V3="/Volumes/Mrigesh SSD/Book-Reel-scratch/v03/gate1-tuning/"
+S=os.environ.get("SCRATCH_DIR")
+if not S: sys.exit("SCRATCH_DIR is not set. Point it at the folder that holds the saved runs (the one with v02/ and v03/ inside).")
+S=S.rstrip("/")
+V2=S+"/v02/"; V3=S+"/v03/gate1-tuning/"
 def path(run): return (V2+run[4:]) if run.startswith("v02/") else (V3+run[4:])
 d=json.load(open(sys.argv[1])); rows=d["rows"]
 CRIT=["legibility","reading_flow","speaker_attribution","continuity","variety","page_turn","fidelity","beat_without_prose_wall"]

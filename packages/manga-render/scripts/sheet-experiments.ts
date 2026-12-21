@@ -7,17 +7,16 @@
  * with the book's understanding from <EXPERIMENTS>/u-<book>-MiniMax-M3, and
  * writes <OUT>/<arm>-<book>-page-N.png (+ .svg). Filters match any part of
  * "<arm>-<book>-page-N" (e.g. "G-happy" or "page-3").
- * Env: EXPERIMENTS (default Book-Reel-scratch/experiments), EXPERIMENT_OUT.
+ * Env: EXPERIMENTS (default $SCRATCH_DIR/experiments), EXPERIMENT_OUT (default <system temp>/manga-render/v2).
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { renderPage, type BookUnderstanding } from "../src/index.js";
 import { svgToPng } from "../src/raster.js";
+import { defaultOut, scratchDir } from "./scratch-dir.js";
 
-const ROOT = process.env.EXPERIMENTS ?? "/Volumes/Mrigesh SSD/Book-Reel-scratch/experiments";
-const OUT =
-  process.env.EXPERIMENT_OUT ??
-  "/private/tmp/claude-501/-Users-comreton-Desktop/3b1640fe-8ce0-4ed7-b544-0b35ca3ba64d/scratchpad/render/v2";
+const ROOT = process.env.EXPERIMENTS ?? path.join(scratchDir(), "experiments");
+const OUT = process.env.EXPERIMENT_OUT ?? defaultOut("v2");
 const RUNS = ["pg-G-happy-prince-and-other-tales", "pg-B-happy-prince-and-other-tales", "pg-B-civil-disobedience", "pg-F-civil-disobedience"];
 const filters = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 mkdirSync(OUT, { recursive: true });

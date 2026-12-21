@@ -1,7 +1,7 @@
 /**
  * Contact sheets for the human + crowd rigs (visual self-review).
  *
- *   npx tsx scripts/sheet-human.ts [outDir]
+ *   npx tsx scripts/sheet-human.ts [outDir]   (default: <system temp>/manga-render/sheets)
  *
  * Writes human-*.png: hair styles × ages, expressions (front + 3/4) for two
  * characters, every pose, outfits/headwear/accessories, a cast lineup with a
@@ -30,8 +30,9 @@ import { STROKE, toneDefs } from "../src/style.js";
 import { humanRig, HUMAN_POSES } from "../src/rig/human.js";
 import { crowdRig, CROWD_POSES } from "../src/rig/crowd.js";
 import type { FigureDrawing } from "../src/internal.js";
+import { defaultOut } from "./scratch-dir.js";
 
-const OUT = process.argv[2] ?? "/private/tmp/claude-501/-Users-comreton-Desktop/3b1640fe-8ce0-4ed7-b544-0b35ca3ba64d/scratchpad/render/sheets";
+const OUT = process.argv[2] ?? defaultOut("sheets");
 mkdirSync(OUT, { recursive: true });
 
 type Crop = "full" | "medium" | "close";

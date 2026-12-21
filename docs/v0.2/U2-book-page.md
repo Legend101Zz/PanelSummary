@@ -62,7 +62,7 @@ New functions: `failedStageLine`, `scopeLabel`. `words.test.ts` pins all of them
 
 ## Verification
 
-Commands and counts are in the pull request. Evidence is in `/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/u2/`:
+Commands and counts are in the pull request. Evidence is in `<scratch>/v02/u2/`:
 
 - `shots/{state}_{desktop|phone}_{light|dark}.png`: every seeded state at 1440 x 900 and 390 x 844 (full page).
 - `shots/6a_*`, `shots/w_*`, `shots/moment_*`, `shots/starting_*`: choose sections, whole-page states and errors, the page 1 band, the busy button.

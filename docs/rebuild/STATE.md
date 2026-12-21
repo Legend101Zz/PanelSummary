@@ -90,6 +90,6 @@ something the renderer cannot draw (an undressed Emperor, a kitchen pot, a stove
 ## Open (owner decisions)
 
 - Owner-only files: the `CLAUDE.md` Language section and `.claude/skills/simple-english/`.
-- Backups outside the repository: `/Volumes/Mrigesh SSD/Book-Reel-backups/`.
+- Backups outside the repository: `<backups>/`.
 - Decided on 2026-10-09: the model policy (D13: Flash on every goal, M3 as the fallback) and the
   deploy target (a GitHub release and the local `./start.sh`, no server).

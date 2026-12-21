@@ -1,7 +1,7 @@
 # Q2b: continuity of places and minor figures, afterlife and dream scenes
 
 Track Q2b of the v0.2 build. Issue #44. Branch `v02/q2b`. Base `915b5f5` (`release/v0.2`).
-No live run was made and no model was called. Every number below was measured in this track on the saved runs under `/Volumes/Mrigesh SSD/Book-Reel-scratch/`, or comes from the tests. The predicted effect (section 7) is an estimate, not a measurement.
+No live run was made and no model was called. Every number below was measured in this track on the saved runs under `<scratch>/`, or comes from the tests. The predicted effect (section 7) is an estimate, not a measurement.
 
 ## 1. The problem
 
@@ -55,7 +55,7 @@ The reader shows a speaker that the understanding does not name as "Someone" (`v
 
 ## 3. Evidence and method
 
-Script: `apps/agent-worker/scripts/calibrate-q2b.ts` (`npx tsx scripts/calibrate-q2b.ts --json out.json`). It makes no model call. It reads 11 saved runs that have an understanding, a plan, unit texts, accepted page specs and a judge panel: the 10 launch runs with a `judgments.json` (final-journey, gate2-flash-ci, gate2b-ci, gate2-m3u-local, gate1-flash-ci, p0-baseline, uab-flash-ci, uab-m3-local, ab-flash-old, ab-m3plan-flashpages) and acceptance run 8. Output of this run: `/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/q2b/calibration.md` and `calibration.json` (table D of that file has the in-reach counts of section 7).
+Script: `apps/agent-worker/scripts/calibrate-q2b.ts` (`npx tsx scripts/calibrate-q2b.ts --json out.json`). It makes no model call. It reads 11 saved runs that have an understanding, a plan, unit texts, accepted page specs and a judge panel: the 10 launch runs with a `judgments.json` (final-journey, gate2-flash-ci, gate2b-ci, gate2-m3u-local, gate1-flash-ci, p0-baseline, uab-flash-ci, uab-m3-local, ab-flash-old, ab-m3plan-flashpages) and acceptance run 8. Output of this run: `<scratch>/v02/q2b/calibration.md` and `calibration.json` (table D of that file has the in-reach counts of section 7).
 
 Page labels, as in T1 and the judge harness:
 

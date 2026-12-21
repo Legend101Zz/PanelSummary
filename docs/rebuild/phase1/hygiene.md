@@ -1,6 +1,6 @@
 # Phase 1 audit — repository hygiene, dead code, documentation, dependencies, dev stack
 
-- Repository: `/Volumes/Mrigesh SSD/Book-Reel`
+- Repository: `<repo>`
 - Branch: `product/harness-manga` at `a5e4fbc` (parent `47ea74d`, the `v2-architecture` head).
 - Date: 2026-09-25.
 - Mode: read-only. This audit changed no tracked file. It wrote only this report and scratch files.

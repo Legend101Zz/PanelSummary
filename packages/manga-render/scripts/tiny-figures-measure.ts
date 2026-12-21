@@ -1,6 +1,6 @@
 /**
  * Gate 2a (v0.3): measure the drawn size of every planned figure on judged pages.
- * Usage: npx tsx scripts/tiny-figures-measure.ts OUT.json
+ * Usage: SCRATCH_DIR=<dir> npx tsx scripts/tiny-figures-measure.ts OUT.json
  * Re-renders the saved judge page specs with the CURRENT renderer. Only the tuning books
  * and the v0.2 runs are read (never the sealed, gates, baseline or cheese folders).
  * Output: one row per planned figure: run, page, panel, shot, role, share of the panel height,
@@ -8,9 +8,10 @@
  */
 import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { renderPageDetailed } from "../src/index.js";
+import { scratchDir } from "./scratch-dir.js";
 
-const V2 = "/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/";
-const V3 = "/Volumes/Mrigesh SSD/Book-Reel-scratch/v03/gate1-tuning/";
+const V2 = scratchDir() + "/v02/";
+const V3 = scratchDir() + "/v03/gate1-tuning/";
 const RUNS = [
   ...["live/run2", "live/run3", "live/run4", "live/run5", "live/run6", "live/run8", "final-journey", "final-journey-2"].map((r) => V2 + r),
   ...["two-tale", "two-tale-1b", "justso", "justso-1b"].map((r) => V3 + r),

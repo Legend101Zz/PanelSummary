@@ -45,7 +45,7 @@ Many problems come from the closed vocabulary. The vocabulary had no moor, no di
 
 Every change has a test in `packages/manga-render/test/defects.test.ts`. The tests read the run-8 specs from `packages/manga-render/test/fixtures/defects/` (a compact copy of the 46 judged pages and their cast; it is not the T4 folder). I wrote each test first and saw it fail. After the fixes, I ran 10 mutants in a private `git archive` copy under the scratch folder. Each mutant switches one fix off. The tests killed all 10.
 
-Image folders (all on the SSD, scratch folder `/Volumes/Mrigesh SSD/Book-Reel-scratch/launch/t2-impl/render/`):
+Image folders (all on the SSD, scratch folder `<scratch>/launch/t2-impl/render/`):
 
 - `before/page-NN.png`: the run-8 pages, rendered with the `release/v0.1` code (version 0.3.0).
 - `page-NN.png`: the same pages, rendered with this branch.

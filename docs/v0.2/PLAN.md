@@ -32,7 +32,7 @@ Goal: every v0.2 issue closed (done, or moved to v0.3 with a written reason and 
 
 ## 2. Tracks
 
-Each track works in its own worktree on the SSD (`/Volumes/Mrigesh SSD/Book-Reel-worktrees/v02-<track>`),
+Each track works in its own worktree on the SSD (`<worktrees>/v02-<track>`),
 on its own branch (`v02/<track>`), with its own ports and database. A track lands by a pull request into
 `release/v0.2` with green CI and an independent review. Only the orchestrator merges.
 

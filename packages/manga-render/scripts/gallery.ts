@@ -6,7 +6,7 @@
  * Renders every Happy Prince fixture page to <out>/page-N.png (1000px wide),
  * one page at desktop size and at 390px (phone), a sheet of all layout
  * templates, and (with --debug) overlays of head circles and mouth anchors.
- * Output dir: $GALLERY_OUT or the session scratchpad.
+ * Output dir: $GALLERY_OUT, or <system temp>/manga-render/gallery.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -16,10 +16,10 @@ import { n, polyPath } from "../src/svg.js";
 import { BOOK, PAGES, PLAN } from "../test/fixtures/happy-prince.js";
 import { composePanel } from "../src/scene/index.js";
 import { estimateTextArea } from "../src/lettering/index.js";
+import { defaultOut } from "./scratch-dir.js";
 
 const OUT =
-  process.env.GALLERY_OUT ??
-  "/private/tmp/claude-501/-Users-comreton-Desktop/3b1640fe-8ce0-4ed7-b544-0b35ca3ba64d/scratchpad/render/gallery";
+  process.env.GALLERY_OUT ?? defaultOut("gallery");
 const debug = process.argv.includes("--debug");
 mkdirSync(OUT, { recursive: true });
 

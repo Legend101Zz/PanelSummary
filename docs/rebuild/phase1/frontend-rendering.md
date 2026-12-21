@@ -1,7 +1,7 @@
 # Phase 1 — Frontend journey and rendering system (truth audit)
 
 Scope: `frontend/app`, `frontend/components` (MangaReader, upload, generate/progress UI),
-`frontend/lib`, and the donor tree `/Volumes/Mrigesh SSD/ScrollStack-manga`.
+`frontend/lib`, and the donor tree `<ScrollStack-manga>`.
 Branch `product/harness-manga` at `a5e4fbc` (base `v2-architecture` @ `47ea74d`).
 Audit date 2026-09-25. Read-only: no tracked file changed (`git status --short` is empty
 after all runs).
@@ -11,7 +11,7 @@ Evidence labels:
 - **[Code]** Code-resolved: read in the current source, cited `file:line`.
 - **[Run]** Runtime-observed: this audit ran it. Scripts and screenshots are in the
   session scratchpad
-  `/private/tmp/claude-501/-Users-comreton-Desktop/3b1640fe-8ce0-4ed7-b544-0b35ca3ba64d/scratchpad/phase1/`
+  `<scratchpad>/phase1/`
   (`probe.ts`, `mock-api.mjs`, `shots.cjs`, `resume.cjs`, `shot-*.png`). That folder is
   temporary.
 - **[Doc]** Doc-claim, not verified.
@@ -353,7 +353,7 @@ The build ran in a copy so that Next could not rewrite the tracked `next-env.d.t
 
 ---
 
-## 8. Donor assessment (`/Volumes/Mrigesh SSD/ScrollStack-manga`)
+## 8. Donor assessment (`<ScrollStack-manga>`)
 
 | Donor part | What it is | Better base? |
 |---|---|---|

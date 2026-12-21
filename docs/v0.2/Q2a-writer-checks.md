@@ -86,7 +86,7 @@ Other warnings that have data (no class change):
 | `CAST_NOT_PLANNED` (renderer) | 14 | 57% | 30% | 6 | Fails P (57%) and L (27 points but under 60%). Stays a warning. |
 | `BLOCKAGE_LAYOUT` (renderer) | 2 | 100% | 13% | 0 | Fewer than 3 pages. |
 
-The full table of all codes (the 35 codes that fire on these pages, with old and new scopes) is in `/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/q2a/cal7.md` and `cal7.json` (per page: flags, details, judge kinds, means).
+The full table of all codes (the 35 codes that fire on these pages, with old and new scopes) is in `<scratch>/v02/q2a/cal7.md` and `cal7.json` (per page: flags, details, judge kinds, means).
 
 ## 5. Decisions
 
@@ -244,4 +244,4 @@ Read this with care.
 | `apps/agent-worker/src/goals/manga-page.ts` | New exported `pageIssues` (the list of checks), used by the goal and the script. No change in behavior. |
 | `apps/agent-worker/src/skills/manga-page/SKILL.md` | Skill 1.10.0. |
 | `apps/agent-worker/test/repair-once.test.ts` | 17 new tests. |
-| `/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/q2a/` | `cal7.json` and `cal7.md` (final run), `cal1` to `cal6` (earlier runs), `effect.py` (predicted rates), `union.py` (the union of the class). |
+| `<scratch>/v02/q2a/` | `cal7.json` and `cal7.md` (final run), `cal1` to `cal6` (earlier runs), `effect.py` (predicted rates), `union.py` (the union of the class). |

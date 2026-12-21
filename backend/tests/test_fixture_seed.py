@@ -11,7 +11,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import stat
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -502,44 +504,105 @@ def test_a_copy_of_a_pdf_with_extra_bytes_is_a_second_book_with_its_own_hash(see
         _drop(db_name)
 
 
-# The repository is public: no script may name a machine path (it would carry a person's folder name). Every file under
-# these two folders is scanned. A file may hold such a path only where it is a list of paths to REFUSE; each is named here
-# with its reason, and the test below fails when an entry no longer holds one (so the list cannot go stale).
-SCANNED_SCRIPT_DIRS = ("scripts", "apps/agent-worker/scripts")
-MACHINE_PATHS = (b"/Volumes/", b"/Users/")
-ALLOWED_MACHINE_PATHS = {
-    "scripts/fixtures/export_sample.py": "its FORBIDDEN tuple is the list of paths the sample export refuses to write",
+# The repository is public: no committed file may name a path on somebody's own computer (it would carry a person's
+# folder name). Every tracked text file is scanned, in every folder. The guard matches the general SHAPE of such a path,
+# never a real one, so it names nobody. A bare folder name with nothing after it (a list of folders to refuse, a regex) is
+# not a path and does not match. A file may keep a match only if it is listed in ALLOWED_MACHINE_PATHS with its reason; the
+# test below it fails when an entry no longer holds a match, so the list cannot go stale. No file needs an entry today.
+_START = rb"(?<![\w.-])"  # a path starts a word: "example.com/home/x/" is a web address, not a path
+MACHINE_PATH_SHAPES = {
+    "a user folder (macOS or Linux home)": re.compile(_START + rb"/Users/[A-Za-z0-9_]"),
+    "a mounted volume": re.compile(_START + rb"/Volumes/[A-Za-z0-9_]"),
+    "a Linux home folder": re.compile(_START + rb"/home/[A-Za-z0-9_][\w.-]*/"),
+    "a Windows user folder": re.compile(rb"[A-Za-z]:\\{1,2}Users\\{1,2}[A-Za-z0-9_]"),
+    "a scratch folder named after a user folder (the dashed form)": re.compile(rb"(?<=/)-Users-[A-Za-z0-9_]+-"),
+    "a machine's private temp folder": re.compile(_START + rb"/(?:private/(?:tmp|var)|var/folders)/[A-Za-z0-9_]"),
 }
+ALLOWED_MACHINE_PATHS: dict[str, str] = {}
+TEXT_SCAN_LIMIT = 8192  # a file with a NUL byte in its first bytes is binary and is skipped
 
 
-def _script_files(repo: Path):
-    for rel in SCANNED_SCRIPT_DIRS:
-        for root, dirs, files in os.walk(repo / rel):
-            dirs[:] = [d for d in dirs if d not in ("node_modules", "__pycache__")]
-            for name in files:
-                yield Path(root) / name
+def _tracked_files(repo: Path) -> list[str]:
+    """Every file git tracks, as repo-relative paths. Skips the test when there is no git checkout to ask."""
+    try:
+        done = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, check=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        pytest.skip("not a git checkout (or git is missing): there is no list of tracked files to scan")
+    return [name for name in done.stdout.decode("utf-8", "surrogateescape").split("\0") if name]
 
 
-def _holds_machine_path(path: Path) -> bool:
-    data = path.read_bytes()
-    return any(pattern in data for pattern in MACHINE_PATHS)
+def machine_path_hits(data: bytes) -> list[tuple[int, str]]:
+    """(line number, kind of path) for each line that names a machine path. Nothing of the path itself is returned."""
+    if b"\0" in data[:TEXT_SCAN_LIMIT]:
+        return []
+    hits: list[tuple[int, str]] = []
+    for number, line in enumerate(data.split(b"\n"), start=1):
+        for kind, shape in MACHINE_PATH_SHAPES.items():
+            if shape.search(line):
+                hits.append((number, kind))
+    return hits
 
 
-def test_every_scanned_script_folder_exists_and_holds_a_file():
+def _scan_tracked_files(repo: Path) -> tuple[int, dict[str, list[tuple[int, str]]]]:
+    scanned, found = 0, {}
+    for rel in _tracked_files(repo):
+        path = repo / rel
+        if path.is_symlink() or not path.is_file():
+            continue
+        scanned += 1
+        hits = machine_path_hits(path.read_bytes())
+        if hits:
+            found[rel] = hits
+    return scanned, found
+
+
+def test_the_shapes_catch_a_machine_path_and_only_that():
+    slash = "/"
+    made_up = {  # built here from parts, so this file holds none itself
+        "user": slash + "Users" + slash + "someone" + slash + "Desktop",
+        "volume": "Run it from " + slash + "Volumes" + slash + "Some Disk" + slash + "worktrees" + slash + "x",
+        "home": '"' + slash + "home" + slash + "someone" + slash + 'work"',
+        "windows": "C:" + chr(92) + "Users" + chr(92) + "someone" + chr(92) + "work",
+        "windows, doubled": "C:" + chr(92) * 2 + "Users" + chr(92) * 2 + "someone",
+        "dashed": "scratch" + slash + "-Users-someone-Desktop" + slash + "x",
+        "temp": slash + "private" + slash + "tmp" + slash + "abc" + slash + "out",
+    }
+    for name, text in made_up.items():
+        assert machine_path_hits(text.encode()), name
+    for harmless in (
+        "a bare folder name: " + slash + "Users" + slash,  # a list of folders to refuse, not a path
+        '("' + slash + "Users" + slash + '", "' + slash + "Volumes" + slash + '")',
+        slash + "Users" + slash + "<name>" + slash,  # a placeholder
+        "<worktree>" + slash + "docs",
+        "https://example.com" + slash + "home" + slash + "writing-2" + slash + "post",  # a web address
+        "Many-Users-of-the-site",
+    ):
+        assert machine_path_hits(harmless.encode()) == [], harmless
+    assert machine_path_hits(b"\0" + made_up["user"].encode()) == []  # binary: skipped
+
+
+def test_the_scan_reaches_every_kind_of_tracked_folder():
     repo = Path(__file__).resolve().parents[2]
-    for rel in SCANNED_SCRIPT_DIRS:
-        folder = repo / rel
-        assert folder.is_dir(), f"{rel} is scanned for machine paths but is not a folder: was it moved or mistyped?"
-        held = [name for _root, _dirs, names in os.walk(folder) for name in names]
-        assert held, f"{rel} is scanned for machine paths but holds no file"
+    tracked = _tracked_files(repo)
+    assert len(tracked) > 500, "git listed too few files: is the scan looking in the right place?"
+    for folder in ("docs/", "scripts/", "backend/", "frontend/", "packages/manga-render/scripts/"):
+        assert any(name.startswith(folder) for name in tracked), f"{folder} has no tracked file: was it moved?"
 
 
-def test_scripts_hold_no_machine_path():
+def test_no_committed_file_names_a_machine_path():
     repo = Path(__file__).resolve().parents[2]
-    files = list(_script_files(repo))
-    assert len(files) > 50, "the scan found too few files: is it looking in the right place?"
-    found = sorted(path.relative_to(repo).as_posix() for path in files if _holds_machine_path(path))
-    assert [rel for rel in found if rel not in ALLOWED_MACHINE_PATHS] == []
+    scanned, found = _scan_tracked_files(repo)
+    assert scanned > 500
+    unlisted = {rel: hits for rel, hits in found.items() if rel not in ALLOWED_MACHINE_PATHS}
+    lines = [f"  {rel}:{number}  ({kind})" for rel, hits in sorted(unlisted.items()) for number, kind in hits]
+    assert not unlisted, (
+        "These committed files name a path on somebody's own computer, and this repository is public:\n"
+        + "\n".join(lines)
+        + "\nFix each line: a file in this repository becomes its repo-relative path; the worktree becomes <worktree>/...; "
+        "any other folder becomes a neutral placeholder in angle brackets (<scratch>/..., <books dir>), the same word for the same "
+        "folder everywhere; in a script, read the folder from an argument or an environment variable and stop with a clear message "
+        "when it is missing. A bare folder name with nothing after it is not a path and needs no change."
+    )
 
 
 def test_the_machine_path_allow_list_is_not_stale():
@@ -547,4 +610,4 @@ def test_the_machine_path_allow_list_is_not_stale():
     for rel, reason in ALLOWED_MACHINE_PATHS.items():
         assert reason
         assert (repo / rel).is_file(), f"{rel} is allow-listed but gone"
-        assert _holds_machine_path(repo / rel), f"{rel} is allow-listed but holds no machine path: remove it from the list"
+        assert machine_path_hits((repo / rel).read_bytes()), f"{rel} is allow-listed but holds no machine path: remove it from the list"
