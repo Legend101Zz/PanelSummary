@@ -1,8 +1,12 @@
 // The pure parts of the look scripts' running (scripts/look/lib.mjs): which checks may run together, how a check's output is read,
 // the order of results that were measured side by side, and the line that stops a seed aimed at the wrong stack.
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error a plain .mjs module, not typed
-import { finalOf, nextStep, orderedPool, parseJobs, readResult, seedTargetProblem, summarize, summaryLine } from "../../scripts/look/lib.mjs";
+import { endGroup, finalOf, firstFailLine, nextStep, orderedPool, parseJobs, readResult, rerunPassLines, seedTargetProblem, stateAfter, summarize, summaryLine } from "../../scripts/look/lib.mjs";
 
 const check = (name: string, seed = "done", exclusive = false) => ({ name, seed, exclusive });
 
@@ -186,5 +190,117 @@ describe("summary", () => {
     expect(summarize([entry("shots", "PASS", 5, 0, 1), hard]).pass).toBe(false);
     expect(summarize([entry("shots", "FAIL", 5, 1, 1, { why: "x" })]).pass).toBe(false);
     expect(summarize([]).pass).toBe(false);
+  });
+});
+
+describe("a console error printed on its own lines", () => {
+  it("counts as one FAIL, and its indented lines are not read as results", () => {
+    const text = "ok   one\nFAIL 390-light: no console errors\n    1) A tree hydrated but some attributes\n       FAIL ok PASS inside the text\nSOME CHECKS FAILED\n";
+    expect(readResult(text, 1)).toMatchObject({ result: "FAIL", passed: 1, failed: 1 });
+    expect(firstFailLine(text, "x")).toBe("FAIL 390-light: no console errors");
+  });
+});
+
+describe("firstFailLine", () => {
+  it("takes the first FAIL line of a check's output, cut at 300 characters", () => {
+    expect(firstFailLine("ok   a\nFAIL b: the title is wrong\nFAIL c\nSOME CHECKS FAILED\n", "x")).toBe("FAIL b: the title is wrong");
+    expect(firstFailLine(`FAIL ${"y".repeat(500)}`, "x")).toHaveLength(300);
+  });
+  it("falls back to the first line that names an error, then to the reason", () => {
+    expect(firstFailLine("ok a\nbrowserContext.newPage: Target page, context or browser has been closed\n", "no result line")).toMatch(/^browserContext\.newPage/);
+    expect(firstFailLine("Error: boom\n   at x", "no result line")).toBe("Error: boom");
+    expect(firstFailLine("nothing useful\n", "no result line")).toBe("no result line");
+  });
+});
+
+describe("rerunPassLines", () => {
+  const entry = (name: string, result: string, extra = {}) => ({ name, result, passed: 1, failed: result === "PASS" ? 0 : 1, seconds: 1, why: "", ...extra });
+  it("says none when no check needed its lone rerun", () => {
+    expect(rerunPassLines([entry("shots", "PASS"), entry("reader", "PASS")])).toEqual(["rerun-passes: none"]);
+    expect(rerunPassLines([])).toEqual(["rerun-passes: none"]);
+  });
+  it("names each check that failed beside others and passed alone, with its first FAIL line underneath", () => {
+    const flaky = entry("shots", "FAIL", { firstFail: "FAIL 390-light: console error: hydration", again: entry("shots", "PASS") });
+    const flaky2 = entry("errors", "FAIL", { why: "no result line", again: entry("errors", "PASS") });
+    const lines = rerunPassLines([entry("shift", "PASS"), flaky, flaky2]);
+    expect(lines).toEqual(["rerun-passes: shots, errors", "  shots: FAIL 390-light: console error: hydration", "  errors: no result line"]);
+  });
+  it("leaves out a check that failed alone as well (that one is a plain FAIL)", () => {
+    const hard = entry("reader", "FAIL", { why: "x", again: entry("reader", "FAIL", { why: "x" }) });
+    expect(rerunPassLines([hard])).toEqual(["rerun-passes: none"]);
+  });
+  it("cuts a long first FAIL line at 300 characters", () => {
+    const flaky = entry("shots", "FAIL", { firstFail: "z".repeat(900), again: entry("shots", "PASS") });
+    expect(rerunPassLines([flaky])[1]).toBe(`  shots: ${"z".repeat(300)}`);
+  });
+  it("is part of the summary, apart from its lines, and does not change the verdict", () => {
+    const flaky = entry("shots", "FAIL", { firstFail: "FAIL a", again: entry("shots", "PASS") });
+    const s = summarize([entry("reader", "PASS"), flaky]);
+    expect(s.pass).toBe(true);
+    expect(s.rerunPasses).toEqual(["rerun-passes: shots", "  shots: FAIL a"]);
+    expect(summarize([entry("reader", "PASS")]).rerunPasses).toEqual(["rerun-passes: none"]);
+  });
+});
+
+describe("stateAfter", () => {
+  it("a check that leaves a state, and passed, leaves it", () => {
+    expect(stateAfter({ name: "shift", leaves: "done" }, "PASS", null)).toBe("done");
+  });
+  it("a check that leaves a state but failed or was killed leaves the state unknown, so the next check and the end reseed", () => {
+    expect(stateAfter({ name: "shift", leaves: "done" }, "FAIL", "done")).toBeNull();
+    expect(stateAfter({ name: "shift", leaves: "done" }, "FAIL", null)).toBeNull();
+  });
+  it("a check that leaves nothing in particular keeps the state as it was", () => {
+    expect(stateAfter({ name: "shots" }, "PASS", "done")).toBe("done");
+    expect(stateAfter({ name: "shots" }, "FAIL", "done")).toBe("done");
+    expect(stateAfter({ name: "shots" }, "PASS", null)).toBeNull();
+  });
+});
+
+describe("endGroup", { timeout: 30_000 }, () => {
+  const root = mkdtempSync(join(tmpdir(), "look-endgroup-"));
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const until = async (fn: () => boolean) => {
+    for (let i = 0; i < 100 && !fn(); i++) await wait(50);
+  };
+  it("asks first, so the child can end what it started, and does not kill when it answers", async () => {
+    const mark = join(root, "asked");
+    const child = spawn("sh", ["-c", `trap 'echo asked > "${mark}"; exit 0' TERM; while :; do sleep 0.1; done`], { detached: true, stdio: "ignore" });
+    await until(() => child.pid !== undefined);
+    await wait(300); // the trap is set
+    const started = Date.now();
+    await endGroup(child, 5000);
+    expect(existsSync(mark)).toBe(true);
+    expect(readFileSync(mark, "utf8")).toBe("asked\n");
+    expect(Date.now() - started).toBeLessThan(4000);
+    expect(alive(child.pid as number)).toBe(false);
+  });
+  it("kills the whole group after the grace when the child ignores the request", async () => {
+    const pids = join(root, "pids");
+    const child = spawn("sh", ["-c", `trap '' TERM; sleep 60 & echo $! > "${pids}"; wait`], { detached: true, stdio: "ignore" });
+    await until(() => existsSync(pids));
+    await wait(200);
+    const sleeper = Number(readFileSync(pids, "utf8").trim());
+    expect(alive(sleeper)).toBe(true);
+    await endGroup(child, 400);
+    await until(() => !alive(sleeper));
+    expect(alive(sleeper)).toBe(false);
+    expect(alive(child.pid as number)).toBe(false);
+  });
+  it("does nothing to a child that has already ended", async () => {
+    const child = spawn("sh", ["-c", "exit 0"], { detached: true, stdio: "ignore" });
+    await new Promise((r) => child.once("close", r));
+    await endGroup(child, 100);
+  });
+  it("tidies up", () => {
+    rmSync(root, { recursive: true, force: true });
   });
 });

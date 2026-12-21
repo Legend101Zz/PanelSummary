@@ -1,12 +1,14 @@
 // The look scripts' seed call (scripts/look/kit.mjs `seedFixture`): a limit for each try, one more try with a printed line, a plain failure
 // after the second, and no seed at all when the script is aimed at another stack without its database. The seed program is replaced by a
 // small shell script in a temporary folder, so no database is touched.
+import { spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error a plain .mjs module, not typed
-import { cleanSeedEnv, seedFixture } from "../../scripts/look/kit.mjs";
+import { cleanSeedEnv, endSeeds, errorBlock, errorText, seedFixture } from "../../scripts/look/kit.mjs";
 
 const roots: string[] = [];
 /** A fake repo root whose seed program is `body` (a shell script). The script gets the seed's arguments and environment. */
@@ -90,5 +92,129 @@ describe("seedFixture", () => {
 describe("cleanSeedEnv", () => {
   it("leaves SEED_MONGODB_URL out when it is not set", () => {
     expect(Object.keys(cleanSeedEnv({ PATH: "/p", HOME: "/h", SEED_BOOKS_DIR: "/b" }))).not.toContain("SEED_MONGODB_URL");
+  });
+});
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const pidsOf = (root: string) => {
+  const f = join(root, "apps/agent-worker/node_modules/.bin/tsx.pids");
+  return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map(Number) : [];
+};
+const untilPids = async (root: string, n = 2) => {
+  for (let i = 0; i < 200 && pidsOf(root).length < n; i++) await wait(50);
+  expect(pidsOf(root).length).toBeGreaterThanOrEqual(n);
+};
+const untilDead = async (pids: number[]) => {
+  for (let i = 0; i < 100 && pids.some(alive); i++) await wait(50);
+  for (const pid of pids) expect(alive(pid)).toBe(false);
+};
+const HUNG = `echo $$ >> "$0.pids"; sleep 60 & echo $! >> "$0.pids"; wait`;
+const env = () => ({ PATH: process.env.PATH, HOME: "/h", SEED_BOOKS_DIR: "/b" });
+
+describe("a seed in flight is ended with the script that started it", { timeout: 30_000 }, () => {
+  it("endSeeds ends a seed in flight with everything it started, and the seed does not try again", async () => {
+    const root = fakeRoot(HUNG);
+    const q = quiet();
+    const run = seedFixture(root, ["--state", "done"], { label: "done", limitMs: 30_000, env: env(), log: q.log });
+    const outcome = run.then(() => "passed", (e: Error) => e.message);
+    await untilPids(root);
+    const pids = pidsOf(root);
+    await endSeeds();
+    expect(await outcome).toMatch(/the seed \(done\) was stopped/);
+    expect(q.lines).toEqual([]); // no "trying once more"
+    await untilDead(pids);
+    expect(pidsOf(root)).toEqual(pids); // no second try was started
+  });
+
+  it("a seed started after endSeeds runs as usual (the last seed of a run)", async () => {
+    await endSeeds();
+    const root = fakeRoot("exit 0");
+    await seedFixture(root, ["--state", "done"], { env: env(), log: () => {} });
+  });
+
+  const runner = (root: string, tail: string) => {
+    const file = join(root, "runner.mjs");
+    writeFileSync(
+      file,
+      `import { seedFixture } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "../scripts/look/kit.mjs")).href)};
+seedFixture(${JSON.stringify(root)}, ["--state", "done"], { env: { PATH: process.env.PATH, HOME: "/h", SEED_BOOKS_DIR: "/b" }, limitMs: 60000, log() {} }).catch(() => {});
+${tail}`,
+    );
+    return file;
+  };
+
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    it(`a script stopped by ${signal} leaves no seed running`, async () => {
+      const root = fakeRoot(HUNG);
+      const child = spawn(process.execPath, [runner(root, "setInterval(() => {}, 1000);")], { stdio: "ignore" });
+      const closed = new Promise<[number | null, string | null]>((r) => child.once("close", (code, sig) => r([code, sig])));
+      await untilPids(root);
+      const pids = pidsOf(root);
+      child.kill(signal);
+      const [code, sig] = await closed;
+      expect(code === 128 + { SIGINT: 2, SIGTERM: 15, SIGHUP: 1 }[signal] || sig === signal).toBe(true); // it still ends the way the signal says
+      await untilDead(pids);
+    });
+  }
+
+  it("a script that exits on its own leaves no seed running", async () => {
+    const root = fakeRoot(HUNG);
+    const child = spawn(process.execPath, [runner(root, "setTimeout(() => process.exit(0), 1500);")], { stdio: "ignore" });
+    await untilPids(root);
+    const pids = pidsOf(root);
+    await new Promise((r) => child.once("close", r));
+    await untilDead(pids);
+  });
+
+  it("a script with its own handler for the signal keeps running its handler (the seed is ended, the exit is the script's)", async () => {
+    const root = fakeRoot(HUNG);
+    const tail = `process.on("SIGTERM", () => { setTimeout(() => process.exit(7), 300); }); setInterval(() => {}, 1000);`;
+    const child = spawn(process.execPath, [runner(root, tail)], { stdio: "ignore" });
+    const closed = new Promise<number | null>((r) => child.once("close", (code) => r(code)));
+    await untilPids(root);
+    const pids = pidsOf(root);
+    child.kill("SIGTERM");
+    expect(await closed).toBe(7);
+    await untilDead(pids);
+  });
+});
+
+describe("errorText and errorBlock", () => {
+  it("print a console error whole, up to 2000 characters, and say what was cut", () => {
+    const long = "x".repeat(2500);
+    expect(errorText("short")).toBe("short");
+    expect(errorText(long)).toHaveLength(2000 + " ... (500 more characters not shown)".length);
+    expect(errorText(long).startsWith("x".repeat(2000))).toBe(true);
+    expect(errorText(long)).toMatch(/\(500 more characters not shown\)$/);
+    expect(errorText("y".repeat(2000))).toHaveLength(2000);
+  });
+  it("keeps the whole hydration text, with the attribute's name", () => {
+    const msg = `A tree hydrated but some attributes of the server rendered HTML didn't match the client properties. ${"- data-attribute-name=\"x\" ".repeat(20)}`;
+    expect(errorText(msg)).toContain("data-attribute-name");
+    expect(errorText(msg)).toBe(msg);
+  });
+  it("puts each error on its own lines, indented, so no result line is mistaken for one", () => {
+    expect(errorBlock([])).toBe("");
+    const block = errorBlock(["first", "second\nline two"]);
+    expect(block.startsWith("\n")).toBe(true);
+    const lines = block.split("\n").slice(1);
+    expect(lines).toHaveLength(3);
+    for (const l of lines) expect(l).toMatch(/^ {4}/);
+    expect(lines[0]).toContain("first");
+    expect(lines[2]).toContain("line two");
+  });
+  it("shows the first five errors and counts the rest", () => {
+    const block = errorBlock(Array.from({ length: 8 }, (_, i) => `e${i}`));
+    expect(block).toContain("e4");
+    expect(block).not.toContain("e5");
+    expect(block).toMatch(/3 more console errors/);
   });
 });

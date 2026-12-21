@@ -136,6 +136,61 @@ export function summaryLine(entry) {
   return `${base} (${entry.why || "failed"}) | run again alone: ${a.result} ${a.passed} passed ${a.failed} failed ${seconds(a)}${a.result === "FAIL" && a.why ? ` (${a.why})` : ""}`;
 }
 
+/** The first line of a failed check's output that says why: a FAIL line, else a line that names an error (`Error: ...`, `browserContext.newPage: ...`), else `why`. Cut at 300 characters. */
+export function firstFailLine(text, why = "", limit = 300) {
+  const lines = String(text).split("\n").map((l) => l.replace(/\s+$/, ""));
+  const line = lines.find((l) => /^FAIL\b/.test(l)) ?? lines.find((l) => /^\S*(Error|Exception)\b|^[\w$]+\.[\w$]+: /.test(l)) ?? why;
+  return String(line).slice(0, limit);
+}
+
+/**
+ * The line, always printed directly before the last line of a run: the checks that failed beside others and passed when run alone
+ * (`rerun-passes: shots, errors`, or `rerun-passes: none`), each with its first FAIL line underneath (cut at 300 characters).
+ * Such a check does not fail the run, but it is a finding to look into: something in it depends on the load.
+ */
+export function rerunPassLines(entries) {
+  const flaky = entries.filter((e) => e.again && e.again.result === "PASS");
+  if (!flaky.length) return ["rerun-passes: none"];
+  return [`rerun-passes: ${flaky.map((e) => e.name).join(", ")}`, ...flaky.map((e) => `  ${e.name}: ${String(e.firstFail || e.why || "failed").slice(0, 300)}`)];
+}
+
+/** The state the database is in after a check ended: what the check leaves, but only when it passed; unknown (null) when it did not. */
+export function stateAfter(check, result, before) {
+  if (check.leaves) return result === "PASS" ? check.leaves : null;
+  return before;
+}
+
+/**
+ * Ends a check's process group the polite way first: SIGTERM, so the script can end what it started (a seed in its own group), then
+ * SIGKILL for whatever is left after `graceMs`. Only the group of a child this script started. Resolves when that is done.
+ */
+export async function endGroup(child, graceMs = 3000) {
+  const send = (signal) => {
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      try {
+        child.kill(signal);
+      } catch {}
+    }
+  };
+  const over = () => child.exitCode !== null || child.signalCode !== null;
+  if (over()) return;
+  send("SIGTERM");
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, graceMs);
+    child.once("close", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    if (over()) {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
+  send("SIGKILL"); // whatever of the group is left (a no-op when the group is gone)
+}
+
 /** The whole summary: a line per check in the order of `entries`, the reruns listed, and the verdict. */
 export function summarize(entries) {
   const lines = entries.map(summaryLine);
@@ -143,5 +198,5 @@ export function summarize(entries) {
   if (reruns.length)
     lines.push(`run again alone (${reruns.length}): ${reruns.map((e) => `${e.name} (${e.result} with others, ${e.again.result} alone)`).join(", ")}`);
   const pass = entries.length > 0 && entries.every((e) => finalOf(e).result === "PASS");
-  return { lines, pass };
+  return { lines, pass, rerunPasses: rerunPassLines(entries) };
 }

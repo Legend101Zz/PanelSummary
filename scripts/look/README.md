@@ -168,6 +168,8 @@ for p in 3100 8000 8788 27018; do lsof -ti:$p -sTCP:LISTEN || echo "$p free"; do
 Run them from the repository root. Most read `LOOK_URL` (default `http://localhost:3100`), `LOOK_API`
 (default `http://localhost:8000`) and `LOOK_OUT` (where screenshots go). Each ends with a count of failed
 checks. PASS means every check held and zero writes were attempted. Any FAIL line makes the script exit with 1.
+A console error that fails a check is printed whole (up to 2,000 characters, with a note of how many more were not shown), on its own
+indented lines under the FAIL line, so a hydration error keeps the name of the attribute that differs (`errorBlock` in `kit.mjs`).
 
 | Script | What it checks | How to run (seed this state first) |
 |---|---|---|
@@ -202,9 +204,9 @@ book row, the height of the hero's `.top`.
 The book page has six states, and they come from three seeds that the script runs itself: `done --with-visitor-books` (partial, not
 drawn, private, stopped, and every page that needs no state), `complete` (finished) and `drawing`. `SEED_BOOKS_DIR` must be set (or pass
 `--no-reseed`, which measures what is seeded now: only the rows of the `done --with-visitor-books` seed). It ends by seeding plain `done`.
-The script gives the seed a clean environment (only `SEED_BOOKS_DIR`, `PATH` and `HOME`): the seed reads `SEED_BOOKS_DIR`,
-`SEED_MONGODB_URL` and `SEED_DB_NAME` and nothing else, and the stack's own `PANELSUMMARY_*`, `DB_NAME` and `MONGODB_URL` have no
-business in it. However the run ends (a failed seed, an interrupt with SIGINT or SIGTERM), it seeds plain `done` last. The 800 ms rows are the real test: with a fast API the answer may land before the first paint, so a row at 0 ms can pass today and still jump on another run. `--jobs N` (1 to 8, default 4) measures up to N rows at the same time, each in its own browser contexts (at most N pages open at once).
+The script gives the seed a clean environment: `SEED_BOOKS_DIR`, `SEED_MONGODB_URL` (only when it is set), `PATH`, `HOME`, `TMPDIR` (only
+when it is set) and `_ZO_DOCTOR`. It never passes `SEED_DB_NAME` (the seed's own name for the database stays), and the stack's own
+`PANELSUMMARY_*`, `DB_NAME` and `MONGODB_URL` have no business in it. However the run ends (a failed seed, an interrupt with SIGINT or SIGTERM), it seeds plain `done` last. The 800 ms rows are the real test: with a fast API the answer may land before the first paint, so a row at 0 ms can pass today and still jump on another run. `--jobs N` (1 to 8, default 4) measures up to N rows at the same time, each in its own browser contexts (at most N pages open at once).
 The rows still print, and go into `--json`, in the order of `--jobs 1`, and each is measured exactly as with `--jobs 1`: the same two loads,
 the same settle time, the same limits. Seeding, the safety part and the skeleton rows never overlap a reseed: the next seed starts when
 every row of the group is done. If this Mac is so busy that a row only fails with `--jobs 4`, run it with `--jobs 1`: a fast check that
@@ -242,15 +244,22 @@ press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped
   A read-only check can fail when it runs beside others on a busy Mac: on this one, in runs of twelve reading checks with other work going on
   (the other stack's checks too), `--jobs 2` and `--jobs 3` each gave one to three such failures (a hydration warning in `shots`, a browser that
   closed under `reader`, a reset API connection and a 404 page read before the person was known in `errors`), and every one passed when
-  run again alone. That is what the rerun rule below is for: such a run still ends `pass`, with the reruns listed and their time spent.
+  run again alone. That is what the rerun rule below is for: such a run still ends `pass`, with the reruns listed, their time spent, and the
+  `rerun-passes` line (see below) naming each one.
   **Use `--jobs 1` (one check at a time) when the Mac is busy with other work, for example when the other stack is running its own
   checks on the same Mac.**
 - **The result of each check.** Each has a time limit (12 to 60 minutes); a check still running then is killed and is a FAIL. Its output goes to
   `<out>/<name>.txt` and is read for its result line. A check that printed no result line, or ran zero checks, or exited with another code
   than 0, is a FAIL. The summary has one line for each check: name, result, number of checks passed and failed, seconds.
 - **A failure beside others.** A check that fails while others were running is run once more, alone. Its summary line says both results, and
-  the summary lists such reruns. It counts as a FAIL only if it fails alone too.
-- **The end.** The run always ends on the plain `done` seed (also after a signal), and its last line is `RUN-SET END pass` or
+  the summary lists such reruns. It counts as a FAIL only if it fails alone too. Directly before the last line the run always prints one
+  line, `rerun-passes: none` or for example `rerun-passes: shots, errors`, and under each name that check's first FAIL line (cut at 300
+  characters). **A check that is named there is a finding to look into before a merge, not noise:** it failed under load and passed alone,
+  so something in it, or in the page it reads, depends on timing. The same check named in two runs in a row counts as a fault of the page
+  or of the check, to be fixed.
+- **The end.** The run always ends on the plain `done` seed (also after a signal; a check that is stopped is asked to end first, and the seeds
+  it started are ended with it, so no seed is left running when the last one starts; the database counts as being on `done` after `shift` only
+  when `shift` passed), and its last line is `RUN-SET END pass` or
   `RUN-SET END fail`. The exit code is 1 on any FAIL. Each check keeps its own abort rule for requests that write, so nothing here writes
   through the app.
 

@@ -33,6 +33,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { errorBlock } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -227,7 +228,7 @@ async function checkState(page, errors, tag, theme, w, expect, file) {
   }
   const ring = await focusRing(page, "main a[class*='primary'], main button[class*='primary']");
   check(ring.match && ring.width === "3px" && ring.style === "solid" && ring.offset === "3px" && ring.color === FOCUS[theme], `${tag}: the focus ring of the orange control is 3 px solid, offset 3 px, the focus colour (${ring.width} ${ring.style} ${ring.offset} ${ring.color})`);
-  check(errors.length === 0, `${tag}: no console errors${errors.length ? " (" + errors.slice(0, 2).join(" / ") + ")" : ""}`);
+  check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
   return m;
 }
 
@@ -425,7 +426,7 @@ async function loadingCase({ name, w, h, theme, reduced, show, done, expectH1, a
       check(!before.busy || !after.busy, `${tag}: the real screen arrived`);
       info(`${tag}: layout jump: first block "${before.firstText}" top ${Math.round(before.firstTop)} -> "${after.firstText}" ${Math.round(after.firstTop)} (${dTop >= 0 ? "+" : ""}${Math.round(dTop)} px), left ${Math.round(before.firstLeft)} -> ${Math.round(after.firstLeft)}; main top ${Math.round(before.mainTop)} -> ${Math.round(after.mainTop)}, main width ${Math.round(before.mainWidth)} -> ${Math.round(after.mainWidth)}; page height ${before.pageHeight} -> ${after.pageHeight}`);
     }
-    check(errors.length === 0, `${tag}: no console errors${errors.length ? " (" + errors.slice(0, 2).join(" / ") + ")" : ""}`);
+    check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
   } catch (e) {
     fail(`${tag}: ${String(e).slice(0, 300)}`);
   } finally {

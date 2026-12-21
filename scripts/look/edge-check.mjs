@@ -39,6 +39,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
+import { errorBlock } from "./kit.mjs";
 import { seedTargetProblem } from "./lib.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -532,7 +533,7 @@ for (const [w, h] of [
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
 
-  check(errors.length === 0, `${w} no page errors ${errors.join(" | ")}`);
+  check(errors.length === 0, `${w} no page errors${errorBlock(errors)}`);
   await ctx.close();
 }
 await browser.close();

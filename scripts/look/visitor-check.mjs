@@ -33,7 +33,7 @@ import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { HAPPY, PRIVATE_TITLE, STOPPED_TITLE, audit, focusInChecks, lookChecks, pageLiveChecks, pageText, readStack, shelfChecks, stackProblem } from "./kit.mjs";
+import { HAPPY, PRIVATE_TITLE, STOPPED_TITLE, audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, readStack, shelfChecks, stackProblem } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -356,7 +356,7 @@ for (const who of ["guest", "member"]) {
       await checkLook(page, "main", t("/upload"));
       await shot(page, `upload-${sz}`);
 
-      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
       await ctx.close();
     }
   }
@@ -445,7 +445,7 @@ for (const [w, h] of SIZES) {
     await page.waitForTimeout(500);
     checkAll(await pageLiveChecks(page, t("after Esc")));
 
-    check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+    check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
     await ctx.close();
   }
 }

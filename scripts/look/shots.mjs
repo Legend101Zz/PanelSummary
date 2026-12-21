@@ -41,7 +41,7 @@ import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { shelfChecks } from "./kit.mjs";
+import { errorBlock, shelfChecks } from "./kit.mjs";
 
 // ids of the fixture (seed-fixture.ts): not secrets, stable across reseeds
 const HAPPY = "1299c0bd0f84fc7722eeb820"; // the Happy Prince book: has an edition (seed --state done or complete)
@@ -320,9 +320,9 @@ for (const theme of ["light", "dark"]) {
     const page = await ctx.newPage();
     const errors = [];
     errorsOf.set(page, errors);
-    page.on("pageerror", (e) => errors.push(`page error: ${String(e).slice(0, 120)}`));
+    page.on("pageerror", (e) => errors.push(`page error: ${e}`));
     page.on("console", (m) => {
-      if (m.type() === "error" && !/Failed to load resource|404/.test(m.text())) errors.push(`console error: ${m.text().slice(0, 120)}`);
+      if (m.type() === "error" && !/Failed to load resource|404/.test(m.text())) errors.push(`console error: ${m.text()}`);
     });
     const common = { tag, theme };
 
@@ -395,7 +395,7 @@ for (const theme of ["light", "dark"]) {
         });
       }
     }
-    for (const e of errorsOf.get(page)) fail(`${tag}: ${e}`);
+    for (const e of errorsOf.get(page)) fail(`${tag}:${errorBlock([e])}`);
     await ctx.close();
   }
 }

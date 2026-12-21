@@ -14,6 +14,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { errorText } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const out = process.argv[2];
@@ -110,7 +111,7 @@ for (const theme of ["light", "dark"]) {
       } catch {}
     }, theme);
     const page = await ctx.newPage();
-    page.on("pageerror", (e) => problems.push(`${tag}: page error ${String(e).slice(0, 120)}`));
+    page.on("pageerror", (e) => problems.push(`${tag}: page error ${errorText(e)}`));
 
     await shot(page, "shelf", tag, "/", { ready: "[data-vol]" });
     // a click that only opens the dialog (no request); never any button inside it
