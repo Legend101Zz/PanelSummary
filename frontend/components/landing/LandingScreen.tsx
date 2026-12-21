@@ -218,9 +218,10 @@ type Sample = ReturnType<typeof useSample>;
  * copy's reader, and when there is no copy there is no control at all: never a button that could send a POST.
  */
 export function SampleButton({ sample }: { sample: Sample }) {
-  // while we ask who this is, the place is an empty box with nothing in it. The stylesheet gives it the maker's button height (a medium
-  // button is 48 px) for the remembered maker view only: a guest or a member has no such button, so for them it takes no room.
-  // The same box is held for every view while GET /samples has not answered (the held class: the size comes from that request, not from the view).
+  // while we ask who this is, the place is an empty box with nothing in it. The stylesheet gives it the button's height (a medium button is
+  // 48 px) for the remembered maker view. A guest or a member gets a "Read a sample" link only when there is a public copy, which the view
+  // cannot know, so for them the box takes room only while that request says there may be one: for every view while GET /samples has not
+  // answered, and while /auth/me is asking once it gave a public copy (the held class, sampleRoomHeld: the size comes from the request).
   if (sample.mode === "none") {
     return sample.asking || sample.held ? <div aria-hidden="true" className={cx(styles.sampleRoom, sample.held && styles.sampleHeld)} data-reserve="sample" /> : null;
   }

@@ -241,6 +241,10 @@ export const ESTIMATE_TAB_CHOICE = "Estimate for your choice";
  * of a real estimate come to), they are never shown or read, and they are not an estimate of anything.
  */
 export const ESTIMATE_HOLD_LINES = { pages: "00 to 00 pages", firstPage: "0 to 0 min", total: "0 to 00 min", cost: "0.00 to 0.00" };
+/** Under Generate on a book over the limit, before a choice: what still works, around its two links (to /upload and to the shelf). */
+export const WHOLE_BLOCKED_SOFT = { lead: "You can still read the PDF here. ", add: "Add a shorter book", or: " or go back to ", shelf: "My shelf", end: "." };
+/** What a loading view says to a screen reader (its one `<p role="status" className="sr-only">`) when it names nothing more. */
+export const LOADING = "Loading";
 export const ESTIMATE_HOLD_BASIS = "Estimate at MiniMax-M3 rates, not a bill.";
 
 // ---------------------------------------------------------------------------

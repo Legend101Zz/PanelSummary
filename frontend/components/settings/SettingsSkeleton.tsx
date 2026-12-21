@@ -1,4 +1,5 @@
 import { Skeleton, cx } from "@/components/ui";
+import { LOADING } from "@/lib/words";
 import styles from "./settings.module.css";
 
 /** The shape of a chapter: a label and its rows, in a card as tall as the chapter it stands for (the stylesheet holds the height). */
@@ -23,7 +24,7 @@ export function SettingsSkeleton() {
   return (
     <main id="main" className={styles.main} aria-busy="true" data-skeleton="settings">
       <p role="status" className="sr-only">
-        Loading
+        {LOADING}
       </p>
       <div className={styles.top}>
         <h1 className={styles.h1}>Settings</h1>

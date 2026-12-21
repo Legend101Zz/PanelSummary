@@ -18,7 +18,8 @@
 :global(html[data-view="member"]) .makeRoom { min-height: var(--make-member); }
 :global(html[data-view="maker"]) .makeRoom { min-height: 0; }
 :global(html[data-view="maker"]) .makeRoomZone { display: block; }
-/* "Read a sample" while /auth/me is unanswered: the maker's button is 48 px high (measured), the guest's and the member's view has none here. */
+/* "Read a sample" while /auth/me is unanswered: the maker's button is 48 px high (measured). A guest's or a member's view has a link here
+   only when a public copy exists, which the view cannot know: for them the room is held by the request instead (.sampleHeld). */
 .sampleRoom { display: none; }
 /* held for every view while GET /samples has not answered (and while /auth/me is asking, once it gave a public copy): the size comes from the server request, not from the remembered view */
 .sampleRoom.sampleHeld { display: block; min-height: 48px; }

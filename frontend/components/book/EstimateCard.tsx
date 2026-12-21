@@ -2,7 +2,7 @@
 
 import { Fragment, useRef, type ReactNode } from "react";
 import type { BookDetail, EditionScope, Preflight } from "@/lib/api";
-import { ESTIMATE_HOLD_BASIS, ESTIMATE_HOLD_LINES, ESTIMATE_PICK, ESTIMATE_TAB, ESTIMATE_TAB_CHOICE, estimateRows, preflightLines } from "@/lib/words";
+import { ESTIMATE_HOLD_BASIS, ESTIMATE_HOLD_LINES, ESTIMATE_PICK, ESTIMATE_TAB, ESTIMATE_TAB_CHOICE, WHOLE_BLOCKED_SOFT, estimateRows, preflightLines } from "@/lib/words";
 import { Button, EstimatePanel, Notice, ProblemIcon, Skeleton, TextLink, UploadIcon, formatCount } from "@/components/ui";
 import { drawsLine } from "./bookLogic";
 import { START_NOTE_ID, type StartNote } from "./startCheck";
@@ -153,7 +153,11 @@ export function EstimateCard({
   if (wholeBlocked && !scoped)
     below.push(
       <p key="soft" className={styles.soft}>
-        You can still read the PDF here. <TextLink href="/upload">Add a shorter book</TextLink> or go back to <TextLink href="/">My shelf</TextLink>.
+        {WHOLE_BLOCKED_SOFT.lead}
+        <TextLink href="/upload">{WHOLE_BLOCKED_SOFT.add}</TextLink>
+        {WHOLE_BLOCKED_SOFT.or}
+        <TextLink href="/">{WHOLE_BLOCKED_SOFT.shelf}</TextLink>
+        {WHOLE_BLOCKED_SOFT.end}
       </p>,
     );
   if (refusalNote) below.push(<Fragment key="refusal">{refusalNote}</Fragment>);
