@@ -19,7 +19,7 @@
 // exceptions are the ones README.md lists ("The safety rule"; `upload-send` is the one that lets the upload through, and runs only when
 // named). The second stack: set LOOK_URL, LOOK_API and SEED_MONGODB_URL (README.md).
 import { spawn } from "node:child_process";
-import { createWriteStream, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -127,19 +127,19 @@ function runCheck(check, { rerun }) {
     const pictures = join(OUT, "pictures", check.name);
     mkdirSync(pictures, { recursive: true });
     const args = check.args.map((a) => a.replace("{out}", pictures));
-    const stream = createWriteStream(file);
+    // The child writes straight into the file: a pipe would lose the end of what a script prints just before it calls process.exit().
+    const fd = openSync(file, "w");
     const started = Date.now();
     const child = spawn(process.execPath, [join("scripts/look", args[0]), ...args.slice(1)], {
       cwd: ROOT,
       env: { ...process.env, LOOK_OUT: pictures, _ZO_DOCTOR: "0" },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", fd, fd],
       detached: true,
     });
+    closeSync(fd);
     const record = { child, check, overlap: running.size > 0 };
     for (const other of running.values()) other.overlap = true;
     running.set(check.name, record);
-    child.stdout.pipe(stream, { end: false });
-    child.stderr.pipe(stream, { end: false });
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -150,12 +150,11 @@ function runCheck(check, { rerun }) {
       running.delete(check.name);
       const seconds = (Date.now() - started) / 1000;
       const note = spawnError ? `could not start: ${spawnError}` : timedOut ? `killed: still running after ${Math.round(check.limit / 1000)} s` : signal ? `killed by ${signal}` : `exit code ${code}`;
-      stream.end(`\n[run-set] ${note} after ${Math.round(seconds)} s\n`, () => {
-        const text = readFileSync(file, "utf8");
-        let read = readResult(text, spawnError || timedOut || signal ? 1 : code);
-        if (timedOut || signal || spawnError) read = { ...read, result: "FAIL", why: note };
-        done({ name: check.name, ...read, seconds, overlap: record.overlap, file });
-      });
+      appendFileSync(file, `\n[run-set] ${note} after ${Math.round(seconds)} s\n`);
+      const text = readFileSync(file, "utf8");
+      let read = readResult(text, spawnError || timedOut || signal ? 1 : code);
+      if (timedOut || signal || spawnError) read = { ...read, result: "FAIL", why: note };
+      done({ name: check.name, ...read, seconds, overlap: record.overlap, file });
     };
     child.on("error", (e) => finish(null, null, e.message));
     child.on("close", (code, signal) => finish(code, signal, null));
