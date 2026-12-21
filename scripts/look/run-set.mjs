@@ -71,6 +71,8 @@ export const CHECKS = [
   { name: "settings", args: ["settings-check.mjs", "settings"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "errors", args: ["errors-check.mjs", "errors"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "visitor", args: ["visitor-check.mjs", "--out", "{out}"], seed: "visitor", exclusive: false, limit: 20 * MIN },
+  // fails by design until the night lamp, the wall and the key hints land (Tasks 13 to 15): runs only when named, until a later task turns it on
+  { name: "shelf", args: ["shelf-check.mjs", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN, optional: true },
   { name: "upload-send", args: ["upload-check.mjs", "upload-send", "--upload"], seed: "done", exclusive: true, writes: true, limit: 20 * MIN, optional: true },
 ];
 

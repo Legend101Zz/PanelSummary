@@ -11,7 +11,7 @@ import styles from "./stand.module.css";
 /** The night lamp over the stand. Drawn only when --app-lampdisp is block (dark). */
 function Lamp() {
   return (
-    <svg aria-hidden="true" focusable="false" width="120" height="90" viewBox="0 0 120 90" className={styles.lamp}>
+    <svg aria-hidden="true" focusable="false" width="120" height="90" viewBox="0 0 120 90" className={styles.lamp} data-lamp="">
       <path d="M60 0 V26" className={styles.lampCord} />
       <path d="M38 50 L48 26 H72 L82 50 Z" className={styles.lampShade} />
       <ellipse cx="60" cy="54" rx="10" ry="6" className={styles.lampBulb} />
@@ -41,7 +41,7 @@ export function Plank() {
 /** "01 Made by you" on its plate, at the frame's padding. The title is "Public manga" on the stand a reader sees. */
 export function ShelfLabel({ id, number = "01", loading = false, title = "Made by you" }: { id?: string; number?: string; loading?: boolean; title?: string }) {
   return (
-    <div className={loading ? styles.skLabel : styles.labelWrap}>
+    <div className={loading ? styles.skLabel : styles.labelWrap} data-plate="">
       <ChapterLabel number={number} id={id} size={loading ? 18 : 22}>
         {title}
       </ChapterLabel>

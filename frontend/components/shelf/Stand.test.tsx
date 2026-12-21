@@ -60,6 +60,12 @@ describe("Stand", () => {
     expect(add).toContain('href="/upload"');
     expect(add).toContain('aria-label="Add a book"');
   });
+
+  it("carries the hooks the look check reads: one data-lamp, and data-plate on the plate's row (the stand's own data-plate is the mode)", () => {
+    expect(html.match(/data-lamp=""/g)).toHaveLength(1);
+    expect(html.match(/data-plate=""/g)).toHaveLength(1);
+    expect(html).toContain('data-plate="always"');
+  });
 });
 
 describe("the stand of public manga (a person who cannot make)", () => {

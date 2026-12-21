@@ -1,0 +1,544 @@
+// The shelf, in Chrome and in WebKit: the lamp, the plate, the light, the empty wall and the key hints. Run against the fixture stack
+// (README.md in this folder), seeded `done`. From the repo root:
+//   node scripts/look/shelf-check.mjs [--browser chrome|webkit] [--who guest,member,owner] [--theme light,dark]
+//     [--widths 360,390,820,821,900,1024,1180,1280,1281,1366,1440,1920] [--measure] [--out <dir>]
+// Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (default folder of --out).
+// WebKit needs PLAYWRIGHT_BROWSERS_PATH (the folder the WebKit download was put in), else the script stops with one line.
+//
+// For every person, theme and width (the window is 844 high up to 820 px wide, else 900) it opens `/` and checks:
+//   - the shelf is there (at least one volume, and the plate says "Made by you" for the owner, "Public manga" for a guest and a member);
+//   - the lamp's box and the plate's box do not overlap (the plate is what ChapterLabel paints: its ink plate and its slash). The
+//     public shelf's plate is not shown up to 820 px (its h1 says it); there is then nothing to cover. By day the lamp is not drawn
+//     until the lamp is a button (`button[data-lamp]`); from then on a missing lamp box is a FAIL in both themes;
+//   - from 821 px, when the page does not scroll: innerHeight minus the stand's bottom is at most 48 px (the wall fills the window);
+//   - from 1281 px: the key-hint column and every kbd and word in it end inside documentElement.clientWidth, start inside it, and no
+//     ancestor with overflow cuts them;
+//   - shelfChecks (kit.mjs): spine titles whole or ending in an ellipsis, "Room for more" 120 to 260 px;
+//   - the light (Chrome, dark): the mean luminance (in linear light) of an 80 x 30 crop of wall right under the bulb over a 30 x 30
+//     crop of wall at the stand's far end (the end farther from the bulb, inside the upright), at the same height, is at least 3 from
+//     821 px and 2.5 up to 820. The crops are cut from a screenshot and decoded through a canvas, as compare-shots.mjs does. For that
+//     one screenshot the row of volumes and the plate are hidden, so a spine can never be read as wall (on a phone the books fill the
+//     far end at the lamp's height); a crop outside the window, on an upright, or down on the first plank is a FAIL.
+// A check that finds nothing to measure (no stand, no lamp, no key column, an empty crop) is a FAIL, never a pass, and a kind of check that
+// ran zero times in the whole run is a FAIL too.
+//
+// The lamp (Chrome, from the night lamp on; skipped with one line while no `button[data-lamp]` is on the page): the button's name,
+// size, Tab focus ring, the switch with and without reduced motion, a second Enter during the reveal, the animations' length, a
+// picture at 250 ms (in --out), the Look choice on /settings and the browser-bar colour after a client move there.
+//
+// --measure prints, for each page, the boxes of the lamp, the plate, the stand and the key column, the light ratio, and the computed widths
+// of `main`, its head and the key column with its grid tracks (these also tell why a column is cut in one browser and not in the other).
+//
+// Safety: every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser, counted, and fails the run.
+// The rule is on the context before any page exists. Nothing here presses anything that writes.
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+const require = createRequire(new URL("../../package.json", import.meta.url));
+const { chromium, webkit } = require("playwright-core");
+import { signInAs } from "./session.mjs";
+import { shelfChecks } from "./kit.mjs";
+
+const WEB = (process.env.LOOK_URL ?? "http://localhost:3100").replace(/\/+$/, "");
+const DEFAULT_WIDTHS = [360, 390, 820, 821, 900, 1024, 1180, 1280, 1281, 1366, 1440, 1920];
+const PEOPLE = ["guest", "member", "owner"];
+const THEMES = ["light", "dark"];
+const TITLE = { guest: "Public manga", member: "Public manga", owner: "Made by you" };
+
+// ---------------------------------------------------------------------------- arguments
+const stop = (line) => {
+  console.error(line);
+  console.log("SOME CHECKS FAILED");
+  process.exit(2);
+};
+const argv = process.argv.slice(2);
+const FLAGS = new Set(["browser", "who", "theme", "widths", "out"]);
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  if (a === "--measure") continue;
+  if (!a.startsWith("--") || !FLAGS.has(a.slice(2))) stop(`shelf-check: I do not know "${a}".`);
+  if (argv[i + 1] === undefined || argv[i + 1].startsWith("--")) stop(`shelf-check: ${a} needs a value.`);
+  i++;
+}
+const opt = (name) => {
+  const i = argv.indexOf(`--${name}`);
+  return i < 0 ? null : argv[i + 1];
+};
+const list = (name, all, parse = (x) => x) => {
+  const v = opt(name);
+  if (v === null) return all;
+  const out = v.split(",").map((x) => x.trim()).filter(Boolean).map(parse);
+  if (!out.length) stop(`shelf-check: --${name} names nothing.`);
+  return out;
+};
+const BROWSER = opt("browser") ?? "chrome";
+if (BROWSER !== "chrome" && BROWSER !== "webkit") stop(`shelf-check: --browser is chrome or webkit, not "${BROWSER}".`);
+const WHO = list("who", PEOPLE);
+for (const w of WHO) if (!PEOPLE.includes(w)) stop(`shelf-check: --who takes guest, member or owner, not "${w}".`);
+const THEME = list("theme", THEMES);
+for (const t of THEME) if (!THEMES.includes(t)) stop(`shelf-check: --theme takes light or dark, not "${t}".`);
+const WIDTHS = list("widths", DEFAULT_WIDTHS, (x) => (/^\d+$/.test(x) ? Number(x) : NaN));
+for (const w of WIDTHS) if (!(w >= 320 && w <= 3000)) stop("shelf-check: --widths takes whole widths from 320 to 3000.");
+const MEASURE = argv.includes("--measure");
+const OUT = resolve(opt("out") ?? join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), "shelf"));
+mkdirSync(OUT, { recursive: true });
+if (BROWSER === "webkit" && !process.env.PLAYWRIGHT_BROWSERS_PATH) stop("shelf-check: WebKit needs PLAYWRIGHT_BROWSERS_PATH set to the folder that holds webkit-2203 (see scripts/look/README.md).");
+
+// ---------------------------------------------------------------------------- results
+const results = [];
+const attempts = [];
+const fail = (m) => results.push("FAIL " + m);
+const ok = (m) => results.push("ok   " + m);
+const info = (m) => results.push("info " + m);
+const check = (cond, msg) => (cond ? ok(msg) : fail(msg));
+/** How many times each kind of check could run (a kind that never ran is a FAIL at the end). */
+const ran = { shelf: 0, overlap: 0, band: 0, keys: 0, titles: 0, light: 0 };
+const R = (r) => (r ? `${r.l},${r.t} ${r.w}x${r.h}` : "none");
+
+// ---------------------------------------------------------------------------- browser
+let browser;
+try {
+  browser = BROWSER === "webkit" ? await webkit.launch({ headless: true }) : await chromium.launch({ channel: "chrome", headless: true });
+} catch (e) {
+  stop(`shelf-check: ${BROWSER} did not start: ${String(e.message).split("\n")[0]}`);
+}
+// The light is decoded in Chrome only (the brief's measure); one extra blank page of the same browser does it.
+const decoder = BROWSER === "chrome" ? await browser.newPage() : null;
+if (decoder) await decoder.setContent("<!doctype html><title>decode</title>");
+
+async function openContext(w, { theme, who, reduced = "no-preference" }) {
+  const h = w <= 820 ? 844 : 900;
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: reduced, deviceScaleFactor: 1, serviceWorkers: "block" });
+  // nothing but GET and HEAD leaves the browser, to any host
+  ctx.on("requestfinished", (req) => {
+    if (req.method() !== "GET" && req.method() !== "HEAD") fail(`a ${req.method()} reached the network: ${req.url()}`);
+  });
+  await ctx.route("**/*", (route) => {
+    const req = route.request();
+    if (req.method() !== "GET" && req.method() !== "HEAD") {
+      attempts.push(`${req.method()} ${req.url()}`);
+      fail(`a ${req.method()} was attempted (aborted): ${req.url()}`);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await signInAs(ctx, who);
+  // the choice is stored, so data-theme is set before the first paint, the way a person's own choice is
+  await ctx.addInitScript((t) => {
+    try {
+      localStorage.setItem("ps-theme", t);
+    } catch {}
+  }, theme);
+  return ctx;
+}
+
+/** Opens `/` and waits for the shelf of this person: the plate with its title and one volume. Returns false (after a FAIL) when it never shows. */
+async function openShelf(page, tag, who) {
+  await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded" });
+  try {
+    await page.waitForFunction(
+      (title) => !!document.querySelector("[data-stand] [data-stop]") && (document.querySelector("[data-stand] [data-plate]")?.textContent ?? "").includes(title),
+      TITLE[who],
+      { timeout: 30000 },
+    );
+  } catch {
+    fail(`${tag}: the shelf did not show "${TITLE[who]}" with a volume within 30 s`);
+    return false;
+  }
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+  return true;
+}
+
+/** Everything measured on the page in one pass (rects in CSS px, one decimal). */
+function measure(page) {
+  return page.evaluate(() => {
+    const rect = (el) => {
+      if (!el || !el.getClientRects().length) return null;
+      const r = el.getBoundingClientRect();
+      const n = (x) => Math.round(x * 10) / 10;
+      return { l: n(r.left), t: n(r.top), r: n(r.right), b: n(r.bottom), w: n(r.width), h: n(r.height) };
+    };
+    const union = (els) => {
+      const rs = els.map(rect).filter(Boolean);
+      if (!rs.length) return null;
+      const l = Math.min(...rs.map((r) => r.l));
+      const t = Math.min(...rs.map((r) => r.t));
+      const r = Math.max(...rs.map((x) => x.r));
+      const b = Math.max(...rs.map((x) => x.b));
+      return { l, t, r, b, w: Math.round((r - l) * 10) / 10, h: Math.round((b - t) * 10) / 10 };
+    };
+    const de = document.documentElement;
+    const stand = document.querySelector("[data-stand]");
+    const lamp = stand?.querySelector("[data-lamp]") ?? null;
+    const wrap = stand?.querySelector("[data-plate]") ?? null;
+    // the plate is what ChapterLabel paints: the children of its label (the ink plate and the slash)
+    const label = wrap?.firstElementChild ?? null;
+    const plate = label ? union(Array.from(label.children)) : null;
+    // the bulb: the ellipse of the lamp's drawing when it has one, else the lamp's own box
+    const bulbEl = lamp?.querySelector("ellipse") ?? null;
+    const lampAll = lamp ? union([lamp, ...Array.from(lamp.querySelectorAll("*"))]) : null;
+    // the key column: the parent of the last kbd (the Esc key), a grid of the keys and their words
+    const kbds = Array.from(document.querySelectorAll("main kbd")).filter((k) => k.getClientRects().length);
+    const keysEl = kbds.length ? kbds[kbds.length - 1].parentElement : null;
+    // an ancestor whose overflow cuts the element's box (the page itself scrolls, so the root is left out)
+    const cutBy = (el) => {
+      const r = el.getBoundingClientRect();
+      for (let a = el.parentElement; a && a !== de; a = a.parentElement) {
+        const cs = getComputedStyle(a);
+        if (cs.overflowX === "visible" && cs.overflowY === "visible") continue;
+        const ar = a.getBoundingClientRect();
+        const left = ar.left + a.clientLeft;
+        const right = left + a.clientWidth;
+        if (cs.overflowX !== "visible" && (r.right > right + 0.5 || r.left < left - 0.5)) return `${a.tagName.toLowerCase()}.${String(a.className).split(" ")[0]} (overflow-x ${cs.overflowX}, its box ends at ${Math.round(right * 10) / 10})`;
+      }
+      return null;
+    };
+    const keyParts = keysEl ? [keysEl, ...Array.from(keysEl.querySelectorAll("*"))].filter((e) => e.getClientRects().length) : [];
+    const cut = keyParts.map(cutBy).find(Boolean) ?? null;
+    const maxRight = keyParts.length ? Math.max(...keyParts.map((e) => e.getBoundingClientRect().right)) : null;
+    const minLeft = keyParts.length ? Math.min(...keyParts.map((e) => e.getBoundingClientRect().left)) : null;
+    const cs = (el) => (el ? getComputedStyle(el) : null);
+    const main = document.querySelector("main");
+    const head = keysEl?.parentElement ?? null;
+    const spines = Array.from(stand?.querySelectorAll("[data-stop]") ?? []).map(rect).filter(Boolean);
+    return {
+      vw: de.clientWidth,
+      iw: innerWidth,
+      ih: innerHeight,
+      scrollH: de.scrollHeight,
+      scrollW: de.scrollWidth,
+      scrolls: de.scrollHeight > innerHeight + 1,
+      theme: de.getAttribute("data-theme"),
+      stand: rect(stand),
+      standPlate: stand?.getAttribute("data-plate") ?? null,
+      volumes: spines.length,
+      spines,
+      lampButton: !!document.querySelector("button[data-lamp]"),
+      lamp: rect(lamp),
+      lampAll,
+      bulb: bulbEl ? rect(bulbEl) : rect(lamp),
+      plate,
+      plateText: (wrap?.textContent ?? "").trim(),
+      plateShown: !!wrap && wrap.getClientRects().length > 0,
+      keys: rect(keysEl),
+      keyCount: kbds.length,
+      keyMaxRight: maxRight === null ? null : Math.round(maxRight * 10) / 10,
+      keyMinLeft: minLeft === null ? null : Math.round(minLeft * 10) / 10,
+      keyCut: cut,
+      sizes: {
+        main: main ? { w: rect(main)?.w, display: cs(main).display, direction: cs(main).flexDirection, wrap: cs(main).flexWrap, gap: cs(main).columnGap, padding: cs(main).paddingLeft + "/" + cs(main).paddingRight } : null,
+        head: head ? { w: rect(head)?.w, flex: cs(head).flex, display: cs(head).display } : null,
+        keys: keysEl ? { w: rect(keysEl)?.w, display: cs(keysEl).display, tracks: cs(keysEl).gridTemplateColumns, minW: cs(keysEl).minWidth, justify: cs(keysEl).justifyItems } : null,
+        scrollbar: innerWidth - de.clientWidth,
+      },
+    };
+  });
+}
+
+const overlap = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+
+/** The light: the crops, then their mean luminance from a screenshot of the window. */
+async function lightRatio(page, m) {
+  const crop = (x, y, w, h) => ({ l: Math.round(x), t: Math.round(y), r: Math.round(x) + w, b: Math.round(y) + h, w, h });
+  if (!m.lamp || !m.bulb || !m.stand || !m.lampAll) return { problem: "no lamp or stand to measure from" };
+  const bulbX = m.bulb.l + m.bulb.w / 2;
+  const top = Math.ceil(m.lampAll.b) + 2;
+  const a = crop(bulbX - 40, top, 80, 30);
+  // the far end of the stand: the side farther from the bulb, inside the upright (15 px, 11 on a phone) and a little more
+  const upright = m.iw <= 820 ? 11 : 15;
+  const right = bulbX - m.stand.l <= m.stand.r - bulbX;
+  const b = crop(right ? m.stand.r - upright - 12 - 30 : m.stand.l + upright + 12, top, 30, 30);
+  const bounds = { l: m.stand.l + upright, r: m.stand.r - upright };
+  // the first plank starts where the first row's spines end
+  const plank = m.spines.length ? Math.min(...m.spines.map((r) => r.b)) : Infinity;
+  const where = `under the bulb ${R(a)}, far end ${R(b)}`;
+  for (const [name, c] of [["the crop under the bulb", a], ["the crop at the far end", b]]) {
+    if (c.l < 0 || c.t < 0 || c.r > m.iw || c.b > m.ih) return { problem: `${name} is outside the window (${where})` };
+    if (c.l < bounds.l || c.r > bounds.r) return { problem: `${name} reaches the upright (${where})` };
+    if (c.b > plank) return { problem: `${name} reaches the first plank, which starts at ${plank} (${where})` };
+  }
+  if (overlap(a, b)) return { problem: `the two crops overlap (${where})` };
+  // wall only: the row of volumes (with the Add a book slot and the bookend) and the plate are hidden for the screenshot
+  const hide = await page.evaluate(() => {
+    const els = [document.querySelector("[data-stand] [data-stop]")?.parentElement, document.querySelector("[data-stand] [data-plate]")].filter(Boolean);
+    window.__hidden = els.map((e) => [e, e.style.visibility]);
+    for (const e of els) e.style.visibility = "hidden";
+    return els.length;
+  });
+  if (hide !== 2) return { problem: `could not hide the volumes and the plate (${hide} of 2 found)` };
+  const png = await page.screenshot({ animations: "disabled", caret: "hide" });
+  await page.evaluate(() => {
+    for (const [e, v] of window.__hidden ?? []) e.style.visibility = v;
+  });
+  const got = await decoder.evaluate(
+    async ([b64, crops]) => {
+      const img = await new Promise((res, rej) => {
+        const i = new Image();
+        i.onload = () => res(i);
+        i.onerror = () => rej(new Error("decode failed"));
+        i.src = "data:image/png;base64," + b64;
+      });
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const x = c.getContext("2d", { willReadFrequently: true });
+      x.drawImage(img, 0, 0);
+      const lin = (v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return {
+        size: [img.naturalWidth, img.naturalHeight],
+        means: crops.map((r) => {
+          const d = x.getImageData(r.l, r.t, r.w, r.h).data;
+          let gamma = 0;
+          let linear = 0;
+          const n = d.length / 4;
+          for (let i = 0; i < d.length; i += 4) {
+            gamma += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+            linear += 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2]);
+          }
+          return { n, gamma: gamma / n, linear: linear / n };
+        }),
+      };
+    },
+    [png.toString("base64"), [a, b]],
+  );
+  if (got.size[0] !== m.iw || got.size[1] !== m.ih) return { problem: `the picture is ${got.size.join("x")}, not the window ${m.iw}x${m.ih} (${where})` };
+  const [ma, mb] = got.means;
+  if (!ma.n || !mb.n || !(mb.gamma > 0) || !(mb.linear > 0)) return { problem: `a crop is empty or black (${where})` };
+  return { gamma: ma.gamma / mb.gamma, linear: ma.linear / mb.linear, a, b, png, where };
+}
+
+// ---------------------------------------------------------------------------- the shelf, per person, theme and width
+const wantBand = WIDTHS.some((w) => w >= 821);
+const wantKeys = WIDTHS.some((w) => w >= 1281);
+const wantLight = BROWSER === "chrome" && THEME.includes("dark");
+
+for (const who of WHO) {
+  for (const theme of THEME) {
+    const ctx = await openContext(WIDTHS[0], { theme, who });
+    const page = await ctx.newPage();
+    for (const w of WIDTHS) {
+      const tag = `${BROWSER} ${who} ${theme} ${w}`;
+      await page.setViewportSize({ width: w, height: w <= 820 ? 844 : 900 });
+      if (!(await openShelf(page, tag, who))) continue;
+      const m = await measure(page);
+      ran.shelf++;
+      check(m.theme === theme, `${tag}: <html data-theme> is "${m.theme}" (wanted "${theme}")`);
+      check(m.volumes >= 1 && !!m.stand, `${tag}: the stand holds ${m.volumes} volume(s)`);
+
+      // the lamp and the plate
+      ran.overlap++;
+      const lampDrawn = !!m.lamp;
+      const lampDue = theme === "dark" || m.lampButton;
+      const plateHiddenByDesign = !m.plateShown && m.standPlate === "wide" && w <= 820;
+      if (!m.plate && !plateHiddenByDesign) fail(`${tag}: no plate on the shelf (text "${m.plateText}", shown ${m.plateShown})`);
+      else if (!lampDrawn && lampDue) fail(`${tag}: no lamp box on the page (the lamp is due: ${theme === "dark" ? "dark theme" : "a lamp button is on the page"})`);
+      else if (!lampDrawn) info(`${tag}: the lamp is not drawn by day yet; nothing to overlap`);
+      else if (plateHiddenByDesign) ok(`${tag}: the plate is not shown up to 820 px on the public shelf; the lamp ${R(m.lamp)} covers nothing`);
+      else check(!overlap(m.lamp, m.plate), `${tag}: the lamp ${R(m.lamp)} and the plate "${m.plateText}" ${R(m.plate)} ${overlap(m.lamp, m.plate) ? "OVERLAP" : "do not overlap"}`);
+
+      // the empty band under the stand (from 821 px, when the page does not scroll)
+      if (w >= 821) {
+        if (m.scrolls) info(`${tag}: the page scrolls (${m.scrollH} px in a ${m.ih} px window), so the band under the stand is not measured`);
+        else if (!m.stand) fail(`${tag}: no stand to measure the band from`);
+        else {
+          ran.band++;
+          const band = Math.round((m.ih - m.stand.b) * 10) / 10;
+          check(band <= 48, `${tag}: ${band} px of plain background under the stand (at most 48; the stand ends at ${m.stand.b})`);
+        }
+      }
+
+      // the key hints
+      if (w >= 1281) {
+        if (!m.keys || !m.keyCount) fail(`${tag}: no key-hint column on the shelf`);
+        else {
+          ran.keys++;
+          const inside = m.keyMaxRight <= m.vw + 0.5 && m.keyMinLeft >= -0.5;
+          check(inside && !m.keyCut, `${tag}: the key hints ${R(m.keys)} (${m.keyCount} keys) span ${m.keyMinLeft} to ${m.keyMaxRight} in a window ${m.vw} px wide${m.keyCut ? `; cut by ${m.keyCut}` : ""}${inside ? "" : "; CUT"}`);
+        }
+      }
+
+      // spine titles and "Room for more"
+      ran.titles++;
+      const problems = await shelfChecks(page, tag);
+      check(problems.length === 0, `${tag}: the spine titles and the "Room for more" box hold${problems.length ? " (" + problems.join("; ") + ")" : ""}`);
+
+      // the light
+      let ratio = null;
+      if (wantLight && theme === "dark") {
+        ran.light++;
+        ratio = await lightRatio(page, m);
+        if (ratio.problem) fail(`${tag}: the light could not be measured: ${ratio.problem}`);
+        else {
+          const need = w <= 820 ? 2.5 : 3;
+          check(ratio.linear >= need, `${tag}: the light under the bulb is ${ratio.linear.toFixed(2)}x the far wall (at least ${need}; by gamma-coded luma ${ratio.gamma.toFixed(2)}x; ${ratio.where})`);
+          if (ratio.linear < need) await page.screenshot({ path: join(OUT, `${tag.replaceAll(" ", "-")}.png`) });
+        }
+      }
+
+      if (MEASURE) {
+        const s = m.sizes;
+        info(
+          `measure ${tag}: window ${m.iw}x${m.ih} (clientWidth ${m.vw}, scrollbar ${s.scrollbar}); lamp ${R(m.lamp)}; plate ${R(m.plate)}; stand ${R(m.stand)}; keys ${R(m.keys)} (${m.keyMinLeft} to ${m.keyMaxRight}); light ${ratio && !ratio.problem ? `${ratio.linear.toFixed(2)}x (gamma luma ${ratio.gamma.toFixed(2)}x)` : ratio ? "n/a: " + ratio.problem : "n/a"}`,
+        );
+        info(`measure ${tag}: main ${JSON.stringify(s.main)}; head ${JSON.stringify(s.head)}; keys ${JSON.stringify(s.keys)}`);
+      }
+    }
+    await ctx.close();
+  }
+}
+
+// ---------------------------------------------------------------------------- the lamp (Chrome, once a button[data-lamp] exists)
+const NAME = { dark: "Turn the lamp off (light theme)", light: "Turn the lamp on (dark theme)" };
+const COLOUR = { light: "#F4EFE3", dark: "#0E1424" };
+const other = (t) => (t === "dark" ? "light" : "dark");
+
+async function lampSection() {
+  if (BROWSER !== "chrome") return info("the lamp checks run in Chrome only");
+  const widths = [1440, 390].filter((w) => WIDTHS.includes(w));
+  if (!widths.length) widths.push(WIDTHS[0]);
+  let present = null;
+  {
+    const ctx = await openContext(widths[0], { theme: "dark", who: WHO[0] });
+    const page = await ctx.newPage();
+    if (await openShelf(page, "lamp probe", WHO[0])) present = (await page.locator("button[data-lamp]").count()) > 0;
+    await ctx.close();
+  }
+  if (present === null) return;
+  if (!present) return info("lamp: no button[data-lamp] on the shelf yet, so the lamp checks are skipped");
+  for (const who of WHO) {
+    for (const w of widths) {
+      const base = `lamp ${who} ${w}`;
+      // 1. names, size and the Tab ring, in both themes
+      for (const theme of THEME) {
+        const tag = `${base} ${theme}`;
+        const ctx = await openContext(w, { theme, who });
+        const page = await ctx.newPage();
+        if (await openShelf(page, tag, who)) {
+          const lamps = page.locator("button[data-lamp]");
+          check((await lamps.count()) === 1, `${tag}: exactly one lamp button (${await lamps.count()})`);
+          const named = page.getByRole("button", { name: NAME[theme], exact: true });
+          check((await named.count()) === 1 && (await named.evaluate((el) => el.matches("[data-lamp]"))), `${tag}: the lamp button is named "${NAME[theme]}"`);
+          const box = await lamps.first().boundingBox();
+          check(!!box && box.width >= 43.5 && box.height >= 43.5, `${tag}: the lamp's box is at least 44x44 (${box ? Math.round(box.width) + "x" + Math.round(box.height) : "none"})`);
+          let reached = false;
+          for (let i = 0; i < 60 && !reached; i++) {
+            await page.keyboard.press("Tab");
+            reached = await page.evaluate(() => !!document.activeElement?.matches("button[data-lamp]"));
+          }
+          check(reached, `${tag}: Tab reaches the lamp`);
+          if (reached) {
+            const ring = await page.evaluate(() => {
+              const cs = getComputedStyle(document.activeElement);
+              return { w: cs.outlineWidth, s: cs.outlineStyle, o: cs.outlineOffset };
+            });
+            check(ring.w === "3px" && ring.s === "solid" && ring.o === "3px", `${tag}: the focus ring is 3px solid, offset 3px (${ring.w} ${ring.s} offset ${ring.o})`);
+          }
+        }
+        await ctx.close();
+      }
+      // 2. reduced motion: Enter flips the theme and the name at once, with no animation
+      for (const theme of THEME) {
+        const tag = `${base} ${theme} reduced motion`;
+        const ctx = await openContext(w, { theme, who, reduced: "reduce" });
+        const page = await ctx.newPage();
+        if (await openShelf(page, tag, who)) {
+          await page.locator("button[data-lamp]").first().focus();
+          await page.keyboard.press("Enter");
+          const s = await page.evaluate(() => ({ theme: document.documentElement.getAttribute("data-theme"), name: document.querySelector("button[data-lamp]")?.getAttribute("aria-label") ?? "", anims: document.getAnimations().length, sw: document.documentElement.getAttribute("data-theme-switch") }));
+          check(s.theme === other(theme) && s.name === NAME[other(theme)], `${tag}: Enter flips data-theme to "${s.theme}" and the name to "${s.name}" at once`);
+          check(s.anims === 0 && s.sw === null, `${tag}: no animation runs (${s.anims} running, data-theme-switch ${s.sw})`);
+          await page.waitForTimeout(150);
+          check((await page.evaluate(() => document.getAnimations().length)) === 0, `${tag}: still no animation 150 ms later`);
+        }
+        await ctx.close();
+      }
+      // 3. with motion: the reveal, a second Enter during it, the animations' length, the picture at 250 ms, then /settings
+      for (const theme of THEME) {
+        const tag = `${base} ${theme} switch`;
+        const ctx = await openContext(w, { theme, who });
+        const page = await ctx.newPage();
+        if (await openShelf(page, tag, who)) {
+          const next = other(theme);
+          await page.evaluate(() => {
+            window.__anims = { n: 0, longest: 0, longestName: "", infinite: 0 };
+            const until = performance.now() + 1500;
+            const tick = () => {
+              for (const a of document.getAnimations()) {
+                const t = a.effect?.getComputedTiming?.();
+                if (!t) continue;
+                window.__anims.n++;
+                if (!Number.isFinite(t.endTime)) window.__anims.infinite++;
+                else if (t.endTime > window.__anims.longest) {
+                  window.__anims.longest = t.endTime;
+                  window.__anims.longestName = a.animationName ?? a.constructor.name;
+                }
+              }
+              if (performance.now() < until) requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+          const lamp = page.locator("button[data-lamp]").first();
+          const t0 = Date.now();
+          await lamp.click();
+          const sw = await page.evaluate(() => document.documentElement.getAttribute("data-theme-switch"));
+          check(sw === "reveal", `${tag}: a click sets data-theme-switch="reveal" (${sw})`);
+          // the click left the focus on the lamp, so the two Enters really are presses on it
+          check(await page.evaluate(() => !!document.activeElement?.matches("button[data-lamp]")), `${tag}: the focus stays on the lamp after the click`);
+          await page.keyboard.press("Enter");
+          await page.keyboard.press("Enter");
+          const wait = 250 - (Date.now() - t0);
+          if (wait > 0) await page.waitForTimeout(wait);
+          await page.screenshot({ path: join(OUT, `lamp-${who}-${w}-${theme}-250ms.png`) });
+          let ended = true;
+          try {
+            await page.waitForFunction(() => !document.documentElement.hasAttribute("data-theme-switch"), null, { timeout: 4000 });
+          } catch {
+            ended = false;
+          }
+          check(ended, `${tag}: the reveal ends (data-theme-switch is gone within 4 s)`);
+          await page.waitForTimeout(1200);
+          const after = await page.evaluate(() => ({ theme: document.documentElement.getAttribute("data-theme"), name: document.querySelector("button[data-lamp]")?.getAttribute("aria-label") ?? "", anims: window.__anims }));
+          check(after.theme === next && after.name === NAME[next], `${tag}: two more Enters during the reveal change nothing: the theme is "${after.theme}" (the first switch set "${next}") and the name "${after.name}"`);
+          check(after.anims.n > 0, `${tag}: animations were seen running (${after.anims.n} samples)`);
+          check(after.anims.infinite === 0 && after.anims.longest <= 600, `${tag}: every animation is 600 ms or less (longest ${Math.round(after.anims.longest)} ms, ${after.anims.longestName}; ${after.anims.infinite} without an end)`);
+          // a client move to /settings: no full load (a marker on window must survive)
+          await page.evaluate(() => (window.__marker = 1));
+          const link = page.locator('a[href="/settings"]:visible').first();
+          if ((await link.count()) === 0) fail(`${tag}: no visible link to /settings to move to`);
+          else {
+            await link.click();
+            try {
+              await page.waitForFunction(() => location.pathname === "/settings" && !!document.querySelector('input[name="theme"]'), null, { timeout: 15000 });
+              const s = await page.evaluate(() => ({ marker: window.__marker === 1, checked: document.querySelector('input[name="theme"]:checked')?.value ?? null, meta: document.querySelector("meta#ps-theme-color")?.getAttribute("content") ?? null }));
+              check(s.marker, `${tag}: the move to /settings was a client move (no full load)`);
+              check(s.checked === next, `${tag}: Settings shows the Look choice "${s.checked}" (wanted "${next}")`);
+              check((s.meta ?? "").toUpperCase() === COLOUR[next], `${tag}: meta#ps-theme-color is ${s.meta} (wanted ${COLOUR[next]})`);
+            } catch {
+              fail(`${tag}: /settings did not show the Look choices within 15 s`);
+            }
+          }
+        }
+        await ctx.close();
+      }
+    }
+  }
+}
+await lampSection();
+
+// ---------------------------------------------------------------------------- the end
+const expected = { shelf: true, overlap: true, titles: true, band: wantBand, keys: wantKeys, light: wantLight };
+for (const [kind, want] of Object.entries(expected)) {
+  if (want && ran[kind] === 0) fail(`the "${kind}" check never ran in this run (nothing was measured)`);
+}
+check(attempts.length === 0, `the run attempted ${attempts.length} request(s) that are not GET or HEAD${attempts.length ? ": " + attempts.join("; ") : ""}`);
+await browser.close();
+
+const bad = results.filter((r) => r.startsWith("FAIL"));
+const good = results.filter((r) => r.startsWith("ok"));
+console.log(results.join("\n"));
+console.log(`\n${bad.length || !good.length ? "FAILED" : "PASSED"}: ${good.length} ok, ${bad.length} failed. Browser ${BROWSER}. Pictures: ${OUT}`);
+process.exit(bad.length || !good.length ? 1 : 0);
