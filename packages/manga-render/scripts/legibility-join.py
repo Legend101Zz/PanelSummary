@@ -1,3 +1,4 @@
+# Usage: SCRATCH_DIR=<dir> python3 scripts/legibility-join.py
 import json,os,re,sys,collections
 B=os.environ.get("SCRATCH_DIR")
 if not B: sys.exit("SCRATCH_DIR is not set. Point it at the folder that holds the saved runs (the one with launch/, v02/ and v03/ inside).")

@@ -1,7 +1,7 @@
 /**
  * Re-render the real MiniMax-authored experiment pages with the current code.
  *
- *   npx tsx scripts/rerender-experiments.ts [--out <dir>] [--only <arm>-<book>] [--debug] [--tone]
+ *   SCRATCH_DIR=<dir> npx tsx scripts/rerender-experiments.ts [--out <dir>] [--only <arm>-<book>] [--debug] [--tone]
  *
  * The experiments folder is $EXPERIMENTS_DIR, or $SCRATCH_DIR/experiments. The output folder is
  * --out, or $RERENDER_OUT, or <system temp>/manga-render/v2.

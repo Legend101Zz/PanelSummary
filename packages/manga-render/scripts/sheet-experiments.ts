@@ -1,7 +1,7 @@
 /**
  * Re-render the real MiniMax-authored experiment pages with the current code.
  *
- *   npx tsx scripts/sheet-experiments.ts [filter...]
+ *   SCRATCH_DIR=<dir> npx tsx scripts/sheet-experiments.ts [filter...]
  *
  * Reads <EXPERIMENTS>/pg-<arm>-<book>/page-N.json (the spec is under "spec")
  * with the book's understanding from <EXPERIMENTS>/u-<book>-MiniMax-M3, and

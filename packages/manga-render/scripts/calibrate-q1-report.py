@@ -1,6 +1,6 @@
 """Join the Q1 calibration logs (old and new renderer) with the judges' findings and print the tables.
 
-  python3 scripts/calibrate-q1-report.py <calDir> [--md out.md]
+  SCRATCH_DIR=<dir> python3 scripts/calibrate-q1-report.py <calDir> [--md out.md]
 
 <calDir> holds old-<tag>.json and new-<tag>.json from scripts/calibrate-q1.ts for tags final, g2 and g2b.
 The judge findings are read from $SCRATCH_DIR/launch (same paths as scripts/legibility-join.py).

@@ -1,8 +1,8 @@
 /**
  * Re-render the pages of a real acceptance run with the current renderer.
  *
- *   npx tsx scripts/rerender-acceptance.ts [--run <dir>] [--out <dir>] [--only 3,4,7]
- *                                          [--before] [--pairs] [--debug] [--quiet]
+ *   SCRATCH_DIR=<dir> npx tsx scripts/rerender-acceptance.ts [--run <dir>] [--out <dir>] [--only 3,4,7]
+ *                                                            [--before] [--pairs] [--debug] [--quiet]
  *
  * The run folder is --run, or $ACCEPTANCE_RUN, or $SCRATCH_DIR/acceptance/run1. The output folder
  * is --out, or $RERENDER_OUT, or <system temp>/manga-render/v3.
