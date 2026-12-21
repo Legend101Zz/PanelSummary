@@ -212,3 +212,33 @@ describe("the check's words have a standing live region of their own", () => {
     expect(regions(renderToStaticMarkup(createElement(StatusRegions, { run: "Drawing now", note: null })))).toEqual(["Drawing now", ""]);
   });
 });
+
+describe("a failed Stop shows with the check's note, never instead of it and never hidden by it", () => {
+  const STOP = "Drawing could not be stopped. Bad gateway. Try again in a moment.";
+  const alert = (html: string) => /<div[^>]*role="alert"[^>]*>[\s\S]*?Drawing could not be stopped/.test(html);
+  it("while the run draws: the Stop error is an alert and the note is there too", () => {
+    const html = renderToStaticMarkup(
+      createElement(RunPanel, {
+        bookId: "b1", book: BOOK, edition: ed("drawing"), state: "drawing", now: 0, stopping: false, pending: null, readHref: "/x", readLabel: "r", lastRead: null, readHint: null, canRead: false, narrow: false,
+        resultPreflight: null, actionError: null, stopError: STOP, pageConcurrency: 4, onStop: () => {}, onResume: () => {}, onRetry: () => {}, held: true, note: NOTE,
+      }),
+    );
+    expect(alert(html)).toBe(true);
+    expect(html).toContain(STOP);
+    expect(html).toContain(START_UNSURE);
+    expect(html).toContain('id="start-note"');
+  });
+  it("in the plan review: the Stop error and the note are both there, and with a refusal of Draw the pages as well", () => {
+    const review = (over: object) => renderToStaticMarkup(createElement(PlanReview, { book: BOOK, edition: ed("awaiting_plan_review", ["pending", "pending"]), pending: null, actionError: null, stopError: STOP, narrow: false, onApprove: () => {}, onStop: () => {}, held: true, note: NOTE, ...over }));
+    const both = review({});
+    expect(alert(both)).toBe(true);
+    expect(both).toContain(START_UNSURE);
+    const three = review({ actionError: "Drawing could not be started. No." });
+    expect(three).toContain(STOP);
+    expect(three).toContain("Drawing could not be started. No.");
+  });
+  it("no Stop error, no extra box", () => {
+    const html = renderToStaticMarkup(createElement(PlanReview, { book: BOOK, edition: ed("awaiting_plan_review", ["pending", "pending"]), pending: null, actionError: null, stopError: null, narrow: false, onApprove: () => {}, onStop: () => {} }));
+    expect(html).not.toContain("could not be stopped");
+  });
+});

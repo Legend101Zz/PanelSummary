@@ -319,3 +319,36 @@ export function estimateFor(scope: EditionScope | null | undefined, scopeKey: st
   if (scope === undefined) return undefined;
   return scoped?.key === scopeKey ? scoped.estimate : undefined;
 }
+
+// ---------------------------------------------------------------------------
+// Stop
+// ---------------------------------------------------------------------------
+
+/**
+ * Ask the server to stop a run, then reload the edition. Only a Stop the server did not accept is a failure: once it was accepted, a
+ * reload that fails says nothing (the page's own poll brings the state), so the page never says "could not be stopped" of a Stop that went through.
+ */
+export async function stopRun(d: { cancel: () => Promise<unknown>; reload: () => Promise<unknown>; accepted: () => void }): Promise<{ kind: "stopped" } | { kind: "failed"; error: unknown }> {
+  try {
+    await d.cancel();
+  } catch (error) {
+    return { kind: "failed", error };
+  }
+  d.accepted();
+  try {
+    await d.reload();
+  } catch {
+    /* the poll brings the state */
+  }
+  return { kind: "stopped" };
+}
+
+/** The error of a Stop that failed, kept with the edition it was for. */
+export type StopError = { editionId: string; text: string };
+
+/** What the page shows of it: while that edition has not ended (a run, or a plan that waits for review). It is not wiped by a check. */
+export function stopErrorFor(error: StopError | null, edition: { id: string; status: string } | null): string | null {
+  if (!error || !edition || edition.id !== error.editionId) return null;
+  const ended = edition.status === "complete" || edition.status === "completed_with_failures" || edition.status === "failed" || edition.status === "cancelled";
+  return ended ? null : error.text;
+}

@@ -82,6 +82,8 @@ export interface RunPanelProps {
   /** The estimate that the summary compares the result with has been asked for and has not answered yet: its place is held. */
   resultPending?: boolean;
   actionError: string | null;
+  /** A Stop the server did not take: always shown, also while a check holds the page, next to the check's note. */
+  stopError?: string | null;
   /** The page is finding out whether a drawing started (startCheck.ts): Resume and Retry are off, and the words of the check show where an action's error shows. */
   held?: boolean;
   note?: StartNote | null;
@@ -202,15 +204,25 @@ export function RunPanel(p: RunPanelProps) {
     </PaidButton>
   );
   // the server's refusal first; the words of a check only when there is none (a press clears the error before the check begins)
-  const actionNotice = p.actionError ? (
+  const stopNotice = p.stopError ? (
     <Notice tone="needs" role="alert">
-      {p.actionError}
-    </Notice>
-  ) : p.note ? (
-    <Notice tone={p.note.tone} id={START_NOTE_ID}>
-      {p.note.text}
+      {p.stopError}
     </Notice>
   ) : null;
+  const actionNotice = (
+    <>
+      {stopNotice}
+      {p.actionError ? (
+        <Notice tone="needs" role="alert">
+          {p.actionError}
+        </Notice>
+      ) : p.note ? (
+        <Notice tone={p.note.tone} id={START_NOTE_ID}>
+          {p.note.text}
+        </Notice>
+      ) : null}
+    </>
+  );
   const placeHint = p.readHint && p.canRead ? <p className={styles.soft}>{p.readHint}</p> : null;
 
   // --- 2c and 2d: the run is going --------------------------------------------

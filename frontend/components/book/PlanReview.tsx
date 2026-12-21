@@ -20,6 +20,7 @@ export function PlanReview({
   edition: e,
   pending,
   actionError,
+  stopError = null,
   held = false,
   note = null,
   narrow,
@@ -30,6 +31,8 @@ export function PlanReview({
   edition: EditionDetail;
   pending: Pending;
   actionError: string | null;
+  /** A Stop the server did not take: always shown, next to the check's note. */
+  stopError?: string | null;
   /** The page is finding out whether the drawing started (startCheck.ts): Draw the pages is off, and the words of the check show with the error. */
   held?: boolean;
   note?: StartNote | null;
@@ -57,6 +60,11 @@ export function PlanReview({
         <p className={styles.reviewLead}>Nothing is drawn yet. Look at the plan, then draw the pages.</p>
       </div>
       <EstimatePanel className={styles.estimate} tab="Estimate to draw" rows={rows} basis="Estimates, not a bill." />
+      {stopError ? (
+        <Notice tone="needs" role="alert">
+          {stopError}
+        </Notice>
+      ) : null}
       {actionError ? (
         <Notice tone="needs" role="alert">
           {actionError}

@@ -1,11 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type EditionDetail } from "@/lib/api";
+import { PAID_LINE_MS } from "@/components/ui/paidGuard";
 import { START_BAR_FOUND, START_BAR_LOADING, START_BAR_NONE, START_BAR_UNSURE, START_FOUND, START_LOADING, START_NONE, START_UNSURE } from "@/lib/words";
 import {
   RUN_LOAD_MS,
+  RESULT_LINE_MS,
   RUN_LOOK_MS,
+  afterEdition,
+  afterLoad,
   afterLook,
   afterStart,
+  barResultUp,
   beforeFor,
   classifyFailure,
   discountEarlyLook,
@@ -15,6 +20,7 @@ import {
   newEditionIn,
   refusalsShown,
   runFound,
+  saidByCheck,
   settleRefusal,
   startBarLine,
   startNote,
@@ -330,13 +336,19 @@ describe("a run that was found ends every refusal of a paid press (one rule, whi
       expect(runFound(afterLook(c, { kind: "found-not-loaded", editionId: "e2" }))).toBe(true);
       for (const o of [{ kind: "again", looks: 1 }, { kind: "nothing" }, { kind: "no-answer" }, { kind: "stale" }] as const) expect(runFound(afterLook(c, o))).toBe(false);
     }
-    // the page's own edition (settledBy ends the check with null)
+    // the page's own edition: the helper the page's effect uses ends the check with null when the edition shows the run
     const open = looking(kind);
     const edition = open.before.mode === "new" ? { id: "e2", status: "queued" as const, job_id: "j2" } : { id: "e1", status: "queued" as const, job_id: "j2" };
     expect(settledBy(open, edition)).toBe(true);
-    expect(runFound(null)).toBe(true);
-    // loadNow: a loading check that loaded is over
-    expect(runFound(null)).toBe(true);
+    expect(runFound(afterEdition(open, edition))).toBe(true);
+    // an edition that shows nothing new (Generate has none to compare with: any edition is new to it)
+    if (kind !== "generate") expect(afterEdition(open, { id: "e1", status: "cancelled" as const, job_id: "j1" })).toBeUndefined();
+    expect(afterEdition(null, edition)).toBeUndefined();
+    // loadNow: a loading check whose edition loaded is over; one that did not load, or the person left, is left as it is
+    const loading: Extract<StartCheck, { phase: "loading" }> = { id: 3, kind, phase: "loading", editionId: "e2" };
+    expect(runFound(afterLoad(loading, "loaded"))).toBe(true);
+    expect(afterLoad(loading, "waiting")).toBeUndefined();
+    expect(afterLoad(loading, "stale")).toBeUndefined();
     // the read after a 409 and the answer itself
     expect(runFound(afterStart({ kind: "running", editionId: "e2", loaded: true }, kind, before(kind), 7).check)).toBe(true);
     expect(runFound(afterStart({ kind: "running", editionId: "e2", loaded: false }, kind, before(kind), 7).check)).toBe(true);
@@ -347,6 +359,24 @@ describe("a run that was found ends every refusal of a paid press (one rule, whi
     expect(runFound(afterStart({ kind: "no-answer" }, kind, before(kind), 7).check)).toBe(false);
     expect(runFound(afterStart({ kind: "unsure" }, kind, before(kind), 7).check)).toBe(false);
     expect(runFound(afterStart({ kind: "stale" }, kind, before(kind), 7).check)).toBe(false);
+  });
+});
+
+describe("the run watch's check ends the same way", () => {
+  const found: Extract<StartCheck, { phase: "loading" }> = { id: 5, kind: "found", phase: "loading", editionId: "e2" };
+  it("its edition loading, or the page showing that edition, ends it as a found run", () => {
+    expect(runFound(afterLoad(found, "loaded"))).toBe(true);
+    expect(runFound(afterEdition(found, { id: "e2", status: "complete", job_id: "j" }))).toBe(true);
+    expect(afterEdition(found, { id: "e1", status: "complete", job_id: "j" })).toBeUndefined();
+  });
+});
+
+describe("what the check's live region says", () => {
+  it("is the note's words, and nothing while a refusal is on the screen in the note's place (an old sentence is not read out again)", () => {
+    expect(saidByCheck({ tone: "info", text: START_NONE }, false)).toBe(START_NONE);
+    expect(saidByCheck({ tone: "info", text: START_NONE }, true)).toBeNull();
+    expect(saidByCheck({ tone: "wait", text: START_UNSURE }, true)).toBeNull();
+    expect(saidByCheck(null, false)).toBeNull();
   });
 });
 
@@ -491,11 +521,28 @@ describe("the bar's line on a phone", () => {
     expect(startBarLine(null)).toBeNull();
     for (const s of [START_BAR_UNSURE, START_BAR_LOADING, START_BAR_FOUND, START_BAR_NONE]) expect(s.length).toBeLessThanOrEqual(40);
   });
-  it("also gives the result of the look (the note is behind the bar on a phone), and only while no request is out", () => {
-    expect(startBarLine(nonec)).toBe(START_BAR_NONE);
+  it("also gives the result of the look (the note is behind the bar on a phone), only while it is up and no request is out", () => {
+    expect(startBarLine(nonec, null, true)).toBe(START_BAR_NONE);
+    expect(startBarLine(nonec)).toBeNull();
+    expect(startBarLine(nonec, null, false)).toBeNull();
     expect(START_BAR_NONE).toBe("No new drawing found. You can try again.");
-    expect(startBarLine(nonec, "generate")).toBeNull();
+    expect(startBarLine(nonec, "generate", true)).toBeNull();
     expect(startBarLine({ id: 1, kind: "generate", phase: "looking", before: { mode: "new", newest: null }, looks: 0 }, "generate")).toBe(START_BAR_UNSURE);
+  });
+});
+
+describe("the result line on a phone makes way for the choice", () => {
+  const up = { armed: true, sending: null, refusal: false, generateOff: false } as const;
+  it("shows for as long as 'Press again' does", () => {
+    expect(RESULT_LINE_MS).toBe(PAID_LINE_MS);
+    expect(RESULT_LINE_MS).toBe(6000);
+  });
+  it("is up only while it is armed, and goes at once when a press goes out, when a press is refused, or when Generate is off for its own reason", () => {
+    expect(barResultUp(up)).toBe(true);
+    expect(barResultUp({ ...up, armed: false })).toBe(false);
+    expect(barResultUp({ ...up, sending: "generate" })).toBe(false);
+    expect(barResultUp({ ...up, refusal: true })).toBe(false);
+    expect(barResultUp({ ...up, generateOff: true })).toBe(false);
   });
 });
 

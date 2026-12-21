@@ -1,5 +1,6 @@
 // What the book page says after a paid request was sent: never that a drawing did not start, or that nothing was spent, unless the
 // server refused the request. No React, no DOM, no fetch: the page passes in what it can ask, so every outcome is tested here.
+import { PAID_LINE_MS } from "../ui/paidGuard";
 import { ApiError, isActive, type EditionDetail, type EditionStatus } from "../../lib/api";
 import { START_BAR_FOUND, START_BAR_LOADING, START_BAR_NONE, START_BAR_UNSURE, START_FOUND, START_LOADING, START_NONE, START_UNSURE } from "../../lib/words";
 
@@ -254,6 +255,16 @@ export function afterLook(c: Extract<StartCheck, { phase: "looking" | "none" }>,
   }
 }
 
+/** The page's own edition shows what the check is waiting for: the check is over (null), else it is left as it is (undefined). */
+export function afterEdition(c: StartCheck | null, edition: { id: string; status: EditionStatus; job_id: string | null } | null): StartCheck | null | undefined {
+  return settledBy(c, edition) ? null : undefined;
+}
+
+/** The check after one more try to load the edition it waits for: loaded ends it (null), else it is left as it is (undefined). */
+export function afterLoad(_c: Extract<StartCheck, { phase: "loading" }>, outcome: "loaded" | "waiting" | "stale"): StartCheck | null | undefined {
+  return outcome === "loaded" ? null : undefined;
+}
+
 /** The check looks at one more page of the same run: the edition the page holds now already shows what the check is waiting for. */
 export function settledBy(c: StartCheck | null, edition: { id: string; status: EditionStatus; job_id: string | null } | null): boolean {
   if (!c || !edition) return false;
@@ -294,9 +305,22 @@ export const refusalsShown = (c: StartCheck | null): boolean => !holdsPaidButton
  * The one short line for a phone's bottom bar (its status line has one line of fixed height): what a check is doing while it holds the
  * paid buttons, and the result of a finished look (the note is behind the bar there), unless a request is out.
  */
-export function startBarLine(c: StartCheck | null, sending: PaidKind | null = null): string | null {
+export function startBarLine(c: StartCheck | null, sending: PaidKind | null = null, resultUp = false): string | null {
   if (!c) return null;
-  if (c.phase === "none") return sending !== null ? null : START_BAR_NONE;
+  if (c.phase === "none") return sending !== null || !resultUp ? null : START_BAR_NONE;
   if (c.phase === "loading") return c.kind === "found" ? START_BAR_FOUND : START_BAR_LOADING;
   return START_BAR_UNSURE;
 }
+
+/** The result of a look shows in the phone's bar for as long as "Press again" does. */
+export const RESULT_LINE_MS = PAID_LINE_MS;
+
+/**
+ * Whether the bar's result line is up: it is armed (6 s from the look's end; the page disarms it when the choice changes) and
+ * nothing has happened since: no press is out, none was refused, and Generate is not off for a reason of its own, which the live
+ * total above it says and the line would cover.
+ */
+export const barResultUp = (o: { armed: boolean; sending: PaidKind | null; refusal: boolean; generateOff: boolean }): boolean => o.armed && o.sending === null && !o.refusal && !o.generateOff;
+
+/** What the check's live region says: its words, unless a refusal is on the screen in their place (the old sentence is not read out again). */
+export const saidByCheck = (note: StartNote | null, refusalOnScreen: boolean): string | null => (refusalOnScreen ? null : (note?.text ?? null));

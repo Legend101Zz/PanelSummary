@@ -21,6 +21,8 @@ import {
   continueBody,
   continueSelection,
   showParts,
+  stopErrorFor,
+  stopRun,
   WHOLE_BOOK,
 } from "./bookLogic";
 
@@ -218,5 +220,35 @@ describe("the estimate of the chosen scope belongs to that scope", () => {
   });
   it("a failed estimate of this choice is null (no estimate), not loading", () => {
     expect(estimateFor({ section_ids: ["s1"] }, A, whole, { key: A, estimate: null })).toBeNull();
+  });
+});
+
+describe("Stop: a failed Stop always shows, and a Stop that went through never says it failed", () => {
+  it("the stop fails: the error is returned, and the edition is not reloaded", async () => {
+    const calls: string[] = [];
+    const err = new Error("Bad gateway");
+    const r = await stopRun({ cancel: async () => { calls.push("cancel"); throw err; }, reload: async () => { calls.push("reload"); }, accepted: () => calls.push("accepted") });
+    expect(r).toEqual({ kind: "failed", error: err });
+    expect(calls).toEqual(["cancel"]);
+  });
+  it("the stop went through and the reload fails: it says nothing false (the poll brings the state)", async () => {
+    const calls: string[] = [];
+    const r = await stopRun({ cancel: async () => { calls.push("cancel"); }, reload: async () => { calls.push("reload"); throw new Error("down"); }, accepted: () => calls.push("accepted") });
+    expect(r).toEqual({ kind: "stopped" });
+    expect(calls).toEqual(["cancel", "accepted", "reload"]);
+  });
+  it("the stop went through and the reload answers: stopped", async () => {
+    expect(await stopRun({ cancel: async () => {}, reload: async () => {}, accepted: () => {} })).toEqual({ kind: "stopped" });
+  });
+  const err = { editionId: "e1", text: "Drawing could not be stopped. Try again in a moment." };
+  const ed = (id: string, status: string) => ({ id, status }) as never;
+  it("a failed Stop shows while its edition is running, queued or waits for a plan review", () => {
+    for (const status of ["queued", "understanding", "planning", "awaiting_plan_review", "drawing"]) expect(stopErrorFor(err, ed("e1", status))).toBe(err.text);
+  });
+  it("and goes when the run has ended, when another edition is shown, or when there is none", () => {
+    for (const status of ["complete", "completed_with_failures", "failed", "cancelled"]) expect(stopErrorFor(err, ed("e1", status))).toBeNull();
+    expect(stopErrorFor(err, ed("e2", "drawing"))).toBeNull();
+    expect(stopErrorFor(err, null)).toBeNull();
+    expect(stopErrorFor(null, ed("e1", "drawing"))).toBeNull();
   });
 });
