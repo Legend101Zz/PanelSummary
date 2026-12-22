@@ -183,6 +183,8 @@ async function openContext(w, h, theme, who, edit = null, motion = false) {
   const errors = [];
   page.on("console", (m) => {
     if (m.type() === "error" && !/Failed to load resource|ERR_FAILED|net::/.test(m.text())) errors.push(m.text());
+    // a dialog hidden from a screen reader while it still holds focus: any level of message counts
+    else if (/aria-hidden|retained focus/i.test(m.text())) errors.push(`${m.type()}: ${m.text()}`);
   });
   page.on("pageerror", (e) => errors.push(String(e)));
   return { ctx, page, errors };
@@ -766,6 +768,114 @@ for (const [w, h] of SIZES) {
         pageInert: !!document.querySelector("aside")?.closest("[inert]"),
       };
     });
+  /** The phone sheet, at 390 with motion on, opened from the Sign in button of /welcome (the phone has no rail). */
+  async function sheetWithMotion(theme) {
+    const tg = (what) => `exit with motion 390x844 ${theme}: ${what}`;
+    const { ctx, page, errors } = await openContext(390, 844, theme, "guest", null, true);
+    const hits = [];
+    page.on("request", (r) => {
+      if (/\/auth\/google/.test(r.url())) hits.push(r.url());
+    });
+    await go(page, "/welcome");
+    const opener = page.locator("main").getByRole("button", { name: "Sign in" });
+    const dlg = page.getByRole("dialog", { name: "Sign in" });
+    const openIt = async () => {
+      await opener.focus();
+      await opener.click();
+      await dlg.waitFor();
+      await page.waitForTimeout(350);
+    };
+    const overflow = () => page.evaluate(() => document.documentElement.style.overflow);
+    await openIt();
+    const sb = await dlg.boundingBox();
+    check(!!sb && Math.round(sb.x) === 0 && Math.round(sb.width) === 390 && Math.round(sb.y + sb.height) === 844, tg("it is the sheet on the bottom edge"));
+    check((await overflow()) === "hidden", tg("the page does not scroll while the sheet is open"));
+    // Esc: leaving at once; the page scrolls again at once; focus is back on the button
+    await page.keyboard.press("Escape");
+    const a = await leaving(page);
+    check(!!a && a.closing && a.hidden && a.inert && a.animated && a.noClicks, tg(`it is leaving at once: marked, hidden, inert, no clicks, the sheet slides down ${JSON.stringify(a)}`));
+    check((await overflow()) === "", tg("the page scrolls again while the sheet slides down"));
+    // a real click on the Google link and Enter with nothing focused, while it slides: nothing happens
+    const url0 = page.url();
+    const box = await page.evaluate(() => {
+      const r = document.querySelector("[role=dialog] a")?.getBoundingClientRect();
+      return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+    });
+    if (box) {
+      await expectWrites(page, tg("a click on the link while the sheet leaves"), [], async () => {
+        await page.mouse.click(box.x, box.y);
+      });
+    }
+    check(!!box, tg("the Google link was there to press"));
+    await page.evaluate(() => {
+      document.activeElement?.blur();
+      document.querySelector("[role=dialog] a")?.focus();
+    });
+    check(await page.evaluate(() => !document.activeElement?.closest("[role=dialog]")), tg("the link cannot take focus while the sheet leaves"));
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(100);
+    check(page.url() === url0 && hits.length === 0, tg(`the click and Enter on the Google link did nothing: same address, no request to /auth/google (${page.url()}, ${hits.length})`));
+    await checkLeaves(page, tg("Esc"), null);
+    // a second run of the same, to measure where focus goes back (the sheet is gone by now, so this is a fresh one)
+    await openIt();
+    await page.keyboard.press("Escape");
+    await checkLeaves(page, tg("Esc, focus"), opener);
+    await checkPageLive(page, tg("Esc"));
+    // Esc twice: one exit
+    await openIt();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await checkLeaves(page, tg("Esc twice"), opener);
+    await checkPageLive(page, tg("Esc twice"));
+    // opened again during its exit: one live sheet
+    await openIt();
+    await page.keyboard.press("Escape");
+    await opener.click();
+    for (const wait of [60, 300, 500]) {
+      await page.waitForTimeout(wait);
+      const b = await leaving(page);
+      check(!!b && b.count === 1 && !b.closing && !b.hidden && !b.inert && b.focusIn, tg(`opened again during its exit, ${wait} ms later: one sheet, live, focus in it ${JSON.stringify(b)}`));
+      check((await overflow()) === "hidden", tg(`opened again during its exit, ${wait} ms later: the page does not scroll`));
+    }
+    await shot(page, `exit-sheet-reopened-${theme}`);
+    await page.keyboard.press("Escape");
+    await checkLeaves(page, tg("opened again during its exit, then Esc"), opener);
+    // a client move while it is open: the dialog belongs to the page it was opened on, so it leaves, and the first frame that shows it
+    // leaving already has the page back (not inert, scrolling again)
+    await go(page, "/");
+    await page.evaluate(() => window.next.router.push("/welcome"));
+    await page.waitForURL("**/welcome");
+    await page.locator("main").getByRole("button", { name: "Sign in" }).waitFor();
+    await openIt();
+    await page.evaluate(() => {
+      window.__first = null;
+      const look = () => {
+        if (document.querySelector("[data-closing]")) {
+          window.__first = { overflow: document.documentElement.style.overflow, inert: !!document.body.querySelector(":scope > [inert]"), focusInDialog: !!document.activeElement?.closest("[role=dialog]") };
+        } else requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+      history.back();
+    });
+    await page.waitForFunction(() => window.__first !== null, null, { timeout: 2000 });
+    const first = await page.evaluate(() => window.__first);
+    check(first.overflow === "" && !first.inert && !first.focusInDialog, tg(`a route change closes it: the first frame that shows it leaving has the page back ${JSON.stringify(first)}`));
+    await page.locator("[role=dialog]").waitFor({ state: "detached", timeout: 300 });
+    await checkPageLive(page, tg("after a route change"));
+    // one client move during an exit
+    await page.evaluate(() => window.next.router.push("/welcome"));
+    await page.locator("main").getByRole("button", { name: "Sign in" }).waitFor();
+    await openIt();
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => window.next.router.push("/"));
+    await page.locator("[role=dialog]").waitFor({ state: "detached", timeout: 300 });
+    await page.waitForTimeout(400);
+    await checkPageLive(page, tg("a client move during the exit"));
+    check((await page.locator("[role=dialog]").count()) === 0, tg("a client move during the exit leaves no dialog"));
+    await shot(page, `exit-sheet-end-${theme}`);
+    check(errors.length === 0, tg(`no console errors or aria-hidden warnings ${errors.join(" | ")}`));
+    await ctx.close();
+  }
   for (const theme of THEMES) {
     const tg = (what) => `exit with motion 1440x900 ${theme}: ${what}`;
     const { ctx, page, errors } = await openContext(1440, 900, theme, "guest", null, true);
@@ -785,7 +895,13 @@ for (const [w, h] of SIZES) {
     check(!!a && a.closing && a.hidden && a.inert && a.animated && a.noClicks, tg(`it is leaving at once: marked, hidden, inert, no clicks, the exit plays ${JSON.stringify(a)}`));
     check(!!a && !a.linkReachable && !a.focusIn && !a.pageInert, tg(`the Google link cannot be reached by the pointer, focus is out of it and the page is live ${JSON.stringify(a)}`));
     await checkLeaves(page, tg("Esc"), opener);
-    // Tab and Enter while it leaves go to the page, never into the dialog
+    // Esc twice in a row: one exit, one dialog, nothing doubled
+    await openIt();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await checkLeaves(page, tg("Esc twice"), opener);
+    await checkPageLive(page, tg("Esc twice"));
+    // Tab and Shift+Tab while it leaves go to the page, never into the dialog (what keeps them out is the inert attribute, checked above)
     await openIt();
     await page.keyboard.press("Escape");
     await page.keyboard.press("Tab");
@@ -828,6 +944,8 @@ for (const [w, h] of SIZES) {
     check(errors.length === 0, tg(`no console errors ${errors.join(" | ")}`));
     await ctx.close();
 
+    await sheetWithMotion(theme);
+
     // the handle dialog: Esc, then gone; its buttons do nothing while it leaves
     {
       const tm = (what) => `exit with motion (first sign-in) 1440x900 ${theme}: ${what}`;
@@ -841,6 +959,8 @@ for (const [w, h] of SIZES) {
         await m.page.keyboard.press("Escape");
         const e = await leaving(m.page);
         check(!!e && e.closing && e.hidden && e.inert && e.animated && e.noClicks, tm(`it is leaving at once ${JSON.stringify(e)}`));
+        // no opener to go back to: focus is on the page (<main>), not left inside the hidden dialog
+        check(!e.focusIn && (await m.page.evaluate(() => document.activeElement?.id === "main")), tm("focus is on the page, not inside the dialog that is leaving"));
         await m.page.keyboard.press("Escape");
         await checkLeaves(m.page, tm("Esc"), null);
       });

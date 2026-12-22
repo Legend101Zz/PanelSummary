@@ -58,7 +58,7 @@
 }
 @keyframes sink {
   from { transform: translateY(0); }
-  to { transform: translateY(100%); }
+  to { transform: translateY(calc(100% + 8px)); }
 }
 @keyframes rise {
   from { opacity: 0; transform: translateY(32px); }

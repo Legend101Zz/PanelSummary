@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { CloseIcon, IconButton } from "@/components/ui";
 import styles from "./Modal.module.css";
 
@@ -35,6 +35,28 @@ function inertTheRest(layer: HTMLElement): () => void {
   return () => done.forEach((el) => el.removeAttribute("inert"));
 }
 
+/**
+ * Where focus goes when a dialog is left with no opener to go back to: the page's <main> (made focusable without joining the Tab order,
+ * with no ring: nobody pressed it). Done before the dialog is hidden from a screen reader, so a hidden element never holds focus.
+ */
+function focusThePage(): void {
+  const page = document.getElementById("main") ?? document.querySelector<HTMLElement>("main");
+  if (!page) return;
+  const own = page.hasAttribute("tabindex");
+  const outline = page.style.outline;
+  if (!own) page.setAttribute("tabindex", "-1");
+  page.style.outline = "none";
+  page.addEventListener(
+    "blur",
+    () => {
+      if (!own) page.removeAttribute("tabindex");
+      page.style.outline = outline;
+    },
+    { once: true },
+  );
+  page.focus({ preventScroll: true });
+}
+
 export interface ModalProps {
   /** The dialog's name for a screen reader. */
   label: string;
@@ -63,8 +85,9 @@ export function Modal({ label, onClose, returnFocusTo = null, closing = false, c
   const returnRef = useRef(returnFocusTo);
   returnRef.current = returnFocusTo;
 
-  // While the dialog is live: from the moment it is leaving (or gone) the cleanup gives the page back, at once.
-  useEffect(() => {
+  // While the dialog is live: from the moment it is leaving (or gone) the cleanup gives the page back. A layout effect, so it lands in the
+  // commit that marks the dialog as leaving, whatever closed it (a key, a click, a route change, a request that came back).
+  useLayoutEffect(() => {
     const layer = layerRef.current;
     if (!layer || closing) return;
     const unlock = lockScroll();
@@ -82,6 +105,7 @@ export function Modal({ label, onClose, returnFocusTo = null, closing = false, c
       live();
       const back = returnRef.current;
       if (back && back.isConnected) back.focus({ preventScroll: true });
+      else if (dialogRef.current?.contains(document.activeElement)) focusThePage();
     };
   }, [closing]);
 
@@ -113,7 +137,7 @@ export function Modal({ label, onClose, returnFocusTo = null, closing = false, c
         ref={dialogRef}
         className={styles.dialog}
         role="dialog"
-        aria-modal="true"
+        aria-modal={closing ? undefined : true}
         data-account-modal=""
         data-closing={closing ? "" : undefined}
         aria-hidden={closing ? true : undefined}

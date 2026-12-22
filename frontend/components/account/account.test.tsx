@@ -119,6 +119,8 @@ describe("a dialog that is leaving", () => {
     expect(out).toMatch(/<section[^>]*data-closing=""/);
     expect(out).toMatch(/<section[^>]*aria-hidden="true"/);
     expect(out).toMatch(/<section[^>]*inert=""/);
+    // a dialog that is leaving no longer claims to be modal (VoiceOver must not keep the page hidden while focus goes back to it)
+    expect(out).not.toMatch(/<section[^>]*aria-modal/);
     expect(out).toMatch(/<div class="[^"]*scrim[^"]*"[^>]*data-closing=""/);
   });
 
@@ -127,6 +129,7 @@ describe("a dialog that is leaving", () => {
       expect(out).not.toContain("data-closing");
       expect(out).not.toContain("inert");
       expect(out).not.toMatch(/<section[^>]*aria-hidden/);
+      expect(out).toMatch(/<section[^>]*aria-modal="true"/);
     }
   });
 });
