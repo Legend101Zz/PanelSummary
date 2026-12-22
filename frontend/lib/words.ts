@@ -988,7 +988,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     paragraphs: [
       ["Google, when you sign in: your browser goes to Google's sign-in page, and our server then asks Google who you are."],
       [
-        "MiniMax, the AI model service that reads a book and plans its manga pages. When manga is made from a book, MiniMax receives the book's text and can look at pictures of the pages it plans. Today only the site owner can make manga.",
+        "MiniMax, the AI model service that reads a book and plans its manga pages. When manga is made from a book, MiniMax receives the book's text and can look at pictures of the pages it plans. It never gets your name, email address or anything else from your Google account. Today only the site owner can make manga.",
       ],
       ["No other outside service is part of the app. Its fonts and pictures come from this site, and it loads no scripts from anywhere else."],
     ],
@@ -998,7 +998,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Server logs and backups",
     paragraphs: [
       [
-        "The web server's logs hold IP addresses, the pages asked for and the browser name. They are kept for 14 days. Nightly backups of the database and the stored files are kept for 7 days.",
+        "The web server's logs hold IP addresses, the pages asked for and the browser name. They are kept for 14 days. The app's own log also holds IP addresses and the pages asked for, and it notes each sign-in by account id. We have not set a time limit for that log yet. Nightly backups of the database and the stored files are kept for 7 days, on the same server. They are not sent anywhere else.",
       ],
     ],
   },
@@ -1010,7 +1010,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account, all your sessions (you are signed out everywhere), and every book you added with everything made from it: its text, plans and manga pages. The PDF file goes too, unless someone else added the very same file.`,
       ],
       [
-        "Backups that still hold any of it are gone within 7 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
+        "Backups that still hold any of it are gone within 7 days. Deleting your account does not clear the server logs. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
       ],
     ],
   },
