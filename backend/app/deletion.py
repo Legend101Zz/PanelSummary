@@ -108,7 +108,7 @@ async def _delete_dependents(book_id: str, known_edition_ids: list[str] | None =
     editions and the source. The book row itself stays. Answers the ids of the editions it removed rows for: the
     ones still stored, and the ones the caller already knew (a second pass has no edition rows left to look up)."""
     await GenerationJob.get_motor_collection().delete_many({"book_id": book_id})
-    edition_ids = [str(row["_id"]) async for row in Edition.get_motor_collection().find({"book_id": book_id}, {"_id": 1})]
+    edition_ids = await _edition_ids(book_id)
     edition_ids += [known for known in known_edition_ids or [] if known not in edition_ids]
     if edition_ids:
         in_editions = {"$in": edition_ids}
@@ -141,6 +141,8 @@ async def delete_book(book: LibraryBook) -> None:
     # again: a page image drawn just before the row went may have been written after the first removal
     shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
     await _delete_dependents(book_id, edition_ids)
+    # Another deletion of this book may have kept it meanwhile, for reading notes that came late. They are gone now.
+    await KeptBook.get_motor_collection().delete_one({"_id": book.id})
     await remove_pdf_if_unused(book)
 
 
@@ -210,7 +212,9 @@ async def let_go(book: LibraryBook) -> Literal["kept", "deleted"]:
     """The person of this book is done with it: a processed book is kept with no owner, another is deleted."""
     if await is_processed(book):
         await keep_book(book)
-        return "kept"
+        if await is_processed(book):
+            return "kept"
+        # another deletion of this book took the reading notes meanwhile: there is nothing to keep
     await delete_book(book)
     return "deleted"
 

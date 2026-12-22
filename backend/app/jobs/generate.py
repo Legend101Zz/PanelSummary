@@ -625,9 +625,7 @@ async def mark_cancelled(job: GenerationJob) -> None:
 async def mark_failed(job: GenerationJob, message: str, provider_stop: dict[str, Any] | None = None) -> None:
     edition = await Edition.get(job.edition_id) if job.edition_id else None
     if edition is not None:
-        await EditionPage.get_motor_collection().update_many(
-            {"edition_id": str(edition.id), "status": "drawing"}, {"$set": {"status": "pending"}}
-        )
+        await put_back_drawing_pages(str(edition.id))
         if provider_stop is None:
             await _set_edition(edition, status="failed", error=message)
             return

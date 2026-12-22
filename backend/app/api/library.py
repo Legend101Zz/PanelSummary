@@ -408,6 +408,8 @@ class VisibilityBody(BaseModel):
 @router.post("/books/{book_id}/visibility")
 async def set_visibility(book_id: str, body: VisibilityBody, user: Optional[User] = Depends(current_user)) -> dict:
     book = await access.book_for_write(book_id, user)
+    if body.visibility == "public" and not access.owns(book, user):  # the site owner may hide a member's book, not show it
+        raise HTTPException(status_code=403, detail="Only the person who made this book can make it public.")
     try:
         await write_fields(book, visibility=body.visibility, updated_at=utcnow())
     except RowGone:

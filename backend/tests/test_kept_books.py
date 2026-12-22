@@ -639,6 +639,57 @@ def test_two_presses_at_once_both_end_well(monkeypatch, tmp_path, read):
 
 
 @needs_mongo
+@pytest.mark.parametrize("last", ["the removal", "the account"])
+def test_reading_notes_saved_between_two_deletions_leave_nothing(monkeypatch, tmp_path, last):
+    """The book has no reading notes when it is removed, so it is deleted. Its drawing saves them then, and the account
+    that is deleted at the same time keeps the book. Whichever ends last, no row is left that has nothing to keep."""
+
+    async def scenario():
+        import asyncio
+
+        from app import deletion
+        from app.documents import BookSource, Edition, EditionArtifact
+
+        me = await _leaver()
+        book = await _insert_book(me, "private", with_pdf=True)
+        await BookSource(book_id=str(book.id), parser="test", content_hash="c").insert()
+        edition = Edition(book_id=str(book.id), status="understanding")
+        await edition.insert()
+        to_delete, to_keep, go_on = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        real_delete, real_keep = deletion.delete_book, deletion.keep_book
+
+        async def delete_book(found):
+            to_delete.set()
+            await (go_on if last == "the removal" else to_keep).wait()
+            await real_delete(found)
+
+        async def keep_book(found):
+            to_keep.set()
+            if last == "the account":
+                await go_on.wait()
+            await real_keep(found)
+
+        monkeypatch.setattr(deletion, "delete_book", delete_book)
+        monkeypatch.setattr(deletion, "keep_book", keep_book)
+        async with asyncio.timeout(10):
+            removal = asyncio.create_task(_remove(me, book.id))
+            await to_delete.wait()
+            await EditionArtifact(
+                edition_id=str(edition.id), kind="understanding", schema_id="s", content={}, content_hash="h", receipt={}
+            ).insert()
+            account = asyncio.create_task(_delete_over_http(me))
+            await (account if last == "the removal" else removal)
+            assert to_keep.is_set()
+            go_on.set()
+            await asyncio.gather(account, removal)
+        assert removal.result().status_code == 200
+        await _assert_gone(book)
+        assert await EditionArtifact.find_all().count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 @pytest.mark.parametrize(
     ("during", "never_called", "kept"),
     [
