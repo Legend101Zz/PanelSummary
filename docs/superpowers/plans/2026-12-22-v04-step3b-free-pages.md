@@ -236,7 +236,8 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
 | Day's budget used | OUT OF INK! · **Free pages are used up for today.** · They come back {backAt}. · You still have {n} free pages. We share a daily limit across everyone, and today's is gone. |
 | One a day | **You started a free manga today.** · You can start the next one {backAt}. |
 | Continued five times today | **You continued a free manga {n} times today.** · You can continue {backAt}. The pages drawn so far stay. |
-| Not working | **PanelSummary can't draw right now.** · The pages drawn so far stay. Try again later. |
+| Another manga of theirs at work (`ONE_RUN`) | the server's sentence (`message`), and the link "See my shelf" |
+| Not working (`FREE_NOT_WORKING`) | **PanelSummary can't draw right now.** · The pages drawn so far stay. Try again later. |
 
 - [ ] **Step 1: Write failing tests**: `backAt` for `2026-12-23T00:00:00Z` seen from Asia/Kolkata at 23:30 local on 22 December ("tomorrow at 5:30 am"), at 03:00 local on 23 December ("today at 5:30 am"), and from America/Los_Angeles; each row of the table rendered in its state; the owner's page has none of the free words and its estimate is unchanged; "Generate manga" is not there when `free.can_start` is false, and the reason is in its place; in every state there is exactly one orange control.
 - [ ] **Step 2: Run them.** Expected: FAIL.
