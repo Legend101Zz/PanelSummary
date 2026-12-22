@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import re
 import shutil
-import uuid
 from pathlib import Path
 from typing import Literal, Optional
 
-import fitz
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
@@ -19,7 +16,8 @@ from pymongo.errors import DuplicateKeyError
 
 from app import access, deletion, uploads
 from app.access import current_user
-from app.pdf_thread import in_pdf_thread
+from app.pdf_pages import count_pages, draw_page, heavy_marker
+from app.pdf_process import PAGE_LIMIT_S, PdfTooHeavy, in_pdf_process
 from app.preflight import build_preflight
 from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, utcnow
 from app.scope import ScopeError, page_words, resolve_scope
@@ -244,46 +242,17 @@ def _pdf_path(book: LibraryBook) -> Path:
     return path
 
 
-def _count_pages(path: Path) -> Optional[int]:
-    """In the PDF thread. None: the file is gone (the book was deleted while the request waited)."""
-    try:
-        with fitz.open(path) as doc:
-            return doc.page_count
-    except fitz.FileNotFoundError:
-        return None
-
-
-def _draw_page(path: Path, cache: Path, page_num: int, scale: float) -> Optional[bytes]:
-    """In the PDF thread: the PNG of one page, also written to the cache. None: there is no such page or file."""
-    try:
-        return cache.read_bytes()  # drawn by another request while this one waited
-    except FileNotFoundError:
-        pass
-    try:
-        with fitz.open(path) as doc:
-            if page_num > doc.page_count:
-                return None
-            png = doc[page_num - 1].get_pixmap(matrix=fitz.Matrix(scale, scale)).tobytes("png")
-    except fitz.FileNotFoundError:
-        return None
-    # Written beside its place and moved there: another request must never read half a picture.
-    part = cache.with_name(f"{cache.name}.{uuid.uuid4().hex}.part")
-    try:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        part.write_bytes(png)
-        os.replace(part, cache)
-    except FileNotFoundError:
-        pass  # the book's folder was removed meanwhile
-    finally:
-        part.unlink(missing_ok=True)
-    return png
+async def _page_total(book: LibraryBook) -> Optional[int]:
+    """How many pages the PDF has. A book that was never read has no count yet: the PDF is asked. None: it is gone."""
+    return book.page_count or await in_pdf_process(count_pages, _pdf_path(book), limit_s=PAGE_LIMIT_S)
 
 
 @router.get("/books/{book_id}/pdf/info")
 async def pdf_info(book_id: str, user: Optional[User] = Depends(current_user)) -> dict:
     book = await access.book_for_read(book_id, user)
     await access.require_source(book, user)
-    total = await in_pdf_thread(_count_pages, _pdf_path(book))
+    _pdf_path(book)  # 404 when the file is not there, whatever the book says
+    total = await _page_total(book)
     if total is None:
         raise HTTPException(status_code=404, detail="PDF not found")
     return {"book_id": book_id, "title": book.title, "total_pages": total}
@@ -295,8 +264,7 @@ async def pdf_page(book_id: str, page_num: int, scale: float = 2.0, user: Option
         raise HTTPException(status_code=400, detail="Bad page or scale")
     book = await access.book_for_read(book_id, user)
     await access.require_source(book, user)
-    # Before any path is built from the number. A book that was never read has no count yet: the PDF is asked.
-    total = book.page_count or await in_pdf_thread(_count_pages, _pdf_path(book))
+    total = await _page_total(book)  # before any path is built from the number
     if total is None or page_num > total:
         raise HTTPException(status_code=404, detail="Page out of range")
     cache = get_settings().cache_dir / str(book.id) / f"page-{page_num}-{scale:.1f}.png"
@@ -306,13 +274,24 @@ async def pdf_page(book_id: str, page_num: int, scale: float = 2.0, user: Option
             return Response(await asyncio.to_thread(cache.read_bytes), media_type="image/png", headers=_PAGE_HEADERS)
         except FileNotFoundError:
             pass  # removed since the check: draw it again
-    png = await in_pdf_thread(_draw_page, _pdf_path(book), cache, page_num, scale)
-    if png is None:
+    marker = heavy_marker(cache)
+    if marker.exists():
+        raise PdfTooHeavy("it was tried before")
+    png = too_heavy = None
+    try:
+        png = await in_pdf_process(draw_page, _pdf_path(book), cache, page_num, scale, limit_s=PAGE_LIMIT_S)
+    except PdfTooHeavy as error:  # marked, so that it is tried once: a try can take the whole limit, and others wait
+        too_heavy = error
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+    if png is None and too_heavy is None:
         raise HTTPException(status_code=404, detail="Page out of range")
     # The book may have been deleted, or cut loose, while its page was drawn: nothing of it stays in the cache.
     if not await LibraryBook.get_motor_collection().count_documents({"_id": book.id}, limit=1):
         shutil.rmtree(cache.parent, ignore_errors=True)
         raise HTTPException(status_code=404, detail="Book not found")
+    if too_heavy is not None:
+        raise too_heavy
     return Response(png, media_type="image/png", headers=_PAGE_HEADERS)
 
 

@@ -5,9 +5,13 @@ from __future__ import annotations
 import asyncio
 
 from app.documents import BookSource, LibraryBook, utcnow
-from app.jobs.runner import BookGone, JobContext
-from app.sources.pdf_source import NoTextError, parse_pdf
+from app.jobs.runner import BookGone, JobCancelled, JobContext
+from app.pdf_process import READ_LIMIT_S, PdfBusy, PdfTooHeavy, in_pdf_process
+from app.sources.pdf_source import NoTextError, ParsedSource, parse_pdf
 from app.writes import RowGone, write_fields
+
+TOO_HEAVY = "This PDF is too heavy to read. Try a smaller or simpler one."
+TRY_AGAIN_S = 1
 
 
 async def _update_book(book: LibraryBook, **fields) -> None:
@@ -17,6 +21,26 @@ async def _update_book(book: LibraryBook, **fields) -> None:
         await write_fields(book, updated_at=utcnow(), **fields)
     except RowGone:
         raise BookGone() from None
+
+
+async def _read(ctx: JobContext, pdf_path: str) -> ParsedSource:
+    """The PDF, read in the PDF process, so that the heartbeat of the job goes on. A job that is cancelled ends it."""
+    while True:
+        ctx.check_cancel()
+        reading = asyncio.create_task(in_pdf_process(parse_pdf, pdf_path, limit_s=READ_LIMIT_S))
+        cancelled = asyncio.create_task(ctx.cancelled.wait())
+        try:
+            await asyncio.wait({reading, cancelled}, return_when=asyncio.FIRST_COMPLETED)
+            if not reading.done():
+                raise JobCancelled()
+            return reading.result()
+        except PdfBusy:
+            # Nothing is wrong with the PDF. Most likely the runner is being stopped, and its process went first: then
+            # the job stays as it is, and the next runner takes it up.
+            await asyncio.sleep(TRY_AGAIN_S)
+        finally:
+            reading.cancel()
+            cancelled.cancel()
 
 
 async def run_parse_job(ctx: JobContext) -> tuple[str, str]:
@@ -30,10 +54,11 @@ async def run_parse_job(ctx: JobContext) -> tuple[str, str]:
     await _update_book(book, status="parsing")
     await ctx.event("parsing", "Reading the PDF")
     try:
-        parsed = await asyncio.to_thread(parse_pdf, book.pdf_path)
-    except NoTextError as error:
-        await _update_book(book, status="failed", error=str(error))
-        return "failed", str(error)
+        parsed = await _read(ctx, book.pdf_path)
+    except (NoTextError, PdfTooHeavy) as error:
+        why = TOO_HEAVY if isinstance(error, PdfTooHeavy) else str(error)
+        await _update_book(book, status="failed", error=why)
+        return "failed", why
 
     data = parsed.to_dict()
     # The source is made only for a book that is still there.

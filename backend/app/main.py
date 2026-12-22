@@ -11,9 +11,10 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.auth import router as auth_router
 from app.api.editions import router as editions_router
@@ -23,6 +24,7 @@ from app.api.samples import router as samples_router
 from app.body_limit import BodyLimitMiddleware
 from app.db import close_db, init_db
 from app.origin import OriginCheckMiddleware
+from app.pdf_process import PdfBusy, PdfTooHeavy, stopped_with_the_service
 from app.refusals import short_refusal
 from app.settings import get_settings
 
@@ -36,7 +38,8 @@ logging.getLogger("pymongo").setLevel(logging.WARNING)
 async def lifespan(_app: FastAPI):
     await init_db()
     get_settings().pdf_dir.mkdir(parents=True, exist_ok=True)
-    yield
+    with stopped_with_the_service():
+        yield
     close_db()
 
 
@@ -59,6 +62,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_exception_handler(RequestValidationError, short_refusal)
+
+
+@app.exception_handler(PdfTooHeavy)
+async def page_too_heavy(_request: Request, _error: PdfTooHeavy) -> JSONResponse:
+    return JSONResponse({"detail": "This page is too heavy to show."}, status_code=422)
+
+
+@app.exception_handler(PdfBusy)
+async def too_many_pages(_request: Request, _error: PdfBusy) -> JSONResponse:
+    return JSONResponse({"detail": "Too many pages are being drawn right now. Try again in a moment."}, status_code=503)
+
+
 app.include_router(library_router)
 app.include_router(editions_router)
 app.include_router(status_router)

@@ -314,16 +314,3 @@ def _preview_base(sample_id: str) -> dict[str, Any] | None:
             "source_pdf_pages": sorted({s["page"] for s in sources}),
         },
     }
-
-
-def render_pdf_page(sample_id: str, page_num: int, scale: float = 2.0) -> bytes | None:
-    """A PNG of one page of the sample's PDF, straight from the package. Writes nothing."""
-    import fitz
-
-    info = sample_info(sample_id)
-    if info is None:
-        return None
-    with fitz.open(info.directory / info.pdf) as doc:
-        if page_num < 1 or page_num > doc.page_count:
-            return None
-        return doc[page_num - 1].get_pixmap(matrix=fitz.Matrix(scale, scale)).tobytes("png")
