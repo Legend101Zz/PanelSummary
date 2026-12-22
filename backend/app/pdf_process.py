@@ -174,6 +174,7 @@ class _Line:
         self._thread: Optional[threading.Thread] = None
         self._stopping = False
         self._told_no_limit = False
+        self._told_no_count = False
 
     # --- called from any thread ---
 
@@ -285,6 +286,9 @@ class _Line:
             child.used, child.most_mb = True, most_mb
         if kind in ("done", "error") and most_mb is None:
             child.kill()  # it has answered and is ending: while it does, it still looks usable to the next call
+        if most_mb == 0 and not self._told_no_count:
+            self._told_no_count = True
+            logger.warning("the memory of the PDF process cannot be counted: it is not replaced when it has used a lot")
         if kind == "done":
             return value
         if kind == "error":

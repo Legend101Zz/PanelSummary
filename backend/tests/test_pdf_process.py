@@ -438,6 +438,26 @@ def test_a_child_that_cannot_count_its_memory_goes_on(next_one):
     asyncio.run(scenario())
 
 
+def test_that_the_memory_cannot_be_counted_is_told_once(caplog):
+    """Not with every page, nor with every child."""
+
+    async def scenario():
+        await child()
+        assert not told()
+        for _ in range(2):
+            first = await in_pdf_process(memory_that_cannot_be_counted, limit_s=5)
+            assert await child() == first
+            with pytest.raises(PdfProcessDied):
+                await in_pdf_process(os._exit, 1, limit_s=5)
+
+    def told():
+        return [r.getMessage() for r in caplog.records if "counted" in r.getMessage()]
+
+    with caplog.at_level(logging.WARNING, logger="app.pdf_process"):
+        asyncio.run(scenario())
+    assert told() == ["the memory of the PDF process cannot be counted: it is not replaced when it has used a lot"]
+
+
 @NEXT_ONE
 @pytest.mark.parametrize("error", [None, ValueError("no such page")], ids=["an answer", "an error"])
 def test_a_child_that_ends_after_its_answer_takes_no_other_call(next_one, error):

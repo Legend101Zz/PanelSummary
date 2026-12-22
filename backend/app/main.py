@@ -80,7 +80,7 @@ async def page_not_shown(_request: Request, error: PageNotShown) -> JSONResponse
 @app.exception_handler(PdfNotRead)
 async def pdf_not_read(_request: Request, error: PdfNotRead) -> PlainTextResponse:
     """What any other fault of the server answers. It is caught here because the log of those names the file."""
-    logger.error("a PDF could not be read from the disk: %s", error)
+    logger.error("a stored PDF could not be read, written or removed: %s", error)
     return PlainTextResponse("Internal Server Error", status_code=500)
 
 

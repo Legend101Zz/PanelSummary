@@ -23,6 +23,7 @@ from starlette.formparsers import MultiPartException
 
 from app import access
 from app.documents import User, as_utc
+from app.pdf_pages import unnamed_disk_faults
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -146,8 +147,9 @@ def _copy(raw, path: Path) -> None:
 async def store(file: UploadFile, path: Path) -> None:
     """Put the PDF where its hash says, only when it is not there yet. Two people may hold one PDF, so the file is
     shared and never rewritten: it is written next to its place under another name, then moved into place."""
-    if not path.is_file():
-        await asyncio.to_thread(_copy, file.file, path)
+    with unnamed_disk_faults():
+        if not path.is_file():
+            await asyncio.to_thread(_copy, file.file, path)
 
 
 async def take_upload(user: User, now: datetime) -> None:
@@ -186,5 +188,6 @@ def keep_free() -> int:
 
 def room_on_disk(folder: Path) -> bool:
     """Whether the disk that holds ``folder`` (which need not exist yet) still has the free room it must keep."""
-    there = next(path for path in (folder, *folder.parents) if path.exists())
-    return shutil.disk_usage(there).free >= keep_free()
+    with unnamed_disk_faults():
+        there = next(path for path in (folder, *folder.parents) if path.exists())
+        return shutil.disk_usage(there).free >= keep_free()
