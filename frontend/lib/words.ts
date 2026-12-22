@@ -909,3 +909,119 @@ export const LAMP = { turnOff: "Turn the lamp off (light theme)", turnOn: "Turn 
 export const lampLabel = (resolved: ResolvedTheme): string => (resolved === "dark" ? LAMP.turnOff : LAMP.turnOn);
 /** The theme a click on the lamp asks for. */
 export const lampNext = (resolved: ResolvedTheme): "light" | "dark" => (resolved === "dark" ? "light" : "dark");
+
+// ---------------------------------------------------------------------------
+// The Privacy page (/privacy), linked from the rail foot and from Settings, About. Every sentence must stay true of the
+// code: a change to what is kept, sent or shown changes these words and the date in PRIVACY_UPDATED.
+// ---------------------------------------------------------------------------
+
+/** A run of words in a paragraph of the Privacy page, or a link. */
+export type PrivacyPart = string | { link: string; href: string };
+export interface PrivacySection {
+  /** The id of the section's heading. */
+  id: string;
+  title: string;
+  paragraphs: readonly (readonly PrivacyPart[])[];
+}
+
+/** The name of the link to /privacy, in the rail foot and in Settings, About. */
+export const PRIVACY_LINK = "Privacy";
+export const PRIVACY_TITLE = "Privacy";
+export const PRIVACY_UPDATED = "Last updated 22 December 2026.";
+export const GOOGLE_USER_DATA_POLICY_URL = "https://developers.google.com/terms/api-services-user-data-policy";
+export const ISSUES_URL = `${GITHUB_URL}/issues`;
+
+export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
+  {
+    id: "who",
+    title: "Who runs this",
+    paragraphs: [["PanelSummary is a small project run by one person. Its code is public on ", { link: "GitHub", href: GITHUB_URL }, "."]],
+  },
+  {
+    id: "google",
+    title: "What we get when you sign in with Google",
+    paragraphs: [
+      [
+        "We ask Google only for your basic profile and email address: not your contacts, not your Drive, not your Gmail. From Google's answer we keep four things: your name, email address, profile photo address and Google account id.",
+      ],
+      [
+        "We use them only to sign you in, to show you your account, and to know who owns which books and who runs the site. Other people see only your handle, next to the manga you make. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
+      ],
+      [
+        "PanelSummary's use of information received from Google APIs adheres to the ",
+        { link: "Google API Services User Data Policy", href: GOOGLE_USER_DATA_POLICY_URL },
+        ", including the Limited Use requirements.",
+      ],
+    ],
+  },
+  {
+    id: "keep",
+    title: "What we keep about you",
+    paragraphs: [
+      [
+        "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; a free-page counter that nothing uses yet; and when the account was made. Each sign-in refreshes your email and photo address from Google.",
+      ],
+      [
+        "Your sessions, one for each browser you sign in on. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself.",
+      ],
+      [
+        "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, and the plans and manga pages made from them. Today only the site owner can add books and make manga. Public manga can be read by anyone. Private ones only by their maker and the site owner.",
+      ],
+    ],
+  },
+  {
+    id: "cookies",
+    title: "Cookies and your browser",
+    paragraphs: [
+      [
+        `We set two cookies, only to sign you in. __Host-ps_session keeps you signed in for 30 days, and each visit renews it. __Host-ps_flow is set when you press ${SIGN_IN.button} and lasts 10 minutes: it checks that the sign-in that comes back is yours. Scripts on the page cannot read either cookie.`,
+      ],
+      ["There are no tracking or analytics cookies, and no analytics or ads scripts."],
+      [
+        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here as a guest, a member or the site owner (so the page does not jump while it loads), and whether this browser has seen books on the shelf before. These stay on your device. The site owner's choice to review the plan before drawing is kept there too, and goes to the server when a drawing starts.",
+      ],
+    ],
+  },
+  {
+    id: "others",
+    title: "Who else sees data",
+    paragraphs: [
+      ["Google, when you sign in: your browser goes to Google's sign-in page, and our server then asks Google who you are."],
+      [
+        "MiniMax, the AI model service that reads a book and plans its manga pages. When manga is made from a book, MiniMax receives the book's text and can look at pictures of the pages it plans. Today only the site owner can make manga.",
+      ],
+      ["No other outside service is part of the app. Its fonts and pictures come from this site, and it loads no scripts from anywhere else."],
+    ],
+  },
+  {
+    id: "logs",
+    title: "Server logs and backups",
+    paragraphs: [
+      [
+        "The web server's logs hold IP addresses, the pages asked for and the browser name. They are kept for 14 days. Nightly backups of the database and the stored files are kept for 7 days.",
+      ],
+    ],
+  },
+  {
+    id: "delete",
+    title: "Deleting your account",
+    paragraphs: [
+      [
+        `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account, all your sessions (you are signed out everywhere), and every book you added with everything made from it: its text, plans and manga pages. The PDF file goes too, unless someone else added the very same file.`,
+      ],
+      [
+        "Backups that still hold any of it are gone within 7 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
+      ],
+    ],
+  },
+  {
+    id: "questions",
+    title: "Questions",
+    paragraphs: [["Open an issue at ", { link: "github.com/Legend101Zz/PanelSummary/issues", href: ISSUES_URL }, ". Issues are public, so do not post private details there."]],
+  },
+  {
+    id: "changes",
+    title: "Changes",
+    paragraphs: [["If this page changes, the date at the top changes."]],
+  },
+];
