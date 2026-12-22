@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Annotated, Optional
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, FailFast
 
 from app import access
 from app.access import current_user
@@ -35,7 +35,8 @@ class GenerateBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    section_ids: Optional[list[str]] = None
+    # The list stops at its first wrong entry: all the errors of a long list cost more than any answer keeps.
+    section_ids: Optional[Annotated[list[str], FailFast()]] = None
     pdf_page_from: Optional[int] = None
     pdf_page_to: Optional[int] = None
     review_plan: Optional[bool] = None

@@ -12,6 +12,7 @@ import json
 import string
 from itertools import islice, product
 
+import pytest
 from fastapi.exceptions import RequestValidationError
 
 from helpers import api_client
@@ -41,10 +42,31 @@ def _short(answer) -> list[dict]:
     return detail
 
 
-def test_a_long_list_of_wrong_entries_gives_ten_errors():
-    detail = _short(_post(GENERATE, '{"section_ids":[' + ",".join(["1"] * 32749) + "]}"))
+def test_many_wrong_fields_give_ten_errors():
+    keys = dict.fromkeys(("".join(k) for k in islice(product(string.ascii_letters, repeat=3), 8000)), 0)
+    detail = _short(_post(GENERATE, json.dumps(keys, separators=(",", ":"))))
     assert len(detail) == 10
-    assert detail[0] == {"type": "string_type", "loc": ["body", "section_ids", 0], "msg": "Input should be a valid string"}
+    assert detail[0] == {"type": "extra_forbidden", "loc": ["body", "aaa"], "msg": "Extra inputs are not permitted"}
+
+
+def test_a_long_list_of_wrong_entries_is_refused_at_the_first():
+    """Checking every entry of a 64 KB list cost far more than the answer that was kept."""
+    detail = _short(_post(GENERATE, '{"section_ids":[' + ",".join(["1"] * 32749) + "]}"))
+    assert detail == [{"type": "string_type", "loc": ["body", "section_ids", 0], "msg": "Input should be a valid string"}]
+
+
+def test_a_wrong_entry_in_the_middle_is_named():
+    detail = _short(_post(GENERATE, json.dumps({"section_ids": ["s1", "s2", 3, "s4", 5]})))
+    assert [error["loc"] for error in detail] == [["body", "section_ids", 2]]
+
+
+@pytest.mark.parametrize(
+    "sent, kept", [('{"section_ids":["s1","s2"]}', ["s1", "s2"]), ('{"section_ids":null}', None), ("{}", None)]
+)
+def test_an_honest_list_of_sections_passes(sent, kept):
+    from app.api.editions import GenerateBody
+
+    assert GenerateBody.model_validate_json(sent).section_ids == kept
 
 
 def test_many_unknown_keys_give_ten_errors():
