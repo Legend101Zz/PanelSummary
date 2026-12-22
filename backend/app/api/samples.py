@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from app import access, samples
 from app.access import current_user
 from app.documents import User
+from app.pdf_thread import in_pdf_thread
 
 router = APIRouter()
 
@@ -46,7 +47,7 @@ async def sample_preview(sample_id: str) -> dict:
 @router.get("/samples/{sample_id}/pdf/page/{page_num}")
 async def sample_pdf_page(sample_id: str, page_num: int) -> Response:
     """One PDF page of the sample as a PNG, for the landing proof before the sample is installed. Writes nothing."""
-    png = samples.render_pdf_page(sample_id, page_num)
+    png = await in_pdf_thread(samples.render_pdf_page, sample_id, page_num)
     if png is None:
         raise HTTPException(status_code=404, detail="No such sample page")
     return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})

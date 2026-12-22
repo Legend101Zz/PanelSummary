@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.auth import router as auth_router
@@ -22,6 +23,7 @@ from app.api.samples import router as samples_router
 from app.body_limit import BodyLimitMiddleware
 from app.db import close_db, init_db
 from app.origin import OriginCheckMiddleware
+from app.refusals import short_refusal
 from app.settings import get_settings
 
 logging.basicConfig(level=logging.INFO)
@@ -56,6 +58,7 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+app.add_exception_handler(RequestValidationError, short_refusal)
 app.include_router(library_router)
 app.include_router(editions_router)
 app.include_router(status_router)

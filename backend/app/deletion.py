@@ -109,6 +109,8 @@ async def delete_book(book: LibraryBook) -> None:
     edition_ids = await _delete_dependents(book_id)
     shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
     await LibraryBook.get_motor_collection().delete_one({"_id": book.id})
+    # again: a page image drawn just before the row went may have been written after the first removal
+    shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
     await _delete_dependents(book_id, edition_ids)
     await remove_pdf_if_unused(book)
 
