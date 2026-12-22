@@ -151,19 +151,6 @@ function StateBadge({ book, className }: { book: ShelfBook; className?: string }
   }
 }
 
-/** The line, with the file name in bold when the PDF could not be read (B7). */
-function Line({ text, bold }: { text: string; bold?: string }) {
-  const at = bold ? text.indexOf(bold) : -1;
-  if (!bold || at < 0) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, at)}
-      <b>{bold}</b>
-      {text.slice(at + bold.length)}
-    </>
-  );
-}
-
 /**
  * One square per planned page: drawn (ink), the page being drawn (sky with an ink edge), still to draw (an outline). The
  * square size follows the state, as in the frame: 12 px while drawing, 7 px when stopped.
@@ -577,7 +564,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
           <div className={styles.body}>
             {line ? (
               <p id={lineId} className={styles.line}>
-                <Line text={line} bold={state === "unreadable" ? book.title : undefined} />
+                {line}
               </p>
             ) : null}
             {state === "drawing" || state === "stopped" ? <ProgressGrid book={book} /> : null}

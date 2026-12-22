@@ -220,10 +220,27 @@ describe("madeByLine", () => {
 
 describe("removing the book, for a person who has it but cannot make manga", () => {
   it("is the last control of their page", () => {
-    const mine = { ...BOOK, mine: true, can_edit: true };
+    const mine = { ...BOOK, mine: true, can_edit: true, can_remove: true };
     const removeBook = createElement(RemoveBook, { book: mine });
     const html = render(edition("complete", [A, A]), { removeBook }, mine);
     const last = html.match(/<(a|button)\b[^>]*>(?:(?!<\/\1>).)*<\/\1>/g)?.at(-1) ?? "";
     expect(last).toContain("Remove this book…");
+  });
+});
+
+describe("a book that could not be read, on a reader's page", () => {
+  const failed = { ...BOOK, status: "failed" as const, page_count: 0, sections: [] };
+  const page = (error: string | null) => unescape(render(null, {}, { ...failed, error }));
+  it("says so in one sentence when no reason is told (a guest, another member)", () => {
+    expect(page(null)).toContain(">This PDF could not be read.</p>");
+  });
+  it("shows the server's reason to a person who is told it (the site owner on a member's book)", () => {
+    const h = page("This PDF is locked with a password. Upload one without a password.");
+    expect(h).toContain(">This PDF is locked with a password. Upload one without a password.</p>");
+    expect(h).not.toContain("could not be read.");
+    expect(h).not.toContain("OCR");
+  });
+  it("says nothing of it on a book that was read", () => {
+    expect(render(null)).not.toContain("could not be read.");
   });
 });

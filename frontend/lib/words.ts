@@ -891,9 +891,12 @@ export const VISITOR = {
   pagesToRead: (n: number): string => `${plural(n, "page")} to read.`,
   /** The reading line for a book that has no page to read yet. */
   nothingToRead: "No pages to read yet.",
-  /** A PDF that could not be read, as a visitor sees the volume. */
-  unreadable: "This book could not be read.",
 } as const;
+
+/** Why a PDF could not be read: the server's own reason (`book.error`). It tells only those who may edit the book, and an old row may have none. */
+export const failedReason = (error: string | null | undefined): string => error?.trim() || "This PDF could not be read.";
+/** The reason is that the PDF has no text (backend/app/sources/pdf_source.py): only then is there advice about text to give. */
+export const isNoTextReason = (reason: string): boolean => /no extractable/i.test(reason);
 
 /** "made by you" for the person who made the book, "made by @sample" for anyone else, nothing when the book has no owner to name. */
 export function madeByWho(mine: boolean, handle: string | null): string {
@@ -1042,10 +1045,13 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "Books that MiniMax has already read stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. We keep them so that if someone adds the same PDF later, it does not have to be read and drawn again.",
       ],
       [
+        "You can also remove one book, from its page. The same happens to it: if MiniMax has already read it, it stays with no owner; if not, it is deleted.",
+      ],
+      [
         "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id.",
       ],
       [
-        "Removing one book from its page does the same for that book. Backups made before that still hold all of it for up to 7 days, and server logs for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
+        "Backups made before that still hold all of it for up to 7 days, and server logs for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
       ],
     ],
   },

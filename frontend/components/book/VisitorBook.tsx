@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import type { BookDetail, BookParts, EditionDetail } from "@/lib/api";
 import { isActive } from "@/lib/api";
-import { readButton } from "@/lib/words";
+import { failedReason, readButton } from "@/lib/words";
 import { BookIcon, Button } from "@/components/ui";
 import { BookHero, type HeroState } from "./BookHero";
 import { Contents } from "./ContentsAbout";
@@ -62,6 +62,7 @@ export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, 
           </div>
         ) : null}
         {canRead && hint ? <p className={styles.soft}>{hint}</p> : null}
+        {state === "unreadable" ? <p className={styles.soft}>{failedReason(book.error)}</p> : null}
         {keepPrivate}
       </BookHero>
       {edition && edition.pages.length > 0 ? (

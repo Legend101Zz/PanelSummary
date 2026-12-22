@@ -102,19 +102,26 @@ async def _sample_copy(info: SampleInfo) -> LibraryBook | None:
     return ownerless
 
 
-async def owns_installed_sample(user: User) -> bool:
-    """Whether this person owns an installed copy of a sample: a book with a sample's PDF that holds that sample's
-    edition. Found the way `_sample_copy` finds it, but by owner, not by the site owner's role: after the owner
-    address changes, the old owner's row is a member and still owns the sample. A member's own upload of the same
-    PDF has no sample edition and does not count."""
+async def is_installed_sample(book: LibraryBook) -> bool:
+    """Whether this book is an installed copy of a sample: a book with a sample's PDF that holds that sample's
+    edition, whoever owns it. A person's own upload of the same PDF has no sample edition and does not count."""
     for sample_id in list_sample_ids():
         info = sample_info(sample_id)
-        if info is None:
+        if info is None or book.pdf_hash != info.pdf_hash:
             continue
-        books = await LibraryBook.find(LibraryBook.owner_id == str(user.id), LibraryBook.pdf_hash == info.pdf_hash).to_list()
-        for book in books:
-            if await _find_sample_edition(str(book.id), info.understanding_hash) is not None:
-                return True
+        if await _find_sample_edition(str(book.id), info.understanding_hash) is not None:
+            return True
+    return False
+
+
+async def owns_installed_sample(user: User) -> bool:
+    """Whether this person owns an installed copy of a sample (``is_installed_sample``). Found the way
+    `_sample_copy` finds it, but by owner, not by the site owner's role: after the owner address changes, the old
+    owner's row is a member and still owns the sample."""
+    books = await LibraryBook.find({"owner_id": str(user.id), "pdf_hash": {"$in": list(sample_hashes())}}).to_list()
+    for book in books:
+        if await is_installed_sample(book):
+            return True
     return False
 
 

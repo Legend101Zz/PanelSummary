@@ -6,7 +6,7 @@ import { REMOVE_BOOK } from "@/lib/words";
 import { RemoveBook, RemoveBookDialog, removeError, submitRemove } from "./RemoveBook";
 
 const unescape = (s: string) => s.replace(/&#x27;/g, "'");
-const button = (book: { mine: boolean; is_sample?: boolean }) => unescape(renderToStaticMarkup(createElement(RemoveBook, { book: { id: "b1", ...book } })));
+const button = (book: { can_remove?: boolean }) => unescape(renderToStaticMarkup(createElement(RemoveBook, { book: { id: "b1", ...book } })));
 const dialog = (more: { closing?: boolean } = {}) =>
   unescape(renderToStaticMarkup(createElement(RemoveBookDialog, { bookId: "b1", refresh: async () => {}, onClose: () => undefined, ...more })));
 
@@ -15,14 +15,14 @@ const SECOND = "If MiniMax has already read this book, we keep the PDF, its text
 
 describe("RemoveBook: who sees the button", () => {
   it("the person who has the book sees one quiet button with the bin", () => {
-    const h = button({ mine: true });
+    const h = button({ can_remove: true });
     expect(h.match(/<button/g)).toHaveLength(1);
     expect(h).toMatch(/<button[^>]*class="[^"]*quiet[^"]*"[^>]*><svg[\s\S]*<span>Remove this book…<\/span><\/button>/);
     expect(h).not.toContain('role="dialog"'); // nothing is asked until it is pressed
   });
-  it("nobody else does, and nobody does on the installed sample", () => {
-    expect(button({ mine: false })).toBe("");
-    expect(button({ mine: true, is_sample: true })).toBe("");
+  it("there is no button when the server does not say the book can be removed (someone else's, the installed sample)", () => {
+    expect(button({ can_remove: false })).toBe("");
+    expect(button({})).toBe("");
   });
 });
 

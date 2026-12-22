@@ -17,7 +17,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 from pymongo.errors import DuplicateKeyError
 
-from app import access, deletion, uploads
+from app import access, deletion, samples, uploads
 from app.access import current_user
 from app.pdf_pages import (
     TriedBefore,
@@ -230,7 +230,14 @@ async def get_book(book_id: str, user: Optional[User] = Depends(current_user)) -
     )
     # Words per PDF page (index = PDF page - 1), for the page-range meter. See app/scope.py.
     view["page_words"] = page_words(source.units, book.page_count) if source else []
+    if access.can_edit(book, user):  # for the book page's "Remove this book" (see remove_book)
+        view["can_remove"] = await _can_remove(book, user)
     return view
+
+
+async def _can_remove(book: LibraryBook, user: Optional[User]) -> bool:
+    """The person who has the book, unless it is the installed sample: that one stays, whoever holds it."""
+    return access.owns(book, user) and not await samples.is_installed_sample(book)
 
 
 @router.get("/books/{book_id}/preflight")
@@ -369,12 +376,12 @@ async def set_visibility(book_id: str, body: VisibilityBody, user: Optional[User
 async def remove_book(book_id: str, user: Optional[User] = Depends(current_user)) -> dict:
     """Take one book off its person's shelf, with what deleting the account does for it (``deletion.let_go``): a
     processed book is kept with no owner, another is deleted. Only the person who has the book: not the site owner on
-    a member's. The installed sample stays."""
+    a member's. The installed sample is removed by nobody."""
     book = await access.book_for_read(book_id, user)
     user = access.require_user(user)
     if not access.owns(book, user):
         raise HTTPException(status_code=403, detail="Only the person who made this manga can remove it.")
-    if access.is_sample_book(book, user):
+    if not await _can_remove(book, user):
         raise HTTPException(status_code=409, detail="The sample book can't be removed.")
     await deletion.let_go(book)
     return {"ok": True}

@@ -445,8 +445,10 @@ describe("removing one book", () => {
   it("is told on the Privacy page, in the part about deleting, without changing its date", async () => {
     const { PRIVACY_SECTIONS, PRIVACY_UPDATED } = await import("./words");
     const section = PRIVACY_SECTIONS.find((s) => s.id === "delete")!;
-    const last = section.paragraphs[section.paragraphs.length - 1].join("");
-    expect(last.startsWith("Removing one book from its page does the same for that book. Backups made before")).toBe(true);
+    const text = section.paragraphs.map((p) => p.join(""));
+    const read = text.findIndex((p) => p.startsWith("Books that MiniMax has already read stay"));
+    expect(text[read + 1]).toBe("You can also remove one book, from its page. The same happens to it: if MiniMax has already read it, it stays with no owner; if not, it is deleted.");
+    expect(text[text.length - 1].startsWith("Backups made before that")).toBe(true);
     expect(PRIVACY_UPDATED).toBe("Last updated 23 December 2026.");
   });
 });

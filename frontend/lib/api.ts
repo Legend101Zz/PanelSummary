@@ -81,6 +81,8 @@ export interface BookSection {
 }
 
 export interface BookDetail extends Book, BookAccess {
+  /** The person who asks may remove the book. Told on the book's own answer, to those who may edit it. */
+  can_remove?: boolean;
   sections: BookSection[];
   /** Words per PDF page, index = PDF page - 1. A page with no body text is 0. Empty before the PDF is parsed. */
   page_words?: number[];

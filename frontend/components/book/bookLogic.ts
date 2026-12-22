@@ -226,7 +226,7 @@ export function toggleSection(ids: readonly string[], id: string, sections: read
 
 /** Reasons Generate is off for a book, for the line beside it. null = not off. */
 export function generateOffReason(args: { bookStatus: string; blocked: boolean; choiceIncomplete: boolean; overLimit: boolean }): string | null {
-  if (args.bookStatus === "failed") return "Off because the PDF has no text.";
+  if (args.bookStatus === "failed") return "Off because the PDF could not be read.";
   if (args.bookStatus !== "parsed") return "Available when the PDF is read.";
   if (args.overLimit) return "Off because this choice is over the limit.";
   if (args.blocked) return "Off because the book is over the limit.";

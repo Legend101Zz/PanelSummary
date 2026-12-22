@@ -4,7 +4,7 @@
  */
 import { actionErrorText } from "@/components/book/bookLogic";
 import { classifyFailure } from "@/components/book/startCheck";
-import { RESUME_UNSURE, VISITOR, readButton, stageLine } from "@/lib/words";
+import { RESUME_UNSURE, VISITOR, failedReason, readButton, stageLine, withNextStep } from "@/lib/words";
 import { finishedShort, gettingReady, spineColour, spineState, type ShelfBook, type SpineColour } from "./spine";
 import { bookView } from "./views";
 
@@ -273,7 +273,8 @@ function providerSentence(code: string | null | undefined): string {
 
 /**
  * The line under the title of the picked-up volume (B7). Empty for a finished volume with every page drawn. A reader of someone
- * else's book gets what can be read, never a stop reason, a plan or a provider: its stopped, unreadable and not-drawn lines are theirs.
+ * else's book gets what can be read, never a stop reason, a plan or a provider: its stopped and not-drawn lines are theirs. Why a PDF
+ * could not be read is in the line for whoever the server tells (`failedReason`).
  */
 export function volumeLine(book: ShelfBook): string {
   const e = book.latest_edition;
@@ -283,8 +284,6 @@ export function volumeLine(book: ShelfBook): string {
     switch (spineState(book)) {
       case "stopped":
         return a > 0 ? VISITOR.pagesToRead(a) : VISITOR.nothingToRead;
-      case "unreadable":
-        return VISITOR.unreadable;
       case "not-drawn":
         return "Not drawn yet.";
     }
@@ -304,7 +303,8 @@ export function volumeLine(book: ShelfBook): string {
       return `${why} ${countLine(a, t)}`;
     }
     case "unreadable":
-      return `We found no text to read in ${book.title}. Try a PDF with selectable text.`;
+      // the server's reason, and for a PDF with no text the next step
+      return withNextStep(failedReason(book.error));
     case "not-drawn":
       if (book.status === "uploaded" || book.status === "parsing") return "Reading the PDF. No pages drawn yet.";
       if (e?.status === "awaiting_plan_review") return "The plan is ready to review. No pages drawn yet.";

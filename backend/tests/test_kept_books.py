@@ -559,25 +559,55 @@ def test_only_the_person_who_has_the_book_can_remove_it(monkeypatch, tmp_path):
 
 
 @needs_mongo
-def test_the_installed_sample_cannot_be_removed(monkeypatch, tmp_path):
+def test_the_installed_sample_cannot_be_removed_by_anybody(monkeypatch, tmp_path):
     async def scenario():
-        from app.documents import LibraryBook
+        from app.documents import LibraryBook, User
         from app.main import app
         from app.samples import sample_info
         from helpers import owner_client
+        from test_delete_account import _the_address_moves_on, _the_old_owner_signs_in_again
 
         async with await owner_client(app) as api:
-            installed = (await api.post("/samples/andersen")).json()
-            book_id = installed["book_id"]
+            book_id = (await api.post("/samples/andersen")).json()["book_id"]
+            assert (await api.get(f"/books/{book_id}")).json()["can_remove"] is False
             answer = await api.post(f"/books/{book_id}/remove")
             assert (answer.status_code, answer.json()["detail"]) == (409, SAMPLE_STAYS)
-            assert (await api.get(f"/books/{book_id}")).status_code == 200
-        # a member's own copy of the same PDF is not "the sample"
+
+        # after the owner address changes, the old owner is a member who still holds the sample
+        holder = await User.find_one(User.email == OWNER)
+        _the_address_moves_on(monkeypatch)
+        await _the_old_owner_signs_in_again(holder)
+        async with api_client(app, token=await sign_in(holder)) as api:
+            seen = (await api.get(f"/books/{book_id}")).json()
+            assert (seen["mine"], seen["is_sample"], seen["can_remove"]) == (True, False, False)
+            answer = await api.post(f"/books/{book_id}/remove")
+            assert (answer.status_code, answer.json()["detail"]) == (409, SAMPLE_STAYS)
+        assert await LibraryBook.find_all().count() == 1
+
+        # a member's own upload of the same PDF holds no sample edition
         me = await _leaver()
         copy = await _insert_book(me, "public", pdf_hash=sample_info("andersen").pdf_hash)
-        assert (await _remove(me, copy.id)).status_code == 200
-        assert await LibraryBook.get(copy.id) is None
-        assert await LibraryBook.find_all().count() == 1
+        async with api_client(app, token=await sign_in(me)) as api:
+            assert (await api.get(f"/books/{copy.id}")).json()["can_remove"] is True
+            assert (await api.post(f"/books/{copy.id}/remove")).status_code == 200
+        assert [str(row.id) for row in await LibraryBook.find_all().to_list()] == [book_id]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_book_page_is_told_who_may_remove_the_book(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        me = await _leaver()
+        other = await make_user("member", email="writer@example.test", handle="writer", name="Sample Writer")
+        owner = await make_user("owner")
+        book = await _insert_book(me, "public", with_pdf=True)
+        for who, want in ((me, True), (owner, False), (other, "not said"), (None, "not said")):
+            async with api_client(app, token=await sign_in(who) if who is not None else None) as api:
+                view = (await api.get(f"/books/{book.id}")).json()
+            assert view.get("can_remove", "not said") == want, who and who.handle
 
     _run(monkeypatch, tmp_path, scenario)
 

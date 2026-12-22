@@ -621,8 +621,8 @@ export default function BookPage() {
   if (!book || !revealed.current) return <BookSkeleton />;
 
   // ---- who is looking ------------------------------------------------------------------------------------------
-  // Only the maker has the making controls. A reader gets the reader's page, and an owner who may edit but not make (cannot
-  // happen yet) that page plus Keep private.
+  // Only the maker has the making controls. A reader gets the reader's page, and a person who may edit but not make (the site
+  // owner on a member's book) that page plus Keep private.
   const kind = bookView(book);
   const removeBook = <RemoveBook book={book} editionId={edition?.id} />;
   const keepPrivate = <KeepPrivate book={book} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} />;

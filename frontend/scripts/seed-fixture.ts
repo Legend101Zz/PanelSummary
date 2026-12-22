@@ -686,7 +686,7 @@ function main() {
   // A scan: a PDF with no text layer. The parse job fails, the book keeps its file name as its title
   // (what the upload route does) and has no source and no edition. The PDF is a blank page made by the helper.
   const scanBookId = oid("book:jataka-tales-scan");
-  const scanError = "This PDF has no text we can select.";
+  const scanError = "The PDF has no extractable text."; // the parser's own words (backend/app/sources/pdf_source.py)
   const scanBook = {
     pdf_blank: true,
     doc: {

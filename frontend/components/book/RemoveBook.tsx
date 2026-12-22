@@ -107,17 +107,17 @@ export function RemoveBookDialog({ bookId, editionId, refresh, onClose, returnFo
 }
 
 /**
- * The quiet "Remove this book…" at the end of a book's page, and its dialog. Only for the person who has the book, and never for the
- * installed sample: the server refuses the others.
+ * The quiet "Remove this book…" at the end of a book's page, and its dialog. Shown only when the server says the book can be removed
+ * (`can_remove`: the person who has the book, and never the installed sample).
  */
-export function RemoveBook({ book, editionId }: { book: { id: string; mine: boolean; is_sample?: boolean }; editionId?: string }) {
+export function RemoveBook({ book, editionId }: { book: { id: string; can_remove?: boolean }; editionId?: string }) {
   const { refresh } = useMe();
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
   // each opening is a new dialog, with no old error
   const [opening, setOpening] = useState(0);
   const { mounted, closing } = usePresence(open);
-  if (!book.mine || book.is_sample) return null;
+  if (!book.can_remove) return null;
   return (
     <div className={styles.row}>
       <Button

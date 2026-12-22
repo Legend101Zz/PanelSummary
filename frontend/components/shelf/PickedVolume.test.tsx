@@ -95,8 +95,9 @@ describe("PickedVolume", () => {
     expect(unescape(render(BOOKS.unreadable))).toContain(">Couldn’t read PDF<");
     expect(render(BOOKS.notDrawn)).toContain(">Not drawn yet<");
     for (const key of ["short", "drawing", "stopped", "notDrawn"]) expect(unescape(render(BOOKS[key]))).toContain(volumeLine(BOOKS[key]));
-    // the unreadable line names the file in bold
-    expect(unescape(render(BOOKS.unreadable))).toContain("We found no text to read in <b>jataka tales scan</b>. Try a PDF with selectable text.");
+    // the unreadable line is the server's reason, as one line with no name pulled out of it
+    const locked = "This PDF is locked with a password. Upload one without a password.";
+    expect(unescape(render({ ...BOOKS.unreadable, error: locked }))).toContain(`>${locked}</p>`);
   });
 
   it("drawing and stopped show the progress grid as a picture with words", () => {

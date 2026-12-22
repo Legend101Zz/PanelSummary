@@ -276,8 +276,21 @@ describe("volumeLine", () => {
     expect(volumeLine(book({}, edition("cancelled", 0, 0)))).toBe("You stopped drawing. No pages drawn yet.");
   });
 
-  it("couldn't read the PDF names the file", () => {
-    expect(volumeLine(UNREADABLE)).toBe("We found no text to read in jataka-tales-scan.pdf. Try a PDF with selectable text.");
+  it("couldn't read the PDF: the server's own reason", () => {
+    const why = (error: string | null) => volumeLine({ ...UNREADABLE, error });
+    for (const reason of [
+      "This PDF is locked with a password. Upload one without a password.",
+      "We could not read this PDF. It may be damaged.",
+      "This PDF is too heavy to read. Try a smaller or simpler one.",
+      "This PDF has too many pages. We can read up to 3,000.",
+      "We could not read this PDF right now. Upload it again in a few minutes.",
+    ]) {
+      expect(why(reason)).toBe(reason);
+    }
+    // only a PDF with no text gets the advice about text
+    expect(why("The PDF has no extractable text.")).toBe("The PDF has no extractable text. Use a PDF with selectable text.");
+    expect(why("The PDF has no extractable body text.")).toBe("The PDF has no extractable body text. Use a PDF with selectable text.");
+    for (const none of [null, "", "  "]) expect(why(none)).toBe("This PDF could not be read.");
   });
 
   it("not drawn yet", () => {
@@ -572,7 +585,10 @@ describe("what a reader of someone else's book is offered", () => {
     expect(volumeLine(asReader(book({}, edition("failed", 56, 13))))).toBe("13 pages to read.");
     expect(volumeLine(asReader(book({}, edition("failed", 56, 1))))).toBe("1 page to read.");
     expect(volumeLine(asReader(book({}, edition("cancelled", 0, 0))))).toBe("No pages to read yet.");
-    expect(volumeLine(asReader(UNREADABLE))).toBe("This book could not be read.");
+    expect(volumeLine(asReader(UNREADABLE))).toBe("This PDF could not be read.");
+    // the site owner on a member's book may edit it, so the server tells them why
+    const locked = "This PDF is locked with a password. Upload one without a password.";
+    expect(volumeLine({ ...UNREADABLE, can_make: false, error: locked })).toBe(locked);
     expect(volumeLine(asReader(PLAN))).toBe("Not drawn yet.");
     expect(volumeLine(asReader(READING))).toBe("Not drawn yet.");
     for (const b of [FINISHED, SHORT, DRAWING, CANCELLED, PROVIDER, UNREADABLE, NOT_DRAWN, PLAN, READING, book({}, edition("failed", 56, 13))]) {

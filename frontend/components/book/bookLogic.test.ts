@@ -127,6 +127,7 @@ describe("choose sections", () => {
     const r = generateOffReason({ bookStatus: "parsed", blocked: true, choiceIncomplete: false, overLimit: false });
     expect(r).not.toContain("Generate manga");
     expect(generateOffReason({ bookStatus: "parsed", blocked: false, choiceIncomplete: false, overLimit: false })).toBeNull();
+    expect(generateOffReason({ bookStatus: "failed", blocked: false, choiceIncomplete: false, overLimit: false })).toBe("Off because the PDF could not be read.");
     expect(generateOffReason({ bookStatus: "uploaded", blocked: false, choiceIncomplete: false, overLimit: false })).toBe("Available when the PDF is read.");
   });
 });
