@@ -998,3 +998,40 @@ def test_a_file_set_aside_by_a_stopped_deletion_goes_back_when_somebody_else_hol
         assert list(pdfs.iterdir()) == []
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_runner_takes_nothing_away_when_it_starts(monkeypatch, tmp_path):
+    """Nothing is deleted without a person asking: not the books of somebody a half-restored database does not have,
+    and not a file that no row here names (one storage folder, two databases)."""
+
+    async def scenario():
+        from app.deletion import delete_book
+        from app.documents import LibraryBook
+        from app.jobs import runner
+        from app.settings import get_settings
+
+        async def database_is_open():
+            return None
+
+        folder = get_settings().pdf_dir
+        folder.mkdir(parents=True, exist_ok=True)
+        theirs = [folder / f"{'a' * 64}.pdf", folder / f"{'a' * 64}.pdf.{'0' * 32}.gone"]
+        for file in theirs:
+            file.write_bytes(b"%PDF-1.7 x")
+        stays = await make_user("member")
+        missing = await make_user("member", handle="missing", email="writer@example.test")
+        of_missing = await _insert_book(missing, with_pdf=True)
+        unrelated = await _insert_book(stays, with_pdf=True)
+        await missing.delete()
+
+        monkeypatch.setattr(runner, "init_db", database_is_open)
+        monkeypatch.setattr(runner.get_settings(), "job_poll_seconds", 0.01)
+        running = asyncio.create_task(runner.run_forever())
+        await asyncio.sleep(0.2)
+        running.cancel()
+        assert await LibraryBook.get(of_missing.id) is not None
+        await delete_book(unrelated)
+        assert sorted(folder.iterdir()) == sorted([*theirs, folder / f"{of_missing.pdf_hash}.pdf"])
+
+    _run(monkeypatch, tmp_path, scenario)

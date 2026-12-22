@@ -313,6 +313,46 @@ def test_install_adopts_the_owners_own_upload_of_the_same_pdf(tmp_path, monkeypa
 
 
 @needs_mongo
+def test_the_sample_keeps_its_file_when_another_copy_is_deleted_as_it_is_installed(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.deletion import delete_book
+        from app.documents import LibraryBook, User
+        from app.settings import get_settings
+
+        _, pdf_hash = _sample_pdf()
+        file = get_settings().pdf_dir / f"{pdf_hash}.pdf"
+        reader = await make_user("member")
+        real_insert = LibraryBook.insert
+        theirs = LibraryBook(title="Their copy", pdf_hash=pdf_hash, pdf_path=str(file), owner_id=str(reader.id))
+        await real_insert(theirs)
+
+        async def delete_theirs_first(book, *args, **kwargs):  # the sample's row is not there yet
+            await delete_book(theirs)
+            return await real_insert(book, *args, **kwargs)
+
+        monkeypatch.setattr(LibraryBook, "insert", delete_theirs_first)
+        assert (await api.post("/samples/andersen")).status_code == 200
+        assert file.is_file()
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_installing_again_brings_back_a_missing_file(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.settings import get_settings
+
+        pdf, pdf_hash = _sample_pdf()
+        file = get_settings().pdf_dir / f"{pdf_hash}.pdf"
+        first = (await api.post("/samples/andersen")).json()
+        file.unlink()
+        assert (await api.post("/samples/andersen")).json() == first
+        assert file.read_bytes() == pdf
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_install_adopts_a_copy_with_no_owner_and_the_owners_copy_wins(tmp_path, monkeypatch):
     async def scenario(api: httpx.AsyncClient):
         from app.documents import LibraryBook, User

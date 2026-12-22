@@ -486,6 +486,46 @@ def test_an_upload_during_the_deletion_of_the_account_leaves_nothing(monkeypatch
     _run(monkeypatch, tmp_path, scenario)
 
 
+@pytest.mark.parametrize("lands", ["between the person and the last pass", "after the last pass"])
+@needs_mongo
+def test_an_upload_that_lands_late_in_an_account_deletion_leaves_nothing(monkeypatch, tmp_path, lands):
+    async def scenario():
+        from app.deletion import delete_account
+        from app.documents import BookSource, LibraryBook, Session, User
+        from app.main import app
+
+        _members_can_make(monkeypatch)
+        member = await make_user("member")
+        real_insert = LibraryBook.insert
+
+        async def late_insert(book, *args, **kwargs):
+            if lands == "after the last pass":
+                await delete_account(member)
+                return await real_insert(book, *args, **kwargs)
+            sessions = Session.get_motor_collection()
+            real_delete = sessions.delete_many
+
+            async def the_row_lands(*a, **k):  # the person is gone, the last pass is still to come
+                assert await User.get(member.id) is None
+                await real_insert(book, *args, **kwargs)
+                return await real_delete(*a, **k)
+
+            with monkeypatch.context() as patched:
+                patched.setattr(sessions, "delete_many", the_row_lands)
+                await delete_account(member)
+            assert await LibraryBook.find_all().count() == 0  # the last pass took it
+            return book
+
+        monkeypatch.setattr(LibraryBook, "insert", late_insert)
+        async with api_client(app, token=await sign_in(member)) as api:
+            answer = await api.post("/upload", files=_file(_pdf()))
+        assert answer.status_code == (401 if lands == "after the last pass" else 404), answer.text
+        await _nothing_was_made(tmp_path)
+        assert await BookSource.find_all().count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
 @needs_mongo
 def test_the_pdf_is_there_after_another_person_deleted_theirs(monkeypatch, tmp_path):
     async def scenario():
