@@ -20,7 +20,8 @@ server. There are four exceptions to read about, and all are on purpose:
   what each does on screen. The browser aborts those requests, so none reaches the API. The run expects exactly the attempts each
   case lists (method and path), and it fails on any other. It reads the Google link's address and never follows it. One pass clicks the
   link while the phone sheet leaves (the click must do nothing); there every request to `/auth/google/**` is aborted before the click
-  and counted, and one attempt fails the check.
+  and counted, and one attempt fails the check. One case presses "Delete my account": the script answers `POST /auth/delete`
+  itself with a 504 (the answer comes from the script), so it never reaches the API.
 - `visitor-check.mjs` presses the owner's Keep private switch on purpose (both positions, on the book page), to see what it does
   when the change is refused. The browser aborts the POST (`POST /books/<id>/visibility`), so none reaches the API; the script then
   answers the next GET of the book in the browser (never a write) to show the other position. The run expects exactly those

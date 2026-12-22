@@ -247,6 +247,8 @@ function HandleField({ user, refresh }: { user: MeUser; refresh: () => Promise<v
 function DeleteAccount({ user, canDelete, refresh }: { user: MeUser; canDelete: boolean; refresh: () => Promise<void> }) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
+  // each opening is a new dialog: one opened again during its exit has an empty field and no old error
+  const [opening, setOpening] = useState(0);
   // the other dialogs' exit: it stays mounted, taking no input, while it leaves
   const { mounted, closing } = usePresence(open);
   if (!canDelete) return <p className={styles.hint}>{isSiteOwner({ user }) ? ACCOUNT.ownerCantDelete : ACCOUNT.sampleCantDelete}</p>;
@@ -259,12 +261,13 @@ function DeleteAccount({ user, canDelete, refresh }: { user: MeUser; canDelete: 
         onClick={(e) => {
           if (anotherModalOpen(document)) return;
           setOpener(e.currentTarget);
+          setOpening((n) => n + 1);
           setOpen(true);
         }}
       >
         {ACCOUNT.deleteButton}
       </Button>
-      {mounted ? createPortal(<DeleteAccountDialog handle={user.handle} refresh={refresh} onClose={() => setOpen(false)} returnFocusTo={opener} closing={closing} />, document.body) : null}
+      {mounted ? createPortal(<DeleteAccountDialog key={opening} handle={user.handle} refresh={refresh} onClose={() => setOpen(false)} returnFocusTo={opener} closing={closing} />, document.body) : null}
     </div>
   );
 }

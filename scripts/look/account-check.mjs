@@ -30,7 +30,8 @@
 // Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted. Pressing a control may
 // cause one (the handle dialog's Close sends welcomed: true in the background; Keep it, Save, Save handle, a privacy switch and Sign
 // out send POSTs): each case lists the attempts it expects (method and path) and the run fails on any other. The route is on the
-// context before any page exists.
+// context before any page exists. One case presses "Delete my account": there the script answers POST /auth/delete itself (a 504), so
+// that request too stays in the browser.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -76,6 +77,7 @@ const W = {
     "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
   ],
   deleteConfirm: "Delete my account",
+  deleteUnclear: "We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there.",
 };
 /** The foot of the rail: who is signed in, or the guest's sentence and button, and the version line. */
 const RAIL_FOOT = "aside > div:last-child";
@@ -127,6 +129,8 @@ try {
 // ---------------------------------------------------------------------------- writes: each case says which it expects
 /** Every aborted write of the run, "METHOD /path". */
 const attempts = [];
+/** Requests the script answers itself in the browser (they reach no server). */
+const mocked = new WeakSet();
 /** The case that is running: its name, what it expects and what it got. */
 let active = null;
 const unexpectedOutside = [];
@@ -154,7 +158,7 @@ async function expectWrites(page, name, expected, fn) {
 async function openContext(w, h, theme, who, edit = null, motion = false) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: motion ? "no-preference" : "reduce", deviceScaleFactor: 1, serviceWorkers: "block" });
   ctx.on("requestfinished", (req) => {
-    if (req.method() !== "GET" && req.method() !== "HEAD") fail(`a ${req.method()} reached the network: ${req.url()}`);
+    if (req.method() !== "GET" && req.method() !== "HEAD" && !mocked.has(req)) fail(`a ${req.method()} reached the network: ${req.url()}`);
   });
   await ctx.route("**/*", (route) => {
     const req = route.request();
@@ -814,6 +818,67 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
     check((await page.locator("[role=dialog][data-closing]").count()) === 1, t("after Esc the dialog is still there, leaving"));
     await checkLeaves(page, t("Esc"), del);
   });
+  // opened again during its exit (with something typed): the button works at once, and the dialog is a new one
+  await expectWrites(page, t("type, Esc, open again during the exit"), [], async () => {
+    // held before it is opened: while the dialog is live the page is inert, so a role locator no longer finds the button
+    const opener = await del.elementHandle();
+    await del.click();
+    const dlg = page.getByRole("dialog", { name: W.deleteTitle });
+    await dlg.getByRole("textbox").fill("samp");
+    const left = await opener.evaluate(async (button) => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const leaving = document.querySelectorAll("[role=dialog][data-closing]").length;
+      button.click();
+      return leaving;
+    });
+    check(left === 1, t("the button was pressed while the dialog was leaving"));
+    await page.waitForTimeout(400);
+    const now = await page.locator("[role=dialog]").evaluateAll((ds) => ds.map((d) => ({ closing: d.hasAttribute("data-closing"), typed: d.querySelector("input")?.value, focus: d.contains(document.activeElement) })));
+    check(JSON.stringify(now) === JSON.stringify([{ closing: false, typed: "", focus: true }]), t(`one live dialog, focus in it, the field empty (${JSON.stringify(now)})`));
+    await page.keyboard.press("Escape");
+  });
+  check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
+  await ctx.close();
+}
+
+// ===================================================================== a deletion nobody can vouch for: the sentence on a short phone
+// The one case that presses "Delete my account". The script answers POST /auth/delete itself with a 504, as a proxy would, so the request
+// never reaches the API (the context's abort rule stands behind it).
+for (const theme of THEMES) {
+  const t = (what) => `delete, unclear answer 390x700 ${theme}: ${what}`;
+  const { ctx, page, errors } = await openContext(390, 700, theme, "member");
+  let answered = 0;
+  await page.route(`${API}/auth/delete`, (route) => {
+    const req = route.request();
+    if (req.method() !== "POST") return route.fallback();
+    mocked.add(req);
+    answered++;
+    return route.fulfill({ status: 504, contentType: "text/html", headers: { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" }, body: "<h1>504 Gateway Time-out</h1>" });
+  });
+  await go(page, "/settings");
+  await page.locator("#account").getByRole("button", { name: W.deleteButton }).click();
+  const dlg = page.getByRole("dialog", { name: W.deleteTitle });
+  await dlg.getByRole("textbox").fill("sample");
+  await dlg.getByRole("button", { name: W.deleteConfirm }).click();
+  const alert = dlg.getByRole("alert");
+  await alert.waitFor();
+  check(answered === 1, t("one request, answered by the script"));
+  check((await alert.innerText()).trim() === W.deleteUnclear, t(`announced (role=alert): "${W.deleteUnclear}"`));
+  check((await dlg.getByRole("textbox").getAttribute("aria-describedby")) === (await alert.getAttribute("id")), t("the field is described by it"));
+  /** Whether the whole element is on screen with nothing over its top, middle or bottom line. */
+  const whole = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= innerHeight && [r.top + 2, r.top + r.height / 2, r.bottom - 2].every((y) => el.contains(document.elementFromPoint(r.left + Math.min(r.width / 2, 60), y)));
+  };
+  await alert.scrollIntoViewIfNeeded();
+  check(await alert.evaluate(whole), t("the whole sentence is on screen"));
+  await shot(page, `delete-dialog-unclear-390x700-${theme}`);
+  for (const control of [dlg.getByRole("textbox"), dlg.getByRole("button", { name: "Cancel" }), dlg.getByRole("button", { name: W.deleteConfirm })]) {
+    await control.scrollIntoViewIfNeeded();
+    check(await control.evaluate(whole), t(`${(await control.innerText()) || "the field"} is on screen and uncovered`));
+  }
+  check((await dlg.getByRole("button", { name: W.deleteConfirm }).getAttribute("aria-disabled")) !== "true", t("the buttons work again"));
   check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
   await ctx.close();
 }

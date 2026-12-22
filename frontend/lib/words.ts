@@ -842,10 +842,10 @@ export const ACCOUNT = {
   deleteCancel: "Cancel",
   deleteConfirm: "Delete my account",
   deleteBusy: "Deleting",
-  /** Below 500 (or an error that is no answer of the server's) with no sentence of its own to show. */
+  /** A refusal below 500, other than 401, with no sentence of its own to show: nothing was deleted. */
   deleteFailed: "Deleting did not work. Try again.",
-  /** No answer came (the time limit passed, the line dropped) or an error of 500 or more (a proxy, a failure part way): the account may be deleted. */
-  deleteUnclear: "We could not tell whether your account was deleted. Load this page again to see.",
+  /** The account may be deleted: no answer, an error of 500 or more, a 401 (the session is gone) or an answer that could not be read. */
+  deleteUnclear: "We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there.",
   ownerOnly: "For now only the owner of this site can sign in.",
   notSetUp: "Sign-in is not set up on this server.",
 } as const;
@@ -952,7 +952,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "We ask Google only for your basic profile and email address: not your contacts, not your Drive, not your Gmail. From Google's answer we keep four things: your name, email address, profile photo address and Google account id.",
       ],
       [
-        "We use them only to sign you in, to show you your account, to know who owns which books and who runs the site, and so that deleting an account does not bring back free pages. Other people see only your handle, next to the manga you make. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
+        "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and so that deleting an account does not bring back free pages. Other people see only your handle, next to the manga you make. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
       ],
       [
         "PanelSummary's use of information received from Google APIs adheres to the ",
@@ -969,10 +969,10 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; a count of the free pages you used, which is zero for everyone for now; the day you last added a book and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
       ],
       [
-        "Your sessions, one for each browser you sign in on. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself.",
+        "Your sessions, one for each time you sign in. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself.",
       ],
       [
-        "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, and the plans and manga pages made from them. Today only the site owner can add books and make manga. Public manga can be read by anyone. Private ones only by their maker and the site owner.",
+        "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each run: who started it, when, which model was used and what it cost. Today only the site owner can add books and make manga. Public manga can be read by anyone. Private ones only by their maker and the site owner.",
       ],
     ],
   },
@@ -1005,7 +1005,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Server logs and backups",
     paragraphs: [
       [
-        "The web server's log and the app's own log hold IP addresses and the pages asked for. The web server's log also holds the browser name, and the app's log notes each sign-in by account id. Both are kept for 14 days. Nightly backups of the database and the stored files are kept for 7 days, on the same server. They are not sent anywhere else.",
+        "The web server's log and the app's own log hold IP addresses and the pages asked for. The web server's log also holds the browser name, and the app's log notes each sign-in and each account deletion by account id. Both are kept for 14 days. Nightly backups of the database and the stored files are kept for 7 days, on the same server. They are not sent anywhere else.",
       ],
     ],
   },
@@ -1014,16 +1014,16 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Deleting your account",
     paragraphs: [
       [
-        `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has not read yet are deleted too, with their PDF file, unless someone else added the very same file.`,
+        `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has not read yet are deleted too, with their PDF file, unless another book we hold uses the very same file.`,
       ],
       [
-        "Books that MiniMax has already read stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. We keep them so that later the same PDF does not have to be read and drawn again.",
+        "Books that MiniMax has already read stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. We keep them so that if someone adds the same PDF later, it does not have to be read and drawn again.",
       ],
       [
         "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id.",
       ],
       [
-        "Backups that still hold your account are gone within 7 days, and server logs within 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
+        "Backups made before that still hold all of it for up to 7 days, and server logs for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
       ],
     ],
   },

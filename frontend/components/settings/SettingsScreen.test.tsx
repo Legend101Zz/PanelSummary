@@ -421,4 +421,9 @@ describe("the Account chapter", () => {
     expect(src).toMatch(/usePresence\(open\)/);
     expect(src).toMatch(/closing=\{closing\}/);
   });
+  it("makes each opening a new dialog, so one opened again during its exit has no old text or error", () => {
+    const src = readFileSync(new URL("./AccountPanel.tsx", import.meta.url), "utf8");
+    expect(src).toMatch(/<DeleteAccountDialog key=\{opening\}/);
+    expect(src).toMatch(/setOpening\(\(n\) => n \+ 1\)/);
+  });
 });
