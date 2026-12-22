@@ -850,6 +850,26 @@ export const ACCOUNT = {
   notSetUp: "Sign-in is not set up on this server.",
 } as const;
 
+/**
+ * Taking one book off your shelf: the button on its page and the dialog. The second paragraph is set apart. Each sentence must stay true of
+ * app/deletion.py (`let_go`).
+ */
+export const REMOVE_BOOK = {
+  button: "Remove this book…",
+  title: "Remove this book?",
+  body: [
+    "It leaves your shelf and the site. You can't undo this.",
+    "If MiniMax has already read this book, we keep the PDF, its text, the reading notes and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
+  ],
+  cancel: "Cancel",
+  confirm: "Remove it",
+  busy: "Removing",
+  /** A refusal below 500, other than 401 and 404, with no sentence of its own to show: nothing was removed. */
+  failed: "Removing did not work. Try again.",
+  /** The book may be gone: no answer, an error of 500 or more, a 401 or an answer that could not be read. */
+  unclear: "We could not tell whether the book was removed. Load this page again to see.",
+} as const;
+
 /** "You can change your handle again on 18 January 2027." The date comes written out. */
 export const handleChangeAgain = (date: string): string => `You can change your handle again on ${date}.`;
 
@@ -865,7 +885,7 @@ export const VISITOR = {
   soonLine: "Until then, read the public manga on the shelf.",
   /** Over the sign-in dialog on /upload for a guest. */
   signInToMake: "Sign in to make your own manga.",
-  /** The volume's accessible name and tip for a book only its owner sees. */
+  /** The volume's accessible name and tip for a private book. */
   privateWord: "Private.",
   /** What a picked-up volume says when it was not finished: only what can be read. */
   pagesToRead: (n: number): string => `${plural(n, "page")} to read.`,
@@ -907,7 +927,9 @@ export function kickerParts(author: string | null | undefined, handle: string | 
 export const KEEP_PRIVATE = {
   label: "Keep private",
   off: "Public, anyone with the link can read it",
-  on: "Private, only you see it",
+  on: "Private, only you and the site owner can see it",
+  /** `on`, when the person looking is the site owner. */
+  onSiteOwner: "Private, only you see it",
 } as const;
 
 /** The night lamp over the shelf is a button: its name says what a click does. */
@@ -1023,7 +1045,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id.",
       ],
       [
-        "Backups made before that still hold all of it for up to 7 days, and server logs for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
+        "Removing one book from its page does the same for that book. Backups made before that still hold all of it for up to 7 days, and server logs for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
       ],
     ],
   },

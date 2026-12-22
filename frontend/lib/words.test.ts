@@ -431,7 +431,22 @@ describe("words for people who cannot make manga", () => {
   });
   it("Keep private says on or off once", async () => {
     const { KEEP_PRIVATE } = await import("./words");
-    expect(KEEP_PRIVATE.on).toBe("Private, only you see it");
+    expect(KEEP_PRIVATE.on).toBe("Private, only you and the site owner can see it");
+    expect(KEEP_PRIVATE.onSiteOwner).toBe("Private, only you see it");
     expect(KEEP_PRIVATE.off).toBe("Public, anyone with the link can read it");
+  });
+});
+
+describe("removing one book", () => {
+  it("has its words letter for letter", async () => {
+    const { REMOVE_BOOK } = await import("./words");
+    expect(REMOVE_BOOK).toMatchObject({ button: "Remove this book…", title: "Remove this book?", confirm: "Remove it", cancel: "Cancel", busy: "Removing" });
+  });
+  it("is told on the Privacy page, in the part about deleting, without changing its date", async () => {
+    const { PRIVACY_SECTIONS, PRIVACY_UPDATED } = await import("./words");
+    const section = PRIVACY_SECTIONS.find((s) => s.id === "delete")!;
+    const last = section.paragraphs[section.paragraphs.length - 1].join("");
+    expect(last.startsWith("Removing one book from its page does the same for that book. Backups made before")).toBe(true);
+    expect(PRIVACY_UPDATED).toBe("Last updated 23 December 2026.");
   });
 });

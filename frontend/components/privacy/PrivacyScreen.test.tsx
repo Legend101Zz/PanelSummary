@@ -86,7 +86,7 @@ describe("the Privacy page says what stays after an account is deleted", () => {
       'In Settings, under Account, press "Delete account…" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has not read yet are deleted too, with their PDF file, unless another book we hold uses the very same file.',
       "Books that MiniMax has already read stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. We keep them so that if someone adds the same PDF later, it does not have to be read and drawn again.",
       "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id.",
-      "Backups made before that still hold all of it for up to 7 days, and server logs for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
+      "Removing one book from its page does the same for that book. Backups made before that still hold all of it for up to 7 days, and server logs for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
     ]);
   });
 

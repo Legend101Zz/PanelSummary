@@ -37,6 +37,15 @@ export function savePosition(editionId: string, page: number) {
   }
 }
 
+/** The book is gone: nothing of it stays in this browser. */
+export function forgetPosition(editionId: string) {
+  try {
+    window.localStorage.removeItem(key(editionId));
+  } catch {
+    // blocked storage: there was nothing to forget
+  }
+}
+
 export function readPreference(name: string): string | null {
   try {
     return window.localStorage.getItem(`ps:pref:${name}`);

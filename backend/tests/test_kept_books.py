@@ -471,3 +471,185 @@ def test_a_start_that_meets_the_deletion_does_not_put_the_old_job_back(monkeypat
         assert await GenerationJob.find_all().count() == 0
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+# --- one book taken off the shelf: POST /books/{book_id}/remove ---
+
+NOT_YOURS = "Only the person who made this manga can remove it."
+SAMPLE_STAYS = "The sample book can't be removed."
+
+
+async def _remove(user, book_id):
+    from app.main import app
+
+    async with api_client(app, token=await sign_in(user) if user is not None else None) as api:
+        return await api.post(f"/books/{book_id}/remove")
+
+
+@needs_mongo
+def test_removing_a_processed_book_keeps_it_with_no_owner(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import User, utcnow
+        from app.main import app
+
+        me = await _leaver(upload_day=utcnow().date().isoformat(), uploads_that_day=2)
+        book, edition, unread, job = await _processed_book(me)
+        answer = await _remove(me, book.id)
+        assert (answer.status_code, answer.json()) == (200, {"ok": True})
+        await _assert_kept(book, edition, unread)
+        async with api_client(app, token=await sign_in(me)) as api:
+            for url in (f"/books/{book.id}", f"/editions/{edition.id}", f"/jobs/{job.id}", f"/books/{book.id}/pdf/page/1"):
+                assert (await api.get(url)).status_code == 404, url
+            for scope in ("mine", "public"):
+                assert str(book.id) not in (await api.get("/books", params={"scope": scope})).text
+            assert (await api.post(f"/books/{book.id}/remove")).status_code == 404  # a second press
+        person = await User.get(me.id)  # the person stays, and the books added today still count
+        assert person.uploads_that_day == 2
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_removing_a_book_that_was_not_read_deletes_it(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import BookSource, Edition, GenerationJob, User, utcnow
+
+        me = await _leaver(upload_day=utcnow().date().isoformat(), uploads_that_day=2)
+        book = await _insert_book(me, "private", with_pdf=True)
+        await BookSource(book_id=str(book.id), parser="test", content_hash="c").insert()
+        await GenerationJob(kind="parse", book_id=str(book.id)).insert()
+        await Edition(book_id=str(book.id), status="queued").insert()
+        assert (await _remove(me, book.id)).status_code == 200
+        await _assert_gone(book)
+        assert (await User.get(me.id)).uploads_that_day == 2
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_only_the_person_who_has_the_book_can_remove_it(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import LibraryBook
+
+        me = await _leaver()
+        other = await make_user("member", email="writer@example.test", handle="writer", name="Sample Writer")
+        owner = await make_user("owner")
+        public = await _insert_book(me, "public", with_pdf=True)
+        private = await _insert_book(me, "private", with_pdf=True)
+
+        for who, book, want in (
+            (None, public, (401, "Sign in first.")),
+            (None, private, (404, "Book not found")),
+            (other, public, (403, NOT_YOURS)),
+            (other, private, (404, "Book not found")),
+            # the site owner may see and change a member's book, but not take it off the member's shelf
+            (owner, public, (403, NOT_YOURS)),
+            (owner, private, (403, NOT_YOURS)),
+        ):
+            answer = await _remove(who, book.id)
+            assert (answer.status_code, answer.json()["detail"]) == want, (who and who.handle, book.visibility)
+        assert await LibraryBook.find_all().count() == 2
+
+        # a book from before accounts is the site owner's
+        ownerless = await _insert_book(None, "private", with_pdf=True)
+        assert (await _remove(owner, ownerless.id)).status_code == 200
+        assert await LibraryBook.get(ownerless.id) is None
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_installed_sample_cannot_be_removed(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import LibraryBook
+        from app.main import app
+        from app.samples import sample_info
+        from helpers import owner_client
+
+        async with await owner_client(app) as api:
+            installed = (await api.post("/samples/andersen")).json()
+            book_id = installed["book_id"]
+            answer = await api.post(f"/books/{book_id}/remove")
+            assert (answer.status_code, answer.json()["detail"]) == (409, SAMPLE_STAYS)
+            assert (await api.get(f"/books/{book_id}")).status_code == 200
+        # a member's own copy of the same PDF is not "the sample"
+        me = await _leaver()
+        copy = await _insert_book(me, "public", pdf_hash=sample_info("andersen").pdf_hash)
+        assert (await _remove(me, copy.id)).status_code == 200
+        assert await LibraryBook.get(copy.id) is None
+        assert await LibraryBook.find_all().count() == 1
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("read", [True, False], ids=["read", "not-read"])
+def test_two_presses_at_once_both_end_well(monkeypatch, tmp_path, read):
+    async def scenario():
+        import asyncio
+
+        from app.main import app
+
+        me = await _leaver()
+        if read:
+            book, edition, unread, _ = await _processed_book(me)
+        else:
+            book = await _insert_book(me, "public", with_pdf=True)
+        async with api_client(app, token=await sign_in(me)) as api:
+            answers = await asyncio.gather(*(api.post(f"/books/{book.id}/remove") for _ in range(3)))
+        assert {a.status_code for a in answers} <= {200, 404} and 200 in [a.status_code for a in answers], [a.text for a in answers]
+        if read:
+            await _assert_kept(book, edition, unread)
+        else:
+            await _assert_gone(book)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize(
+    ("during", "never_called", "kept"),
+    [
+        ("BOOK_UNDERSTANDING", "ADAPTATION_PLAN", False),  # nothing was stored of the reading yet
+        ("ADAPTATION_PLAN", "MANGA_PAGE", True),
+        ("MANGA_PAGE", None, True),
+    ],
+)
+def test_removing_a_book_while_it_is_drawn_makes_no_further_call(monkeypatch, tmp_path, during, never_called, kept):
+    """The real runner and the real route: the book is removed while one worker call is out."""
+    import test_generate_journey as journey
+
+    async def scenario(api, worker, book):
+        from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, KeptBook, LibraryBook
+        from app.jobs import generate
+        from app.jobs.runner import claim_job, execute
+
+        real_run_goal = generate.run_goal
+        calls_at_removal = []
+
+        async def run_goal_then_remove(goal_type, *args, **kwargs):
+            answer = await real_run_goal(goal_type, *args, **kwargs)
+            if goal_type == during and not calls_at_removal:
+                calls_at_removal.append(len(worker.calls))
+                assert (await api.post(f"/books/{book['id']}/remove")).status_code == 200
+            return answer
+
+        monkeypatch.setattr(generate, "run_goal", run_goal_then_remove)
+        assert (await api.post(f"/books/{book['id']}/editions")).status_code == 200
+        await execute(await claim_job())  # no exception
+        assert calls_at_removal
+        after = [call["goal_type"] for call in worker.calls[calls_at_removal[0] :]]
+        assert after == [], after
+        assert never_called is None or never_called not in [call["goal_type"] for call in worker.calls]
+        assert await LibraryBook.find_all().count() == 0 and await GenerationJob.find_all().count() == 0
+        if kept:
+            assert await KeptBook.find_all().count() == 1
+            [edition] = await Edition.find_all().to_list()
+            assert (edition.started_by, edition.job_id, edition.status) == (None, None, "cancelled")
+            assert await EditionPage.find(EditionPage.status == "drawing").count() == 0
+        else:
+            for model in (KeptBook, BookSource, Edition, EditionPage, EditionArtifact):
+                assert await model.find_all().count() == 0, model.__name__
+
+    # one page at a time: a page drawn beside the one in hand would already be out when the book goes
+    journey._run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")

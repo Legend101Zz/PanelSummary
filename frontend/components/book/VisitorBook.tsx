@@ -33,6 +33,8 @@ export interface VisitorBookProps {
   parts?: BookParts | null;
   /** Keep private, for an owner who may edit the book but not make: it is the only control a reader's page can have. */
   keepPrivate?: ReactNode;
+  /** Remove this book, the last control of the page. It draws itself only for the person who has the book. */
+  removeBook?: ReactNode;
 }
 
 /**
@@ -40,7 +42,7 @@ export interface VisitorBookProps {
  * read button, the pages and the contents. No paid button, no estimate, no cost, no page beats, no stop reason and no source
  * link (unless the person may see the source). Every number it shows is one of the reduced views the server gives.
  */
-export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, keepPrivate }: VisitorBookProps) {
+export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, keepPrivate, removeBook }: VisitorBookProps) {
   const state = visitorState(book, edition);
   const acceptedCount = edition?.pages.filter((p) => p.status === "accepted").length ?? 0;
   const page1Accepted = edition?.pages.some((p) => p.page_number === 1 && p.status === "accepted") ?? false;
@@ -68,6 +70,7 @@ export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, 
       <div className={styles.lower}>
         <Contents bookId={bookId} book={book} edition={edition} parts={parts} canSeeSource={book.can_see_source} />
       </div>
+      {removeBook}
     </main>
   );
 }

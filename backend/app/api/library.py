@@ -309,3 +309,18 @@ async def set_visibility(book_id: str, body: VisibilityBody, user: Optional[User
     except RowGone:
         raise HTTPException(status_code=404, detail="Book not found") from None
     return book_view(book, user, (await owners_of([book])).get(book.owner_id or ""))
+
+
+@router.post("/books/{book_id}/remove")
+async def remove_book(book_id: str, user: Optional[User] = Depends(current_user)) -> dict:
+    """Take one book off its person's shelf, with what deleting the account does for it (``deletion.let_go``): a
+    processed book is kept with no owner, another is deleted. Only the person who has the book: not the site owner on
+    a member's. The installed sample stays."""
+    book = await access.book_for_read(book_id, user)
+    user = access.require_user(user)
+    if not access.owns(book, user):
+        raise HTTPException(status_code=403, detail="Only the person who made this manga can remove it.")
+    if access.is_sample_book(book, user):
+        raise HTTPException(status_code=409, detail="The sample book can't be removed.")
+    await deletion.let_go(book)
+    return {"ok": True}

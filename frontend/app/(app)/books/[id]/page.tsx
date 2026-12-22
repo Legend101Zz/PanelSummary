@@ -45,6 +45,7 @@ import { About, Contents } from "@/components/book/ContentsAbout";
 import { RunPanel, runLiveLine, type Pending, type RunState } from "@/components/book/RunPanel";
 import { PhoneBarContent } from "@/components/book/PhoneBarContent";
 import { KeepPrivate } from "@/components/book/KeepPrivate";
+import { RemoveBook } from "@/components/book/RemoveBook";
 import { VisitorBook } from "@/components/book/VisitorBook";
 import { bookView } from "@/components/shelf/views";
 import { BookNotFound } from "@/components/shelf/NotFoundScreen";
@@ -623,9 +624,10 @@ export default function BookPage() {
   // Only the maker has the making controls. A reader gets the reader's page, and an owner who may edit but not make (cannot
   // happen yet) that page plus Keep private.
   const kind = bookView(book);
+  const removeBook = <RemoveBook book={book} editionId={edition?.id} />;
   const keepPrivate = <KeepPrivate book={book} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} />;
   if (kind !== "maker") {
-    return <VisitorBook bookId={bookId} book={book} edition={edition} coverSvg={coverSvg} lastRead={lastRead} parts={parts} keepPrivate={kind === "owner-no-make" ? keepPrivate : undefined} />;
+    return <VisitorBook bookId={bookId} book={book} edition={edition} coverSvg={coverSvg} lastRead={lastRead} parts={parts} keepPrivate={kind === "owner-no-make" ? keepPrivate : undefined} removeBook={removeBook} />;
   }
 
   // ---- derived ---------------------------------------------------------------------
@@ -856,6 +858,7 @@ export default function BookPage() {
         <Contents bookId={bookId} book={book} edition={edition} parts={parts} canSeeSource={book.can_see_source} />
         {edition && !active && !awaiting && edition.pages_accepted + edition.pages_failed > 0 ? <About edition={edition} /> : null}
       </div>
+      {removeBook}
 
       {bar.show && bar.kind !== "none" ? (
         <BottomBar narrowOnly={false}>

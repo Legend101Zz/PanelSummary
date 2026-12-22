@@ -1,0 +1,14 @@
+/* "Remove this book…" at the end of the book page, and its dialog's own pieces (the dialog and its title are Modal.module.css). */
+.row { display: flex; justify-content: flex-start; }
+/* The title runs clear of the Close button in the corner. */
+.title { margin-right: 40px; }
+/* Two paragraphs at 16 px, the one about what stays in a note (the two classes outrank the note's own size). */
+.said { display: flex; flex-direction: column; gap: 14px; font-size: 16px; line-height: 1.45; }
+.said p { margin: 0; }
+.said .stays { font-size: 16px; }
+.error { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 700; color: var(--app-ink); }
+.buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; }
+@media (max-width: 820px) {
+  .buttons { flex-direction: column; }
+  .buttons > * { width: 100%; }
+}

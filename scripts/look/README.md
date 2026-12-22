@@ -25,7 +25,8 @@ server. There are four exceptions to read about, and all are on purpose:
 - `visitor-check.mjs` presses the owner's Keep private switch on purpose (both positions, on the book page), to see what it does
   when the change is refused. The browser aborts the POST (`POST /books/<id>/visibility`), so none reaches the API; the script then
   answers the next GET of the book in the browser (never a write) to show the other position. The run expects exactly those
-  attempts, and no guest or member case expects any write.
+  attempts, and no guest or member case expects any write. In the owner's removal cases it presses "Remove it" in the "Remove
+  this book?" dialog, and the script answers `POST /books/<id>/remove` itself (504, 409, 200, 404), so no book is removed.
 - `edge-check.mjs` presses "Resume drawing" on purpose, to test the shelf's press guard. The browser aborts
   that request, so it never reaches the API. The run expects exactly the attempts its cases list, and it
   fails on any other.

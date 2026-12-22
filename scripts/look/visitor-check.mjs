@@ -14,6 +14,9 @@
 // As the owner (Sample Owner): the book page with Keep private in both positions (the switch is pressed, the POST is aborted, and
 //   the script answers the next GET in the browser, so the page shows the other position), the private book's own page (switch on),
 //   and the picked-up finished volume (its own Keep private and Read).
+//   Then "Remove this book…", the last control of a book page of the owner, also at 390x700: the dialog and its words, Cancel, and
+//   "Remove it" with the answer given by the script (504, 409, 200 and 404), so no book is removed. A guest and a member see no
+//   such button.
 //
 // The screens of a guest and a member must never hold any of these texts (any letter case): Generate manga, Draw the pages, Resume
 // drawing, Retry failed pages, Draw this page again, Continue with the next section, PDF page, MiniMax, "plan ran out", "Drawing
@@ -25,7 +28,8 @@
 //
 // Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted. Only the owner's
 // Keep private presses expect one (POST /books/<id>/visibility); the run fails on any other write, and no guest or member case
-// expects any.
+// expects any. The one other write is POST /books/<id>/remove in the owner's removal cases: the script answers it in the browser
+// (route.fulfill), so it reaches no server either.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -71,6 +75,7 @@ const BANNED = [
   "Drawing stopped with an error.",
   "Check that the backend is running",
   "./start.sh",
+  "Remove this book",
 ];
 
 const browser = await launchChrome();
@@ -97,6 +102,8 @@ const SE = IDS.stoppedEdition;
 // ---------------------------------------------------------------------------- writes: only the owner's Keep private cases expect one
 const attempts = [];
 let active = null;
+/** Requests the script answers itself (route.fulfill): they finish in the browser and reach no server. */
+const scripted = new WeakSet();
 const unexpectedOutside = [];
 const wherePath = (url) => {
   const u = new URL(url);
@@ -120,7 +127,7 @@ async function expectWrites(page, name, expected, fn) {
 async function openContext(w, h, theme, who) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: "reduce", deviceScaleFactor: 1, serviceWorkers: "block" });
   ctx.on("requestfinished", (req) => {
-    if (req.method() !== "GET" && req.method() !== "HEAD") fail(`a ${req.method()} reached the network: ${req.url()}`);
+    if (req.method() !== "GET" && req.method() !== "HEAD" && !scripted.has(req)) fail(`a ${req.method()} reached the network: ${req.url()}`);
   });
   await ctx.route("**/*", (route) => {
     const req = route.request();
@@ -445,6 +452,121 @@ for (const [w, h] of SIZES) {
     checkAll(await pageLiveChecks(page, t("after Esc")));
 
     check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
+    await ctx.close();
+  }
+}
+
+// ===================================================================== the owner: "Remove this book…" and its dialog
+const REMOVE_WORDS = [
+  "It leaves your shelf and the site. You can't undo this.",
+  "If MiniMax has already read this book, we keep the PDF, its text, the reading notes and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
+];
+const UNCLEAR = "We could not tell whether the book was removed. Load this page again to see.";
+const SAMPLE_STAYS = "The sample book can't be removed.";
+const PLACE = `ps:last-page:${EDITION}`;
+
+/** The control is scrolled to, and nothing (the phone's bars) lies over its middle. */
+const reachable = async (locator) => {
+  await locator.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  return locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return r.top >= 0 && r.bottom <= window.innerHeight && !!hit && el.contains(hit);
+  });
+};
+
+for (const [w, h] of [...SIZES, [390, 700]]) {
+  for (const theme of THEMES) {
+    const sz = `${w}x${h}-${theme}`;
+    const t = (what) => `owner ${w}x${h} ${theme}: ${what}`;
+    const { ctx, page, errors } = await openContext(w, h, theme, "owner");
+    const opener = page.getByRole("button", { name: "Remove this book…" });
+    const dialog = page.getByRole("dialog", { name: "Remove this book?" });
+    const posts = [];
+    let answer = null;
+    await page.route(`${API}/books/*/remove`, async (route) => {
+      const req = route.request();
+      if (req.method() !== "POST") return route.fallback();
+      scripted.add(req);
+      posts.push(wherePath(req.url()));
+      const { status, body, wait = 0 } = answer;
+      await new Promise((r) => setTimeout(r, wait));
+      return route.fulfill({ status, contentType: "application/json", headers: { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" }, body: JSON.stringify(body) });
+    });
+    const open = async () => {
+      await opener.scrollIntoViewIfNeeded();
+      await opener.click();
+      await dialog.waitFor();
+      await page.waitForTimeout(400);
+    };
+    const confirm = () => dialog.getByRole("button", { name: /^Remove it/ });
+
+    // a finished book and one not drawn yet (on a phone that one has Generate in the bottom bar)
+    for (const [what, id] of [["finished", HAPPY], ["not drawn yet", CIVIL]]) {
+      await go(page, `/books/${id}`);
+      await opener.waitFor();
+      check((await opener.count()) === 1, t(`${what}: one "Remove this book…" button`));
+      const isLast = await page.evaluate(() => {
+        const list = [...document.querySelectorAll("main a[href], main button, main input")].filter((e) => e.getClientRects().length && !e.closest('[data-bar="true"]'));
+        return list.at(-1)?.textContent === "Remove this book…";
+      });
+      check(isLast, t(`${what}: it is the last control of the page`));
+      check(await reachable(opener), t(`${what}: it can be reached, with nothing over it`));
+    }
+
+    await go(page, `/books/${HAPPY}`);
+    await checkLook(page, "main", t("the book page with the remove button"));
+    await open();
+    const said = await dialog.evaluate((d) => (d.getAttribute("aria-describedby") ? document.getElementById(d.getAttribute("aria-describedby"))?.innerText ?? "" : ""));
+    check(REMOVE_WORDS.every((s) => said.includes(s)) && said.replace(/\s+/g, " ").trim() === REMOVE_WORDS.join(" "), t(`the dialog is described by its two paragraphs, letter for letter (${JSON.stringify(said)})`));
+    check((await dialog.locator("input").count()) === 0, t("nothing has to be typed"));
+    await checkLook(page, "[role=dialog]", t("the remove dialog"));
+    checkAll(await focusInChecks(page, t("the remove dialog")));
+    for (const name of ["Cancel", "Remove it"]) check(await reachable(dialog.getByRole("button", { name, exact: true })), t(`"${name}" can be reached in the dialog`));
+    await shot(page, `remove-dialog-${sz}`);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.waitForTimeout(400);
+    check((await page.getByRole("dialog").count()) === 0 && posts.length === 0, t("Cancel closes the dialog and sends nothing"));
+    check(await opener.evaluate((el) => document.activeElement === el), t("after Cancel the focus is back on the button"));
+    checkAll(await pageLiveChecks(page, t("after Cancel")));
+
+    // the answer does not come back as done: the dialog says so and stays
+    await open();
+    for (const [status, body, line] of [
+      [504, { detail: "Gateway Timeout" }, UNCLEAR],
+      [409, { detail: SAMPLE_STAYS }, SAMPLE_STAYS],
+    ]) {
+      answer = { status, body, wait: 600 };
+      await confirm().click();
+      await page.waitForTimeout(150);
+      check((await confirm().innerText()) === "Removing", t(`${status}: while it runs the button says Removing`));
+      await dialog.getByRole("alert").waitFor();
+      check((await dialog.getByRole("alert").innerText()) === line, t(`${status}: "${line}" (is ${JSON.stringify(await dialog.getByRole("alert").innerText())})`));
+      check(await reachable(confirm()), t(`${status}: "Remove it" can still be reached with the line shown`));
+      await shot(page, `remove-dialog-${status}-${sz}`);
+    }
+
+    // done, and gone already: the shelf is loaded and this browser forgets the reading place
+    for (const [status, body] of [
+      [200, { ok: true }],
+      [404, { detail: "Book not found" }],
+    ]) {
+      await go(page, `/books/${HAPPY}`);
+      await page.evaluate((key) => localStorage.setItem(key, "3"), PLACE);
+      await open();
+      answer = { status, body };
+      const loaded = page.waitForURL(`${WEB}/`, { timeout: 20000 });
+      await confirm().click();
+      await loaded;
+      await page.locator(vol(CIVIL)).waitFor({ timeout: 20000 });
+      check((await page.getByRole("dialog").count()) === 0, t(`${status}: the shelf is loaded, with no dialog`));
+      check((await page.evaluate((key) => localStorage.getItem(key), PLACE)) === null, t(`${status}: the reading place of the book is forgotten`));
+    }
+    const route = `/books/${HAPPY}/remove`;
+    check(posts.length === 4 && posts.every((p) => p === route), t(`four presses, four POSTs to the book's remove route (${posts.length})`));
+    // the 504, 409 and 404 above are failed requests made on purpose
+    const real = errors.filter((e) => !/status of (404|409|504)/.test(e));
+    check(real.length === 0, t(`no console errors${errorBlock(real)}`));
     await ctx.close();
   }
 }

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { BookDetail, EditionDetail, EditionPageSummary, EditionStatus, PageStatus } from "@/lib/api";
 import { madeByLine } from "@/lib/words";
 import { KeepPrivate } from "./KeepPrivate";
+import { RemoveBook } from "./RemoveBook";
 import { About } from "./ContentsAbout";
 import { RunPanel, type RunPanelProps } from "./RunPanel";
 import { VisitorBook, visitorState } from "./VisitorBook";
@@ -214,5 +215,15 @@ describe("madeByLine", () => {
     expect(madeByLine("  Oscar Wilde ", null)).toBe("Book by Oscar Wilde");
     expect(madeByLine("", "sample_owner")).toBe("Made by @sample_owner");
     expect(madeByLine(undefined, null)).toBe("");
+  });
+});
+
+describe("removing the book, for a person who has it but cannot make manga", () => {
+  it("is the last control of their page", () => {
+    const mine = { ...BOOK, mine: true, can_edit: true };
+    const removeBook = createElement(RemoveBook, { book: mine });
+    const html = render(edition("complete", [A, A]), { removeBook }, mine);
+    const last = html.match(/<(a|button)\b[^>]*>(?:(?!<\/\1>).)*<\/\1>/g)?.at(-1) ?? "";
+    expect(last).toContain("Remove this book…");
   });
 });

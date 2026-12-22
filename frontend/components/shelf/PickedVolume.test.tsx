@@ -283,7 +283,7 @@ describe("Keep private on the picked-up volume", () => {
       expect(html).toContain('role="switch"');
     }
     const priv = unescape(render({ ...BOOKS.finished, visibility: "private" }));
-    expect(keepLine(priv)).toBe("Private, only you see it");
+    expect(keepLine(priv)).toBe("Private, only you and the site owner can see it");
   });
 
   it("is not in the first action's group: the primary action stays the first thing to take focus", () => {

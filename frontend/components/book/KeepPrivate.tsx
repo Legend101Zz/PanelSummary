@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState } from "react";
 import { setVisibility } from "@/lib/api";
-import { useMe } from "@/lib/me";
+import { isSiteOwner, useMe } from "@/lib/me";
 import { ACCOUNT, KEEP_PRIVATE } from "@/lib/words";
 import { isUnauthorized, saveError } from "@/components/account/saveError";
 import { LockIcon, Switch, cx } from "@/components/ui";
@@ -19,9 +19,9 @@ export interface KeepPrivateProps {
  * The one line under the switch. It says what the state means; when a save was refused, the refusal takes the same line's place, so the
  * page keeps its height. Only the refusal is an alert.
  */
-export function keepPrivateLine(on: boolean, error: string | null): { text: string; alert: boolean } {
+export function keepPrivateLine(on: boolean, error: string | null, onLine: string = KEEP_PRIVATE.on): { text: string; alert: boolean } {
   if (error) return { text: error, alert: true };
-  return { text: on ? KEEP_PRIVATE.on : KEEP_PRIVATE.off, alert: false };
+  return { text: on ? onLine : KEEP_PRIVATE.off, alert: false };
 }
 
 /**
@@ -30,12 +30,12 @@ export function keepPrivateLine(on: boolean, error: string | null): { text: stri
  * longer refusal from the server may grow the cell; it is never cut. The copies are hidden, aria-hidden, hold nothing to press and are
  * marked as a reserve (as the estimate box's copy is).
  */
-function LineReserve() {
+function LineReserve({ onLine }: { onLine: string }) {
   return (
     <>
       <span className={cx(styles.line, styles.reserve)} aria-hidden="true" data-reserve="keep-private-line">
         <LockIcon size={18} className={styles.lock} />
-        {KEEP_PRIVATE.on}
+        {onLine}
       </span>
       <span className={cx(styles.line, styles.reserve)} aria-hidden="true" data-reserve="keep-private-line">
         {KEEP_PRIVATE.off}
@@ -48,9 +48,11 @@ function LineReserve() {
 }
 
 /** What the block draws for one state: the switch, and the line (with its reserve) that the switch is described by. No state of its own. */
-export function KeepPrivateBody({ lineId, visibility, error, className, onChoose }: { lineId: string; visibility: "public" | "private"; error: string | null; className?: string; onChoose: (next: "public" | "private") => void }) {
+export function KeepPrivateBody({ lineId, visibility, error, siteOwner = false, className, onChoose }: { lineId: string; visibility: "public" | "private"; error: string | null; siteOwner?: boolean; className?: string; onChoose: (next: "public" | "private") => void }) {
   const on = visibility === "private";
-  const line = keepPrivateLine(on, error);
+  // the site owner can open every private book, so only they may be told that nobody else does
+  const onLine = siteOwner ? KEEP_PRIVATE.onSiteOwner : KEEP_PRIVATE.on;
+  const line = keepPrivateLine(on, error, onLine);
   return (
     <div className={cx(styles.keep, className)} data-keep-private={visibility}>
       <Switch label={KEEP_PRIVATE.label} checked={on} aria-describedby={lineId} onChange={(e) => onChoose(e.target.checked ? "private" : "public")} />
@@ -60,7 +62,7 @@ export function KeepPrivateBody({ lineId, visibility, error, className, onChoose
           {on && !line.alert ? <LockIcon size={18} className={styles.lock} /> : null}
           {line.text}
         </p>
-        <LineReserve />
+        <LineReserve onLine={onLine} />
       </div>
     </div>
   );
@@ -96,5 +98,5 @@ export function KeepPrivate({ book, onChanged, className }: KeepPrivateProps) {
     }
   }
 
-  return <KeepPrivateBody lineId={lineId} visibility={visibility} error={error} className={className} onChoose={(next) => void change(next)} />;
+  return <KeepPrivateBody lineId={lineId} visibility={visibility} error={error} siteOwner={isSiteOwner(me)} className={className} onChoose={(next) => void change(next)} />;
 }

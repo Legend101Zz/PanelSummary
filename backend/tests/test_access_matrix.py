@@ -31,6 +31,9 @@ OWNER = "owner@example.test"
 #           only with MAKING=open (else 403); the site owner is 403 on the writer's book in both modes
 #   upload  no book: a guest 401; a member and the writer 403, let in with MAKING=open; the site owner is let in
 #   install no book: a guest 401, a member and the writer 404 (the site owner installs the sample), the site owner is let in
+#   remove  the person who has the book and nobody else: the writer is let in; a guest 401 and a member 403 on a public
+#           book, both 404 on a private one; the site owner is 403 on the writer's book. Its row is the last one: a
+#           removed book answers no other row
 ROWS = [
     ("GET", "/health", "open"),
     ("GET", "/status", "open"),
@@ -56,6 +59,7 @@ ROWS = [
     ("POST", "/editions/{edition_id}/pages/{page_number}/redraw", "paid"),
     ("POST", "/editions/{edition_id}/cancel", "write"),
     ("POST", "/books/{book_id}/visibility", "write"),
+    ("POST", "/books/{book_id}/remove", "remove"),
 ]
 
 BODIES = {"/books/{book_id}/visibility": {"json": {"visibility": "private"}}}
@@ -73,6 +77,12 @@ def _expected(rule: str, viewer: str, book: str, making: str):
         return {"guest": 401, "member": member_starts, "writer": member_starts, "owner": "in"}[viewer]
     if rule == "install":
         return {"guest": 401, "member": 404, "writer": 404, "owner": "in"}[viewer]
+    if rule == "remove":
+        if viewer == "writer":
+            return "in"
+        if viewer == "owner":
+            return 403
+        return 404 if book == "private" else {"guest": 401, "member": 403}[viewer]
     if viewer in ("writer", "owner"):
         if rule in ("read", "source"):
             return 200
@@ -109,7 +119,7 @@ def test_every_route_has_a_row():
 
 
 def test_every_row_has_a_rule_and_a_body_for_a_route_that_takes_one():
-    assert {rule for *_, rule in ROWS} <= {"open", "read", "source", "write", "paid", "upload", "install"}
+    assert {rule for *_, rule in ROWS} <= {"open", "read", "source", "write", "paid", "upload", "install", "remove"}
     assert set(BODIES) <= {path for _, path, _ in ROWS}
 
 
@@ -186,9 +196,15 @@ def test_who_gets_what_from_every_route(monkeypatch, tmp_path, making, viewer, b
         who = {"guest": None, "member": await make_user("member"), "writer": writer, "owner": site_owner}[viewer]
         assert await GenerationJob.find(GenerationJob.status == "queued").count() == 0
 
+        async def runs_started():
+            return await GenerationJob.find(GenerationJob.kind == "generate", GenerationJob.status != "succeeded").to_list()
+
         wrong = []
+        started = None
         async with api_client(app, token=await sign_in(who) if who is not None else None) as api:
             for method, path, rule in ROWS:
+                if rule == "remove":
+                    started = await runs_started()  # read before: a removed book takes its jobs with it
                 want = _expected(rule, viewer, book_kind, making)
                 got = (await _send(api, method, path, ids)).status_code
                 ok = got not in (401, 403, 404) and got < 500 if want == "in" else got == want
@@ -199,7 +215,6 @@ def test_who_gets_what_from_every_route(monkeypatch, tmp_path, making, viewer, b
         # Nobody but the writer, when making is open, starts a run here, and theirs is never in the owner's lane.
         # Only the site owner reaches the worker.
         # (An upload queues a job that reads the PDF, and the sample install copies finished ones: neither calls a model.)
-        started = await GenerationJob.find(GenerationJob.kind == "generate", GenerationJob.status != "succeeded").to_list()
         assert bool(started) is (viewer == "writer" and making == "open")
         assert {job.lane for job in started} <= {"free"}
         assert worker.calls == (1 if viewer == "owner" else 0)
