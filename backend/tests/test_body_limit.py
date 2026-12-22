@@ -118,6 +118,8 @@ def test_a_length_that_cannot_be_trusted_does_not_lift_the_limit(headers):
         ("POST", "/upload/", "multipart/form-data; boundary=x"),
         ("POST", VISIBILITY, "multipart/form-data; boundary=x"),
         ("PUT", "/upload", "multipart/form-data; boundary=x"),
+        ("POST", "/upload", "application/x-www-form-urlencoded; a=multipart/form-data"),
+        ("GET", "/health", "application/json"),
     ],
 )
 def test_only_a_multipart_post_to_upload_may_be_large(method, path, content_type):
@@ -166,7 +168,9 @@ def test_a_get_does_not_wait_for_a_body():
 # --- what the app behind the limit receives ---
 
 
-def _behind_the_limit(headers: dict, messages: list[dict], reads: int, *, kind: str = "http") -> tuple[list[dict], int]:
+def _behind_the_limit(
+    headers: dict, messages: list[dict], reads: int, *, kind: str = "http", path: str = "/x"
+) -> tuple[list[dict], int]:
     """The first `reads` messages the app behind the limit receives, and how many were taken from the server."""
     from app.body_limit import BodyLimitMiddleware
 
@@ -184,7 +188,7 @@ def _behind_the_limit(headers: dict, messages: list[dict], reads: int, *, kind: 
     async def send(message):
         raise AssertionError(f"the limit answered: {message}")
 
-    scope = {"type": kind, "method": "POST", "path": "/x", "headers": [(k.encode(), v.encode()) for k, v in headers.items()]}
+    scope = {"type": kind, "method": "POST", "path": path, "headers": [(k.encode(), v.encode()) for k, v in headers.items()]}
     asyncio.run(BodyLimitMiddleware(app)(scope, receive, send))
     return got, taken
 
@@ -197,6 +201,26 @@ def test_the_app_gets_the_whole_body_once_and_then_what_the_server_says():
     gone = {"type": "http.disconnect"}
     got, taken = _behind_the_limit(CHUNKED, [_part(b"ab"), _part(b""), _part(b"cd", False), gone], 2)
     assert got == [_part(b"abcd", False), gone] and taken == 4
+
+
+def test_the_multipart_type_of_an_upload_is_read_in_any_letter_case():
+    large = _part(b"x" * (SMALL + 1), False)
+    headers = {"content-type": "Multipart/Form-Data; boundary=x", "content-length": str(SMALL + 1)}
+    got, _ = _behind_the_limit(headers, [large], 1, path="/upload")
+    assert got == [large]
+
+
+def test_a_content_length_of_exactly_the_limit_passes():
+    """One byte more is refused unread (above)."""
+    whole = _part(b"x" * SMALL, False)
+    got, _ = _behind_the_limit({"content-length": str(SMALL)}, [whole], 1)
+    assert got == [whole]
+
+
+def test_a_large_length_beside_chunked_is_not_believed():
+    small = _part(b"ab", False)
+    got, _ = _behind_the_limit({"content-length": str(SMALL + 1), **CHUNKED}, [small], 1)
+    assert got == [small]
 
 
 def test_a_disconnect_while_the_body_arrives_reaches_the_app():

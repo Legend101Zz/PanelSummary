@@ -16,6 +16,7 @@ from pathlib import Path
 
 from fastapi import Request, UploadFile
 from fastapi.exceptions import RequestValidationError
+from python_multipart.multipart import parse_options_header
 from starlette.datastructures import UploadFile as FormFile
 from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartException
@@ -33,6 +34,8 @@ _NAME_MAX = 200
 _BAD_NAME_CHARACTER = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 _FORM_ROOM = 1024 * 1024  # what the form's own lines may add to the file
 _UNREADABLE = "There was an error parsing the body"
+# `charset*=...`: the parser ignores the starred form today, so it is looked for separately.
+_STARRED_CHARSET = re.compile(r";\s*charset\*", re.IGNORECASE)
 
 
 class UploadRefused(Exception):
@@ -65,8 +68,13 @@ async def read_upload_form(request: Request, max_bytes: int) -> UploadFile:
     if length.isdecimal() and int(length) > limit:
         raise _too_large(max_bytes)
     # Anything else is refused unread: the parser for urlencoded forms has no limit of its own.
-    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "multipart/form-data":
+    content_type = request.headers.get("content-type", "")
+    if content_type.split(";")[0].strip().lower() != "multipart/form-data":
         raise _not_a_file()
+    # The charset would choose how the parser decodes the fields and the file name, and some decoders take seconds
+    # on a small field. No browser sends one.
+    if b"charset" in parse_options_header(content_type)[1] or _STARRED_CHARSET.search(content_type):
+        raise UploadRefused(400, _UNREADABLE)
     read, stopped = 0, None
 
     async def counted_receive():

@@ -575,8 +575,8 @@ def test_an_upload_that_loses_a_race_against_itself_answers_the_book_that_won(mo
 # --- the parser's limits, the content type, the file name ---
 
 
-async def _post_body(api, body: bytes, charset: str = ""):
-    content_type = f"multipart/form-data; boundary={BOUNDARY}" + (f"; charset={charset}" if charset else "")
+async def _post_body(api, body: bytes):
+    content_type = f"multipart/form-data; boundary={BOUNDARY}"
     return await api.post("/upload", content=body, headers={"content-type": content_type})
 
 
@@ -655,25 +655,35 @@ def test_clean_file_name(raw, cleaned):
 
 
 @needs_mongo
-@pytest.mark.parametrize(
-    "name, charset, stored",
-    [
-        (b"n" * 1000 + b".pdf", "", "n" * 196 + ".pdf"),
-        (b"a\\\\ud800b.pdf", "unicode_escape", "a_b.pdf"),  # the parser makes this a lone surrogate
-    ],
-    ids=["long", "lone surrogate"],
-)
-def test_the_stored_name_and_title_are_cleaned(monkeypatch, tmp_path, name, charset, stored):
+def test_the_stored_name_and_title_are_cleaned(monkeypatch, tmp_path):
     async def scenario():
         from app.documents import LibraryBook
         from app.main import app
 
-        head = _head(name="NAME").replace(b"NAME", name)
         async with await owner_client(app) as api:
-            answer = await _post_body(api, head + _pdf() + _tail(), charset)
+            answer = await _post_body(api, _head(name="n" * 1000 + ".pdf") + _pdf() + _tail())
         assert answer.status_code == 200
         book = await LibraryBook.find_one()
-        assert (book.original_filename, book.title) == (stored, stored[:-4].replace("_", " "))
+        assert (book.original_filename, book.title) == ("n" * 196 + ".pdf", "n" * 196)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize(
+    "parameter",
+    ["charset=punycode", "charset=utf-8", 'Charset="utf-7"', "charset*=utf-8''punycode", "charset=unicode_escape"],
+)
+def test_a_form_that_names_a_charset_is_refused_unread(monkeypatch, tmp_path, parameter):
+    """The charset would choose how the fields and the file name are decoded, and some decoders take seconds."""
+
+    async def scenario():
+        from app.main import app
+
+        token = await sign_in(await make_user("owner"))
+        answer = await _raw_upload(app, _never_read, token=token, content_type=f"multipart/form-data ;  {parameter}")
+        assert answer == (400, {"detail": "There was an error parsing the body"})
+        await _nothing_was_made(tmp_path)
 
     _run(monkeypatch, tmp_path, scenario)
 
