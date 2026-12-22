@@ -100,6 +100,12 @@ describe("run-set's list", () => {
     expect(names.slice(0, 2)).toEqual(["shift", "shift-pages"]);
     expect(SHIFT_PAGES).toEqual(["shelf", "welcome", "book", "reader", "upload", "settings", "404"]);
   });
+  it("lists press, the check that presses the paid buttons against faked answers, and it is not an optional one", () => {
+    const root = resolve(__dirname, "../..");
+    const names = execFileSync(process.execPath, ["scripts/look/run-set.mjs", "--only", "list"], { cwd: root, encoding: "utf8" }).trim().split("\n");
+    expect(names).toContain("press");
+    expect(names).not.toContain("press (only when named)");
+  });
 });
 
 describe("parseJobs", () => {
@@ -239,6 +245,15 @@ describe("nextStep", () => {
   it("seeds for a lone check that needs a seed, and not for one that seeds itself", () => {
     expect(nextStep({ pending: [check("send", "done", true)], running: [], seedNow: null, jobs: 3 })).toEqual({ action: "seed", seed: "done" });
     expect(nextStep({ pending: [alone("g")], running: [], seedNow: null, jobs: 3 })).toEqual({ action: "start", checks: [alone("g")] });
+  });
+  it("starts a check that needs no seed (seed none) in any state, beside the others, and seeds nothing for it", () => {
+    const none = check("press", "none");
+    expect(nextStep({ pending: [none], running: [], seedNow: null, jobs: 3 })).toEqual({ action: "start", checks: [none] });
+    expect(nextStep({ pending: [none], running: [], seedNow: "visitor", jobs: 3 })).toEqual({ action: "start", checks: [none] });
+    expect(nextStep({ pending: [none], running: [read("a")], seedNow: "done", jobs: 3 })).toEqual({ action: "start", checks: [none] });
+    expect(nextStep({ pending: [read("a"), none], running: [], seedNow: "done", jobs: 3 })).toEqual({ action: "start", checks: [read("a"), none] });
+    // it does not hold up a lone check behind it, and a lone check does not run beside it
+    expect(nextStep({ pending: [alone("g")], running: [none], seedNow: null, jobs: 3 })).toEqual({ action: "wait" });
   });
   it("is done when nothing is left, and waits while something runs", () => {
     expect(nextStep({ pending: [], running: [], seedNow: "done", jobs: 3 })).toEqual({ action: "done" });
