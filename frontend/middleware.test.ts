@@ -1,33 +1,24 @@
-import { NextRequest } from "next/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { middleware } from "./middleware";
 
-// Behind the proxy the request says it came in over https while this server listens on plain http. A rewrite to an address that
-// Next takes for another server is proxied there, and /dev/components answered 500 where it must answer 404.
-describe("middleware on a production build", () => {
-  beforeEach(() => {
-    vi.stubEnv("NODE_ENV", "production");
-  });
+// Behind the proxy, a rewrite on a production server was proxied to "another server", and /dev/components answered 500
+// where it must answer 404. So the answer is made here, with no rewrite.
+describe("middleware on /dev", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });
 
-  const target = (response: Response) => new URL(response.headers.get("x-middleware-rewrite")!);
-
-  it("answers 404 from the same address the request came in on", () => {
-    const request = new NextRequest("http://localhost:3100/dev/components", { headers: { "x-forwarded-proto": "https", host: "panels.example.test" } });
-    const response = middleware(request);
+  it("answers a plain 404 itself on a production build", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const response = middleware();
     expect(response.status).toBe(404);
-    expect(target(response).origin).toBe(request.nextUrl.origin);
-    expect(target(response).pathname).toBe("/_not-found-dev-gallery");
+    expect(response.headers.get("x-middleware-rewrite")).toBeNull();
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await response.text()).toBe("Not found");
   });
 
-  it("follows request.nextUrl, not request.url", () => {
-    const request = new NextRequest("https://localhost:3100/dev/components");
-    request.nextUrl.protocol = "http:";
-    const response = middleware(request);
-    expect(response.status).toBe(404);
-    expect(target(response).origin).toBe("http://localhost:3100");
-    expect(target(response).pathname).toBe("/_not-found-dev-gallery");
+  it("lets the request go on outside production", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    expect(middleware().headers.get("x-middleware-next")).toBe("1");
   });
 });
