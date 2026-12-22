@@ -34,6 +34,10 @@
 // differ by at most 2 px; the lamp keeps its place over the first section; its cord is one line from the inner top edge to the cap; and the
 // light's cone starts at the bulb.
 //
+// Nothing moves (run by default, at the same two sizes): the first plank, the plate and the lamp stand within 1 px of where the loading
+// view put them when the shelf arrives with one, two or three rows (owner; the books are copied in the answer to GET /books, in the
+// browser) and when the public shelf arrives empty (guest); and a shelf that could not load holds them in the same place on the stand.
+//
 // The lamp (Chrome, from the night lamp on; skipped with one line while no `button[data-lamp]` is on the page, a FAIL with --require-lamp,
 // and a lamp in the stand that is not a button is reported once per run): the button's name, size, Tab focus ring, the switch with and
 // without reduced motion, two more Enters during the reveal, the animations' length, a picture at 250 ms of the reveal (in --out), the
@@ -133,7 +137,7 @@ const ok = (m) => results.push("ok   " + m);
 const info = (m) => results.push("info " + m);
 const check = (cond, msg) => (cond ? ok(msg) : fail(msg));
 /** How many times each kind of check could run (a kind that never ran is a FAIL at the end). */
-const ran = { shelf: 0, overlap: 0, band: 0, keys: 0, titles: 0, light: 0, middle: 0 };
+const ran = { shelf: 0, overlap: 0, band: 0, keys: 0, titles: 0, light: 0, middle: 0, steady: 0 };
 /** The "not a button" FAIL is printed once per run. */
 let notButtonSaid = false;
 const R = (r) => (r ? `${r.l},${r.t} ${r.w}x${r.h}` : "none");
@@ -544,6 +548,97 @@ for (const who of MIDDLE_WHO) {
       check(Math.abs(g.dx) <= 2 && Math.abs(g.dy) <= 2, `${tag}: the light starts at the bulb (the bulb is ${n(g.dx)}, ${n(g.dy)} px from the cone's origin; within 2)`);
     }
     await ctx.close();
+  }
+}
+
+// ---------------------------------------------------------------------------- nothing moves when the shelf arrives, however many rows
+/**
+ * One load of `/` with its API answers changed in the browser: /auth/me is held, so the loading view is read first; GET /books is
+ * answered with `books(list)` (or with a 500 when `books` is "fail"). Returns where the first plank, the plate and the lamp were on the
+ * loading view and on the page that followed, and the rows on that page. null (after a FAIL) when either never showed.
+ */
+async function arrive(tag, who, theme, [w, h], books) {
+  const ctx = await openContext(w, { theme, who });
+  try {
+    await ctx.route((url) => url.pathname === "/auth/me" || url.pathname === "/books", async (route) => {
+      const req = route.request();
+      if (req.method() !== "GET") return route.fallback();
+      if (new URL(req.url()).pathname === "/auth/me") {
+        await new Promise((r) => setTimeout(r, 1500));
+        return route.fallback();
+      }
+      const res = await route.fetch();
+      if (books === "fail") return route.fulfill({ response: res, status: 500, json: { detail: "made to fail by shelf-check" } });
+      return route.fulfill({ response: res, json: books(await res.json()) });
+    });
+    const page = await ctx.newPage();
+    await page.setViewportSize({ width: w, height: h });
+    const read = () =>
+      page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const stand = document.querySelector("[data-stand]");
+        const top = (el) => el.getBoundingClientRect().top;
+        const stops = Array.from(stand.querySelectorAll("[data-stop]"), (e) => e.offsetTop);
+        const lines = [...new Set(stops)];
+        return {
+          plank: Math.min(...Array.from(stand.querySelectorAll('[class*="stand_plank"]'), top)),
+          plate: top(stand.querySelector("[data-plate-row]")),
+          lamp: top(stand.querySelector("[data-lamp]")),
+          stand: top(stand),
+          rows: lines.length,
+          // how many volumes stand before each row
+          starts: lines.map((t) => stops.indexOf(t)),
+        };
+      });
+    await page.goto(`${WEB}/`, { waitUntil: "commit" });
+    await page.waitForSelector('main[aria-busy="true"] [data-stand] [data-plate-row]', { timeout: 30000 });
+    const loading = await read();
+    await page.waitForFunction(() => !!document.querySelector("main:not([aria-busy]) [data-stand] [data-plate-row]"), null, { timeout: 30000 });
+    await page.waitForTimeout(400);
+    return { loading, loaded: await read() };
+  } catch (e) {
+    fail(`${tag}: the loading view and the shelf could not both be read (${String(e.message).split("\n")[0]})`);
+    return null;
+  } finally {
+    await ctx.close();
+  }
+}
+const copies = (n) => (list) => Array.from({ length: n }, (_, i) => ({ ...list[i % list.length], id: `${list[i % list.length].id}-${i}` }));
+function still(tag, a, b, from) {
+  ran.steady++;
+  const d = (k) => Math.round((b[k] - a[k] - (from ? b.stand - a.stand : 0)) * 10) / 10;
+  check(["plank", "plate", "lamp"].every((k) => Math.abs(d(k)) <= 1), `${tag}: the first plank moves ${d("plank")} px, the plate ${d("plate")} px, the lamp ${d("lamp")} px (at most 1)`);
+}
+for (const theme of THEME) {
+  for (const size of TALL) {
+    const at = `${size[0]}x${size[1]}`;
+    if (WHO.includes("owner")) {
+      const tag = `${BROWSER} steady owner ${theme} ${at}`;
+      // 60 volumes first, to learn how many this width puts on a row
+      const many = await arrive(`${tag} many books`, "owner", theme, size, copies(60));
+      if (many) {
+        const starts = many.loaded.starts;
+        let one = null;
+        for (const rows of [1, 2, 3]) {
+          // one volume on the last row; the Add a book slot is a stop too
+          const n = rows === 1 ? 2 : starts[rows - 1] + 1;
+          const got = await arrive(`${tag} ${rows} row(s)`, "owner", theme, size, copies(n));
+          if (!got) continue;
+          check(got.loaded.rows === rows, `${tag}: ${n} books stand on ${got.loaded.rows} row(s) (wanted ${rows})`);
+          still(`${tag}, loading view to ${rows} row(s)`, got.loading, got.loaded);
+          if (rows === 1) one = got.loaded;
+        }
+        const bare = await arrive(`${tag} failed load`, "owner", theme, size, "fail");
+        // the error band pushes the whole stand down, so the places are compared on the stand
+        if (bare && one) still(`${tag}, the bare stand (Try again) to 1 row, on the stand`, bare.loaded, one, true);
+      }
+    }
+    if (WHO.includes("guest")) {
+      const tag = `${BROWSER} steady guest ${theme} ${at}`;
+      const got = await arrive(`${tag} empty public shelf`, "guest", theme, size, () => []);
+      if (got) still(`${tag}, loading view to the empty public shelf`, got.loading, got.loaded);
+    }
   }
 }
 
@@ -980,7 +1075,7 @@ async function lampSection() {
 await lampSection();
 
 // ---------------------------------------------------------------------------- the end
-const expected = { shelf: true, overlap: true, titles: true, band: wantBand, keys: wantKeys, light: wantLight, middle: MIDDLE_WHO.length > 0 };
+const expected = { shelf: true, overlap: true, titles: true, band: wantBand, keys: wantKeys, light: wantLight, middle: MIDDLE_WHO.length > 0, steady: MIDDLE_WHO.length > 0 };
 for (const [kind, want] of Object.entries(expected)) {
   if (want && ran[kind] === 0) fail(`the "${kind}" check never ran in this run (nothing was measured)`);
 }

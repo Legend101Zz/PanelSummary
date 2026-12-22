@@ -45,10 +45,20 @@
   overflow-x: clip;
 }
 
-/* The shelves in the middle of a tall wall. The part above and the field below grow by the same amount. The part above is never
-   less than --lean tall and the shelves are pulled up by --lean, so with no free space they start at the very top, where they
-   always did, and with free space the part above ends up --lean shorter than the part below. CSS alone: right at first paint. */
-.hang { position: relative; flex: 1 1 0; min-height: var(--lean); margin: 0 calc(-1 * var(--pad-x)); pointer-events: none; }
+/* The shelves on a tall wall: the FIRST row stands where a shelf of one row is in the middle, and further rows grow below it. So the
+   part above the shelves must not depend on what is on them (the loading view does not know how many rows are coming). It is worked
+   out from the window: --drop is half of what a one-row shelf leaves free. --stand-chrome is what the page holds above and below the
+   stand (set by the page, shelf.module.css). The part above is --drop and --lean tall and the shelves are pulled up by --lean: with
+   no free wall they start at the very top, and with it the space above is --lean shorter than below. CSS alone: right at first paint. */
+.hang { position: relative; flex: none; height: calc(var(--drop, 0px) + var(--lean)); margin: 0 calc(-1 * var(--pad-x)); pointer-events: none; }
+@media (min-width: 821px) {
+  .stand {
+    /* a one-row shelf: the plate's row (18 px and the 38 px label), the row and its plank */
+    --one-row: calc(56px + var(--row-h) + var(--plank));
+    /* the 6 px are the stand's two borders */
+    --drop: max(0px, (100dvh - var(--stand-chrome, 46px) - 6px - var(--pad-b) - var(--lean) - var(--one-row)) / 2);
+  }
+}
 /* The lamp's cord from the inner top edge down to the lamp. It is drawn in the lamp's own box (same place, width, shift and
    60-wide drawing as Lamp.tsx), so the two parts land on the same pixels at any zoom. It runs 1 px into the lamp so no
    hairline shows, and has no height when the lamp is at the top. */
@@ -198,7 +208,7 @@
   display: flex;
   align-items: flex-end;
   gap: 10px;
-  min-height: 310px;
+  min-height: var(--row-h);
   padding: 0 22px;
 }
 .firstSlot {
@@ -283,7 +293,7 @@
   .bookend { display: none; }
   .room { flex: 1 1 0; display: flex; align-items: flex-end; min-width: 0; height: var(--spine-h); container-type: inline-size; }
 
-  .emptyRow { gap: 6px; min-height: 284px; padding: 0 6px; }
+  .emptyRow { gap: 6px; padding: 0 6px; }
   .firstSlot { gap: 8px; width: 72px; height: 230px; }
   .firstPlus { font-size: 34px; }
   .firstWord { font-size: 14px; }
