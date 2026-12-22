@@ -236,8 +236,8 @@ class DeleteBody(BaseModel):
 
 @router.post("/delete")
 async def delete_me(body: DeleteBody, request: Request, response: Response) -> dict:
-    """Delete the signed-in person's account: their books with everything that hangs on them, their sessions and the
-    person. The person types their handle to confirm. The owner account is not deleted here: the stored role is
+    """Delete the signed-in person's account (``deletion.delete_account``): the person, their sessions and all that
+    names them. Processed books are kept with no owner; the others are deleted. The person types their handle to confirm. The owner account is not deleted here: the stored role is
     what is checked, so a row that was ever the owner's is never lost by mistake. A row that owns the installed
     sample is refused too: after the owner address changes, the old row is a member that still holds the sample."""
     user = access.require_user(await access.current_user(request))

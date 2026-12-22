@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from app import access
 from app.access import current_user
 from app.continuation import ContinuationError, NewerPartError, check_continue, parts_view
-from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, Totals, User, utcnow
+from app.documents import ACTIVE_EDITION_STATUSES, BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, Totals, User, utcnow
 from app.preflight import check_limits, draw_cost_range
 from app.scope import ScopeError, resolve_scope
 from app.settings import get_settings
@@ -24,7 +24,7 @@ router = APIRouter()
 
 # The lane every run is made in for now: only the site owner can start one.
 LANE = "owner"
-ACTIVE = ("queued", "understanding", "planning", "drawing")
+ACTIVE = ACTIVE_EDITION_STATUSES
 # The plan is ready and the job has ended. The runner is idle, so this is not an ACTIVE status,
 # but no second edition may start for the book while one waits (D24).
 WAITING = ("awaiting_plan_review",)
