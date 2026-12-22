@@ -7,6 +7,9 @@ that goes over one is killed, and the next call gets a new one.
 
 One thread talks to the child, one call after the other, and waits with the interpreter lock free. The child starts with
 the first call. It ends with this process.
+
+This is a limit and no sandbox. The child runs as the same user and may read and write what this process may, and this
+process unpickles what the child answers: a PDF that can take PyMuPDF over can take the service over.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ T = TypeVar("T")
 PAGE_LIMIT_S = 15  # for one page, or for counting the pages
 READ_LIMIT_S = 120  # for reading the whole PDF
 MEMORY_LIMIT_MB = 1500
+MAX_ANSWER_MB = 64
 MAX_WAITING = 40
 START_LIMIT_S = 10
 
@@ -42,7 +46,7 @@ _ENVIRONMENT = ("PATH", "LD_LIBRARY_PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE
 
 
 class PdfTooHeavy(Exception):
-    """The PDF took more than its time or its memory, or the process died of it."""
+    """The PDF took more than its time or its memory, what came out of it is too large, or the process died of it."""
 
 
 class PdfBusy(Exception):
@@ -54,7 +58,8 @@ class PdfProcessDown(RuntimeError):
 
 
 async def in_pdf_process(function: Callable[..., T], *args: Any, limit_s: float) -> T:
-    """``function(*args)`` in the PDF process, when its turn comes. ``limit_s`` counts from there, not from now.
+    """``function(*args)`` in the PDF process, when its turn comes. ``limit_s`` counts from there, not from now, and until
+    the whole answer is here.
 
     The function is found by its name, so it belongs to a module, and that module should load little: no web app, no
     database, no settings. A caller that is cancelled takes its call along: out of the line if it still waits, and with
@@ -69,14 +74,16 @@ async def in_pdf_process(function: Callable[..., T], *args: Any, limit_s: float)
 
 
 def stop() -> None:
-    """End the child now, and refuse the calls that run or wait."""
+    """End the child now, refuse the calls that run or wait, and from now on every new one."""
     _LINE.stop()
 
 
 @contextlib.contextmanager
 def stopped_with_the_service() -> Iterator[None]:
     """Around the work of the API and of the runner: the child ends when the service does, and already when it is told to
-    (SIGTERM). The web server lets open requests finish first, and one of them may wait for a heavy page."""
+    (SIGTERM). The web server lets open requests finish first, and one of them may wait for a heavy page, or be about to
+    ask for one."""
+    _LINE.reopen()
     before = signal.getsignal(signal.SIGTERM)
 
     def stop_first(signum: int, frame: Any) -> None:
@@ -113,7 +120,7 @@ class _Child:
             # Not multiprocessing's own way to start one: that runs this process's main module again (the runner), and
             # adds a second helper process.
             self.process = subprocess.Popen(
-                [sys.executable, "-m", "app.pdf_child", str(its_end.fileno()), str(MEMORY_LIMIT_MB)],
+                [sys.executable, "-m", "app.pdf_child", str(its_end.fileno()), str(MEMORY_LIMIT_MB), str(MAX_ANSWER_MB)],
                 pass_fds=[its_end.fileno()],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,  # PyMuPDF prints what it finds wrong with a PDF
@@ -149,6 +156,7 @@ class _Line:
         self._running: Optional[_Call] = None
         self._child: Optional[_Child] = None
         self._thread: Optional[threading.Thread] = None
+        self._stopping = False
         self._told_no_limit = False
 
     # --- called from any thread ---
@@ -162,6 +170,8 @@ class _Line:
                 thread.start()
                 self._thread = thread
             self._waiting.append(call)
+            if self._stopping:  # looked at last: the signal that stops the service may come in the middle of this
+                self._refuse_waiting()
             self._changed.notify()
 
     def leave(self, call: _Call) -> None:
@@ -171,8 +181,13 @@ class _Line:
             elif call is self._running:
                 self._end_running("its caller went away")
 
+    def reopen(self) -> None:
+        with self._changed:
+            self._stopping = False
+
     def stop(self) -> None:
         with self._changed:
+            self._stopping = True
             self._refuse_waiting()
             self._end_running("the service stops")
             child = self._child
@@ -222,22 +237,21 @@ class _Line:
     def _do(self, call: _Call) -> Any:
         child = self._child if self._child is not None and self._child.usable() else self._new_child(call)
         begun = time.monotonic()
-        answer, why = None, None
-        try:
+        kind = value = None
+        with self._time_limit(child, call.limit_s) as over_time, contextlib.suppress(EOFError, OSError):
             child.pipe.send_bytes(call.work)
-            if child.pipe.poll(call.limit_s):
-                answer = child.pipe.recv_bytes()
-            else:
-                why = f"over its time limit of {call.limit_s:g} s"
-        except (EOFError, OSError):
-            pass  # the child is gone
-        if answer is not None:
-            kind, value = pickle.loads(answer)
-            if kind == "done":
-                return value
-            if kind == "error":
-                raise value
+            kind, value = pickle.loads(child.pipe.recv_bytes(MAX_ANSWER_MB * 1024 * 1024))
+        if kind == "done":
+            return value
+        if kind == "error":
+            raise value
+        why = None  # the child is gone, nobody here knows why
+        if kind == "no memory":
             why = f"over its memory limit of {MEMORY_LIMIT_MB} MB"
+        elif over_time():
+            why = f"over its time limit of {call.limit_s:g} s"
+        elif kind == "too large" or not child.pipe.readable:  # the pipe reads no more after a too large answer
+            why = f"its answer is over {MAX_ANSWER_MB} MB"
         if why is not None:
             child.kill()
         raise self._lost(child, call, why, time.monotonic() - begun)
@@ -256,13 +270,8 @@ class _Line:
                 child.kill()
         begun = time.monotonic()
         limited = None
-        try:
-            if child.pipe.poll(START_LIMIT_S):
-                limited = pickle.loads(child.pipe.recv_bytes())
-            else:
-                child.kill()
-        except (EOFError, OSError):
-            pass  # it is gone already
+        with self._time_limit(child, START_LIMIT_S), contextlib.suppress(EOFError, OSError):
+            limited = pickle.loads(child.pipe.recv_bytes(1024))
         if limited is None:
             lost = self._lost(child, call, "it did not start", time.monotonic() - begun)
             raise lost if isinstance(lost, PdfBusy) else PdfProcessDown("The PDF process did not start.")
@@ -270,6 +279,33 @@ class _Line:
             self._told_no_limit = True
             logger.warning("this system does not limit the memory of the PDF process")
         return child
+
+    @contextlib.contextmanager
+    def _time_limit(self, child: _Child, seconds: float) -> Iterator[Callable[[], bool]]:
+        """Ends the child when the work inside takes longer, or breaks off with an error; what waits for the child sees
+        its pipe close. Gives a function that says whether the time was over."""
+        state = "in time"
+
+        def end() -> None:
+            nonlocal state
+            with self._changed:
+                if state == "in time":
+                    state = "over"
+                    child.kill()
+
+        timer = threading.Timer(seconds, end)
+        timer.daemon = True
+        try:
+            timer.start()
+            yield lambda: state == "over"
+        except BaseException:
+            child.kill()  # it stopped in the middle of a message: the next call would get the rest of this one
+            raise
+        finally:
+            timer.cancel()
+            with self._changed:  # a timer that goes off this moment must not end the child in its next call
+                if state == "in time":
+                    state = "done"
 
     def _lost(self, child: _Child, call: _Call, why: Optional[str], seconds: float) -> Exception:
         """The child is gone or was killed. Takes it off the list, and answers what its caller is told."""

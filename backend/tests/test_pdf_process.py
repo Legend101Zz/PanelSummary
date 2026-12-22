@@ -9,11 +9,14 @@ import asyncio
 import ctypes
 import logging
 import os
+import pickle
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
 import pytest
@@ -25,8 +28,9 @@ LINUX = sys.platform == "linux"
 
 
 @pytest.fixture(autouse=True)
-def _no_child_is_left():
-    pdf_process.stop()
+def _a_line_of_its_own(monkeypatch):
+    """Each test begins as a new process does, and leaves no child behind."""
+    new_line(monkeypatch)
     yield
     pdf_process.stop()
 
@@ -42,6 +46,14 @@ def hold_the_lock(started, seconds):
 
 def never_ends(started):
     Path(started).touch()
+    while True:
+        pass
+
+
+def never_ends_with(pdf):
+    """In place of a function that opens this PDF. Its tries are counted beside it."""
+    with open(Path(pdf).with_suffix(".tries"), "a") as tries:
+        tries.write("one\n")
     while True:
         pass
 
@@ -88,15 +100,49 @@ def no_room_for_a_picture():
     fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 10**7, 10**7), False)  # 300 TB
 
 
+def no_room_while_a_page_is_drawn(path):
+    import fitz
+
+    from app.pdf_pages import render_pdf_page
+
+    fitz.Page.get_pixmap = lambda *_args, **_kwargs: no_room_for_a_picture()  # this child ends for it
+    return render_pdf_page(path, 1)
+
+
 def a_fault_in_the_reader(_path):
     raise KeyError("blocks")
+
+
+def a_source_of(path):
+    """What a PDF gives whose text has as many letters as the file says."""
+    from app.sources.pdf_source import ParsedSource, Section, SourceUnit
+
+    unit = SourceUnit("s1u1", "s1", 1, 1, 1, "a" * int(Path(path).read_text()))
+    return ParsedSource("test", 1, "A title", "", [Section("s1", "Opening", 1, 1, 1, ["s1u1"])], [unit], 1, "hash")
 
 
 def fill_the_memory():
     return len(bytearray(pdf_process.MEMORY_LIMIT_MB * 1024 * 1024))
 
 
+def begin_an_answer(length, sent):
+    """An answer of ``length`` bytes is announced, ``sent`` of them follow, and then nothing more."""
+    pipe = int(sys.argv[1])
+    os.write(pipe, struct.pack("!i", length) + bytes(sent))
+    time.sleep(60)
+
+
+def answer_twice():
+    """Something before the answer that nobody can read."""
+    os.write(int(sys.argv[1]), struct.pack("!i", 3) + b"???")
+
+
 # --- helpers of the tests ---
+
+
+def new_line(monkeypatch) -> None:
+    """As in a process that has not opened a PDF yet. A stop stays with this line: other tests go on with theirs."""
+    monkeypatch.setattr(pdf_process, "_LINE", pdf_process._Line())
 
 
 def gone(pid: int, within: float = 2.0) -> bool:
@@ -173,18 +219,23 @@ def test_a_child_that_dies_is_replaced():
     asyncio.run(scenario())
 
 
-def test_a_call_that_finds_no_memory_is_too_heavy_and_the_child_is_replaced():
-    """PyMuPDF says it in its own way, Python with a MemoryError."""
+def test_a_call_that_finds_no_memory_is_too_heavy_and_the_child_is_replaced(tmp_path):
+    """PyMuPDF says it in its own way, Python with a MemoryError, and the drawing of a page wraps both."""
+    from helpers import untitled_pdf
+
+    (tmp_path / "book.pdf").write_bytes(untitled_pdf())
 
     async def scenario():
-        first = await child()
-        with pytest.raises(PdfTooHeavy):
-            await in_pdf_process(no_room_for_a_picture, limit_s=5)
-        assert gone(first)
-        second = await child()
-        with pytest.raises(PdfTooHeavy):
-            await in_pdf_process(eval, "(_ for _ in ()).throw(MemoryError())", limit_s=5)
-        assert gone(second)
+        no_room = (
+            (no_room_for_a_picture,),
+            (eval, "(_ for _ in ()).throw(MemoryError())"),
+            (no_room_while_a_page_is_drawn, tmp_path / "book.pdf"),
+        )
+        for work in no_room:
+            before = await child()
+            with pytest.raises(PdfTooHeavy):
+                await in_pdf_process(*work, limit_s=5)
+            assert gone(before)
 
     asyncio.run(scenario())
 
@@ -200,17 +251,99 @@ def test_memory_is_limited():
 
 
 @pytest.mark.skipif(LINUX, reason="Linux takes the limit")
-def test_a_system_that_refuses_the_memory_limit_is_told_of_once(monkeypatch, caplog):
-    monkeypatch.setattr(pdf_process, "_LINE", pdf_process._Line())  # as in a new process
-
+def test_a_system_that_refuses_the_memory_limit_is_told_of_once(caplog):
     async def scenario():
-        for _ in range(2):
-            await child()
-            pdf_process.stop()
+        first = await child()
+        with pytest.raises(PdfTooHeavy):
+            await in_pdf_process(os._exit, 1, limit_s=5)
+        assert await child() != first
 
     with caplog.at_level(logging.WARNING, logger="app.pdf_process"):
         asyncio.run(scenario())
     assert len([r for r in caplog.records if "memory" in r.getMessage()]) == 1
+
+
+# --- the answer ---
+
+
+def _said(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "was ended" in r.getMessage()]
+
+
+def test_an_answer_that_is_too_large_is_not_sent(monkeypatch, caplog):
+    """The child says so instead. What fits still comes through whole."""
+    monkeypatch.setattr(pdf_process, "MAX_ANSWER_MB", 1)
+
+    async def scenario():
+        first = await child()
+        assert await in_pdf_process(bytes, 1_000_000, limit_s=5) == bytes(1_000_000)
+        with pytest.raises(PdfTooHeavy):
+            await in_pdf_process(bytes, 1_100_000, limit_s=5)
+        assert gone(first) and await child()
+
+    with caplog.at_level(logging.WARNING, logger="app.pdf_process"):
+        asyncio.run(scenario())
+    [line] = _said(caplog)
+    assert "its answer is over 1 MB" in line
+
+
+def test_an_answer_that_is_too_large_is_not_taken(monkeypatch, caplog):
+    """A child that sends it all the same is ended before the first byte of it is read."""
+    monkeypatch.setattr(pdf_process, "MAX_ANSWER_MB", 1)
+
+    async def scenario():
+        first, begun = await child(), time.monotonic()
+        with pytest.raises(PdfTooHeavy):
+            await in_pdf_process(begin_an_answer, 100_000_000, 0, limit_s=60)
+        assert time.monotonic() - begun < 2
+        assert gone(first) and await child()
+
+    with caplog.at_level(logging.WARNING, logger="app.pdf_process"):
+        asyncio.run(scenario())
+    [line] = _said(caplog)
+    assert "its answer is over 1 MB" in line
+
+
+@pytest.mark.parametrize("sent", [0, 10])
+def test_the_time_limit_is_for_the_whole_answer(caplog, sent):
+    async def scenario():
+        first, begun = await child(), time.monotonic()
+        answer = asyncio.create_task(in_pdf_process(begin_an_answer, 1000, sent, limit_s=0.5))
+        done, _ = await asyncio.wait({answer}, timeout=2)
+        if not done:
+            os.kill(first, signal.SIGKILL)  # or the thread waits for ever
+        assert done, "the answer never ended"
+        with pytest.raises(PdfTooHeavy):
+            await answer
+        assert 0.5 <= time.monotonic() - begun < 1.5
+        assert gone(first) and await child()
+
+    with caplog.at_level(logging.WARNING, logger="app.pdf_process"):
+        asyncio.run(scenario())
+    assert "over its time limit of 0.5 s" in _said(caplog)[0]
+
+
+def test_after_an_answer_that_cannot_be_read_the_next_call_gets_its_own():
+    async def scenario():
+        first = await child()
+        with pytest.raises(pickle.UnpicklingError):
+            await in_pdf_process(answer_twice, limit_s=5)
+        assert await child() not in (None, first)
+
+    asyncio.run(scenario())
+
+
+def test_a_call_that_ends_in_time_leaves_no_time_limit_behind(tmp_path):
+    """The limit of one call must never end the child in the middle of the next one."""
+
+    async def scenario():
+        first = await child()
+        assert await in_pdf_process(os.getpid, limit_s=0.3) == first
+        assert await in_pdf_process(note, tmp_path / "notes", "one", limit_s=5) == first
+        await in_pdf_process(time.sleep, 0.5, limit_s=5)
+        assert await child() == first
+
+    asyncio.run(scenario())
 
 
 # --- the line ---
@@ -271,6 +404,58 @@ def test_a_stop_ends_the_child_and_is_no_heavy_pdf(tmp_path, how):
         answers = await asyncio.gather(*calls, return_exceptions=True)
         assert [type(answer) for answer in answers] == [PdfBusy] * 3
         assert gone(first)
+
+    asyncio.run(scenario())
+
+
+def test_after_a_stop_nothing_joins_the_line_until_the_service_works_again():
+    """A request that was still busy with the database when the service was told to stop."""
+
+    async def scenario():
+        first = await child()
+        pdf_process.stop()
+        for _ in range(2):
+            with pytest.raises(PdfBusy):
+                await child()
+        assert gone(first) and not pdf_process._LINE._child.usable()  # nor was another one started
+        with pdf_process.stopped_with_the_service():
+            assert await child() != first
+        with pytest.raises(PdfBusy):
+            await child()
+
+    asyncio.run(scenario())
+
+
+def test_a_stop_in_the_middle_of_joining_is_not_missed(monkeypatch):
+    """The signal comes in the thread that joins, between any two steps of it."""
+
+    class Joined(deque):
+        def __init__(self, when):
+            super().__init__()
+            self.when = when
+
+        def append(self, call):
+            if self.when == "just before":
+                pdf_process.stop()
+            super().append(call)
+            if self.when == "just after":
+                pdf_process.stop()
+
+    async def scenario(when):
+        new_line(monkeypatch)
+        pdf_process._LINE._waiting = Joined(when)
+        with pytest.raises(PdfBusy):
+            await child()
+
+    for when in ("just before", "just after"):
+        asyncio.run(scenario(when))
+
+
+def test_a_child_told_to_stop_alone_is_replaced():
+    async def scenario():
+        first = await child()
+        os.kill(first, signal.SIGTERM)
+        pdf_process._LINE._child.process.wait(timeout=2)
         assert await child() != first
 
     asyncio.run(scenario())
@@ -318,11 +503,42 @@ def test_the_child_ends_with_its_parent(tmp_path, state):
 
 @pytest.mark.parametrize("python", [shutil.which("false"), "/nowhere/python"], ids=["ends at once", "is not there"])
 def test_a_child_that_cannot_start_is_not_a_heavy_pdf(monkeypatch, python):
-    monkeypatch.setattr(sys, "executable", python)
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "executable", python)
+        with pytest.raises(PdfProcessDown):
+            asyncio.run(child())
+    assert asyncio.run(child())
+
+
+@pytest.fixture()
+def never_reports(monkeypatch, tmp_path) -> Path:
+    """In place of Python, a program that starts and says nothing. Answers the file its process id is in."""
+    monkeypatch.chdir(tmp_path)
+    Path("app.pdf_child").write_text("echo $$ > part && mv part pid\nexec sleep 60\n")
+    monkeypatch.setattr(sys, "executable", "/bin/sh")  # it runs the file of this name for "-m app.pdf_child"
+    return tmp_path / "pid"
+
+
+def test_a_child_that_starts_and_never_reports_is_ended(monkeypatch, never_reports):
+    monkeypatch.setattr(pdf_process, "START_LIMIT_S", 1)
+    begun = time.monotonic()
     with pytest.raises(PdfProcessDown):
         asyncio.run(child())
-    monkeypatch.undo()
-    assert asyncio.run(child())
+    assert 1 <= time.monotonic() - begun < 2
+    assert gone(int(never_reports.read_text()))
+
+
+def test_a_stop_while_the_child_starts_is_no_fault(never_reports):
+    async def scenario():
+        calls = [asyncio.create_task(child()) for _ in range(2)]
+        await there(never_reports)
+        begun = time.monotonic()
+        pdf_process.stop()
+        answers = await asyncio.gather(*calls, return_exceptions=True)
+        assert [type(answer) for answer in answers] == [PdfBusy] * 2 and time.monotonic() - begun < 1
+        assert gone(int(never_reports.read_text()))
+
+    asyncio.run(scenario())
 
 
 # --- what the child is given, and what comes back ---

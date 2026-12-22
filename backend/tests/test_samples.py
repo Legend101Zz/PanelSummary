@@ -178,11 +178,13 @@ def test_preview_writes_nothing_and_equals_the_installed_edition(tmp_path, monke
         assert (await api.get("/samples/nope/preview")).status_code == 404
         assert (await api.get("/samples/nope/pdf/page/1")).status_code == 404
         preview = (await api.get("/samples/andersen/preview")).json()
-        assert (await api.get("/samples/andersen/pdf/page/3")).content.startswith(b"\x89PNG")
         assert (await api.get("/samples/andersen/pdf/page/99")).status_code == 404
         assert (await api.get("/samples")).json()[0]["installed"] is False
-        assert await snapshot() == before  # no document written, nothing installed
         assert sorted(p.name for p in tmp_path.rglob("*")) == files_before  # no file written
+        assert (await api.get("/samples/andersen/pdf/page/3")).content.startswith(b"\x89PNG")  # kept once it is drawn
+        assert await snapshot() == before  # no document written, nothing installed
+        written = [p for p in tmp_path.rglob("*") if p.name not in files_before and p.is_file()]
+        assert [p.name for p in written] == ["page-3-2.0.png"] and get_settings().cache_dir in written[0].parents
 
         ids = (await api.post("/samples/andersen")).json()
         edition = (await api.get(f"/editions/{ids['edition_id']}")).json()

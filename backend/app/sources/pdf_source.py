@@ -9,6 +9,7 @@ Design rules:
   and each records the pages it spans. Units are what the harness cites.
 - A PDF with no extractable text raises ``NoTextError`` — it is never
   silently turned into an empty book.
+- What a PDF says about itself has a limit: it goes out with every list of books.
 """
 
 from __future__ import annotations
@@ -26,6 +27,10 @@ PARSER_NAME = "pymupdf-sections.v2"
 UNIT_TARGET_WORDS = 450
 UNIT_MAX_WORDS = 700
 UNIT_MIN_WORDS = 120
+MAX_PAGES = 3000
+MAX_SECTIONS = 1000
+MAX_NAME = 300  # letters in the title and in the author
+MAX_SECTION_TITLE = 200
 
 
 class NoTextError(ValueError):
@@ -34,6 +39,10 @@ class NoTextError(ValueError):
 
 class LockedPdfError(ValueError):
     """The PDF opens only with a password."""
+
+
+class TooManyPagesError(ValueError):
+    """The PDF has, or says it has, more than ``MAX_PAGES`` pages."""
 
 
 @dataclass
@@ -91,6 +100,14 @@ def _clean(text: str) -> str:
     return _WS.sub(" ", text).strip()
 
 
+def _at_most(limit: int, text: str) -> str:
+    """The text, cut at the end of its last whole word when it is too long, or inside a word that is too long itself."""
+    if len(text) <= limit:
+        return text
+    whole_words = re.match(r"(.*)\s", text[: limit + 1], re.DOTALL)
+    return whole_words[1].rstrip() if whole_words else text[:limit]
+
+
 def _words(text: str) -> int:
     return len(text.split())
 
@@ -135,6 +152,8 @@ def parse_pdf(path: str | Path) -> ParsedSource:
     try:
         if doc.needs_pass:  # not for a password that only guards printing or changing
             raise LockedPdfError("This PDF is locked with a password. Upload one without a password.")
+        if doc.page_count > MAX_PAGES:
+            raise TooManyPagesError(f"This PDF has too many pages. We can read up to {MAX_PAGES:,}.")
         body = _body_size(doc)
         heading_min = body * 1.3
         toc = [(level, title.strip(), page) for level, title, page in doc.get_toc(simple=True) if level == 1]
@@ -194,7 +213,7 @@ def parse_pdf(path: str | Path) -> ParsedSource:
             sec_id = f"s{len(sections) + 1}"
             section = Section(
                 id=sec_id,
-                title=current_title,
+                title=_at_most(MAX_SECTION_TITLE, current_title),
                 page_start=current_paras[0].page,
                 page_end=current_paras[-1].page,
                 word_count=words,
@@ -208,7 +227,8 @@ def parse_pdf(path: str | Path) -> ParsedSource:
         title = ""
         author = ""
         for kind, text, page_no in merged:
-            if kind == "heading":
+            in_the_last_section = len(sections) == MAX_SECTIONS - 1 and current_paras
+            if kind == "heading" and not in_the_last_section:
                 if page_no == 1 and not title and not sections:
                     title = text
                 flush()
@@ -230,8 +250,8 @@ def parse_pdf(path: str | Path) -> ParsedSource:
             parser=PARSER_NAME,
             page_count=doc.page_count,
             # Empty when the PDF names none: never the name it is stored under.
-            title=((meta.get("title") or "").strip() or title).strip(),
-            author=(meta.get("author") or author).strip(),
+            title=_at_most(MAX_NAME, ((meta.get("title") or "").strip() or title).strip()),
+            author=_at_most(MAX_NAME, (meta.get("author") or author).strip()),
             sections=sections,
             units=units,
             word_count=sum(u.word_count for u in units),

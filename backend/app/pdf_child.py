@@ -12,18 +12,22 @@ import signal
 import sys
 import traceback
 from multiprocessing.connection import Connection
+from typing import Optional
 
 NO_MEMORY = pickle.dumps(("no memory", None))  # made beforehand: there may be no room for it later
+TOO_LARGE = pickle.dumps(("too large", None))
 
 
-def main(pipe_number: int, memory_limit_mb: int) -> None:
+def main(pipe_number: int, memory_limit_mb: int, max_answer_mb: int) -> None:
     pipe = Connection(pipe_number)
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C in a terminal reaches the parent too, which ends this process
     _end_with_the_parent()
     pipe.send_bytes(pickle.dumps(_limit_memory(memory_limit_mb)))
     with contextlib.suppress(EOFError, OSError):  # the parent closed the pipe, or is gone
         while True:
-            pipe.send_bytes(_answer(pipe.recv_bytes()))
+            answer = _answer(pipe.recv_bytes())
+            pipe.send_bytes(answer if len(answer) <= max_answer_mb * 1024 * 1024 else TOO_LARGE)
+            signal.setitimer(signal.ITIMER_REAL, 0)
 
 
 def _end_with_the_parent() -> None:
@@ -51,18 +55,20 @@ def _answer(work: bytes) -> bytes:
     try:
         function, args, limit_s = pickle.loads(work)
         # The parent ends a call that is over its time. This timer is for a parent that is not there any more: its
-        # signal ends the process in the middle of any work.
+        # signal ends the process in the middle of any work. It runs until the answer is sent.
         signal.setitimer(signal.ITIMER_REAL, limit_s + 1)
-        try:
-            return pickle.dumps(("done", function(*args)))
-        finally:
-            signal.setitimer(signal.ITIMER_REAL, 0)
-    except MemoryError:
-        return NO_MEMORY
+        return pickle.dumps(("done", function(*args)))
     except Exception as error:  # noqa: BLE001 - every error is the caller's
-        if "alloc (" in str(error) and "failed" in str(error):  # PyMuPDF's way to say it: "malloc (123 bytes) failed"
-            return NO_MEMORY
-        return _error(error)
+        return NO_MEMORY if _out_of_memory(error) else _error(error)
+
+
+def _out_of_memory(error: Optional[BaseException]) -> bool:
+    """Whether the error, or one it was raised for, is Python's MemoryError or PyMuPDF's "malloc (123 bytes) failed"."""
+    while error is not None:
+        if isinstance(error, MemoryError) or ("alloc (" in str(error) and "failed" in str(error)):
+            return True
+        error = error.__cause__
+    return False
 
 
 def _error(error: Exception) -> bytes:
@@ -82,4 +88,4 @@ def _error(error: Exception) -> bytes:
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]), int(sys.argv[2]))
+    main(*map(int, sys.argv[1:]))

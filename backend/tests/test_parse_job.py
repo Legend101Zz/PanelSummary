@@ -20,7 +20,7 @@ import pytest
 from app.pdf_process import PdfBusy, in_pdf_process
 from helpers import api_client, heavy_pdf, make_user, owner_client, run_scenario, sign_in, untitled_pdf
 from test_ownership import _file, _insert_book
-from test_pdf_process import a_fault_in_the_reader, gone
+from test_pdf_process import a_fault_in_the_reader, a_source_of, gone, new_line
 from test_preflight import needs_mongo
 
 TOO_HEAVY = "This PDF is too heavy to read. Try a smaller or simpler one."
@@ -175,13 +175,48 @@ def test_a_locked_pdf_ends_its_book_and_says_why(monkeypatch, tmp_path):
 
 
 @needs_mongo
+def test_a_pdf_with_too_many_pages_ends_its_book_and_says_how_many_it_may_have(monkeypatch, tmp_path):
+    async def scenario():
+        import fitz
+
+        from app.jobs.runner import execute
+
+        with fitz.open(stream=untitled_pdf()) as doc:
+            doc.xref_set_key(int(doc.xref_get_key(doc.pdf_catalog(), "Pages")[1].split()[0]), "Count", "3001")
+            book, job = await _uploaded(doc.tobytes())
+        await execute(job)
+        await _ended_as(book, job, "This PDF has too many pages. We can read up to 3,000.")
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("size, fits", [(16 * 1024 * 1024 - 1500, True), (16 * 1024 * 1024, False)], ids=["just fits", "too large"])
+def test_a_source_the_database_cannot_hold_is_a_pdf_that_is_too_heavy(monkeypatch, tmp_path, size, fits):
+    async def scenario():
+        from app.documents import BookSource, LibraryBook
+        from app.jobs import parse
+        from app.jobs.runner import execute
+
+        book, job = await _uploaded(str(size).encode())
+        monkeypatch.setattr(parse, "parse_pdf", a_source_of)
+        await execute(job)
+        if fits:
+            assert (await LibraryBook.get(book.id)).status == "parsed"
+            assert len((await BookSource.find_one()).units[0]["text"]) == size
+        else:
+            await _ended_as(book, job, TOO_HEAVY)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_a_pdf_process_that_does_not_start_ends_the_book_but_not_as_damaged(monkeypatch, tmp_path):
     async def scenario():
-        from app import pdf_process
         from app.jobs.runner import execute
 
         book, job = await _uploaded(heavy_pdf())
-        pdf_process.stop()
+        new_line(monkeypatch)
         monkeypatch.setattr(sys, "executable", "/nowhere/python")
         await execute(job)
         await _ended_as(book, job, NOT_NOW)

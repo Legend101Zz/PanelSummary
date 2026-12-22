@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     storage_dir: str = str(REPO_ROOT / "storage")
     max_pdf_size_mb: int = 60
     uploads_per_day: int = 5  # books a person may add in one UTC day; the site owner has no limit
-    min_free_disk_gb: float = 5.0  # no upload is taken when the disk has less room than this
+    min_free_disk_gb: float = 5.0  # with less room than this no upload is taken and no page picture is kept
 
     # --- v0.1 size limits (D19). Generate refuses a book above either limit; upload stays open.
     # Evidence: the largest book run end to end has 68 PDF pages and 16,159 words.

@@ -6,12 +6,13 @@ import asyncio
 import logging
 from typing import Optional
 
+import bson
 from bson import ObjectId
 
 from app.documents import BookSource, GenerationJob, LibraryBook, utcnow
 from app.jobs.runner import BookGone, JobCancelled, JobContext
 from app.pdf_process import READ_LIMIT_S, PdfBusy, PdfProcessDown, PdfTooHeavy, in_pdf_process
-from app.sources.pdf_source import LockedPdfError, NoTextError, ParsedSource, parse_pdf
+from app.sources.pdf_source import LockedPdfError, NoTextError, ParsedSource, TooManyPagesError, parse_pdf
 from app.writes import RowGone, write_fields
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,7 @@ TOO_HEAVY = "This PDF is too heavy to read. Try a smaller or simpler one."
 DAMAGED = "We could not read this PDF. It may be damaged."
 NOT_NOW = "We could not read this PDF right now. Upload it again in a few minutes."
 TRY_AGAIN_S = 1
+MAX_SOURCE_BYTES = 16 * 1024 * 1024 - 1024  # the database takes 16 MB in one row; the rest is for its id and its date
 # How often one job is taken up: a PDF that takes the runner down every time is not read for ever.
 MAX_READINGS = 4  # the first take and three restarts
 
@@ -69,7 +71,7 @@ async def _read(ctx: JobContext, pdf_path: str) -> ParsedSource:
 
 def _why_not_read(ctx: JobContext, error: Exception) -> str:
     """What the person is told. An error nobody expected goes to the log, without the file it was about."""
-    if isinstance(error, (NoTextError, LockedPdfError)):
+    if isinstance(error, (NoTextError, LockedPdfError, TooManyPagesError)):
         return str(error)
     if isinstance(error, PdfTooHeavy):
         return TOO_HEAVY
@@ -81,6 +83,11 @@ def _why_not_read(ctx: JobContext, error: Exception) -> str:
         technical = "\n".join([f"{type(error).__name__}: {error}", *getattr(error, "__notes__", [])])
     logger.warning("[parse %s] the PDF could not be read: %s", ctx.job.id, technical)
     return DAMAGED
+
+
+async def _fail(book: LibraryBook, why: str) -> tuple[str, str]:
+    await _update_book(book, status="failed", error=why)
+    return "failed", why
 
 
 async def run_parse_job(ctx: JobContext) -> tuple[str, str]:
@@ -100,29 +107,27 @@ async def run_parse_job(ctx: JobContext) -> tuple[str, str]:
     except JobCancelled:
         raise
     except Exception as error:  # noqa: BLE001 - whatever it is, the book does not stay on "parsing"
-        why = _why_not_read(ctx, error)
-        await _update_book(book, status="failed", error=why)
-        return "failed", why
+        return await _fail(book, _why_not_read(ctx, error))
 
     data = parsed.to_dict()
+    source = {
+        "parser": parsed.parser,
+        "content_hash": parsed.content_hash,
+        "title": parsed.title,
+        "author": parsed.author,
+        "page_count": parsed.page_count,
+        "word_count": parsed.word_count,
+        "sections": data["sections"],
+        "units": data["units"],
+    }
+    if len(bson.encode(source)) > MAX_SOURCE_BYTES:
+        return await _fail(book, TOO_HEAVY)
     # The source is made only for a book that is still there.
     if not await LibraryBook.get_motor_collection().count_documents({"_id": book.id}, limit=1):
         raise BookGone()
     await BookSource.get_motor_collection().update_one(
         {"book_id": str(book.id)},
-        {
-            "$set": {
-                "parser": parsed.parser,
-                "content_hash": parsed.content_hash,
-                "title": parsed.title,
-                "author": parsed.author,
-                "page_count": parsed.page_count,
-                "word_count": parsed.word_count,
-                "sections": data["sections"],
-                "units": data["units"],
-            },
-            "$setOnInsert": {"created_at": utcnow()},
-        },
+        {"$set": source, "$setOnInsert": {"created_at": utcnow()}},
         upsert=True,
     )
 
