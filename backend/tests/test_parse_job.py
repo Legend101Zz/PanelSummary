@@ -312,7 +312,7 @@ def _as_member(monkeypatch, tmp_path, scenario, **env):
 
 @needs_mongo
 @pytest.mark.parametrize(
-    "how", ["an error after the reading", "cancelled before the reading", "cancelled during the reading", "taken up a fourth time"]
+    "how", ["an error after the reading", "cancelled before the reading", "cancelled during the reading", "taken up a fifth time"]
 )
 def test_a_book_never_stays_on_parsing_when_its_job_is_over(monkeypatch, tmp_path, caplog, how):
     async def scenario(api, me):
@@ -349,10 +349,10 @@ def test_a_book_never_stays_on_parsing_when_its_job_is_over(monkeypatch, tmp_pat
 
                 patched.setattr(parse, "_read", seen)
                 patched.setattr(parse, "in_pdf_process", cancel_then_read)
-            if how == "taken up a fourth time":
-                # three runners died with it; nothing is read a fourth time
+            if how == "taken up a fifth time":
+                # four runners died with it; nothing is read a fifth time
                 await GenerationJob.get_motor_collection().update_many(
-                    {}, {"$set": {"status": "running", "attempts": 3, "lease_expires_at": utcnow() - timedelta(seconds=1)}}
+                    {}, {"$set": {"status": "running", "attempts": 4, "lease_expires_at": utcnow() - timedelta(seconds=1)}}
                 )
                 await LibraryBook.get_motor_collection().update_many({}, {"$set": {"status": "parsing"}})
 
@@ -379,14 +379,14 @@ def test_a_book_never_stays_on_parsing_when_its_job_is_over(monkeypatch, tmp_pat
 
 
 @needs_mongo
-def test_a_reading_is_done_after_two_restarts(monkeypatch, tmp_path):
+def test_a_reading_is_done_after_three_restarts(monkeypatch, tmp_path):
     async def scenario(api, me):
         from app.documents import GenerationJob, LibraryBook, utcnow
         from app.jobs.runner import claim_job, execute
 
         first = await _member_uploads(api)
         await GenerationJob.get_motor_collection().update_many(
-            {}, {"$set": {"status": "running", "attempts": 2, "lease_expires_at": utcnow() - timedelta(seconds=1)}}
+            {}, {"$set": {"status": "running", "attempts": 3, "lease_expires_at": utcnow() - timedelta(seconds=1)}}
         )
         await execute(await claim_job())
         assert (await LibraryBook.get(first["book"]["id"])).status == "parsed"
@@ -427,8 +427,10 @@ def test_a_book_left_behind_by_its_job_is_read_again_when_uploaded(monkeypatch, 
             await jobs.delete_many({})
         else:
             await jobs.update_many({}, {"$set": {"status": job_is}})
-        if job_is == "never linked":  # the API stopped between the book row and the job
-            await books.update_many({}, {"$set": {"parse_job_id": None, "updated_at": utcnow() - timedelta(minutes=5)}})
+        if job_is == "never linked":  # a row from before the job's id was written with it
+            await books.update_many({}, {"$set": {"parse_job_id": None}})
+        if job_is in ("gone", "never linked"):  # no longer one that may still be being added
+            await books.update_many({}, {"$set": {"updated_at": utcnow() - timedelta(minutes=5)}})
 
         second = await _member_uploads(api)
         assert second["cached"] is False and second["job_id"] != first["job_id"]
@@ -455,17 +457,108 @@ def test_a_book_left_behind_says_so_when_no_upload_is_left_today(monkeypatch, tm
     _as_member(monkeypatch, tmp_path, scenario, UPLOADS_PER_DAY="1")
 
 
+def _at_the_insert(monkeypatch, meanwhile) -> None:
+    """``meanwhile(insert)`` runs in place of the first insert of a job; ``insert()`` is the real one."""
+    from app.documents import GenerationJob
+
+    real, seen = GenerationJob.insert, []
+
+    async def insert(job, *args, **kwargs):
+        if seen:
+            return await real(job, *args, **kwargs)
+        seen.append(job)
+        await meanwhile(lambda: real(job, *args, **kwargs))
+        return job
+
+    monkeypatch.setattr(GenerationJob, "insert", insert)
+
+
 @needs_mongo
-def test_the_same_file_sent_again_while_it_is_being_added_starts_nothing(monkeypatch, tmp_path):
+def test_a_reading_that_ends_at_once_is_not_written_over(monkeypatch, tmp_path):
+    async def scenario(api, me):
+        from app.documents import LibraryBook
+        from app.jobs.runner import claim_job, execute
+
+        async def runner_is_quicker(insert):
+            await insert()
+            await execute(await claim_job())
+
+        _at_the_insert(monkeypatch, runner_is_quicker)
+        answer = await _member_uploads(api)
+        book = await LibraryBook.get(answer["book"]["id"])
+        assert (book.status, book.parse_job_id) == ("parsed", answer["job_id"])
+
+    _as_member(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("before", ["a new book", "a book that failed", "a new book whose row has no job id"])
+def test_the_same_file_sent_twice_at_once_is_read_once(monkeypatch, tmp_path, before):
+    async def scenario(api, me):
+        from app.documents import GenerationJob, LibraryBook, User
+
+        uploads = 1
+        if before == "a book that failed":
+            await _member_uploads(api)
+            await GenerationJob.get_motor_collection().delete_many({})
+            await LibraryBook.get_motor_collection().update_many({}, {"$set": {"status": "failed"}})
+            uploads = 2
+        second = []
+
+        async def send_again_first(insert):
+            if before == "a new book whose row has no job id":  # as it is while the first send still writes the file
+                await LibraryBook.get_motor_collection().update_many({}, {"$set": {"parse_job_id": None}})
+            second.append(await _member_uploads(api))
+            await insert()
+
+        _at_the_insert(monkeypatch, send_again_first)
+        first = await _member_uploads(api)
+        assert first["cached"] is False and second[0]["cached"] is True
+        assert second[0]["book"]["id"] == first["book"]["id"]
+        assert await GenerationJob.find_all().count() == 1
+        assert (await User.get(me.id)).uploads_that_day == uploads
+
+    _as_member(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_book_whose_job_cannot_be_made_is_failed(monkeypatch, tmp_path):
     async def scenario(api, me):
         from app.documents import GenerationJob, LibraryBook
 
-        await _member_uploads(api)
-        # as the other request finds it: the row is there, its job not yet
-        await GenerationJob.get_motor_collection().delete_many({})
-        await LibraryBook.get_motor_collection().update_many({}, {"$set": {"parse_job_id": None}})
-        assert (await _member_uploads(api))["cached"] is True
+        async def refuse(insert):
+            raise RuntimeError("the database said no")
+
+        _at_the_insert(monkeypatch, refuse)
+        with pytest.raises(RuntimeError):
+            await _member_uploads(api)
+        [book] = await LibraryBook.find_all().to_list()
+        assert (book.status, book.error) == ("failed", NOT_NOW)
         assert await GenerationJob.find_all().count() == 0
+        assert (await _member_uploads(api))["cached"] is False
+
+    _as_member(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("when", ["before the job is made", "after the job is made"])
+def test_a_book_deleted_while_it_is_added_leaves_nothing(monkeypatch, tmp_path, when):
+    async def scenario(api, me):
+        from app import deletion
+        from app.documents import GenerationJob, LibraryBook
+
+        async def delete_the_book(insert):
+            if when == "after the job is made":
+                await insert()
+            await deletion.delete_book(await LibraryBook.find_one({}))
+            if when == "before the job is made":
+                await insert()
+
+        _at_the_insert(monkeypatch, delete_the_book)
+        answer = await api.post("/upload", files=_file(untitled_pdf(), FILE_NAME))
+        assert answer.status_code == 404, answer.text
+        assert await LibraryBook.find_all().count() == 0 and await GenerationJob.find_all().count() == 0
+        assert not list((tmp_path / "storage" / "pdfs").iterdir())
 
     _as_member(monkeypatch, tmp_path, scenario)
 

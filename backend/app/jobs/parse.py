@@ -21,7 +21,7 @@ DAMAGED = "We could not read this PDF. It may be damaged."
 NOT_NOW = "We could not read this PDF right now. Upload it again in a few minutes."
 TRY_AGAIN_S = 1
 # How often one job is taken up: a PDF that takes the runner down every time is not read for ever.
-MAX_READINGS = 3
+MAX_READINGS = 4  # the first take and three restarts
 
 
 async def end_reading(book_id: str, ending: Optional[ObjectId] = None) -> None:

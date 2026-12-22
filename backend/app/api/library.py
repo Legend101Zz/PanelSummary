@@ -9,6 +9,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Literal, Optional
 
+from beanie import PydanticObjectId
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
@@ -29,7 +30,7 @@ from app.writes import RowGone, write_fields
 router = APIRouter()
 
 _OBJECT_ID = re.compile(r"^[0-9a-f]{24}$")
-# A new row has no job while its own upload is still writing the file.
+# A row can be without its job for a moment: its upload is still writing the file, or is about to make the job.
 _BEING_ADDED = timedelta(minutes=1)
 
 
@@ -89,6 +90,15 @@ def _cached(book: LibraryBook, user: User) -> dict:
     return {"book": book_view(book, user, user), "job_id": book.parse_job_id, "cached": True}
 
 
+async def _being_added(book: LibraryBook) -> bool:
+    if utcnow() - as_utc(book.updated_at) >= _BEING_ADDED:
+        return False
+    job_id = book.parse_job_id
+    if not job_id or not ObjectId.is_valid(job_id):
+        return True
+    return not await GenerationJob.get_motor_collection().count_documents({"_id": ObjectId(job_id)}, limit=1)
+
+
 async def _add_book(user: User, file: UploadFile) -> dict:
     me = str(user.id)
     settings = get_settings()
@@ -101,10 +111,9 @@ async def _add_book(user: User, file: UploadFile) -> dict:
         # A book with no owner counts as the site owner's: until the migration it still holds the PDF's hash, and
         # a second row with that hash would hit the old unique index.
         existing = await LibraryBook.find_one({"owner_id": None, "pdf_hash": pdf_hash})
-    if existing is not None and existing.status in ("parsing", "uploaded"):
-        if existing.parse_job_id is not None or utcnow() - as_utc(existing.updated_at) >= _BEING_ADDED:
-            await end_reading(str(existing.id))  # a job that is over, or gone, may have left it there
-            existing = await LibraryBook.get(existing.id)
+    if existing is not None and existing.status in ("parsing", "uploaded") and not await _being_added(existing):
+        await end_reading(str(existing.id))  # a job that is over, or gone, may have left it there
+        existing = await LibraryBook.get(existing.id)
     if existing is not None and existing.status in ("parsed", "parsing", "uploaded"):
         return _cached(existing, user)
 
@@ -139,14 +148,24 @@ async def _add_book(user: User, file: UploadFile) -> dict:
             raise
         # Again: another person's deletion may have removed the shared file before this row held it.
         await uploads.store(file, pdf_path)
-    job = GenerationJob(kind="parse", book_id=str(existing.id), message="Waiting to read the PDF", started_by=me)
-    await job.insert()
+    job = GenerationJob(
+        id=PydanticObjectId(), kind="parse", book_id=str(existing.id), message="Waiting to read the PDF", started_by=me
+    )
+    # The book first: a job can be taken and ended the moment it is there, and nothing is written over its result.
     try:
         await write_fields(existing, status="uploaded", error=None, parse_job_id=str(job.id), updated_at=utcnow())
     except RowGone:
-        await job.delete()  # no job is left for a book that was deleted meanwhile
-        await deletion.remove_pdf_if_unused(existing)  # nor the file this request may have written back
+        await deletion.remove_pdf_if_unused(existing)  # the file this request may have written back
         raise HTTPException(status_code=404, detail="Book not found") from None
+    try:
+        await job.insert()
+    except Exception:
+        await end_reading(str(existing.id))
+        raise
+    if not await LibraryBook.get_motor_collection().count_documents({"_id": existing.id}, limit=1):
+        await job.delete()  # no job is left for a book that was deleted meanwhile
+        await deletion.remove_pdf_if_unused(existing)
+        raise HTTPException(status_code=404, detail="Book not found")
     if await User.get(user.id) is None:  # the account was deleted while the book was being added
         await deletion.delete_book(existing)
         raise HTTPException(status_code=401, detail="Sign in first.")
