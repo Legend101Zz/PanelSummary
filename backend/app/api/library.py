@@ -123,14 +123,15 @@ async def _add_book(user: User, file: UploadFile) -> dict:
         # a second row with that hash would hit the old unique index.
         existing = await LibraryBook.find_one({"owner_id": None, "pdf_hash": pdf_hash})
     if existing is not None and existing.status in ("parsing", "uploaded") and not await _being_added(existing):
-        await end_reading(str(existing.id))  # a job that is over, or gone, may have left it there
+        await end_reading(str(existing.id), existing.parse_job_id)  # a job that is over, or gone, may have left it there
         existing = await LibraryBook.get(existing.id)
     if existing is not None and existing.status in ("parsed", "parsing", "uploaded"):
         return _cached(existing, user)
 
     if not uploads.room_on_disk(settings.pdf_dir):
         raise HTTPException(status_code=503, detail=uploads.NO_ROOM)
-    await uploads.take_upload(user, utcnow())
+    taken_at = utcnow()
+    await uploads.take_upload(user, taken_at)  # given back when another send of the same file got there first
     pdf_path = settings.pdf_dir / f"{pdf_hash}.pdf"
     await uploads.store(file, pdf_path)
 
@@ -153,6 +154,7 @@ async def _add_book(user: User, file: UploadFile) -> dict:
             if won is None:
                 await deletion.remove_pdf_if_unused(existing)
                 raise
+            await uploads.give_back_upload(user, taken_at)
             return _cached(won, user)
         except Exception:
             await deletion.remove_pdf_if_unused(existing)  # no row, so nothing would ever remove the file
@@ -163,15 +165,24 @@ async def _add_book(user: User, file: UploadFile) -> dict:
         id=PydanticObjectId(), kind="parse", book_id=str(existing.id), message="Waiting to read the PDF", started_by=me
     )
     # The book first: a job can be taken and ended the moment it is there, and nothing is written over its result.
-    try:
-        await write_fields(existing, status="uploaded", error=None, parse_job_id=str(job.id), updated_at=utcnow())
-    except RowGone:
-        await deletion.remove_pdf_if_unused(existing)  # the file this request may have written back
-        raise HTTPException(status_code=404, detail="Book not found") from None
+    # Only the row as it was seen is written: of two sends at once, one starts a reading.
+    fields = {"status": "uploaded", "error": None, "parse_job_id": str(job.id), "updated_at": utcnow()}
+    written = await LibraryBook.get_motor_collection().update_one(
+        {"_id": existing.id, "status": existing.status, "parse_job_id": existing.parse_job_id}, {"$set": fields}
+    )
+    if not written.matched_count:
+        row = await LibraryBook.get(existing.id)
+        if row is None:
+            await deletion.remove_pdf_if_unused(existing)  # the file this request may have written back
+            raise HTTPException(status_code=404, detail="Book not found")
+        await uploads.give_back_upload(user, taken_at)
+        return _cached(row, user)
+    for key, value in fields.items():
+        setattr(existing, key, value)
     try:
         await job.insert()
     except Exception:
-        await end_reading(str(existing.id))
+        await end_reading(str(existing.id), str(job.id))
         raise
     if not await LibraryBook.get_motor_collection().count_documents({"_id": existing.id}, limit=1):
         await job.delete()  # no job is left for a book that was deleted meanwhile

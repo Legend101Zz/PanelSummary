@@ -13,6 +13,7 @@ import asyncio
 import logging
 import os
 import socket
+import time
 import traceback
 from datetime import timedelta, timezone
 
@@ -20,7 +21,7 @@ from bson import ObjectId
 from pymongo import ReturnDocument
 
 from app.db import init_db
-from app.deletion import sweep_leftovers
+from app.deletion import sweep_leftovers, sweep_storage
 from app.documents import Edition, GenerationJob, JobEvent, RunnerHeartbeat, utcnow
 from app.settings import get_settings
 
@@ -28,6 +29,7 @@ logger = logging.getLogger("panelsummary.runner")
 
 RUNNER_ID = f"{socket.gethostname()}:{os.getpid()}"
 MAX_EVENTS = 200
+SWEEP_EVERY_S = 24 * 60 * 60
 
 
 class JobCancelled(Exception):
@@ -126,9 +128,15 @@ async def _heartbeat(ctx: JobContext, stop: asyncio.Event) -> None:
             ctx.cancelled.set()
 
 
+async def still_mine(job_id) -> bool:
+    """Whether the lease of the job is still this runner's. One that lost it writes no end of the job or the book."""
+    return bool(await GenerationJob.get_motor_collection().count_documents({"_id": job_id, "lease_owner": RUNNER_ID}, limit=1))
+
+
 async def finish(job_id, status: str, message: str, error: str | None = None) -> None:
+    """Write the end of a job this runner holds. A job another runner has taken since is left as it is."""
     await GenerationJob.get_motor_collection().update_one(
-        {"_id": job_id},
+        {"_id": job_id, "lease_owner": RUNNER_ID},
         {
             "$set": {
                 "status": status,
@@ -211,9 +219,18 @@ async def execute(job: GenerationJob) -> None:
         await beat
     await add_active_time(job)
     await sweep_leftovers(job)  # a write that was already on its way may have outlived the book
-    if job.kind == "parse":  # however it ended. Before ``finish``: a runner that dies in between takes the job up again
-        await end_reading(job.book_id, job.id)
+    # however it ended. Before ``finish``: a runner that dies in between takes the job up again
+    if job.kind == "parse" and await still_mine(job.id):
+        await end_reading(job.book_id, str(job.id), job.id)
     await finish(job.id, *outcome)
+
+
+async def sweep() -> None:
+    """Never stops the runner. The log gets the kind of an error only: its text can name a file."""
+    try:
+        await sweep_storage()
+    except Exception as error:  # noqa: BLE001
+        logger.warning("the sweep failed: %s", type(error).__name__)
 
 
 async def run_forever() -> None:
@@ -222,8 +239,12 @@ async def run_forever() -> None:
     logger.info("job runner %s started", RUNNER_ID)
     running: set[asyncio.Task] = set()
     max_parallel_jobs = 2
+    next_sweep = time.monotonic()
     while True:
         await beat_runner()
+        if time.monotonic() >= next_sweep:
+            next_sweep = time.monotonic() + SWEEP_EVERY_S
+            await sweep()
         running = {task for task in running if not task.done()}
         if len(running) < max_parallel_jobs:
             job = await claim_job()

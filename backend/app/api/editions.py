@@ -26,6 +26,7 @@ ACTIVE = ACTIVE_EDITION_STATUSES
 # The plan is ready and the job has ended. The runner is idle, so this is not an ACTIVE status,
 # but no second edition may start for the book while one waits (D24).
 WAITING = ("awaiting_plan_review",)
+_APPROVED_MEANWHILE = "The plan was approved at the same moment. Stop the edition again."
 
 
 class GenerateBody(BaseModel):
@@ -338,20 +339,26 @@ async def cancel(edition_id: str, user: Optional[User] = Depends(current_user)) 
             edition = await _reload(edition)  # 404 when it was deleted meanwhile
             if edition.status in (*ACTIVE, *WAITING):
                 # An approve won the race: the drawing job is being made. Do not report a stop that did not happen.
-                raise HTTPException(status_code=409, detail="The plan was approved at the same moment. Stop the edition again.")
+                raise HTTPException(status_code=409, detail=_APPROVED_MEANWHILE)
             return edition_view(edition, full=True)  # stopped or finished meanwhile: nothing is left to stop
         return edition_view(await _reload(edition), full=True)
+    job = None
     if edition.job_id and ObjectId.is_valid(edition.job_id):
         job = await GenerationJob.find_one(GenerationJob.id == ObjectId(edition.job_id))
-        if job is not None and job.status in ("queued", "running"):
-            stop: dict = {"cancel_requested": True}
-            try:
-                if job.status == "queued":
-                    stop.update(status="cancelled", finished_at=utcnow())
-                    await write_fields(edition, status="cancelled")
-                await write_fields(job, **stop)
-            except RowGone:
-                raise HTTPException(status_code=404, detail="Edition not found") from None
+    if job is not None and job.status in ("queued", "running"):
+        stop: dict = {"cancel_requested": True}
+        try:
+            if job.status == "queued":
+                stop.update(status="cancelled", finished_at=utcnow())
+                await write_fields(edition, status="cancelled")
+            await write_fields(job, **stop)
+        except RowGone:
+            raise HTTPException(status_code=404, detail="Edition not found") from None
+    elif edition.status in ACTIVE:
+        # No job to stop, and yet at work: an approval has not linked its job yet, or the job has ended just now.
+        edition = await _reload(edition)
+        if edition.status in (*ACTIVE, *WAITING):
+            raise HTTPException(status_code=409, detail=_APPROVED_MEANWHILE)
     return edition_view(edition, full=True)
 
 

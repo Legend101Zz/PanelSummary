@@ -175,13 +175,12 @@ def test_a_book_deleted_while_its_pdf_is_read_gets_no_source(monkeypatch, tmp_pa
     async def scenario():
         from app.documents import BookSource, GenerationJob, LibraryBook
         from app.jobs import parse
-        from app.jobs.runner import BookGone, JobContext
+        from app.jobs.runner import BookGone, JobContext, claim_job
 
         book = await _insert_book(None, with_pdf=True)
         await LibraryBook.get_motor_collection().update_one({"_id": book.id}, {"$set": {"status": "uploaded"}})
-        job = GenerationJob(kind="parse", book_id=str(book.id))
-        await job.insert()
-        ctx = JobContext(job)
+        await GenerationJob(kind="parse", book_id=str(book.id)).insert()
+        ctx = JobContext(await claim_job())
         real_event = ctx.event
 
         async def event_then_delete(*args, **kwargs):  # the row goes just before the PDF is read

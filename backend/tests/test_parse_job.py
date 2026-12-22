@@ -611,3 +611,116 @@ def test_an_old_job_that_ends_leaves_the_book_of_a_newer_one(monkeypatch, tmp_pa
         assert (await LibraryBook.get(book.id)).status == "uploaded"
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("before", ["a new book", "a book that failed", "a book left behind"])
+def test_two_sends_at_the_same_moment_are_read_once_and_counted_once(monkeypatch, tmp_path, before):
+    async def scenario(api, me):
+        from app.documents import GenerationJob, LibraryBook, User, utcnow
+
+        counted = 0
+        for round_ in range(5):  # the two meet in another place each time
+            pdf = untitled_pdf(f"round{round_}")
+            if before != "a new book":
+                await api.post("/upload", files=_file(pdf))
+                counted += 1
+                await GenerationJob.get_motor_collection().delete_many({})
+                left = {"status": "failed"} if before == "a book that failed" else {"updated_at": utcnow() - timedelta(minutes=5)}
+                await LibraryBook.get_motor_collection().update_many({}, {"$set": left})
+            answers = await asyncio.gather(*[api.post("/upload", files=_file(pdf)) for _ in range(2)])
+            counted += 1
+            assert [a.status_code for a in answers] == [200, 200]
+            bodies = [a.json() for a in answers]
+            assert sorted(body["cached"] for body in bodies) == [False, True], round_
+            book_id = bodies[0]["book"]["id"]
+            assert bodies[1]["book"]["id"] == book_id
+            jobs = await GenerationJob.find(GenerationJob.book_id == book_id).to_list()
+            book = await LibraryBook.get(book_id)
+            assert [str(job.id) for job in jobs] == [book.parse_job_id] and book.status == "uploaded", round_
+            assert (await User.get(me.id)).uploads_that_day == counted, round_
+            await GenerationJob.get_motor_collection().delete_many({})
+
+    _as_member(monkeypatch, tmp_path, scenario, UPLOADS_PER_DAY="50")
+
+
+@needs_mongo
+def test_an_old_job_that_ends_after_the_book_is_uploaded_again_leaves_it(monkeypatch, tmp_path):
+    async def scenario(api, me):
+        from app.documents import GenerationJob, LibraryBook
+        from app.jobs.runner import claim_job, execute
+
+        first = await _member_uploads(api)
+        old = await claim_job()
+        # the old job has written its answer and has not ended yet
+        await LibraryBook.get_motor_collection().update_many({}, {"$set": {"status": "failed", "error": DAMAGED}})
+
+        async def the_old_job_ends_first(insert):
+            old.cancel_requested = True  # nothing more is read
+            await execute(old)
+            await insert()
+
+        _at_the_insert(monkeypatch, the_old_job_ends_first)
+        second = await _member_uploads(api)
+        book = await LibraryBook.get(first["book"]["id"])
+        assert (book.status, book.error, book.parse_job_id) == ("uploaded", None, second["job_id"])
+        assert (await GenerationJob.get(second["job_id"])).status == "queued"
+
+    _as_member(monkeypatch, tmp_path, scenario)
+
+
+async def _another_runner_takes(job) -> None:
+    from app.documents import GenerationJob
+
+    await GenerationJob.get_motor_collection().update_one(
+        {"_id": job.id}, {"$set": {"lease_owner": "another:1"}, "$inc": {"attempts": 1}}
+    )
+
+
+@needs_mongo
+@pytest.mark.parametrize("how", ["its heartbeat finds out", "its reading fails", "its reading ends well"])
+def test_a_runner_that_lost_its_lease_writes_nothing_about_the_reading(monkeypatch, tmp_path, how):
+    async def scenario():
+        from app.documents import BookSource, GenerationJob, LibraryBook
+        from app.jobs import parse
+        from app.jobs.runner import JobCancelled, execute
+
+        book, job = await _uploaded(untitled_pdf())
+        real = parse._read
+
+        async def wakes_up(ctx, path):
+            await _another_runner_takes(job)  # it reads now, and the book says "parsing"
+            if how == "its reading ends well":
+                return await real(ctx, path)
+            raise JobCancelled() if how == "its heartbeat finds out" else RuntimeError("the reader broke")
+
+        monkeypatch.setattr(parse, "_read", wakes_up)
+        await execute(job)
+        now = await GenerationJob.get(job.id)
+        assert (now.status, now.lease_owner, now.finished_at) == ("running", "another:1", None)
+        assert (await LibraryBook.get(book.id)).status == "parsing"
+        assert await BookSource.find_all().count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_runner_that_lost_its_lease_does_not_end_a_drawing_job(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import GenerationJob
+        from app.jobs import generate
+        from app.jobs.runner import claim_job, execute
+
+        await GenerationJob(kind="generate", book_id="0" * 24).insert()
+        job = await claim_job()
+
+        async def draws(ctx):
+            await _another_runner_takes(job)
+            return "succeeded", "Drawn"
+
+        monkeypatch.setattr(generate, "run_generate_job", draws)
+        await execute(job)
+        now = await GenerationJob.get(job.id)
+        assert (now.status, now.lease_owner, now.finished_at) == ("running", "another:1", None) and now.message != "Drawn"
+
+    _run(monkeypatch, tmp_path, scenario)

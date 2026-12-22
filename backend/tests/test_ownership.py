@@ -486,8 +486,9 @@ def test_a_member_cannot_start_any_run(monkeypatch, tmp_path):
     _run(monkeypatch, tmp_path, scenario)
 
 
+@pytest.mark.parametrize("making", ["owner", "open"])
 @needs_mongo
-def test_runs_record_lane_and_starter(monkeypatch, tmp_path):
+def test_runs_record_lane_and_starter(monkeypatch, tmp_path, making):
     async def scenario():
         from app.documents import Edition, EditionPage
         from app.main import app
@@ -519,7 +520,7 @@ def test_runs_record_lane_and_starter(monkeypatch, tmp_path):
                 seen.add(str(job.id))
             assert (await Edition.get(edition.id)).started_by == me  # the edition keeps the person who made it
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_ownership", OWNER_EMAIL=OWNER, MAKING=making)
 
 
 @needs_mongo
@@ -908,3 +909,32 @@ def test_others_never_see_a_title_made_from_a_file_name(monkeypatch, tmp_path, u
                         assert all("Jane" not in answer.text for answer in said), state
 
     run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_ownership", OWNER_EMAIL=OWNER, MAKING="open")
+
+
+@needs_mongo
+def test_a_stop_between_the_approval_and_its_job_is_not_reported_as_done(monkeypatch, tmp_path):
+    async def scenario():
+        from app.api import editions
+        from app.documents import Edition, GenerationJob
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        book = await _insert_book(site_owner, "public")
+        edition = await _insert_edition(book, "awaiting_plan_review")
+        real, stops = editions._queue_job, []
+
+        async with api_client(app, token=await sign_in(site_owner)) as api:
+
+            async def stop_first(*args):
+                stops.append(await api.post(f"/editions/{edition.id}/cancel"))
+                return await real(*args)
+
+            monkeypatch.setattr(editions, "_queue_job", stop_first)
+            assert (await api.post(f"/editions/{edition.id}/approve-plan")).status_code == 200
+            assert stops[0].status_code == 409
+            assert stops[0].json() == {"detail": "The plan was approved at the same moment. Stop the edition again."}
+            assert (await api.post(f"/editions/{edition.id}/cancel")).status_code == 200  # again, as it says
+        assert (await Edition.get(edition.id)).status == "cancelled"
+        assert await GenerationJob.find(GenerationJob.status == "queued").count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)

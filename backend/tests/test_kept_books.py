@@ -456,7 +456,8 @@ def test_a_start_that_meets_the_deletion_does_not_put_the_old_job_back(monkeypat
 
         me = await _leaver()
         book, edition, _, job = await _processed_book(me)
-        await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$set": {"status": "failed"}})
+        # "owner": a lane the leaver's own run would not have, so that the put-back is seen
+        await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$set": {"status": "failed", "lane": "owner"}})
         real = access.edition_for_write
 
         async def load_then_keep(*args):
@@ -467,7 +468,8 @@ def test_a_start_that_meets_the_deletion_does_not_put_the_old_job_back(monkeypat
         monkeypatch.setattr(access, "edition_for_write", load_then_keep)
         async with api_client(app, token=await sign_in(me)) as api:
             assert (await api.post(f"/editions/{edition.id}/resume")).status_code == 404
-        assert (await Edition.get(edition.id)).job_id is None
+        kept = await Edition.get(edition.id)
+        assert (kept.job_id, kept.lane) == (None, "owner")
         assert await GenerationJob.find_all().count() == 0
 
     _run(monkeypatch, tmp_path, scenario)

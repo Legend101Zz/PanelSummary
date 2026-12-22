@@ -170,6 +170,15 @@ async def take_upload(user: User, now: datetime) -> None:
     raise UploadRefused(429, f"You can add {limit} books a day. Try again tomorrow.")
 
 
+async def give_back_upload(user: User, taken_at: datetime) -> None:
+    """Undo one ``take_upload`` of this request: it started no reading."""
+    if not access.is_site_owner(user):  # who is not counted
+        await User.get_motor_collection().update_one(
+            {"_id": user.id, "upload_day": as_utc(taken_at).date().isoformat(), "uploads_that_day": {"$gt": 0}},
+            {"$inc": {"uploads_that_day": -1}},
+        )
+
+
 def keep_free() -> int:
     """How many bytes of the disk stay free."""
     return int(get_settings().min_free_disk_gb * 1024**3)

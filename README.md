@@ -328,9 +328,9 @@ recorded on every edition. See D13 in `docs/decisions.md` for the current values
 
 ### Sign-in, and a signed-in session without Google
 
-Since step 2 of v0.4, people sign in with Google and every book has an owner. Only the owner of the site can
-upload and draw; anyone can read the public manga, signed in or not. The API reads these settings (from its
-environment or `backend/.env`; never put a value in the repository):
+Since step 2 of v0.4, people sign in with Google and every book has an owner. Unless `MAKING` is `open`, only the
+owner of the site can upload and draw; anyone can read the public manga, signed in or not. The API reads these
+settings (from its environment or `backend/.env`; never put a value in the repository):
 
 | Setting | What it is |
 |---|---|
@@ -340,6 +340,7 @@ environment or `backend/.env`; never put a value in the repository):
 | `CORS_ORIGINS` | The exact web origins the API accepts writes from. |
 | `OWNER_EMAIL` | The one Google address that signs in as the owner of the site. It must be exactly the address Google reports. |
 | `SIGNUP_MODE` | `owner` (the default: only the owner may sign up) or `open` (anyone). |
+| `MAKING` | `owner` (the default: only the owner of the site adds books and draws) or `open` (every signed-in person adds books and draws their own). |
 | `COOKIE_SECURE` | The session cookie is `Secure` unless this is `false`. Only a local stack on plain http turns it off. |
 | `API_DOCS` | `true` serves `/docs`. Off by default. |
 
@@ -353,13 +354,13 @@ same `MONGODB_URL` and `DB_NAME` as the API (a different database gives a token 
 ```sh
 cd backend
 DEV_SESSIONS=1 MONGODB_URL=mongodb://127.0.0.1:27018 DB_NAME=panelsummary \
-  .venv/bin/python -m app.dev_session owner --out ../.dev/owner-session.json    # or: member
+  .venv/bin/python -m app.dev_session owner --out ../.dev/owner-session.json    # or: member, writer
 ```
 
 It refuses unless `DEV_SESSIONS=1` is set and the database is one plain address on this machine. It writes the
 cookie's name and the token to a private file (mode 600) and never prints the token. The owner session is the
 owner of the site only when the API runs with `OWNER_EMAIL=owner@example.test` (the sample owner's address). The
-fixture seed and the look scripts use the same two sample people; see `scripts/look/README.md`.
+fixture seed and the look scripts use the same three sample people; see `scripts/look/README.md`.
 
 ### Move an existing library to step 2
 

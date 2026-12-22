@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
+import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Literal, Optional
 
 from bson import ObjectId
@@ -223,6 +226,76 @@ async def _record_free_pages(google_sub: Optional[str], pages_used: int) -> None
     await FreePagesRecord.get_motor_collection().update_one(
         {"_id": google_id_code(google_sub)}, {"$max": {"pages_used": pages_used}}, upsert=True
     )
+
+
+# A file younger than this may be an upload on its way: its row is not there yet.
+_UPLOAD_LASTS_S = 60 * 60
+# The names uploads and deletions make in the PDF folder: the PDF, a copy half written, a file set aside.
+_STORED = re.compile(r"(?P<pdf>(?P<hash>[0-9a-f]+)\.pdf)(?P<half>(\.[0-9a-f]+)?\.part)?(?P<aside>\.[0-9a-f]+\.gone)?")
+
+
+async def _let_go_books_of_the_gone(counts: dict[str, int]) -> None:
+    """Books whose owner is not there any more. A book with no owner is the site owner's and is not one of them."""
+    named = await LibraryBook.get_motor_collection().distinct("owner_id", {"owner_id": {"$ne": None}})
+    ids = [ObjectId(one) for one in named if ObjectId.is_valid(one)]
+    there = {str(row["_id"]) async for row in User.get_motor_collection().find({"_id": {"$in": ids}}, {"_id": 1})}
+    # Not one person at all: more likely the wrong database, or one being restored, than a site everybody left.
+    if not await User.get_motor_collection().count_documents({}, limit=1):
+        return
+    for one in ids:
+        if str(one) not in there:
+            await _let_go_books_of(str(one), counts)
+
+
+async def _remove_unheld_files() -> int:
+    removed = 0
+    young = time.time() - _UPLOAD_LASTS_S
+    folder = get_settings().pdf_dir
+    for path in list(folder.iterdir()) if folder.is_dir() else []:
+        name = _STORED.fullmatch(path.name)
+        try:
+            if name is None or path.is_symlink() or not path.is_file() or path.stat().st_mtime > young:
+                continue
+            stored = SimpleNamespace(pdf_hash=name["hash"], pdf_path=str(folder / name["pdf"]))
+            if name["aside"]:  # it may be the only copy of a file that is held: then it stays
+                if await _pdf_is_held(stored) and not (folder / name["pdf"]).is_file():
+                    continue
+                path.unlink()
+            elif name["half"]:
+                path.unlink()
+            else:
+                await remove_pdf_if_unused(stored)  # moves it aside and looks again, as a deletion does
+                if path.exists():
+                    continue
+            removed += 1
+        except FileNotFoundError:
+            pass  # somebody else removed it meanwhile
+    return removed
+
+
+async def _remove_pictures_of_gone_books() -> int:
+    removed = 0
+    folder = get_settings().cache_dir
+    for path in list(folder.iterdir()) if folder.is_dir() else []:
+        # a book's folder is named by its id; the sample's pictures have another kind of name
+        if ObjectId.is_valid(path.name) and path.is_dir() and not path.is_symlink() and not await _exists(LibraryBook, path.name):
+            shutil.rmtree(path, ignore_errors=True)
+            removed += 1
+    return removed
+
+
+async def sweep_storage() -> None:
+    """For the runner, now and then: what a deletion that stopped half way left behind. Touches the PDF folder and the
+    picture folder only, and logs counts only."""
+    books = {"kept": 0, "deleted": 0}
+    await _let_go_books_of_the_gone(books)
+    files = pictures = 0
+    # With not one book, kept or not, every file would count as left over: see above.
+    if any([await model.get_motor_collection().count_documents({}, limit=1) for model in (LibraryBook, KeptBook)]):
+        files = await _remove_unheld_files()
+        pictures = await _remove_pictures_of_gone_books()
+    log.info("sweep: books kept=%d deleted=%d, files removed=%d, picture folders removed=%d",
+             books["kept"], books["deleted"], files, pictures)
 
 
 async def delete_account(user: User) -> dict:
