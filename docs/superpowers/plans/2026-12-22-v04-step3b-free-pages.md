@@ -188,7 +188,7 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
 - Produces:
   - `GET /auth/me`: `"free": {"limit": 10, "used": n, "left": m, "resets_at": iso} | null` (`null` for a guest and for the site owner).
   - `GET /books/{id}/preflight`: `"free": {"pages": p, "can_start": bool, "code": str | null, "message": str | null, "resets_at": iso | null} | null`. `pages` is what this run would draw at most: `min(left, estimated_manga_pages.high)`.
-  - An edition: `"lane": "owner" | "free" | "own_key" | null` for those who may edit it, else `null`. `GET /editions/{id}`: `"queue": {"ahead": n} | null`.
+  - An edition: `"lane": "owner" | "free" | "own_key" | null` for those who may edit it, else `null`. `GET /editions/{id}`: `"queue": {"ahead": n, "closed": bool} | null`: for a queued job, and for a free one that a runner left on "running" (its lease ran out) while making is closed; `closed` is true for a free job while `making` is not `open`. Settings are read once, so closing making means a restart: a free run at work is cut there, keeps its pages, and must not say "drawing" for ever.
   - `provider_stop` of a free run, for anyone but the site owner: `{code, at, stage, page, resets_at}` only; the codes `PROVIDER_LIMIT`, `PROVIDER_AUTH` and `PROVIDER_UNAVAILABLE` become `"FREE_NOT_WORKING"`. `GET /editions/{id}/receipts` of a free run, for a member: no `provider_error`, `error`, `last_output_excerpt` or `cost_basis`.
   - `GET /status` for the site owner: `"free_today": {"day", "spent_usd", "held_usd", "cap_usd", "runs"}`.
 
@@ -222,7 +222,7 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
 | Who pays | Draw with **Free pages, {left} of {limit} left** · Change in Settings (the link only with `ownKey` on) |
 | Who pays, site owner | Draw with **PanelSummary's key** |
 | Waiting | **In line: {n} books ahead of yours.** · **In line: 1 book ahead of yours.** · **In line. Yours is next.** and "You can close this page. Your place is kept." |
-| Waiting while making is closed | **Making new manga is closed right now.** and "You can close this page. Your place is kept." |
+| Waiting while making is closed (`queue.closed`), also for a run that was cut by it | **Making new manga is closed right now.** and "You can close this page. Your place is kept." |
 | Out of pages | OUT OF INK! · **You used your 10 free pages.** · with `ownKey`: Add your own key to keep drawing. |
 | Out of pages in a run | **Your free pages ran out after page {p}.** · The {p} pages drawn so far stay. The other {q} wait. |
 | Day's budget used | OUT OF INK! · **Free pages are used up for today.** · They come back {backAt}. · You still have {n} free pages. We share a daily limit across everyone, and today's is gone. |
@@ -266,7 +266,7 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
 - Create: `docs/v0.4/STEP3-GO-LIVE.md`
 
 **Interfaces:**
-- Produces: fixture states `free-ready`, `free-queued`, `free-out`, `free-out-mid`, `free-day` for the sample writer; `signInAs(context, "writer")`; `./start.sh` starts a local stack with `MAKING=open`. The README's `MAKING` row no longer says that members' drawing waits. Also in the go-live notes: the live MongoDB is 6.0 or newer (the two unique indexes of Task 3 use `$in` in a partial filter).
+- Produces: fixture states `free-ready`, `free-queued`, `free-out`, `free-out-mid`, `free-day` for the sample writer; `signInAs(context, "writer")`; `./start.sh` starts a local stack with `MAKING=open`. The README's `MAKING` row no longer says that members' drawing waits. Also in the go-live notes: the live MongoDB is 6.0 or newer (the two unique indexes of Task 3 use `$in` in a partial filter). Also: before going back to the release before lanes, cancel the free jobs that are queued (its runner takes any lane, with no budget); closing making is a restart of both services and cuts a free run at work, which goes on when making opens again; the live `AGENT_MAX_CONCURRENCY`. The seeded editions "at work" get a lane and a lease that ends, or they keep the free lane closed on a local stack.
 
 - [ ] **Step 1: Privacy.** Change, and pin in the test: the sentence that the count of free pages is zero for everyone for now becomes `how many free pages you used, the last day you added books and how many you added that day`; a sentence for the daily start: `On a day you start a free manga, we also keep the one-way code made from your Google account id with that date, for up to three days, so that a new account does not get a second one that day.` (read the TTL in the code before you pin the number); "Today only the site owner can add books and make manga." goes; the MiniMax paragraph says `When you make a manga, PanelSummary sends the text of your book and pictures of its drawn pages to MiniMax.` and keeps `It never gets your name, email address or anything else from your Google account.`; a sentence for the day's list: `For each day we also keep how much each free manga cost us, by the manga's number, not by your name.` The review checks every sentence against the code.
 - [ ] **Step 2: The whole journey on the replay worker.** As the sample writer: add a PDF, see the estimate, press Generate, watch it wait behind an owner's run, get a manga of 10 pages, see 0 of 10 left, try another book, see OUT OF INK. Take pictures at 390 px and 1440 px for the owner.
