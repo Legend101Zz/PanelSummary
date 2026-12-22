@@ -998,7 +998,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Server logs and backups",
     paragraphs: [
       [
-        "The web server's logs hold IP addresses, the pages asked for and the browser name. They are kept for 14 days. The app's own log also holds IP addresses and the pages asked for, and it notes each sign-in by account id. We have not set a time limit for that log yet. Nightly backups of the database and the stored files are kept for 7 days, on the same server. They are not sent anywhere else.",
+        "The web server's log and the app's own log hold IP addresses and the pages asked for. The web server's log also holds the browser name, and the app's log notes each sign-in by account id. Both are kept for 14 days. Nightly backups of the database and the stored files are kept for 7 days, on the same server. They are not sent anywhere else.",
       ],
     ],
   },
@@ -1010,7 +1010,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account, all your sessions (you are signed out everywhere), and every book you added with everything made from it: its text, plans and manga pages. The PDF file goes too, unless someone else added the very same file.`,
       ],
       [
-        "Backups that still hold any of it are gone within 7 days. Deleting your account does not clear the server logs. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
+        "Backups that still hold any of it are gone within 7 days, and server logs within 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
       ],
     ],
   },
