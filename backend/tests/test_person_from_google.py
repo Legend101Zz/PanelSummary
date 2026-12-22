@@ -398,3 +398,73 @@ def test_a_claimed_row_with_an_empty_name_takes_a_cleaned_google_name(monkeypatc
         assert (await User.get(row.id)).name == "Owner"
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+# free pages outlive the account, as a one-way code and a number
+
+
+async def records():
+    from app.documents import FreePagesRecord
+
+    return await FreePagesRecord.get_motor_collection().find().to_list(None)
+
+
+@needs_mongo
+def test_free_pages_do_not_come_back(monkeypatch, tmp_path):
+    async def scenario():
+        import hashlib
+
+        from app.accounts import google_id_code
+        from app.deletion import delete_account
+        from app.documents import User
+
+        code = hashlib.sha256(b"panelsummary-free-pages:v1:sub-reader").hexdigest()
+        assert google_id_code("sub-reader") == code
+        assert google_id_code(" Sub-Reader ") != code  # the id as it is
+
+        async def use(user, pages):
+            await User.get_motor_collection().update_one({"_id": user.id}, {"$inc": {"free_pages_used": pages}})
+
+        first = (await person()).user
+        assert first.free_pages_used == 0
+        await use(first, 7)
+        await delete_account(first)  # the object is stale (0 pages): the row is what counts
+        assert await records() == [{"_id": code, "pages_used": 7}]  # nothing else, no date
+
+        again = (await person()).user
+        assert again.id != first.id and again.free_pages_used == 7
+        other = (await person(sub="sub-writer", email="writer@example.test")).user
+        assert other.free_pages_used == 0
+        await delete_account(other)  # used 0: no record
+        assert len(await records()) == 1
+
+        await use(again, 3)
+        await delete_account(again)
+        assert await records() == [{"_id": code, "pages_used": 10}]
+
+    _run(monkeypatch, tmp_path, scenario, SIGNUP_MODE="open")
+
+
+@needs_mongo
+def test_a_person_with_no_google_id_leaves_no_record(monkeypatch, tmp_path):
+    async def scenario():
+        from app.deletion import delete_account
+
+        await delete_account(await make_user("member", free_pages_used=4))
+        assert await records() == []
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_record_never_goes_down(monkeypatch, tmp_path):
+    async def scenario():
+        from app.accounts import google_id_code
+        from app.deletion import delete_account
+        from app.documents import FreePagesRecord
+
+        await FreePagesRecord(id=google_id_code("sub-reader"), pages_used=9).insert()
+        await delete_account(await make_user("member", google_sub="sub-reader", free_pages_used=7))
+        assert await records() == [{"_id": google_id_code("sub-reader"), "pages_used": 9}]
+
+    _run(monkeypatch, tmp_path, scenario)

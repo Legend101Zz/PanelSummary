@@ -89,6 +89,8 @@ async def make_dev_session(role: Role) -> str:
                 "handle_changed_at": None,
                 "default_visibility": "public",
                 "free_pages_used": 0,
+                "upload_day": None,
+                "uploads_that_day": 0,
                 "created_at": utcnow(),
             },
         },

@@ -1298,3 +1298,28 @@ def test_a_failed_sign_in_carries_exactly_one_signin_piece(monkeypatch, tmp_path
                 assert response.headers["location"].count("signin=") == 1
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_sign_in_to_an_account_deleted_at_the_same_moment_fails(monkeypatch, tmp_path):
+    async def scenario():
+        from app.api import auth
+        from app.documents import Session, User
+        from app.main import app
+
+        real = auth.create_session
+
+        async def create_then_the_account_goes(*args):
+            token = await real(*args)
+            await User.find_all().delete()
+            return token
+
+        monkeypatch.setattr(auth, "create_session", create_then_the_account_goes)
+        fake = FakeGoogle(monkeypatch)
+        async with api_client(app) as api:
+            answer = (await sign_in_with(api, fake))[1]
+        assert_answer(answer, "/?signin=failed")
+        assert "ps_session" not in cookies_of(answer)
+        assert await Session.find_all().count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)

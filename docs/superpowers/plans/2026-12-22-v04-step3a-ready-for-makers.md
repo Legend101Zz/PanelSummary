@@ -157,7 +157,7 @@ it("answers 404 from the same address the request came in on", () => {
   - `test_a_crash_half_way_can_be_run_again`: `keep_book` raises after the `kept_books` insert (monkeypatch); a second `/auth/delete` finishes with one row.
   - In `test_person_from_google.py`: `test_free_pages_do_not_come_back`: used 7, delete, sign in again with the same Google id: `free_pages_used == 7`; a different Google id gets 0; used 0 leaves no record; used 7, then 3 more on the new account, deleted again: the record says 10.
 - [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** `keep_book`: stop the jobs; upsert the `KeptBook` by id; delete editions without reading notes and their pages; cut the kept editions loose (an active status becomes `cancelled`); delete the jobs and the image cache; delete the `library_books` row last; run the edition and job clean-up once more for writes that were on their way. `sweep_leftovers` treats a kept book as present. `_remove_pdf_if_unused` counts kept books. `delete_account` writes the record with `$max` before it deletes the user with `find_one_and_delete`, and again with the final count of the deleted row.
+- [ ] **Step 3: Implement.** `keep_book`: stop the jobs; upsert the `KeptBook` by id; delete editions without reading notes and their pages; cut the kept editions loose (an active status becomes `cancelled`); delete the jobs and the image cache; delete the `library_books` row last; run the edition and job clean-up once more for writes that were on their way. `sweep_leftovers` treats a kept book as present. `remove_pdf_if_unused` counts kept books, and closes the race with an upload: it moves the file aside, counts again, and puts it back when a row holds it now. `delete_account` goes through the person's books once more after the user row is gone: an upload that lands later sees that the person is gone and cleans up after itself. `delete_account` writes the record with `$max` before it deletes the user with `find_one_and_delete`, and again with the final count of the deleted row.
 - [ ] **Step 4: Change the tests of step 2 that pinned the old rule** in `test_delete_account.py`: a book with reading notes is now kept. Do not weaken the ones about books without them.
 - [ ] **Step 5: Run the whole backend suite.** Expected: PASS.
 - [ ] **Step 6: Commit** `feat: deleting an account keeps the processed books with no owner, and a one-way record of free pages`.
@@ -176,22 +176,24 @@ it("answers 404 from the same address the request came in on", () => {
 ```
 deleteTitle  Delete your account?
 deleteBody   This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.
-             The books we started to turn into manga stay with us: the PDF, its text, our reading notes and the drawn pages. We take your name off them, and nobody can open them, not even you.
-             We also keep a code made from your Google id and the number of free pages you used. The code can't be turned back into the id.
+             Books that MiniMax has already read stay with us, private ones too: the PDF, its text, the reading notes and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.
+             If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.
+deleteUnclear  We could not tell whether your account was deleted. Load this page again to see.
 ```
 
   Privacy, section "Deleting your account" (replaces both paragraphs):
 
 ```
-In Settings, under Account, press "Delete account…" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that we never started to turn into manga are deleted too, with their PDF file, unless someone else added the very same file.
-Books that we did start to turn into manga stay, with no owner: the PDF file, its text, our reading notes and the drawn pages. Your account and the name of the file you uploaded are removed from them. Nobody can open these books on the site. We keep them so that later the same PDF does not have to be read and drawn again.
-We also keep a one-way code made from your Google account id, with the number of free pages you used, so that a new account does not get new free pages. The code can't be turned back into the id.
+In Settings, under Account, press "Delete account…" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has not read yet are deleted too, with their PDF file, unless someone else added the very same file.
+Books that MiniMax has already read stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. We keep them so that later the same PDF does not have to be read and drawn again.
+If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id.
 Backups that still hold your account are gone within 7 days, and server logs within 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.
 ```
 
-  M1, in "What we get when you sign in with Google", after "next to the manga you make.": `Your first handle is made from your name, and you can change it in Settings.` M2, at the end of the account paragraph of "What we keep about you": `Your account stays until you delete it.` `PRIVACY_UPDATED` is the day the pull request is opened.
+  M1, in "What we get when you sign in with Google", after "next to the manga you make.": `Your first handle is made from your name, and you can change it in Settings.` M2, at the end of the account paragraph of "What we keep about you": `Your account stays until you delete it.` In the same paragraph, in the list of what we keep, after the free-page counter: `the day you last added a book and how many you added that day`. `PRIVACY_UPDATED` is the day the pull request is opened.
 - [ ] **Step 2: Run them.** `npx vitest run lib/words.test.ts components/account components/privacy`. Expected: FAIL.
 - [ ] **Step 3: Implement.** The dialog shows the three paragraphs at 16 px, the second one with `Notice tone="note"`; it sends what was typed, not the handle it was given (`m-7` of the step 2 review); it closes with the same exit motion as the other dialogs.
+  Four small things from earlier reviews, in the same area: (a) a deletion whose 120 seconds pass (status 0) says `deleteUnclear`, never "did not work"; (b) `AccountPanel.tsx` asks `isSiteOwner`; (c) `useServerStatus` asks again every 15 seconds while its answer is missing, through `createPoll`; (d) `app/(reader)/books/[id]/source/page.tsx` calls `replaceState(null, "", url)` as the reader does. And `scripts/look/settings-check.mjs` counts 18 controls (the Privacy link is the 18th) and names it.
 - [ ] **Step 4: Check it against the code.** For each changed sentence write in the report the file and line that makes it true.
 - [ ] **Step 5: Run** the frontend suite and `node scripts/look/run-set.mjs --only account --jobs 1`; look at the dialog at 390 px and 1440 px in light and dark. Expected: all pass, and the whole dialog can be read and used at 390x700.
 - [ ] **Step 6: Commit** `feat: the delete dialog and the Privacy page say what stays`.
@@ -272,6 +274,51 @@ cancel   Cancel
 - [ ] **Step 3: Implement.** The button is quiet, last in the book page's list of controls, with `BinIcon`. After success the browser goes to `/`. The Privacy page's "Deleting your account" section gets one sentence: `Removing one book from its page does the same for that book.`
 - [ ] **Step 4: Run** both suites and `--only book,visitor`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat: take a book off your shelf`.
+
+### Task 9: Only an upload may have a large body
+
+Added 23 Dec, after the review of Task 3. FastAPI reads and parses a body before any route runs, so before it knows who asks. Measured on the code of `main`, as a guest: 6 MB of JSON to `POST /books/{id}/visibility` stops the API for 3.2 s and is echoed back whole in the 422; 6 MB of an urlencoded form to `POST /upload` stops it for 2.4 s and takes 349 MB.
+
+**Files:**
+- Create: `backend/app/body_limit.py`
+- Modify: `backend/app/main.py`
+- Test: `backend/tests/test_body_limit.py` (new)
+
+**Interfaces:**
+- Produces: `BodyLimitMiddleware` (ASGI, same style as `OriginCheckMiddleware` in `app/origin.py`), `SMALL_BODY = 64 * 1024`.
+- The rule, in one sentence: a `POST /upload` whose content type is `multipart/form-data` passes untouched; every other HTTP request may have a body of at most `SMALL_BODY` bytes. Above it: 413 with `{"detail": "That request is too large."}`, and the route does not run. WebSockets pass untouched.
+- It must also work on the code of `main` as it is (there `/upload` still uses `File(...)`), because it may go live alone.
+
+- [ ] **Step 1: Write failing tests**, with raw ASGI calls where the body matters:
+  - `test_a_large_json_body_is_refused_before_it_is_parsed`: 413, the exact sentence, the answer is small, for a guest and for the site owner.
+  - `test_a_large_content_length_is_refused_unread`: the `receive` fails the test when it is called.
+  - `test_a_body_with_no_length_is_counted`: chunks with no `Content-Length`; refused as soon as the count passes the limit, and no more chunks are asked for.
+  - `test_a_body_at_the_limit_reaches_the_route_whole`: exactly `SMALL_BODY` bytes, sent in several chunks with no length.
+  - `test_a_plain_form_to_upload_is_refused_when_large` and `test_a_multipart_upload_is_untouched`.
+  - `test_the_refusal_has_cors_headers`: for an allowed origin.
+  - `test_a_get_does_not_wait_for_a_body`.
+- [ ] **Step 2: Run them.** Expected: FAIL.
+- [ ] **Step 3: Implement.** A request with neither `Content-Length` nor `Transfer-Encoding` passes at once. A decimal `Content-Length` above the limit is refused unread. Otherwise read at most the limit, then replay what was read as one body message, and after it hand over to the real `receive`. The middleware sits inside the CORS one.
+- [ ] **Step 4: Run the whole backend suite.** Expected: PASS.
+- [ ] **Step 5: Commit** `fix: only an upload may have a large body`.
+
+### Task 10: What one small request may cost
+
+Added 23 Dec, after the review of the live fix. Measured on the code of `main`: 64 KB of JSON with 32,749 wrong entries, from a guest and to a book that does not exist, stops the API for 0.25 s and is answered with 3.5 MB; an 8 KB `Range` header on a page image stops it for 0.31 s. nginx lets one address send 10 requests a second, so either one can hold the API down. Steps 1 and 2 are in the live fix too.
+
+**Files:**
+- Create: `backend/app/refusals.py`
+- Modify: `backend/app/main.py`, `backend/app/api/library.py`, `backend/app/api/samples.py`
+- Test: `backend/tests/test_refusals.py` (new), `backend/tests/test_page_images.py` (new, or the file that has the page image tests today)
+
+**Interfaces:**
+- Produces (`app/refusals.py`): `MAX_ERRORS = 10`; `async def short_refusal(request, error: RequestValidationError) -> JSONResponse`: 422 with `{"detail": [...]}`, at most `MAX_ERRORS` entries, each with `type`, `loc` and `msg` only (never `input`, `ctx` or `url`). Registered in `main.py` for `RequestValidationError`.
+
+- [ ] **Step 1: Errors are capped.** Tests: 32,749 wrong `section_ids` give 422 with 10 entries, an answer under 4 KB, and the frontend's shape (`detail[].msg`) is kept; 8,000 unknown keys to `/auth/me` the same; a refused body is not echoed back (send a marker word and look for it); a `loc` that carries a key from the body is cut to 100 characters; a `ctx` that cannot be turned into JSON gives no 500.
+- [ ] **Step 2: A page image is answered with plain bytes,** read in a thread, and with no `Range` support: `Range: bytes=111...` of 8,000 digits gives 200 and the whole image at once; the cache headers are the same as today.
+- [ ] **Step 3 (this branch only): drawing a page image does not stop the API.** `get_pixmap` for a book's page and for a sample's page runs in a thread behind one lock (PyMuPDF must not run in two threads at once). While one is drawn, another request is answered. A page number above the book's page count is 404 before any path is built from it: a 400-digit number gives 404 or 422, never 500. The page image of a book that was deleted while it was drawn leaves no file: check the book again after the write and remove its folder.
+- [ ] **Step 4: Run the whole backend suite.** Expected: PASS.
+- [ ] **Step 5: Commit** `fix: a small request costs little`.
 
 ## Before the pull request
 

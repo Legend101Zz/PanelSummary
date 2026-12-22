@@ -2,25 +2,24 @@
 
 from __future__ import annotations
 
-import hashlib
-import os
 import re
-import uuid
 from pathlib import Path
 from typing import Literal, Optional
 
 import fitz
 from bson import ObjectId
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict
+from pymongo.errors import DuplicateKeyError
 
-from app import access
+from app import access, deletion, uploads
 from app.access import current_user
 from app.preflight import build_preflight
 from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, utcnow
 from app.scope import ScopeError, page_words, resolve_scope
 from app.settings import get_settings
+from app.writes import RowGone, write_fields
 
 router = APIRouter()
 
@@ -57,21 +56,6 @@ def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User]) 
     }
 
 
-def _store_pdf(path: Path, content: bytes) -> None:
-    """Put the PDF where its hash says, only when it is not there yet. Two people may hold one PDF, so the file is
-    shared and never rewritten: it is written next to its place under another name, then moved into place."""
-    if path.is_file():
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
-    try:
-        part.write_bytes(content)
-        os.replace(part, path)
-    except BaseException:
-        part.unlink(missing_ok=True)
-        raise
-
-
 async def owners_of(books: list[LibraryBook]) -> dict[str, User]:
     """The owners of these books in one query, by user id (a string). Books with no owner add nothing."""
     ids = {ObjectId(book.owner_id) for book in books if book.owner_id and _OBJECT_ID.match(book.owner_id)}
@@ -81,19 +65,29 @@ async def owners_of(books: list[LibraryBook]) -> dict[str, User]:
 
 
 @router.post("/upload")
-async def upload_pdf(file: UploadFile = File(...), user: Optional[User] = Depends(current_user)) -> dict:
+async def upload_pdf(request: Request, user: Optional[User] = Depends(current_user)) -> dict:
+    # No `File(...)` parameter: FastAPI would read the whole body before knowing who sends it, and with no limit.
     user = access.require_maker(user)
+    try:
+        file = await uploads.read_upload_form(request, get_settings().max_pdf_size_mb * 1024 * 1024)
+        try:
+            return await _add_book(user, file)
+        finally:
+            await file.close()
+    except uploads.UploadRefused as refused:
+        raise HTTPException(status_code=refused.status_code, detail=refused.message) from None
+
+
+def _cached(book: LibraryBook, user: User) -> dict:
+    return {"book": book_view(book, user, user), "job_id": book.parse_job_id, "cached": True}
+
+
+async def _add_book(user: User, file: UploadFile) -> dict:
     me = str(user.id)
     settings = get_settings()
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
-    content = await file.read()
-    if len(content) > settings.max_pdf_size_mb * 1024 * 1024:
-        raise HTTPException(status_code=413, detail=f"PDF too large (max {settings.max_pdf_size_mb} MB)")
-    if not content.startswith(b"%PDF"):
-        raise HTTPException(status_code=400, detail="That file is not a PDF")
-
-    pdf_hash = hashlib.sha256(content).hexdigest()
+    pdf_hash = await uploads.measure(file, settings.max_pdf_size_mb * 1024 * 1024)
     # One person holds a PDF once; the same PDF from someone else is another book.
     existing = await LibraryBook.find_one(LibraryBook.owner_id == me, LibraryBook.pdf_hash == pdf_hash)
     if existing is None and access.is_site_owner(user):
@@ -101,29 +95,49 @@ async def upload_pdf(file: UploadFile = File(...), user: Optional[User] = Depend
         # a second row with that hash would hit the old unique index.
         existing = await LibraryBook.find_one({"owner_id": None, "pdf_hash": pdf_hash})
     if existing is not None and existing.status in ("parsed", "parsing", "uploaded"):
-        return {"book": book_view(existing, user, user), "job_id": existing.parse_job_id, "cached": True}
+        return _cached(existing, user)
 
+    if not uploads.room_on_disk(settings.pdf_dir):
+        raise HTTPException(status_code=503, detail=uploads.NO_ROOM)
+    await uploads.take_upload(user, utcnow())
     pdf_path = settings.pdf_dir / f"{pdf_hash}.pdf"
-    _store_pdf(pdf_path, content)
+    await uploads.store(file, pdf_path)
 
     if existing is None:
-        stem = Path(file.filename).stem.replace("_", " ").replace("-", " ").strip()
+        name = uploads.clean_file_name(file.filename)
+        stem = Path(name).stem.replace("_", " ").replace("-", " ").strip()
         existing = LibraryBook(
             title=stem or "Untitled",
-            original_filename=file.filename,
+            original_filename=name,
             pdf_hash=pdf_hash,
             pdf_path=str(pdf_path),
             owner_id=me,
             visibility=user.default_visibility,
         )
-        await existing.insert()
+        try:
+            await existing.insert()
+        except DuplicateKeyError:  # the same person sent the same file twice at once: answer with the book that won
+            won = await LibraryBook.find_one(LibraryBook.owner_id == me, LibraryBook.pdf_hash == pdf_hash)
+            if won is None:
+                await deletion.remove_pdf_if_unused(existing)
+                raise
+            return _cached(won, user)
+        except Exception:
+            await deletion.remove_pdf_if_unused(existing)  # no row, so nothing would ever remove the file
+            raise
+        # Again: another person's deletion may have removed the shared file before this row held it.
+        await uploads.store(file, pdf_path)
     job = GenerationJob(kind="parse", book_id=str(existing.id), message="Waiting to read the PDF", started_by=me)
     await job.insert()
-    existing.status = "uploaded"
-    existing.error = None
-    existing.parse_job_id = str(job.id)
-    existing.updated_at = utcnow()
-    await existing.save()
+    try:
+        await write_fields(existing, status="uploaded", error=None, parse_job_id=str(job.id), updated_at=utcnow())
+    except RowGone:
+        await job.delete()  # no job is left for a book that was deleted meanwhile
+        await deletion.remove_pdf_if_unused(existing)  # nor the file this request may have written back
+        raise HTTPException(status_code=404, detail="Book not found") from None
+    if await User.get(user.id) is None:  # the account was deleted while the book was being added
+        await deletion.delete_book(existing)
+        raise HTTPException(status_code=401, detail="Sign in first.")
     return {"book": book_view(existing, user, user), "job_id": str(job.id), "cached": False}
 
 
@@ -135,6 +149,8 @@ async def list_books(
     owners = await owners_of(books)
     out = []
     for book in books:
+        if book.owner_id and book.owner_id not in owners:  # the owner's row is gone (see access.owner_missing)
+            continue
         view = book_view(book, user, owners.get(book.owner_id or ""))
         latest = await Edition.find(Edition.book_id == str(book.id)).sort("-created_at").first_or_none()
         view["latest_edition"] = (
@@ -260,7 +276,8 @@ class VisibilityBody(BaseModel):
 @router.post("/books/{book_id}/visibility")
 async def set_visibility(book_id: str, body: VisibilityBody, user: Optional[User] = Depends(current_user)) -> dict:
     book = await access.book_for_write(book_id, user)
-    book.visibility = body.visibility
-    book.updated_at = utcnow()
-    await book.save()
+    try:
+        await write_fields(book, visibility=body.visibility, updated_at=utcnow())
+    except RowGone:
+        raise HTTPException(status_code=404, detail="Book not found") from None
     return book_view(book, user, (await owners_of([book])).get(book.owner_id or ""))

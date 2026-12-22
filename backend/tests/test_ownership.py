@@ -191,13 +191,13 @@ def test_the_shared_pdf_is_written_once_through_a_temporary_file(monkeypatch, tm
     async def scenario():
         import os
 
-        from app.api import library
+        from app import uploads
         from app.main import app
         from app.settings import get_settings
 
         moves = []
         real_replace = os.replace
-        monkeypatch.setattr(library.os, "replace", lambda src, dst: (moves.append((str(src), str(dst))), real_replace(src, dst))[1])
+        monkeypatch.setattr(uploads.os, "replace", lambda src, dst: (moves.append((str(src), str(dst))), real_replace(src, dst))[1])
         data = _pdf()
         first = await make_user("owner")
         async with api_client(app, token=await sign_in(first)) as api:

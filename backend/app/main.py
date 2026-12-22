@@ -19,6 +19,7 @@ from app.api.editions import router as editions_router
 from app.api.library import router as library_router
 from app.api.status import router as status_router
 from app.api.samples import router as samples_router
+from app.body_limit import BodyLimitMiddleware
 from app.db import close_db, init_db
 from app.origin import OriginCheckMiddleware
 from app.settings import get_settings
@@ -44,7 +45,9 @@ if "*" in get_settings().cors_origins_list:
 _docs = {} if get_settings().api_docs else {"docs_url": None, "redoc_url": None, "openapi_url": None}
 app = FastAPI(title="PanelSummary API", version="3.0.0", lifespan=lifespan, **_docs)
 # The last middleware added is the outermost: CORS answers preflight requests and decorates every
-# response, then the Origin check refuses writes from other sites before any route runs.
+# response, then the Origin check refuses writes from other sites before any route runs, then the body limit
+# refuses a large body before FastAPI parses it.
+app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(OriginCheckMiddleware)
 app.add_middleware(
     CORSMiddleware,
