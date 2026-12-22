@@ -82,7 +82,8 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
   - `async spend(edition_id: str, usd: float, now) -> float`: adds to today's row (made when missing) and answers the day's recorded total.
   - `async settle(edition_id: str) -> None`: closes the run in every row where it is open.
   - `async spent_on(day: str) -> float`; `async committed_on(day: str) -> float` (`max(estimate, spent)` of the open runs plus `spent` of the closed ones)
-  - `async count_page(user_id: str) -> None`
+  - `async count_page(user: User) -> None` (after a deletion only the Google id leads to the record)
+  - `refusal(code, now) -> Refusal`: the exact sentence and `resets_at` of a code
 - Codes and sentences (exact):
 
 | code | message | resets_at |
@@ -165,6 +166,9 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
   - `test_resuming_with_two_pages_left_draws_two`: 4 pages pending, 2 left: two more accepted in page order, then `FREE_PAGES_OUT`, the other two `pending`.
   - `test_the_day_cap_stops_a_run`: the cap is reached after the third page: no call starts after it, the calls that are going end and are counted, the drawn pages stay, code `FREE_DAY_CAP` with `resets_at`.
   - `test_every_call_is_counted`: reading, plan, failed attempts and pages: the day's total equals the edition's `totals.cost_usd`.
+  - `test_a_call_with_no_answer_is_counted_at_its_dear_price`: the worker's answer never arrives (time-out, connection lost, a crash of the runner is the exception and is said in the report): the money may be spent, so the day's row gets the dear end of what such a call costs (from the numbers in `preflight.py`), marked in the job's events as an estimate. The edition's `totals.cost_usd` stays what the receipts say.
+  - `test_the_budget_is_checked_before_every_attempt`: `_call` in `generate.py` tries again by itself: the check stands inside that loop.
+  - `test_a_run_that_crosses_midnight`: it goes on without a hold in the new day, each call is counted on its own day, and the check before each call holds the new day's cap too.
   - `test_the_end_of_a_run_settles_it`, for each ending: complete, failed, stopped, cancelled, crashed, book deleted.
   - `test_our_account_is_never_named_to_a_member`: a `PROVIDER_LIMIT` refusal of a free run: job events, job error and `edition.error` hold no "MiniMax", "plan", "credits", "key" or provider text. The provider's text is stored only in `provider_stop.message` (which Task 5 hides).
   - In the replay worker: with `input.pages.max = 3` the answer is the first 3 pages of the saved plan, with the claims of the other pages in `omitted` with a reason; without it nothing changes.
