@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from app.pdf_process import PdfBusy, in_pdf_process
-from helpers import api_client, heavy_pdf, make_user, owner_client, run_scenario, sign_in, untitled_pdf
+from helpers import api_client, heavy_pdf, make_user, owner_client, pdf_that_says, run_scenario, sign_in, untitled_pdf
 from test_ownership import _file, _insert_book
 from test_pdf_process import a_fault_in_the_reader, a_source_of, gone, new_line
 from test_preflight import needs_mongo
@@ -139,10 +139,15 @@ def _locked_pdf() -> bytes:
 
 @needs_mongo
 @pytest.mark.parametrize(
-    "what, logged",
-    [("torn", "FileDataError"), ("a fault in the reader", "KeyError"), ("the file is gone", "FileNotFoundError")],
+    "what, logged, told",
+    [
+        ("torn", "FileDataError", DAMAGED),
+        ("a fault in the reader", "KeyError", DAMAGED),
+        ("the file is gone", "FileNotFoundError", NOT_NOW),  # not the PDF's fault
+        ("the file can't be read", "PermissionError", NOT_NOW),
+    ],
 )
-def test_a_pdf_that_cannot_be_read_ends_its_book(monkeypatch, tmp_path, caplog, what, logged):
+def test_a_pdf_that_cannot_be_read_ends_its_book(monkeypatch, tmp_path, caplog, what, logged, told):
     async def scenario():
         from app.jobs import parse
         from app.jobs.runner import execute
@@ -153,14 +158,66 @@ def test_a_pdf_that_cannot_be_read_ends_its_book(monkeypatch, tmp_path, caplog, 
             monkeypatch.setattr(parse, "parse_pdf", a_fault_in_the_reader)
         if what == "the file is gone":
             Path(book.pdf_path).unlink()
+        if what == "the file can't be read":
+            Path(book.pdf_path).chmod(0)
         with caplog.at_level(logging.INFO):
             await execute(job)
-        await _ended_as(book, job, DAMAGED)
+        await _ended_as(book, job, told)
         assert logged in caplog.text and str(job.id) in caplog.text
         for private in (book.pdf_hash, book.title, book.original_filename, str(owner.id), str(tmp_path)):
             assert private not in caplog.text, private
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("trouble", ["the file is gone", "the file can't be read"])
+def test_after_a_fault_of_the_disk_the_same_pdf_can_be_uploaded_again(monkeypatch, tmp_path, trouble):
+    """What the sentence says. The book does not wait on "parsing": it is failed until then."""
+
+    async def scenario(api, me):
+        from app.documents import LibraryBook
+        from app.jobs.runner import claim_job, execute
+
+        first = await _member_uploads(api)
+        [pdf] = (tmp_path / "storage" / "pdfs").iterdir()
+        if trouble == "the file is gone":
+            pdf.unlink()
+        else:
+            pdf.chmod(0)
+        await execute(await claim_job())
+        seen = (await api.get(f"/books/{first['book']['id']}")).json()
+        assert (seen["status"], seen["error"]) == ("failed", NOT_NOW)
+        assert await claim_job() is None  # nothing tries again by itself
+
+        if trouble != "the file is gone":  # an upload does not write over a file that is there: the disk must work again
+            pdf.chmod(0o600)
+        second = await _member_uploads(api)
+        assert second["cached"] is False and second["book"]["id"] == first["book"]["id"]
+        await execute(await claim_job())
+        book = await LibraryBook.get(first["book"]["id"])
+        assert (book.status, book.error) == ("parsed", None) and pdf.read_bytes() == untitled_pdf()
+
+    _as_member(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("where", ["Title", "Author", "toc"])
+def test_a_pdf_with_half_an_emoji_is_read(monkeypatch, tmp_path, where):
+    async def scenario(api, me):
+        from app.documents import BookSource, LibraryBook
+        from app.jobs.runner import claim_job, execute
+
+        answer = await api.post("/upload", files=_file(pdf_that_says(where, "0041D83D")))
+        assert answer.status_code == 200, answer.text
+        await execute(await claim_job())
+        book, source = await LibraryBook.find_one({}), await BookSource.find_one({})
+        assert (book.status, book.error) == ("parsed", None)
+        told = {"Title": book.title, "Author": book.author, "toc": source.sections[0]["title"]}[where]
+        assert told == "A???"
+        assert (await api.get(f"/books/{book.id}")).status_code == 200
+
+    _as_member(monkeypatch, tmp_path, scenario)
 
 
 @needs_mongo

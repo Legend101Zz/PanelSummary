@@ -1064,6 +1064,23 @@ def test_clean_file_name(raw, cleaned):
 
 
 @needs_mongo
+def test_a_file_name_with_half_a_character_is_stored(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import LibraryBook
+        from app.main import app
+
+        head = _head(name="a HERE.pdf").replace(b"HERE", "\ud83d".encode("utf-8", "surrogatepass"))
+        async with await owner_client(app) as api:
+            answer = await _post_body(api, head + _pdf() + _tail())
+        assert answer.status_code == 200, answer.text
+        book = await LibraryBook.find_one()
+        assert book.original_filename.endswith(".pdf") and book.title.startswith("a ")
+        (book.original_filename + book.title).encode()
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_the_stored_name_and_title_are_cleaned(monkeypatch, tmp_path):
     async def scenario():
         from app.documents import LibraryBook
