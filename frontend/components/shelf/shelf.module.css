@@ -74,8 +74,9 @@
 }
 .tapHint { display: none; }
 /* A shelf that could not load keeps the room of what is not there yet, as empty boxes (no words), so the books arrive onto the same
-   page: the line of the intro (up to 1160 px it wraps to two lines, then one), and the key hints of the public title column where it
-   sits above the stand (1281 to 1363 px). They show nowhere else: beside the stand or on a phone nothing under them moves. */
+   page: the line of the intro (two lines up to 1024 px, one from 1025 px; the limits under it are one line from 1100 px), and the
+   key hints of the public title column where it sits above the stand (1281 to 1363 px). They show nowhere else: beside the stand or
+   on a phone nothing under them moves. */
 .introRoom, .keysRoom { display: none; }
 
 .block { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 70ch; }
