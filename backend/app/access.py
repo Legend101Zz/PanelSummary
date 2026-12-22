@@ -106,6 +106,8 @@ def is_sample_book(book: LibraryBook, owner: Optional[User]) -> bool:
 
 
 # --- the book rules: loaders ---
+#
+# A book whose owner has no user row any more is not there for anyone, the site owner included.
 
 _OBJECT_ID = re.compile(r"[0-9a-f]{24}")
 
@@ -124,9 +126,14 @@ def _check_write(book: LibraryBook, user: Optional[User]) -> None:
         raise HTTPException(status_code=403, detail="This manga belongs to someone else.")
 
 
+async def owner_missing(book: LibraryBook) -> bool:
+    """The book names an owner and no user row has that id. A book with no owner is not "missing" one."""
+    return book.owner_id is not None and await _get(User, book.owner_id) is None
+
+
 async def book_for_read(book_id: str, user: Optional[User]) -> LibraryBook:
     book = await _get(LibraryBook, book_id)
-    if book is None or not can_read(book, user):
+    if book is None or not can_read(book, user) or await owner_missing(book):
         raise HTTPException(status_code=404, detail="Book not found")
     return book
 
@@ -140,7 +147,7 @@ async def book_for_write(book_id: str, user: Optional[User]) -> LibraryBook:
 async def _edition_and_book(edition_id: str, user: Optional[User]) -> tuple[Edition, LibraryBook]:
     edition = await _get(Edition, edition_id)
     book = await _get(LibraryBook, edition.book_id) if edition is not None else None
-    if edition is None or book is None or not can_read(book, user):
+    if edition is None or book is None or not can_read(book, user) or await owner_missing(book):
         raise HTTPException(status_code=404, detail="Edition not found")
     return edition, book
 
@@ -158,7 +165,7 @@ async def edition_for_write(edition_id: str, user: Optional[User]) -> tuple[Edit
 async def job_for_read(job_id: str, user: Optional[User]) -> GenerationJob:
     job = await _get(GenerationJob, job_id)
     book = await _get(LibraryBook, job.book_id) if job is not None else None
-    if job is None or book is None or not can_read(book, user):
+    if job is None or book is None or not can_read(book, user) or await owner_missing(book):
         raise HTTPException(status_code=404, detail="Job not found")
     return job
 

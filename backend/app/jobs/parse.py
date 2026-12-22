@@ -7,17 +7,16 @@ import asyncio
 from app.documents import BookSource, LibraryBook, utcnow
 from app.jobs.runner import BookGone, JobContext
 from app.sources.pdf_source import NoTextError, parse_pdf
+from app.writes import RowGone, write_fields
 
 
 async def _update_book(book: LibraryBook, **fields) -> None:
-    """Write fields of the book row. Never inserts: ``save()`` is an upsert and would bring back a book that was
-    deleted while its PDF was being read. A book that is gone ends the job quietly."""
-    fields["updated_at"] = utcnow()
-    for key, value in fields.items():
-        setattr(book, key, value)
-    result = await LibraryBook.get_motor_collection().update_one({"_id": book.id}, {"$set": fields})
-    if result.matched_count == 0:
-        raise BookGone()
+    """Write fields of the book row (never inserts). A book that was deleted while its PDF was being read ends the
+    job quietly."""
+    try:
+        await write_fields(book, updated_at=utcnow(), **fields)
+    except RowGone:
+        raise BookGone() from None
 
 
 async def run_parse_job(ctx: JobContext) -> tuple[str, str]:
@@ -37,17 +36,26 @@ async def run_parse_job(ctx: JobContext) -> tuple[str, str]:
         return "failed", str(error)
 
     data = parsed.to_dict()
-    if existing is None:
-        existing = BookSource(book_id=str(book.id), parser=parsed.parser, content_hash=parsed.content_hash)
-    existing.parser = parsed.parser
-    existing.content_hash = parsed.content_hash
-    existing.title = parsed.title
-    existing.author = parsed.author
-    existing.page_count = parsed.page_count
-    existing.word_count = parsed.word_count
-    existing.sections = data["sections"]
-    existing.units = data["units"]
-    await existing.save()
+    # The source is made only for a book that is still there.
+    if not await LibraryBook.get_motor_collection().count_documents({"_id": book.id}, limit=1):
+        raise BookGone()
+    await BookSource.get_motor_collection().update_one(
+        {"book_id": str(book.id)},
+        {
+            "$set": {
+                "parser": parsed.parser,
+                "content_hash": parsed.content_hash,
+                "title": parsed.title,
+                "author": parsed.author,
+                "page_count": parsed.page_count,
+                "word_count": parsed.word_count,
+                "sections": data["sections"],
+                "units": data["units"],
+            },
+            "$setOnInsert": {"created_at": utcnow()},
+        },
+        upsert=True,
+    )
 
     try:
         await _update_book(

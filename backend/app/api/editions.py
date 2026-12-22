@@ -17,6 +17,7 @@ from app.scope import ScopeError, resolve_scope
 from app.settings import get_settings
 from app.stand_ins import stand_ins
 from app import worker_client
+from app.writes import RowGone, write_fields
 
 router = APIRouter()
 
@@ -202,8 +203,11 @@ async def generate(book_id: str, body: Optional[GenerateBody] = None, user: Opti
         kind="generate", book_id=book_id, edition_id=str(edition.id), message="Waiting for the generator", lane=LANE, started_by=str(user.id)
     )
     await job.insert()
-    edition.job_id = str(job.id)
-    await edition.save()
+    try:
+        await write_fields(edition, job_id=str(job.id))
+    except RowGone:
+        await job.delete()
+        raise HTTPException(status_code=404, detail="Book not found") from None
     return {"edition": edition_view(edition, full=True), "job": await job_view(edition.job_id, full=True), "already_running": False}
 
 
@@ -327,13 +331,14 @@ async def cancel(edition_id: str, user: Optional[User] = Depends(current_user)) 
     if edition.job_id and ObjectId.is_valid(edition.job_id):
         job = await GenerationJob.find_one(GenerationJob.id == ObjectId(edition.job_id))
         if job is not None and job.status in ("queued", "running"):
-            job.cancel_requested = True
-            if job.status == "queued":
-                job.status = "cancelled"
-                job.finished_at = utcnow()
-                edition.status = "cancelled"
-                await edition.save()
-            await job.save()
+            stop: dict = {"cancel_requested": True}
+            try:
+                if job.status == "queued":
+                    stop.update(status="cancelled", finished_at=utcnow())
+                    await write_fields(edition, status="cancelled")
+                await write_fields(job, **stop)
+            except RowGone:
+                raise HTTPException(status_code=404, detail="Edition not found") from None
     return edition_view(edition, full=True)
 
 
@@ -343,11 +348,11 @@ async def _queue_job(edition: Edition, message: str, user: User) -> dict:
         kind="generate", book_id=edition.book_id, edition_id=str(edition.id), message=message, lane=LANE, started_by=str(user.id)
     )
     await job.insert()
-    edition.job_id = str(job.id)
-    edition.status = "queued"
-    edition.error = None
-    edition.provider_stop = None
-    await edition.save()
+    try:
+        await write_fields(edition, job_id=str(job.id), status="queued", error=None, provider_stop=None)
+    except RowGone:
+        await job.delete()  # no job is left for an edition that was deleted meanwhile
+        raise HTTPException(status_code=404, detail="Edition not found") from None
     return {"edition": edition_view(edition, full=True), "job": await job_view(edition.job_id, full=True)}
 
 
@@ -421,10 +426,10 @@ async def redraw_page(edition_id: str, page_number: int, user: Optional[User] = 
     page = await EditionPage.find_one(EditionPage.edition_id == edition_id, EditionPage.page_number == page_number)
     if page is None:
         raise HTTPException(status_code=404, detail="Page not found")
-    page.status = "pending"
-    page.attempts = 0
-    page.updated_at = utcnow()
-    await page.save()
+    try:
+        await write_fields(page, status="pending", attempts=0, updated_at=utcnow())
+    except RowGone:
+        raise HTTPException(status_code=404, detail="Edition not found") from None
     return await _resume(edition, user)
 
 

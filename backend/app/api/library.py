@@ -21,6 +21,7 @@ from app.preflight import build_preflight
 from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, utcnow
 from app.scope import ScopeError, page_words, resolve_scope
 from app.settings import get_settings
+from app.writes import RowGone, write_fields
 
 router = APIRouter()
 
@@ -119,11 +120,11 @@ async def upload_pdf(file: UploadFile = File(...), user: Optional[User] = Depend
         await existing.insert()
     job = GenerationJob(kind="parse", book_id=str(existing.id), message="Waiting to read the PDF", started_by=me)
     await job.insert()
-    existing.status = "uploaded"
-    existing.error = None
-    existing.parse_job_id = str(job.id)
-    existing.updated_at = utcnow()
-    await existing.save()
+    try:
+        await write_fields(existing, status="uploaded", error=None, parse_job_id=str(job.id), updated_at=utcnow())
+    except RowGone:
+        await job.delete()  # no job is left for a book that was deleted meanwhile
+        raise HTTPException(status_code=404, detail="Book not found") from None
     return {"book": book_view(existing, user, user), "job_id": str(job.id), "cached": False}
 
 
@@ -135,6 +136,8 @@ async def list_books(
     owners = await owners_of(books)
     out = []
     for book in books:
+        if book.owner_id and book.owner_id not in owners:  # the owner's row is gone (see access.owner_missing)
+            continue
         view = book_view(book, user, owners.get(book.owner_id or ""))
         latest = await Edition.find(Edition.book_id == str(book.id)).sort("-created_at").first_or_none()
         view["latest_edition"] = (
@@ -260,7 +263,8 @@ class VisibilityBody(BaseModel):
 @router.post("/books/{book_id}/visibility")
 async def set_visibility(book_id: str, body: VisibilityBody, user: Optional[User] = Depends(current_user)) -> dict:
     book = await access.book_for_write(book_id, user)
-    book.visibility = body.visibility
-    book.updated_at = utcnow()
-    await book.save()
+    try:
+        await write_fields(book, visibility=body.visibility, updated_at=utcnow())
+    except RowGone:
+        raise HTTPException(status_code=404, detail="Book not found") from None
     return book_view(book, user, (await owners_of([book])).get(book.owner_id or ""))
