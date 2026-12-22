@@ -499,6 +499,31 @@ def test_a_file_the_server_cannot_read_is_a_fault_of_the_server(monkeypatch, tmp
 
 
 @needs_mongo
+@pytest.mark.parametrize("what", ["info", "page/1"])
+def test_a_folder_the_server_cannot_read_is_a_fault_of_the_server(monkeypatch, tmp_path, caplog, what):
+    async def scenario():
+        from app.main import app
+
+        async with await owner_client(app) as api:
+            book = await _book()
+            folder = pathlib.Path(book.pdf_path).parent
+            mode = folder.stat().st_mode
+            folder.chmod(0)
+            try:
+                answer = await api.get(f"/books/{book.id}/pdf/{what}")
+            finally:
+                folder.chmod(mode)
+            assert (answer.status_code, answer.text) == (500, "Internal Server Error")
+            assert (await api.get(f"/books/{book.id}/pdf/{what}")).status_code == 200
+        [said] = [r for r in caplog.records if r.name.startswith("app.") and r.levelno == logging.ERROR]
+        assert "Permission denied" in said.getMessage()
+        for private in (pathlib.Path(book.pdf_path).stem, book.title, str(tmp_path)):
+            assert private not in caplog.text, private
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_a_page_does_not_pay_for_the_memory_of_the_pages_before_it(monkeypatch, tmp_path):
     """The first page leaves no room for the second one, which is drawn all the same. The third finds no room anywhere:
     that is its own fault, found out in two tries, and never tried again."""

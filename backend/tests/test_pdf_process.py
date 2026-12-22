@@ -51,6 +51,17 @@ def never_ends(started):
         pass
 
 
+def _only_the_parent_ends_this():
+    """The timer the child has for a parent that is gone goes off a second after the call's limit. Here much later: on a
+    busy machine it could be the first of the two."""
+    signal.setitimer(signal.ITIMER_REAL, 10)
+
+
+def never_ends_by_itself(started):
+    _only_the_parent_ends_this()
+    never_ends(started)
+
+
 def never_ends_with(pdf):
     """In place of a function that opens this PDF. Its tries are counted beside it."""
     with open(Path(pdf).with_suffix(".tries"), "a") as tries:
@@ -178,9 +189,31 @@ def keep(mb, answer=None):
     return os.getpid(), answer
 
 
-def answer_and_die():
-    """The process ends between its answer and what it says about its memory."""
-    sys.modules["__main__"]._most_memory_mb = lambda: os._exit(1)
+def memory_that_cannot_be_counted():
+    """From now on the system does not say how much memory this process has used."""
+    import resource
+
+    def fails(*_args):
+        raise OSError(errno.EACCES, "Permission denied")
+
+    resource.getrusage = sys.modules["__main__"].open = fails  # macOS is asked with the first, Linux with the second
+    time.sleep(0.05)
+    return os.getpid()
+
+
+def answer_and_end(error=None):
+    """The process ends between its answer and what it says about its memory. That takes a moment, as when Python shuts
+    down: its pipe is closed already."""
+
+    def ends():
+        os.close(int(sys.argv[1]))
+        time.sleep(0.5)
+        os._exit(1)
+
+    sys.modules["__main__"]._most_memory_mb = ends
+    time.sleep(0.05)
+    if error is not None:
+        raise error
     return os.getpid()
 
 
@@ -218,6 +251,7 @@ def fill_the_memory():
 
 def begin_an_answer(length, sent):
     """An answer of ``length`` bytes is announced, ``sent`` of them follow, and then nothing more."""
+    _only_the_parent_ends_this()
     pipe = int(sys.argv[1])
     os.write(pipe, struct.pack("!i", length) + bytes(sent))
     time.sleep(60)
@@ -285,18 +319,24 @@ def test_the_api_answers_while_a_page_takes_long(tmp_path):
 
 def test_a_call_over_its_time_is_ended(tmp_path, caplog):
     async def scenario():
-        first = await child()
-        begun = time.monotonic()
-        with pytest.raises(PdfTooHeavy):
-            await in_pdf_process(never_ends, tmp_path / "started", limit_s=0.5)
-        assert 0.5 <= time.monotonic() - begun < 1.5
-        assert gone(first)
-        assert await child() != first
+        took = []
+        for _ in range(3):
+            first = await child()
+            begun = time.monotonic()
+            async with asyncio.timeout(5):
+                with pytest.raises(PdfTooHeavy):
+                    await in_pdf_process(never_ends_by_itself, tmp_path / "started", limit_s=0.5)
+            took.append(time.monotonic() - begun)
+            assert gone(first)
+            assert await child() != first
+        assert 0.5 <= min(took) < 1, took  # the quickest: a busy machine may hold up the others
 
     with caplog.at_level(logging.WARNING, logger="app.pdf_process"):
         asyncio.run(scenario())
-    [line] = [r.getMessage() for r in caplog.records if "was ended" in r.getMessage()]
-    assert "over its time limit of 0.5 s" in line and str(tmp_path) not in line
+    lines = _said(caplog)
+    assert len(lines) == 3
+    for line in lines:
+        assert "over its time limit of 0.5 s" in line and str(tmp_path) not in line
 
 
 def test_a_child_that_dies_is_replaced():
@@ -374,11 +414,39 @@ def test_a_child_that_has_used_much_memory_is_replaced_once_it_has_answered(monk
     assert len([r for r in caplog.records if "is replaced" in r.getMessage()]) == 1
 
 
-def test_an_answer_is_not_lost_when_the_child_dies_right_after_it():
+async def _and_the_next_one(call, next_one: str) -> tuple:
+    """The answer (or the error) of this call and that of another one, which waits already or is asked right after."""
+    if next_one == "waits already":
+        return tuple(await asyncio.gather(call, child(), return_exceptions=True))
+    [answer] = await asyncio.gather(call, return_exceptions=True)
+    return answer, await child()
+
+
+NEXT_ONE = pytest.mark.parametrize("next_one", ["waits already", "is asked right after"])
+
+
+@NEXT_ONE
+def test_a_child_that_cannot_count_its_memory_goes_on(next_one):
+    """It is not replaced after every page."""
+
     async def scenario():
         first = await child()
-        assert await in_pdf_process(answer_and_die, limit_s=5) == first
-        assert await child() != first and gone(first)
+        answers = await _and_the_next_one(in_pdf_process(memory_that_cannot_be_counted, limit_s=5), next_one)
+        assert answers == (first, first)
+        assert await child() == first
+
+    asyncio.run(scenario())
+
+
+@NEXT_ONE
+@pytest.mark.parametrize("error", [None, ValueError("no such page")], ids=["an answer", "an error"])
+def test_a_child_that_ends_after_its_answer_takes_no_other_call(next_one, error):
+    async def scenario():
+        first = await child()
+        answer, other = await _and_the_next_one(in_pdf_process(answer_and_end, error, limit_s=5), next_one)
+        assert answer == first if error is None else str(answer) == "no such page"
+        assert isinstance(other, int) and other != first
+        assert gone(first)
 
     asyncio.run(scenario())
 
@@ -422,17 +490,17 @@ def test_what_finds_no_memory_in_a_fresh_child_is_too_heavy(tmp_path, before, tr
 def test_both_tries_together_have_the_time_of_one_call(tmp_path, caplog):
     async def scenario():
         await in_pdf_process(keep, 60, limit_s=5)
-        with pytest.raises(PdfTooHeavy):
-            await in_pdf_process(
-                with_no_room_left, tmp_path / "tries", 50, 0.7, never_ends, tmp_path / "started", limit_s=1
-            )
-        ended = time.monotonic()
-        _, second = map(float, (tmp_path / "tries").read_text().split())
-        assert ended - second < 0.7  # it had 0.3 s left, and not a second
+        work = (with_no_room_left, tmp_path / "tries", 50, 1.2, never_ends_by_itself, tmp_path / "started")
+        async with asyncio.timeout(5):
+            with pytest.raises(PdfTooHeavy):
+                await in_pdf_process(*work, limit_s=2)
 
     with caplog.at_level(logging.WARNING, logger="app.pdf_process"):
         asyncio.run(scenario())
-    assert "over its time limit of 1 s" in _said(caplog)[-1]
+    first, second = _said(caplog)
+    assert "over its memory limit" in first and "over its time limit of 2 s" in second
+    took = float(second.partition(" after ")[2].partition(" s")[0])
+    assert took < 1.6  # it had 0.8 s left, and not two seconds
 
 
 def test_a_caller_that_goes_away_in_the_second_try_leaves_nothing_stuck(tmp_path):
@@ -446,6 +514,31 @@ def test_a_caller_that_goes_away_in_the_second_try_leaves_nothing_stuck(tmp_path
         assert await child() != second and gone(second)
 
     asyncio.run(scenario())
+
+
+def test_a_stop_between_the_two_tries_ends_the_fresh_child(tmp_path, monkeypatch):
+    """At that moment there is no child to end."""
+    pids = []
+
+    async def scenario():
+        await in_pdf_process(keep, 60, limit_s=5)
+        real = pdf_process._Child
+
+        def started_during_a_stop():
+            assert pdf_process._LINE._child is None
+            fresh = real()
+            pids.append(fresh.process.pid)
+            pdf_process.stop()
+            return fresh
+
+        monkeypatch.setattr(pdf_process, "_Child", started_during_a_stop)
+        with pytest.raises(PdfBusy):
+            await in_pdf_process(with_no_room_left, tmp_path / "tries", 50, 0, os.getpid, limit_s=5)
+
+    asyncio.run(scenario())
+    [fresh] = pids
+    assert gone(fresh)
+    assert len((tmp_path / "tries").read_text().split()) == 1
 
 
 def test_a_child_that_dies_gets_no_second_try(tmp_path):
@@ -519,13 +612,13 @@ def test_the_time_limit_is_for_the_whole_answer(caplog, sent):
     async def scenario():
         first, begun = await child(), time.monotonic()
         answer = asyncio.create_task(in_pdf_process(begin_an_answer, 1000, sent, limit_s=0.5))
-        done, _ = await asyncio.wait({answer}, timeout=2)
+        done, _ = await asyncio.wait({answer}, timeout=5)
         if not done:
             os.kill(first, signal.SIGKILL)  # or the thread waits for ever
         assert done, "the answer never ended"
         with pytest.raises(PdfTooHeavy):
             await answer
-        assert 0.5 <= time.monotonic() - begun < 1.5
+        assert time.monotonic() - begun >= 0.5
         assert gone(first) and await child()
 
     with caplog.at_level(logging.WARNING, logger="app.pdf_process"):

@@ -56,13 +56,16 @@ def _limit_memory(megabytes: int) -> bool:
 def _most_memory_mb() -> int:
     """The most memory this process has held at one time (resident memory: what was reserved and never used is not in
     it). On Linux not from ``ru_maxrss``: there a new program begins with the count of the one that started it, and the
-    API may have held a lot."""
-    if sys.platform == "linux":
-        with open("/proc/self/status") as status:
-            return next(int(line.split()[1]) for line in status if line.startswith("VmHWM:")) // 1024
-    import resource
+    API may have held a lot. 0 when the system does not say: that must neither end this process nor replace it after
+    every page."""
+    with contextlib.suppress(Exception):
+        if sys.platform == "linux":
+            with open("/proc/self/status") as status:
+                return next(int(line.split()[1]) for line in status if line.startswith("VmHWM:")) // 1024
+        import resource
 
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // (1024 * 1024)  # macOS counts in bytes
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // (1024 * 1024)  # macOS counts in bytes
+    return 0
 
 
 def _answer(work: bytes) -> bytes:

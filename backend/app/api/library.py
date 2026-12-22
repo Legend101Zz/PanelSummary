@@ -20,6 +20,7 @@ from pymongo.errors import DuplicateKeyError
 from app import access, deletion, uploads
 from app.access import current_user
 from app.pdf_pages import (
+    PdfNotRead,
     TriedBefore,
     count_pages,
     draw_page,
@@ -287,8 +288,12 @@ _PAGE_HEADERS = {"Cache-Control": "private, max-age=604800", "Vary": "Cookie"}
 def _pdf_path(book: LibraryBook) -> Path:
     path = Path(book.pdf_path)
     settings = get_settings()
-    # Only ever serve PDFs stored by upload, never an arbitrary path.
-    if path.parent.resolve() != settings.pdf_dir.resolve() or not path.is_file():
+    try:
+        # Only ever serve PDFs stored by upload, never an arbitrary path.
+        there = path.parent.resolve() == settings.pdf_dir.resolve() and path.is_file()
+    except OSError as error:  # its text names the file
+        raise PdfNotRead(error.strerror) from None
+    if not there:
         raise HTTPException(status_code=404, detail="PDF not found")
     return path
 

@@ -277,12 +277,14 @@ class _Line:
 
     def _try(self, child: _Child, call: _Call, limit_s: float) -> Any:
         begun = time.monotonic()
-        kind = value = None
+        kind = value = most_mb = None
         with self._time_limit(child, limit_s) as over_time, contextlib.suppress(EOFError, OSError):
             child.pipe.send_bytes(call.work)
             kind, value = pickle.loads(child.pipe.recv_bytes(MAX_ANSWER_MB * 1024 * 1024))
-            child.used = True
-            child.most_mb = pickle.loads(child.pipe.recv_bytes(1024))
+            most_mb = pickle.loads(child.pipe.recv_bytes(1024))
+            child.used, child.most_mb = True, most_mb
+        if kind in ("done", "error") and most_mb is None:
+            child.kill()  # it has answered and is ending: while it does, it still looks usable to the next call
         if kind == "done":
             return value
         if kind == "error":
