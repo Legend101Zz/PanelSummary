@@ -17,13 +17,22 @@ export type PlateShows = "always" | "wide";
  * The light is its own layer under the books, drawn from the bulb (--lamp-at); the lamp comes last in the page, so Tab
  * reaches the shelf's own stop first. What stands on it is one slot between the light and the lamp: when it changes (the
  * skeleton, the books, the bare shelf), React keeps the lamp, so it stays the same element and keeps focus.
+ * On a tall wall the shelves stand in the middle: the free space is shared by the part above them, where the lamp's cord
+ * hangs (data-cord), and the field below, which starts at the shelves and holds them, the light and the lamp.
  */
 export function StandFrame({ children, className, plate = "always" }: { children: ReactNode; className?: string; plate?: PlateShows }) {
   return (
     <div className={cx(styles.stand, className)} data-stand="" data-plate={plate}>
-      <div aria-hidden="true" className={styles.light} data-light="" />
-      {children}
-      <NightLamp />
+      <div aria-hidden="true" className={styles.hang} data-cord="">
+        <svg focusable="false" viewBox="0 0 60 1" preserveAspectRatio="none">
+          <path d="M30 0 V1" />
+        </svg>
+      </div>
+      <div className={styles.field}>
+        <div aria-hidden="true" className={styles.light} data-light="" />
+        <div className={styles.group}>{children}</div>
+        <NightLamp />
+      </div>
     </div>
   );
 }

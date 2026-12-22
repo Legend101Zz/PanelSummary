@@ -12,7 +12,7 @@
   --add-row-h: var(--row-h);
   /* The lamp and its light share one place, --lamp-at (measured from the stand's padding box). The lamp hangs at --lamp-x, but never
      over the plate: its centre is at least the plate's inline end (--plate-end, measured on the longest title) plus half its width
-     plus 12 px from the start, and always 8 px inside the end. --bulb-y is the bulb's centre below the top of the stand. */
+     plus 12 px from the start, and always 8 px inside the end. --bulb-y is the bulb's centre below the top of the lamp. */
   --lamp-w: 60px;
   --lamp-half: calc(var(--lamp-w) / 2);
   --lamp-x: 50%;
@@ -21,8 +21,16 @@
   --lamp-min: calc(var(--plate-end) + var(--lamp-half) + 12px);
   --lamp-at: clamp(var(--lamp-min), var(--lamp-x), calc(100% - var(--lamp-half) - 8px));
 
+  /* the stand's padding at the sides and the bottom, and how much the free space above the shelves is short of the free space
+     below them: the plate starts 18 px under its section's top and the last plank's shadow ends 12 px over the inner edge */
+  --pad-x: 15px;
+  --pad-b: 18px;
+  --lean: 6px;
+
   position: relative;
-  padding: 0 15px 18px;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--pad-x) var(--pad-b);
   border: var(--app-border) solid var(--app-line);
   background-color: var(--app-wall);
   background-image: radial-gradient(circle, var(--app-dot) 1.1px, transparent 1.6px);
@@ -37,13 +45,39 @@
   overflow-x: clip;
 }
 
+/* The shelves in the middle of a tall wall. The part above and the field below grow by the same amount. The part above is never
+   less than --lean tall and the shelves are pulled up by --lean, so with no free space they start at the very top, where they
+   always did, and with free space the part above ends up --lean shorter than the part below. CSS alone: right at first paint. */
+.hang { position: relative; flex: 1 1 0; min-height: var(--lean); margin: 0 calc(-1 * var(--pad-x)); pointer-events: none; }
+/* The lamp's cord from the inner top edge down to the lamp. It is drawn in the lamp's own box (same place, width, shift and
+   60-wide drawing as Lamp.tsx), so the two parts land on the same pixels at any zoom. It runs 1 px into the lamp so no
+   hairline shows, and has no height when the lamp is at the top. */
+.hang > svg {
+  position: absolute;
+  top: 0;
+  left: var(--lamp-at);
+  width: var(--lamp-w);
+  height: min(100% - var(--lean) + 1px, (100% - var(--lean)) * 999);
+  overflow: hidden;
+  transform: translateX(-50%);
+}
+.hang path { fill: none; stroke: var(--app-line); stroke-width: 3; }
+/* from the top of the shelves to the stand's inner bottom edge, the full width inside the border: the light and the lamp are
+   placed in it */
+.field { position: relative; display: flow-root; flex: 1 0 auto; margin: 0 calc(-1 * var(--pad-x)); padding: 0 var(--pad-x); }
+.group { display: flow-root; margin-top: calc(-1 * var(--lean)); }
+.field > [data-lamp] { top: calc(-1 * var(--lean)); }
+
 /* The lamp's light: a cone from the bulb that widens as it falls, soft at its edges and fading with distance, under the books.
    The colour is the token; by day it is transparent and the layer is not drawn at all. Two masks cut it: the cone (a conic
    gradient centred on the bulb, pointing down) and the fall-off (a radial one); where both let light through it shows. */
 .light {
   display: var(--app-lampdisp);
   position: absolute;
-  inset: 0;
+  top: calc(-1 * var(--lean));
+  right: 0;
+  bottom: calc(-1 * var(--pad-b));
+  left: 0;
   z-index: 0;
   pointer-events: none;
   background: var(--app-lamp);
@@ -221,7 +255,8 @@
     --gap: 6px;
     --row-pad: 6px;
     --add-row-h: 266px;
-    padding: 0 11px 12px;
+    --pad-x: 11px;
+    --pad-b: 12px;
     box-shadow:
       inset 8px 0 0 var(--app-plank),
       inset 11px 0 0 var(--app-line),
