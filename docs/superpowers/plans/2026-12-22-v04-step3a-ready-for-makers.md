@@ -273,13 +273,6 @@ cancel   Cancel
 - [ ] **Step 4: Run** both suites and `--only book,visitor`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat: take a book off your shelf`.
 
-## Before the pull request
-
-- [ ] The full look set once: `node scripts/look/run-set.mjs --jobs 2`. The result goes into the pull request body.
-- [ ] Backend, frontend and package tests green locally and in CI.
-- [ ] Whole-pull-request review on `opus`, with the Privacy words checked sentence by sentence. One fix wave, one scoped re-review.
-- [ ] Merge into `release/v0.4`; `git ls-remote origin refs/heads/main` is unchanged.
-
 ### Task 9: Only an upload may have a large body
 
 Added 23 Dec, after the review of Task 3. FastAPI reads and parses a body before any route runs, so before it knows who asks. Measured on the code of `main`, as a guest: 6 MB of JSON to `POST /books/{id}/visibility` stops the API for 3.2 s and is echoed back whole in the 422; 6 MB of an urlencoded form to `POST /upload` stops it for 2.4 s and takes 349 MB.
@@ -306,3 +299,28 @@ Added 23 Dec, after the review of Task 3. FastAPI reads and parses a body before
 - [ ] **Step 3: Implement.** A request with neither `Content-Length` nor `Transfer-Encoding` passes at once. A decimal `Content-Length` above the limit is refused unread. Otherwise read at most the limit, then replay what was read as one body message, and after it hand over to the real `receive`. The middleware sits inside the CORS one.
 - [ ] **Step 4: Run the whole backend suite.** Expected: PASS.
 - [ ] **Step 5: Commit** `fix: only an upload may have a large body`.
+
+### Task 10: What one small request may cost
+
+Added 23 Dec, after the review of the live fix. Measured on the code of `main`: 64 KB of JSON with 32,749 wrong entries, from a guest and to a book that does not exist, stops the API for 0.25 s and is answered with 3.5 MB; an 8 KB `Range` header on a page image stops it for 0.31 s. nginx lets one address send 10 requests a second, so either one can hold the API down. Steps 1 and 2 are in the live fix too.
+
+**Files:**
+- Create: `backend/app/refusals.py`
+- Modify: `backend/app/main.py`, `backend/app/api/library.py`, `backend/app/api/samples.py`
+- Test: `backend/tests/test_refusals.py` (new), `backend/tests/test_page_images.py` (new, or the file that has the page image tests today)
+
+**Interfaces:**
+- Produces (`app/refusals.py`): `MAX_ERRORS = 10`; `async def short_refusal(request, error: RequestValidationError) -> JSONResponse`: 422 with `{"detail": [...]}`, at most `MAX_ERRORS` entries, each with `type`, `loc` and `msg` only (never `input`, `ctx` or `url`). Registered in `main.py` for `RequestValidationError`.
+
+- [ ] **Step 1: Errors are capped.** Tests: 32,749 wrong `section_ids` give 422 with 10 entries, an answer under 4 KB, and the frontend's shape (`detail[].msg`) is kept; 8,000 unknown keys to `/auth/me` the same; a refused body is not echoed back (send a marker word and look for it); a `loc` that carries a key from the body is cut to 100 characters; a `ctx` that cannot be turned into JSON gives no 500.
+- [ ] **Step 2: A page image is answered with plain bytes,** read in a thread, and with no `Range` support: `Range: bytes=111...` of 8,000 digits gives 200 and the whole image at once; the cache headers are the same as today.
+- [ ] **Step 3 (this branch only): drawing a page image does not stop the API.** `get_pixmap` for a book's page and for a sample's page runs in a thread behind one lock (PyMuPDF must not run in two threads at once). While one is drawn, another request is answered. A page number above the book's page count is 404 before any path is built from it: a 400-digit number gives 404 or 422, never 500. The page image of a book that was deleted while it was drawn leaves no file: check the book again after the write and remove its folder.
+- [ ] **Step 4: Run the whole backend suite.** Expected: PASS.
+- [ ] **Step 5: Commit** `fix: a small request costs little`.
+
+## Before the pull request
+
+- [ ] The full look set once: `node scripts/look/run-set.mjs --jobs 2`. The result goes into the pull request body.
+- [ ] Backend, frontend and package tests green locally and in CI.
+- [ ] Whole-pull-request review on `opus`, with the Privacy words checked sentence by sentence. One fix wave, one scoped re-review.
+- [ ] Merge into `release/v0.4`; `git ls-remote origin refs/heads/main` is unchanged.
