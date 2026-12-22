@@ -128,6 +128,26 @@
 @media (min-width: 1100px) and (max-width: 1280px) {
   .head .limitsSk { height: 23.2px; }
 }
+/* What the page holds above and below the stand, per layout: the stand places its shelves from the window's height less this
+   (--stand-chrome, stand.module.css; 46 px, the page's own padding, where the title column is beside the stand). Measured on the
+   fixture shelf. Where states of one layout differ the larger number is used, so a wall with no free space is never pushed down.
+   The bands over the columns are not counted, so a shelf that could not load holds its places on the stand. */
+@media (min-width: 821px) and (max-width: 1099px) {
+  .standCol { --stand-chrome: 220px; }
+}
+@media (min-width: 1100px) and (max-width: 1280px) {
+  .standCol { --stand-chrome: 171px; }
+}
+@media (min-width: 821px) and (max-width: 1280px) {
+  .publicCols > .standCol { --stand-chrome: 142px; }
+  .emptyMain { --stand-chrome: 248px; }
+}
+@media (min-width: 1281px) {
+  .emptyMain { --stand-chrome: 205px; }
+}
+@media (min-width: 1281px) and (max-width: 1363px) {
+  .publicCols > .standCol { --stand-chrome: 304px; }
+}
 /* the public shelf's title column is wider (420 px): up to 1363 px it takes the top line on its own, as the others do to 1280 */
 @media (min-width: 1281px) and (max-width: 1363px) {
   .publicCols { flex-direction: column; }
