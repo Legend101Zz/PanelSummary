@@ -195,7 +195,7 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
   - `GET /auth/me`: `"free": {"limit": 10, "used": n, "left": m, "goes_on_left": k, "resets_at": iso} | null`, `goes_on_left` being how often a stopped manga can still be continued today (`FreeStart.again`), (`null` for a guest and for the site owner).
   - `GET /books/{id}/preflight`: `"free": {"pages": p, "can_start": bool, "code": str | null, "message": str | null, "resets_at": iso | null} | null`. `pages` is what this run would draw at most: `min(left, estimated_manga_pages.high)`.
   - An edition: `"lane": "owner" | "free" | "own_key" | null` for those who may edit it, else `null`. `GET /editions/{id}`: `"queue": {"ahead": n, "closed": bool} | null`: for a queued job, and for a free one that a runner left on "running" (its lease ran out) while making is closed; `closed` is true for a free job while `making` is not `open`. Settings are read once, so closing making means a restart: a free run at work is cut there, keeps its pages, and must not say "drawing" for ever.
-  - `provider_stop` of a free run, for anyone but the site owner: `{code, at, stage, page, resets_at}` only; the codes `PROVIDER_LIMIT`, `PROVIDER_AUTH` and `PROVIDER_UNAVAILABLE` become `"FREE_NOT_WORKING"`. `GET /editions/{id}/receipts` of a free run, for a member: no `provider_error`, `error`, `last_output_excerpt` or `cost_basis`.
+  - `provider_stop` of a free run, for anyone but the site owner: `{code, at, stage, page, resets_at}` only; the codes `PROVIDER_LIMIT`, `PROVIDER_AUTH` and `PROVIDER_UNAVAILABLE` become `"FREE_NOT_WORKING"`. `GET /editions/{id}/receipts` of a free run, for a member: no `provider_error`, `error`, `last_output_excerpt` or `cost_basis`. `provider_stop.message` holds the provider's own text: it is never in a member's answer. An `error` that a member reads begins with no Python class name ("RuntimeError: plan failed after 2 attempts: ..."); `failedStage` in `frontend/lib` reads that text today, so give the stage a field of its own (`failed_stage`) and keep the text for the site owner.
   - `GET /status` for the site owner: `"free_today": {"day", "spent_usd", "held_usd", "cap_usd", "runs"}`.
 
 - [ ] **Step 1: Write failing tests** for each line above, each as a guest, the writer, another member and the site owner. One test walks every JSON answer a member can get after a free run was refused by the provider and finds none of: "MiniMax" (except in `policy` and the cost basis of the estimate), "Token Plan", "credits", "invalid api key".
@@ -225,6 +225,8 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
 | Estimate, row 1, when the book would get more pages | This is a short manga of the whole book. |
 | Estimate, row 1, with `ownKey` on | With your own key it gets about {low} to {high} pages. |
 | Estimate, foot | Free pages cost you nothing. |
+| Before Generate, a member | The text of the book and pictures of its drawn pages go to MiniMax, an AI service. |
+| Before Generate, a member whose book is public | New manga are public: anyone can find them on this site. "Keep private" changes that. |
 | Who pays | Draw with **Free pages, {left} of {limit} left** · Change in Settings (the link only with `ownKey` on) |
 | Who pays, site owner | Draw with **PanelSummary's key** |
 | Waiting | **In line: {n} books ahead of yours.** · **In line: 1 book ahead of yours.** · **In line. Yours is next.** and "You can close this page. Your place is kept." |
@@ -258,6 +260,7 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
   - Settings, "Model and key": the meter, "Free pages are drawn with our key." and, with `ownKey` on, "When they run out, add your own key to keep drawing."
   - The shelf: a queued run's spine says "In line"; a stopped free run's volume says why in one line, with no "MiniMax", and offers "Resume drawing" only when the server would accept it, else "Book page"; a member with books has the heading "My shelf" and "Add a book".
   - Upload: 429, 503 and 403 show the server's sentence with no "Try another PDF" after it.
+  - Upload, before a PDF is chosen, for a member: "Nothing goes to anyone else until you press Generate. Then the text of your PDF goes to MiniMax, an AI service." and "If you remove a book after it was drawn, we keep it without your name. Nobody can open it." with a link to the Privacy page.
   - The site owner has "Stop drawing" on the page of a member's book that is waiting or being drawn (the API allows it since step 3a), and no other making control there.
   - The reader's stopped page uses the same words as the book page.
   - The guest's rail and phone tab have "Make your own manga"; pressed as a guest it opens `/upload`, which asks to sign in and comes back to `/upload`.
