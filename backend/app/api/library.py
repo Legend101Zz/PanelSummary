@@ -287,8 +287,9 @@ async def preflight(
     )
 
 
-# The page image depends on who asks (the source is for the maker, or everyone for a sample): never a shared cache.
-_PAGE_HEADERS = {"Cache-Control": "private, max-age=604800", "Vary": "Cookie"}
+# The page image depends on who asks (the source is for the maker, or everyone for a sample): never a shared cache, and
+# the browser asks every time, so that a removed book or a sign-out takes its pages away here too (see pdf_page).
+_PAGE_HEADERS = {"Cache-Control": "private, no-cache", "Vary": "Cookie"}
 
 
 def _pdf_path(book: LibraryBook) -> Path:
@@ -376,6 +377,11 @@ async def pdf_page(book_id: str, page_num: int, request: Request, user: Optional
     if total is None or page_num > total:
         raise HTTPException(status_code=404, detail="Page out of range")
     cache = _cache_folder(book) / picture_name(page_num)
+    etag = f'"{book.pdf_hash}-{page_num}-{cache.name}"'  # what the picture is made from, never where it is
+    headers = _PAGE_HEADERS | {"ETag": etag}
+    # who may see it was checked above; a browser that holds this picture is told so, and nothing is read or drawn
+    if etag in (t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")):
+        return Response(status_code=304, headers=headers)
     png = await asyncio.to_thread(kept_picture, cache)
     if png is None:
         marker = heavy_marker(cache)
@@ -388,7 +394,7 @@ async def pdf_page(book_id: str, page_num: int, request: Request, user: Optional
     if png is None:
         raise HTTPException(status_code=404, detail="Page out of range")
     # Plain bytes, not FileResponse: it takes a long time over a long Range header, from anyone who may see the page.
-    return Response(png, media_type="image/png", headers=_PAGE_HEADERS)
+    return Response(png, media_type="image/png", headers=headers)
 
 
 class VisibilityBody(BaseModel):

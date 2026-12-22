@@ -341,7 +341,7 @@ def test_the_pdf_image_is_never_publicly_cached(monkeypatch, tmp_path):
             for _ in range(2):  # the first answer draws the page, the second reads it back from the cache
                 response = await api.get(f"/books/{book.id}/pdf/page/1")
                 assert response.status_code == 200 and response.headers["content-type"] == "image/png"
-                assert response.headers["cache-control"] == "private, max-age=604800"
+                assert response.headers["cache-control"] == "private, no-cache"
                 assert "Cookie" in [part.strip() for part in response.headers["vary"].split(",")]
 
     _run(monkeypatch, tmp_path, scenario)

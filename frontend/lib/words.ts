@@ -864,10 +864,12 @@ export const REMOVE_BOOK = {
   cancel: "Cancel",
   confirm: "Remove it",
   busy: "Removing",
-  /** A refusal below 500, other than 401 and 404, with no sentence of its own to show: nothing was removed. */
+  /** A refusal below 500, other than 401, 403 and 404, with no sentence of its own to show: nothing was removed. */
   failed: "Removing did not work. Try again.",
-  /** The book may be gone: no answer, an error of 500 or more, a 401 or an answer that could not be read. */
+  /** The book may be gone: no answer (also to "who is signed in?"), an error of 500 or more or an answer that could not be read. */
   unclear: "We could not tell whether the book was removed. Load this page again to see.",
+  /** A 401, a 403 or a 404, and the person who opened the dialog is not the one signed in now (or nobody is): nothing was removed. */
+  notYou: "You are signed out, or signed in with another account. Sign in again and look at your shelf.",
 } as const;
 
 /** "You can change your handle again on 18 January 2027." The date comes written out. */
@@ -933,6 +935,8 @@ export const KEEP_PRIVATE = {
   on: "Private, only you and the site owner can see it",
   /** `on`, when the person looking is the site owner. */
   onSiteOwner: "Private, only you see it",
+  /** `on`, when the site owner looks at a member's book. */
+  onMembersBook: "Private, only the person who made it and you can see it",
 } as const;
 
 /** The night lamp over the shelf is a button: its name says what a click does. */

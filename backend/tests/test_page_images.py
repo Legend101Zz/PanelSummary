@@ -22,7 +22,7 @@ import fitz
 import pytest
 
 from app.pdf_process import PdfBusy, in_pdf_process
-from helpers import api_client, heavy_pdf, make_user, owner_client, run_scenario, untitled_pdf
+from helpers import api_client, heavy_pdf, make_user, owner_client, run_scenario, sign_in, untitled_pdf
 from test_ownership import _insert_book, _pdf
 from test_pdf_process import (
     draw_from_a_broken_disk,
@@ -63,9 +63,56 @@ def test_a_range_header_gets_the_whole_image(monkeypatch, tmp_path, wanted):
         for answer in (drawn, again):
             assert answer.headers["content-type"] == "image/png"
             assert answer.headers["content-length"] == str(len(drawn.content))
-            assert answer.headers["cache-control"] == "private, max-age=604800"
+            assert answer.headers["cache-control"] == "private, no-cache"
             assert "Cookie" in answer.headers["vary"]
             assert "content-range" not in answer.headers and "accept-ranges" not in answer.headers
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_page_is_asked_about_again_and_answered_304_only_to_who_may_still_see_it(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import LibraryBook, User
+        from app.main import app
+        from app.settings import get_settings
+
+        other = await make_user("member", email="writer@example.test", handle="writer")
+        async with await owner_client(app) as api:
+            url = await _page_url()
+            drawn = await api.get(url)
+            etag = drawn.headers["etag"]
+            book = await LibraryBook.find_one()
+            assert book.pdf_hash in etag and "page-1-2.0.png" in etag
+            assert "/" not in etag and str(tmp_path) not in etag
+
+            shutil.rmtree(get_settings().cache_dir)  # so that a picture drawn again would be seen
+            for named in (etag, f"W/{etag}", f'"other", {etag}'):
+                again = await api.get(url, headers={"If-None-Match": named})
+                assert (again.status_code, again.content) == (304, b""), named
+                assert again.headers["etag"] == etag
+                assert again.headers["cache-control"] == "private, no-cache"
+                assert "Cookie" in again.headers["vary"]
+            assert not list(get_settings().cache_dir.rglob("*.png"))
+            assert (await api.get(url, headers={"If-None-Match": '"other"'})).status_code == 200
+            missing = url.replace("page/1", "page/999")
+            assert (await api.get(missing, headers={"If-None-Match": etag})).status_code == 404
+
+        async with api_client(app) as guest:
+            answer = await guest.get(url, headers={"If-None-Match": etag})
+            assert answer.status_code == 404
+        await book.set({"visibility": "public"})
+        async with api_client(app, token=await sign_in(other)) as api:  # may read the manga, not the PDF
+            answer = await api.get(url, headers={"If-None-Match": etag})
+            assert answer.status_code == 404
+        async with api_client(app) as guest:
+            answer = await guest.get(url, headers={"If-None-Match": etag})
+            assert answer.status_code == 404
+
+        owner = await User.find_one(User.role == "owner")
+        async with api_client(app, token=await sign_in(owner)) as api:
+            await book.delete()
+            assert (await api.get(url, headers={"If-None-Match": etag})).status_code == 404
 
     _run(monkeypatch, tmp_path, scenario)
 

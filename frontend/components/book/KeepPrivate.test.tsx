@@ -5,7 +5,7 @@ import { MeContext, type MeState } from "@/lib/me";
 import { ACCOUNT, KEEP_PRIVATE } from "@/lib/words";
 import { KeepPrivate, KeepPrivateBody, keepPrivateLine } from "./KeepPrivate";
 
-const render = (visibility: "public" | "private") => renderToStaticMarkup(createElement(KeepPrivate, { book: { id: "b1", visibility } }));
+const render = (visibility: "public" | "private") => renderToStaticMarkup(createElement(KeepPrivate, { book: { id: "b1", visibility, mine: true } }));
 /** The visible line: the one `<p>` under the switch. The invisible copies that hold its place are not part of it. */
 const lineOf = (html: string) => html.match(/<p [^>]*>[\s\S]*?<\/p>/)?.[0] ?? "";
 const unescape = (s: string) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
@@ -32,15 +32,24 @@ describe("KeepPrivate", () => {
 
   it("on, for the site owner: only you see it, and the line's place is held by that sentence", () => {
     const me = { status: "ready", user: { role: "owner" } } as unknown as MeState;
-    const html = unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(KeepPrivate, { book: { id: "b1", visibility: "private" } }))));
+    const html = unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(KeepPrivate, { book: { id: "b1", visibility: "private", mine: true } }))));
     expect(lineOf(html)).toContain("Private, only you see it");
     expect(html).not.toContain("site owner can see it");
   });
 
   it("on, for a member: the site owner can see it too", () => {
     const me = { status: "ready", user: { role: "member" } } as unknown as MeState;
-    const html = unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(KeepPrivate, { book: { id: "b1", visibility: "private" } }))));
+    const html = unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(KeepPrivate, { book: { id: "b1", visibility: "private", mine: true } }))));
     expect(lineOf(html)).toContain("Private, only you and the site owner can see it");
+  });
+
+  it("on a member's book the site owner is told that its maker sees it too", () => {
+    for (const me of [{ status: "ready", user: { role: "owner" } }, { status: "loading", user: null }] as unknown as MeState[]) {
+      const html = unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(KeepPrivate, { book: { id: "b1", visibility: "private", mine: false } }))));
+      expect(lineOf(html)).toContain("Private, only the person who made it and you can see it");
+      expect(html).not.toContain("only you see it");
+      expect(html).not.toContain("only you and the site owner");
+    }
   });
 
   it("the line does not say On or Off: the switch already says it", () => {

@@ -9,7 +9,7 @@ import { LockIcon, Switch, cx } from "@/components/ui";
 import styles from "./KeepPrivate.module.css";
 
 export interface KeepPrivateProps {
-  book: { id: string; visibility: "public" | "private" };
+  book: { id: string; visibility: "public" | "private"; mine: boolean };
   /** The server answered: the book is now this. The page follows (the shelf draws a padlock, the page keeps the switch there). */
   onChanged?: (visibility: "public" | "private") => void;
   className?: string;
@@ -48,10 +48,8 @@ function LineReserve({ onLine }: { onLine: string }) {
 }
 
 /** What the block draws for one state: the switch, and the line (with its reserve) that the switch is described by. No state of its own. */
-export function KeepPrivateBody({ lineId, visibility, error, siteOwner = false, className, onChoose }: { lineId: string; visibility: "public" | "private"; error: string | null; siteOwner?: boolean; className?: string; onChoose: (next: "public" | "private") => void }) {
+export function KeepPrivateBody({ lineId, visibility, error, onLine = KEEP_PRIVATE.on, className, onChoose }: { lineId: string; visibility: "public" | "private"; error: string | null; onLine?: string; className?: string; onChoose: (next: "public" | "private") => void }) {
   const on = visibility === "private";
-  // the site owner can open every private book, so only they may be told that nobody else does
-  const onLine = siteOwner ? KEEP_PRIVATE.onSiteOwner : KEEP_PRIVATE.on;
   const line = keepPrivateLine(on, error, onLine);
   return (
     <div className={cx(styles.keep, className)} data-keep-private={visibility}>
@@ -70,8 +68,8 @@ export function KeepPrivateBody({ lineId, visibility, error, siteOwner = false, 
 
 /**
  * The Keep private switch of a book: off means anyone with the link can read it, on means only its owner sees it (and the
- * site owner). The switch answers at once and sends the choice; a refusal puts it back and says so in one plain line, in the place of the hint. Only the
- * book's owner is shown it: the pages decide that (bookView), the server decides it again.
+ * site owner). The switch answers at once and sends the choice; a refusal puts it back and says so in one plain line, in the place of the hint. It is
+ * shown to those who may edit the book, its owner and the site owner: the pages decide that (bookView), the server decides it again.
  */
 export function KeepPrivate({ book, onChanged, className }: KeepPrivateProps) {
   const lineId = useId();
@@ -98,5 +96,8 @@ export function KeepPrivate({ book, onChanged, className }: KeepPrivateProps) {
     }
   }
 
-  return <KeepPrivateBody lineId={lineId} visibility={visibility} error={error} siteOwner={isSiteOwner(me)} className={className} onChoose={(next) => void change(next)} />;
+  // a book that is not theirs is shown to the site owner alone; on their own, they alone may be told that nobody else sees it
+  const onLine = !book.mine ? KEEP_PRIVATE.onMembersBook : isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwner : KEEP_PRIVATE.on;
+
+  return <KeepPrivateBody lineId={lineId} visibility={visibility} error={error} onLine={onLine} className={className} onChoose={(next) => void change(next)} />;
 }

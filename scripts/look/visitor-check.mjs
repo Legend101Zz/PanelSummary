@@ -15,8 +15,10 @@
 //   the script answers the next GET in the browser, so the page shows the other position), the private book's own page (switch on),
 //   and the picked-up finished volume (its own Keep private and Read).
 //   Then "Remove this book…", the last control of a book page of the owner, also at 390x700: the dialog and its words, Cancel, and
-//   "Remove it" with the answer given by the script (504, 409, 200 and 404), so no book is removed. A guest and a member see no
-//   such button.
+//   "Remove it" with the answer given by the script (504, 409, 200 and 404), so no book is removed. While it runs, Close is off and
+//   Escape does nothing. Then the browser is signed out, or signed in as another person, before the press: the dialog stays, says
+//   so and nothing is forgotten. A guest and a member see no such button. A member's private book as the owner sees it (the GET is
+//   changed by the script) says who can see it.
 //
 // The screens of a guest and a member must never hold any of these texts (any letter case): Generate manga, Draw the pages, Resume
 // drawing, Retry failed pages, Draw this page again, Continue with the next section, PDF page, MiniMax, "plan ran out", "Drawing
@@ -426,6 +428,18 @@ for (const [w, h] of SIZES) {
     check((await page.locator("[data-keep-private] [role=alert]").count()) === 1 && (await keep.getAttribute("data-keep-private")) === "private", t("the refused change puts the switch back (still on) and says so"));
     await ctx.unroute(`${API}/books/${HAPPY}`);
 
+    // ---- a member's private book as the site owner sees it (the script changes the GET): the line says that its maker sees it too
+    await ctx.route(`${API}/books/${HAPPY}`, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const res = await route.fetch();
+      return route.fulfill({ response: res, json: { ...(await res.json()), visibility: "private", mine: false, can_make: false, can_remove: false, owner_handle: "sample" } });
+    });
+    await go(page, `/books/${HAPPY}`);
+    check((await keep.innerText()).includes("Private, only the person who made it and you can see it"), t("on a member's book the line says its maker and you see it"));
+    await checkLook(page, "main", t("a member's private book"));
+    await shot(page, `owner-members-book-private-${sz}`);
+    await ctx.unroute(`${API}/books/${HAPPY}`);
+
     // ---- the private fixture book as the owner sees it: its page opens, the switch is on (as the server says), no 404
     await go(page, `/books/${P}`);
     check((await page.locator("h1").first().innerText()).includes(PRIVATE_TITLE) && (await keep.getAttribute("data-keep-private")) === "private" && (await sw.isChecked()), t("the private book opens for its owner with Keep private on"));
@@ -463,6 +477,7 @@ const REMOVE_WORDS = [
 ];
 const UNCLEAR = "We could not tell whether the book was removed. Load this page again to see.";
 const SAMPLE_STAYS = "The sample book can't be removed.";
+const NOT_YOU = "You are signed out, or signed in with another account. Sign in again and look at your shelf.";
 const PLACE = `ps:last-page:${EDITION}`;
 
 /** The control is scrolled to, and nothing (the phone's bars) lies over its middle. */
@@ -540,6 +555,10 @@ for (const [w, h] of [...SIZES, [390, 700]]) {
       await confirm().click();
       await page.waitForTimeout(150);
       check((await confirm().innerText()) === "Removing", t(`${status}: while it runs the button says Removing`));
+      check(await dialog.getByRole("button", { name: "Close", exact: true }).isDisabled(), t(`${status}: while it runs Close is off`));
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(100);
+      check((await page.getByRole("dialog").count()) === 1, t(`${status}: while it runs Escape does nothing`));
       await dialog.getByRole("alert").waitFor();
       check((await dialog.getByRole("alert").innerText()) === line, t(`${status}: "${line}" (is ${JSON.stringify(await dialog.getByRole("alert").innerText())})`));
       check(await reachable(confirm()), t(`${status}: "Remove it" can still be reached with the line shown`));
@@ -562,8 +581,27 @@ for (const [w, h] of [...SIZES, [390, 700]]) {
       check((await page.getByRole("dialog").count()) === 0, t(`${status}: the shelf is loaded, with no dialog`));
       check((await page.evaluate((key) => localStorage.getItem(key), PLACE)) === null, t(`${status}: the reading place of the book is forgotten`));
     }
+    // the session ends, or another account signs in, in another tab (the cookies are shared): the 404 a stranger gets removes nothing
+    for (const who of ["guest", "member"]) {
+      await signInAs(ctx, "owner");
+      await go(page, `/books/${HAPPY}`);
+      await page.evaluate((key) => localStorage.setItem(key, "3"), PLACE);
+      await open();
+      const other = await ctx.newPage();
+      await signInAs(ctx, who);
+      await other.close();
+      answer = { status: 404, body: { detail: "Book not found" } };
+      await confirm().click();
+      await dialog.getByRole("alert").waitFor();
+      await page.waitForTimeout(1500); // who is signed in has been asked again, and the page has followed
+      check((await dialog.count()) === 1 && (await dialog.getByRole("alert").innerText()) === NOT_YOU, t(`404 as ${who}: the dialog stays and says "${NOT_YOU}"`));
+      check(page.url() === `${WEB}/books/${HAPPY}`, t(`404 as ${who}: the page stays`));
+      check((await page.evaluate((key) => localStorage.getItem(key), PLACE)) === "3", t(`404 as ${who}: the reading place is kept`));
+      await checkLook(page, "[role=dialog]", t(`the remove dialog, ${who}`));
+      await shot(page, `remove-dialog-not-you-${who}-${sz}`);
+    }
     const route = `/books/${HAPPY}/remove`;
-    check(posts.length === 4 && posts.every((p) => p === route), t(`four presses, four POSTs to the book's remove route (${posts.length})`));
+    check(posts.length === 6 && posts.every((p) => p === route), t(`six presses, six POSTs to the book's remove route (${posts.length})`));
     // the 504, 409 and 404 above are failed requests made on purpose
     const real = errors.filter((e) => !/status of (404|409|504)/.test(e));
     check(real.length === 0, t(`no console errors${errorBlock(real)}`));
