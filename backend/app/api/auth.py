@@ -166,6 +166,7 @@ async def me(request: Request, response: Response) -> dict:
         "user": accounts.user_view(user, utcnow()) if user is not None else None,
         "signup": settings.signup_mode,
         "google": settings.google_configured,
+        "making": settings.making,
         "can_make": access.can_make(user),
         # the delete route refuses a row whose STORED role is owner, whatever the owner address says now,
         # and a row that owns the installed sample

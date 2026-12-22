@@ -1,12 +1,13 @@
-// Sign a look-script browser in as one of the two fixture people, or out. Used by the look scripts (from task 8 on).
+// Sign a look-script browser in as one of the three fixture people, or out. Used by the look scripts (from task 8 on).
 //
 //   import { signInAs } from "./session.mjs";
 //   await signInAs(context, "owner");   // Sample Owner (can draw manga)
 //   await signInAs(context, "member");  // Sample Reader (can read)
+//   await signInAs(context, "writer");  // Sample Writer (a second member; owns no book in the seed)
 //   await signInAs(context, "guest");   // signed out: every cookie of the context is cleared
 //
 // The tokens come from .dev/fixture-sessions.json at the repository root, which the fixture seed writes
-// ({"cookie": "ps_session", "owner": "<token>", "member": "<token>"}; see frontend/scripts/seed-fixture.ts). They are
+// ({"cookie": "ps_session", "owner": "<token>", "member": "<token>", "writer": "<token>"}; see frontend/scripts/seed-fixture.ts). They are
 // never printed. The cookie belongs to the host "localhost": open the app at http://localhost:3100, not 127.0.0.1.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -27,13 +28,13 @@ function readSessions() {
   }
 }
 
-/** @param context a Playwright browser context  @param who "owner" | "member" | "guest" */
+/** @param context a Playwright browser context  @param who "owner" | "member" | "writer" | "guest" */
 export async function signInAs(context, who) {
   if (who === "guest") {
     await context.clearCookies();
     return;
   }
-  if (who !== "owner" && who !== "member") throw new Error(`signInAs: who must be "owner", "member" or "guest", not ${JSON.stringify(who)}`);
+  if (who !== "owner" && who !== "member" && who !== "writer") throw new Error(`signInAs: who must be "owner", "member", "writer" or "guest", not ${JSON.stringify(who)}`);
   const sessions = readSessions();
   const value = sessions[who];
   if (!value || !sessions.cookie) throw new Error(`The fixture sessions file has no ${who} session: run the fixture seed again (frontend/scripts/seed-fixture.ts).`);

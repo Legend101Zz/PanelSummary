@@ -223,7 +223,7 @@ def test_a_guest_and_a_member_are_refused_without_the_body_being_read(monkeypatc
         member = await make_user("member")
         assert await _raw_upload(app, _never_read, length=60 * MB) == (401, {"detail": "Sign in first."})
         assert await _raw_upload(app, _never_read, token=await sign_in(member)) == (
-            403, {"detail": "Making your own manga opens soon."},
+            403, {"detail": "Making manga is only open to the site owner right now."},
         )  # fmt: skip
         await _nothing_was_made(tmp_path)
 
@@ -272,7 +272,7 @@ def test_a_form_without_a_file_named_file_is_422(monkeypatch, tmp_path):
         from app.main import app
 
         opened = _spooled_files(monkeypatch)
-        missing = {"detail": [{"type": "missing", "loc": ["body", "file"], "msg": "Field required", "input": None}]}
+        missing = {"detail": [{"type": "missing", "loc": ["body", "file"], "msg": "Field required"}]}
         async with await owner_client(app) as api:
             for kwargs in ({}, {"data": {"file": "text"}}, {"files": {"other": ("book.pdf", _pdf())}}, {"json": {}}):
                 answer = await api.post("/upload", **kwargs)
@@ -632,7 +632,7 @@ def test_a_body_that_is_not_multipart_is_422_without_being_read(monkeypatch, tmp
         token = await sign_in(await make_user("owner"))
         status, body = await _raw_upload(app, _never_read, token=token, content_type=content_type)
         assert status == 422
-        assert body == {"detail": [{"type": "missing", "loc": ["body", "file"], "msg": "Field required", "input": None}]}
+        assert body == {"detail": [{"type": "missing", "loc": ["body", "file"], "msg": "Field required"}]}
 
     _run(monkeypatch, tmp_path, scenario)
 

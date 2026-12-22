@@ -90,7 +90,7 @@ def test_a_member_cannot_upload_yet(monkeypatch, tmp_path):
         member = await _member()
         async with api_client(app, token=await sign_in(member)) as api:
             refused = await api.post("/upload", files=_file(_pdf()))
-        assert refused.status_code == 403 and refused.json() == {"detail": "Making your own manga opens soon."}
+        assert refused.status_code == 403 and refused.json() == {"detail": "Making manga is only open to the site owner right now."}
         assert await LibraryBook.find_all().count() == 0
         assert not _pdf_dir(tmp_path).exists() or not any(_pdf_dir(tmp_path).iterdir())
 
@@ -474,7 +474,7 @@ def test_a_member_cannot_start_any_run(monkeypatch, tmp_path):
         async with api_client(app, token=await sign_in(member)) as api:
             for url in starters:
                 refused = await api.post(url)
-                assert refused.status_code == 403 and refused.json() == {"detail": "Making your own manga opens soon."}, url
+                assert refused.status_code == 403 and refused.json() == {"detail": "Making manga is only open to the site owner right now."}, url
             # the member may still stop their own run
             assert (await api.post(f"/editions/{edition.id}/cancel")).status_code == 200
         assert await GenerationJob.find_all().count() == jobs and await Edition.find_all().count() == editions

@@ -178,7 +178,7 @@ deleteTitle  Delete your account?
 deleteBody   This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.
              Books that MiniMax has already read stay with us, private ones too: the PDF, its text, the reading notes and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.
              If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.
-deleteUnclear  We could not tell whether your account was deleted. Load this page again to see.
+deleteUnclear  We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there.
 ```
 
   Privacy, section "Deleting your account" (replaces both paragraphs):
@@ -190,7 +190,7 @@ If you used free pages, we also keep a one-way code made from your Google accoun
 Backups that still hold your account are gone within 7 days, and server logs within 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.
 ```
 
-  M1, in "What we get when you sign in with Google", after "next to the manga you make.": `Your first handle is made from your name, and you can change it in Settings.` M2, at the end of the account paragraph of "What we keep about you": `Your account stays until you delete it.` In the same paragraph, in the list of what we keep, after the free-page counter: `the day you last added a book and how many you added that day`. `PRIVACY_UPDATED` is the day the pull request is opened.
+  M1, in "What we get when you sign in with Google", after "next to the manga you make.": `We try to make your first handle from your name, and you can change it in Settings.` M2, at the end of the account paragraph of "What we keep about you": `Your account stays until you delete it.` In the same paragraph, in the list of what we keep, after the free-page counter: `the day you last added a book and how many you added that day`. `PRIVACY_UPDATED` is the day the pull request is opened.
 - [ ] **Step 2: Run them.** `npx vitest run lib/words.test.ts components/account components/privacy`. Expected: FAIL.
 - [ ] **Step 3: Implement.** The dialog shows the three paragraphs at 16 px, the second one with `Notice tone="note"`; it sends what was typed, not the handle it was given (`m-7` of the step 2 review); it closes with the same exit motion as the other dialogs.
   Four small things from earlier reviews, in the same area: (a) a deletion whose 120 seconds pass (status 0) says `deleteUnclear`, never "did not work"; (b) `AccountPanel.tsx` asks `isSiteOwner`; (c) `useServerStatus` asks again every 15 seconds while its answer is missing, through `createPoll`; (d) `app/(reader)/books/[id]/source/page.tsx` calls `replaceState(null, "", url)` as the reader does. And `scripts/look/settings-check.mjs` counts 18 controls (the Privacy link is the 18th) and names it.
@@ -319,6 +319,65 @@ Added 23 Dec, after the review of the live fix. Measured on the code of `main`: 
 - [ ] **Step 3 (this branch only): drawing a page image does not stop the API.** `get_pixmap` for a book's page and for a sample's page runs in a thread behind one lock (PyMuPDF must not run in two threads at once). While one is drawn, another request is answered. A page number above the book's page count is 404 before any path is built from it: a 400-digit number gives 404 or 422, never 500. The page image of a book that was deleted while it was drawn leaves no file: check the book again after the write and remove its folder.
 - [ ] **Step 4: Run the whole backend suite.** Expected: PASS.
 - [ ] **Step 5: Commit** `fix: a small request costs little`.
+
+### Task 11: A stranger's PDF is opened in a process of its own
+
+Added 23 Dec, after Task 10. PyMuPDF keeps Python's interpreter lock while it works, so a thread does not help during one heavy page: a PDF made for it can stop the API for as long as the page takes, stop the job runner's heartbeat while it is read, or take the server's 8 GB. Only the site owner can upload today; this must stand before `MAKING=open`.
+
+**Files:**
+- Create: `backend/app/pdf_process.py` (it replaces `backend/app/pdf_thread.py`, which goes)
+- Modify: `backend/app/api/library.py`, `backend/app/api/samples.py`, `backend/app/jobs/parse.py`, `backend/app/main.py` (the child ends with the API)
+- Test: `backend/tests/test_pdf_process.py` (new), `backend/tests/test_page_images.py`, the parse job's tests
+
+**Interfaces:**
+- Produces (`app/pdf_process.py`):
+  - `class PdfTooHeavy(Exception)`: the time limit passed, the memory limit was met, or the child died.
+  - `class PdfBusy(Exception)`: `MAX_WAITING = 40` calls are waiting already.
+  - `async def in_pdf_process(function, *args, limit_s: float)`: one child process for each parent process, one call at a time, the others wait their turn. The time limit counts from the start of the call, not from the start of the waiting. When it passes, the child is killed and the next call gets a new one.
+  - `PAGE_LIMIT_S = 15`, `READ_LIMIT_S = 120`, `MEMORY_LIMIT_MB = 1500`.
+- The child never loads the web app, the database or the settings; it starts in under a second; it ends when its parent ends, also when the parent is killed. The memory limit is `RLIMIT_AS`, set by the child itself; where the system refuses it (macOS), that is logged once and the rest still holds.
+
+- [ ] **Step 1: Write failing tests**, with small functions of the test module as the work:
+  - `test_the_api_answers_while_a_page_takes_long`: a call that holds the interpreter lock for 2 seconds; `/health` answers in under 0.2 s meanwhile.
+  - `test_a_call_over_its_time_is_ended`: a call that never ends, limit 0.5 s: `PdfTooHeavy`, the child is gone, the next call works.
+  - `test_a_child_that_dies_is_replaced`: `os._exit(1)` in the child.
+  - `test_memory_is_limited`: Linux only (skipped with a reason elsewhere; CI runs it).
+  - `test_calls_wait_their_turn_and_too_many_are_refused`.
+  - `test_the_child_ends_with_its_parent`: kill a parent started by the test, look for the child.
+  - `test_an_error_in_the_child_is_the_error_in_the_parent`: `NoTextError` keeps its type and sentence.
+  - The page image: `PdfTooHeavy` is 422 `This page is too heavy to show.`, and a small marker in the book's cache folder answers the next request without trying again; `PdfBusy` is 503 `Too many pages are being drawn right now. Try again in a moment.`
+  - The parse job: `PdfTooHeavy` ends the book as failed with `This PDF is too heavy to read. Try a smaller or simpler one.`; the runner's heartbeat goes on while a PDF is read.
+- [ ] **Step 2: Run them.** Expected: FAIL.
+- [ ] **Step 3: Implement.** One waiting thread in the parent talks to the child over a pipe; it waits with the interpreter lock free.
+- [ ] **Step 4: Measure**: 40 different uncached pages at once from a guest and the longest `/health` wait; one honest page before and after (it must not be more than 20 ms slower); the child's memory when idle.
+- [ ] **Step 5: Run the whole backend suite.** Expected: PASS, and not more than 5 seconds slower than before.
+- [ ] **Step 6: Commit** `feat: PDFs are opened in a process of their own, with a time and a memory limit`.
+
+### Task 12: Signed out means deleted, and a file name is its owner's business
+
+Added 23 Dec, after the review of Task 5.
+
+**Files:**
+- Modify: `backend/app/deletion.py` (`delete_account`), `backend/app/documents.py` (`LibraryBook`), `backend/app/sources/pdf_source.py`, `backend/app/jobs/parse.py`, `backend/app/jobs/runner.py`, `backend/app/api/library.py` (`book_view`, `pdf_info`, `_add_book`), `backend/app/api/editions.py` if it shows a book's title
+- Test: `backend/tests/test_delete_account.py`, `backend/tests/test_library_views.py` (or the file that tests `book_view`), the parse job's tests
+
+**Interfaces:**
+- `delete_account`: books twice, the free-page record, the person, the record again from the deleted row, the sessions, books once more. Every stop before the person goes leaves the person signed in and able to try again; after it, no session finds a person.
+- `LibraryBook.title_from_file: bool = False`: True when the title is made from the uploaded file's name. A new upload sets it; the parse job sets it to False when the PDF gives a title.
+- `parse_pdf` answers `title=""` when the PDF has neither a title in its data nor a heading on page 1 (now it answers the hash the file is stored under, and the shelf shows 64 letters and digits as the title). The book then keeps the title made from its file name. The model is still told `Untitled` (`jobs/generate.py`), never the file name.
+- `shown_title(book, viewer) -> str` (`app/access.py`): `Untitled book` for a viewer who may not edit the book while `title_from_file` is True; the title otherwise. Every answer of the API that carries a book's title to a viewer uses it.
+
+- [ ] **Step 1: Write failing tests.**
+  - `test_a_deletion_that_stops_before_the_person_goes_can_be_tried_again`: removing the person raises; the session still works, `/auth/me` shows the person, a second deletion succeeds.
+  - `test_after_the_person_is_gone_no_session_signs_in`: removing the sessions raises; `/auth/me` answers as for a guest.
+  - `test_a_pdf_without_a_title_keeps_the_name_of_its_file_for_its_owner`: through the real parser and the parse job; the title is not the hash.
+  - `test_others_never_see_a_title_made_from_a_file_name`: guest and other member get `Untitled book` on the shelf, the book, `pdf/info` and the edition, before reading, after a failed reading and after a reading that found no title; the owner and the site owner get the title.
+  - `test_the_model_is_never_told_the_file_name` stays green.
+  - `test_a_book_never_stays_on_parsing_when_its_job_is_over`: an error after the reading, a cancelled job whose book remains, and a job taken up for the fourth time (`attempts`; reading jobs only, a drawing job may go on as often as it needs): the book ends as `failed` with `We could not read this PDF right now. Upload it again in a few minutes.`, and the same file can be uploaded again. A book found on `parsing` or `uploaded` whose job is over or gone is treated the same when its file is uploaded again.
+- [ ] **Step 2: Run them.** Expected: FAIL.
+- [ ] **Step 3: Implement.** Search every place that sends or draws `book.title` (also the cover, the reader and the sample) and list them in the report.
+- [ ] **Step 4: Run the whole backend suite.** Expected: PASS.
+- [ ] **Step 5: Commit** `fix: a deletion can be tried again, and a file name is shown only to its owner`.
 
 ## Before the pull request
 

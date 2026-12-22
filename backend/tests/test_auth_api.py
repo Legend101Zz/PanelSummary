@@ -858,7 +858,7 @@ def test_me_for_a_guest(monkeypatch, tmp_path):
             for prefix in _PREFIXES:
                 response = await api.get(f"{prefix}/me")
                 assert response.status_code == 200
-                assert response.json() == {"user": None, "signup": "owner", "google": False, "can_make": False, "can_delete": False}
+                assert response.json() == {"user": None, "signup": "owner", "google": False, "making": "owner", "can_make": False, "can_delete": False}
                 assert response.headers["cache-control"] == "no-store"
                 assert "set-cookie" not in response.headers
 
@@ -930,10 +930,25 @@ def test_me_for_a_member(monkeypatch, tmp_path):
         assert body["can_make"] is False and body["user"]["role"] == "member"
         assert body["can_delete"] is True
         assert body["user"]["handle"] == "sample" and body["user"]["welcomed"] is False
-        assert body["signup"] == "open"
+        assert body["signup"] == "open" and body["making"] == "owner"
         assert response.headers["cache-control"] == "no-store"
 
     _run(monkeypatch, tmp_path, scenario, SIGNUP_MODE="open")
+
+
+@needs_mongo
+def test_me_says_when_making_is_open(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        async with api_client(app) as api:
+            guest = (await api.get("/auth/me")).json()
+        assert guest["making"] == "open" and guest["can_make"] is False
+        async with api_client(app, token=await sign_in(await make_user("member"))) as api:
+            member = (await api.get("/auth/me")).json()
+        assert member["making"] == "open" and member["can_make"] is True
+
+    _run(monkeypatch, tmp_path, scenario, MAKING="open")
 
 
 @needs_mongo

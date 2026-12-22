@@ -2,8 +2,8 @@
 
 FastAPI reads and parses a request's body before it runs the route or its dependencies, so before it knows who
 asks: a guest could make the one API process parse megabytes. A ``POST /upload`` that is multipart passes
-untouched (``app/uploads.py`` reads it). Every other request may have a body of at most ``SMALL_BODY`` bytes,
-or it is refused before any route runs.
+untouched (the upload route reads it). Every other request may have a body of at most ``SMALL_BODY`` bytes, or
+it is refused before any route runs.
 A pure ASGI middleware: it reads at most the limit (and the chunk that passes it), then replays what it read.
 """
 

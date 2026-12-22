@@ -32,6 +32,10 @@ class NoTextError(ValueError):
     """The PDF has no extractable text (for example a scanned book)."""
 
 
+class LockedPdfError(ValueError):
+    """The PDF opens only with a password."""
+
+
 @dataclass
 class Paragraph:
     text: str
@@ -129,6 +133,8 @@ def parse_pdf(path: str | Path) -> ParsedSource:
     raw = path.read_bytes()
     doc = fitz.open(stream=raw, filetype="pdf")
     try:
+        if doc.needs_pass:  # not for a password that only guards printing or changing
+            raise LockedPdfError("This PDF is locked with a password. Upload one without a password.")
         body = _body_size(doc)
         heading_min = body * 1.3
         toc = [(level, title.strip(), page) for level, title, page in doc.get_toc(simple=True) if level == 1]

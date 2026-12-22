@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import shutil
 from pathlib import Path
 from typing import Literal, Optional
 
-import fitz
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 from pymongo.errors import DuplicateKeyError
 
 from app import access, deletion, uploads
 from app.access import current_user
+from app.pdf_pages import count_pages, draw_page, heavy_marker
+from app.pdf_process import PAGE_LIMIT_S, PdfTooHeavy, in_pdf_process
 from app.preflight import build_preflight
 from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, utcnow
 from app.scope import ScopeError, page_words, resolve_scope
@@ -239,12 +242,19 @@ def _pdf_path(book: LibraryBook) -> Path:
     return path
 
 
+async def _page_total(book: LibraryBook) -> Optional[int]:
+    """How many pages the PDF has. A book that was never read has no count yet: the PDF is asked. None: it is gone."""
+    return book.page_count or await in_pdf_process(count_pages, _pdf_path(book), limit_s=PAGE_LIMIT_S)
+
+
 @router.get("/books/{book_id}/pdf/info")
 async def pdf_info(book_id: str, user: Optional[User] = Depends(current_user)) -> dict:
     book = await access.book_for_read(book_id, user)
     await access.require_source(book, user)
-    with fitz.open(_pdf_path(book)) as doc:
-        total = doc.page_count
+    _pdf_path(book)  # 404 when the file is not there, whatever the book says
+    total = await _page_total(book)
+    if total is None:
+        raise HTTPException(status_code=404, detail="PDF not found")
     return {"book_id": book_id, "title": book.title, "total_pages": total}
 
 
@@ -254,16 +264,34 @@ async def pdf_page(book_id: str, page_num: int, scale: float = 2.0, user: Option
         raise HTTPException(status_code=400, detail="Bad page or scale")
     book = await access.book_for_read(book_id, user)
     await access.require_source(book, user)
-    settings = get_settings()
-    cache = settings.cache_dir / str(book.id) / f"page-{page_num}-{scale:.1f}.png"
+    total = await _page_total(book)  # before any path is built from the number
+    if total is None or page_num > total:
+        raise HTTPException(status_code=404, detail="Page out of range")
+    cache = get_settings().cache_dir / str(book.id) / f"page-{page_num}-{scale:.1f}.png"
     if cache.is_file():
-        return FileResponse(cache, media_type="image/png", headers=_PAGE_HEADERS)
-    with fitz.open(_pdf_path(book)) as doc:
-        if page_num > doc.page_count:
-            raise HTTPException(status_code=404, detail="Page out of range")
-        png = doc[page_num - 1].get_pixmap(matrix=fitz.Matrix(scale, scale)).tobytes("png")
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_bytes(png)
+        # Plain bytes, not FileResponse: it takes a long time over a long Range header, from anyone who may see the page.
+        try:
+            return Response(await asyncio.to_thread(cache.read_bytes), media_type="image/png", headers=_PAGE_HEADERS)
+        except FileNotFoundError:
+            pass  # removed since the check: draw it again
+    marker = heavy_marker(cache)
+    if marker.exists():
+        raise PdfTooHeavy("it was tried before")
+    png = too_heavy = None
+    try:
+        png = await in_pdf_process(draw_page, _pdf_path(book), cache, page_num, scale, limit_s=PAGE_LIMIT_S)
+    except PdfTooHeavy as error:  # marked, so that it is tried once: a try can take the whole limit, and others wait
+        too_heavy = error
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+    if png is None and too_heavy is None:
+        raise HTTPException(status_code=404, detail="Page out of range")
+    # The book may have been deleted, or cut loose, while its page was drawn: nothing of it stays in the cache.
+    if not await LibraryBook.get_motor_collection().count_documents({"_id": book.id}, limit=1):
+        shutil.rmtree(cache.parent, ignore_errors=True)
+        raise HTTPException(status_code=404, detail="Book not found")
+    if too_heavy is not None:
+        raise too_heavy
     return Response(png, media_type="image/png", headers=_PAGE_HEADERS)
 
 

@@ -55,6 +55,26 @@ async def owner_client(app, *, origin: Optional[str] = ORIGIN) -> httpx.AsyncCli
     return api_client(app, token=await sign_in(user), origin=origin)
 
 
+def heavy_pdf(levels: int = 12) -> bytes:
+    """A small PDF with one page made to be heavy: each level draws the level under it ten times. Seven levels take
+    PyMuPDF several seconds to draw, and longer to read; twelve take days."""
+    import fitz
+
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_text((72, 72), "x")
+        inside = f"/Font<</T {page.get_fonts()[0][0]} 0 R>>"
+        content = b"BT /T 12 Tf 72 72 Td (word) Tj ET "
+        for _ in range(levels):
+            form = doc.get_new_xref()
+            doc.update_object(form, f"<</Type/XObject/Subtype/Form/BBox[0 0 600 800]/Resources<<{inside}>>>>")
+            doc.update_stream(form, content)
+            inside, content = f"/XObject<</F {form} 0 R>>", b"/F Do " * 10
+        doc.xref_set_key(page.xref, "Resources", f"<<{inside}>>")
+        doc.update_stream(page.get_contents()[0], b"/F Do ")
+        return doc.tobytes()
+
+
 def run_scenario(monkeypatch, tmp_path, scenario, *, prefix: str = "ps_test", **env) -> None:
     """Run ``scenario()`` (an async function with no arguments) against a throwaway database.
 

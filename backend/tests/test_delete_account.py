@@ -466,7 +466,6 @@ async def _nothing_of_the_book_is_left(book_id: str) -> None:
 @needs_mongo
 def test_a_parse_job_running_while_the_account_is_deleted_does_not_bring_the_book_back(monkeypatch, tmp_path):
     async def scenario():
-        import asyncio
         import hashlib
         import shutil
 
@@ -489,15 +488,14 @@ def test_a_parse_job_running_while_the_account_is_deleted_does_not_bring_the_boo
         await book.insert()
         await GenerationJob(kind="parse", book_id=str(book.id), message="Waiting").insert()
 
-        loop = asyncio.get_running_loop()
-        real_parse = parse.parse_pdf
+        real_read = parse.in_pdf_process
 
-        def parse_while_the_person_leaves(path):
-            result = real_parse(path)  # the PDF is read; then, before the answer is stored, the account is deleted
-            asyncio.run_coroutine_threadsafe(deletion.delete_account(member), loop).result(timeout=30)
+        async def read_while_the_person_leaves(*args, **kwargs):
+            result = await real_read(*args, **kwargs)  # the PDF is read; then, before the answer is stored, the account is deleted
+            await deletion.delete_account(member)
             return result
 
-        monkeypatch.setattr(parse, "parse_pdf", parse_while_the_person_leaves)
+        monkeypatch.setattr(parse, "in_pdf_process", read_while_the_person_leaves)
         await execute(await claim_job())  # no exception
 
         await _nothing_of_the_book_is_left(str(book.id))

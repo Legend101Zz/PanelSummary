@@ -75,10 +75,14 @@ class JobContext:
 
 
 async def claim_job() -> GenerationJob | None:
+    """The oldest job this runner may work on: queued, or left running by a runner that died. Only the owner's
+    lane, and jobs from before lanes (no lane: the site owner's, or the reading of a PDF, which calls no model).
+    A member's run stays queued."""
     settings = get_settings()
     now = utcnow()
     raw = await GenerationJob.get_motor_collection().find_one_and_update(
         {
+            "lane": {"$in": [None, "owner"]},  # None also matches a row without the field
             "$or": [
                 {"status": "queued"},
                 {"status": "running", "lease_expires_at": {"$lt": now}},

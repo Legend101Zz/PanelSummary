@@ -1,11 +1,11 @@
-"""A signed-in session for local testing: ``python -m app.dev_session owner|member --out <file>``.
+"""A signed-in session for local testing: ``python -m app.dev_session owner|member|writer --out <file>``.
 
-It makes (or finds) one of two sample people and starts a session for them, then writes the cookie token
-to a private file. It exists so a test browser or script can be signed in without Google. The owner
+It makes (or finds) one of three sample people (the site owner and two members) and starts a session for
+them, then writes the cookie token to a private file. It exists so a test browser or script can be signed in without Google. The owner
 session counts as the site owner only on a server whose OWNER_EMAIL is the sample owner's address.
 
-The file is JSON: ``role``, ``token``, ``handle``, and ``cookie``, the name of the session cookie this
-server expects (``ps_session`` on local http, ``__Host-ps_session`` when COOKIE_SECURE is on), so no script
+The file is JSON: ``role`` (which sample person: owner, member or writer), ``token``, ``handle``, and
+``cookie``, the name of the session cookie this server expects (``ps_session`` on local http, ``__Host-ps_session`` when COOKIE_SECURE is on), so no script
 has to guess it.
 
 It refuses unless ALL of these hold: the switch ``DEV_SESSIONS=1`` is set; the database address is
@@ -35,11 +35,12 @@ from app.documents import User, utcnow
 from app.sessions import create_session, session_cookie_name, session_user
 from app.settings import get_settings
 
-Role = Literal["owner", "member"]
+Person = Literal["owner", "member", "writer"]  # "writer" is a second member: one who has manga of their own
 
 SAMPLE_PEOPLE: dict[str, dict[str, str]] = {
     "owner": {"name": "Sample Owner", "email": "owner@example.test", "handle": "sample_owner"},
     "member": {"name": "Sample Reader", "email": "reader@example.test", "handle": "sample"},
+    "writer": {"name": "Sample Writer", "email": "writer@example.test", "handle": "writer"},
 }
 
 _SCHEME = "mongodb://"
@@ -71,11 +72,12 @@ def check_allowed(mongodb_url: str, environ: Mapping[str, str]) -> None:
         )
 
 
-async def make_dev_session(role: Role) -> str:
-    """Make sure the sample person of this role exists, welcomed and with this role; start a session for
+async def make_dev_session(who: Person) -> str:
+    """Make sure this sample person exists, welcomed and with their role; start a session for
     them and return the cookie token. A person who already has the sample email keeps their own name and
     handle."""
-    sample = SAMPLE_PEOPLE[role]
+    sample = SAMPLE_PEOPLE[who]
+    role = "owner" if who == "owner" else "member"
     handle = await free_handle(sample["handle"])
     await User.get_motor_collection().update_one(
         {"email": sample["email"]},
@@ -115,14 +117,14 @@ def _write_private(path: Path, text: str) -> None:
             os.close(fd)
 
 
-async def _run(role: Role, out: Path) -> str:
+async def _run(who: Person, out: Path) -> str:
     await init_db()
     try:
-        token = await make_dev_session(role)
+        token = await make_dev_session(who)
         user = await session_user(token, utcnow())
         if user is None:  # pragma: no cover - the session was just made
             raise RuntimeError("The new session was not found.")
-        _write_private(out, json.dumps({"role": role, "token": token, "handle": user.handle, "cookie": session_cookie_name()}) + "\n")
+        _write_private(out, json.dumps({"role": who, "token": token, "handle": user.handle, "cookie": session_cookie_name()}) + "\n")
         return user.handle
     finally:
         close_db()
@@ -130,7 +132,7 @@ async def _run(role: Role, out: Path) -> str:
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.dev_session", description="Start a local test session.")
-    parser.add_argument("role", choices=["owner", "member"])
+    parser.add_argument("role", choices=list(SAMPLE_PEOPLE))
     parser.add_argument("--out", required=True, type=Path, help="the file that receives the token (mode 600)")
     args = parser.parse_args(argv)
     try:
