@@ -261,15 +261,15 @@ async def delete_account(user: User) -> dict:
     counts = {"kept": 0, "deleted": 0}
     await _let_go_books_of(user_id, counts)
     await _let_go_books_of(user_id, counts)
-    # Recorded before the person goes, so a stop in between loses nothing; again from the deleted row, which
-    # has the final number.
+    # The person goes only with the number that was just recorded: a page counted in between is recorded first. One that
+    # is counted later finds no person and is added to the record (``free_pages.count_page``), which nothing here
+    # writes any more.
     users = User.get_motor_collection()
-    row = await users.find_one({"_id": user.id})
-    if row is not None:
-        await _record_free_pages(row.get("google_sub"), row.get("free_pages_used", 0))
-    row = await users.find_one_and_delete({"_id": user.id})
-    if row is not None:
-        await _record_free_pages(row.get("google_sub"), row.get("free_pages_used", 0))
+    while (row := await users.find_one({"_id": user.id})) is not None:
+        used = row.get("free_pages_used")
+        await _record_free_pages(row.get("google_sub"), used or 0)
+        if await users.find_one_and_delete({"_id": user.id, "free_pages_used": used}) is not None:
+            break
     sessions = (await Session.get_motor_collection().delete_many({"user_id": user_id})).deleted_count
     await _let_go_books_of(user_id, counts)
     log.info("account deleted user=%s kept=%d deleted=%d sessions=%d", user_id, counts["kept"], counts["deleted"], sessions)

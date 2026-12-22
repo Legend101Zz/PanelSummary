@@ -179,6 +179,11 @@ def check_limits(
     return reasons
 
 
+def high_cost(source_words: int, pages: int, *, reading: bool = True) -> float:
+    """The dear end of what ``pages`` pages cost. ``reading=False``: the understanding and the plan are paid for."""
+    return ((COST_PER_KWORD * (source_words / 1000) if reading else 0) + COST_PER_PAGE * pages) * COST_HIGH_FACTOR
+
+
 def estimate(source_words: int, sections: int) -> dict[str, Any]:
     """Ranges for manga pages, cost and time. Pure function of the parsed size."""
     kwords = source_words / 1000
@@ -187,11 +192,8 @@ def estimate(source_words: int, sections: int) -> dict[str, Any]:
     pages_high = min(budget_max, math.ceil(PAGES_PER_KWORD_HIGH * kwords))
     pages_high = max(pages_high, pages_low)
 
-    def cost(pages: int) -> float:
-        return COST_PER_KWORD * kwords + COST_PER_PAGE * pages
-
-    cost_low = cost(pages_low) * COST_LOW_FACTOR
-    cost_high = cost(pages_high) * COST_HIGH_FACTOR
+    cost_low = (COST_PER_KWORD * kwords + COST_PER_PAGE * pages_low) * COST_LOW_FACTOR
+    cost_high = high_cost(source_words, pages_high)
 
     base = FIRST_PAGE_S_PER_WORD * source_words
     first_low = (base + FIRST_PAGE_BASE_S_LOW) * (1 - MARGIN)

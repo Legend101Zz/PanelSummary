@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # Who may make manga: "owner": only the site owner; "open": every signed-in person, on their own manga. A member's
     # run is made in the free lane. The job runner claims a free run only while this is "open".
     making: Literal["owner", "open"] = "owner"
+    # Free pages: a member's runs on the site's own key. The site owner has none of these limits.
+    free_pages_per_account: int = 10  # accepted pages, for life
+    free_runs_per_day: int = 1  # free runs a person may start in one UTC day
+    free_daily_usd: float = 10.0  # what all free runs together may cost in one UTC day; 0 closes the free lane
     cookie_secure: bool = True  # the session cookie is Secure; local development turns it off
     api_docs: bool = False  # serve /docs and /openapi.json
 

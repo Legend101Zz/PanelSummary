@@ -14,6 +14,8 @@ Collections (new names, so an older database's v1 documents never collide):
 - auth_flows         — one sign-in in progress (state, PKCE verifier, nonce); expires after 10 minutes
 - kept_books         — a processed book of a deleted account: no owner, shown to nobody
 - free_pages_records — free pages a deleted account had used, under a one-way code of its Google id
+- free_spend_days    — one row per UTC day: what each free run may spend and has spent
+- free_starts        — free runs a person started on a UTC day, under the same one-way code; expires
 """
 
 from __future__ import annotations
@@ -350,6 +352,37 @@ class FreePagesRecord(Document):
         name = "free_pages_records"
 
 
+class RunSpend(BaseModel):
+    """One free run on one day, in US dollars. A run that only went on into the day has no estimate there."""
+
+    estimate: float = 0.0
+    spent: float = 0.0
+    open: bool = False
+
+
+class SpendDay(Document):
+    """The money of all free runs on one UTC day (``app/free_pages.py``). It names no person and no book."""
+
+    id: str  # type: ignore[assignment]  # the UTC day, YYYY-MM-DD
+    runs: dict[str, RunSpend] = Field(default_factory=dict)  # by edition id
+
+    class Settings:
+        name = "free_spend_days"
+
+
+class FreeStart(Document):
+    """The free runs a person started on one UTC day. Not on the user row, and left alone by a deletion: a new account
+    of the same Google id gets no second start that day."""
+
+    id: str  # type: ignore[assignment]  # accounts.google_id_code (or the user id, with no Google id), ":" and the day
+    starts: int = Field(alias="count")  # "count" in the database; as an attribute it would hide Document.count
+    expires_at: datetime  # two days after the day began
+
+    class Settings:
+        name = "free_starts"
+        indexes = [pymongo.IndexModel([("expires_at", 1)], expireAfterSeconds=0)]
+
+
 DOCUMENTS = [
     LibraryBook,
     BookSource,
@@ -364,4 +397,6 @@ DOCUMENTS = [
     AuthFlow,
     KeptBook,
     FreePagesRecord,
+    SpendDay,
+    FreeStart,
 ]

@@ -1,0 +1,196 @@
+"""Free pages: a member's runs on the site's own key, and the three limits that keep them inside a budget.
+
+- Each account has ``free_pages_per_account`` accepted pages for life (``pages_left``, ``count_page``).
+- Each person starts ``free_runs_per_day`` free runs in a UTC day (``take_start``).
+- All free runs together cost at most ``free_daily_usd`` in a UTC day: one row a day holds what each run may spend
+  (``hold``) and has spent (``spend``), and a run gets its hold only when it fits beside all the others.
+
+Every limit is checked and written in one database update, so requests sent at once count exactly. A process that dies
+between two calls leaves a start used, or a hold that stays until its day ends: never more spending.
+
+The site owner has no limit, and the callers ask nothing here for the owner's lane. ``take_start`` and
+``give_start_back`` do nothing for the owner. ``hold`` and ``spend`` know only the edition: a run of the owner given to
+them would use up the members' day.
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import datetime, time, timedelta, timezone
+from typing import Any, Literal, Optional
+
+from pymongo import ReturnDocument
+
+from app import access
+from app.accounts import google_id_code
+from app.documents import FreePagesRecord, FreeStart, SpendDay, User, as_utc
+from app.settings import get_settings
+
+RefusalCode = Literal["FREE_PAGES_OUT", "FREE_RUN_TODAY", "FREE_DAY_BUDGET", "ONE_RUN"]
+
+_SENTENCES: dict[str, str] = {
+    "FREE_PAGES_OUT": "You used your {pages} free pages.",
+    "FREE_RUN_TODAY": "You can start one free manga a day, and you started one today.",
+    "FREE_DAY_BUDGET": "Free pages are used up for today.",
+    "ONE_RUN": "You already have a manga being drawn. Wait until it is done, or stop it.",
+}
+_UNTIL_THE_NEXT_DAY = ("FREE_RUN_TODAY", "FREE_DAY_BUDGET")
+
+
+class Refusal(Exception):
+    """A run may not start. ``resets_at`` is when it may, if waiting is all it takes."""
+
+    def __init__(self, code: str, message: str, resets_at: Optional[datetime] = None):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.resets_at = resets_at
+
+
+def refusal(code: RefusalCode, now: datetime) -> Refusal:
+    message = _SENTENCES[code].format(pages=get_settings().free_pages_per_account)
+    return Refusal(code, message, next_reset(now) if code in _UNTIL_THE_NEXT_DAY else None)
+
+
+# --- the day ---
+
+
+def utc_day(now: datetime) -> str:
+    return as_utc(now).date().isoformat()
+
+
+def _day_began(now: datetime) -> datetime:
+    return datetime.combine(as_utc(now).date(), time(), timezone.utc)
+
+
+def next_reset(now: datetime) -> datetime:
+    """The next 00:00 UTC."""
+    return _day_began(now) + timedelta(days=1)
+
+
+# --- the pages of a person ---
+
+
+def pages_left(user: User) -> int:
+    return max(0, get_settings().free_pages_per_account - user.free_pages_used)
+
+
+async def count_page(user: User) -> None:
+    """One more page of a free run of this person was accepted. ``user`` may be stale: only its ids are read.
+
+    A count that comes after the account was deleted makes no person again and is not lost: it goes to the new account
+    of the same Google id or, while there is none, to the record that a new one starts from. A person with no Google
+    id cannot come back, so nothing is kept."""
+    who = {"google_sub": user.google_sub} if user.google_sub else {"_id": user.id}
+    counted = await User.get_motor_collection().update_one(who, {"$inc": {"free_pages_used": 1}})
+    if counted.matched_count == 0 and user.google_sub:
+        await FreePagesRecord.get_motor_collection().update_one(
+            {"_id": google_id_code(user.google_sub)}, {"$inc": {"pages_used": 1}}, upsert=True
+        )
+
+
+# --- the starts of a person ---
+
+
+def _start_id(user: User, day: str) -> str:
+    return f"{google_id_code(user.google_sub) if user.google_sub else user.id}:{day}"
+
+
+async def take_start(user: User, now: datetime) -> None:
+    """Use one of the person's starts of the day, or raise ``FREE_RUN_TODAY``."""
+    if access.is_site_owner(user):
+        return
+    starts, start = FreeStart.get_motor_collection(), _start_id(user, utc_day(now))
+    # The row first, on its own: an upsert that also asks for room would, with several sent at once, refuse one that fits.
+    fresh = {"count": 0, "expires_at": _day_began(now) + timedelta(days=2)}
+    await starts.update_one({"_id": start}, {"$setOnInsert": fresh}, upsert=True)
+    taken = await starts.update_one({"_id": start, "count": {"$lt": get_settings().free_runs_per_day}}, {"$inc": {"count": 1}})
+    if taken.matched_count == 0:
+        raise refusal("FREE_RUN_TODAY", now)
+
+
+async def give_start_back(user: User, day: str) -> None:
+    """Undo one ``take_start`` of this day: no run came of it."""
+    if not access.is_site_owner(user):  # who is not counted
+        await FreeStart.get_motor_collection().update_one(
+            {"_id": _start_id(user, day), "count": {"$gt": 0}}, {"$inc": {"count": -1}}
+        )
+
+
+# --- the money of a day ---
+#
+# Amounts are floats. Each is rounded to a millionth of a dollar when it comes in and each sum when it is read, which
+# takes away the error of adding floats (far below a millionth) before anything is compared with the budget.
+
+_PLACES = 6
+_SPENT = "$$run.v.spent"
+_COMMITTED = {"$cond": ["$$run.v.open", {"$max": ["$$run.v.estimate", _SPENT]}, _SPENT]}
+
+
+def _amount(usd: float) -> float:
+    if not (math.isfinite(usd) and usd >= 0):  # a NaN would make every later comparison with the budget false
+        raise ValueError(f"not an amount of money: {usd}")
+    return round(usd, _PLACES)
+
+
+def _sum(of: Any, *, leaving_out: str = "") -> dict:
+    """The sum over the runs of a day's row, as a database expression."""
+    others = {"$ne": ["$$run.k", {"$literal": leaving_out}]}
+    runs = {"$filter": {"input": {"$objectToArray": "$runs"}, "as": "run", "cond": others}}
+    return {"$sum": {"$map": {"input": runs, "as": "run", "in": of}}}
+
+
+def _rounded(sum_: dict) -> dict:
+    return {"$round": [sum_, _PLACES]}
+
+
+async def hold(edition_id: str, usd: float, now: datetime) -> bool:
+    """Set ``usd`` aside in today's row for this run, if it fits in the day's budget beside every other run. A run that
+    is there already keeps what it spent today and may spend ``usd`` more; its earlier hold is replaced."""
+    usd, cap = _amount(usd), get_settings().free_daily_usd
+    if cap <= 0:
+        return False
+    days, day = SpendDay.get_motor_collection(), utc_day(now)
+    await days.update_one({"_id": day}, {"$setOnInsert": {"runs": {}}}, upsert=True)
+    spent = {"$ifNull": [f"$runs.{edition_id}.spent", 0]}
+    estimate = _rounded({"$add": [spent, usd]})
+    committed = _rounded({"$add": [_sum(_COMMITTED, leaving_out=edition_id), estimate]})
+    held = await days.update_one(
+        {"_id": day, "$expr": {"$lte": [committed, round(cap, _PLACES)]}},
+        [{"$set": {f"runs.{edition_id}": {"estimate": estimate, "spent": spent, "open": True}}}],
+    )
+    return held.matched_count == 1
+
+
+async def spend(edition_id: str, usd: float, now: datetime) -> float:
+    """Record what a call of this run cost, held or not, and answer what all free runs have spent today."""
+    row = await SpendDay.get_motor_collection().find_one_and_update(
+        {"_id": utc_day(now)},
+        {"$inc": {f"runs.{edition_id}.spent": _amount(usd)}},
+        projection={"total": _rounded(_sum(_SPENT))},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    return row["total"]
+
+
+async def settle(edition_id: str) -> None:
+    """The run is over: only what it spent stays committed, on every day it was open. Safe to call again."""
+    is_open = f"runs.{edition_id}.open"
+    await SpendDay.get_motor_collection().update_many({is_open: True}, {"$set": {is_open: False}})
+
+
+async def _total(day: str, of: Any) -> float:
+    row = await SpendDay.get_motor_collection().find_one({"_id": day}, {"total": _rounded(_sum(of))})
+    return float(row["total"]) if row is not None else 0.0
+
+
+async def spent_on(day: str) -> float:
+    """What all free runs spent on this UTC day."""
+    return await _total(day, _SPENT)
+
+
+async def committed_on(day: str) -> float:
+    """What is spent or set aside: for an open run the larger of its hold and its spending, for a closed one its
+    spending."""
+    return await _total(day, _COMMITTED)
