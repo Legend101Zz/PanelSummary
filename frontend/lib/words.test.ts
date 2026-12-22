@@ -355,7 +355,12 @@ describe("words for a hosted site", () => {
     expect(ACCOUNT.ownerCantDelete).toBe("The owner account can't be deleted here.");
     expect(ACCOUNT.sampleCantDelete).toBe("This account holds the site's sample book, so it can't be deleted here.");
     expect(ACCOUNT.deleteTitle).toBe("Delete your account?");
-    expect(ACCOUNT.deleteBody).toBe("This deletes your account and the manga you made. You can't undo this.");
+    expect(ACCOUNT.deleteBody).toEqual([
+      "This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.",
+      "Books that MiniMax has already read stay with us, private ones too: the PDF, its text, the reading notes and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
+      "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
+    ]);
+    expect(ACCOUNT.deleteUnclear).toBe("We could not tell whether your account was deleted. Load this page again to see.");
     expect(ACCOUNT.deleteField("sample")).toBe("Type @sample to confirm");
     expect(ACCOUNT.deleteCancel).toBe("Cancel");
     expect(ACCOUNT.deleteConfirm).toBe("Delete my account");

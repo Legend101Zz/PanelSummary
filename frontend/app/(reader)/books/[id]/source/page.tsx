@@ -86,7 +86,7 @@ function SourceViewer() {
     if (!allowed) return;
     const url = new URL(window.location.href);
     url.searchParams.set("page", String(page));
-    if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url);
+    if (url.href !== window.location.href) window.history.replaceState(null, "", url);
     document.title = `${info ? pdfViewerTitle(info.title, page) : "Source"} | PanelSummary`;
     for (const n of [page + 1, page - 1]) {
       if (n >= 1 && (!total || n <= total)) new Image().src = pdfPageUrl(bookId, n);

@@ -70,7 +70,11 @@ const W = {
   deleteButton: "Delete account…",
   ownerCantDelete: "The owner account can't be deleted here.",
   deleteTitle: "Delete your account?",
-  deleteBody: "This deletes your account and the manga you made. You can't undo this.",
+  deleteBody: [
+    "This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.",
+    "Books that MiniMax has already read stay with us, private ones too: the PDF, its text, the reading notes and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
+    "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
+  ],
   deleteConfirm: "Delete my account",
 };
 /** The foot of the rail: who is signed in, or the guest's sentence and button, and the version line. */
@@ -215,6 +219,48 @@ async function go(page, path) {
 }
 
 const shot = (page, name, opts = {}) => page.screenshot({ path: `${OUT}${name}.png`, ...opts });
+
+/**
+ * The delete dialog on a short phone (390x700; the handle is typed, so the danger button can be reached by Tab): the dialog may scroll, and
+ * every control must come into view and be uncovered, both by scrolling it (wheel, as a finger would) and by the keyboard. Puts the size back.
+ */
+async function checkShortPhone(page, dlg, t) {
+  const before = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.waitForTimeout(150);
+  /** Whether the element is fully on the screen and nothing lies over its middle. */
+  const reachable = (el) => {
+    const r = el.getBoundingClientRect();
+    const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return r.top >= 0 && r.bottom <= innerHeight && !!at && (el === at || el.contains(at));
+  };
+  const size = await dlg.evaluate((d) => ({ sh: d.scrollHeight, ch: d.clientHeight, oy: getComputedStyle(d).overflowY, sw: d.scrollWidth, cw: d.clientWidth }));
+  check((size.sh <= size.ch || size.oy === "auto") && size.sw <= size.cw, t(`at 390x700 the dialog fits or scrolls up and down, never sideways (${size.sh} in ${size.ch}, ${size.oy})`));
+  await dlg.evaluate((d) => (d.scrollTop = 0));
+  await page.mouse.move(195, 400);
+  await page.mouse.wheel(0, 2000);
+  await page.waitForTimeout(250);
+  const low = [dlg.getByRole("textbox"), dlg.getByRole("button", { name: "Cancel" }), dlg.getByRole("button", { name: W.deleteConfirm })];
+  const scrolled = await Promise.all(low.map((l) => l.evaluate(reachable)));
+  check(scrolled.every(Boolean), t(`at 390x700, scrolled to the end, the field, Cancel and "${W.deleteConfirm}" are on screen and uncovered (${scrolled.join(", ")})`));
+  await shot(page, `delete-dialog-390x700-end-${before.height}`);
+  await page.mouse.wheel(0, -2000);
+  await page.waitForTimeout(250);
+  check(await dlg.locator("h2").evaluate(reachable) && (await dlg.getByRole("button", { name: "Close" }).evaluate(reachable)), t("at 390x700, scrolled back, the title and Close are on screen"));
+  // the keyboard: from the dialog itself, Tab goes Close, the field, Cancel, the danger button, and each is brought into view
+  await dlg.focus();
+  const order = [];
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(80);
+    order.push(await page.evaluate(() => (document.activeElement.tagName === "INPUT" ? "field" : document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent.trim())));
+    seen.push(await page.locator(":focus").evaluate(reachable));
+  }
+  check(order.join(" | ") === `Close | field | Cancel | ${W.deleteConfirm}` && seen.every(Boolean), t(`at 390x700 Tab reaches ${order.join(", ")}, each on screen (${seen.join(", ")})`));
+  await dlg.evaluate((d) => (d.scrollTop = 0));
+  await page.setViewportSize(before);
+}
 
 // ---------------------------------------------------------------------------- the measuring (shared with visitor-check.mjs: kit.mjs)
 const checkAll = (pairs) => pairs.forEach(([cond, msg]) => check(cond, msg));
@@ -617,7 +663,15 @@ for (const [w, h] of SIZES) {
         const dlg = page.getByRole("dialog", { name: W.deleteTitle });
         await dlg.waitFor();
         await page.waitForTimeout(350);
-        check((await dlg.locator("h2").innerText()).trim() === W.deleteTitle && (await dlg.innerText()).includes(W.deleteBody), t(`the dialog says "${W.deleteTitle}" and "${W.deleteBody}"`));
+        const said = await dlg.evaluate((d) => {
+          const parts = Array.from(document.getElementById(d.getAttribute("aria-describedby") ?? "")?.children ?? []);
+          /** The element that holds the words: a note has its own boxes around them. */
+          const words = (el) => (el.firstElementChild ? words(el.firstElementChild) : el);
+          return { texts: parts.map((el) => el.textContent), sizes: parts.map((el) => getComputedStyle(words(el)).fontSize), notes: parts.map((el) => /_note(_|$| )/.test(String(el.className))) };
+        });
+        check((await dlg.locator("h2").innerText()).trim() === W.deleteTitle && JSON.stringify(said.texts) === JSON.stringify(W.deleteBody), t(`the dialog says "${W.deleteTitle}" and is described by its three paragraphs, word for word ${JSON.stringify(said.texts) === JSON.stringify(W.deleteBody) ? "" : JSON.stringify(said.texts)}`));
+        check(said.sizes.every((s) => s === "16px") && said.sizes.length === 3, t(`the three paragraphs are at 16 px (${said.sizes.join(", ")})`));
+        check(said.notes.join() === "false,true,false", t(`the paragraph about what stays, and only it, is in a note (${said.notes.join(", ")})`));
         check((await page.getByRole("dialog").count()) === 1, t("one dialog on the page"));
         const field = dlg.getByLabel("Type @sample to confirm");
         const danger = dlg.getByRole("button", { name: W.deleteConfirm });
@@ -634,6 +688,7 @@ for (const [w, h] of SIZES) {
         await field.fill("@Sample");
         check(!(await off()), t(`"${W.deleteConfirm}" is on once the handle is typed (not pressed)`));
         await shot(page, `settings-member-delete-dialog-typed-${sz}`);
+        if (w < 821) await checkShortPhone(page, dlg, t);
         // Cancel, Esc and the scrim each close it and give focus back to the button that opened it
         await dlg.getByRole("button", { name: "Cancel" }).click();
         await page.waitForTimeout(250);
@@ -743,6 +798,24 @@ for (const [w, h] of SIZES) {
       await ctx.close();
     }
   }
+}
+
+// ===================================================================== the delete dialog leaves as the other dialogs do (motion on)
+for (const [w, h] of [[1440, 900], [390, 844]]) {
+  const t = (what) => `delete dialog exit ${w}x${h}: ${what}`;
+  const { ctx, page, errors } = await openContext(w, h, "light", "member", null, true);
+  await go(page, "/settings");
+  const del = page.locator("#account").getByRole("button", { name: W.deleteButton });
+  await expectWrites(page, t("open and Esc"), [], async () => {
+    await del.click();
+    await page.getByRole("dialog", { name: W.deleteTitle }).waitFor();
+    await page.waitForTimeout(350);
+    await page.keyboard.press("Escape");
+    check((await page.locator("[role=dialog][data-closing]").count()) === 1, t("after Esc the dialog is still there, leaving"));
+    await checkLeaves(page, t("Esc"), del);
+  });
+  check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
+  await ctx.close();
 }
 
 // ===================================================================== the exit, with motion on (every other case here runs with reduced motion, where a dialog is unmounted at once)

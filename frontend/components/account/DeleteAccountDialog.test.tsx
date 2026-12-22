@@ -2,19 +2,44 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_URL, ApiError, deleteAccount } from "@/lib/api";
+import { ACCOUNT } from "@/lib/words";
 import { DeleteAccountDialog } from "./DeleteAccountDialog";
 import { anotherModalOpen, confirmsDelete, deleteError, submitDelete } from "./deleteAccount";
 
-const dialog = () => renderToStaticMarkup(createElement(DeleteAccountDialog, { handle: "sample", refresh: async () => {}, onClose: () => undefined })).replace(/&#x27;/g, "'");
+const dialog = (more: { closing?: boolean } = {}) => renderToStaticMarkup(createElement(DeleteAccountDialog, { handle: "sample", refresh: async () => {}, onClose: () => undefined, ...more })).replace(/&#x27;/g, "'");
 
 describe("DeleteAccountDialog", () => {
   it("asks the question, says what goes, and names the handle to type", () => {
     const h = dialog();
     expect(h).toMatch(/role="dialog"/);
     expect(h).toMatch(/<h2[^>]*>Delete your account\?<\/h2>/);
-    expect(h).toContain("This deletes your account and the manga you made. You can't undo this.");
+    for (const sentence of ACCOUNT.deleteBody) expect(h).toContain(sentence);
     expect(h).toContain("Type @sample to confirm");
     expect(h).toMatch(/<label[^>]*>Type @sample to confirm<\/label>/);
+  });
+
+  it("is described by all three paragraphs, so a screen reader reads them with the dialog's name", () => {
+    const h = dialog();
+    const id = h.match(/<section[^>]*role="dialog"[^>]*aria-describedby="([^"]+)"/)?.[1] ?? h.match(/<section[^>]*aria-describedby="([^"]+)"[^>]*role="dialog"/)?.[1];
+    expect(id).toBeTruthy();
+    const from = h.indexOf(`<div id="${id}"`);
+    const described = h.slice(from, h.indexOf("<form", from));
+    expect(from).toBeGreaterThan(-1);
+    for (const sentence of ACCOUNT.deleteBody) expect(described).toContain(sentence);
+  });
+
+  it("sets what stays apart: the second paragraph, and only it, is in a note", () => {
+    const [first, second, third] = ACCOUNT.deleteBody;
+    const h = dialog();
+    const note = h.match(/<div class="[^"]*_note_[^"]*"[^>]*>[\s\S]*?<\/div><\/div><\/div>/)?.[0] ?? "";
+    expect(note).toContain(second);
+    expect(note).not.toContain(first);
+    expect(note).not.toContain(third);
+  });
+
+  it("takes no input while it is leaving (the same exit as the other dialogs)", () => {
+    const h = dialog({ closing: true });
+    expect(h).toMatch(/<section[^>]*data-closing=""[^>]*inert=""/);
   });
 
   it("has Cancel and the danger button, and the danger button is off until the handle is typed", () => {
@@ -48,8 +73,11 @@ describe("deleteError", () => {
     expect(deleteError(new ApiError("The owner account can't be deleted here.", 409))).toBe("The owner account can't be deleted here.");
     expect(deleteError(new ApiError("Type your handle to confirm.", 422))).toBe("Type your handle to confirm.");
   });
+  it("does not say it failed when no answer came (the time limit passed, or the line dropped): the account may be gone", () => {
+    expect(deleteError(new ApiError("Can't reach PanelSummary. Try again in a minute.", 0))).toBe("We could not tell whether your account was deleted. Load this page again to see.");
+  });
   it("is one plain sentence for anything else", () => {
-    for (const e of [new ApiError("The server answered 409", 409), new ApiError("The server answered 500", 500), new ApiError("Can't reach PanelSummary. Try again in a minute.", 0), new Error("x"), "nope"]) {
+    for (const e of [new ApiError("The server answered 409", 409), new ApiError("The server answered 500", 500), new Error("x"), "nope"]) {
       expect(deleteError(e)).toBe("Deleting did not work. Try again.");
     }
   });
@@ -78,6 +106,23 @@ describe("deleteAccount", () => {
   it("throws the server's refusal with its status", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "The owner account can't be deleted here." }), { status: 409, headers: { "content-type": "application/json" } })));
     await expect(deleteAccount("sample_owner")).rejects.toMatchObject({ status: 409, message: "The owner account can't be deleted here." });
+  });
+});
+
+describe("a deletion that is not answered in its 120 seconds", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+  it("reads as unclear, never as 'did not work'", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => new Promise((_ok, no) => init.signal!.addEventListener("abort", () => no(new Error("aborted"))))),
+    );
+    const said = deleteAccount("sample").then(() => "deleted", deleteError);
+    await vi.advanceTimersByTimeAsync(120_000);
+    await expect(said).resolves.toBe(ACCOUNT.deleteUnclear);
   });
 });
 

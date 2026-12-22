@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FormEvent, ReactNode } from "react";
 import { signInUrl, signOut, updateMe } from "@/lib/api";
-import type { MeState } from "@/lib/me";
+import { isSiteOwner, type MeState } from "@/lib/me";
 import { ACCOUNT, SIGN_IN, handleChangeAgain } from "@/lib/words";
 import { BinIcon, Button, SignOutIcon, cx } from "@/components/ui";
 import { DeleteAccountDialog } from "@/components/account/DeleteAccountDialog";
@@ -14,6 +14,7 @@ import { cleanHandle, formatHandleDate, handleFieldFollows, handleProblem } from
 import { isUnauthorized, saveError } from "@/components/account/saveError";
 import { afterSave } from "./saveRace";
 import { nextForSignIn } from "@/components/account/signin";
+import { usePresence } from "@/components/account/presence";
 import type { MeUser } from "@/lib/api";
 import { Saved } from "./Saved";
 import styles from "./settings.module.css";
@@ -246,7 +247,9 @@ function HandleField({ user, refresh }: { user: MeUser; refresh: () => Promise<v
 function DeleteAccount({ user, canDelete, refresh }: { user: MeUser; canDelete: boolean; refresh: () => Promise<void> }) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
-  if (!canDelete) return <p className={styles.hint}>{user.role === "owner" ? ACCOUNT.ownerCantDelete : ACCOUNT.sampleCantDelete}</p>;
+  // the other dialogs' exit: it stays mounted, taking no input, while it leaves
+  const { mounted, closing } = usePresence(open);
+  if (!canDelete) return <p className={styles.hint}>{isSiteOwner({ user }) ? ACCOUNT.ownerCantDelete : ACCOUNT.sampleCantDelete}</p>;
   return (
     <div className={styles.deleteRow}>
       <Button
@@ -261,7 +264,7 @@ function DeleteAccount({ user, canDelete, refresh }: { user: MeUser; canDelete: 
       >
         {ACCOUNT.deleteButton}
       </Button>
-      {open ? createPortal(<DeleteAccountDialog handle={user.handle} refresh={refresh} onClose={() => setOpen(false)} returnFocusTo={opener} />, document.body) : null}
+      {mounted ? createPortal(<DeleteAccountDialog handle={user.handle} refresh={refresh} onClose={() => setOpen(false)} returnFocusTo={opener} closing={closing} />, document.body) : null}
     </div>
   );
 }

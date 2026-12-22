@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -406,5 +407,18 @@ describe("About links the Privacy page (the phone's way to it: the rail foot is 
     const a = about(html(FEATURES, GUEST));
     expect(a.indexOf('href="/privacy"')).toBeGreaterThan(a.indexOf("github.com/Legend101Zz/PanelSummary"));
     expect(a.indexOf('href="/privacy"')).toBeLessThan(a.indexOf(">About PanelSummary<"));
+  });
+});
+
+describe("the Account chapter", () => {
+  it("asks isSiteOwner whether the person runs the site, not the role itself", () => {
+    const src = readFileSync(new URL("./AccountPanel.tsx", import.meta.url), "utf8");
+    expect(src).toContain("isSiteOwner(");
+    expect(src).not.toMatch(/\.role\b/);
+  });
+  it("gives the delete dialog the other dialogs' exit: it stays mounted while it leaves", () => {
+    const src = readFileSync(new URL("./AccountPanel.tsx", import.meta.url), "utf8");
+    expect(src).toMatch(/usePresence\(open\)/);
+    expect(src).toMatch(/closing=\{closing\}/);
   });
 });

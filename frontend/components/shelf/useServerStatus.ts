@@ -2,8 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { getStatus, type ServerStatus } from "@/lib/api";
+import { usePoll } from "@/lib/hooks";
 
-/** GET /status once, and again on refresh. `status` is undefined while it loads and null when the server cannot be reached. */
+/** How long until a status that could not be read is asked for again. */
+const ASK_AGAIN_MS = 15_000;
+
+/** GET /status once, again on refresh, and every 15 s while it could not be reached (not in a hidden tab). `status` is undefined while it loads and null when the server cannot be reached. */
 export function useServerStatus() {
   const [status, setStatus] = useState<ServerStatus | null | undefined>(undefined);
   const refresh = useCallback(async () => {
@@ -18,5 +22,6 @@ export function useServerStatus() {
       live = false;
     };
   }, []);
+  usePoll(refresh, ASK_AGAIN_MS, status === null);
   return { status, refresh };
 }

@@ -423,7 +423,7 @@ export const getMe = () => request<Me>("/auth/me");
 /** Change the profile: only the fields given are sent. A refused field throws ApiError(422) with the reason. */
 export const updateMe = (patch: { name?: string; handle?: string; default_visibility?: "public" | "private"; welcomed?: boolean }) =>
   post<MeUser>("/auth/me", patch);
-/** Delete the signed-in person's account and their manga. `handle` is typed to confirm. The server answers 409 for the owner account and 422 for a handle that does not match. */
+/** Delete the signed-in person's account (processed books are kept with no owner). `handle` is typed to confirm. The server answers 409 for the owner account and 422 for a handle that does not match. */
 export const deleteAccount = async (handle: string): Promise<void> => {
   // longer than other writes: there can be many books to go through
   await post<{ ok: boolean }>("/auth/delete", { handle }, 120_000);

@@ -24,7 +24,7 @@ describe("the Privacy page", () => {
   it("has one h1, Privacy, then the date it was last changed", () => {
     expect(headings(1)).toEqual(["Privacy"]);
     expect(html).toMatch(/<main id="main"/);
-    expect(html.indexOf("Last updated 22 December 2026.")).toBeGreaterThan(html.indexOf("</h1>"));
+    expect(html.indexOf("Last updated 23 December 2026.")).toBeGreaterThan(html.indexOf("</h1>"));
   });
 
   it("renders every section heading, in order, each labelling its section", () => {
@@ -71,6 +71,39 @@ describe("the Privacy page", () => {
     expect(text).toContain("Both are kept for 14 days.");
     expect(text).toContain("server logs within 14 days");
     expect(text).toContain("It never gets your name, email address or anything else from your Google account.");
+  });
+});
+
+/** The paragraphs of one section, as a reader gets them. */
+const section = (id: string) =>
+  [...(html.match(new RegExp(`<section[^>]*aria-labelledby="privacy-${id}"[\\s\\S]*?</section>`))?.[0] ?? "").matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map((m) =>
+    m[1].replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/&quot;/g, '"'),
+  );
+
+describe("the Privacy page says what stays after an account is deleted", () => {
+  it("the whole of Deleting your account", () => {
+    expect(section("delete")).toEqual([
+      'In Settings, under Account, press "Delete account…" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has not read yet are deleted too, with their PDF file, unless someone else added the very same file.',
+      "Books that MiniMax has already read stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. We keep them so that later the same PDF does not have to be read and drawn again.",
+      "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id.",
+      "Backups that still hold your account are gone within 7 days, and server logs within 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
+    ]);
+  });
+
+  it("says where the first handle comes from", () => {
+    expect(section("google")[1]).toContain("next to the manga you make. Your first handle is made from your name, and you can change it in Settings. The site does not show your photo.");
+  });
+
+  it("does not say the Google id is only used to sign in and to know whose books are whose: the free-page code is made from it", () => {
+    expect(section("google")[1]).toContain(
+      "We use them only to sign you in, to show you your account, to know who owns which books and who runs the site, and so that deleting an account does not bring back free pages.",
+    );
+  });
+
+  it("names the upload count among what is kept, and how long the account stays", () => {
+    expect(section("keep")[0]).toBe(
+      "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; a free-page counter that nothing uses yet; the day you last added a book and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
+    );
   });
 });
 

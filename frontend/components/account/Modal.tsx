@@ -62,6 +62,8 @@ export function focusThePage(): void {
 export interface ModalProps {
   /** The dialog's name for a screen reader. */
   label: string;
+  /** The id of the text a screen reader reads with the name. */
+  describedBy?: string;
   onClose: () => void;
   /** Where focus goes when the dialog closes: the control that opened it. */
   returnFocusTo?: HTMLElement | null;
@@ -79,7 +81,7 @@ export interface ModalProps {
  * to the control that opened it. When `closing` turns true all of that is undone at once and the dialog plays its exit (Modal.module.css);
  * when it turns false again, it is all done again. What stands in it is the children; `Modal.module.css` has the classes for a title, a text and a small line.
  */
-export function Modal({ label, onClose, returnFocusTo = null, closing = false, children }: ModalProps) {
+export function Modal({ label, describedBy, onClose, returnFocusTo = null, closing = false, children }: ModalProps) {
   const layerRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const closeRef = useRef(onClose);
@@ -145,6 +147,7 @@ export function Modal({ label, onClose, returnFocusTo = null, closing = false, c
         aria-hidden={closing ? true : undefined}
         inert={closing}
         aria-label={label}
+        aria-describedby={describedBy}
         tabIndex={-1}
         onKeyDown={onKeyDown}
       >

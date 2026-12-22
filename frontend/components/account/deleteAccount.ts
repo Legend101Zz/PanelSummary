@@ -11,8 +11,12 @@ export function confirmsDelete(typed: string, handle: string): boolean {
 export const MODAL_SELECTOR = "[data-account-modal]";
 export const anotherModalOpen = (doc: Pick<Document, "querySelector">): boolean => doc.querySelector(MODAL_SELECTOR) !== null;
 
-/** What to say when the server did not delete: its own sentence for a refusal it explains (409 the owner account, 422 the handle), one plain sentence for anything else. */
+/**
+ * What to say when the deletion did not come back as done: the server's own sentence for a refusal it explains (409 the owner account, 422 the
+ * handle); with no answer at all (status 0) that we cannot tell, since the server may have done it; one plain sentence for anything else.
+ */
 export function deleteError(e: unknown): string {
+  if (e instanceof ApiError && e.status === 0) return ACCOUNT.deleteUnclear;
   if (e instanceof ApiError && (e.status === 409 || e.status === 422) && !/^The server answered \d+$/.test(e.message)) return e.message;
   return ACCOUNT.deleteFailed;
 }

@@ -832,13 +832,20 @@ export const ACCOUNT = {
   /** In place of the button for a member who holds the site's sample book (the server's 409 sentence). */
   sampleCantDelete: "This account holds the site's sample book, so it can't be deleted here.",
   deleteTitle: "Delete your account?",
-  deleteBody: "This deletes your account and the manga you made. You can't undo this.",
+  /** What goes and what stays, before the person presses. The second paragraph is set apart. Each sentence must stay true of app/deletion.py. */
+  deleteBody: [
+    "This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.",
+    "Books that MiniMax has already read stay with us, private ones too: the PDF, its text, the reading notes and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
+    "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
+  ],
   deleteField: (handle: string): string => `Type @${handle} to confirm`,
   deleteCancel: "Cancel",
   deleteConfirm: "Delete my account",
   deleteBusy: "Deleting",
   /** The server did not delete: any reason that is not a sentence it gave. */
   deleteFailed: "Deleting did not work. Try again.",
+  /** No answer came (the time limit passed, or the line dropped): the server may have deleted the account. */
+  deleteUnclear: "We could not tell whether your account was deleted. Load this page again to see.",
   ownerOnly: "For now only the owner of this site can sign in.",
   notSetUp: "Sign-in is not set up on this server.",
 } as const;
@@ -927,7 +934,7 @@ export interface PrivacySection {
 /** The name of the link to /privacy, in the rail foot and in Settings, About. */
 export const PRIVACY_LINK = "Privacy";
 export const PRIVACY_TITLE = "Privacy";
-export const PRIVACY_UPDATED = "Last updated 22 December 2026.";
+export const PRIVACY_UPDATED = "Last updated 23 December 2026.";
 export const GOOGLE_USER_DATA_POLICY_URL = "https://developers.google.com/terms/api-services-user-data-policy";
 export const ISSUES_URL = `${GITHUB_URL}/issues`;
 
@@ -945,7 +952,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "We ask Google only for your basic profile and email address: not your contacts, not your Drive, not your Gmail. From Google's answer we keep four things: your name, email address, profile photo address and Google account id.",
       ],
       [
-        "We use them only to sign you in, to show you your account, and to know who owns which books and who runs the site. Other people see only your handle, next to the manga you make. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
+        "We use them only to sign you in, to show you your account, to know who owns which books and who runs the site, and so that deleting an account does not bring back free pages. Other people see only your handle, next to the manga you make. Your first handle is made from your name, and you can change it in Settings. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
       ],
       [
         "PanelSummary's use of information received from Google APIs adheres to the ",
@@ -959,7 +966,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "What we keep about you",
     paragraphs: [
       [
-        "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; a free-page counter that nothing uses yet; and when the account was made. Each sign-in refreshes your email and photo address from Google.",
+        "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; a free-page counter that nothing uses yet; the day you last added a book and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
       ],
       [
         "Your sessions, one for each browser you sign in on. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself.",
@@ -1007,10 +1014,16 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Deleting your account",
     paragraphs: [
       [
-        `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account, all your sessions (you are signed out everywhere), and every book you added with everything made from it: its text, plans and manga pages. The PDF file goes too, unless someone else added the very same file.`,
+        `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has not read yet are deleted too, with their PDF file, unless someone else added the very same file.`,
       ],
       [
-        "Backups that still hold any of it are gone within 7 days, and server logs within 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
+        "Books that MiniMax has already read stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. We keep them so that later the same PDF does not have to be read and drawn again.",
+      ],
+      [
+        "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id.",
+      ],
+      [
+        "Backups that still hold your account are gone within 7 days, and server logs within 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
       ],
     ],
   },
