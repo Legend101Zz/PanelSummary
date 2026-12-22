@@ -1,0 +1,38 @@
+/* The Privacy page (/privacy): a page of text in the app frame. The title is set as on Settings, the text as Settings sets its sentences
+   (16 px, 1.5), and each section as on the landing (the heading beside the text, under a rule), one column below 1100 px. App tokens only. */
+.main {
+  max-width: 1040px;
+  padding: 26px 40px 48px;
+  box-sizing: border-box;
+  color: var(--app-ink);
+}
+.h1 { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 52px; line-height: 1.1; letter-spacing: 0.005em; }
+.updated { margin: 6px 0 18px; font-size: 16px; line-height: 1.5; color: var(--app-ink2); }
+.section {
+  display: grid;
+  grid-template-columns: minmax(180px, 230px) minmax(0, 1fr);
+  gap: 8px 36px;
+  padding: 18px 0;
+  border-top: var(--app-border) solid var(--app-line);
+}
+.h2 { margin: 0; font-family: var(--app-font-display); font-size: 22px; line-height: 1.25; font-weight: 400; letter-spacing: 0.005em; }
+.body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+/* A long address in a link (the issues address) breaks where it must, so it never runs past a phone's edge. */
+.p { margin: 0; max-width: 72ch; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+/* A link inside a sentence (the kit's TextLink) runs with the sentence: inline, at the sentence's size, so the lines keep their rhythm.
+   The padding above and below makes the target 44 px high without moving a line. */
+.p > a { display: inline; font-size: inherit; line-height: inherit; padding: 11px 0; }
+
+@media (max-width: 1179px) {
+  .h1 { font-size: 40px; }
+}
+@media (max-width: 1099px) {
+  .section { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 820px) {
+  .main { padding: 16px 16px 28px; }
+  .h1 { font-size: 30px; }
+  .updated { margin-bottom: 14px; }
+  .section { padding: 16px 0; }
+  .h2 { font-size: 20px; }
+}
