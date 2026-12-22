@@ -36,6 +36,7 @@ from app.documents import (
     User,
     utcnow,
 )
+from app.pdf_pages import unnamed_disk_faults
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -72,33 +73,34 @@ async def remove_pdf_if_unused(book: LibraryBook, leaving: Optional[ObjectId] = 
     An upload that finds the file there does not write it, so a new row can come to need it between the count and
     the removal. The file is moved aside first and the rows are counted again: it goes back when one holds it now.
     A removal that was stopped in between is finished here: what it set aside goes too, or back when it is held."""
-    path = Path(book.pdf_path)
-    if path.parent.resolve() != get_settings().pdf_dir.resolve():
-        return
-    left = _set_aside(path)  # looked for before the count: one set aside now is counted against rows as new
-    held = await _pdf_is_held(book, leaving)
-    for aside in left:
-        with contextlib.suppress(FileNotFoundError):  # its own removal took it meanwhile
-            if held and not path.exists():
-                os.replace(aside, path)  # it may be the only copy
-            else:
-                aside.unlink()
-    if held:
-        return
-    aside = path.with_name(f"{path.name}.{uuid.uuid4().hex}.gone")
-    try:
-        path.rename(aside)
-    except FileNotFoundError:
-        return
-    held = True  # if the second count fails, the file goes back
-    try:
+    with unnamed_disk_faults():
+        path = Path(book.pdf_path)
+        if path.parent.resolve() != get_settings().pdf_dir.resolve():
+            return
+        left = _set_aside(path)  # looked for before the count: one set aside now is counted against rows as new
         held = await _pdf_is_held(book, leaving)
-    finally:
-        if held and not path.exists():
-            with contextlib.suppress(FileNotFoundError):  # somebody else put it back, or removed it
-                os.replace(aside, path)
-        else:
-            aside.unlink(missing_ok=True)
+        for aside in left:
+            with contextlib.suppress(FileNotFoundError):  # its own removal took it meanwhile
+                if held and not path.exists():
+                    os.replace(aside, path)  # it may be the only copy
+                else:
+                    aside.unlink()
+        if held:
+            return
+        aside = path.with_name(f"{path.name}.{uuid.uuid4().hex}.gone")
+        try:
+            path.rename(aside)
+        except FileNotFoundError:
+            return
+        held = True  # if the second count fails, the file goes back
+        try:
+            held = await _pdf_is_held(book, leaving)
+        finally:
+            if held and not path.exists():
+                with contextlib.suppress(FileNotFoundError):  # somebody else put it back, or removed it
+                    os.replace(aside, path)
+            else:
+                aside.unlink(missing_ok=True)
 
 
 async def _delete_dependents(book_id: str, known_edition_ids: list[str] | None = None) -> list[str]:

@@ -3,7 +3,8 @@
 Anybody may have made the PDF, and PyMuPDF keeps Python's interpreter lock while it works. In the API one page made to
 be heavy would stop every request for as long as it takes; in the runner it would stop the heartbeat; and it could take
 the server's memory. So PyMuPDF works in one child process (``app/pdf_child.py``) with a time and a memory limit. A child
-that goes over one is killed, and the next call gets a new one.
+that goes over one is killed, and the next call gets a new one. PyMuPDF and Python do not give all memory back, so a
+child that has used much of it is replaced as well: no PDF pays for the ones before it.
 
 One thread talks to the child, one call after the other, and waits with the interpreter lock free. The child starts with
 the first call. It ends with this process.
@@ -35,7 +36,11 @@ T = TypeVar("T")
 
 PAGE_LIMIT_S = 8  # for one page, or for counting the pages
 READ_LIMIT_S = 120  # for reading the whole PDF
-MEMORY_LIMIT_MB = 1500
+MEMORY_LIMIT_MB = 1500  # of address space
+# A child that has ever held more is replaced after its answer. This counts resident memory. The address space is that
+# and what was reserved and never used, mostly program code (PyMuPDF's: 39 MB). So the next PDF has more than half of
+# the limit.
+RETIRE_ABOVE_MB = 500
 MAX_ANSWER_MB = 64
 MAX_WAITING = 40
 START_LIMIT_S = 10
@@ -47,6 +52,10 @@ _ENVIRONMENT = ("PATH", "LD_LIBRARY_PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE
 
 class PdfTooHeavy(Exception):
     """The PDF took more than its time or its memory, what came out of it is too large, or the process died of it."""
+
+
+class _OutOfMemory(PdfTooHeavy):
+    pass
 
 
 class PdfProcessDied(PdfTooHeavy):
@@ -120,6 +129,8 @@ class _Call:
 class _Child:
     def __init__(self) -> None:
         self.killed = False
+        self.used = False  # it has answered a call
+        self.most_mb = 0  # the most memory it has held, as it said with its last answer
         self.pipe, its_end = Pipe()
         try:
             # Not multiprocessing's own way to start one: that runs this process's main module again (the runner), and
@@ -163,6 +174,7 @@ class _Line:
         self._thread: Optional[threading.Thread] = None
         self._stopping = False
         self._told_no_limit = False
+        self._told_no_count = False
 
     # --- called from any thread ---
 
@@ -238,14 +250,45 @@ class _Line:
             call.answer.set_exception(error)
         elif wanted:
             call.answer.set_result(result)
+        self._retire()  # after the answer: nobody waits for it, and no call can be under way to this child
+
+    def _retire(self) -> None:
+        child = self._child
+        if child is None or child.most_mb <= RETIRE_ABOVE_MB:
+            return
+        logger.info("the PDF process is replaced: it has used %d MB", child.most_mb)
+        child.kill()
+        child.close()
+        with self._changed:
+            self._child = None
 
     def _do(self, call: _Call) -> Any:
+        """A call that finds no memory in a child that worked for others is tried once more in a fresh one: they may have
+        used it up. Both tries have the time of one call together, so it does not hold up the line for longer."""
         child = self._child if self._child is not None and self._child.usable() else self._new_child(call)
+        fresh = not child.used
         begun = time.monotonic()
-        kind = value = None
-        with self._time_limit(child, call.limit_s) as over_time, contextlib.suppress(EOFError, OSError):
+        try:
+            return self._try(child, call, call.limit_s)
+        except _OutOfMemory:
+            left = call.limit_s - (time.monotonic() - begun)
+            if fresh or left <= 0:
+                raise
+        return self._try(self._new_child(call), call, left)
+
+    def _try(self, child: _Child, call: _Call, limit_s: float) -> Any:
+        begun = time.monotonic()
+        kind = value = most_mb = None
+        with self._time_limit(child, limit_s) as over_time, contextlib.suppress(EOFError, OSError):
             child.pipe.send_bytes(call.work)
             kind, value = pickle.loads(child.pipe.recv_bytes(MAX_ANSWER_MB * 1024 * 1024))
+            most_mb = pickle.loads(child.pipe.recv_bytes(1024))
+            child.used, child.most_mb = True, most_mb
+        if kind in ("done", "error") and most_mb is None:
+            child.kill()  # it has answered and is ending: while it does, it still looks usable to the next call
+        if most_mb == 0 and not self._told_no_count:
+            self._told_no_count = True
+            logger.warning("the memory of the PDF process cannot be counted: it is not replaced when it has used a lot")
         if kind == "done":
             return value
         if kind == "error":
@@ -259,7 +302,8 @@ class _Line:
             why = f"its answer is over {MAX_ANSWER_MB} MB"
         if why is not None:
             child.kill()
-        raise self._lost(child, call, why, time.monotonic() - begun)
+        too_heavy = _OutOfMemory if kind == "no memory" else PdfTooHeavy
+        raise self._lost(child, call, why, time.monotonic() - begun, too_heavy)
 
     def _new_child(self, call: _Call) -> _Child:
         if self._child is not None:
@@ -312,8 +356,11 @@ class _Line:
                 if state == "in time":
                     state = "done"
 
-    def _lost(self, child: _Child, call: _Call, why: Optional[str], seconds: float) -> Exception:
-        """The child is gone or was killed. Takes it off the list, and answers what its caller is told."""
+    def _lost(
+        self, child: _Child, call: _Call, why: Optional[str], seconds: float, error: type[PdfTooHeavy] = PdfTooHeavy
+    ) -> Exception:
+        """The child is gone or was killed. Takes it off the list, and answers what its caller is told: ``error``, when
+        there is a ``why``."""
         status = child.close()
         with self._changed:
             self._child = None
@@ -325,7 +372,7 @@ class _Line:
         logger.warning("the PDF process was ended after %.1f s: %s", seconds, said)
         if call.ended:
             return PdfBusy(said)
-        return PdfTooHeavy(said) if why else PdfProcessDied(said)
+        return error(said) if why else PdfProcessDied(said)
 
 
 _LINE = _Line()

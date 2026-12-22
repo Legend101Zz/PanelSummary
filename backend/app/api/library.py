@@ -28,6 +28,7 @@ from app.pdf_pages import (
     picture_name,
     tried_before,
     unless_tried,
+    unnamed_disk_faults,
 )
 from app.pdf_process import PAGE_LIMIT_S, PdfProcessDied, PdfTooHeavy, in_pdf_process
 from app.preflight import build_preflight
@@ -295,9 +296,10 @@ _PAGE_HEADERS = {"Cache-Control": "private, no-cache", "Vary": "Cookie"}
 def _pdf_path(book: LibraryBook) -> Path:
     path = Path(book.pdf_path)
     settings = get_settings()
-    # Only ever serve PDFs stored by upload, never an arbitrary path.
-    if path.parent.resolve() != settings.pdf_dir.resolve() or not path.is_file():
-        raise HTTPException(status_code=404, detail="PDF not found")
+    with unnamed_disk_faults():
+        # Only ever serve PDFs stored by upload, never an arbitrary path.
+        if path.parent.resolve() != settings.pdf_dir.resolve() or not path.is_file():
+            raise HTTPException(status_code=404, detail="PDF not found")
     return path
 
 

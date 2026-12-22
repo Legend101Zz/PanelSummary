@@ -107,14 +107,16 @@ def test_the_23rd_request_is_refused_until_another_one_is_done_or_cancelled(monk
 
         begun = _pages_in_place_of_drawing(monkeypatch, page_that_waits)
         api, url = await _a_member_with_a_book(app)
-        async with api, _asked(api, url, range(1, 23)) as asked:
-            await _until(lambda: sum(_requests().values()) == 22 and begun())
+        async with api, _asked(api, url, [1]) as asked:
+            await _until(begun)
+            for others in (range(2, 3), range(3, 23)):  # one after the other: who runs, who is in the line, who is not
+                asked += [asyncio.create_task(api.get(f"{url}/{page}")) for page in others]
+                await _until(lambda: sum(_requests().values()) == len(asked))
             for _ in range(2):
                 answer = await api.get(f"{url}/23")
                 assert (answer.status_code, answer.json()) == TOO_MANY
 
-            running = next(one for page, one in enumerate(asked, 1) if begun()[0].endswith(f" {page}"))
-            for gone in (asked[-1], running):  # one that waits outside the line, and the one that runs
+            for gone in (asked[-1], asked[0]):  # one that waits outside the line, and the one that runs
                 gone.cancel()
                 await _until(lambda: sum(_requests().values()) == 21)
                 asked.append(asyncio.create_task(api.get(f"{url}/{30 + len(asked)}")))
