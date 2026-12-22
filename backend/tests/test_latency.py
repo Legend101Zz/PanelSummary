@@ -16,7 +16,7 @@ import fitz
 import pytest
 
 import test_generate_journey as journey
-from helpers import owner_client
+from helpers import claim_next, owner_client
 
 pytestmark = journey.pytestmark
 
@@ -53,7 +53,7 @@ def test_pages_start_in_reading_order_and_timings_are_stored(tmp_path, monkeypat
     async def scenario():
         from app.db import init_db
         from app.documents import Edition
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
         from app.main import app
 
         client_db = await init_db()
@@ -63,10 +63,10 @@ def test_pages_start_in_reading_order_and_timings_are_stored(tmp_path, monkeypat
             async with await owner_client(app) as api:
                 up = (await api.post("/upload", files={"file": ("book.pdf", pdf.read_bytes(), "application/pdf")})).json()
                 book_id = up["book"]["id"]
-                await execute(await claim_job())
+                await execute(await claim_next())
                 assert (await api.get(f"/books/{book_id}")).json()["status"] == "parsed"
                 edition_id = (await api.post(f"/books/{book_id}/editions")).json()["edition"]["id"]
-                await execute(await claim_job())
+                await execute(await claim_next())
 
                 first_attempts = [c["page"] for c in worker.calls if c["goal_type"] == "MANGA_PAGE" and c["run_id"].endswith("-a1")]
                 assert sorted(first_attempts) == [1, 2, 3, 4, 5, 6]
@@ -88,7 +88,7 @@ def test_pages_start_in_reading_order_and_timings_are_stored(tmp_path, monkeypat
                 # A resume keeps the first values.
                 worker.fail_pages.clear()
                 await api.post(f"/editions/{edition_id}/resume")
-                await execute(await claim_job())
+                await execute(await claim_next())
                 after = await Edition.get_motor_collection().find_one({"_id": raw["_id"]})
                 assert after["timings"] == t
                 assert after["status"] == "complete"

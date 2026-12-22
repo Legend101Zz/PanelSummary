@@ -22,7 +22,7 @@ import pytest
 from fastapi import Request
 
 from test_generate_journey import MONGO_URL, TOKEN, FakeWorker, _free_port, _make_pdf, _mongo_up, _serve
-from helpers import owner_client
+from helpers import claim_next, owner_client
 
 pytestmark = pytest.mark.skipif(not _mongo_up(), reason="no MongoDB for the provider-stop test")
 
@@ -106,7 +106,7 @@ async def _scenario(tmp_path, monkeypatch, worker: RefusingWorker, body, *, conc
     db_module._client = None
     try:
         from app.db import init_db
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
         from app.main import app
 
         client_db = await init_db()
@@ -116,11 +116,11 @@ async def _scenario(tmp_path, monkeypatch, worker: RefusingWorker, body, *, conc
             async with await owner_client(app) as api:
                 up = (await api.post("/upload", files={"file": ("book.pdf", pdf.read_bytes(), "application/pdf")})).json()
                 book_id = up["book"]["id"]
-                await execute(await claim_job())  # parse
+                await execute(await claim_next())  # parse
                 edition_id = (await api.post(f"/books/{book_id}/editions")).json()["edition"]["id"]
 
                 async def run_next_job():
-                    job = await claim_job()
+                    job = await claim_next()
                     assert job is not None and job.kind == "generate"
                     await execute(job)
                     return job

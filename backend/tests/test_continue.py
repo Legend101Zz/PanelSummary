@@ -10,6 +10,7 @@ import pytest
 from fastapi import Request
 
 import test_generate_journey as journey
+from helpers import claim_next
 from test_generate_journey import _drive, _run, _mongo_up
 
 pytestmark = pytest.mark.skipif(not _mongo_up(), reason="no MongoDB for the continue tests")
@@ -306,7 +307,7 @@ def test_a_failed_continuation_can_be_resumed_with_the_same_prior(tmp_path, monk
     monkeypatch.setattr(journey, "FakeWorker", ContinueWorker)
 
     async def scenario(api, worker, book):
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         bid = book["id"]
         part1 = await _drive(api, bid, {"section_ids": ["s1"]})
@@ -320,7 +321,7 @@ def test_a_failed_continuation_can_be_resumed_with_the_same_prior(tmp_path, monk
         worker.fail_understanding = False
         resumed = await api.post(f"/editions/{part2}/resume")
         assert resumed.status_code == 200  # no 422: the scope overlaps nothing, and the edition's own scope is not a repeat
-        await execute(await claim_job())
+        await execute(await claim_next())
         done = (await api.get(f"/editions/{part2}")).json()
         assert done["status"] == "complete"
         # The understanding ran again with the same prior (version 1 of part 1) and the same scope.

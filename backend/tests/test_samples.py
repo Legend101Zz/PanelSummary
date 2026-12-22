@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from test_preflight import _env, needs_mongo
-from helpers import api_client, make_user, owner_client, sign_in
+from helpers import api_client, claim_next, make_user, owner_client, sign_in
 
 SAMPLE_DIR = Path(__file__).resolve().parents[1] / "samples" / "andersen"
 SECRET_PATTERNS = [
@@ -513,13 +513,12 @@ def test_seeder_makes_every_state_and_leaves_no_job_for_the_runner(tmp_path, mon
 
     async def scenario():
         from app.db import init_db
-        from app.jobs.runner import claim_job
         from app.main import app
 
         client_db = await init_db()
         try:
             # the runner finds nothing to claim: every active job holds a lease that never ends
-            assert await claim_job() is None
+            assert await claim_next() is None
             # the seeder wrote Sample Owner (a fixed id, the site owner here) and gave every book to that person
             from app.access import is_site_owner
             from app.documents import User

@@ -12,7 +12,7 @@ from datetime import timedelta
 import fitz
 import pytest
 
-from helpers import api_client, make_user, owner_client, run_scenario, sign_in, untitled_pdf
+from helpers import api_client, claim_next, make_user, owner_client, run_scenario, sign_in, untitled_pdf
 from test_preflight import needs_mongo
 
 OWNER = "owner@example.test"
@@ -853,7 +853,7 @@ def test_others_never_see_a_title_made_from_a_file_name(monkeypatch, tmp_path, u
     async def scenario():
         from app import samples
         from app.documents import Edition, EditionArtifact, LibraryBook
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
         from app.main import app
 
         site_owner = await make_user("owner")
@@ -870,7 +870,7 @@ def test_others_never_see_a_title_made_from_a_file_name(monkeypatch, tmp_path, u
                 assert answer["book"]["title"] == FROM_FILE_NAME  # the uploader's own answer
                 books[state] = answer["book"]["id"]
                 if state != "not read yet":
-                    await execute(await claim_job())
+                    await execute(await claim_next())
         statuses = [(await LibraryBook.get(book_id)).status for book_id in books.values()]
         assert statuses == ["failed", "parsed", "uploaded"]
 

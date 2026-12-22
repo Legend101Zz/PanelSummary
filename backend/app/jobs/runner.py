@@ -2,6 +2,7 @@
 
 - Jobs are claimed atomically (queued, or running with an expired lease — the
   previous runner died), so a crash resumes instead of losing work.
+- Each lane has its own slots (app/lanes.py).
 - A heartbeat extends the lease and watches ``cancel_requested``.
 - Each job kind is idempotent at its own granularity (see parse.py and
   generate.py), so a resumed job never repeats accepted work or its charges.
@@ -22,6 +23,7 @@ from pymongo import ReturnDocument
 from app.db import init_db
 from app.deletion import sweep_leftovers
 from app.documents import Edition, GenerationJob, JobEvent, RunnerHeartbeat, utcnow
+from app.lanes import SLOTS, claimable, lane_filter
 from app.settings import get_settings
 
 logger = logging.getLogger("panelsummary.runner")
@@ -75,15 +77,16 @@ class JobContext:
             raise JobCancelled()
 
 
-async def claim_job() -> GenerationJob | None:
-    """The oldest job this runner may work on: queued, or left running by a runner that died. Only the owner's
-    lane, and jobs from before lanes (no lane: the site owner's, or the reading of a PDF, which calls no model).
-    A member's run stays queued."""
+async def claim_job(lane: str) -> GenerationJob | None:
+    """The oldest job of a lane that this runner may work on: queued, or left running by a runner that died.
+    None also when the lane has to wait (``lanes.claimable``)."""
+    if not await claimable(lane):
+        return None
     settings = get_settings()
     now = utcnow()
     raw = await GenerationJob.get_motor_collection().find_one_and_update(
         {
-            "lane": {"$in": [None, "owner"]},  # None also matches a row without the field
+            **lane_filter(lane),
             "$or": [
                 {"status": "queued"},
                 {"status": "running", "lease_expires_at": {"$lt": now}},
@@ -223,18 +226,28 @@ async def execute(job: GenerationJob) -> None:
     await finish(job.id, *outcome)
 
 
+async def fill_slots(running: dict[asyncio.Task, str]) -> bool:
+    """One turn of the runner: forget the jobs that ended and fill the free slots of every lane. ``running`` holds
+    the lane of each job at work. True when it claimed something."""
+    for task in [task for task in running if task.done()]:
+        del running[task]
+    claimed = False
+    for lane, slots in SLOTS.items():
+        while sum(1 for name in running.values() if name == lane) < slots:
+            job = await claim_job(lane)
+            if job is None:
+                break
+            running[asyncio.create_task(execute(job))] = lane
+            claimed = True
+    return claimed
+
+
 async def run_forever() -> None:
     settings = get_settings()
     await init_db()
     logger.info("job runner %s started", RUNNER_ID)
-    running: set[asyncio.Task] = set()
-    max_parallel_jobs = 2
+    running: dict[asyncio.Task, str] = {}
     while True:
         await beat_runner()
-        running = {task for task in running if not task.done()}
-        if len(running) < max_parallel_jobs:
-            job = await claim_job()
-            if job is not None:
-                running.add(asyncio.create_task(execute(job)))
-                continue
-        await asyncio.sleep(settings.job_poll_seconds)
+        if not await fill_slots(running):
+            await asyncio.sleep(settings.job_poll_seconds)

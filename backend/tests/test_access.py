@@ -278,33 +278,6 @@ def test_a_members_run_is_never_in_the_owner_lane(monkeypatch, tmp_path):
 
 
 @needs_mongo
-def test_the_runner_leaves_a_free_job_alone(monkeypatch, tmp_path):
-    async def scenario():
-        from app.documents import GenerationJob, utcnow
-        from app.jobs.runner import claim_job
-
-        def job(lane, **fields):
-            return GenerationJob(kind="generate", book_id="0" * 24, lane=lane, **fields)
-
-        now = utcnow()
-        waiting = job("free", created_at=now - timedelta(minutes=5))
-        left_running = job("free", status="running", lease_expires_at=now - timedelta(minutes=1), created_at=now - timedelta(minutes=4))
-        await waiting.insert()
-        await left_running.insert()
-        assert await claim_job() is None
-        # the owner's lane, and a job from before lanes existed, are taken, though the free ones are older
-        owners, old = job("owner", created_at=now - timedelta(minutes=2)), job(None, created_at=now - timedelta(minutes=1))
-        await owners.insert()
-        await old.insert()
-        assert [(await claim_job()).id for _ in range(2)] == [owners.id, old.id]
-        assert await claim_job() is None
-        assert [(await GenerationJob.get(j.id)).status for j in (waiting, left_running)] == ["queued", "running"]
-        assert (await GenerationJob.get(waiting.id)).attempts == 0
-
-    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access")
-
-
-@needs_mongo
 @pytest.mark.parametrize("making", ["owner", "open"])
 def test_worker_egress_is_for_the_site_owner(monkeypatch, tmp_path, making):
     from app import worker_client

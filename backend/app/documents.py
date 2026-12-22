@@ -253,6 +253,7 @@ class GenerationJob(Document):
         name = "generation_jobs"
         indexes = [
             pymongo.IndexModel([("status", 1), ("created_at", 1)]),
+            pymongo.IndexModel([("lane", 1), ("status", 1), ("created_at", 1)]),
             pymongo.IndexModel([("edition_id", 1)]),
         ]
 

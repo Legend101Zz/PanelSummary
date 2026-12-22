@@ -115,3 +115,15 @@ def run_scenario(monkeypatch, tmp_path, scenario, *, prefix: str = "ps_test", **
     finally:
         get_settings.cache_clear()
         db_module.close_db()
+
+
+async def claim_next():
+    """The next job as the runner would take it: the lanes in their order, the oldest job of the first that has one."""
+    from app.jobs.runner import claim_job
+    from app.lanes import SLOTS
+
+    for lane in SLOTS:
+        job = await claim_job(lane)
+        if job is not None:
+            return job
+    return None
