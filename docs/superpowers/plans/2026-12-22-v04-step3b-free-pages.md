@@ -53,11 +53,11 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
   - `Lane = Literal["owner", "free", "own_key"]`
   - `SLOTS: dict[str, int] = {"owner": 2, "parse": 2, "own_key": 2, "free": 1}`; the order is the claim order.
   - `lane_filter(name: str) -> dict`: `parse` is `{"kind": "parse"}`; `owner` is a generate job whose lane is `owner` or `None`; the others match their lane.
-  - `async claimable(name: str) -> bool`: always true, except `free`: false while any generate job of the owner lane is `queued` or `running`.
+  - `async claimable(name: str) -> bool`: always true, except `free`: false while any generate job of the owner lane is `queued` or `running`, and false while the setting `making` is not `open`. The runner reads the same `MAKING` as the API, so that closing making also stops new free runs; the waiting ones keep their place.
   - `async queue_ahead(job: GenerationJob) -> Optional[int]`: `None` unless the job is `queued`; else the number of running or earlier queued jobs of its lane, plus, for `free`, the owner's queued and running generate jobs.
 - Changes: `claim_job(lane: str) -> GenerationJob | None`; `run_forever` keeps `running: dict[asyncio.Task, str]` and fills each lane up to its slots on every turn.
 
-- [ ] **Step 1: Write failing tests**: the owner's job is claimed before an older free one; two owner jobs, one free, two own-key and two parse jobs can run at once and a third of each waits; a free job waits while an owner job is queued or running, and is claimed on the next turn after it ends; a job whose lease has run out is claimed again in its own lane; `queue_ahead` is 2, 1, 0 for three free jobs and counts the owner's; a parse job is claimed while every drawing slot is taken.
+- [ ] **Step 1: Write failing tests**: the owner's job is claimed before an older free one; two owner jobs, one free, two own-key and two parse jobs can run at once and a third of each waits; a free job waits while an owner job is queued or running, and is claimed on the next turn after it ends; a job whose lease has run out is claimed again in its own lane; a waiting free job is not claimed while `MAKING` is `owner`, and is claimed after it is `open` again; `queue_ahead` is 2, 1, 0 for three free jobs and counts the owner's; a parse job is claimed while every drawing slot is taken.
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement.** Take the turn of `run_forever` out as `async fill_slots(running) -> bool` (true when it claimed something) so that the tests run it without the endless loop. Replace the step 3a test `test_the_runner_leaves_a_free_job_alone`.
 - [ ] **Step 4: Run the backend suite.** Expected: PASS.
@@ -71,13 +71,13 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
 
 **Interfaces:**
 - Produces (settings): `free_pages_per_account: int = 10`, `free_runs_per_day: int = 1`, `free_daily_usd: float = 10.0`. `free_daily_usd = 0` closes the free lane.
-- Produces (documents): `SpendDay` (collection `free_spend_days`): `id: str` (UTC day), `runs: dict[str, RunSpend]` with `RunSpend {estimate: float, spent: float, open: bool}` by edition id. `User.free_run_day: Optional[str] = None`, `User.free_runs_that_day: int = 0`.
+- Produces (documents): `SpendDay` (collection `free_spend_days`): `id: str` (UTC day), `runs: dict[str, RunSpend]` with `RunSpend {estimate: float, spent: float, open: bool}` by edition id. `FreeStart` (collection `free_starts`): `id: str` (`accounts.google_id_code(google_sub)`, or the user id when the row has no Google id, then `:` and the UTC day), `count: int`, `expires_at: datetime` two days after that day began, with a TTL index. It is not on the user row on purpose: deleting the account and signing in again must not open a second start, or a loop of start, delete and sign in uses up the day's budget. `delete_account` leaves it alone.
 - Produces (`app/preflight.py`): `high_cost(source_words: int, pages: int, *, reading: bool = True) -> float`: `(COST_PER_KWORD * kwords if reading else 0) + COST_PER_PAGE * pages`, times `COST_HIGH_FACTOR`. `estimate()` uses it for its high end; no number it returns changes.
 - Produces (`app/free_pages.py`):
   - `utc_day(now) -> str`, `next_reset(now) -> datetime` (the next 00:00 UTC)
   - `pages_left(user: User) -> int` (never below 0)
   - `class Refusal(Exception)`: `code: str`, `message: str`, `resets_at: Optional[datetime]`
-  - `async take_start(user_id: str, now) -> None` and `async give_start_back(user_id: str, day: str) -> None`
+  - `async take_start(user: User, now) -> None` and `async give_start_back(user: User, day: str) -> None`
   - `async hold(edition_id: str, usd: float, now) -> bool`: opens or reopens the run in today's row, only when `committed + usd <= free_daily_usd`. For a run that is there already, its earlier spending stays and the hold is `spent + usd`.
   - `async spend(edition_id: str, usd: float, now) -> float`: adds to today's row (made when missing) and answers the day's recorded total.
   - `async settle(edition_id: str) -> None`: closes the run in every row where it is open.
@@ -100,6 +100,7 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
   - `test_spending_more_than_the_hold_counts`: hold 0.60, spend 0.80: committed 0.80.
   - `test_a_run_over_midnight`: hold at 23:50, spend 0.2 at 23:58 and 0.3 at 00:05: the first day has 0.2, the second 0.3.
   - `test_one_start_a_day`: two `take_start` at once: one works, the other is `FREE_RUN_TODAY` with `resets_at` at the next 00:00 UTC; `give_start_back` opens it again; the next day works.
+  - `test_a_new_account_of_the_same_google_id_gets_no_second_start`: start, delete the account, sign in again with the same Google id: `FREE_RUN_TODAY`; the row holds no email, name, handle or user id.
   - `test_a_zero_budget_closes_the_lane`, `test_pages_left_is_never_negative`, `test_high_cost_equals_the_estimate`.
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement.** `hold` makes today's row with an upsert of an empty one first, then does one `update_one` whose filter is an `$expr`: the sum over `$objectToArray: "$runs"` of `cond(open, max(estimate, spent), spent)`, leaving out this run, plus the new hold, is at most the cap. Money is compared after rounding to 6 places.
@@ -217,6 +218,7 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
 | Who pays | Draw with **Free pages, {left} of {limit} left** · Change in Settings (the link only with `ownKey` on) |
 | Who pays, site owner | Draw with **PanelSummary's key** |
 | Waiting | **In line: {n} books ahead of yours.** · **In line: 1 book ahead of yours.** · **In line. Yours is next.** and "You can close this page. Your place is kept." |
+| Waiting while making is closed | **Making new manga is closed right now.** and "You can close this page. Your place is kept." |
 | Out of pages | OUT OF INK! · **You used your 10 free pages.** · with `ownKey`: Add your own key to keep drawing. |
 | Out of pages in a run | **Your free pages ran out after page {p}.** · The {p} pages drawn so far stay. The other {q} wait. |
 | Day's budget used | OUT OF INK! · **Free pages are used up for today.** · They come back {backAt}. · You still have {n} free pages. We share a daily limit across everyone, and today's is gone. |
@@ -245,6 +247,7 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
   - Settings, "Model and key": the meter, "Free pages are drawn with our key." and, with `ownKey` on, "When they run out, add your own key to keep drawing."
   - The shelf: a queued run's spine says "In line"; a stopped free run's volume says why in one line, with no "MiniMax", and offers "Resume drawing" only when the server would accept it, else "Book page"; a member with books has the heading "My shelf" and "Add a book".
   - Upload: 429, 503 and 403 show the server's sentence with no "Try another PDF" after it.
+  - The site owner has "Stop drawing" on the page of a member's book that is waiting or being drawn (the API allows it since step 3a), and no other making control there.
   - The reader's stopped page uses the same words as the book page.
   - The guest's rail and phone tab have "Make your own manga"; pressed as a guest it opens `/upload`, which asks to sign in and comes back to `/upload`.
 - [ ] **Step 2: Run them.** Expected: FAIL.
@@ -259,11 +262,11 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
 - Create: `docs/v0.4/STEP3-GO-LIVE.md`
 
 **Interfaces:**
-- Produces: fixture states `free-ready`, `free-queued`, `free-out`, `free-out-mid`, `free-day` for the sample writer; `signInAs(context, "writer")`; `./start.sh` starts a local stack with `MAKING=open`.
+- Produces: fixture states `free-ready`, `free-queued`, `free-out`, `free-out-mid`, `free-day` for the sample writer; `signInAs(context, "writer")`; `./start.sh` starts a local stack with `MAKING=open`. The README's `MAKING` row no longer says that members' drawing waits. Also in the go-live notes: the live MongoDB is 6.0 or newer (the two unique indexes of Task 3 use `$in` in a partial filter).
 
-- [ ] **Step 1: Privacy.** Change, and pin in the test: the "free-page counter that nothing uses yet" becomes `how many free pages you used, the day you last started a free manga and how many books you added that day`; "Today only the site owner can add books and make manga." goes; the MiniMax paragraph says `When you make a manga, PanelSummary sends the text of your book and pictures of its drawn pages to MiniMax.` and keeps `It never gets your name, email address or anything else from your Google account.`; a sentence for the day's list: `For each day we also keep how much each free manga cost us, by the manga's number, not by your name.` The review checks every sentence against the code.
+- [ ] **Step 1: Privacy.** Change, and pin in the test: the sentence that the count of free pages is zero for everyone for now becomes `how many free pages you used, the last day you added books and how many you added that day`; a sentence for the daily start: `On a day you start a free manga, we also keep the one-way code made from your Google account id with that date, for up to three days, so that a new account does not get a second one that day.` (read the TTL in the code before you pin the number); "Today only the site owner can add books and make manga." goes; the MiniMax paragraph says `When you make a manga, PanelSummary sends the text of your book and pictures of its drawn pages to MiniMax.` and keeps `It never gets your name, email address or anything else from your Google account.`; a sentence for the day's list: `For each day we also keep how much each free manga cost us, by the manga's number, not by your name.` The review checks every sentence against the code.
 - [ ] **Step 2: The whole journey on the replay worker.** As the sample writer: add a PDF, see the estimate, press Generate, watch it wait behind an owner's run, get a manga of 10 pages, see 0 of 10 left, try another book, see OUT OF INK. Take pictures at 390 px and 1440 px for the owner.
-- [ ] **Step 3: The go-live notes.** The settings and their defaults (`MAKING`, `FREE_PAGES_PER_ACCOUNT`, `FREE_RUNS_PER_DAY`, `FREE_DAILY_USD`, `UPLOADS_PER_DAY`, `MIN_FREE_DISK_GB`), which of the two services reads each one, the check `python -m app.migrate step3` before the new release starts, the order (deploy with `MAKING=owner`, check, the owner has changed the MiniMax key, then `MAKING=open`), and how to close making at once (`MAKING=owner`, or `FREE_DAILY_USD=0`, and a restart).
+- [ ] **Step 3: The go-live notes.** The settings and their defaults (`MAKING`, `FREE_PAGES_PER_ACCOUNT`, `FREE_RUNS_PER_DAY`, `FREE_DAILY_USD`, `UPLOADS_PER_DAY`, `MIN_FREE_DISK_GB`), which of the two services reads each one (`MAKING` is read by both from now on, and must be the same in both), the check `python -m app.migrate step3` before the new release starts, the order (deploy with `MAKING=owner`, check, the owner has changed the MiniMax key, then `MAKING=open`), and how to close making at once (`MAKING=owner`, or `FREE_DAILY_USD=0`, and a restart).
 - [ ] **Step 4: Run** every suite and the full look set. Expected: all pass.
 - [ ] **Step 5: Commit** `docs: the Privacy page, the fixtures and the go-live notes for free pages`.
 
