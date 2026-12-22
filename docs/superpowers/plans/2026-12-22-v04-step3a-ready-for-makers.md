@@ -35,7 +35,7 @@ These hold for all four plans.
 
 - "Processed" means the book has at least one edition with reading notes (an `EditionArtifact`). A book that was only uploaded, or whose PDF could not be read, is deleted with the account as before: it holds no result to reuse.
 - Kept books leave `library_books`. A `None` owner already means "the site owner's private book", and two kept copies of one PDF would break the unique index on `(owner_id, pdf_hash)`.
-- A kept book row holds no title and no file name: a title can come from the file name, and a file name can name a person.
+- A kept book holds no file name: a file name can name a person. The book's own title stays in its text, the notes and the pages: it comes from inside the PDF, never from the file name (`pdf_source.py` reads a file named by its hash).
 - The site owner may read, hide and stop a member's manga, and may not start a paid run on it. That keeps "whose money" answerable from the book alone.
 - An upload limit per person and a free-disk floor protect the server, because kept PDFs are never removed by a member.
 
@@ -184,7 +184,7 @@ deleteBody   This deletes your account: your name, handle, email address, photo 
 
 ```
 In Settings, under Account, press "Delete account…" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that we never started to turn into manga are deleted too, with their PDF file, unless someone else added the very same file.
-Books that we did start to turn into manga stay, with no owner: the PDF file, its text, our reading notes and the drawn pages. The file name and the title you saw are removed. Nobody can open these books on the site. We keep them so that later the same PDF does not have to be read and drawn again.
+Books that we did start to turn into manga stay, with no owner: the PDF file, its text, our reading notes and the drawn pages. Your account and the name of the file you uploaded are removed from them. Nobody can open these books on the site. We keep them so that later the same PDF does not have to be read and drawn again.
 We also keep a one-way code made from your Google account id, with the number of free pages you used, so that a new account does not get new free pages. The code can't be turned back into the id.
 Backups that still hold your account are gone within 7 days, and server logs within 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.
 ```
@@ -231,7 +231,7 @@ Backups that still hold your account are gone within 7 days, and server logs wit
 
 **Interfaces:**
 - Produces (`lib/me.tsx`): `isSiteOwner(me: MeData): boolean` (`me.user?.role === "owner"`); `MeData.making: "owner" | "open"`.
-- Produces (`lib/api.ts`): `READ_LIMIT_MS = 20_000`, `WRITE_LIMIT_MS = 30_000`; `request` ends with `ApiError(<offline sentence>, 0)` when the limit passes. The upload keeps no limit.
+- Produces (`lib/api.ts`): `READ_LIMIT_MS = 20_000`, `WRITE_LIMIT_MS = 30_000`; `request` ends with `ApiError(<offline sentence>, 0)` when the limit passes. The upload keeps no limit, and deleting the account waits 120 seconds: it can have many books to go through.
 - Produces (`useSample.ts`): `sampleMode(siteOwner: boolean, ids)`; `sampleModeFor(meStatus, siteOwner, ids)`.
 - Produces (`ContentsAbout`): `canSeeSource: boolean` is required.
 
@@ -249,7 +249,7 @@ Backups that still hold your account are gone within 7 days, and server logs wit
 
 ### Task 8: Take a book off your shelf
 
-Built only when the owner has said yes to it (question 2 of the step 3 summary). It uses `let_go` of Task 4.
+The owner said yes to this on 2026-12-23. It uses `let_go` of Task 4.
 
 **Files:**
 - Modify: `backend/app/api/library.py`, `backend/tests/test_kept_books.py`, `backend/tests/test_access_matrix.py`, `frontend/lib/api.ts`, `frontend/lib/words.ts`, `frontend/app/(app)/books/[id]/page.tsx`
