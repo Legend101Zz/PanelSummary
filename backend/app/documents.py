@@ -36,6 +36,7 @@ def as_utc(moment: datetime) -> datetime:
 
 
 BookStatus = Literal["uploaded", "parsing", "parsed", "failed"]
+Lane = Literal["owner", "free", "own_key"]  # who a run is for; each has its own slots (app/lanes.py)
 EditionStatus = Literal[
     "queued",
     "understanding",
@@ -149,7 +150,7 @@ class Edition(Document):
     # the pause between a stop and a resume does not count. 0 = not recorded (older editions).
     active_seconds: float = 0.0
     # Which lane the run was made in, and the user id of the person who started it (None = before accounts).
-    lane: Optional[str] = None
+    lane: Optional[Lane] = None
     started_by: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
@@ -239,7 +240,7 @@ class GenerationJob(Document):
     message: str = "Queued"
     error: Optional[str] = None
     cancel_requested: bool = False
-    lane: Optional[str] = None
+    lane: Optional[Lane] = None
     started_by: Optional[str] = None
     lease_owner: Optional[str] = None
     lease_expires_at: Optional[datetime] = None

@@ -6,12 +6,10 @@ is the owner's. Reading a PDF calls no model and has a lane of its own.
 
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Optional
 
-from app.documents import GenerationJob
+from app.documents import GenerationJob, Lane, utcnow
 from app.settings import get_settings
-
-Lane = Literal["owner", "free", "own_key"]
 
 SLOTS: dict[str, int] = {"owner": 2, "parse": 2, "own_key": 2, "free": 1}
 """How many jobs of each lane run at once. The order is the order the lanes are claimed in. The slots are counted by
@@ -24,19 +22,21 @@ def lane_filter(name: str) -> dict:
         return {"kind": "parse"}
     if name == "owner":
         return {"kind": "generate", "lane": {"$in": ["owner", None]}}  # None also matches a row without the field
-    return {"lane": name}
+    return {"kind": "generate", "lane": name}
 
 
-async def claimable(name: str) -> bool:
+async def claimable(name: str, runner_id: Optional[str] = None) -> bool:
     """Whether a job of the lane may be claimed now. A free run waits while the owner has a run queued or running,
-    and while making is not open. A waiting one is left as it is: nothing is written to it (``runner.claim_job`` still
+    while making is not open, and while another runner than ``runner_id`` holds a free run with a good lease (the
+    runner before a restart). A waiting one is left as it is: nothing is written to it (``runner.claim_job`` still
     takes one that its person has stopped, to end it)."""
     if name != "free":
         return True
     if get_settings().making != "open":
         return False
     owners = {**lane_filter("owner"), "status": {"$in": ["queued", "running"]}}
-    return not await GenerationJob.get_motor_collection().count_documents(owners, limit=1)
+    elsewhere = {**lane_filter("free"), "status": "running", "lease_expires_at": {"$gte": utcnow()}, "lease_owner": {"$ne": runner_id}}
+    return not await GenerationJob.get_motor_collection().count_documents({"$or": [owners, elsewhere]}, limit=1)
 
 
 async def queue_ahead(job: GenerationJob) -> Optional[int]:
