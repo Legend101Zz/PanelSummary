@@ -5,6 +5,7 @@ Needs a MongoDB at $TEST_MONGODB_URL (throwaway database); skipped if none is re
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import pytest
@@ -877,5 +878,123 @@ def test_after_the_person_is_gone_no_session_signs_in(monkeypatch, tmp_path):
             answer = await api.get("/auth/me")
             assert answer.status_code == 200 and answer.json()["user"] is None
             assert (await api.post("/auth/delete", json={"handle": "sample"})).status_code == 401
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+class _Stopped(Exception):
+    pass
+
+
+def _stop_before_write(patched, number: int) -> list:
+    """The ``number``-th write of a deletion, to the database or to the PDF folder, raises instead."""
+    from app import documents
+    from app.settings import get_settings
+
+    writes: list = []
+
+    def stopping(real, what):
+        def call(*args, **kwargs):
+            writes.append(what)
+            if len(writes) == number:
+                raise _Stopped(what)
+            return real(*args, **kwargs)
+
+        return call
+
+    for name in ("LibraryBook", "KeptBook", "Edition", "EditionPage", "EditionArtifact", "BookUnderstanding", "BookSource",
+                 "GenerationJob", "Session", "User", "FreePagesRecord"):
+        rows = getattr(documents, name).get_motor_collection()
+        for method in ("delete_one", "delete_many", "update_one", "update_many", "find_one_and_delete"):
+            patched.setattr(rows, method, stopping(getattr(rows, method), f"{name}.{method}"))
+    pdfs, path_type = get_settings().pdf_dir, type(get_settings().pdf_dir)
+    for method in ("rename", "unlink"):
+        real = getattr(path_type, method)
+
+        def of_the_folder(path, *args, _real=real, _method=method, **kwargs):
+            if path.parent == pdfs:
+                return stopping(_real, f"file.{_method}")(path, *args, **kwargs)
+            return _real(path, *args, **kwargs)
+
+        patched.setattr(path_type, method, of_the_folder)
+    return writes
+
+
+@needs_mongo
+def test_a_deletion_stopped_before_any_write_leaves_the_book_or_no_file(monkeypatch, tmp_path):
+    async def scenario():
+        from app.deletion import delete_account
+        from app.documents import LibraryBook, User
+        from app.settings import get_settings
+
+        pdfs, stopped_at = get_settings().pdf_dir, []
+        for number in range(1, 100):
+            me = await make_user("member", handle=f"reader{number}", email=f"reader{number}@example.test",
+                                 google_sub=f"sub-{number}", free_pages_used=1)
+            book, *_ = await _full_book(me, read=False)
+            with monkeypatch.context() as patched:
+                writes = _stop_before_write(patched, number)
+                try:
+                    await delete_account(me)
+                except _Stopped:
+                    stopped_at.append(writes[-1])
+                else:
+                    break
+            files = [path.name for path in pdfs.iterdir()]
+            assert await LibraryBook.get(book.id) is not None or not files, (stopped_at[-1], files)
+            if await User.get(me.id) is not None:  # they press Delete again
+                await delete_account(me)
+                assert list(pdfs.iterdir()) == [], stopped_at[-1]
+                assert await LibraryBook.get(book.id) is None
+        assert {"file.rename", "file.unlink", "LibraryBook.delete_one", "User.find_one_and_delete"} <= set(stopped_at)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("order", ["the first, then the second", "the second, then the first", "both at once"])
+def test_two_people_with_one_pdf_delete_their_books(monkeypatch, tmp_path, order):
+    async def scenario():
+        from app.deletion import delete_book
+        from app.settings import get_settings
+
+        pdfs = get_settings().pdf_dir
+        first = await make_user("member")
+        second = await make_user("member", email="other@example.test", handle="other")
+        for round_ in range(10 if order == "both at once" else 1):
+            shared = f"{round_:064x}"
+            one, *_ = await _full_book(first, pdf_hash=shared, read=False)
+            two, *_ = await _full_book(second, pdf_hash=shared, read=False)
+            other, *_ = await _full_book(first, pdf_hash=f"{round_ + 100:064x}", read=False)  # nobody deletes it
+            if order == "both at once":
+                await asyncio.gather(delete_book(one), delete_book(two))
+            else:
+                books = [one, two] if order.startswith("the first") else [two, one]
+                await delete_book(books[0])
+                assert (pdfs / f"{shared}.pdf").is_file()  # the other one's
+                await delete_book(books[1])
+            assert not list(pdfs.glob(f"{shared}*")), round_
+            assert (pdfs / f"{other.pdf_hash}.pdf").is_file()
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_file_set_aside_by_a_stopped_deletion_goes_back_when_somebody_else_holds_it(monkeypatch, tmp_path):
+    async def scenario():
+        from app.deletion import delete_book
+        from app.settings import get_settings
+
+        pdfs, shared = get_settings().pdf_dir, "e" * 64
+        leaving = await make_user("member")
+        staying = await make_user("member", email="other@example.test", handle="other")
+        mine, *_ = await _full_book(leaving, pdf_hash=shared, read=False)
+        theirs, *_ = await _full_book(staying, pdf_hash=shared, read=False)
+        (pdfs / f"{shared}.pdf").rename(pdfs / f"{shared}.pdf.{'0' * 32}.gone")
+        await delete_book(mine)
+        assert [path.name for path in pdfs.iterdir()] == [f"{shared}.pdf"]
+        (pdfs / f"{shared}.pdf.{'1' * 32}.gone").write_bytes(b"left over")  # a second copy, beside the file
+        await delete_book(theirs)
+        assert list(pdfs.iterdir()) == []
 
     _run(monkeypatch, tmp_path, scenario)

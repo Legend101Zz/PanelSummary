@@ -21,7 +21,7 @@ from bson import ObjectId
 from pymongo import ReturnDocument
 
 from app.db import init_db
-from app.deletion import sweep_leftovers, sweep_storage
+from app.deletion import let_go_books_of_missing_owners, sweep_leftovers
 from app.documents import Edition, GenerationJob, JobEvent, RunnerHeartbeat, utcnow
 from app.settings import get_settings
 
@@ -29,7 +29,7 @@ logger = logging.getLogger("panelsummary.runner")
 
 RUNNER_ID = f"{socket.gethostname()}:{os.getpid()}"
 MAX_EVENTS = 200
-SWEEP_EVERY_S = 24 * 60 * 60
+OWNER_CHECK_EVERY_S = 24 * 60 * 60
 
 
 class JobCancelled(Exception):
@@ -225,12 +225,12 @@ async def execute(job: GenerationJob) -> None:
     await finish(job.id, *outcome)
 
 
-async def sweep() -> None:
+async def check_owners() -> None:
     """Never stops the runner. The log gets the kind of an error only: its text can name a file."""
     try:
-        await sweep_storage()
+        await let_go_books_of_missing_owners()
     except Exception as error:  # noqa: BLE001
-        logger.warning("the sweep failed: %s", type(error).__name__)
+        logger.warning("the look for missing owners failed: %s", type(error).__name__)
 
 
 async def run_forever() -> None:
@@ -239,12 +239,12 @@ async def run_forever() -> None:
     logger.info("job runner %s started", RUNNER_ID)
     running: set[asyncio.Task] = set()
     max_parallel_jobs = 2
-    next_sweep = time.monotonic()
+    next_check = time.monotonic()
     while True:
         await beat_runner()
-        if time.monotonic() >= next_sweep:
-            next_sweep = time.monotonic() + SWEEP_EVERY_S
-            await sweep()
+        if time.monotonic() >= next_check:
+            next_check = time.monotonic() + OWNER_CHECK_EVERY_S
+            await check_owners()
         running = {task for task in running if not task.done()}
         if len(running) < max_parallel_jobs:
             job = await claim_job()
