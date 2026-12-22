@@ -454,3 +454,17 @@ def test_a_person_with_no_google_id_leaves_no_record(monkeypatch, tmp_path):
         assert await records() == []
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_record_never_goes_down(monkeypatch, tmp_path):
+    async def scenario():
+        from app.accounts import google_id_code
+        from app.deletion import delete_account
+        from app.documents import FreePagesRecord
+
+        await FreePagesRecord(id=google_id_code("sub-reader"), pages_used=9).insert()
+        await delete_account(await make_user("member", google_sub="sub-reader", free_pages_used=7))
+        assert await records() == [{"_id": google_id_code("sub-reader"), "pages_used": 9}]
+
+    _run(monkeypatch, tmp_path, scenario)

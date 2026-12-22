@@ -365,6 +365,9 @@ async def _queue_job(edition: Edition, message: str, user: User) -> dict:
         raise HTTPException(status_code=404, detail="Edition not found") from None
     if not await _book_is_there(edition.book_id):
         await job.delete()
+        old = before["job_id"]
+        if old and not (ObjectId.is_valid(old) and await GenerationJob.get_motor_collection().count_documents({"_id": ObjectId(old)}, limit=1)):
+            before["job_id"] = None  # its row went with the book: a kept edition points at no job
         # Put the edition back as it was; it may be one that is kept without its book. The object too: approve-plan
         # looks for the row by its job_id when it puts the edition back to the review.
         await Edition.get_motor_collection().update_one({"_id": edition.id, "job_id": str(job.id)}, {"$set": before})

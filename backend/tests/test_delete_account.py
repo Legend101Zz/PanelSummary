@@ -690,3 +690,142 @@ def test_the_sample_guard_is_for_the_sample_copy_only(monkeypatch, tmp_path):
         assert await LibraryBook.get(ids["book_id"]) is not None  # the sample is untouched
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+# --- the file name never reaches the model, and a run stops at once when its account is deleted ---
+
+
+def _upload_named(api, tmp_path, *, title: str):
+    """The bytes of the journey's two-chapter PDF with this metadata title, sent under a name that names a person."""
+    import fitz
+    import test_generate_journey as journey
+
+    plain, titled = tmp_path / "plain.pdf", tmp_path / "titled.pdf"
+    journey._make_pdf(plain)
+    doc = fitz.open(plain)
+    doc.set_metadata({"title": title})
+    doc.save(titled)
+    doc.close()
+    return api.post("/upload", files={"file": ("Jane_Example-diary.pdf", titled.read_bytes(), "application/pdf")})
+
+
+async def _everything_read() -> str:
+    from app.documents import BookSource, BookUnderstanding, Edition, EditionArtifact, EditionPage
+
+    rows = []
+    for model in (BookSource, Edition, EditionArtifact, BookUnderstanding, EditionPage):
+        rows += await model.get_motor_collection().find().to_list(None)
+    return repr(rows)
+
+
+def _named_book_is_generated_and_let_go(monkeypatch, tmp_path, *, title: str, stored_title: str | None = None):
+    """A real parse of the named PDF, a run with the fake worker, then the account is deleted. ``stored_title`` is put
+    on the parsed source first, as an earlier parser left it."""
+    import test_generate_journey as journey
+
+    async def scenario(api, worker, _):
+        from app import deletion
+        from app.documents import BookSource, KeptBook, LibraryBook, User
+        from app.jobs.runner import claim_job, execute
+
+        uploaded = await _upload_named(api, tmp_path, title=title)
+        book_id = uploaded.json()["book"]["id"]
+        await execute(await claim_job())  # the real parser
+        source = await BookSource.find_one(BookSource.book_id == book_id)
+        if stored_title is not None:  # that parser left the title made from the file name on the book row
+            await LibraryBook.get_motor_collection().update_many({}, {"$set": {"title": "Jane Example diary"}})
+            await BookSource.get_motor_collection().update_one({"_id": source.id}, {"$set": {"title": stored_title}})
+        assert (await api.post(f"/books/{book_id}/editions")).status_code == 200
+        await execute(await claim_job())
+        await deletion.delete_account(await User.find_one(User.email == "owner@example.test"))
+        assert await KeptBook.find(KeptBook.parser == source.parser).count() >= 1
+        text = await _everything_read()
+        assert "understanding" in text and "Jane" not in text
+        if stored_title is not None:
+            assert "'title': 'Untitled'" in text  # what the model was given
+
+    journey._run(tmp_path, monkeypatch, scenario)
+
+
+@needs_mongo
+def test_a_pdf_title_of_spaces_does_not_let_the_file_name_into_the_reading_notes(monkeypatch, tmp_path):
+    _named_book_is_generated_and_let_go(monkeypatch, tmp_path, title="   ")
+
+
+@needs_mongo
+def test_a_source_parsed_earlier_with_no_title_goes_to_the_model_as_untitled(monkeypatch, tmp_path):
+    _named_book_is_generated_and_let_go(monkeypatch, tmp_path, title="", stored_title="")
+
+
+def _account_deleted_during_a_run(monkeypatch, tmp_path, *, when: str, never_called: str):
+    """The account is deleted during a run: ``when`` is a step of the runner that the deletion happens after. The
+    heartbeat has not come yet, and no further call may be made."""
+    import test_generate_journey as journey
+
+    async def scenario(api, worker, book):
+        from app import deletion
+        from app.documents import Edition, EditionPage, GenerationJob, User
+        from app.jobs import generate
+        from app.jobs.runner import claim_job, execute
+
+        async def leave():
+            await deletion.delete_account(await User.find_one(User.email == "owner@example.test"))
+
+        real_store, real_run_goal = generate.store_understanding, generate.run_goal
+
+        async def store_then_leave(*args, **kwargs):
+            stored = await real_store(*args, **kwargs)
+            await leave()
+            return stored
+
+        async def run_goal_then_leave(goal_type, *args, **kwargs):
+            answer = await real_run_goal(goal_type, *args, **kwargs)
+            if goal_type == "ADAPTATION_PLAN":
+                await leave()
+            return answer
+
+        if when == "understanding stored":
+            monkeypatch.setattr(generate, "store_understanding", store_then_leave)
+        else:
+            monkeypatch.setattr(generate, "run_goal", run_goal_then_leave)
+        assert (await api.post(f"/books/{book['id']}/editions")).status_code == 200
+        await execute(await claim_job())
+        assert never_called not in [call["goal_type"] for call in worker.calls]
+        [edition] = await Edition.find_all().to_list()
+        assert edition.status == "cancelled"  # not left at work by the runner's own last write
+        assert await EditionPage.find(EditionPage.status == "drawing").count() == 0
+        assert await GenerationJob.find_all().count() == 0
+
+    journey._run(tmp_path, monkeypatch, scenario)
+
+
+@needs_mongo
+def test_no_plan_is_asked_for_once_the_account_is_deleted(monkeypatch, tmp_path):
+    _account_deleted_during_a_run(monkeypatch, tmp_path, when="understanding stored", never_called="ADAPTATION_PLAN")
+
+
+@needs_mongo
+def test_no_page_is_asked_for_once_the_account_is_deleted(monkeypatch, tmp_path):
+    _account_deleted_during_a_run(monkeypatch, tmp_path, when="plan made", never_called="MANGA_PAGE")
+
+
+@needs_mongo
+def test_a_session_made_while_the_account_is_deleted_goes_too(monkeypatch, tmp_path):
+    async def scenario():
+        from app import deletion
+        from app.documents import Session
+
+        me = await make_user("member")
+        real = deletion._record_free_pages
+        made = []
+
+        async def sign_in_late(*args):
+            await real(*args)
+            if not made:  # the sessions are gone already, the user row is not
+                made.append(await sign_in(me))
+
+        monkeypatch.setattr(deletion, "_record_free_pages", sign_in_late)
+        assert await deletion.delete_account(me) == {"kept": 0, "deleted": 0, "sessions": 1}
+        assert made and await Session.find_all().count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)

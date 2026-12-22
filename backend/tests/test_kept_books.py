@@ -442,3 +442,31 @@ def test_a_pdf_in_use_is_never_moved_and_a_failed_second_count_puts_it_back(monk
         assert moved == [file] and file.is_file() and [p.name for p in file.parent.iterdir()] == [file.name]
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_start_that_meets_the_deletion_does_not_put_the_old_job_back(monkeypatch, tmp_path):
+    async def scenario():
+        from app import access
+        from app.deletion import keep_book
+        from app.documents import Edition, GenerationJob
+        from app.main import app
+
+        me = await _leaver()
+        owner = await make_user("owner")
+        book, edition, _, job = await _processed_book(me)
+        await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$set": {"status": "failed"}})
+        real = access.edition_for_write
+
+        async def load_then_keep(*args):
+            found = await real(*args)
+            await keep_book(found[1])
+            return found
+
+        monkeypatch.setattr(access, "edition_for_write", load_then_keep)
+        async with api_client(app, token=await sign_in(owner)) as api:
+            assert (await api.post(f"/editions/{edition.id}/resume")).status_code == 404
+        assert (await Edition.get(edition.id)).job_id is None
+        assert await GenerationJob.find_all().count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)
