@@ -54,35 +54,46 @@ export function writeTheme(pref: ThemePref, storage?: Pick<Storage, "setItem" | 
 /** The two papers, as the browser bar shows them. They match --app-paper in tokens.css. */
 export const THEME_COLORS: Record<ResolvedTheme, string> = { light: "#F4EFE3", dark: "#0E1424" };
 export const THEME_COLOR_ID = "ps-theme-color";
+/** The media of our meta while System is chosen: it applies to no browser, so the layout's two media-query metas decide. */
+export const THEME_COLOR_OFF = "not all";
 
 /**
- * The browser bar follows an explicit choice. Light or Dark puts one theme-color meta FIRST in <head>
- * (the first matching meta wins, so it beats the two media-query metas of the layout). System removes it,
- * and the media-query metas follow the system setting again. Pass null for "no document".
+ * The browser bar follows an explicit choice. Light or Dark puts one theme-color meta FIRST in <head>, for every browser (the first
+ * matching meta wins, so it beats the two media-query metas of the layout). System keeps that meta but makes it apply to nothing
+ * (media "not all"), and the media-query metas follow the system setting again. Pass null for "no document".
+ *
+ * Our meta is NEVER removed. React 19 takes the head script's meta over at hydration as one of the layout's theme-color metas (it
+ * matches a meta by name and content, not media); a removed one is a node React still holds, and its next head update (any client
+ * move) fails with "Cannot read properties of null (reading 'removeChild')" and breaks the page. Moving it is safe.
  */
 export function applyThemeColor(pref: ThemePref, doc?: Document | null): void {
   const d = doc === undefined ? (typeof document === "undefined" ? null : document) : doc;
   if (!d) return;
   const existing = d.getElementById(THEME_COLOR_ID);
   if (pref === "system") {
-    existing?.remove();
+    existing?.setAttribute("media", THEME_COLOR_OFF);
     return;
   }
-  if (existing) {
-    existing.setAttribute("content", THEME_COLORS[pref]);
-    return;
+  const meta = existing ?? d.createElement("meta");
+  if (!existing) {
+    meta.setAttribute("name", "theme-color");
+    meta.setAttribute("id", THEME_COLOR_ID);
   }
-  const meta = d.createElement("meta");
-  meta.setAttribute("name", "theme-color");
-  meta.setAttribute("id", THEME_COLOR_ID);
+  meta.removeAttribute("media");
   meta.setAttribute("content", THEME_COLORS[pref]);
-  d.head.insertBefore(meta, d.head.firstChild);
+  if (d.head.firstChild !== meta) d.head.insertBefore(meta, d.head.firstChild);
 }
 
-/** True when the first theme-color meta of the head is not the one the choice needs (a client move can make Next.js rebuild them). */
-export function themeColorStale(pref: ThemePref, first: { id: string; content: string } | null): boolean {
-  if (pref === "system") return first?.id === THEME_COLOR_ID;
-  return !first || first.id !== THEME_COLOR_ID || first.content !== THEME_COLORS[pref];
+type MetaState = { id: string; content: string; media?: string | null } | null;
+
+/**
+ * True when the head does not say what the choice needs (a client move can make Next.js rebuild its metas). `first` is the first
+ * theme-color meta of the head, `mine` ours (when it is not given, ours if it is the first).
+ * A chosen theme needs ours first, with its colour, for every browser; System needs ours to apply to nothing, or none of ours.
+ */
+export function themeColorStale(pref: ThemePref, first: MetaState, mine: MetaState = first?.id === THEME_COLOR_ID ? first : null): boolean {
+  if (pref === "system") return !!mine && mine.media !== THEME_COLOR_OFF;
+  return !first || first.id !== THEME_COLOR_ID || first.content !== THEME_COLORS[pref] || !!first.media;
 }
 
 /**
@@ -97,9 +108,10 @@ export function followStoredTheme(e: { key: string | null }, apply: (pref: Theme
  * The theme stays in step on every page; the root layout mounts this once (ThemeColorKeeper). Returns the stop function.
  * - Another tab's choice: ONE `storage` listener for the tab follows it (followStoredTheme), whatever page is open, with a lamp or
  *   Settings on it or not.
- * - The browser bar: Next.js rebuilds the theme-color metas of <head> on a client move to another page, and drops ours. This watches
- *   the head and puts the choice's meta back in front, so the browser bar keeps the chosen colour on every page. It does nothing
- *   while the choice is System and ours is not in the head.
+ * - The browser bar: Next.js rebuilds the theme-color metas of <head> on a client move to another page, and can drop ours or put
+ *   its own in front of it. This watches the head and puts the choice's meta back in front (moved, or made again when it is gone;
+ *   never removed: see applyThemeColor), so the browser bar keeps the chosen colour on every page. With System chosen it only
+ *   keeps ours applying to nothing.
  */
 export function keepThemeColor(): () => void {
   if (typeof document === "undefined") return () => undefined;
@@ -108,11 +120,10 @@ export function keepThemeColor(): () => void {
   win?.addEventListener("storage", follow);
   let watch: MutationObserver | null = null;
   if (typeof MutationObserver !== "undefined") {
+    const state = (el: Element | null): MetaState => (el ? { id: el.id, content: el.getAttribute("content") ?? "", media: el.getAttribute("media") } : null);
     const fix = () => {
-      const el = document.head.querySelector('meta[name="theme-color"]');
       const pref = readTheme();
-      if (!themeColorStale(pref, el ? { id: el.id, content: el.getAttribute("content") ?? "" } : null)) return;
-      document.getElementById(THEME_COLOR_ID)?.remove();
+      if (!themeColorStale(pref, state(document.head.querySelector('meta[name="theme-color"]')), state(document.getElementById(THEME_COLOR_ID)))) return;
       applyThemeColor(pref);
     };
     watch = new MutationObserver(fix);
