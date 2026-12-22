@@ -17,7 +17,8 @@ import asyncio
 import hashlib
 import json
 import logging
-from typing import Any, Optional
+import random
+from typing import Any, Callable, Optional
 
 from app.continuation import store_understanding
 from app.documents import (
@@ -31,14 +32,22 @@ from app.documents import (
     LibraryBook,
     utcnow,
 )
-from app.jobs.runner import BookGone, JobCancelled, JobContext, ProviderStop
+from app.jobs.runner import BookGone, JobCancelled, JobContext, ProviderStop, taken_by_another
 from app.scope import resolve_scope, scope_of
 from app.settings import get_settings
-from app.worker_client import WorkerOutcome, WorkerUnavailable, cancel_run, run_goal
+from app.worker_client import WorkerBusy, WorkerNotSent, WorkerOutcome, WorkerUnavailable, cancel_run, run_goal
 
 logger = logging.getLogger("panelsummary.generate")
 
 WORKER_RETRY_DELAYS = [5, 15, 30, 60]
+
+# A full worker is a wait, not a fault: ask again after about this long (spread, so that waiting calls do not all
+# come at once), look for Stop and for the lease in between, and give up only on a worker that stays full.
+BUSY_RETRY_SECONDS = 5.0
+BUSY_LOOK_SECONDS = 1.0
+BUSY_WAIT_LIMIT_SECONDS = 30 * 60.0
+WAITING_FOR_A_PLACE = "Waiting for a free place to draw."
+_STAGES = {"BOOK_UNDERSTANDING": "understanding", "ADAPTATION_PLAN": "plan", "MANGA_PAGE": "drawing"}
 
 # Machine codes the worker returns when the model provider refused a call (D11).
 # LIMIT and AUTH stop the job at once; UNAVAILABLE stops it when the normal retries are used up.
@@ -161,31 +170,111 @@ async def _save_page(page: EditionPage) -> None:
 CANCEL_TRACE_WAIT_SECONDS = 20
 
 
-async def _call(ctx: JobContext, goal_type: str, run_id: str, payload: dict[str, Any], *, model: str, thinking: str, vision: bool = False) -> WorkerOutcome:
-    """Call the worker; retry only when the worker itself is unavailable."""
-    for delay in [*WORKER_RETRY_DELAYS, None]:
-        ctx.check_cancel()
-        call = asyncio.create_task(run_goal(goal_type, run_id, payload, model=model, thinking=thinking, vision=vision))
-        cancel_wait = asyncio.create_task(ctx.cancelled.wait())
-        done, _ = await asyncio.wait({call, cancel_wait}, return_when=asyncio.FIRST_COMPLETED)
-        if cancel_wait in done and call not in done:
-            await cancel_run(run_id)
-            # The worker answers a cancelled run with its trace (tokens already spent):
-            # return it so the caller records the receipt before stopping.
-            finished, _ = await asyncio.wait({call}, timeout=CANCEL_TRACE_WAIT_SECONDS)
-            if call in finished and call.exception() is None:
-                return call.result()
-            call.cancel()
-            raise JobCancelled()
-        cancel_wait.cancel()
+class _NoMoreCalls(Exception):
+    """While a call waited for a place, the run was told to send nothing more."""
+
+
+async def _look(ctx: JobContext) -> None:
+    """Between two asks: the heartbeat can be many seconds away, so read the job row for Stop and for the lease."""
+    row = await GenerationJob.get_motor_collection().find_one({"_id": ctx.job.id}, {"cancel_requested": 1})
+    if await taken_by_another(ctx.job.id):
+        ctx.lost = True
+    if row is None or ctx.lost or row.get("cancel_requested"):
+        ctx.cancelled.set()
+    ctx.check_cancel()
+
+
+async def _wait_for_a_place(ctx: JobContext) -> None:
+    loop = asyncio.get_running_loop()
+    until = loop.time() + BUSY_RETRY_SECONDS * random.uniform(0.8, 1.2)
+    while True:
+        await _look(ctx)
+        left = until - loop.time()
+        if left <= 0:
+            return
         try:
-            return call.result()
-        except WorkerUnavailable as error:
-            if delay is None:
-                raise
-            logger.warning("worker unavailable for %s (%s); retrying in %ss", run_id, error, delay)
-            await asyncio.sleep(delay)
-    raise RuntimeError("unreachable")
+            await asyncio.wait_for(ctx.cancelled.wait(), timeout=min(left, BUSY_LOOK_SECONDS))
+        except asyncio.TimeoutError:
+            pass
+
+
+async def _call(
+    ctx: JobContext,
+    goal_type: str,
+    run_id: str,
+    payload: dict[str, Any],
+    *,
+    model: str,
+    thinking: str,
+    vision: bool = False,
+    halted: Callable[[], bool] = lambda: False,
+) -> WorkerOutcome:
+    """Call the worker. A full worker is waited for and uses no retry; a worker that is unavailable is retried.
+
+    A ``JobCancelled`` or ``WorkerUnavailable`` that leaves here says in ``sent`` whether a try may have reached the
+    model, and so may have been paid for."""
+    loop = asyncio.get_running_loop()
+    delays = list(WORKER_RETRY_DELAYS)
+    busy_since: Optional[float] = None
+    sent = False
+    try:
+        while True:
+            ctx.check_cancel()
+            if halted():
+                raise _NoMoreCalls()
+            call = asyncio.create_task(run_goal(goal_type, run_id, payload, model=model, thinking=thinking, vision=vision))
+            cancel_wait = asyncio.create_task(ctx.cancelled.wait())
+            done, _ = await asyncio.wait({call, cancel_wait}, return_when=asyncio.FIRST_COMPLETED)
+            if cancel_wait in done and call not in done:
+                await cancel_run(run_id)
+                # The worker answers a cancelled run with its trace (tokens already spent):
+                # return it so the caller records the receipt before stopping.
+                finished, _ = await asyncio.wait({call}, timeout=CANCEL_TRACE_WAIT_SECONDS)
+                if call in finished and call.exception() is None:
+                    return call.result()
+                sent = sent or not (call in finished and isinstance(call.exception(), WorkerNotSent))
+                call.cancel()
+                raise JobCancelled()
+            cancel_wait.cancel()
+            try:
+                return call.result()
+            except WorkerBusy as error:
+                busy_since = loop.time() if busy_since is None else busy_since
+                if loop.time() - busy_since >= BUSY_WAIT_LIMIT_SECONDS:
+                    raise
+                if not ctx.said_waiting:  # once for the job, however many of its calls wait and how long
+                    ctx.said_waiting = True
+                    logger.info("the worker is full; %s waits", run_id)
+                    await ctx.event(_STAGES[goal_type], WAITING_FOR_A_PLACE)
+                await _wait_for_a_place(ctx)
+            except WorkerUnavailable as error:
+                sent = sent or not isinstance(error, WorkerNotSent)
+                if not delays:
+                    raise
+                delay = delays.pop(0)
+                logger.warning("worker unavailable for %s (%s); retrying in %ss", run_id, error, delay)
+                await asyncio.sleep(delay)
+    except JobCancelled as stopped:
+        stopped.sent = sent
+        raise
+    except WorkerUnavailable as error:
+        unavailable = WorkerUnavailable(str(error))  # the job records it under one name
+        unavailable.sent = sent
+        raise unavailable from error
+
+
+async def _give_back(ctx: JobContext, page: EditionPage, *, sent: bool, limit: int) -> None:
+    """A try of a page that ended without an answer about it. One that was never sent counts nothing. One that may
+    have been paid for counts, but never as the last: the next run still asks for the page. A page of a job that
+    another runner has taken is that runner's now."""
+    if await taken_by_another(ctx.job.id):
+        return
+    page.attempts = max(0, min(page.attempts, limit - 1) if sent else page.attempts - 1)
+    page.status = "pending"
+    page.updated_at = utcnow()
+    await EditionPage.get_motor_collection().update_one(
+        {"_id": page.id}, {"$set": {"status": page.status, "attempts": page.attempts, "updated_at": page.updated_at}}
+    )
 
 
 def _book_payload(book: LibraryBook, source: BookSource, scope: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -477,16 +566,24 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                 # A page refused by the provider before is called again under a new run id (resume).
                 refused_before = refusals_in(page.receipts)
                 run_id = f"{edition.id}-page{number}-a{page.attempts}" + (f"-r{refused_before}" if refused_before else "")
-                await _require_job(ctx)
-                outcome = await _call(
-                    ctx,
-                    "MANGA_PAGE",
-                    run_id,
-                    payload,
-                    model=policy["page_model"],
-                    thinking=policy["page_thinking"] if page.attempts == 1 else policy["page_retry_thinking"],
-                    vision=bool(policy.get("page_vision")),
-                )
+                try:
+                    await _require_job(ctx)
+                    outcome = await _call(
+                        ctx,
+                        "MANGA_PAGE",
+                        run_id,
+                        payload,
+                        model=policy["page_model"],
+                        thinking=policy["page_thinking"] if page.attempts == 1 else policy["page_retry_thinking"],
+                        vision=bool(policy.get("page_vision")),
+                        halted=lambda: breaker["stop"] is not None,
+                    )
+                except _NoMoreCalls:
+                    await _give_back(ctx, page, sent=False, limit=settings.page_attempts)
+                    return
+                except (JobCancelled, WorkerUnavailable) as stopped:
+                    await _give_back(ctx, page, sent=getattr(stopped, "sent", False), limit=settings.page_attempts)
+                    raise
                 receipt = receipt_from("MANGA_PAGE", run_id, outcome)
                 await _add_totals(str(edition.id), receipt)
                 page.receipts.append(receipt)
@@ -515,6 +612,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                     return
                 if outcome.state == "CANCELLED":
                     page.status = "pending"
+                    page.attempts = max(0, min(page.attempts, settings.page_attempts - 1))  # no answer about the page
                     await _save_page(page)
                     raise JobCancelled()
                 code = provider_code(outcome)

@@ -350,3 +350,53 @@ def test_stop_ends_a_free_run_that_a_dead_runner_left_behind(monkeypatch, tmp_pa
             assert new.id != job.id and new.lane == "free"
 
     journey._run(tmp_path, monkeypatch, scenario, MAKING="open")
+
+
+@needs_mongo
+def test_a_free_run_of_the_runner_before_is_not_overtaken(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import utcnow
+        from app.jobs.runner import RUNNER_ID, claim_job
+
+        good = utcnow() + timedelta(minutes=1)
+        waiting = await _add("free", minutes_ago=10)
+        before = await _add("free", status="running", lease_owner="gone:1", lease_expires_at=good)
+        assert await claim_job("free") is None
+        await before.delete()
+        # one of this process is counted by its slots
+        await _add("free", status="running", lease_owner=RUNNER_ID, lease_expires_at=good)
+        assert (await claim_job("free")).id == waiting.id
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_running_row_without_a_lease_can_be_claimed(monkeypatch, tmp_path):
+    async def scenario():
+        from app.jobs.runner import claim_job
+
+        for lane in ("free", "owner"):
+            job = await _add(lane, status="running", lease_expires_at=None)
+            assert (await claim_job(lane)).id == job.id
+            await job.delete()
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_lanes_hold_drawing_jobs_and_no_other_lane_is_stored(monkeypatch, tmp_path):
+    async def scenario():
+        from pydantic import ValidationError
+
+        from app.documents import Edition, GenerationJob
+        from app.lanes import lane_filter
+
+        for name in ("free", "own_key"):
+            assert lane_filter(name) == {"kind": "generate", "lane": name}
+        for lane in (None, "owner", "free", "own_key"):
+            assert GenerationJob(kind="generate", book_id="b", lane=lane).lane == Edition(book_id="b", lane=lane).lane == lane
+        for model in (lambda: GenerationJob(kind="generate", book_id="b", lane="paid"), lambda: Edition(book_id="b", lane="paid")):
+            with pytest.raises(ValidationError):
+                model()
+
+    _run(monkeypatch, tmp_path, scenario)

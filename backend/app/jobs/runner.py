@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import secrets
 import socket
 import traceback
 from datetime import timedelta, timezone
@@ -28,8 +29,13 @@ from app.settings import get_settings
 
 logger = logging.getLogger("panelsummary.runner")
 
-RUNNER_ID = f"{socket.gethostname()}:{os.getpid()}"
+# New at every start: in a container the next runner can have the same host and process number.
+RUNNER_ID = f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(3)}"
 MAX_EVENTS = 200
+HEARTBEAT_MIN_SECONDS = 5.0
+HEARTBEAT_RETRY_SECONDS = 2.0  # between tries after a heartbeat that failed, once the first try at once failed too
+
+_at_work: set = set()  # the ids of the jobs this process is working on
 
 
 class JobCancelled(Exception):
@@ -58,6 +64,8 @@ class JobContext:
     def __init__(self, job: GenerationJob):
         self.job = job
         self.cancelled = asyncio.Event()
+        self.lost = False  # cancelled because the lease is no longer this runner's
+        self.said_waiting = False
 
     async def event(self, stage: str, message: str, *, done: int | None = None, total: int | None = None) -> None:
         update: dict = {"stage": stage, "message": message}
@@ -81,15 +89,16 @@ async def claim_job(lane: str) -> GenerationJob | None:
     """The oldest job of a lane that this runner may work on: queued, or left running by a runner that died.
     While the lane has to wait (``lanes.claimable``), only a job that a dead runner left behind and that its person
     has stopped: ``execute`` ends it before any call to the worker."""
-    waits = not await claimable(lane)
+    waits = not await claimable(lane, RUNNER_ID)
     settings = get_settings()
     now = utcnow()
-    left_behind = {"status": "running", "lease_expires_at": {"$lt": now}}
+    left_behind = {"status": "running", "lease_expires_at": {"$not": {"$gte": now}}}  # ran out, or there is none
     which = {**left_behind, "cancel_requested": True} if waits else {"$or": [{"status": "queued"}, left_behind]}
     raw = await GenerationJob.get_motor_collection().find_one_and_update(
         {
             **lane_filter(lane),
             **which,
+            "_id": {"$nin": list(_at_work)},  # never one this process still works on, whatever its lease says
         },
         {
             "$set": {
@@ -107,25 +116,50 @@ async def claim_job(lane: str) -> GenerationJob | None:
 
 
 async def _heartbeat(ctx: JobContext, stop: asyncio.Event) -> None:
-    settings = get_settings()
-    interval = max(5.0, settings.job_lease_seconds / 3)
+    """Extend the lease and watch for Stop. A write that fails is tried again, at once and then at short intervals;
+    a lease that could not be extended before it ran out is lost, as one that another runner has taken."""
+    lease = get_settings().job_lease_seconds
+    interval = max(HEARTBEAT_MIN_SECONDS, lease / 3)
     collection = GenerationJob.get_motor_collection()
+    loop = asyncio.get_running_loop()
+    good_until = loop.time() + lease
+    pause, failures = interval, 0
     while not stop.is_set():
         try:
-            await asyncio.wait_for(stop.wait(), timeout=interval)
+            await asyncio.wait_for(stop.wait(), timeout=pause)
         except asyncio.TimeoutError:
             pass
-        raw = await collection.find_one_and_update(
-            {"_id": ctx.job.id, "lease_owner": RUNNER_ID},
-            {"$set": {"lease_expires_at": utcnow() + timedelta(seconds=settings.job_lease_seconds)}},
-            return_document=ReturnDocument.AFTER,
-        )
+        asked = loop.time()
+        try:
+            raw = await asyncio.wait_for(
+                collection.find_one_and_update(
+                    {"_id": ctx.job.id, "lease_owner": RUNNER_ID},
+                    {"$set": {"lease_expires_at": utcnow() + timedelta(seconds=lease)}},
+                    return_document=ReturnDocument.AFTER,
+                ),
+                timeout=max(0.1, good_until - asked),  # a database that does not answer must not outlast the lease
+            )
+        except Exception as error:  # noqa: BLE001 — a heartbeat that ends quietly lets the job be claimed again
+            logger.warning("heartbeat of job %s failed: %s", ctx.job.id, type(error).__name__)
+            if loop.time() < good_until:
+                pause = 0 if failures == 0 else min(HEARTBEAT_RETRY_SECONDS, interval, good_until - loop.time())
+                failures += 1
+                continue
+            raw = None
         if raw is None:
             logger.warning("lost lease on job %s", ctx.job.id)
+            ctx.lost = True
             ctx.cancelled.set()
             return
+        good_until, pause, failures = asked + lease, interval, 0
         if raw.get("cancel_requested"):
             ctx.cancelled.set()
+
+
+async def taken_by_another(job_id) -> bool:
+    """Whether the job row is there and another runner holds it. A row that is gone was taken by nobody."""
+    others = {"_id": job_id, "lease_owner": {"$ne": RUNNER_ID}}
+    return bool(await GenerationJob.get_motor_collection().count_documents(others, limit=1))
 
 
 async def still_mine(job_id) -> bool:
@@ -165,7 +199,8 @@ async def beat_runner() -> None:
 
 
 async def add_active_time(job: GenerationJob) -> None:
-    """Add this job's run time to its edition (``active_seconds``). Idle time between jobs is not counted."""
+    """Add this job's run time to its edition (``active_seconds``). Idle time between jobs is not counted; time a
+    job waited for a free place of the worker is, as it is part of the run."""
     if job.kind != "generate" or not job.edition_id or job.started_at is None:
         return
     started = job.started_at if job.started_at.tzinfo else job.started_at.replace(tzinfo=timezone.utc)
@@ -177,13 +212,21 @@ async def add_active_time(job: GenerationJob) -> None:
 
 
 async def execute(job: GenerationJob) -> None:
+    _at_work.add(job.id)
+    try:
+        await _execute(job)
+    finally:
+        _at_work.discard(job.id)
+
+
+async def _execute(job: GenerationJob) -> None:
     from app.jobs.generate import mark_cancelled, mark_failed, run_generate_job
     from app.jobs.parse import NOT_NOW, end_reading, run_parse_job
 
     ctx = JobContext(job)
     stop = asyncio.Event()
     beat = asyncio.create_task(_heartbeat(ctx, stop))
-    outcome: tuple[str, str, str | None]
+    outcome: tuple[str, str, str | None] | None
     try:
         if job.cancel_requested:
             raise JobCancelled()
@@ -195,9 +238,12 @@ async def execute(job: GenerationJob) -> None:
     except BookGone:
         outcome = ("cancelled", "The book was deleted.", None)
     except JobCancelled:
-        outcome = ("cancelled", "Cancelled", None)
-        if job.kind == "generate":
-            await mark_cancelled(job)
+        if ctx.lost and await GenerationJob.get_motor_collection().count_documents({"_id": job.id}, limit=1):
+            outcome = None  # nobody stopped it: it is lost to this run, which writes no end. It is claimed again
+        else:
+            outcome = ("cancelled", "Cancelled", None)
+            if job.kind == "generate":
+                await mark_cancelled(job)
     except ProviderStop as refused:
         # Not a crash: the provider said no. The reason is the message; resume continues later.
         logger.warning("job %s stopped by the provider (%s)", job.id, refused.code)
@@ -217,6 +263,9 @@ async def execute(job: GenerationJob) -> None:
     finally:
         stop.set()
         await beat
+    if outcome is None:
+        await sweep_leftovers(job)
+        return
     await add_active_time(job)
     await sweep_leftovers(job)  # a write that was already on its way may have outlived the book
     # however it ended. Before ``finish``: a runner that dies in between takes the job up again

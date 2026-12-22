@@ -16,7 +16,7 @@
 # panelsummary_google_client_secret and panelsummary_owner_email. They go only into the API's environment
 # and are never printed. When they are missing the stack still starts, without Google sign-in.
 # SIGNUP_MODE defaults to "open" here (SIGNUP_MODE=owner ./start.sh tries the owner-only fallback).
-# MAKING (who may make manga) is "owner" here, as in the backend; it goes to the API only.
+# MAKING (who may make manga) is "owner" here, as in the backend; it goes to the API and the job runner.
 # The API runs on plain http here, so its session cookie is not Secure (COOKIE_SECURE=false), and its
 # docs page is on (API_DOCS=true). Open the app at http://localhost:3100: the cookie belongs to "localhost".
 #
@@ -164,12 +164,12 @@ SIGNUP_MODE="${SIGNUP_MODE:-open}"
 MAKING="${MAKING:-owner}"
 
 BACKEND_ENV=(MONGODB_URL="$MONGO_URL" DB_NAME="$DB_NAME" AGENT_WORKER_URL="http://127.0.0.1:$WORKER_PORT"
-  AGENT_WORKER_TOKEN="$AGENT_WORKER_TOKEN" CORS_ORIGINS="http://localhost:$WEB_PORT,http://127.0.0.1:$WEB_PORT")
+  AGENT_WORKER_TOKEN="$AGENT_WORKER_TOKEN" CORS_ORIGINS="http://localhost:$WEB_PORT,http://127.0.0.1:$WEB_PORT" MAKING="$MAKING")
 # Only the API gets the sign-in settings (not the runner, the worker or the web). The plain ones go on the
 # command line; the Google values go through the API's environment inside a subshell, so they are never
 # in a process's argument list.
 API_ENV=(WEB_ORIGIN="http://localhost:$WEB_PORT" GOOGLE_REDIRECT_URI="http://localhost:$API_PORT/api/auth/google/callback"
-  COOKIE_SECURE=false SIGNUP_MODE="$SIGNUP_MODE" MAKING="$MAKING" API_DOCS=true)
+  COOKIE_SECURE=false SIGNUP_MODE="$SIGNUP_MODE" API_DOCS=true)
 
 # --- API + runner ----------------------------------------------------------------
 if ! port_busy "$API_PORT"; then
