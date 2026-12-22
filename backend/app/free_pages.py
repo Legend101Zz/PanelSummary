@@ -1,16 +1,18 @@
-"""Free pages: a member's runs on the site's own key, and the three limits that keep them inside a budget.
+"""Free pages: a member's runs on the site's own key, and the four limits that keep them inside a budget.
 
 - Each account has ``free_pages_per_account`` accepted pages for life (``pages_left``, ``count_page``).
 - Each person starts ``free_runs_per_day`` free runs in a UTC day (``take_start``).
+- Each person goes on with free runs ``free_goes_on_per_day`` times in a UTC day (``take_again``): Stop during a call and
+  Resume, again and again, would use up everybody's day without a page being counted.
 - All free runs together cost at most ``free_daily_usd`` in a UTC day: one row a day holds what each run may spend
   (``hold``) and has spent (``spend``), and a run gets its hold only when it fits beside all the others.
 
 Every limit is checked and written in one database update, so requests sent at once count exactly. A process that dies
 between two calls leaves a start used, or a hold that stays until its day ends: never more spending.
 
-The site owner has no limit, and the callers ask nothing here for the owner's lane. ``take_start`` and
-``give_start_back`` do nothing for the owner. ``hold`` and ``spend`` know only the edition: a run of the owner given to
-them would use up the members' day.
+The site owner has no limit, and the callers ask nothing here for the owner's lane. The functions that count starts do
+nothing for the owner. ``hold`` and ``spend`` know only the edition: a run of the owner given to them would use up the
+members' day.
 """
 
 from __future__ import annotations
@@ -26,15 +28,16 @@ from app.accounts import google_id_code
 from app.documents import FreePagesRecord, FreeStart, SpendDay, User, as_utc
 from app.settings import get_settings
 
-RefusalCode = Literal["FREE_PAGES_OUT", "FREE_RUN_TODAY", "FREE_DAY_BUDGET", "ONE_RUN"]
+RefusalCode = Literal["FREE_PAGES_OUT", "FREE_RUN_TODAY", "FREE_AGAIN_TODAY", "FREE_DAY_BUDGET", "ONE_RUN"]
 
 _SENTENCES: dict[str, str] = {
     "FREE_PAGES_OUT": "You used your {pages} free pages.",
     "FREE_RUN_TODAY": "You can start one free manga a day, and you started one today.",
+    "FREE_AGAIN_TODAY": "You went on with a free manga {goes_on} times today. Try again tomorrow.",
     "FREE_DAY_BUDGET": "Free pages are used up for today.",
     "ONE_RUN": "You already have a manga being drawn. Wait until it is done, or stop it.",
 }
-_UNTIL_THE_NEXT_DAY = ("FREE_RUN_TODAY", "FREE_DAY_BUDGET")
+_UNTIL_THE_NEXT_DAY = ("FREE_RUN_TODAY", "FREE_AGAIN_TODAY", "FREE_DAY_BUDGET")
 
 
 class Refusal(Exception):
@@ -48,7 +51,8 @@ class Refusal(Exception):
 
 
 def refusal(code: RefusalCode, now: datetime) -> Refusal:
-    message = _SENTENCES[code].format(pages=get_settings().free_pages_per_account)
+    settings = get_settings()
+    message = _SENTENCES[code].format(pages=settings.free_pages_per_account, goes_on=settings.free_goes_on_per_day)
     return Refusal(code, message, next_reset(now) if code in _UNTIL_THE_NEXT_DAY else None)
 
 
@@ -98,23 +102,39 @@ def _start_id(user: User, day: str) -> str:
 
 async def take_start(user: User, now: datetime) -> None:
     """Use one of the person's starts of the day, or raise ``FREE_RUN_TODAY``."""
-    if access.is_site_owner(user):
-        return
-    starts, start = FreeStart.get_motor_collection(), _start_id(user, utc_day(now))
-    # The row first, on its own: an upsert that also asks for room would, with several sent at once, refuse one that fits.
-    fresh = {"count": 0, "expires_at": _day_began(now) + timedelta(days=2)}
-    await starts.update_one({"_id": start}, {"$setOnInsert": fresh}, upsert=True)
-    taken = await starts.update_one({"_id": start, "count": {"$lt": get_settings().free_runs_per_day}}, {"$inc": {"count": 1}})
-    if taken.matched_count == 0:
-        raise refusal("FREE_RUN_TODAY", now)
+    await _take(user, now, "count", get_settings().free_runs_per_day, "FREE_RUN_TODAY")
 
 
 async def give_start_back(user: User, day: str) -> None:
     """Undo one ``take_start`` of this day: no run came of it."""
+    await _give_back(user, day, "count")
+
+
+async def take_again(user: User, now: datetime) -> None:
+    """Count that the person goes on with a run of theirs, or raise ``FREE_AGAIN_TODAY``."""
+    await _take(user, now, "again", get_settings().free_goes_on_per_day, "FREE_AGAIN_TODAY")
+
+
+async def give_again_back(user: User, day: str) -> None:
+    """Undo one ``take_again`` of this day: nothing came of it."""
+    await _give_back(user, day, "again")
+
+
+async def _take(user: User, now: datetime, counter: str, limit: int, code: RefusalCode) -> None:
+    if access.is_site_owner(user):
+        return
+    starts, start = FreeStart.get_motor_collection(), _start_id(user, utc_day(now))
+    # The row first, on its own: an upsert that also asks for room would, with several sent at once, refuse one that fits.
+    fresh = {"count": 0, "again": 0, "expires_at": _day_began(now) + timedelta(days=2)}
+    await starts.update_one({"_id": start}, {"$setOnInsert": fresh}, upsert=True)
+    taken = await starts.update_one({"_id": start, counter: {"$lt": limit}}, {"$inc": {counter: 1}})
+    if taken.matched_count == 0:
+        raise refusal(code, now)
+
+
+async def _give_back(user: User, day: str, counter: str) -> None:
     if not access.is_site_owner(user):  # who is not counted
-        await FreeStart.get_motor_collection().update_one(
-            {"_id": _start_id(user, day), "count": {"$gt": 0}}, {"$inc": {"count": -1}}
-        )
+        await FreeStart.get_motor_collection().update_one({"_id": _start_id(user, day), counter: {"$gt": 0}}, {"$inc": {counter: -1}})
 
 
 # --- the money of a day ---

@@ -9,6 +9,7 @@ import asyncio
 import random
 from datetime import timedelta
 from decimal import Decimal
+from typing import get_args
 
 import pytest
 
@@ -32,15 +33,19 @@ async def _rows(model) -> list[dict]:
     return await model.get_motor_collection().find().to_list(None)
 
 
-async def _start(user, now=NOW) -> str:
+async def _start(user, now=NOW, take="take_start") -> str:
     """"ok", or the code of the refusal."""
-    from app.free_pages import Refusal, take_start
+    from app import free_pages
 
     try:
-        await take_start(user, now)
-    except Refusal as refusal:
+        await getattr(free_pages, take)(user, now)
+    except free_pages.Refusal as refusal:
         return refusal.code
     return "ok"
+
+
+async def _again(user, now=NOW) -> str:
+    return await _start(user, now, "take_again")
 
 
 # --- the day's money ---
@@ -251,6 +256,30 @@ def test_more_starts_a_day_when_the_setting_says_so(monkeypatch, tmp_path):
 
 
 @needs_mongo
+def test_going_on_five_times_a_day(monkeypatch, tmp_path):
+    async def scenario():
+        from app.free_pages import Refusal, give_again_back, take_again
+
+        me = await make_user("member", google_sub="sub-reader")
+        asked = await asyncio.gather(*(_again(me) for _ in range(8)))
+        assert sorted(asked) == ["FREE_AGAIN_TODAY"] * 3 + ["ok"] * 5
+        with pytest.raises(Refusal) as refused:
+            await take_again(me, NOW)
+        assert refused.value.resets_at == MIDNIGHT
+        assert await _start(me) == "ok" and await _start(me) == "FREE_RUN_TODAY"  # the two are counted apart
+
+        await give_again_back(me, DAY)
+        assert await _again(me) == "ok" and await _again(me) == "FREE_AGAIN_TODAY"
+        assert await _again(me, MIDNIGHT - timedelta(seconds=1)) == "FREE_AGAIN_TODAY"
+        assert await _again(me, MIDNIGHT) == "ok"
+        for _ in range(3):
+            await give_again_back(me, NEXT_DAY)  # never below none
+        assert [await _again(me, MIDNIGHT) for _ in range(6)] == ["ok"] * 5 + ["FREE_AGAIN_TODAY"]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_a_new_account_of_the_same_google_id_gets_no_second_start(monkeypatch, tmp_path):
     async def scenario():
         from app.accounts import google_id_code
@@ -259,14 +288,16 @@ def test_a_new_account_of_the_same_google_id_gets_no_second_start(monkeypatch, t
 
         first = (await person()).user
         assert await _start(first) == "ok"
+        assert [await _again(first) for _ in range(5)] == ["ok"] * 5
         await delete_account(first)
         again = (await person()).user
-        assert again.id != first.id and await _start(again) == "FREE_RUN_TODAY"
+        assert again.id != first.id and await _start(again) == "FREE_RUN_TODAY" and await _again(again) == "FREE_AGAIN_TODAY"
 
-        # the code, the day, the count and when it goes: no email, name, handle, Google id or user id
+        # the code, the day, the two counts and when it goes: no email, name, handle, Google id or user id
         [row] = await _rows(FreeStart)
         assert row == {
-            "_id": f"{google_id_code('sub-reader')}:{DAY}", "count": 1, "expires_at": NOW.replace(hour=0) + timedelta(days=2),
+            "_id": f"{google_id_code('sub-reader')}:{DAY}", "count": 1, "again": 5,
+            "expires_at": NOW.replace(hour=0) + timedelta(days=2),
         }  # fmt: skip
         for private in (first.email, first.name, first.handle, "sub-reader", str(first.id), str(again.id)):
             assert private not in str(row)
@@ -283,11 +314,13 @@ def test_a_new_account_of_the_same_google_id_gets_no_second_start(monkeypatch, t
 def test_the_site_owner_uses_up_no_start(monkeypatch, tmp_path):
     async def scenario():
         from app.documents import FreeStart
-        from app.free_pages import give_start_back
+        from app.free_pages import give_again_back, give_start_back
 
         owner = await make_user("owner")
         assert [await _start(owner) for _ in range(3)] == ["ok"] * 3
+        assert [await _again(owner) for _ in range(6)] == ["ok"] * 6
         await give_start_back(owner, DAY)
+        await give_again_back(owner, DAY)
         assert await _rows(FreeStart) == []
 
     _run(monkeypatch, tmp_path, scenario)
@@ -397,19 +430,22 @@ def test_a_page_counted_after_the_account_is_gone(monkeypatch, tmp_path):
 @needs_mongo
 def test_the_words_of_each_refusal(monkeypatch, tmp_path):
     async def scenario():
-        from app.free_pages import refusal
+        from app.free_pages import RefusalCode, refusal
 
-        said = {code: refusal(code, NOW) for code in ("FREE_PAGES_OUT", "FREE_RUN_TODAY", "FREE_DAY_BUDGET", "ONE_RUN")}
+        said = {code: refusal(code, NOW) for code in get_args(RefusalCode)}
         assert {code: (one.code, one.message, one.resets_at) for code, one in said.items()} == {
             "FREE_PAGES_OUT": ("FREE_PAGES_OUT", "You used your 12 free pages.", None),
             "FREE_RUN_TODAY": (
                 "FREE_RUN_TODAY", "You can start one free manga a day, and you started one today.", MIDNIGHT,
             ),
+            "FREE_AGAIN_TODAY": (
+                "FREE_AGAIN_TODAY", "You went on with a free manga 7 times today. Try again tomorrow.", MIDNIGHT,
+            ),
             "FREE_DAY_BUDGET": ("FREE_DAY_BUDGET", "Free pages are used up for today.", MIDNIGHT),
             "ONE_RUN": ("ONE_RUN", "You already have a manga being drawn. Wait until it is done, or stop it.", None),
         }  # fmt: skip
 
-    _run(monkeypatch, tmp_path, scenario, FREE_PAGES_PER_ACCOUNT="12")
+    _run(monkeypatch, tmp_path, scenario, FREE_PAGES_PER_ACCOUNT="12", FREE_GOES_ON_PER_DAY="7")
 
 
 def test_the_day_is_the_utc_day():
@@ -429,6 +465,7 @@ def test_the_limits_of_a_new_installation():
 
     settings = Settings(_env_file=None)
     assert (settings.free_pages_per_account, settings.free_runs_per_day, settings.free_daily_usd) == (10, 1, 10.0)
+    assert settings.free_goes_on_per_day == 5
 
 
 def test_high_cost_equals_the_estimate():

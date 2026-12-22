@@ -15,7 +15,7 @@ Collections (new names, so an older database's v1 documents never collide):
 - kept_books         — a processed book of a deleted account: no owner, shown to nobody
 - free_pages_records — free pages a deleted account had used, under a one-way code of its Google id
 - free_spend_days    — one row per UTC day: what each free run may spend and has spent
-- free_starts        — free runs a person started on a UTC day, under the same one-way code; expires
+- free_starts        — free runs a person started, and went on with, on a UTC day, under the same one-way code; expires
 """
 
 from __future__ import annotations
@@ -385,11 +385,12 @@ class SpendDay(Document):
 
 
 class FreeStart(Document):
-    """The free runs a person started on one UTC day. Not on the user row, and left alone by a deletion: a new account
-    of the same Google id gets no second start that day."""
+    """The free runs a person started, and went on with, on one UTC day. Not on the user row, and left alone by a
+    deletion: a new account of the same Google id gets no second start that day."""
 
     id: str  # type: ignore[assignment]  # accounts.google_id_code (or the user id, with no Google id), ":" and the day
     starts: int = Field(alias="count")  # "count" in the database; as an attribute it would hide Document.count
+    again: int = 0  # how often a stopped or finished run was gone on with
     expires_at: datetime  # two days after the day began
 
     class Settings:

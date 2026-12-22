@@ -5,7 +5,8 @@ A start claims three things, all of them or none:
 1. the book: a new edition is inserted, an old one is taken with a compare-and-set. A book has one open edition
    (an index), so of many presses at once one goes on; the others wait to hear what became of it and answer with its run.
    What the caller wants done to the edition (``before``) comes next.
-2. the person: for a new free run, one of the starts of the day.
+2. the person: for a new free run, one of the starts of the day; for one that is gone on with, one of the times a day
+   that this may be done.
 3. the money: a free run's dearest cost is set aside in the day (``free_pages.hold``).
 
 The job comes last, because the runner draws as soon as there is one. It is made under the id that the edition has named
@@ -44,7 +45,18 @@ from app.documents import (
     as_utc,
     utcnow,
 )
-from app.free_pages import Refusal, give_start_back, hold, pages_left, refusal, settle, take_start, utc_day
+from app.free_pages import (
+    Refusal,
+    give_again_back,
+    give_start_back,
+    hold,
+    pages_left,
+    refusal,
+    settle,
+    take_again,
+    take_start,
+    utc_day,
+)
 from app.jobs.generate import put_back_drawing_pages
 from app.preflight import estimate, high_cost
 from app.scope import ScopeError, resolve_scope, scope_of
@@ -168,6 +180,7 @@ class _Start:
         self.was: Optional[dict[str, Any]] = None  # the fields of an old edition before the claim; None for a new one
         self.put_back: Optional[Callable[[], Awaitable]] = None
         self.used_a_start = False
+        self.went_on = False
         self.held = False
 
     @property
@@ -212,7 +225,11 @@ class _Start:
 
     async def _claim_person(self) -> None:
         if self.was is not None:
-            return  # going on with an edition is not a new start
+            # An approval is a part of the run that made the plan: an edition waits for one only until its plan has it.
+            if self.was["status"] != "awaiting_plan_review":
+                await take_again(self.user, self.now)
+                self.went_on = True
+            return
         try:
             await take_start(self.user, self.now)
         except Refusal:
@@ -281,6 +298,8 @@ class _Start:
             await settle(str(self.edition.id))
         if self.used_a_start and not taken_over:  # else a run came of it
             await give_start_back(self.user, utc_day(self.now))
+        if self.went_on:  # whoever took it over was counted too
+            await give_again_back(self.user, utc_day(self.now))
         if self.was is None:
             await editions.delete_one(self._ours)
         else:

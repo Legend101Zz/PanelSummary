@@ -98,10 +98,10 @@ async def _open_holds() -> list[str]:
     return [run for day in await _rows(SpendDay) for run, money in day["runs"].items() if money["open"]]
 
 
-async def _starts_used() -> int:
+async def _starts_used(counter="count") -> int:
     from app.documents import FreeStart
 
-    return sum(row["count"] for row in await _rows(FreeStart))
+    return sum(row[counter] for row in await _rows(FreeStart))
 
 
 async def _everything() -> dict:
@@ -109,7 +109,7 @@ async def _everything() -> dict:
     from app.documents import Edition, EditionPage, GenerationJob
 
     rows = {model.__name__: await _rows(model) for model in (Edition, EditionPage, GenerationJob)}
-    return {**rows, "committed": await _day(), "open": await _open_holds(), "starts": await _starts_used()}
+    return {**rows, "committed": await _day(), "open": await _open_holds(), "starts": await _starts_used(), "again": await _starts_used("again")}
 
 
 def _meet(monkeypatch, owner, name, count, *, before=True):
@@ -225,6 +225,7 @@ def test_ten_resumes_at_once_make_one_job(monkeypatch, tmp_path, route, who):
         to_draw = 5 if route == "redraw" else 4
         assert await _day() == (0 if who == "owner" else round(high_cost(WORDS, to_draw, reading=False), 6))
         assert await _starts_used() == 0  # going on is not a new start
+        assert await _starts_used("again") == (1 if who == "member" and route != "approve" else 0)
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -363,24 +364,80 @@ def test_a_budget_for_one_run_starts_one_and_the_other_keeps_their_start(monkeyp
     _run(monkeypatch, tmp_path, scenario, FREE_DAILY_USD="0.80")
 
 
+# --- going on with a free manga, again and again ---
+
+
+@pytest.mark.parametrize("who", ["member", "owner"])
+@needs_mongo
+def test_the_sixth_time_in_a_day_is_refused(monkeypatch, tmp_path, who):
+    """Resume and Stop, by turns: each round can cost a call and count no page. The site owner may."""
+
+    async def scenario():
+        from app import starts
+        from app.documents import utcnow
+        from app.free_pages import next_reset
+        from app.main import app
+
+        user = await make_user("owner") if who == "owner" else await _writer()
+        lane = "owner" if who == "owner" else "free"
+        _, _, one, resume = await _world("resume", user, lane=lane)
+        _, _, other, redraw = await _world("redraw", user, lane=lane)
+        _, _, waiting, approve = await _world("approve", user, lane=lane)
+        async with api_client(app, token=await sign_in(user)) as api:
+
+            async def there_and_back(url, edition):
+                answer = await api.post(url)
+                if answer.status_code == 200:
+                    assert (await api.post(f"/editions/{edition.id}/cancel")).json()["status"] == "cancelled"
+                return answer
+
+            for url, edition in [(resume, one), (redraw, other)] * 2 + [(resume, one)]:  # all of a person's books together
+                assert (await there_and_back(url, edition)).status_code == 200
+            before = await _everything()
+            sixth = [await there_and_back(resume, one), await there_and_back(redraw, other)]
+            if who == "owner":
+                assert [a.status_code for a in sixth] == [200, 200] and await _starts_used("again") == 0
+                return
+            said = {
+                "code": "FREE_AGAIN_TODAY",
+                "message": "You went on with a free manga 5 times today. Try again tomorrow.",
+                "resets_at": next_reset(utcnow()).isoformat(),
+            }
+            assert [(a.status_code, a.json()["detail"]) for a in sixth] == [(409, said)] * 2
+            assert await _everything() == before and before["again"] == 5
+
+            # The first approval of a plan is not going on again: nothing was drawn yet. What comes after it is.
+            assert (await there_and_back(approve, waiting)).status_code == 200
+            assert (await api.post(f"/editions/{waiting.id}/resume")).json()["detail"] == said
+
+            monkeypatch.setattr(starts, "utcnow", lambda: utcnow() + timedelta(days=1))
+            assert (await there_and_back(resume, one)).status_code == 200  # the next day works
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
 # --- a start that is refused, or breaks ---
 
 
 async def _use_up(code, user):
     from app.documents import User, utcnow
-    from app.free_pages import hold, take_start
+    from app.free_pages import hold, take_again, take_start
 
     if code == "FREE_PAGES_OUT":
         await User.get_motor_collection().update_one({"_id": user.id}, {"$set": {"free_pages_used": 10}})
     elif code == "FREE_RUN_TODAY":
         await take_start(user, utcnow())
+    elif code == "FREE_AGAIN_TODAY":
+        for _ in range(5):
+            await take_again(user, utcnow())
     elif code == "FREE_DAY_BUDGET":
         assert await hold("somebody-else", 9.99, utcnow())
 
 
 @pytest.mark.parametrize(
     ("route", "code"),
-    [(route, code) for route in ROUTES for code in ("FREE_PAGES_OUT", "FREE_DAY_BUDGET", "ONE_RUN", "ONE_RUN late")] + [("new", "FREE_RUN_TODAY")],
+    [(route, code) for route in ROUTES for code in ("FREE_PAGES_OUT", "FREE_DAY_BUDGET", "ONE_RUN", "ONE_RUN late")]
+    + [("new", "FREE_RUN_TODAY"), ("resume", "FREE_AGAIN_TODAY"), ("redraw", "FREE_AGAIN_TODAY")],
 )
 @needs_mongo
 def test_a_refused_start_leaves_no_trace(monkeypatch, tmp_path, route, code):
@@ -414,7 +471,7 @@ def test_a_refused_start_leaves_no_trace(monkeypatch, tmp_path, route, code):
             answer = await api.post(url)
         plain = code.split()[0]
         said = refusal(plain, utcnow())
-        resets = next_reset(utcnow()).isoformat() if plain in ("FREE_RUN_TODAY", "FREE_DAY_BUDGET") else None
+        resets = next_reset(utcnow()).isoformat() if plain in ("FREE_RUN_TODAY", "FREE_AGAIN_TODAY", "FREE_DAY_BUDGET") else None
         assert answer.status_code == 409, answer.text
         assert answer.json() == {"detail": {"code": plain, "message": said.message, "resets_at": resets}}
         assert await _everything() == before
@@ -648,7 +705,7 @@ def test_the_estimate_that_is_held(monkeypatch, tmp_path):
         await User.get_motor_collection().update_one({"_id": user.id}, {"$set": {"free_pages_used": 7}})
         assert await held_by((await _world("resume", user))[3]) == money(WORDS, 3, reading=False)
 
-    _run(monkeypatch, tmp_path, scenario, FREE_RUNS_PER_DAY="50")
+    _run(monkeypatch, tmp_path, scenario, FREE_RUNS_PER_DAY="50", FREE_GOES_ON_PER_DAY="50")
 
 
 async def _editions_of(book) -> list[dict]:
@@ -975,7 +1032,29 @@ def test_an_old_start_that_wakes_up_leaves_a_fresh_resume_alone(monkeypatch, tmp
         assert (answer.status_code, answer.json()["already_running"]) == (200, True), answer.text
         [job] = await _live_jobs()
         assert answer.json()["job"]["id"] == fresh.json()["job"]["id"] == str(job["_id"])
-        assert (await _open_holds(), await _starts_used()) == ([str(row["_id"])], 1)
+        assert (await _open_holds(), await _starts_used(), await _starts_used("again")) == ([str(row["_id"])], 1, 1)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_an_old_resume_that_wakes_up_gives_its_time_back(monkeypatch, tmp_path):
+    """Two presses of Resume, a minute apart, and one run came of them: it counts once."""
+
+    async def scenario():
+        from app import starts
+        from app.main import app
+
+        user, _, edition, url = await _world("resume")
+        held = _Hold(monkeypatch, starts, "hold")
+        async with api_client(app, token=await sign_in(user)) as api:
+            press = await _at(held, api.post(url))
+            await _let_time_pass(edition.id)
+            assert (await api.post(url)).json()["already_running"] is False
+            assert await _starts_used("again") == 2
+            held.go.set()
+            assert (await press).json()["already_running"] is True
+        assert (len(await _live_jobs()), await _open_holds(), await _starts_used("again")) == (1, [str(edition.id)], 1)
 
     _run(monkeypatch, tmp_path, scenario)
 
