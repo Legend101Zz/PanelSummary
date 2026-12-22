@@ -18,7 +18,9 @@ server. There are four exceptions to read about, and all are on purpose:
   (the answer comes from the script, not from the server), and aborts every other request that writes.
 - `account-check.mjs` presses the handle dialog's Close, Keep it and Save and the Account chapter's Sign out on purpose, to see
   what each does on screen. The browser aborts those requests, so none reaches the API. The run expects exactly the attempts each
-  case lists (method and path), and it fails on any other. It reads the Google link's address and never follows it.
+  case lists (method and path), and it fails on any other. It reads the Google link's address and never follows it. One pass clicks the
+  link while the phone sheet leaves (the click must do nothing); there every request to `/auth/google/**` is aborted before the click
+  and counted, and one attempt fails the check.
 - `visitor-check.mjs` presses the owner's Keep private switch on purpose (both positions, on the book page), to see what it does
   when the change is refused. The browser aborts the POST (`POST /books/<id>/visibility`), so none reaches the API; the script then
   answers the next GET of the book in the browser (never a write) to show the other position. The run expects exactly those
@@ -26,6 +28,9 @@ server. There are four exceptions to read about, and all are on purpose:
 - `edge-check.mjs` presses "Resume drawing" on purpose, to test the shelf's press guard. The browser aborts
   that request, so it never reaches the API. The run expects exactly the attempts its cases list, and it
   fails on any other.
+- `press-check.mjs` presses every paid button of the book page on purpose, and Stop, against an API that is entirely faked in the browser (see "The press check"
+  below). A request that writes is answered by the script (`route.fulfill` or `route.abort`), never continued: it never leaves the browser, and no server
+  of any kind is asked. A request that no fake answers is a FAIL that names it.
 - `book-check.mjs` presses the book page's paid buttons on purpose, to test their press guard, in three
   modes: `--guard` (with or without `--scroll`), `--line` and the proof part of `--transition`. Before the first press it reads
   `GET /books` and stops (exit 1) unless the API lists only the fixture's books, and the page sends a probe
@@ -86,7 +91,7 @@ that writes: `reader-check.mjs` (to make a long manga), `edge-check.mjs`, `error
 the fixture cannot reach by itself), `--long-chooser` (24 more sections in the book GET) or `--no-limits` (the
 preflight and server status GETs answer 503, so the chooser has no live total).
 
-No other script presses a paid button. The paid buttons are: "Generate manga", "Draw the pages", "Resume
+No other script presses a paid button (`press-check.mjs` does, against fakes: it is the one that tests what the page SAYS after a press). The paid buttons are: "Generate manga", "Draw the pages", "Resume
 drawing", "Try again" (on the book page), "Retry failed pages", "Continue with the next section" and "Draw
 page N again". Pressing "Sources" in the reader, picking a volume up on the shelf and "Draw only part of the
 book" are free. Never copy `edge-check.mjs` or the guard modes of `book-check.mjs` as a template for a new
@@ -182,14 +187,57 @@ indented lines under the FAIL line, so a hydration error keeps the name of the a
 | `edge-check.mjs` | Edge cases of the picked-up volume: polls, held keys, double taps, the press guard on Resume drawing. It reseeds the fixture itself. | `node scripts/look/edge-check.mjs` |
 | `upload-check.mjs` | `/upload` in every state: targets, text size, focus, the live regions. Without `--upload` nothing is uploaded. | `node scripts/look/upload-check.mjs [label]` |
 | `reader-check.mjs` | The reader: bars, Sources, the Page and Panels switch, FIN, the phone touch path, and a long manga (60, 22 and 16 pages, made by rewriting GET responses): the page strip shows only when it fits. | `node scripts/look/reader-check.mjs <label> <bookId>` |
-| `account-check.mjs` | The account screens, as a guest, the owner and a member, at 1440 and 390 px, light and dark: the rail foot and tab bar, the sign-in dialog and sheet, Settings (Account, Privacy), the handle dialog, the two sign-in notices, and the Back button after a notice (a full load of `?signin=closed` or `?signin=failed`, a client move, then Back shows the shelf, or the reader, at its clean address; run it again at every Next.js upgrade). No sideways scroll, targets, text sizes, focus inside a dialog and back, the Google link points at the API's `/auth/google/start`, and exactly the writes each case expects were attempted (all aborted). It never clicks "Continue with Google". | `node scripts/look/account-check.mjs [--out <dir>]` (state `done` or `complete`; the stack as started with sign-up open) |
+| `account-check.mjs` | The account screens, as a guest, the owner and a member, at 1440 and 390 px, light and dark: the rail foot and tab bar, the sign-in dialog and sheet, Settings (Account, Privacy), the handle dialog, the two sign-in notices, and the Back button after a notice (a full load of `?signin=closed` or `?signin=failed`, a client move, then Back shows the shelf, or the reader, at its clean address; run it again at every Next.js upgrade). No sideways scroll, targets, text sizes, focus inside a dialog and back, the Google link points at the API's `/auth/google/start`, and exactly the writes each case expects were attempted (all aborted). It never clicks "Continue with Google" while the dialog is live (one pass clicks it while the phone sheet leaves, with `/auth/google/**` aborted and counted). | `node scripts/look/account-check.mjs [--out <dir>]` (state `done` or `complete`; the stack as started with sign-up open) |
 | `visitor-check.mjs` | What a person who did not make a book sees. As a guest and as a member (Sample Reader), at 1440 and 390 px, light and dark: the shelf's "Public manga" stand, the finished and the stopped volume picked up, a public book page and the stopped book's page, the reader (a drawn page with the Sources drawer open, the stopped book's pages, FIN), a private book's address (the book page, the reader and the source viewer are the same "not here" screen as an address that is not there, and say nothing of the book) and `/upload`. It fails on any of these texts, in any letter case: Generate manga, Draw the pages, Resume drawing, Retry failed pages, Draw this page again, Continue with the next section, PDF page, MiniMax, "plan ran out", "Drawing stopped with an error.", "Check that the backend is running", MINIMAX_API_KEY, ./start.sh; and on a file input, a Keep private switch or a paid button. At the network, the private book's book, edition, page, PDF and job addresses answer 404 for both (200 for the owner). As the owner: the book page with Keep private in both positions, the private book's own page, the picked-up finished volume. The shelf's spine titles are whole or end in "…" and no "Room for more" shows (`shelfChecks` in `kit.mjs`, also run by `shots.mjs`), and the maker's @handle on a picked-up cover is one line. Same size, overflow and focus checks as `account-check.mjs`. | `node scripts/look/visitor-check.mjs [--out <dir>]` (seed `done` or `complete` **with `--with-visitor-books`**; the stack as started with sign-up open) |
-| `settings-check.mjs` | `/settings`: chapters, contents links, the theme choice, the saved choices. | `node scripts/look/settings-check.mjs [label]` |
-| `errors-check.mjs` | The 404 (read once the app knows who this is: its button is the person's), the not-found book, the crash page and the loading views. | `node scripts/look/errors-check.mjs [label]` |
+| `shelf-check.mjs` | The shelf at `/`, as a guest, a member and the owner, light and dark, at twelve widths from 360 to 1920, in Chrome and in WebKit: the lamp and the plate do not overlap, the wall fills the window (at most 48 px of plain background under the stand from 821 px up), the key hints end inside the window from 1281 px up, the spine titles and "Room for more" hold, and (Chrome, dark) the light under the bulb is at least 3 times (2.5 on a phone) the far wall. From the night lamp on it also checks the lamp button (see "The shelf check"). | `node scripts/look/shelf-check.mjs [--browser chrome\|webkit] [--who guest,member,owner] [--theme light,dark] [--widths ...] [--measure] [--cpu <n>] [--out <dir>]` (state `done`) |
+| `settings-check.mjs` | `/settings`: chapters, contents links, the theme choice (also each choice followed by client moves: no page error, the browser-bar colour right in a light and a dark browser), the saved choices. | `node scripts/look/settings-check.mjs [label]` |
+| `errors-check.mjs` | The 404 (read once the app knows who this is: its button is the person's), the not-found book, the crash page and the loading views (no control in a skeleton; the loading shelf's one control is the night lamp, which must be the same element, focus kept, once the shelf has loaded). | `node scripts/look/errors-check.mjs [label]` |
 | `shift-check.mjs` | How far a page jumps while it loads (layout shift): for every page, person (guest, member, owner), width (390 and 1440; `--w` takes any whole width from 320 to 2000, for example to read the book page's `.top` at 1000) and API speed (fast, and every API GET held 800 ms), and for every state of the book page (finished, partial, stopped, private, not drawn, drawing). A row fails above 0.1. A book-page row also fails when the empty space between the bottom of the last visible child of the hero's `.top` and the bottom of `.top` is more than 24 px (the page keeps its own height, no floor), and, in the not-drawn state, when "Generate manga" moves more than 8 px after it was first drawn (the estimate card holds its own height; the row prints how far it moved). A row where either of its two loads finds no `.top` (or, for the owner's not-drawn book, no Generate manga) fails, and an empty box does not count as content. The skeletons are checked as well: the request that ends a skeleton is held, the skeleton is read, then the request goes through and the settled page is read in the same load, and the two must be within 24 px. `book:skeleton <who> <w>` (always at 390, 1000 and 1440): the hero's `.top` against the finished book's. `shelf:skeleton` (`/auth/me` held; always at 390 and 1440): how far under the top of `<main>` the first plank is. `upload:skeleton` (`/auth/me` held; always at 390 and 1440): the height of `<main>`. `book:skeleton-not-drawn` is printed as `info`, not judged: one skeleton stands for every book before it has answered, and the not-drawn book's top is not the finished one's (for the owner it is about 200 px taller: the estimate card and Generate manga). Its safety part comes first: as a guest with a remembered maker view and `/auth/me` held for 3 s, no file input, no visible link to `/upload` and none of the words "Make your own manga", "Generate manga" or "Keep private". | `SEED_BOOKS_DIR=<the folder with the three PDFs> node scripts/look/shift-check.mjs [--who ...] [--w ...] [--delay ...] [--pages ...] [--states ...] [--max 0.1] [--jobs 4] [--json <file>] [--no-reseed]` (it seeds the states itself and ends with `done`; see "Layout shift") |
 
 The Happy Prince book id is `1299c0bd0f84fc7722eeb820`, and its edition is `8bd807c518ebcbba9dc61bee`. The Civil
 Disobedience book id is `fa51abc2f62e287bf07874c3`. They stay the same after a reseed.
+
+## The shelf check
+
+`shelf-check.mjs` opens `/` for each person, theme and width (844 px high up to 820 px wide, else 900) on a stack seeded `done`, and checks the
+lamp, the plate, the light, the wall under the stand and the key hints. It is part of the run-set (`run-set.mjs` runs it in Chrome with
+`--require-lamp`; the WebKit run is by hand). On the shelf as it stood before the night lamp work it failed on the lamp over the plate, the
+light ratio and the empty band under the stand (438 px in a 900 px window); each of those is now a rule that holds. A check that finds
+nothing to measure (no stand, no lamp, no key column, an empty crop) fails; so does a kind of check that ran zero times in the whole run.
+
+- `--browser chrome` (default) or `webkit`. WebKit is a browser download, not a package. Put it in a folder on the SSD, once, from the repository root:
+  `PLAYWRIGHT_BROWSERS_PATH="<browsers dir on the SSD>" node node_modules/playwright-core/cli.js install webkit` (it makes `webkit-2203`). Then run with
+  the same `PLAYWRIGHT_BROWSERS_PATH`; without it the script stops with one line.
+- The shelf must hold the books the `done` seed gives the person (2 for each of guest, member and owner; the Add a book slot is not a book)
+  and at least one spine title on screen; a shelf with none is a FAIL. From 821 px up a page that scrolls on the `done` seed is a FAIL (the
+  band under the stand cannot be measured). The key-hint column must end at least 24 px inside the page's width (Chrome shows 66).
+- The light is Chrome, dark only, scale 1. It is cut from one screenshot (the volumes and the plate are hidden for it, so a spine is never
+  read as wall) and compared in linear light: an 80 x 30 crop under the bulb over a 30 x 30 crop at the far end of the stand, at the same
+  height. Because that hides what a person sees, the check also prints, at every width, how much of the crop under the bulb the books and
+  the plate cover in the real layout; from 821 px up more than half covered is a FAIL (up to 820 px, where the books stand under the lamp
+  by design, it is only printed).
+- `--scale <n>` is the device scale factor (Safari at 75 % zoom on a 2x screen is 1.5), `--height <px>` one window height for every width,
+  `--scrollbar <px>` a classic scroll bar of that width (Chrome and WebKit both draw one for the style the script adds, so the page is
+  narrower than the window). `--require-lamp` makes the lamp part a FAIL when the lamp in the stand is not a `button[data-lamp]`; run-set
+  passes it.
+- The lamp checks (Chrome) run once a `button[data-lamp]` is on the shelf; until then they print one line and are skipped (a FAIL with
+  `--require-lamp`). They press the lamp, so they use the same abort rule as every look script: no write leaves the browser. After the
+  click the script waits (up to 2 s) for the new theme, the new name and `data-theme-switch="reveal"` together, then presses Enter twice
+  and reads the page after each press: the theme, the name and the reveal must still be the first switch's. The page's animations run at a
+  tenth of their speed (CDP) from before the click to the end of those reads, so a slow Mac does not turn the 500 ms reveal into a false
+  FAIL (the 600 ms rule reads each animation's `endTime`, which the rate does not change). A press that still lands after the reveal is
+  over keeps of that try only its info lines (its FAIL lines are kept as info lines), and the case runs once more in a fresh context; when the slowdown cannot be set the case runs at full speed and says so in an info line; "could not test" twice is a FAIL. A theme that changed,
+  or a reveal cleared by a press, is a FAIL at once. A MutationObserver on `<html>`, set before the click, must count exactly one change of
+  `data-theme` after the reveal and 1.2 s more. `--cpu <n>` slows the CPU of that case n times; it must pass with 6 (that is not part of the run-set: it was run once by hand with `--cpu 6`).
+- Three more cases per person at the first width: a held Enter (the first press, then repeats every 33 ms for 1.5 s, with and without reduced
+  motion; the case counts the repeat keydowns in the page and fails when there were fewer than 10) must change `data-theme` exactly once;
+  with two pages of one context (two tabs), a click on the lamp in A changes `data-theme`, the lamp's name and the browser-bar meta in B once
+  and at once (no reveal), B's next click goes back to the first theme, and A follows it; and with A on a book page (no lamp there), a click
+  on the lamp in B changes A's `data-theme` and its first theme-color meta once and at once, and after A's client move to `/` the theme,
+  that meta and A's lamp's name are the new theme (at once and 1 s later).
+- `--measure` prints, for each page, the boxes of the lamp, the plate, the stand and the key column, the light ratio, and the computed
+  widths of `main`, its head and the key column with its grid tracks. `--out` is where the pictures go (the 250 ms picture of each switch,
+  and a picture of any page whose light check failed).
 
 ## Layout shift
 
@@ -236,13 +284,18 @@ It runs the gate's checks by name, each with the command line the gate was run w
 its six states), `shift-pages` (`shift-check.mjs --pages shelf,welcome,reader,upload,settings,404`, every other page), the twelve
 press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped`, `guard-partial`, `guard-failed`, `guard-continue`,
 `guard-reading`, `guard-cost`, `scroll-review`, `scroll-choose`), `edge`, `shots`, `bc-partial`, `bc-before`, `bc-choose`, `line-choose`,
-`line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `settings`, `errors` and `visitor`. (`line-choose` is the twelfth guard run. `upload-send` is
-`upload-check.mjs --upload`, which lets the upload through; it runs only when named with `--only`, and needs `LOOK_PDF`.) They run in that order.
+`line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `settings`, `errors`, `visitor`, `shelf` and `press`. (`line-choose` is the twelfth guard run. `upload-send` is
+`upload-check.mjs --upload`, which lets the upload through; it runs only when named with `--only`, and needs `LOOK_PDF`. `shelf` is
+`shelf-check.mjs --require-lamp` in Chrome.) They run in that order.
 
-- **What runs together.** A check that reseeds (`shift`, `shift-pages`, the guard runs, `edge`), lets a write through (`upload-send`) or reads the page frame
-  by frame (`slide-choose`: it can fail falsely when frames are lost on a busy machine) always runs alone: nothing else runs while it does.
+- **What runs together.** A check that reseeds (`shift`, `shift-pages`, the guard runs, `edge`), lets a write through (`upload-send`), reads the page frame
+  by frame (`slide-choose`: it can fail falsely when frames are lost on a busy machine) or opens the file chooser (`upload`: beside other checks its
+  Enter on "Choose a PDF" did not open the chooser, in both full runs of PR B, and it passed alone each time) always runs alone: nothing else runs
+  while it does. `--only list` prints "(alone)" after each of them.
   The run seeds the state a check needs (`done`, or `done` with the visitor books for `visitor`) before it starts, and never while another
   check runs. A check that only reads the database, in the same seed state, may run beside others, up to `--jobs` (default 2).
+  `press` needs no database state at all (it fakes every API answer): it is marked `seed: "none"`, no seed is made for it, it runs beside
+  any check that is not alone, and `--only press` needs no `SEED_BOOKS_DIR`. It needs only the web server of `LOOK_URL`.
   Each check opens its own browser, so `--jobs 2` is two browsers at once (and `--jobs 3` three).
   A read-only check can fail when it runs beside others on a busy Mac: on this one, in runs of twelve reading checks with other work going on
   (the other stack's checks too), `--jobs 2` and `--jobs 3` each gave one to three such failures (a hydration warning in `shots`, a browser that
@@ -266,6 +319,102 @@ press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped
   `RUN-SET END fail`. The exit code is 1 on any FAIL. Each check keeps its own abort rule for requests that write, so nothing here writes
   through the app.
 
+## The press check: `press-check.mjs`
+
+Presses every paid button of the book page and gets no answer, a refusal or a late answer, and checks that the page never says something false
+about money: never that a drawing "did not start" or that nothing was spent unless the server refused the press, never a "Stopping" on a run nobody
+stopped, never a second paid request. **It needs only the web server.** No API, no database, no seed, no model: every answer of the API is
+faked in the browser, one fake world for each case (the book, its editions, its parts, the estimates), so a case can count what the page asked
+for. A write is never continued; a request that no fake answers is a FAIL that names it; every case starts from a fresh browser context.
+
+```zsh
+cd frontend && NEXT_PUBLIC_API_URL=http://localhost:3139 npx next dev -p 3130        # any web server of this worktree; nothing listens on 3139
+LOOK_URL=http://localhost:3130 LOOK_API=http://localhost:3139 node scripts/look/press-check.mjs [--only press,stop,...] [--widths 390,1440] [--out <dir>] [--jobs 3]
+```
+
+`LOOK_API` is the origin the page asks (the `NEXT_PUBLIC_API_URL` the web server was started with; default `http://localhost:8000`, so it also runs
+against the fixture stack's web server, where it still never reaches the API). `--only` takes case names; `--only press:generate/no-answer` runs
+only the cases of `press` whose label has that text. `--widths` default 390 and 1440 (the phone cases run at 390 only). `--jobs` is how many cases run at
+once (default 3, 1 to 8). Pictures of the cases that failed go to `<out>/press/`. It ends, like the others, with `PASSED|FAILED: N ok, M failed.`, and zero checks is a FAIL.
+
+The cases, each with its promises (a case prints one `ok` / `FAIL` line for each):
+
+- `press`: Generate, Continue, Resume drawing, Retry failed pages, Draw the pages and Draw this page again, each with eight answers (Continue six, Generate and
+  Resume nine: see below). The page is in the state that has the button (Retry also has Continue and the redraw buttons on it, so there are other
+  paid buttons to hold). **The answers**: *no answer* (abort); a *500*; *accepted with a reload that fails* (200 with the edition, and the edition cannot
+  be read); the **lost answers**: *no-answer-run-made* (the fake makes the run, then aborts the answer: the run is shown and START_NONE is never on the
+  screen, at any moment) and *no-answer-run-made-read-down* (the run was made and cannot be read for 4 s: Generate and Continue find it in the list and
+  cannot load it, so START_LOADING; the four that read their own edition cannot tell, so START_UNSURE, and a look that is not answered is no look; every
+  paid button held; then the run, never START_NONE); and **the page's 409 path** (the fake's 409 is not what the server always says, see
+  `already-running` below, it is the path the page has for a 409): *409* (a run is going and the read finds it: the run is shown and no refusal),
+  *409-nothing* (the read finds nothing: the refusal stands and the page shows what it read) and *409-read-down* (the read does not answer: START_UNSURE,
+  no refusal, and two empty looks later START_NONE); Continue's 409 is a newer part (see `second-tab`) so it has neither of the last two. And the answers of
+  the server itself (`backend/app/api/editions.py`): *already-running*, for Generate with a run going (200, `already_running: true`) and Resume of an
+  edition that is running (200 with that edition): the run is shown, no refusal, one request.
+  Promises: one paid request at most, whatever is pressed while it is out (the button again, every other paid button), **and the request stays out for 10 s
+  of the page's time with every paid button off and nothing more sent**; every paid button off while the request is out and while the check lasts; after
+  no answer or a 500 the words are START_UNSURE (and the phone bar's START_BAR_UNSURE), before the second look nothing changes, after it the check ends
+  with START_NONE (START_BAR_NONE) and every button is on; a run that turns up later is shown and the words go; accepted and not loaded says
+  START_LOADING, keeps asking, and the run shows once it loads.
+  **At every moment** (not only where the script looks): a watcher in the page from its first paint (a MutationObserver put in before the page's own
+  script, which sends every change of the text, and of `title`, `aria-label`, `aria-description` and `alt`) records every time the screen says one of the
+  false words, and the case FAILs on any of them unless the case is a refusal of the server; in the cases where the run was made it also records every
+  time START_NONE or START_BAR_NONE is on the screen, and FAILs on any.
+- `once`: a double click, Enter held down and Space pressed twice at once on each paid button send exactly one request. (A held Space clicks once, on key
+  up, in the browser, so holding it down proves nothing: only the held Enter tests a held key. The second Space press is the one that could send twice.)
+- `refusal`: a 422 with a reason: the server's sentence is on the page, no check starts, **no read of the run is made** (no read of an edition and no read of
+  the list, from the press to the refusal on the screen), the buttons are on again and a second press goes out; and the words of that refusal for each of the
+  six buttons are matched by the script's false-words expression, so a refusal that is reworded FAILs (the sentences are read from the source, below).
+- `stop`: Stop refused (the server's sentence), with no answer (STOP_UNSURE, Stop back), accepted with a reload that fails ("Stopping", no error; from the
+  plan review the state comes from the answer), accepted late (held 9 s); then the next run: a Stop that met Approve half way and a Stop answered while another
+  tab started the run again leave no "Stopping" on a run nobody stopped (the wave's item 18, both ways); and a Stop that failed leaves no old message once
+  Retry, Resume, Draw this page again, Continue or Draw the pages starts the next run (`stop then ...`).
+- `editions`: the editions request fails (abort, a 500) or never answers: no Generate is offered and Try again is, Try again while the server is still down
+  changes nothing, and Try again with the server back shows the page (or the manga, with no Generate when the book has one). When it never answers there
+  is no paid button at any tick, and the page gives up 15 s (`EDITIONS_STALL_MS`, read from `pageState.ts`) after it armed its wait, not before and at
+  most one tick later. The script reads when the page armed it (a wrapper of `setTimeout` put in after the fake clock): the page arms it when it first draws
+  the book, which with the clock held happens 2 to 4 s of the page's time after the pause, because the page commits the book only as the fake clock
+  runs (that is why the message used to come later than 15 s after the book's answer). A real clock does not have this.
+- `second-tab`: a newer part exists, Continue is answered 409: the newer part is shown with NEWER_PART_SHOWN, nothing is sent twice; if the newer part
+  or the editions cannot be read the server's own sentence stands, and it is in the false-words expression.
+- `phone`: 390 px, scrolled to the bottom: the bar says why its paid button is off (a check's START_BAR line for Generate and for Draw the pages, its
+  START_BAR_NONE for 6 s, "No section chosen" and "N words over the limit." for a Generate that is off for its own reason).
+- `estimate`: after Continue the result of the new part is compared with the estimate of that part, not of the part before.
+- `late-read`: an older read of the edition that arrives after a newer one does not take the page back (Stop, then Resume, then the old answer; a poll
+  asked for before Stop that answers after it).
+- `reader`: the reader's "Retry failed pages" (page 3 of an edition could not be drawn; the fake page route answers as the edition says), with no answer,
+  a 500, a 409 with the run found, accepted with a reload that fails, a refusal (422) and a double click. The same promises as the book page's six
+  buttons: one paid request at most; Retry off while the request is out and while the reader does not know, with the note (`#start-note`) that the button points
+  at; START_UNSURE then START_NONE after two looks (Retry back on); START_LOADING while the run is loaded again every 2 s; a run that turns up is shown
+  and the words go; a refusal shows the server's own sentence and Retry is on again; never "did not start" or "nothing was spent" unless the
+  server refused, and never a raw error ("Could not start again. ...", or the page's offline sentence `OFFLINE_MESSAGE`, read from `lib/api.ts`) on the page; the refusal makes no read of the run (asserted).
+  And the reader's press guard (`reader stray-tap/retry` and `reader stray-tap/resume`): a tap in the right third of page 2 turns to page 3
+  (could not be drawn, or never drawn in a stopped edition) 280 ms later, and its button is pressed at once: nothing is sent, the line of the
+  book page's guard (`PAID_AGAIN`, read from `lib/words.ts`) is under it, and it keeps the reader's own classes and stays on; once it has been
+  still for 400 ms (`data-paid="ready"`) one press sends one request, to the resume endpoint.
+
+**The false words** are not written in the script: it reads the page's own refusal sentences from the files that hold them (`actionErrorText` in
+`bookLogic.ts`: "Generate did not start.", "Drawing could not be started.", the redraw sentence, "Drawing could not be resumed." and "Nothing was started and
+nothing was spent."; the titles in `EstimateCard.tsx` and `Parts.tsx`), adds the short phrases that a rewording would keep, and stops the run with one
+line if a source no longer has them. The fake editions list has only the fields of `GET /books/{id}/editions` (no `pages`, no `job`).
+
+**The words** come from `frontend/lib/words.ts`, read by name when the script starts (`START_UNSURE`, `START_NONE`, `START_LOADING`, `STOP_UNSURE`,
+`NEWER_PART_SHOWN`, the `START_BAR_*` lines): a constant it cannot find stops the run with one line, so a rename fails loudly, and a change of the words
+changes no line of the script.
+
+**The clock.** The page is loaded on the real clock; then Playwright's fake clock (`page.clock`) is paused and the script moves it. So the 400 ms of the
+press guard, the looks every 5 s, the loads every 2 s and the 15 s the editions may take cost milliseconds, and every case lasts a few seconds. The
+real clock is used only for the load and for the few milliseconds the script waits for an answer to be drawn: no case needs it for a wait of the
+page. (A case that needs real time would be one that watches an animation or a transition; none does.) The whole script, 390 and 1440, takes about
+6 minutes at the default `--jobs 3` on this Mac (2,513 checks). The page's own timing (how long after an answer a look is made) is the page's; the fake clock does not change what the
+page does, only how long the script waits. The press guard itself (a press 400 ms after a move) is tested by `book-check.mjs --guard`; here a button is pressed
+only when it says `data-paid="ready"`.
+
+**Not covered** (known, left as they are): the script's own short waits for an answer to be drawn use the real clock, so beside another heavy check (the
+run-set runs it with one) they take longer, not shorter; a 408 is not faked (the page treats it as no answer, as a proxy's); the run watch that the page starts
+when it finds an edition it cannot load (`lookForRun`, START_FOUND) is driven only through the cases above; a press made the instant a button appears is covered
+only by `book-check.mjs --guard`; Stop's own 409 (the plan was approved at the same moment, `editions.py` `cancel`) is not faked.
+
 ## A second stack
 
 Two stacks can run on one Mac, each from its own worktree. The second one uses ports 3110 (web), 8010 (API), 8798 (agent worker) and 27019
@@ -287,6 +436,14 @@ is not set, a script that would seed (`shift-check.mjs` without `--no-reseed`, `
 and `SEED_MONGODB_URL` the other's (for example a `SEED_MONGODB_URL` left set in the shell of the first stack): the seed would write under
 the other stack. Stop the second stack with its own `./stop.sh`, and check
 that 3110, 8010, 8798 and 27019 are free.
+
+## How Chrome is launched
+
+Every look script starts Chrome through `launchChrome()` in `kit.mjs`, which runs `scripts/look/chrome-quiet.sh` (headless, no `channel`).
+The script sends Chrome's stdout and stderr to /dev/null. Without it, Google's updater (which Chrome starts about 19 s after launch)
+inherits Playwright's pipes, and `browser.close()` waits until the updater lets go of them: with two Chromes started in the same second
+that took 5 to 10 minutes. `LOOK_CHROME` overrides the Chrome path (the default is the one in /Applications).
+`node scripts/look/quiet-launch-check.mjs` proves it (two browsers, closes under 10 s); `--plain` shows the old launch.
 
 ## About the pictures
 

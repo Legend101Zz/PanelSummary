@@ -11,7 +11,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import stat
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -510,44 +512,187 @@ def test_a_copy_of_a_pdf_with_extra_bytes_is_a_second_book_with_its_own_hash(see
         _drop(db_name)
 
 
-# The repository is public: no script may name a machine path (it would carry a person's folder name). Every file under
-# these two folders is scanned. A file may hold such a path only where it is a list of paths to REFUSE; each is named here
-# with its reason, and the test below fails when an entry no longer holds one (so the list cannot go stale).
-SCANNED_SCRIPT_DIRS = ("scripts", "apps/agent-worker/scripts")
-MACHINE_PATHS = (b"/Volumes/", b"/Users/")
-ALLOWED_MACHINE_PATHS = {
-    "scripts/fixtures/export_sample.py": "its FORBIDDEN tuple is the list of paths the sample export refuses to write",
+# The repository is public: no committed file may name a path on somebody's own computer (it would carry a person's
+# folder name). Every tracked text file is scanned, in every folder. The guard matches the general SHAPE of such a path,
+# never a real one, so it names nobody. A bare folder name with nothing after it (a list of folders to refuse, a regex) is
+# not a path and does not match. A file may keep a match only if it is listed in ALLOWED_MACHINE_PATHS with its reason; the
+# test below it fails when an entry no longer holds a match, so the list cannot go stale. No file needs an entry today.
+# The test asks git for the tracked files, so it needs a git checkout (CI is one); anywhere else it skips.
+_START = rb"(?<![\w.-])"  # a path starts a word: "example.com/home/x/" is a web address, not a path
+_SEP = rb"(?:/|\\/|%2[Ff])"  # a slash as written in a path, in JSON, or in a web address
+_NAME = rb"[A-Za-z0-9_]"
+_ROOT = rb"(?:Users|USERS|Volumes|VOLUMES)"  # lower case is left alone: "/users/me" is an API route
+MACHINE_PATH_SHAPES = {
+    "a user folder (macOS or Linux home)": re.compile(_START + rb"/(?:Users|USERS)/(?!Shared\b)" + _NAME),  # Shared is nobody's own
+    "a mounted volume": re.compile(_START + rb"/(?:Volumes|VOLUMES)/" + _NAME),
+    "a Linux home folder": re.compile(_START + rb"/home/" + _NAME + rb"[\w.-]*/"),
+    "a Windows user folder": re.compile(rb"[A-Za-z]:\\{1,2}Users\\{1,2}" + _NAME, re.IGNORECASE),
+    "a scratch folder named after a path (the dashed form)": re.compile(
+        rb"(?<![\w-])-(?:Users|Volumes|private-tmp|private-var)-" + _NAME
+    ),
+    "a machine's private temp folder": re.compile(_START + rb"/(?:private/(?:tmp|var)|var/folders)/" + _NAME),
+    "a Linux mount of another disk (/mnt, /media)": re.compile(
+        _START + rb"/(?:mnt/[A-Za-z]/Users/|media/" + _NAME + rb"[\w.-]*/)" + _NAME
+    ),
+    "an encoded or escaped path": re.compile(_START + rb"(?:%2[Ff]|\\/)" + _ROOT + _SEP + _NAME),
+    # "/Users/" or "/Volumes/" ends a line and the name starts the next one (a hard-wrapped sentence, also in a quote or a list)
+    "a path wrapped onto the next line": re.compile(
+        _START + rb"/" + _ROOT + rb"/[ \t]*\r?\n[ \t]*(?:[>*+-][ \t]*)*(?P<at>" + _NAME + rb")"
+    ),
 }
+ALLOWED_MACHINE_PATHS: dict[str, str] = {}
+TEXT_SCAN_LIMIT = 8192  # a file with a NUL byte in its first bytes is binary and is skipped
 
 
-def _script_files(repo: Path):
-    for rel in SCANNED_SCRIPT_DIRS:
-        for root, dirs, files in os.walk(repo / rel):
-            dirs[:] = [d for d in dirs if d not in ("node_modules", "__pycache__")]
-            for name in files:
-                yield Path(root) / name
+def _tracked_files(repo: Path) -> list[str]:
+    """Every file git tracks, as repo-relative paths. Skips the test when there is no git checkout to ask."""
+    try:
+        done = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, check=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        pytest.skip("not a git checkout (or git is missing): there is no list of tracked files to scan")
+    return [name for name in done.stdout.decode("utf-8", "surrogateescape").split("\0") if name]
 
 
-def _holds_machine_path(path: Path) -> bool:
-    data = path.read_bytes()
-    return any(pattern in data for pattern in MACHINE_PATHS)
+def machine_path_hits(data: bytes, shapes: dict[str, re.Pattern[bytes]] | None = None) -> list[tuple[int, str]]:
+    """(line number, kind of path) for each place that names a machine path. Nothing of the path itself is returned.
+    The whole text is searched, so a path wrapped onto the next line is seen; its line is the one that holds the name."""
+    if b"\0" in data[:TEXT_SCAN_LIMIT]:
+        return []
+    hits: set[tuple[int, str]] = set()
+    for kind, shape in (MACHINE_PATH_SHAPES if shapes is None else shapes).items():
+        for found in shape.finditer(data):
+            at = found.start("at") if "at" in shape.groupindex else found.start()
+            hits.add((data.count(b"\n", 0, at) + 1, kind))
+    return sorted(hits)
 
 
-def test_every_scanned_script_folder_exists_and_holds_a_file():
+def _scan_tracked_files(repo: Path) -> tuple[int, dict[str, list[tuple[int, str]]]]:
+    scanned, found = 0, {}
+    for rel in _tracked_files(repo):
+        path = repo / rel
+        if path.is_symlink() or not path.is_file():
+            continue
+        scanned += 1
+        hits = machine_path_hits(path.read_bytes())
+        if hits:
+            found[rel] = hits
+    return scanned, found
+
+
+_SLASH, _BACK = "/", chr(92)
+
+
+def _parts(*pieces: str) -> str:
+    return "".join(pieces)
+
+
+def _shape_cases() -> list[tuple[str, str, str]]:
+    """(kind, label, text) built from parts, so this file holds no machine path itself. Each text is caught by exactly its kind."""
+    s, b = _SLASH, _BACK
+    users, volumes, home = _parts(s, "Users", s), _parts(s, "Volumes", s), _parts(s, "home", s)
+    return [
+        ("a user folder (macOS or Linux home)", "user folder", users + "someone" + s + "Desktop"),
+        ("a user folder (macOS or Linux home)", "upper case", _parts(s, "USERS", s, "someone", s, "x")),
+        ("a mounted volume", "volume", "Run it from " + volumes + "Some Disk" + s + "worktrees" + s + "x"),
+        ("a mounted volume", "upper case", _parts(s, "VOLUMES", s, "Disk", s, "x")),
+        ("a Linux home folder", "home", '"' + home + "someone" + s + 'work"'),
+        ("a Windows user folder", "windows", _parts("C:", b, "Users", b, "someone", b, "work")),
+        ("a Windows user folder", "windows, doubled", _parts("C:", b * 2, "Users", b * 2, "someone")),
+        ("a Windows user folder", "windows, lower case", _parts("c:", b, "users", b, "someone", b, "x")),
+        ("a scratch folder named after a path (the dashed form)", "dashed user", _parts("scratch", s, "-", "Users", "-someone-Desktop", s, "x")),
+        ("a scratch folder named after a path (the dashed form)", "dashed volume", _parts("~", s, ".projects", s, "-", "Volumes", "-Disk-x-work")),
+        ("a scratch folder named after a path (the dashed form)", "dashed tmp", _parts("x", s, "-private", "-tmp-abc", s, "y")),
+        ("a scratch folder named after a path (the dashed form)", "dashed var", _parts("x", s, "-private", "-var-abc")),
+        ("a machine's private temp folder", "private tmp", _parts(s, "private", s, "tmp", s, "abc", s, "out")),
+        ("a Linux mount of another disk (/mnt, /media)", "wsl", _parts(s, "mnt", s, "c", s, "Users", s, "someone", s, "x")),
+        ("a Linux mount of another disk (/mnt, /media)", "media", _parts(s, "media", s, "someone", s, "disk")),
+        ("an encoded or escaped path", "url-encoded", _parts("?p=%2F", "Users", "%2Fsomeone")),
+        ("an encoded or escaped path", "url-encoded, lower case", _parts("?p=%2f", "Volumes", "%2fDisk")),
+        ("an encoded or escaped path", "json-escaped", _parts('"', b, "/Users", b, "/someone", '"')),
+        ("a path wrapped onto the next line", "users", "see " + users + "\nsomeone" + s + "work"),
+        ("a path wrapped onto the next line", "volumes, after a space", "from " + volumes + "  \nSome Disk" + s + "x"),
+        ("a path wrapped onto the next line", "markdown quote", "> in " + volumes + "\n> Some Disk" + s + "x"),
+        ("a path wrapped onto the next line", "markdown list", "- in " + volumes + "\n  - Some Disk"),
+        ("a path wrapped onto the next line", "windows line end", "see " + users + "\r\nsomeone"),
+    ]
+
+
+def test_each_shape_catches_its_cases_and_only_its_own_shape_does():
+    for kind, label, text in _shape_cases():
+        assert {k for _n, k in machine_path_hits(text.encode())} == {kind}, (kind, label)
+        without = {k: v for k, v in MACHINE_PATH_SHAPES.items() if k != kind}
+        assert machine_path_hits(text.encode(), without) == [], f"{label}: another shape also catches it, so this case does not prove {kind}"
+    assert {kind for kind, _l, _t in _shape_cases()} == set(MACHINE_PATH_SHAPES), "every shape needs a case"
+
+
+def test_the_line_number_is_the_line_that_holds_the_name():
+    users = _parts(_SLASH, "Users", _SLASH)
+    assert machine_path_hits(("one\ntwo " + users + "\nsomeone\nfour").encode()) == [(3, "a path wrapped onto the next line")]
+    assert [n for n, _k in machine_path_hits(("a\nb\n" + users + "someone").encode())] == [3]
+
+
+def test_the_shapes_leave_alone_what_is_not_a_machine_path():
+    s = _SLASH
+    users, volumes = _parts(s, "Users", s), _parts(s, "Volumes", s)
+    for harmless in (
+        "a bare folder name: " + users,  # a list of folders to refuse, not a path
+        '("' + users + '", "' + volumes + '")',
+        users + "<name>" + s,  # a placeholder
+        volumes + "<disk>" + s + "x",
+        "see " + users + "\n<name>" + s + "x",  # a placeholder on the next line
+        "<worktree>" + s + "docs",
+        "https://example.com" + s + "home" + s + "writing-2" + s + "post",  # a web address
+        "Many-Users-of-the-site",
+        "Many-Volumes-of-it",
+        users + "Shared" + s + "Library",  # the folder every account on a Mac shares: nobody's own
+        users + "Shared",
+        _parts(s, "users", s, "me"),  # an API route in lower case
+        _parts(s, "media", s, "<name>"),
+        _parts("%2F", "Users", "%2F<name>"),
+        "see `" + users + "`\nsomeone",  # a bare folder name closed by a backtick, then a line
+        'see "' + users + '"\nsomeone',
+        "(" + volumes + ")\nSome",
+        "folders " + users + ",\nsomeone",
+        "see " + users + "\n\nsomeone",  # a blank line between: two sentences
+    ):
+        assert machine_path_hits(harmless.encode()) == [], harmless
+    assert machine_path_hits(b"\0" + _parts(users, "someone").encode()) == []  # binary: skipped
+
+
+def test_the_failure_message_says_what_to_do_and_names_no_path():
+    message = _machine_path_message({"docs/a.md": [(3, "a mounted volume")]})
+    assert "docs/a.md:3" in message and "a mounted volume" in message
+    for word in ("<repo>", "<worktrees>/", "<scratch>/", "ALLOWED_MACHINE_PATHS", "reason", "environment variable"):
+        assert word in message, word
+
+
+def test_the_scan_reaches_every_kind_of_tracked_folder():
     repo = Path(__file__).resolve().parents[2]
-    for rel in SCANNED_SCRIPT_DIRS:
-        folder = repo / rel
-        assert folder.is_dir(), f"{rel} is scanned for machine paths but is not a folder: was it moved or mistyped?"
-        held = [name for _root, _dirs, names in os.walk(folder) for name in names]
-        assert held, f"{rel} is scanned for machine paths but holds no file"
+    tracked = _tracked_files(repo)
+    assert len(tracked) > 500, "git listed too few files: is the scan looking in the right place?"
+    for folder in ("docs/", "scripts/", "backend/", "frontend/", "packages/manga-render/scripts/"):
+        assert any(name.startswith(folder) for name in tracked), f"{folder} has no tracked file: was it moved?"
 
 
-def test_scripts_hold_no_machine_path():
+def _machine_path_message(unlisted: dict[str, list[tuple[int, str]]]) -> str:
+    lines = [f"  {rel}:{number}  ({kind})" for rel, hits in sorted(unlisted.items()) for number, kind in hits]
+    return (
+        "These committed files name a path on somebody's own computer, and this repository is public:\n"
+        + "\n".join(lines)
+        + "\nFix each place: a file in this repository becomes its repo-relative path; a folder of this checkout becomes <repo>/... "
+        "or <worktrees>/...; any other folder becomes a neutral placeholder in angle brackets (<scratch>/..., <books dir>), the same word "
+        "for the same folder everywhere; in a script, read the folder from an argument or an environment variable and stop with a clear "
+        "message when it is missing. A bare folder name with nothing after it is not a path and needs no change. If a file must keep "
+        "one (a list of paths to refuse, say), add it to ALLOWED_MACHINE_PATHS in this test, with the reason."
+    )
+
+
+def test_no_committed_file_names_a_machine_path():
     repo = Path(__file__).resolve().parents[2]
-    files = list(_script_files(repo))
-    assert len(files) > 50, "the scan found too few files: is it looking in the right place?"
-    found = sorted(path.relative_to(repo).as_posix() for path in files if _holds_machine_path(path))
-    assert [rel for rel in found if rel not in ALLOWED_MACHINE_PATHS] == []
+    scanned, found = _scan_tracked_files(repo)
+    assert scanned > 500
+    unlisted = {rel: hits for rel, hits in found.items() if rel not in ALLOWED_MACHINE_PATHS}
+    assert not unlisted, _machine_path_message(unlisted)
 
 
 def test_the_machine_path_allow_list_is_not_stale():
@@ -555,4 +700,4 @@ def test_the_machine_path_allow_list_is_not_stale():
     for rel, reason in ALLOWED_MACHINE_PATHS.items():
         assert reason
         assert (repo / rel).is_file(), f"{rel} is allow-listed but gone"
-        assert _holds_machine_path(repo / rel), f"{rel} is allow-listed but holds no machine path: remove it from the list"
+        assert machine_path_hits((repo / rel).read_bytes()), f"{rel} is allow-listed but holds no machine path: remove it from the list"

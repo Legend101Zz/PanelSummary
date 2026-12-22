@@ -1,5 +1,8 @@
-import json,re,sys,collections
-B="/Volumes/Mrigesh SSD/Book-Reel-scratch/"
+# Usage: SCRATCH_DIR=<dir> python3 scripts/legibility-join.py
+import json,os,re,sys,collections
+B=os.environ.get("SCRATCH_DIR")
+if not B: sys.exit("SCRATCH_DIR is not set. Point it at the folder that holds the saved runs (the one with launch/, v02/ and v03/ inside).")
+B=B.rstrip("/")+"/"
 J={'p0':B+'launch/p0-baseline/judgments.json','ci':B+'launch/orchestrator/ci-live-p0/judgments.json','r8':B+'launch/run8-panel/judgments.json'}
 KW={
  'hero':re.compile(r"tiny|speck|\bdot\b|blob|pixel|cropp|clipp|too small|barely|few px|miniscule|minuscule|illegible|unreadable|can.?t (?:be )?(?:see|read)|hard to (?:see|read|find)|microscopic|\bsmall\b",re.I),

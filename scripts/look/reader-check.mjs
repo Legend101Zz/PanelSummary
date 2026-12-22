@@ -28,8 +28,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
-import { errorBlock } from "./kit.mjs";
+import { errorBlock, launchChrome } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -86,7 +85,7 @@ const sentence = missing <= 0 ? (drawn === 1 ? "You read the one page." : `You r
 const expectFin = edition.status === "complete" || edition.status === "completed_with_failures";
 info(`edition ${edition.id}: status ${edition.status}, ${total} pages, failed ${JSON.stringify(failedPages)}, FIN expected: ${expectFin}`);
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchChrome();
 const sizes = [
   [1440, 900],
   [390, 844],

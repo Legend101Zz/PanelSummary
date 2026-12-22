@@ -24,6 +24,10 @@
 //      frame holds the room of "Add a book" and of the heading, hidden: a returning link or the words fail the run), every skeleton block hidden from assistive technology, a running sheen (and none with
 //      reduced motion: the pseudo-element is gone and no animation runs on a block). Then the held page is let go and the layout
 //      jump is measured: the top of the first heading, link, button or block, before and after, and the height of the page.
+//      The one control the loading shelf may hold is the night lamp (button[data-lamp]): it is not the skeleton's. It is the theme
+//      switch for anyone, it hangs on the stand inside main (its place is drawn from the stand's own box, so it cannot leave main without
+//      moving), and it is the SAME element once the shelf has loaded. The case focuses it while the shelf loads and fails unless, once
+//      the real shelf is there, the lamp is that same element and still has focus. Any other control in the skeleton fails the run.
 //
 // global-error.tsx cannot be reached in a running app (it replaces the root layout): it is checked by a static render
 // (frontend/components/shelf/errors.test.tsx) and by reading.
@@ -35,8 +39,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
-import { errorBlock } from "./kit.mjs";
+import { errorBlock, launchChrome } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -71,7 +74,7 @@ const SIZES = [
   [390, 664],
 ];
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchChrome();
 
 /**
  * A fresh context. The route is on the context before any page exists: it aborts and counts every request that is not a GET or
@@ -344,9 +347,11 @@ function layout(page) {
 }
 
 /** What the loading view must be (read while it is on the screen). */
-function measureLoading(page) {
-  return page.evaluate(() => {
+function measureLoading(page, keeps = null) {
+  return page.evaluate((keeps) => {
     const main = document.querySelector("main#main");
+    const controls = Array.from(main.querySelectorAll("a, button, input, select, textarea, [tabindex]"));
+    const kept = keeps ? controls.filter((e) => e.matches(keeps)) : [];
     const status = Array.from(document.querySelectorAll('[role="status"]'));
     const blocks = Array.from(main.querySelectorAll("span[aria-hidden='true']")).filter((el) => {
       const a = getComputedStyle(el, "::after");
@@ -362,7 +367,9 @@ function measureLoading(page) {
       status: status.filter((e) => main.contains(e) || e.textContent.trim() !== "").map((e) => ({ text: e.textContent.trim(), inMain: main.contains(e) })),
       h1: Array.from(main.querySelectorAll("h1")).map((e) => e.textContent.trim()),
       mainText: main.innerText.replace(/\s+/g, " ").trim(),
-      interactive: Array.from(main.querySelectorAll("a, button, input, select, textarea, [tabindex]")).map((e) => `${e.tagName} ${e.getAttribute("href") ?? ""} ${e.textContent.trim().slice(0, 20)}`),
+      // the controls of the skeleton: every one in main but the kept control (the lamp), which is checked on its own
+      interactive: controls.filter((e) => !kept.includes(e)).map((e) => `${e.tagName} ${e.getAttribute("href") ?? ""} ${e.textContent.trim().slice(0, 20)}`),
+      kept: kept.length,
       blocks: blocks.length,
       blocksExposed: blocks.filter((el) => el.closest('[aria-hidden="true"]') !== el && !el.hasAttribute("aria-hidden")).length,
       afterHidden: blocks.filter((el) => getComputedStyle(el, "::after").display === "none").length,
@@ -371,7 +378,7 @@ function measureLoading(page) {
       vw: innerWidth,
       scrollW: document.documentElement.scrollWidth,
     };
-  });
+  }, keeps);
 }
 
 const jumps = [];
@@ -402,7 +409,7 @@ const settingsParts = (page) =>
   });
 
 /** One loading view: `show` puts the page in its loading state (and returns), `done` waits until the real screen is there. */
-async function loadingCase({ name, w, h, theme, reduced, show, done, expectH1, allowLinks, optional = false, busySelector = 'main#main[aria-busy="true"]', parts = null }) {
+async function loadingCase({ name, w, h, theme, reduced, show, done, expectH1, allowLinks, keeps = null, optional = false, busySelector = 'main#main[aria-busy="true"]', parts = null }) {
   const tag = `loading ${name} ${w}x${h} ${theme}${reduced ? " reduced" : ""}`;
   const { ctx, page, errors, hold } = await openContext(w, h, { scheme: theme, reduced: reduced ? "reduce" : "no-preference" });
   try {
@@ -418,7 +425,7 @@ async function loadingCase({ name, w, h, theme, reduced, show, done, expectH1, a
     }
     await hideDev(page);
     await page.waitForTimeout(250);
-    const m = await measureLoading(page);
+    const m = await measureLoading(page, keeps);
     const before = await layout(page);
     const partsBefore = parts ? await parts(page) : null;
     if (optional && !SLOW && !(m.busy && before.busy)) {
@@ -438,7 +445,8 @@ async function loadingCase({ name, w, h, theme, reduced, show, done, expectH1, a
       check(m.h1.length === 1 && m.h1[0] === expectH1, `${tag}: the one h1 is "${expectH1}" (${JSON.stringify(m.h1)})`);
     }
     const bad = m.interactive.filter((x) => !(allowLinks ?? []).some((a) => x.startsWith(a)));
-    check(bad.length === 0, `${tag}: no link or button inside the skeleton${allowLinks ? " but " + allowLinks.join(", ") : ""} (${JSON.stringify(m.interactive)})`);
+    check(bad.length === 0, `${tag}: no link or button inside the skeleton${allowLinks ? " but " + allowLinks.join(", ") : ""}${keeps ? ` (${keeps} is not the skeleton's: checked below)` : ""} (${JSON.stringify(m.interactive)})`);
+    if (keeps) check(m.kept === 1, `${tag}: one ${keeps} while it loads (${m.kept})`);
     check(m.scrollW <= m.vw, `${tag}: no sideways page scroll`);
     if (reduced) {
       check(m.afterHidden === m.blocks && m.running === 0, `${tag}: with reduced motion the sheen is gone (${m.afterHidden}/${m.blocks} hidden, ${m.running} animations running)`);
@@ -446,10 +454,27 @@ async function loadingCase({ name, w, h, theme, reduced, show, done, expectH1, a
       check(m.afterAnimated === m.blocks && m.running >= 1, `${tag}: the sheen runs on every block (${m.afterAnimated}/${m.blocks}, ${m.running} animations running)`);
     }
     if (!reduced) {
+      // the kept control (the lamp) gets focus while the page loads: it must be the same element, still focused, once the page is there
+      if (keeps) await page.evaluate((keeps) => {
+        window.__psKept = document.querySelector(`main#main ${keeps}`);
+        window.__psKept?.focus({ preventScroll: true });
+      }, keeps);
       hold.release();
       await done(page);
       await page.waitForFunction(() => document.querySelector('main#main[aria-busy="true"]') === null, null, { timeout: 25000 });
       await page.waitForTimeout(500);
+      if (keeps) {
+        const k = await page.evaluate((keeps) => {
+          const now = document.querySelectorAll(`main#main ${keeps}`);
+          const same = now.length === 1 && now[0] === window.__psKept && !!window.__psKept?.isConnected;
+          const focused = same && document.activeElement === window.__psKept;
+          const active = document.activeElement === document.body ? "body" : document.activeElement?.tagName;
+          window.__psKept?.blur();
+          return { same, focused, count: now.length, active };
+        }, keeps);
+        check(k.same, `${tag}: ${keeps} is the same element once the page has loaded (${k.count} now)`);
+        check(k.focused, `${tag}: ${keeps} keeps focus when the page loads (focus is on ${k.active})`);
+      }
       await hideDev(page);
       const after = await layout(page);
       const partsAfter = parts ? await parts(page) : null;
@@ -494,7 +519,7 @@ for (const theme of ["light", "dark"]) {
     const reducedAlso = theme === "light" && w !== 390 ? [false, true] : theme === "light" ? [false, true] : [false];
     for (const reduced of reducedAlso) {
       await loadingCase({
-        name: "shelf", w, h, theme, reduced, expectH1: null,
+        name: "shelf", w, h, theme, reduced, expectH1: null, keeps: "button[data-lamp]",
         show: async (page, hold) => {
           hold.start({ api: true });
           await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded", timeout: 60000 });

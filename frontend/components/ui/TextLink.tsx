@@ -26,7 +26,7 @@ export function TextLink({ href, children, kind = "inline", current = false, men
       href={href}
       {...rest}
       aria-current={kind === "nav" && current ? "page" : rest["aria-current"]}
-      className={cx(styles.link, kind === "nav" && styles.nav, kind === "nav" && menuRow && styles.navMenu, kind === "back" && styles.back, kind === "secondary" && styles.secondary, className)}
+      className={cx(styles.link, kind !== "nav" && styles.lined, kind === "nav" && styles.nav, kind === "nav" && menuRow && styles.navMenu, kind === "back" && styles.back, kind === "secondary" && styles.secondary, className)}
     >
       {kind === "back" ? <ArrowLeftIcon size={20} /> : null}
       <span className={styles.label}>{children}</span>

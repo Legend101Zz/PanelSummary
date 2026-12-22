@@ -59,9 +59,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { HAPPY, readStack, seedFixture, stackProblem } from "./kit.mjs";
+import { HAPPY, readStack, seedFixture, stackProblem, launchChrome } from "./kit.mjs";
 import { SHIFT_PAGES, bookHeightVerdict, orderedPool, parseJobs, seedTargetProblem, skeletonVerdict } from "./lib.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -484,7 +483,7 @@ async function measureRow(browser, { r, who, w, delay }) {
 // ---------------------------------------------------------------------------- the rows
 const started = Date.now();
 // Playwright would exit on SIGINT/SIGTERM by itself, before the run could end on the done seed: the run handles both signals itself.
-const browser = await chromium.launch({ channel: "chrome", headless: true, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+const browser = await launchChrome({ handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
 const results = [];
 let fatal = null;
 let ending = null;

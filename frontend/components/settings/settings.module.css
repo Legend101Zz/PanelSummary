@@ -38,6 +38,7 @@
   box-shadow: 4px 4px 0 var(--app-shadow);
 }
 .tocLink {
+  composes: hoverLine press from "../ui/interact.module.css";
   display: flex;
   align-items: center;
   gap: 10px;
@@ -81,6 +82,8 @@
 .legend { padding: 0; margin-bottom: 10px; font-weight: 700; font-size: 16px; }
 .radios { display: flex; flex-direction: column; gap: 12px; }
 .radio {
+  composes: hoverLift press from "../ui/interact.module.css";
+  --lift-edge: var(--app-border);
   display: flex;
   align-items: center;
   gap: 12px;

@@ -12,7 +12,11 @@
 //
 // Then, in more contexts: the theme radios (Dark applies at once and is saved; arrow keys move the choice; a reload keeps Dark with
 // the attribute on <html> already there when the body appears and at DOMContentLoaded, before hydration; "Use the system setting"
-// follows the colour scheme of the browser, both ways, also when it changes while the page is open); the reading choice writes the
+// follows the colour scheme of the browser, both ways, also when it changes while the page is open); a choice, then client moves
+// (a link to /, then /upload and /settings by the router), loaded with Dark or Light saved (React takes the head script's meta over at
+// hydration, so a removed one broke the page on the next move): no page error, never the crash page, data-theme right, and the
+// browser bar right in a light and a dark browser after each move (the first theme-color meta whose media matches: the choice's
+// colour, or for "Use the system setting" the browser's own); the reading choice writes the
 // reader's own key (ps:pref:reader-mode) and the reader opens in that mode; the plan-review switch writes only to this browser
 // (localStorage "ps-review-plan"; it sends no request); a saved change is confirmed in words (a role="status" line); the offline
 // state (GET /status aborted) keeps the contents and the chapters.
@@ -24,8 +28,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
-import { errorBlock } from "./kit.mjs";
+import { errorBlock, launchChrome } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -57,7 +60,7 @@ const ORANGE = "rgb(242, 107, 29)";
 const PAPER = { light: "rgb(244, 239, 227)", dark: "rgb(14, 20, 36)" };
 const SUN = { light: "rgb(244, 229, 194)", dark: "rgb(43, 38, 24)" };
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchChrome();
 
 /** A fresh context. `theme` is the browser's colour scheme; `store` is a theme saved in localStorage first (null: nothing stored). */
 async function openContext(w, h, { scheme = "light", store = null, reduced = "no-preference", abortStatus = false } = {}) {
@@ -426,6 +429,61 @@ for (const theme of ["light", "dark"]) {
     check(s.attr === null && s.bg === PAPER.dark && s.checked === "system", `${tag}: a dark browser with nothing saved opens dark with "system" chosen (${JSON.stringify(s)})`);
   }
   await ctx.close();
+}
+
+// ---------------------------------------------------------------------------- 2b. a choice, then client moves
+// The page loads with a theme saved, so the head script's meta is in the head and React takes it over at hydration. Removing it
+// (as "Use the system setting" once did) broke the next client move: "Cannot read properties of null (reading 'removeChild')".
+{
+  const COLOR = { light: "#F4EFE3", dark: "#0E1424" };
+  /** The browser bar's colour in a light and a dark browser: the first theme-color meta whose media matches (null: none). */
+  const bars = async (page, scheme) => {
+    const r = {};
+    for (const s of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme: s });
+      await page.waitForTimeout(80);
+      r[s] = await page.evaluate(() => {
+        const m = Array.from(document.head.querySelectorAll('meta[name="theme-color"]')).find((x) => !x.media || matchMedia(x.media).matches);
+        return m ? m.getAttribute("content").toUpperCase() : null;
+      });
+    }
+    await page.emulateMedia({ colorScheme: scheme });
+    return r;
+  };
+  for (const { stored, scheme, picks } of [
+    { stored: "dark", scheme: "light", picks: [["Use the system setting", "system"], ["Light", "light"], ["Dark", "dark"]] },
+    { stored: "light", scheme: "dark", picks: [["Use the system setting", "system"]] },
+  ]) {
+    const { ctx, page, errors } = await openContext(1440, 900, { scheme, store: stored });
+    const base = `theme moves (${stored} saved, ${scheme} browser)`;
+    if (await load(page, base)) {
+      await page.waitForFunction(() => document.querySelector('input[name="theme"]:checked'), null, { timeout: 10000 }).catch(() => {});
+      for (const [label, pref] of picks) {
+        const tag = `${base}, ${label}`;
+        // each choice is made in Settings: after the moves of the one before, go back there (a client move too)
+        if ((await page.evaluate(() => location.pathname)) !== "/settings") {
+          await page.evaluate(() => window.next.router.push("/settings"));
+          await page.waitForSelector('input[name="theme"]', { timeout: 20000 });
+        }
+        await page.getByLabel(label, { exact: true }).check();
+        await page.waitForTimeout(150);
+        for (const [path, how] of [["/", "link"], ["/upload", "router"], ["/settings", "router"]]) {
+          if (how === "link") await page.locator(`a[href="${path}"]`).first().click();
+          else await page.evaluate((p) => window.next.router.push(p), path);
+          await page.waitForFunction((p) => location.pathname === p, path, { timeout: 20000 }).catch(() => {});
+          await page.waitForTimeout(1000);
+          const at = await page.evaluate(() => ({ path: location.pathname, broke: /Something broke on this page/.test(document.body.innerText), attr: document.documentElement.getAttribute("data-theme") }));
+          const b = await bars(page, scheme);
+          const want = (s) => COLOR[pref === "system" ? s : pref];
+          check(at.path === path && !at.broke, `${tag}: the client move to ${path} (${how}) shows the page, not the crash page (at ${at.path})`);
+          check(at.attr === (pref === "system" ? null : pref), `${tag}: after the move to ${path} data-theme is ${at.attr}`);
+          check(b.light === want("light") && b.dark === want("dark"), `${tag}: after the move to ${path} the browser bar is ${b.light} in a light browser and ${b.dark} in a dark one (wanted ${want("light")} / ${want("dark")})`);
+        }
+      }
+      check(errors.length === 0, `${base}: no page error and no console error${errorBlock(errors)}`);
+    }
+    await ctx.close();
+  }
 }
 
 // ---------------------------------------------------------------------------- 3. reading, the plan-review switch, the saved line

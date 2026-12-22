@@ -2,7 +2,7 @@
 
 Track T5 of the v0.1 launch. Branch `t5/product-surface`. Only `frontend/**` and this page changed.
 
-All screenshots are in `/Volumes/Mrigesh SSD/Book-Reel-scratch/launch/t5-impl/`. They are at 1440x900 (`-d`) and 390x844 (`-m`). Load average when the work ran: about 6 to 8 (`uptime`). No timing in this page is a measurement. The elapsed times in the screenshots come from seeded data.
+All screenshots are in `<scratch>/launch/t5-impl/`. They are at 1440x900 (`-d`) and 390x844 (`-m`). Load average when the work ran: about 6 to 8 (`uptime`). No timing in this page is a measurement. The elapsed times in the screenshots come from seeded data.
 
 ## How this was verified
 

@@ -1,7 +1,7 @@
 # U1 UI: reader first view, book page and run card fixes, the #94 UI defaults
 
 Track U1 of v0.3. Issues: #93 (all six items), #89 (items a to f) and the UI part of #94.
-Evidence is on the build machine in `/Volumes/Mrigesh SSD/Book-Reel-scratch/v03/u1/` (not in the repository). Every number below was measured in this run on the replay worker (no MiniMax call, no spend).
+Evidence is on the build machine in `<scratch>/v03/u1/` (not in the repository). Every number below was measured in this run on the replay worker (no MiniMax call, no spend).
 
 Ports and database of this track: web 3240, API 8140, worker 8840, MongoDB 27140, database `v03_u1`.
 The seeded states used database `fixture_v03u1` on the same MongoDB (`seed_states.py` refuses other names). The stack ran against it only for those screenshots.

@@ -1,9 +1,23 @@
 // Helpers that account-check.mjs and visitor-check.mjs share: the measuring of a screen, and the checks of a dialog.
 // Each check function returns its checks as [passed, message] pairs; the calling script feeds them to its own check().
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { signInAs } from "./session.mjs";
 import { seedTargetProblem } from "./lib.mjs";
+
+/** Absolute path of the wrapper that starts Chrome with its stdout and stderr sent to /dev/null (see chrome-quiet.sh for why). */
+const CHROME_QUIET = fileURLToPath(new URL("./chrome-quiet.sh", import.meta.url));
+
+/**
+ * Launches the installed Chrome through chrome-quiet.sh, headless, so Google's updater cannot hold `browser.close()`. `extra` is passed on
+ * to `chromium.launch` (args, handleSIGINT, ...). No `channel`: `executablePath` replaces it. playwright-core is loaded here, not at the
+ * top of the file, so the tests that import this file run where it is not installed; they pass a fake `chromium` as the second argument.
+ */
+export function launchChrome(extra = {}, chromium = createRequire(new URL("../../package.json", import.meta.url))("playwright-core").chromium) {
+  return chromium.launch({ executablePath: CHROME_QUIET, headless: true, ...extra });
+}
 
 const API = (process.env.LOOK_API ?? "http://localhost:8000").replace(/\/+$/, "");
 export const HAPPY = "1299c0bd0f84fc7722eeb820";

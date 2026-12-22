@@ -3,13 +3,14 @@
 //
 //   node scripts/look/run-set.mjs [--only shots,reader,...] [--jobs 2] [--out <dir>]
 //
-//   --only   the checks to run, by name (default: all; `--only list` prints the names); they run in the order of the list below
+//   --only   the checks to run, by name (default: all; `--only list` prints the names, "(alone)" after a check that runs alone); they run in
+//            the order of the list below
 //   --jobs   how many checks that only read may run at once (1 to 8, default 2)
 //   --out    where each check's output goes, as <out>/<name>.txt (default: a new folder in the temp dir); pictures go under <out>/pictures/
 //
 // What may run together. Every check below is a command line of its own (the commands the gate was run with). A check that only READS the
-// fixture database, in the same seed state, runs beside others up to --jobs. A check that reseeds, lets a write through (`upload-send`) or reads the page frame by frame (`slide-choose`: lost frames fail it falsely),
-// runs alone: nothing else runs while it does. The run seeds the state a check needs before it starts, never while another check runs.
+// fixture database, in the same seed state, runs beside others up to --jobs. A check that reseeds, lets a write through (`upload-send`), reads the page frame by frame (`slide-choose`: lost frames fail it falsely)
+// or opens the file chooser (`upload`: beside others the chooser did not open), runs alone: nothing else runs while it does. The run seeds the state a check needs before it starts, never while another check runs.
 // Each check has a time limit; one that is still running then is killed and is a FAIL. Each check's output is read for its result line: a
 // check that printed none, or ran zero checks, or exited with another code than 0 is a FAIL. A check that fails while others were running is
 // run once more alone: the summary line says both results, the summary lists such reruns, and it counts as a FAIL only if it fails alone too.
@@ -40,8 +41,10 @@ const SEEDS = { done: ["--state", "done"], visitor: ["--state", "done", "--with-
 
 /**
  * Every check, in the order they run. { name, args (after `node scripts/look/`; "{out}" is this check's picture folder), seed, exclusive, limit,
- * leaves }. `seed` is the state it reads, or "own" when it seeds by itself. `exclusive`: it reseeds, lets a write through or reads the page frame by frame (`slide-choose`), so it runs alone.
+ * leaves }. `seed` is the state it reads, or "own" when it seeds by itself. `exclusive`: it reseeds, lets a write through, reads the page frame by frame (`slide-choose`)
+ * or opens the file chooser (`upload`), so it runs alone.
  * `leaves`: the state it leaves the database in, when that is known (shift-check ends on `done`). `writes`: it adds to the database.
+ * `seed: "none"`: it needs no database state (press), so no seed is made for it and it leaves the state as it was.
  * `optional`: not run unless named with --only (it needs something the plain run does not have).
  */
 const guard = (name, book, seedState, expect, ...more) => ({ name, args: ["book-check.mjs", name, book, "--guard", seedState, "--expect", expect, ...more], seed: "own", exclusive: true, limit: 12 * MIN });
@@ -70,12 +73,17 @@ export const CHECKS = [
   // reads the page frame by frame: frames lost on a busy machine fail it falsely, so nothing runs beside it (it reseeds nothing)
   { name: "slide-choose", args: ["book-check.mjs", "slide-choose", C, "--expect", "choose", "--choose", "--slide"], seed: "done", exclusive: true, limit: 15 * MIN },
   { name: "pickup", args: ["pickup-check.mjs", "pickup", `${H},${C}`], seed: "done", exclusive: false, limit: 15 * MIN },
-  { name: "upload", args: ["upload-check.mjs", "upload"], seed: "done", exclusive: false, limit: 15 * MIN },
+  // runs alone: beside other checks its Enter on "Choose a PDF" did not open the file chooser (both PR B full runs), and it passed alone each time
+  { name: "upload", args: ["upload-check.mjs", "upload"], seed: "done", exclusive: true, limit: 15 * MIN },
   { name: "reader", args: ["reader-check.mjs", "reader", H], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "account", args: ["account-check.mjs", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
   { name: "settings", args: ["settings-check.mjs", "settings"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "errors", args: ["errors-check.mjs", "errors"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "visitor", args: ["visitor-check.mjs", "--out", "{out}"], seed: "visitor", exclusive: false, limit: 20 * MIN },
+  // the shelf in Chrome (WebKit is run by hand: it needs the browser download, see README.md)
+  { name: "shelf", args: ["shelf-check.mjs", "--require-lamp", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
+  // fakes every API answer in the browser: it needs only the web server, no database state (seed "none": nothing is seeded for it)
+  { name: "press", args: ["press-check.mjs", "--out", "{out}"], seed: "none", exclusive: false, limit: 15 * MIN },
   { name: "upload-send", args: ["upload-check.mjs", "upload-send", "--upload"], seed: "done", exclusive: true, writes: true, limit: 20 * MIN, optional: true },
 ];
 
@@ -98,7 +106,7 @@ const option = (name) => {
   return i < 0 ? null : argv[i + 1];
 };
 if (option("only") === "list") {
-  console.log(CHECKS.map((c) => `${c.name}${c.optional ? " (only when named)" : ""}`).join("\n"));
+  console.log(CHECKS.map((c) => `${c.name}${c.exclusive ? " (alone)" : ""}${c.optional ? " (only when named)" : ""}`).join("\n"));
   process.exit(0);
 }
 const JOBS = parseJobs(option("jobs"), 2);
@@ -107,8 +115,9 @@ const named = option("only") === null ? null : option("only").split(",").map((x)
 if (named) for (const n of named) if (!CHECKS.some((c) => c.name === n)) stopLine(`run-set: --only knows ${CHECKS.map((c) => c.name).join(", ")}, not "${n}".`);
 const chosen = CHECKS.filter((c) => (named ? named.includes(c.name) : !c.optional));
 if (!chosen.length) stopLine("run-set: --only names no check.");
-if (!process.env.SEED_BOOKS_DIR) stopLine("run-set: set SEED_BOOKS_DIR to the folder that holds the three fixture PDFs (see README.md).");
-if (seedTargetProblem(process.env)) stopLine(seedTargetProblem(process.env));
+const needsSeed = chosen.some((c) => c.seed !== "none"); // `--only press` needs no database
+if (needsSeed && !process.env.SEED_BOOKS_DIR) stopLine("run-set: set SEED_BOOKS_DIR to the folder that holds the three fixture PDFs (see README.md).");
+if (needsSeed && seedTargetProblem(process.env)) stopLine(seedTargetProblem(process.env));
 const OUT = resolve(option("out") ?? mkdtempSync(join(tmpdir(), "look-run-set-")));
 mkdirSync(join(OUT, "pictures"), { recursive: true });
 
@@ -183,7 +192,7 @@ async function main() {
   const wake = { resolve: null };
   const woken = () => new Promise((r) => (wake.resolve = r));
   const startCheck = (check, rerun) => {
-    touched = true;
+    if (check.seed !== "none") touched = true;
     if (check.seed === "own" || check.writes) seedNow = null; // it reseeds, or adds a book: the state is not known any more
     note(`start ${check.name}${rerun ? " (again, alone)" : ""}${running.size ? ` (with ${[...running.keys()].join(", ")})` : ""}`);
     const p = runCheck(check, { rerun }).then((entry) => {

@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
-import { createElement } from "react";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookStatus, LibraryBook } from "@/lib/api";
 import { SHELF_LOAD_ERROR, limitsSentence } from "@/lib/words";
+import { NightLamp } from "./Lamp";
 import { PublicShelf, ShelfLoading, ShelfView } from "./ShelfScreen";
 
 const BOOK: LibraryBook = {
@@ -45,6 +46,27 @@ describe("ShelfView when the shelf could not be loaded", () => {
     expect(html).toContain(SHELF_LOAD_ERROR);
     expect(html).not.toMatch(/volumes? made by you/);
     expect(html).not.toContain("Move along the shelf");
+  });
+
+  it("the stand is drawn under the error with no books on it, so the books arrive onto it (the page does not rearrange)", () => {
+    for (const offline of [true, false]) {
+      const html = unescape(view(null, { message: SHELF_LOAD_ERROR, offline }));
+      expect(html.match(/data-stand=/g)).toHaveLength(1);
+      expect(html).toContain('data-plate="always"');
+      expect(html).toContain("Made by you");
+      expect(html.match(/data-lamp=""/g)).toHaveLength(1);
+      // nothing to pick, add or read on it: no book, no Add a book slot, no Room for more, no bookend, no key hints, no count
+      expect(html).not.toContain("data-stop");
+      expect(html).not.toContain("Add a book");
+      expect(html).not.toContain("Room for more");
+      expect(html).not.toContain("Tap a volume");
+      expect(html).not.toContain("Move along the shelf");
+      // the error words and Try again come first in the page, before the title column and the stand
+      expect(html.indexOf("Try again")).toBeLessThan(html.indexOf("<h1"));
+      expect(html.indexOf("<h1")).toBeLessThan(html.indexOf("data-stand="));
+      // the stand is the same one: its section is hidden from assistive technology while it holds nothing
+      expect(html).toMatch(/<section aria-hidden="true"/);
+    }
   });
 
   it("books already on the shelf stay, with their count, under the offline band", () => {
@@ -125,6 +147,17 @@ describe("PublicShelf: the shelf of a person who cannot make manga", () => {
     expect(html).not.toMatch(/Resume drawing|Generate manga|Retry failed pages|Start drawing|Make your own manga/);
   });
 
+  it("the public shelf that could not load draws the same stand with no books on it", () => {
+    for (const html of [shelf(null, false, { message: SHELF_LOAD_ERROR, offline: false }), shelf(null, true, { message: SHELF_LOAD_ERROR, offline: true })]) {
+      expect(html.match(/data-stand=/g)).toHaveLength(1);
+      expect(html).toContain('data-plate="wide"');
+      expect(html.match(/data-lamp=""/g)).toHaveLength(1);
+      expect(html).not.toContain("data-stop");
+      expect(html).not.toContain("Room for more");
+      expect(html).not.toContain("No manga to read yet.");
+    }
+  });
+
   it("the load error still shows, with the offline band when the server cannot be reached", () => {
     expect(shelf(null, false, { message: SHELF_LOAD_ERROR, offline: false })).toContain(SHELF_LOAD_ERROR);
   });
@@ -188,6 +221,12 @@ describe("the shelf's skeleton stands where the shelf will (shift-check's shelf:
     expect(phone).toMatch(/\.skLabel\s*\{[^}]*display:\s*none/);
     expect(phone).toMatch(/:global\(html\[data-view="maker"\]\)\s*\.skLabel\s*\{[^}]*display:\s*block/);
   });
+  it("on a phone the limits block keeps the maker's two lines, and only a stub for everyone else (the public shelf has no limits line)", () => {
+    const sheet = readFileSync(new URL("./shelf.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const small = sheet.slice(sheet.indexOf("@media (max-width: 820px)"));
+    expect(small).toMatch(/\.head \.limitsSk\s*\{[^}]*height:\s*46\.4px/);
+    expect(small).toMatch(/:global\(html\[data-view="guest"\]\)\s*\.limitsSk,\s*:global\(html\[data-view="member"\]\)\s*\.limitsSk\s*\{[^}]*height:\s*20px/);
+  });
 });
 
 describe("the shelf while it loads shows no maker control", () => {
@@ -195,7 +234,10 @@ describe("the shelf while it loads shows no maker control", () => {
     const html = unescape(renderToStaticMarkup(createElement(ShelfLoading)));
     expect(html).not.toContain('href="/upload"');
     expect(html).not.toContain("Add a book");
-    expect(html).not.toMatch(/<(a|button|input)\b/);
+    // the lamp is the one control the loading shelf has (it is the theme switch, not a maker control)
+    const rest = html.replace(/<button type="button" data-lamp="".*?<\/button>/, "");
+    expect(rest).not.toMatch(/<(a|button|input)\b/);
+    expect(html.match(/<button\b/g)).toHaveLength(1);
     expect(html).toContain('data-reserve="add"');
   });
   it("shows no heading words before /auth/me has answered: no My shelf, no h1, the heading's space is held aria-hidden", () => {
@@ -214,5 +256,63 @@ describe("the shelf while it loads shows no maker control", () => {
     expect(view([BOOK], null)).toContain('href="/upload"');
     const guest = renderToStaticMarkup(createElement(ShelfView, { books: [BOOK], error: null, onRetry: () => undefined, onPick: () => undefined, canAdd: false }));
     expect(guest).not.toContain('href="/upload"');
+  });
+});
+
+/**
+ * Where React keeps the lamp: the element types and their places (the child slots React matches by) from what a shelf state
+ * renders down to the lamp. A component with no hooks is opened (called) to see what it renders; one with hooks cannot be called
+ * here and ends the walk with no path. Two states with the same path keep the same lamp element when one replaces the other.
+ */
+function lampPath(node: unknown, slot = "0"): string[] | null {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      const path = lampPath(node[i], `${slot}.${i}`);
+      if (path) return path;
+    }
+    return null;
+  }
+  if (!isValidElement(node)) return null;
+  const el = node as ReactElement<{ children?: ReactNode }>;
+  const type = el.type as unknown;
+  const here = `${typeof type === "string" ? type : typeof type === "function" ? type.name : String(type)}@${slot}`;
+  if (type === NightLamp) return [here];
+  let inner: unknown;
+  if (typeof type === "function") {
+    try {
+      inner = (type as (props: unknown) => unknown)(el.props);
+    } catch {
+      return null;
+    }
+  } else inner = el.props.children;
+  const path = lampPath(inner);
+  return path ? [here, ...path] : null;
+}
+
+describe("the lamp is one element from the loading shelf to the books (it keeps focus; the skeleton holds no control of its own)", () => {
+  const noop = () => undefined;
+  const states: [string, ReactNode][] = [
+    ["the maker's books", ShelfView({ books: [BOOK], error: null, onRetry: noop, onPick: noop })],
+    ["the maker's books, one picked up", ShelfView({ books: [BOOK], error: null, onRetry: noop, onPick: noop, pickedId: "a" })],
+    ["the maker's books under a failed poll", ShelfView({ books: [BOOK], error: { message: SHELF_LOAD_ERROR, offline: false }, onRetry: noop, onPick: noop })],
+    ["the maker's shelf that could not load", ShelfView({ books: null, error: { message: SHELF_LOAD_ERROR, offline: false }, onRetry: noop, onPick: noop })],
+    ["the maker's shelf offline", ShelfView({ books: null, error: { message: SHELF_LOAD_ERROR, offline: true }, onRetry: noop, onPick: noop })],
+    ["a shelf with no Add a book", ShelfView({ books: [BOOK], error: null, onRetry: noop, onPick: noop, canAdd: false })],
+    ["the public shelf", PublicShelf({ books: [BOOK], error: null, signedIn: false, onRetry: noop, onPick: noop })],
+    ["the public shelf of a member", PublicShelf({ books: [BOOK], error: null, signedIn: true, onRetry: noop, onPick: noop })],
+    ["the empty public shelf", PublicShelf({ books: [], error: null, signedIn: false, onRetry: noop, onPick: noop })],
+    ["the public shelf that could not load", PublicShelf({ books: null, error: { message: SHELF_LOAD_ERROR, offline: false }, signedIn: false, onRetry: noop, onPick: noop })],
+    ["the public shelf offline", PublicShelf({ books: null, error: { message: SHELF_LOAD_ERROR, offline: true }, signedIn: true, onRetry: noop, onPick: noop })],
+  ];
+  it("every state keeps the lamp at the place the loading shelf has it, so React keeps the same element", () => {
+    const loading = lampPath(ShelfLoading());
+    expect(loading).not.toBeNull();
+    for (const [name, state] of states) expect({ name, path: lampPath(state) }).toEqual({ name, path: loading });
+  });
+  it("the shelf screen draws every state through that one frame (a state of its own type would remount the stand and its lamp)", () => {
+    const src = readFileSync(new URL("./ShelfScreen.tsx", import.meta.url), "utf8");
+    const screen = src.slice(src.indexOf("export function ShelfScreen("), src.indexOf("\n}\n", src.indexOf("export function ShelfScreen(")));
+    expect(screen).toContain("<ShelfFrame ");
+    expect(screen).not.toMatch(/<(ShelfLoading|ShelfView|PublicShelf)\b/);
   });
 });

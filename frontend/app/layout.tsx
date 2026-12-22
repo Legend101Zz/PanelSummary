@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./tokens.css";
 import { SignInProvider } from "@/components/account/SignInProvider";
+import { ThemeColorKeeper } from "@/components/ThemeColorKeeper";
 import { MeProvider } from "@/lib/me";
 import { THEME_SCRIPT } from "@/lib/theme";
 import { VIEW_SCRIPT } from "@/lib/view";
@@ -11,8 +12,8 @@ export const metadata: Metadata = {
   description: "Turn a book's PDF into a manga adaptation grounded in the book's own text.",
 };
 
-// themeColor follows the system setting. The theme script below sets data-theme before first paint;
-// a viewer who chose a theme that differs from the system keeps the system tint of the browser bar.
+// themeColor follows the system setting. A viewer who chose Light or Dark gets one more meta in front of
+// these two (lib/theme.ts: the head script below on load, applyTheme afterwards), and the first one wins.
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
@@ -46,6 +47,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         ))}
       </head>
       <body>
+        <ThemeColorKeeper />
         <MeProvider>
           <SignInProvider>{children}</SignInProvider>
         </MeProvider>

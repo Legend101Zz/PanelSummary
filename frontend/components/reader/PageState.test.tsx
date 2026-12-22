@@ -2,6 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { EditionDetail, EditionPage } from "@/lib/api";
+import { START_NOTE_ID } from "@/components/book/startCheck";
+import { PAID_AGAIN, START_LOADING, START_UNSURE } from "@/lib/words";
 import { PageState, wrongBook } from "./Reader";
 
 function edition(status: string): EditionDetail {
@@ -12,7 +14,7 @@ function page(status: "failed" | "pending"): EditionPage {
   return { page_number: 2, status, error: status === "failed" ? { message: "x" } : null } as unknown as EditionPage;
 }
 
-const render = (canMake: boolean, ed: EditionDetail, pg: EditionPage) =>
+const render = (canMake: boolean, ed: EditionDetail, pg: EditionPage, retry: { retrying?: boolean; held?: boolean; note?: string | null; refusal?: string | null } = {}) =>
   renderToStaticMarkup(
     createElement(PageState, {
       canMake,
@@ -22,8 +24,10 @@ const render = (canMake: boolean, ed: EditionDetail, pg: EditionPage) =>
       edition: ed,
       page: pg,
       missing: false,
-      retrying: false,
-      retryError: null,
+      retrying: retry.retrying ?? false,
+      retryHeld: retry.held ?? false,
+      retryNote: retry.note ?? null,
+      retryError: retry.refusal ?? null,
       onRetry: () => undefined,
     }),
   );
@@ -80,5 +84,66 @@ describe("wrongBook: an edition of another book is not here (final review m-8)",
   it("is true only when the edition names another book", () => {
     expect(wrongBook({ book_id: "b2" } as EditionDetail, "b1")).toBe(true);
     expect(wrongBook({ book_id: "b1" } as EditionDetail, "b1")).toBe(false);
+  });
+});
+
+describe("PageState: Retry says nothing false about a paid run", () => {
+  const failed = () => render(true, edition("completed_with_failures"), page("failed"), { held: true, note: START_UNSURE });
+
+  it("while the reader does not know, Retry failed pages is off, and the words say why (the button points at them)", () => {
+    const html = failed();
+    expect(html).toContain("Retry failed pages");
+    expect(html).toMatch(/<button[^>]*disabled/);
+    expect(html).toContain(`id="${START_NOTE_ID}"`);
+    expect(html).toContain(START_UNSURE);
+    expect(html).toContain(`aria-describedby="${START_NOTE_ID}"`);
+    expect(html).toContain("This page could not be drawn");
+  });
+
+  it("with no note and nothing held, Retry is on and there is no note", () => {
+    const html = render(true, edition("completed_with_failures"), page("failed"));
+    expect(html).not.toMatch(/<button[^>]*disabled/);
+    expect(html).not.toContain(START_NOTE_ID);
+    expect(html).not.toContain("Could not start again");
+  });
+
+  it("a refusal shows the server's sentence as given, as an alert, and never the old 'Could not start again. <raw error>'", () => {
+    const html = render(true, edition("completed_with_failures"), page("failed"), { refusal: "Drawing could not be resumed. This edition has no failed pages. Try again in a moment." });
+    expect(html).toContain("This edition has no failed pages.");
+    expect(html).toContain('role="alert"');
+    expect(html).not.toContain("Could not start again");
+  });
+
+  it("Resume drawing is held the same way", () => {
+    const html = render(true, edition("cancelled"), page("pending"), { held: true, note: START_LOADING });
+    expect(html).toContain("Resume drawing");
+    expect(html).toMatch(/<button[^>]*disabled/);
+    expect(html).toContain(START_LOADING);
+  });
+
+  it("a visitor gets no button and no note, even if a check were somehow held", () => {
+    const html = render(false, edition("completed_with_failures"), page("failed"), { held: true, note: START_UNSURE });
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain(START_UNSURE);
+  });
+});
+
+describe("PageState: Retry and Resume take the book page's 400 ms guard, with the reader's own look", () => {
+  it("Retry failed pages is the reader's own button (same classes), marked data-paid=\"wait\" until it has been still for 400 ms, and no line yet", () => {
+    const html = render(true, edition("completed_with_failures"), page("failed"));
+    expect(html).toMatch(/<button type="button" class="btn btn-redpen"[^>]*data-paid="wait"[^>]*>Retry failed pages<\/button>/);
+    expect(html.match(/<button /g)?.length).toBe(1);
+    expect(html).not.toContain(PAID_AGAIN.retry);
+  });
+
+  it("Resume drawing too: the reader's own classes, data-paid=\"wait\", no line yet", () => {
+    const html = render(true, edition("cancelled"), page("pending"));
+    expect(html).toMatch(/<button type="button" class="btn"[^>]*data-paid="wait"[^>]*>Resume drawing<\/button>/);
+    expect(html).not.toContain(PAID_AGAIN.resume);
+  });
+
+  it("held, it is still off and still points at the note", () => {
+    const html = render(true, edition("completed_with_failures"), page("failed"), { held: true, note: START_UNSURE });
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-describedby="start-note"|<button[^>]*aria-describedby="start-note"[^>]*disabled=""/);
   });
 });

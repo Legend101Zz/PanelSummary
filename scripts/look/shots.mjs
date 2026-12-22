@@ -39,9 +39,8 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { errorBlock, shelfChecks } from "./kit.mjs";
+import { errorBlock, shelfChecks, launchChrome } from "./kit.mjs";
 
 // ids of the fixture (seed-fixture.ts): not secrets, stable across reseeds
 const HAPPY = "1299c0bd0f84fc7722eeb820"; // the Happy Prince book: has an edition (seed --state done or complete)
@@ -134,9 +133,7 @@ const hook = (cond, m) => {
   check(cond, m);
 };
 
-const browser = await chromium.launch({
-  channel: "chrome",
-  headless: true,
+const browser = await launchChrome({
   // software raster on one thread, no LCD text, no font hinting: two runs of the same code give the same pixels
   args: ["--disable-gpu", "--num-raster-threads=1", "--disable-lcd-text", "--font-render-hinting=none", "--disable-partial-raster"],
 });

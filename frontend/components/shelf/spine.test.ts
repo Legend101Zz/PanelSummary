@@ -14,6 +14,7 @@ import {
   spineColour,
   spineLabel,
   spineState,
+  spineTitleFit,
   spineTitleRoom,
   spineWidth,
   spineWord,
@@ -318,6 +319,87 @@ describe("spineTitleRoom", () => {
     const room = spineTitleRoom(b({}, e), true, true);
     expect(room.columns).toBeGreaterThanOrEqual(1);
     expect(room.perColumn).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("spineTitleFit (a thin spine steps the title's size down before it cuts)", () => {
+  const thin = (pages: number) => book({ title: "x" }, edition("complete", pages, pages));
+  const fit = (title: string, pages: number, phone = false, withAuthor = true) => spineTitleFit({ ...thin(pages), title }, phone, withAuthor);
+
+  it("a title that fits at the full size stays at the full size, whole", () => {
+    expect(fit("Four Tales", 18)).toEqual({ text: "Four Tales", size: 16 });
+    // the same on a phone: 14 px is the full size there and the floor
+    expect(fit("Four Tales", 60, true)).toEqual({ text: "Four Tales", size: 14 });
+    // a thin phone spine still cuts, at 14 px: there is no smaller size to step to
+    expect(fit("The Happy Prince and Other Tales", 18, true).size).toBe(14);
+  });
+
+  it("a title that does not fit at 16 px is set whole at the largest size from 15 down to 14 at which all of it fits", () => {
+    // 12 pages is a 65 px spine: at 16 px "Stopped Pages" was cut to "Stopped…"
+    expect(fitSpineTitle("Stopped Pages", spineTitleRoom(thin(12), false, true))).toBe("Stopped…");
+    expect(fit("Stopped Pages", 12)).toEqual({ text: "Stopped Pages", size: 15 });
+    expect(fit("Stopped Pages", 8)).toEqual({ text: "Stopped Pages", size: 14 });
+    expect(fit("The Picture of Dorian Gray", 30)).toEqual({ text: "The Picture of Dorian Gray", size: 15 });
+    expect(fit("The Happy Prince and Other Tales", 30)).toEqual({ text: "The Happy Prince and Other Tales", size: 15 });
+  });
+
+  it("a title that does not fit at 14 px either is cut with … at 14 px, never smaller", () => {
+    // 8 pages: "The…" at 16 px, "The Strange Case of…" at 14 px
+    expect(fit("The Strange Case of Dr Jekyll and Mr Hyde", 8)).toEqual({ text: "The Strange Case of…", size: 14 });
+    expect(fit("The Happy Prince and Other Tales", 18)).toEqual({ text: "The Happy Prince…", size: 14 });
+    // a single long word is cut as before, at 14 px
+    expect(fit("Frankenstein", 8)).toEqual({ text: "Frankenste…", size: 14 });
+    const sized = fit("The Strange Case of Dr Jekyll and Mr Hyde", 8);
+    expect(sized.text).toBe(fitSpineTitle("The Strange Case of Dr Jekyll and Mr Hyde", spineTitleRoom(thin(8), false, true, 14)));
+  });
+
+  it("never below 14 px, at any width, on any title, for any state", () => {
+    for (const pages of [0, 1, 4, 8, 18, 40, 80, 200]) {
+      for (const title of ["A", "Frankenstein", "The Happy Prince and Other Tales", "word ".repeat(30).trim()]) {
+        for (const phone of [false, true]) {
+          const sized = fit(title, pages, phone);
+          expect(sized.size).toBeGreaterThanOrEqual(14);
+          expect(sized.size).toBeLessThanOrEqual(phone ? 14 : 16);
+          expect(sized.text.length).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
+
+  it("a size is chosen only when the whole title fits there: a cut title is always at 14", () => {
+    for (const pages of [4, 8, 12, 18, 30]) {
+      for (const title of ["The Happy Prince and Other Tales", "Civil Disobedience and Other Essays", "Alice's Adventures in Wonderland"]) {
+        const sized = fit(title, pages);
+        if (sized.text.endsWith("…") && !title.endsWith("…")) expect(sized.size).toBe(14);
+      }
+    }
+  });
+
+  it("an empty or blank title is shown as nothing, at the full size", () => {
+    expect(fit("", 8)).toEqual({ text: "", size: 16 });
+    expect(fit("   ", 8)).toEqual({ text: "", size: 16 });
+    expect(fit("", 8, true)).toEqual({ text: "", size: 14 });
+  });
+
+  it("a CJK title and an emoji title never go under 14 px and are never emptied", () => {
+    // the 0.72 em advance is a Latin estimate (an upright CJK character is about 1 em), so a long CJK word with no spaces can be clipped
+    // by the box without an ellipsis: this is how it was at 16 px, and it is no worse in kind at 14 px
+    for (const title of ["吾輩は猫である 名前はまだ無い", "吾輩は猫である", "🌸🌸🌸 🌸🌸🌸 🌸🌸🌸 🌸🌸🌸", "📚", "Café 📚 Naïve"]) {
+      for (const pages of [4, 8, 18, 40]) {
+        const sized = fit(title, pages);
+        expect(sized.size).toBeGreaterThanOrEqual(14);
+        expect(sized.size).toBeLessThanOrEqual(16);
+        expect(sized.text.length).toBeGreaterThan(0);
+        expect(sized.text === title.trim().split(/\s+/).join(" ") || sized.text.endsWith("…")).toBe(true);
+      }
+    }
+  });
+
+  it("the room at a smaller size has more columns and more characters per column, and 16 is the room as before", () => {
+    const b = thin(8);
+    expect(spineTitleRoom(b, false, true, 16)).toEqual(spineTitleRoom(b, false, true));
+    expect(spineTitleRoom(b, false, true, 14).columns).toBeGreaterThanOrEqual(spineTitleRoom(b, false, true, 16).columns);
+    expect(spineTitleRoom(b, false, true, 14).perColumn).toBeGreaterThan(spineTitleRoom(b, false, true, 16).perColumn);
   });
 });
 

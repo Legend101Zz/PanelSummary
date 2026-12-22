@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookStatus, LibraryBook } from "@/lib/api";
-import { Stand } from "./Stand";
+import { Stand, StandFrame } from "./Stand";
 
 function book(id: string, title: string): LibraryBook {
   return {
@@ -60,6 +60,12 @@ describe("Stand", () => {
     expect(add).toContain('href="/upload"');
     expect(add).toContain('aria-label="Add a book"');
   });
+
+  it("carries the hooks the look check reads: one data-lamp (the lamp button), and data-plate-row on the plate's row (the stand's own data-plate is the mode)", () => {
+    expect(html.match(/data-lamp=""/g)).toHaveLength(1);
+    expect(html.match(/data-plate-row=""/g)).toHaveLength(1);
+    expect(html).toContain('data-plate="always"');
+  });
 });
 
 describe("the stand of public manga (a person who cannot make)", () => {
@@ -86,5 +92,27 @@ describe("Room for more", () => {
     const books = [book("a", "Alpha"), book("b", "Beta")];
     expect(renderToStaticMarkup(createElement(Stand, { books, onPick: () => undefined, addSlot: false }))).not.toContain("Room for more");
     expect(renderToStaticMarkup(createElement(Stand, { books, onPick: () => undefined }))).toContain("Room for more");
+  });
+});
+
+describe("the lamp on the stand", () => {
+  it("StandFrame holds exactly one lamp button, in both plate modes", () => {
+    for (const plate of ["always", "wide"] as const) {
+      const out = renderToStaticMarkup(createElement(StandFrame, { plate, children: createElement("p", null, "inside") }));
+      expect(out.match(/<button\b[^>]*data-lamp=""/g), plate).toHaveLength(1);
+      expect(out.match(/data-lamp=""/g), plate).toHaveLength(1);
+      expect(out).toContain('aria-label="Turn the lamp on (dark theme)"');
+    }
+  });
+
+  it("the lamp comes after the shelf in the page, so the shelf's own stop is reached first by Tab", () => {
+    const out = renderToStaticMarkup(createElement(StandFrame, { children: createElement("p", null, "inside") }));
+    expect(out.indexOf("inside")).toBeGreaterThan(-1);
+    expect(out.indexOf("inside")).toBeLessThan(out.indexOf("data-lamp"));
+  });
+
+  it("the light is its own hidden layer, apart from the lamp", () => {
+    const out = renderToStaticMarkup(createElement(StandFrame, { children: createElement("p", null, "inside") }));
+    expect(out).toMatch(/<div[^>]*aria-hidden="true"[^>]*data-light=""/);
   });
 });

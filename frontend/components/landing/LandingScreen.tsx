@@ -175,7 +175,7 @@ export function LandingScreen() {
             {thumbs.map((t) => (
               <li key={t.page}>
                 {sample.mode === "none" ? (
-                  <span className={styles.thumb}>
+                  <span className={styles.thumbStill}>
                     <PageFrame state="drawn" variant="thumbnail">
                       <CoverSvg svg={t.svg} />
                     </PageFrame>

@@ -140,7 +140,8 @@ export function readResult(text, exitCode = null) {
 // ---------------------------------------------------------------------------- which checks may run together
 /**
  * What the run-set does next. A check is { name, seed, exclusive }: `seed` is the fixture state it reads (a name such as "done"), or "own"
- * when it seeds by itself; `exclusive` means it reseeds, writes or measures the whole stack, so nothing else runs beside it.
+ * when it seeds by itself, or "none" when it needs no database state at all (press-check.mjs fakes every API answer): it starts in any state, beside any
+ * check that is not exclusive, and no seed is made for it; `exclusive` means it reseeds, writes or measures the whole stack, so nothing else runs beside it.
  * `pending` is what is left, in order; `running` is what runs now; `seedNow` is the state the database is in (null when unknown).
  * Order is kept: the first pending check decides, so a check that must run alone is never starved by the ones behind it.
  * Returns { action: "start", checks } | { action: "seed", seed } | { action: "wait" } | { action: "done" }.
@@ -149,16 +150,17 @@ export function nextStep({ pending, running, seedNow, jobs }) {
   if (!pending.length) return running.length ? { action: "wait" } : { action: "done" };
   if (running.some((c) => c.exclusive)) return { action: "wait" };
   const first = pending[0];
+  const fits = (c) => c.seed === "none" || c.seed === seedNow;
   if (first.exclusive) {
     if (running.length) return { action: "wait" };
-    if (first.seed !== "own" && first.seed !== seedNow) return { action: "seed", seed: first.seed };
+    if (first.seed !== "own" && first.seed !== "none" && first.seed !== seedNow) return { action: "seed", seed: first.seed };
     return { action: "start", checks: [first] };
   }
-  if (first.seed !== seedNow) return running.length ? { action: "wait" } : { action: "seed", seed: first.seed };
+  if (!fits(first)) return running.length ? { action: "wait" } : { action: "seed", seed: first.seed };
   const room = Math.max(1, jobs) - running.length;
   const checks = [];
   for (const c of pending) {
-    if (checks.length >= room || c.exclusive || c.seed !== seedNow) break;
+    if (checks.length >= room || c.exclusive || !fits(c)) break;
     checks.push(c);
   }
   return checks.length ? { action: "start", checks } : { action: "wait" };

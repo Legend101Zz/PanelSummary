@@ -12,7 +12,7 @@ Date: 2026-10-09. Branch `fix/provider-stop-ui`. No model call was made. Load av
   The seed has no `panels` and no `texts` for the accepted pages, so Panels mode and Sources were not checked.
   The page view (full SVG) was checked.
 - Playwright with system Chrome at 1440x900 and 390x844. Every screenshot was looked at.
-- Script and seed: `/Volumes/Mrigesh SSD/Book-Reel-scratch/launch/ui4-impl/shots.mjs` and `seed.py`.
+- Script and seed: `<scratch>/launch/ui4-impl/shots.mjs` and `seed.py`.
 
 ## What I saw before the fix
 
@@ -40,8 +40,8 @@ Date: 2026-10-09. Branch `fix/provider-stop-ui`. No model call was made. Load av
 
 ## Screenshots
 
-Before: `/Volumes/Mrigesh SSD/Book-Reel-scratch/launch/ui4-impl/shots-before/`
-After: `/Volumes/Mrigesh SSD/Book-Reel-scratch/launch/ui4-impl/shots-after/`
+Before: `<scratch>/launch/ui4-impl/shots-before/`
+After: `<scratch>/launch/ui4-impl/shots-after/`
 Files: `shelf`, `book`, `reader-accepted`, `reader-pending`, each with `-desktop.png` and `-mobile.png`.
 
 ## Not checked

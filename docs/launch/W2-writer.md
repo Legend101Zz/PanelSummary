@@ -72,7 +72,7 @@ Read these numbers with care:
 - The union of all repair_once codes flags 48 of the 95 pages (51%) and 14 of the 34 good pages (41%). So on pages written by the old writer, about one page in two would use its one extra round. The checks run on the old writers' pages. The new skill rules should lower this (see section 4).
 - `CLAIM_TEXT_THIN` sweep (flagged pages / specific hit / good pages flagged), all with a floor of 6 fact words unless stated: ratio 0.2 (5 facts gives the same): 15 / 80% / 5. Ratio 0.3 (chosen): 21 / 86% / 7 (21%). Ratio 0.3 with a floor of 5 facts: 23 / 87% / 9 (26%, over the limit). Ratio 0.4: 32 / 78% / 12 (35%). Ratio 0.6: 54 / 81% / 17. The chosen point has the most flags under the 25% good-page limit. Adding supporting claims at ratio 0.4: 46 flagged, 67% specific, 16 good pages.
 - `DIALOGUE_ORDER` flags 2 pages (ci page 3 "Who are you?", flash page 15), 1 hit. It stays a warning.
-- The raw output (`cal5.json`, `cal5.md`) is in `/Volumes/Mrigesh SSD/Book-Reel-scratch/launch/w2w-impl/`.
+- The raw output (`cal5.json`, `cal5.md`) is in `<scratch>/launch/w2w-impl/`.
 
 ## 3. Skill changes
 

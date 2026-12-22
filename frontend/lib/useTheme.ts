@@ -8,7 +8,12 @@ import type { ResolvedTheme, ThemePref } from "./theme";
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
-function subscribe(onChange: () => void): () => void {
+/**
+ * A user of the theme reads it again when it may have changed: this tab's switch (THEME_EVENT), the system setting, or another tab
+ * (`storage`), so the lamp's name and the Settings choice follow. Applying another tab's theme to this page is not done here: one
+ * listener for the whole tab does it on every page (lib/theme.ts keepThemeColor, mounted by the root layout).
+ */
+export function subscribeTheme(onChange: () => void): () => void {
   window.addEventListener("storage", onChange);
   window.addEventListener(THEME_EVENT, onChange);
   const mq = window.matchMedia ? window.matchMedia(DARK_QUERY) : null;
@@ -38,7 +43,7 @@ export interface ThemeState {
 }
 
 export function useTheme(): ThemeState {
-  const snap = useSyncExternalStore(subscribe, snapshot, serverSnapshot);
+  const snap = useSyncExternalStore(subscribeTheme, snapshot, serverSnapshot);
   const [rawPref, rawDark] = snap.split("|");
   const pref = parseTheme(rawPref);
   const systemDark = rawDark === "1";

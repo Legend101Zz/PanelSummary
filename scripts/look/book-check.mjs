@@ -102,9 +102,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { errorBlock, seedFixture } from "./kit.mjs";
+import { errorBlock, seedFixture, launchChrome } from "./kit.mjs";
 import { seedTargetProblem } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -254,7 +253,7 @@ async function ownerStill(page, tag) {
 /** The same seed, not blocking: the transition proof watches the page (and taps) while it runs. */
 const seedAsync = (state) => seedFixture(REPO, seedArgs(state)).then(() => {});
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchChrome();
 // a desktop and three phones: 390x844, 390x664 (an iPhone with Safari's bars showing) and 360x740
 const sizes = [
   [1440, 900],

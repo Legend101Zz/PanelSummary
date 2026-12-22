@@ -302,6 +302,51 @@ svg {
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
+  /* The theme switch is instant under reduced motion (lib/themeSwitch.ts). This covers a change of the setting mid-switch. */
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+/* The theme switch (lib/themeSwitch.ts). The script marks <html> with data-theme-switch while it runs
+   and sets --reveal-x, --reveal-y and --reveal-r (the bulb's centre and the radius to the far corner).
+   Reveal: the old page stays, the new one grows from the bulb as a circle. Only clip-path animates. */
+html[data-theme-switch="reveal"]::view-transition-old(root) {
+  animation: none;
+}
+html[data-theme-switch="reveal"]::view-transition-new(root) {
+  animation: ps-reveal var(--app-reveal) var(--app-ease-back) both;
+  mix-blend-mode: normal;
+}
+/* The lamp's bulb changes at once: no cross-fade, no move. */
+html[data-theme-switch="reveal"]::view-transition-old(ps-lamp) {
+  display: none;
+}
+html[data-theme-switch="reveal"]::view-transition-group(ps-lamp),
+html[data-theme-switch="reveal"]::view-transition-new(ps-lamp) {
+  animation: none;
+}
+@keyframes ps-reveal {
+  from {
+    clip-path: circle(0 at var(--reveal-x) var(--reveal-y));
+  }
+  to {
+    clip-path: circle(var(--reveal-r) at var(--reveal-x) var(--reveal-y));
+  }
+}
+/* No View Transitions: the page rises from a little less than full opacity, 200 ms (FADE_MS). */
+html[data-theme-switch="fade"] .app-root {
+  animation: ps-theme-fade 200ms var(--app-ease) both;
+}
+@keyframes ps-theme-fade {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* App screens only (v0.2): the ground behind .app-root follows the app theme, so overscroll and

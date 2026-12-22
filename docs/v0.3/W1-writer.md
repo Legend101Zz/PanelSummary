@@ -28,7 +28,7 @@ npx tsx scripts/calibrate-w1.ts FLAGS.json
 python3 scripts/calibrate-w1-join.py FLAGS.json > W1-tables.txt
 ```
 
-- The saved runs are under `/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/`: `live/run2`, `live/run3`, `live/run4`, `live/run5`, `live/run6`, `live/run8`, `final-journey`, `final-journey-2`, `v01-holdout`. The output of this run is in `/Volumes/Mrigesh SSD/Book-Reel-scratch/v03/w1/W1-tables.txt`.
+- The saved runs are under `<scratch>/v02/`: `live/run2`, `live/run3`, `live/run4`, `live/run5`, `live/run6`, `live/run8`, `final-journey`, `final-journey-2`, `v01-holdout`. The output of this run is in `<scratch>/v03/w1/W1-tables.txt`.
 - The D26 rule (`docs/v0.2/Q2a-writer-checks.md` section 2): E 10 flagged pages, P 60% hit, L 20 points of lift over the unflagged pages, C at most 25% of the judged-good pages flagged. A hit is a major or blocker defect of the matching kind (`scripts/acceptance/judge/kinds.py`, the v0.1 rules, unchanged), or a mean score of the matching criterion under 3. A judged-good page has a criterion mean of 3 or more everywhere and a mean of 3.5 or more over the eight criteria.
 - Limits. (1) The kind patterns are loose: 27% of the unflagged pages are hits for `quote_clipped`, and 34% for `setting_wrong`. (2) The judges read the renderer warnings of each page in their input. 177 of the 1,719 major and blocker defects (10%) name a check code. A check that is also a warning is measured against judges who may repeat it. Section 4 shows how large this is for `QUOTE_CLIPPED`. (3) Three of the nine runs are the same book family as the tuning books, so these are tuning data, not a hold-out.
 
@@ -182,7 +182,7 @@ What this cannot fix: the scale and identity classes (18 defects) and most of th
 
 ## 6. Screenshot of the drawer
 
-Replay of the saved run2 export (`/Volumes/Mrigesh SSD/Book-Reel-scratch/v03/w1/replay-run2/`), reader page 10 at 1440 by 900, Sources drawer open: panel 4 shows "A watchman  Quoted" for the line "You must not lie here!". The file is `/Volumes/Mrigesh SSD/Book-Reel-scratch/v03/w1/drawer-page10-after.png`. The speaker names of the drawer on that page: "The Swallow, thinking", "A watchman", "The Happy Prince".
+Replay of the saved run2 export (`<scratch>/v03/w1/replay-run2/`), reader page 10 at 1440 by 900, Sources drawer open: panel 4 shows "A watchman  Quoted" for the line "You must not lie here!". The file is `<scratch>/v03/w1/drawer-page10-after.png`. The speaker names of the drawer on that page: "The Swallow, thinking", "A watchman", "The Happy Prince".
 
 ## 7. Verification
 

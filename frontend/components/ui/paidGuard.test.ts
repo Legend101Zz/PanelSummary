@@ -3,6 +3,7 @@ import {
   createPaidGate,
   createSampler,
   isHeldKey,
+  layoutBox,
   linePlace,
   nextSettledAt,
   PAID_GUARD_MS,
@@ -340,6 +341,99 @@ describe("translateOf: the pressed look moves a button by its shadow (a CSS tran
     expect(translateOf("")).toEqual({ x: 0, y: 0 });
     expect(translateOf("matrix(1.1, 0, 0, 1.1, 4, 4)")).toEqual({ x: 0, y: 0 });
     expect(translateOf("matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 4, 4, 0, 1)")).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe("layoutBox: only what the kit's press makes is taken out of a button's box", () => {
+  const rest = { left: 100, top: 200, width: 120, height: 48 };
+  const at = (dx: number, dy: number) => ({ ...rest, left: rest.left + dx, top: rest.top + dy });
+  it("a box offset by the full press (4, 4) gives the rest box", () => {
+    expect(layoutBox(at(4, 4), "matrix(1, 0, 0, 1, 4, 4)")).toEqual(rest);
+    expect(layoutBox(at(3, 3), "matrix(1, 0, 0, 1, 3, 3)")).toEqual(rest);
+  });
+  it("a box mid-ease (2, 2), going in or out, gives the rest box", () => {
+    expect(layoutBox(at(2, 2), "matrix(1, 0, 0, 1, 2, 2)")).toEqual(rest);
+    expect(layoutBox(at(0.31, 0.31), "matrix(1, 0, 0, 1, 0.31, 0.31)")).toEqual(rest);
+  });
+  it("a box moved 48 px with no transform is a move: it is not changed", () => {
+    expect(layoutBox(at(0, 48), "none")).toEqual(at(0, 48));
+  });
+  it("the button's own slide is a move: translateY(40px), translateX(40px), a diagonal beyond the press", () => {
+    expect(layoutBox(at(0, 40), "matrix(1, 0, 0, 1, 0, 40)")).toEqual(at(0, 40));
+    expect(layoutBox(at(40, 0), "matrix(1, 0, 0, 1, 40, 0)")).toEqual(at(40, 0));
+    expect(layoutBox(at(40, 40), "matrix(1, 0, 0, 1, 40, 40)")).toEqual(at(40, 40));
+    expect(layoutBox(at(5, 5), "matrix(1, 0, 0, 1, 5, 5)")).toEqual(at(5, 5));
+  });
+  it("a slide up or to the left is a move (the press only goes down and right)", () => {
+    expect(layoutBox(at(-4, -4), "matrix(1, 0, 0, 1, -4, -4)")).toEqual(at(-4, -4));
+  });
+  it("a scale or a turn is a move, as before", () => {
+    expect(layoutBox(at(4, 4), "matrix(1.1, 0, 0, 1.1, 4, 4)")).toEqual(at(4, 4));
+  });
+});
+
+/** A box the way the browser gives it: left, top, width and height are getters on the prototype, not own fields (DOMRect), so a spread of it copies nothing. */
+class ProtoRect {
+  constructor(private l: number, private t: number, private w: number, private h: number) {}
+  get left() { return this.l; }
+  get top() { return this.t; }
+  get width() { return this.w; }
+  get height() { return this.h; }
+}
+const protoAt = (dx: number, dy: number) => new ProtoRect(100 + dx, 200 + dy, 120, 48);
+
+describe("layoutBox with a real DOMRect-shaped box (fields on the prototype): the size survives", () => {
+  const box = (dx: number, dy: number) => ({ left: 100 + dx, top: 200 + dy, width: 120, height: 48 });
+  it("with no transform", () => {
+    expect(layoutBox(protoAt(0, 0), "none")).toEqual(box(0, 0));
+  });
+  it("with the full press, and mid-ease", () => {
+    expect(layoutBox(protoAt(4, 4), "matrix(1, 0, 0, 1, 4, 4)")).toEqual(box(0, 0));
+    expect(layoutBox(protoAt(2, 2), "matrix(1, 0, 0, 1, 2, 2)")).toEqual(box(0, 0));
+  });
+  it("with a move (its own slide, or a layout move)", () => {
+    expect(layoutBox(protoAt(0, 40), "matrix(1, 0, 0, 1, 0, 40)")).toEqual(box(0, 40));
+    expect(layoutBox(protoAt(0, 48), "none")).toEqual(box(0, 48));
+  });
+  it("the result is a plain box: its fields are its own, so a copy keeps them", () => {
+    const out = layoutBox(protoAt(4, 4), "matrix(1, 0, 0, 1, 4, 4)");
+    expect(Object.keys(out).sort()).toEqual(["height", "left", "top", "width"]);
+  });
+});
+
+describe("the sampler with real-shaped boxes: a still paid button settles and stays settled", () => {
+  it("a still button is told its clock once, then nothing, over 300 frames (the boxes come through layoutBox)", () => {
+    const f = fakeHost();
+    const s = createSampler(f.host);
+    const told: (number | null)[] = [];
+    const w: Watched = {
+      rect: () => {
+        const { left, top, width, height } = layoutBox(protoAt(0, 0), "none");
+        return { left, top, width, height };
+      },
+      settle: (at) => told.push(at),
+    };
+    s.watch(w);
+    for (let i = 1; i <= 300; i++) f.tick(i * 16);
+    expect(told).toEqual([0]);
+  });
+  it("the same through the full press at rest and mid-ease (the press is not a move)", () => {
+    const f = fakeHost();
+    const s = createSampler(f.host);
+    const told: (number | null)[] = [];
+    let step = 0;
+    const steps: Array<[number, string]> = [[0, "none"], [2, "matrix(1, 0, 0, 1, 2, 2)"], [4, "matrix(1, 0, 0, 1, 4, 4)"], [2, "matrix(1, 0, 0, 1, 2, 2)"], [0, "none"]];
+    const w: Watched = {
+      rect: () => {
+        const [d, tf] = steps[Math.min(step, steps.length - 1)];
+        const { left, top, width, height } = layoutBox(protoAt(d, d), tf);
+        return { left, top, width, height };
+      },
+      settle: (at) => told.push(at),
+    };
+    s.watch(w);
+    for (let i = 1; i <= 8; i++) { step = i; f.tick(i * 16); }
+    expect(told).toEqual([0]);
   });
 });
 
