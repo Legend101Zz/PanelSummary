@@ -19,7 +19,7 @@ import { useMedia, usePoll, useReducedMotion } from "@/lib/hooks";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
-import { plainReason, plural, providerStopLines, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
+import { PAID_AGAIN, plainReason, plural, providerStopLines, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
 import { useCanMake } from "@/lib/me";
 import {
   RUN_LOAD_MS,
@@ -54,6 +54,7 @@ import { canShowFin } from "./fin";
 import { retryView, runRetry, type RetryKind } from "./retryCheck";
 import { Fin } from "./FinView";
 import { PagePicker } from "./PagePicker";
+import { ReaderPaidButton } from "./ReaderPaidButton";
 import { CHIP_BTN_W, groupPages, pageLabel, stripFits, ticksAreButtons } from "./picker";
 import { SourceDrawer } from "./SourceDrawer";
 import { transcript } from "./transcript";
@@ -1009,10 +1010,18 @@ export function PageState({
       </>
     );
     if (canResume) {
+      // keyed by page: a page turn is a new button, so its 400 ms guard starts again (ReaderPaidButton.tsx)
       action = (
-        <button type="button" className="btn btn-redpen" onClick={() => onRetry("retry")} disabled={retryHeld} aria-describedby={retryHeld && retryNote ? START_NOTE_ID : undefined}>
+        <ReaderPaidButton
+          key={`retry:${pageNumber}`}
+          again={PAID_AGAIN.retry}
+          className="btn btn-redpen"
+          onPress={() => onRetry("retry")}
+          disabled={retryHeld}
+          describedBy={retryHeld && retryNote ? START_NOTE_ID : undefined}
+        >
           {retrying ? "Retrying" : "Retry failed pages"}
-        </button>
+        </ReaderPaidButton>
       );
     }
   } else {
@@ -1031,9 +1040,16 @@ export function PageState({
     );
     if (canResume) {
       action = (
-        <button type="button" className="btn" onClick={() => onRetry("resume")} disabled={retryHeld} aria-describedby={retryHeld && retryNote ? START_NOTE_ID : undefined}>
+        <ReaderPaidButton
+          key={`resume:${pageNumber}`}
+          again={PAID_AGAIN.resume}
+          className="btn"
+          onPress={() => onRetry("resume")}
+          disabled={retryHeld}
+          describedBy={retryHeld && retryNote ? START_NOTE_ID : undefined}
+        >
           {retrying ? "Resuming" : "Resume drawing"}
-        </button>
+        </ReaderPaidButton>
       );
     }
   }

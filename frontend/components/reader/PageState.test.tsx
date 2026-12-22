@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { EditionDetail, EditionPage } from "@/lib/api";
 import { START_NOTE_ID } from "@/components/book/startCheck";
-import { START_LOADING, START_UNSURE } from "@/lib/words";
+import { PAID_AGAIN, START_LOADING, START_UNSURE } from "@/lib/words";
 import { PageState, wrongBook } from "./Reader";
 
 function edition(status: string): EditionDetail {
@@ -125,5 +125,25 @@ describe("PageState: Retry says nothing false about a paid run", () => {
     const html = render(false, edition("completed_with_failures"), page("failed"), { held: true, note: START_UNSURE });
     expect(html).not.toContain("<button");
     expect(html).not.toContain(START_UNSURE);
+  });
+});
+
+describe("PageState: Retry and Resume take the book page's 400 ms guard, with the reader's own look", () => {
+  it("Retry failed pages is the reader's own button (same classes), marked data-paid=\"wait\" until it has been still for 400 ms, and no line yet", () => {
+    const html = render(true, edition("completed_with_failures"), page("failed"));
+    expect(html).toMatch(/<button type="button" class="btn btn-redpen"[^>]*data-paid="wait"[^>]*>Retry failed pages<\/button>/);
+    expect(html.match(/<button /g)?.length).toBe(1);
+    expect(html).not.toContain(PAID_AGAIN.retry);
+  });
+
+  it("Resume drawing too: the reader's own classes, data-paid=\"wait\", no line yet", () => {
+    const html = render(true, edition("cancelled"), page("pending"));
+    expect(html).toMatch(/<button type="button" class="btn"[^>]*data-paid="wait"[^>]*>Resume drawing<\/button>/);
+    expect(html).not.toContain(PAID_AGAIN.resume);
+  });
+
+  it("held, it is still off and still points at the note", () => {
+    const html = render(true, edition("completed_with_failures"), page("failed"), { held: true, note: START_UNSURE });
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-describedby="start-note"|<button[^>]*aria-describedby="start-note"[^>]*disabled=""/);
   });
 });

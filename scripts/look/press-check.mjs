@@ -27,7 +27,9 @@
 //   estimate     after Continue, the result of the new part is not compared with the estimate of the old one
 //   late-read    an older read of the edition arriving after a newer one does not take the page back
 //   reader       the reader's "Retry failed pages" on a page that could not be drawn: no answer, a 500, a 409 with a run, accepted with a
-//                reload that fails, a refusal, and a double click
+//                reload that fails, a refusal, and a double click; and the stray tap after a page turn (the press guard of the reader's Retry
+//                failed pages and Resume drawing): a tap in the right third of page 2 turns to page 3, whose button is pressed at once (refused,
+//                nothing sent, the "Press again to ..." line), then again once it has been still for 400 ms (one request)
 //
 // The words are the ones of frontend/lib/words.ts, read from the file when the script starts (a constant it cannot find stops the run).
 // Last line: PASSED|FAILED: N ok, M failed. Screenshots: <dir>
@@ -77,7 +79,16 @@ function word(name) {
   if (!m) die(`press-check: lib/words.ts has no one-line constant ${name}: the script reads it by name. Update the script.`);
   return JSON.parse(m[1]);
 }
+/** A member of the PAID_AGAIN object of words.ts ("Press again to ..."), read by name. */
+function againWord(key) {
+  const body = /^export const PAID_AGAIN = \{\n([\s\S]*?)\n\}( as const)?;/m.exec(WORDS_TS)?.[1] ?? die("press-check: lib/words.ts has no PAID_AGAIN object: the script reads its members by name. Update the script.");
+  const m = new RegExp(`^\\s*${key}: ("(?:[^"\\\\]|\\\\.)*"),?$`, "m").exec(body);
+  if (!m) die(`press-check: PAID_AGAIN in lib/words.ts has no one-line member ${key}. Update the script.`);
+  return JSON.parse(m[1]);
+}
 const W = {
+  againRetry: againWord("retry"),
+  againResume: againWord("resume"),
   loading: word("START_LOADING"),
   unsure: word("START_UNSURE"),
   none: word("START_NONE"),
@@ -1430,6 +1441,62 @@ async function readerCase(S, answer) {
   S.check((await S.alerts()).length === 0 && w.paid().length === 1, `no alert, and still ONE paid request (${w.paid().length})`);
 }
 
+// ---------------------------------------------------------------------------- the reader's press guard: a stray tap after a page turn
+// A tap in the right third of the stage turns the page 280 ms later (gestures.ts); page 3 could not be drawn (Retry failed pages) or was
+// never drawn in a stopped edition (Resume drawing), and its button is in the middle of the stage, where the next tap of a quick reader
+// lands. A press right after the button appears is refused: nothing is sent, and the line of the book page's guard (PAID_AGAIN) is under
+// the button, which keeps the reader's own look (its classes) and stays on. Once it has been still for 400 ms (data-paid="ready"), one
+// press sends one request, to the resume endpoint, and the line goes.
+const STRAY_PATH = `/books/${B}/read?edition=${E1}&page=2`;
+const straySpec = (kind) => ({
+  eds: [kind === "retry" ? detail(E1, "completed_with_failures", "j1", ["accepted", "accepted", "failed"]) : detail(E1, "cancelled", "j1", ["accepted", "accepted", "pending"])],
+  pagesFollowEdition: true,
+});
+async function strayCase(S, kind) {
+  const { w, page } = S;
+  const name = kind === "retry" ? "Retry failed pages" : "Resume drawing";
+  const classes = kind === "retry" ? "btn btn-redpen" : "btn";
+  const again = kind === "retry" ? W.againRetry : W.againResume;
+  w.write = async () => ({ abort: true }); // the one press that is taken gets no answer: what follows is the other cases' business
+  await S.load(STRAY_PATH, 'section[aria-label="Text of page 2"]');
+  // a tap in the right third of the stage, at its middle height, on nothing that takes a press of its own
+  const stage = await page.locator('[aria-roledescription="manga page"]').boundingBox();
+  const at = { x: stage.x + (stage.width * 5) / 6, y: stage.y + stage.height / 2 };
+  const free = await page.evaluate(({ x, y }) => !document.elementFromPoint(x, y)?.closest("button, a, input"), at);
+  S.check(free, `the tap lands on the page, not on a control (${Math.round(at.x)},${Math.round(at.y)})`);
+  await page.mouse.click(at.x, at.y);
+  await S.tick(300); // the reader waits 280 ms for a second tap, then turns the page
+  const button = page.getByRole("button", { name, exact: true });
+  const shown = await S.eventually(async () => (await button.count()) === 1 && new URL(page.url()).searchParams.get("page") === "3");
+  S.check(shown, `the tap turned to page 3, and its "${name}" is on the page (${page.url().replace(/^.*\/read/, "/read")})`);
+  if (!shown) return;
+  const look = () => button.evaluate((b) => ({ cls: b.className, off: b.disabled, dp: b.getAttribute("data-paid") }));
+  const first = await look();
+  S.check(first.cls === classes && !first.off && first.dp === "wait", `right after the page turn the button is the reader's own (class "${first.cls}"), on, and data-paid="${first.dp}" (wanted "${classes}", "wait")`);
+  // the stray tap: a real mouse press at the middle of the button, at once
+  const box = await button.boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await S.settle();
+  await S.sample("after the stray tap");
+  const t0 = await page.evaluate(() => performance.now());
+  const after = await look();
+  S.check(w.paid().length === 0, `a press right after the page turn sends nothing (paid requests: ${w.paid().length})`);
+  S.check((await S.text()).includes(again), `and the line "${again}" is on the page`);
+  S.check(after.cls === classes && !after.off && /^(Retry failed pages|Resume drawing)$/.test(norm(await button.innerText())), `the button keeps its look and its name, and stays on (class "${after.cls}", off ${after.off})`);
+  // once it has been still for 400 ms: one press, one request
+  const ready = await S.ready();
+  const waited = Math.round((await page.evaluate(() => performance.now())) - t0);
+  S.check(ready, `the button is ready (data-paid="ready") ${waited} ms of the page's time after the refused press (400 ms after it last moved: the line under it moves it)`);
+  const box2 = await button.boundingBox();
+  await page.mouse.click(box2.x + box2.width / 2, box2.y + box2.height / 2);
+  await S.settle();
+  await S.sample("after the second press");
+  S.check(w.paid().length === 1 && /\/resume$/.test(w.paid()[0]?.path ?? ""), `the press after 400 ms sends ONE request, to the resume endpoint (sent: ${w.paid().map((p) => p.path.replace(/[0-9a-f]{24}/g, "<id>")).join(", ") || "none"})`);
+  S.check(!(await S.text()).includes(again), "and the line is gone");
+  await S.tick(2000);
+  S.check(w.paid().length === 1, `2 s later still ONE request (${w.paid().length})`);
+}
+
 // ---------------------------------------------------------------------------- the list of cases to run
 const jobs = [];
 const add = (label, spec, width, body) => wanted(label.split(" ")[0] === "estimate" ? "estimate" : label.split(" ")[0], label) && jobs.push({ label: `${label} @${width}`, spec, width, body });
@@ -1447,7 +1514,10 @@ for (const width of WIDTHS) {
     if (name === "phone" && width <= 820) for (const which of ["generate", "generate-limit", "review"]) add(`phone ${which}`, {}, width, (S) => phoneBarCase(S, which));
     if (name === "estimate") add("estimate after Continue", {}, width, (S) => estimateCase(S));
     if (name === "late-read") for (const which of ["after-resume", "poll-before-stop"]) add(`late-read ${which}`, {}, width, (S) => lateReadCase(S, which));
-    if (name === "reader") for (const a of ["no-answer", "500", "409", "accepted-reload-fails", "refusal", "double-click"]) add(`reader retry/${a}`, readerSpec(), width, (S) => readerCase(S, a));
+    if (name === "reader") {
+      for (const a of ["no-answer", "500", "409", "accepted-reload-fails", "refusal", "double-click"]) add(`reader retry/${a}`, readerSpec(), width, (S) => readerCase(S, a));
+      for (const kind of ["retry", "resume"]) add(`reader stray-tap/${kind}`, straySpec(kind), width, (S) => strayCase(S, kind));
+    }
   }
 }
 

@@ -14,8 +14,8 @@ const useClientLayoutEffect = typeof window === "undefined" ? useEffect : useLay
 
 let shared: Sampler | null = null;
 
-/** The page's one sampler, made when the first paid button mounts. */
-function sampler(): Sampler {
+/** The page's one sampler, made when the first paid button mounts (the reader's paid buttons use it too: ReaderPaidButton.tsx). */
+export function sampler(): Sampler {
   if (shared) return shared;
   shared = createSampler({
     now: () => performance.now(),
@@ -42,7 +42,7 @@ function sampler(): Sampler {
  * (--app-press) to move back when the press ends, after :active has gone: that is the press, not a move. `layoutBox` takes
  * out that, held or not, and nothing else: any other transform of the button itself counts as a move.
  */
-function layoutRect(el: HTMLElement | null): { left: number; top: number; width: number; height: number } | null {
+export function layoutRect(el: HTMLElement | null): { left: number; top: number; width: number; height: number } | null {
   if (!el || !el.isConnected) return null;
   const r = el.getBoundingClientRect();
   if (r.width === 0 && r.height === 0) return null;
