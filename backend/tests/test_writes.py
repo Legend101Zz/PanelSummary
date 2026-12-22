@@ -212,3 +212,63 @@ def test_a_book_whose_owner_row_is_gone_is_not_there(monkeypatch, tmp_path):
             assert [b["id"] for b in (await api.get("/books")).json()] == [str(ownerless.id)]
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_start_that_races_a_book_deletion_leaves_nothing(monkeypatch, tmp_path):
+    async def scenario():
+        from app import access
+        from app.deletion import delete_book
+        from app.documents import Edition, GenerationJob
+        from app.main import app
+
+        book = await _insert_book(None)
+        real = access.book_for_write
+
+        async def load_then_delete(*args):
+            found = await real(*args)
+            await delete_book(found)
+            return found
+
+        monkeypatch.setattr(access, "book_for_write", load_then_delete)
+        async with await owner_client(app) as api:
+            answer = await api.post(f"/books/{book.id}/editions")
+        assert (answer.status_code, answer.json()) == (404, {"detail": "Book not found"})
+        assert await Edition.find_all().count() == 0 and await GenerationJob.find_all().count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_resume_that_races_a_book_deletion_queues_nothing(monkeypatch, tmp_path):
+    async def scenario():
+        from app import access
+        from app.documents import Edition, GenerationJob
+        from app.main import app
+
+        book = await _insert_book(None)
+        edition = await _edition(book, status="failed", job_status="failed")
+        await Edition.get_motor_collection().update_one(
+            {"_id": edition.id}, {"$set": {"error": "it stopped", "provider_stop": {"code": "PROVIDER_LIMIT"}}}
+        )
+        real = access.edition_for_write
+
+        async def load_then_delete(*args):
+            found = await real(*args)
+            await found[1].delete()  # only the book row: the edition stays, as a kept one will
+            return found
+
+        monkeypatch.setattr(access, "edition_for_write", load_then_delete)
+        async with await owner_client(app) as api:
+            answer = await api.post(f"/editions/{edition.id}/resume")
+        assert (answer.status_code, answer.json()) == (404, {"detail": "Edition not found"})
+        assert [str(job.id) for job in await GenerationJob.find_all().to_list()] == [edition.job_id]
+        kept = await Edition.get(edition.id)
+        assert (kept.status, kept.error, kept.provider_stop, kept.job_id) == (
+            "failed",
+            "it stopped",
+            {"code": "PROVIDER_LIMIT"},
+            edition.job_id,
+        )
+
+    _run(monkeypatch, tmp_path, scenario)
