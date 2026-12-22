@@ -365,7 +365,7 @@ def test_a_pdf_that_a_new_row_needs_is_put_back(monkeypatch, tmp_path):
         real = deletion._pdf_is_held
         calls = []
 
-        async def a_row_arrives_after_the_first_count(target):
+        async def a_row_arrives_after_the_first_count(target, leaving=None):
             held = await real(target)
             calls.append(held)
             if len(calls) == 1:  # its upload saw the file there and did not write it
@@ -393,7 +393,7 @@ def test_a_new_file_in_its_place_is_left_and_the_old_one_removed(monkeypatch, tm
         real = deletion._pdf_is_held
         calls = []
 
-        async def an_upload_writes_it_again(target):
+        async def an_upload_writes_it_again(target, leaving=None):
             calls.append(None)
             if len(calls) == 2:  # the file is aside: a new upload of the same PDF writes it again
                 assert not file.exists() and len(list(file.parent.glob("*.gone"))) == 1
@@ -430,7 +430,7 @@ def test_a_pdf_in_use_is_never_moved_and_a_failed_second_count_puts_it_back(monk
         await book.delete()
         counts = []
 
-        async def the_database_stops(target):
+        async def the_database_stops(target, leaving=None):
             counts.append(None)
             if len(counts) == 2:
                 raise RuntimeError("no database")
@@ -456,7 +456,8 @@ def test_a_start_that_meets_the_deletion_does_not_put_the_old_job_back(monkeypat
 
         me = await _leaver()
         book, edition, _, job = await _processed_book(me)
-        await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$set": {"status": "failed"}})
+        # "owner": a lane the leaver's own run would not have, so that the put-back is seen
+        await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$set": {"status": "failed", "lane": "owner"}})
         real = access.edition_for_write
 
         async def load_then_keep(*args):
@@ -467,7 +468,8 @@ def test_a_start_that_meets_the_deletion_does_not_put_the_old_job_back(monkeypat
         monkeypatch.setattr(access, "edition_for_write", load_then_keep)
         async with api_client(app, token=await sign_in(me)) as api:
             assert (await api.post(f"/editions/{edition.id}/resume")).status_code == 404
-        assert (await Edition.get(edition.id)).job_id is None
+        kept = await Edition.get(edition.id)
+        assert (kept.job_id, kept.lane) == (None, "owner")
         assert await GenerationJob.find_all().count() == 0
 
     _run(monkeypatch, tmp_path, scenario)

@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
-PAGE_LIMIT_S = 15  # for one page, or for counting the pages
+PAGE_LIMIT_S = 8  # for one page, or for counting the pages
 READ_LIMIT_S = 120  # for reading the whole PDF
 MEMORY_LIMIT_MB = 1500
 MAX_ANSWER_MB = 64
@@ -47,6 +47,11 @@ _ENVIRONMENT = ("PATH", "LD_LIBRARY_PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE
 
 class PdfTooHeavy(Exception):
     """The PDF took more than its time or its memory, what came out of it is too large, or the process died of it."""
+
+
+class PdfProcessDied(PdfTooHeavy):
+    """The process ended by itself or by another's hand (the kernel, when the memory of the server is short), and by no
+    limit of ours: perhaps for this PDF, perhaps not."""
 
 
 class PdfBusy(Exception):
@@ -316,9 +321,11 @@ class _Line:
                 # Only a service that is being stopped sends that, to all its processes: this one is next.
                 call.ended = "the service stops"
                 self._refuse_waiting()
-        why = call.ended or why or f"it died (exit status {status})"
-        logger.warning("the PDF process was ended after %.1f s: %s", seconds, why)
-        return PdfBusy(why) if call.ended else PdfTooHeavy(why)
+        said = call.ended or why or f"it died (exit status {status})"
+        logger.warning("the PDF process was ended after %.1f s: %s", seconds, said)
+        if call.ended:
+            return PdfBusy(said)
+        return PdfTooHeavy(said) if why else PdfProcessDied(said)
 
 
 _LINE = _Line()

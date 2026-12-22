@@ -33,18 +33,23 @@ class PageNotShown(Exception):
     the log: it never names the file."""
 
 
+class PdfNotRead(Exception):
+    """The server could not read the file from its disk: a fault of ours, not of the PDF. The text says what failed, and
+    never names the file."""
+
+
 class TriedBefore(PdfTooHeavy):
     """Too heavy, as somebody else has found out."""
 
 
 def _reads_a_pdf(function: Callable[..., T]) -> Callable[..., T]:
-    """Whatever goes wrong with the PDF inside is ``PageNotShown``."""
+    """Whatever goes wrong with the PDF inside is ``PageNotShown``, once the file is read."""
 
     @functools.wraps(function)
     def guarded(*args: Any) -> T:
         try:
             return function(*args)
-        except PageNotShown:
+        except (PageNotShown, PdfNotRead):
             raise
         except Exception as error:
             raise PageNotShown(type(error).__name__) from error
@@ -57,9 +62,12 @@ def _open(path: Path) -> Any:
     import fitz
 
     try:
-        doc = fitz.open(path)
-    except fitz.FileNotFoundError:
+        pdf = path.read_bytes()  # not left to PyMuPDF: it does not say whether the file or the disk is at fault
+    except FileNotFoundError:
         return None
+    except OSError as error:
+        raise PdfNotRead(error.strerror) from None
+    doc = fitz.open(stream=pdf, filetype="pdf")
     if doc.needs_pass:
         doc.close()
         raise PageNotShown("it is locked with a password")

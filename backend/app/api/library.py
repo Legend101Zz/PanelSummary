@@ -29,12 +29,13 @@ from app.pdf_pages import (
     tried_before,
     unless_tried,
 )
-from app.pdf_process import PAGE_LIMIT_S, PdfTooHeavy, in_pdf_process
+from app.pdf_process import PAGE_LIMIT_S, PdfProcessDied, PdfTooHeavy, in_pdf_process
 from app.preflight import build_preflight
 from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, as_utc, utcnow
 from app.jobs.parse import end_reading
 from app.scope import ScopeError, page_words, resolve_scope
 from app.settings import get_settings
+from app.turns import own_turn
 from app.writes import RowGone, write_fields
 
 router = APIRouter()
@@ -123,14 +124,15 @@ async def _add_book(user: User, file: UploadFile) -> dict:
         # a second row with that hash would hit the old unique index.
         existing = await LibraryBook.find_one({"owner_id": None, "pdf_hash": pdf_hash})
     if existing is not None and existing.status in ("parsing", "uploaded") and not await _being_added(existing):
-        await end_reading(str(existing.id))  # a job that is over, or gone, may have left it there
+        await end_reading(str(existing.id), existing.parse_job_id)  # a job that is over, or gone, may have left it there
         existing = await LibraryBook.get(existing.id)
     if existing is not None and existing.status in ("parsed", "parsing", "uploaded"):
         return _cached(existing, user)
 
     if not uploads.room_on_disk(settings.pdf_dir):
         raise HTTPException(status_code=503, detail=uploads.NO_ROOM)
-    await uploads.take_upload(user, utcnow())
+    taken_at = utcnow()
+    await uploads.take_upload(user, taken_at)  # given back when another send of the same file got there first
     pdf_path = settings.pdf_dir / f"{pdf_hash}.pdf"
     await uploads.store(file, pdf_path)
 
@@ -153,6 +155,7 @@ async def _add_book(user: User, file: UploadFile) -> dict:
             if won is None:
                 await deletion.remove_pdf_if_unused(existing)
                 raise
+            await uploads.give_back_upload(user, taken_at)
             return _cached(won, user)
         except Exception:
             await deletion.remove_pdf_if_unused(existing)  # no row, so nothing would ever remove the file
@@ -163,15 +166,24 @@ async def _add_book(user: User, file: UploadFile) -> dict:
         id=PydanticObjectId(), kind="parse", book_id=str(existing.id), message="Waiting to read the PDF", started_by=me
     )
     # The book first: a job can be taken and ended the moment it is there, and nothing is written over its result.
-    try:
-        await write_fields(existing, status="uploaded", error=None, parse_job_id=str(job.id), updated_at=utcnow())
-    except RowGone:
-        await deletion.remove_pdf_if_unused(existing)  # the file this request may have written back
-        raise HTTPException(status_code=404, detail="Book not found") from None
+    # Only the row as it was seen is written: of two sends at once, one starts a reading.
+    fields = {"status": "uploaded", "error": None, "parse_job_id": str(job.id), "updated_at": utcnow()}
+    written = await LibraryBook.get_motor_collection().update_one(
+        {"_id": existing.id, "status": existing.status, "parse_job_id": existing.parse_job_id}, {"$set": fields}
+    )
+    if not written.matched_count:
+        row = await LibraryBook.get(existing.id)
+        if row is None:
+            await deletion.remove_pdf_if_unused(existing)  # the file this request may have written back
+            raise HTTPException(status_code=404, detail="Book not found")
+        await uploads.give_back_upload(user, taken_at)
+        return _cached(row, user)
+    for key, value in fields.items():
+        setattr(existing, key, value)
     try:
         await job.insert()
     except Exception:
-        await end_reading(str(existing.id))
+        await end_reading(str(existing.id), str(job.id))
         raise
     if not await LibraryBook.get_motor_collection().count_documents({"_id": existing.id}, limit=1):
         await job.delete()  # no job is left for a book that was deleted meanwhile
@@ -288,14 +300,18 @@ def _pdf_path(book: LibraryBook) -> Path:
     return path
 
 
+async def _refuse_what_was_too_heavy(marker: Path) -> None:
+    if await asyncio.to_thread(tried_before, marker):
+        raise TriedBefore("it was tried before")
+
+
 async def _from_the_pdf(book: LibraryBook, marker: Path, function: Callable[..., T], *args: Any) -> T:
     """``function(*args)`` in the PDF process. What is too heavy is marked, so that it is tried once: a try can take the
     whole time limit, and everybody waits."""
-    if await asyncio.to_thread(tried_before, marker):
-        raise PdfTooHeavy("it was tried before")
+    await _refuse_what_was_too_heavy(marker)
     try:
-        return await in_pdf_process(unless_tried, marker, function, *args, limit_s=PAGE_LIMIT_S)
-    except TriedBefore:
+        answer = await in_pdf_process(unless_tried, marker, function, *args, limit_s=PAGE_LIMIT_S)
+    except (TriedBefore, PdfProcessDied):
         raise
     except PdfTooHeavy:
         with contextlib.suppress(OSError):
@@ -303,6 +319,8 @@ async def _from_the_pdf(book: LibraryBook, marker: Path, function: Callable[...,
             marker.touch()
         await _still_there(book)
         raise
+    await _still_there(book)
+    return answer
 
 
 async def _still_there(book: LibraryBook) -> None:
@@ -316,42 +334,59 @@ def _cache_folder(book: LibraryBook) -> Path:
     return get_settings().cache_dir / str(book.id)
 
 
-async def _page_total(book: LibraryBook) -> Optional[int]:
-    """How many pages the PDF has. A book that was never read has no count yet: the PDF is asked. None: it is gone."""
+async def _page_total(book: LibraryBook, user: Optional[User], request: Request) -> Optional[int]:
+    """How many pages the PDF has. The PDF of a book that was never read, or could not be, is asked once. None: it is
+    gone."""
     if book.page_count:
         return book.page_count
-    return await _from_the_pdf(book, _cache_folder(book) / "count.heavy", count_pages, _pdf_path(book))
+    if book.counted_pages is not None:
+        return book.counted_pages
+    marker = _cache_folder(book) / "count.heavy"
+    await _refuse_what_was_too_heavy(marker)
+    books = LibraryBook.get_motor_collection()
+    async with own_turn(user, request):
+        row = await books.find_one({"_id": book.id}, {"page_count": 1, "counted_pages": 1}) or {}
+        total = row.get("page_count") or row.get("counted_pages")  # a request before this one may have counted them
+        if total is None:
+            total = await _from_the_pdf(book, marker, count_pages, _pdf_path(book))
+            if total is not None:
+                needs_it = {"_id": book.id, "page_count": 0, "counted_pages": None}
+                await books.update_one(needs_it, {"$set": {"counted_pages": total}})
+    return total
 
 
 @router.get("/books/{book_id}/pdf/info")
-async def pdf_info(book_id: str, user: Optional[User] = Depends(current_user)) -> dict:
+async def pdf_info(book_id: str, request: Request, user: Optional[User] = Depends(current_user)) -> dict:
     book = await access.book_for_read(book_id, user)
     await access.require_source(book, user)
     _pdf_path(book)  # 404 when the file is not there, whatever the book says
-    total = await _page_total(book)
+    total = await _page_total(book, user, request)
     if total is None:
         raise HTTPException(status_code=404, detail="PDF not found")
     return {"book_id": book_id, "title": access.shown_title(book, user), "total_pages": total}
 
 
 @router.get("/books/{book_id}/pdf/page/{page_num}")
-async def pdf_page(book_id: str, page_num: int, user: Optional[User] = Depends(current_user)):
+async def pdf_page(book_id: str, page_num: int, request: Request, user: Optional[User] = Depends(current_user)):
     if page_num < 1:
         raise HTTPException(status_code=400, detail="Bad page number")
     book = await access.book_for_read(book_id, user)
     await access.require_source(book, user)
-    total = await _page_total(book)  # before any path is built from the number
+    total = await _page_total(book, user, request)  # before any path is built from the number
     if total is None or page_num > total:
         raise HTTPException(status_code=404, detail="Page out of range")
     cache = _cache_folder(book) / picture_name(page_num)
     png = await asyncio.to_thread(kept_picture, cache)
     if png is None:
-        png = await _from_the_pdf(
-            book, heavy_marker(cache), draw_page, _pdf_path(book), cache, page_num, uploads.keep_free()
-        )
-        if png is None:
-            raise HTTPException(status_code=404, detail="Page out of range")
-        await _still_there(book)
+        marker = heavy_marker(cache)
+        await _refuse_what_was_too_heavy(marker)
+        async with own_turn(user, request):
+            png = await asyncio.to_thread(kept_picture, cache)  # a request before this one may have drawn it
+            if png is None:
+                pdf, keep_free = _pdf_path(book), uploads.keep_free()
+                png = await _from_the_pdf(book, marker, draw_page, pdf, cache, page_num, keep_free)
+    if png is None:
+        raise HTTPException(status_code=404, detail="Page out of range")
     # Plain bytes, not FileResponse: it takes a long time over a long Range header, from anyone who may see the page.
     return Response(png, media_type="image/png", headers=_PAGE_HEADERS)
 

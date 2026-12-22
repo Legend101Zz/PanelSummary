@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import errno
 import logging
 import os
 import pickle
@@ -56,6 +57,51 @@ def never_ends_with(pdf):
         tries.write("one\n")
     while True:
         pass
+
+
+def _begun(cache, page_num, pdfs):
+    with open(pdfs / "begun", "a") as begun:
+        begun.write(f"{cache.parent.name} {page_num}\n")
+
+
+def page_that_takes_long(_path, cache, page_num, _keep_free):
+    """In place of ``draw_page``, for a page that is slow and not too heavy."""
+    _begun(cache, page_num, cache.parents[2] / "pdfs")
+    time.sleep(0.15)
+    return b"\x89PNG"
+
+
+def page_that_waits(_path, cache, page_num, _keep_free):
+    """In place of ``draw_page``: it goes on when the file ``go`` is there."""
+    pdfs = cache.parents[2] / "pdfs"
+    _begun(cache, page_num, pdfs)
+    while not (pdfs / "go").exists():
+        time.sleep(0.005)
+    return b"\x89PNG"
+
+
+def draw_from_a_broken_disk(*args):
+    from app.pdf_pages import draw_page
+
+    def fails(self, *_args, **_kwargs):
+        raise OSError(errno.EIO, os.strerror(errno.EIO), str(self))
+
+    Path.read_bytes = Path.open = fails  # for as long as this child lives: use a line of its own
+    return draw_page(*args)
+
+
+def ended_by_the_system(*_args):
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def count_that_is_noted(pdf):
+    """``count_pages``, and slow. Its tries are counted beside the PDF."""
+    from app.pdf_pages import count_pages
+
+    with open(Path(pdf).with_suffix(".tries"), "a") as tries:
+        tries.write("one\n")
+    time.sleep(0.05)
+    return count_pages(pdf)
 
 
 def wait_for(started, go):

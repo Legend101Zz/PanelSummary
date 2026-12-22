@@ -126,9 +126,15 @@ async def _heartbeat(ctx: JobContext, stop: asyncio.Event) -> None:
             ctx.cancelled.set()
 
 
+async def still_mine(job_id) -> bool:
+    """Whether the lease of the job is still this runner's. One that lost it writes no end of the job or the book."""
+    return bool(await GenerationJob.get_motor_collection().count_documents({"_id": job_id, "lease_owner": RUNNER_ID}, limit=1))
+
+
 async def finish(job_id, status: str, message: str, error: str | None = None) -> None:
+    """Write the end of a job this runner holds. A job another runner has taken since is left as it is."""
     await GenerationJob.get_motor_collection().update_one(
-        {"_id": job_id},
+        {"_id": job_id, "lease_owner": RUNNER_ID},
         {
             "$set": {
                 "status": status,
@@ -211,8 +217,9 @@ async def execute(job: GenerationJob) -> None:
         await beat
     await add_active_time(job)
     await sweep_leftovers(job)  # a write that was already on its way may have outlived the book
-    if job.kind == "parse":  # however it ended. Before ``finish``: a runner that dies in between takes the job up again
-        await end_reading(job.book_id, job.id)
+    # however it ended. Before ``finish``: a runner that dies in between takes the job up again
+    if job.kind == "parse" and await still_mine(job.id):
+        await end_reading(job.book_id, str(job.id), job.id)
     await finish(job.id, *outcome)
 
 

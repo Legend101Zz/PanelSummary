@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import logging
 import os
 import pathlib
 import shutil
@@ -23,7 +24,16 @@ import pytest
 from app.pdf_process import PdfBusy, in_pdf_process
 from helpers import api_client, heavy_pdf, make_user, owner_client, run_scenario, untitled_pdf
 from test_ownership import _insert_book, _pdf
-from test_pdf_process import gone, hold_each_draw, never_ends, never_ends_with, new_line, there
+from test_pdf_process import (
+    draw_from_a_broken_disk,
+    ended_by_the_system,
+    gone,
+    hold_each_draw,
+    never_ends,
+    never_ends_with,
+    new_line,
+    there,
+)
 from test_preflight import needs_mongo
 
 
@@ -425,7 +435,7 @@ def test_a_marker_that_cannot_be_written_changes_nothing_for_the_person(monkeypa
 
 
 @needs_mongo
-@pytest.mark.parametrize("what", ["torn", "locked", "no pages", "it may not be opened"])
+@pytest.mark.parametrize("what", ["torn", "locked", "no pages"])
 def test_a_page_of_a_pdf_that_cannot_be_opened_says_so(monkeypatch, tmp_path, caplog, what):
     """Whether its pages were counted once or not. It is quick to find out, so nothing is marked."""
 
@@ -437,9 +447,7 @@ def test_a_page_of_a_pdf_that_cannot_be_opened_says_so(monkeypatch, tmp_path, ca
         async with await owner_client(app) as api:
             book = await _book()
             path = pathlib.Path(book.pdf_path)
-            path.write_bytes({"torn": b"%PDF-1.7 torn", "locked": locked, "no pages": b""}.get(what, _pdf()))
-            if what == "it may not be opened":
-                path.chmod(0)
+            path.write_bytes({"torn": b"%PDF-1.7 torn", "locked": locked, "no pages": b""}[what])
             for page_count in (1, 0):
                 await book.set({"page_count": page_count})
                 answer = await api.get(f"/books/{book.id}/pdf/page/1")
@@ -451,6 +459,61 @@ def test_a_page_of_a_pdf_that_cannot_be_opened_says_so(monkeypatch, tmp_path, ca
         assert any("could not be shown" in line for line in said)
         for private in (path.stem, book.title, str(tmp_path)):
             assert private not in caplog.text, private
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("which", ["book", "sample"])
+@pytest.mark.parametrize("trouble", ["Permission denied", "Input/output error"])
+def test_a_file_the_server_cannot_read_is_a_fault_of_the_server(monkeypatch, tmp_path, caplog, which, trouble):
+    """The log says what failed, and not which file."""
+
+    async def scenario():
+        from app import samples
+        from app.api import library
+        from app.api import samples as sample_routes
+        from app.main import app
+
+        async with await owner_client(app) as api:
+            book = await _book()
+            path = pathlib.Path(book.pdf_path)
+            if which == "sample":  # not for a book: the hashes of the samples are looked up once and kept
+                info = samples.SampleInfo("small", "Small", "hash", path.name, "hash", path.parent)
+                monkeypatch.setattr(samples, "sample_info", lambda _id: info)
+            if trouble == "Permission denied":
+                path.chmod(0)
+            else:
+                new_line(monkeypatch)  # its child has a broken disk from now on
+                monkeypatch.setattr(library, "draw_page", draw_from_a_broken_disk)
+                monkeypatch.setattr(sample_routes, "draw_page", draw_from_a_broken_disk)
+            answer = await api.get(f"/books/{book.id}/pdf/page/1" if which == "book" else "/samples/small/pdf/page/1")
+            assert (answer.status_code, answer.text) == (500, "Internal Server Error")
+        said = [r for r in caplog.records if r.name.startswith("app.") and r.levelno == logging.ERROR]
+        assert len(said) == 1 and trouble in said[0].getMessage()
+        for private in (path.stem, book.title, str(tmp_path)):
+            assert private not in caplog.text, private
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_page_whose_process_was_ended_by_the_system_is_tried_again(monkeypatch, tmp_path):
+    """The kernel ends the largest process when the memory of the server is short. Only our own limits make a marker."""
+
+    async def scenario():
+        from app.api import library
+        from app.main import app
+
+        async with await owner_client(app) as api:
+            book = await _book()
+            url = f"/books/{book.id}/pdf/page/1"
+            with monkeypatch.context() as patch:
+                patch.setattr(library, "draw_page", ended_by_the_system)
+                answer = await api.get(url)
+                assert (answer.status_code, answer.json()) == TOO_HEAVY
+            assert not list(_cache_of(book).glob("*.heavy"))
+            assert (await api.get(url)).status_code == 200
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -607,6 +670,12 @@ def _one_page(tmp_path) -> pathlib.Path:
     return path
 
 
+def test_a_page_has_eight_seconds():
+    from app.pdf_process import PAGE_LIMIT_S
+
+    assert PAGE_LIMIT_S == 8
+
+
 def test_a_page_is_drawn_at_twice_its_size_and_a_page_that_is_not_there_is_none(tmp_path):
     from app.pdf_pages import count_pages, render_pdf_page
 
@@ -645,9 +714,11 @@ def test_a_large_page_of_a_book_and_of_a_sample_come_back_smaller(monkeypatch, t
         async with await owner_client(app) as api:
             book = await _book()
             shutil.copy(large, book.pdf_path)
+            answers = [await api.get(f"/books/{book.id}/pdf/page/1")]
+            # Only now: the hashes of the samples are looked up once, for a book, and kept.
             info = samples.SampleInfo("large", "Large", "hash", large.name, "hash", tmp_path)
             monkeypatch.setattr(samples, "sample_info", lambda _id: info)
-            answers = [await api.get(url) for url in (f"/books/{book.id}/pdf/page/1", "/samples/large/pdf/page/1")]
+            answers.append(await api.get("/samples/large/pdf/page/1"))
         for answer in answers:
             drawn = fitz.Pixmap(answer.content)
             assert 7_950_000 < drawn.width * drawn.height <= 8_000_000

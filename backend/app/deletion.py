@@ -8,8 +8,11 @@ Logs name a person by id only: no email, no handle, no name.
 
 from __future__ import annotations
 
+import contextlib
+import glob
 import logging
 import os
+import re
 import shutil
 import uuid
 from pathlib import Path
@@ -47,23 +50,40 @@ async def stop_jobs(book: LibraryBook) -> None:
     await jobs.update_many({"book_id": book_id, "status": "queued"}, {"$set": {"status": "cancelled", "finished_at": utcnow()}})
 
 
-async def _pdf_is_held(book: LibraryBook) -> bool:
-    """A book or a kept book has this hash (or this path)."""
+async def _pdf_is_held(book: LibraryBook, leaving: Optional[ObjectId] = None) -> bool:
+    """A book or a kept book has this hash (or this path). ``leaving`` is a book that is being deleted: not counted."""
     same = {"$or": [{"pdf_hash": book.pdf_hash}, {"pdf_path": book.pdf_path}]}
-    for model in (LibraryBook, KeptBook):
-        if await model.get_motor_collection().count_documents(same, limit=1):
+    for model, query in ((LibraryBook, same if leaving is None else {**same, "_id": {"$ne": leaving}}), (KeptBook, same)):
+        if await model.get_motor_collection().count_documents(query, limit=1):
             return True
     return False
 
 
-async def remove_pdf_if_unused(book: LibraryBook) -> None:
-    """The file is shared by every book with the same PDF: it goes only when no book and no kept book holds it,
-    and only when it is a file of our own PDF folder.
+def _set_aside(path: Path) -> list[Path]:
+    """This one file as a removal that was stopped left it: set aside, under its own name and a random ending."""
+    name = re.compile(re.escape(path.name) + r"\.[0-9a-f]{32}\.gone")
+    return [one for one in path.parent.glob(f"{glob.escape(path.name)}.*.gone") if name.fullmatch(one.name)]
+
+
+async def remove_pdf_if_unused(book: LibraryBook, leaving: Optional[ObjectId] = None) -> None:
+    """The file is shared by every book with the same PDF: it goes only when no book (but ``leaving``) and no kept book
+    holds it, and only when it is a file of our own PDF folder.
 
     An upload that finds the file there does not write it, so a new row can come to need it between the count and
-    the removal. The file is moved aside first and the rows are counted again: it goes back when one holds it now."""
+    the removal. The file is moved aside first and the rows are counted again: it goes back when one holds it now.
+    A removal that was stopped in between is finished here: what it set aside goes too, or back when it is held."""
     path = Path(book.pdf_path)
-    if path.parent.resolve() != get_settings().pdf_dir.resolve() or await _pdf_is_held(book):
+    if path.parent.resolve() != get_settings().pdf_dir.resolve():
+        return
+    left = _set_aside(path)  # looked for before the count: one set aside now is counted against rows as new
+    held = await _pdf_is_held(book, leaving)
+    for aside in left:
+        with contextlib.suppress(FileNotFoundError):  # its own removal took it meanwhile
+            if held and not path.exists():
+                os.replace(aside, path)  # it may be the only copy
+            else:
+                aside.unlink()
+    if held:
         return
     aside = path.with_name(f"{path.name}.{uuid.uuid4().hex}.gone")
     try:
@@ -72,10 +92,11 @@ async def remove_pdf_if_unused(book: LibraryBook) -> None:
         return
     held = True  # if the second count fails, the file goes back
     try:
-        held = await _pdf_is_held(book)
+        held = await _pdf_is_held(book, leaving)
     finally:
         if held and not path.exists():
-            os.replace(aside, path)
+            with contextlib.suppress(FileNotFoundError):  # somebody else put it back, or removed it
+                os.replace(aside, path)
         else:
             aside.unlink(missing_ok=True)
 
@@ -99,15 +120,21 @@ async def _delete_dependents(book_id: str, known_edition_ids: list[str] | None =
 
 
 async def delete_book(book: LibraryBook) -> None:
-    """Remove the book and all that hangs on it. The book row goes last, so a deletion that stops half way can be run
-    again: the book is still there to find. The jobs go first: a running job then loses its lease and stops. A job
-    that ends while this runs can still write a row after the first pass (its own guard sees the book until the row
-    is gone), so the dependent rows are deleted once more after the book row, for the editions the first pass found
-    as well (their rows are gone by then, but a running job's late pages and artifacts still name them)."""
+    """Remove the book and all that hangs on it. The PDF file goes before the book row, and the row last, so a deletion
+    that stops half way usually leaves the book (with its file or without) to delete again. A file can still be left
+    with no book: two people's deletions of one PDF each see the other's row and keep it, one finishes, and the process
+    of the other dies after its row went and before the file is looked at once more (which also takes a file that an
+    upload wrote back meanwhile).
+
+    The jobs go first: a running job then loses its lease and stops. A job that ends while this runs can still write a
+    row after the first pass (its own guard sees the book until the row is gone), so the dependent rows are deleted once
+    more after the book row, for the editions the first pass found as well (their rows are gone by then, but a running
+    job's late pages and artifacts still name them)."""
     book_id = str(book.id)
     await stop_jobs(book)
     edition_ids = await _delete_dependents(book_id)
     shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
+    await remove_pdf_if_unused(book, leaving=book.id)
     await LibraryBook.get_motor_collection().delete_one({"_id": book.id})
     # again: a page image drawn just before the row went may have been written after the first removal
     shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)

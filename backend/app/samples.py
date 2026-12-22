@@ -73,6 +73,15 @@ def sample_hashes() -> frozenset[str]:
     return frozenset(info.pdf_hash for info in (sample_info(i) for i in list_sample_ids()) if info)
 
 
+def _store_pdf(info: SampleInfo, path: Path) -> None:
+    """Write the sample's PDF where an upload would, when it is not there."""
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".pdf.part")
+        tmp.write_bytes((info.directory / info.pdf).read_bytes())
+        tmp.replace(path)
+
+
 def _drop(doc: dict[str, Any], *keys: str) -> dict[str, Any]:
     return {k: v for k, v in doc.items() if k not in keys}
 
@@ -154,18 +163,15 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
         # visibility: the owner may have made it private. Only a first install, or a copy with no owner or an
         # upload that is adopted below, ends up public.
         if edition is not None and book.owner_id == str(owner.id):
+            _store_pdf(info, get_settings().pdf_dir / f"{info.pdf_hash}.pdf")
             return {"book_id": str(book.id), "edition_id": str(edition.id)}
 
     data = _load(sample_id)
     settings = get_settings()
 
     # The PDF goes to the configured storage directory, named by its hash like an upload.
-    settings.pdf_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = settings.pdf_dir / f"{info.pdf_hash}.pdf"
-    if not pdf_path.is_file():
-        tmp = pdf_path.with_suffix(".pdf.part")
-        tmp.write_bytes((info.directory / info.pdf).read_bytes())
-        tmp.replace(pdf_path)
+    _store_pdf(info, pdf_path)
 
     # The book: adopt the copy that is the sample (the site owner's own upload, or one with no owner), else insert.
     # Whoever adopts it, it ends up the installer's and public.
@@ -190,6 +196,8 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
         book.updated_at = utcnow()
         await book.save()
     book_id = str(book.id)
+    # Again: a deletion of another copy of this PDF may have removed the file before this row held it.
+    _store_pdf(info, pdf_path)
 
     # The source: ids inside units and sections are local ("s1u1"), so it is copied unchanged.
     source = await BookSource.find_one(BookSource.book_id == book_id)

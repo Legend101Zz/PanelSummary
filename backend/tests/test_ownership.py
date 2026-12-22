@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from datetime import timedelta
 
 import fitz
 import pytest
@@ -486,8 +487,9 @@ def test_a_member_cannot_start_any_run(monkeypatch, tmp_path):
     _run(monkeypatch, tmp_path, scenario)
 
 
+@pytest.mark.parametrize("making", ["owner", "open"])
 @needs_mongo
-def test_runs_record_lane_and_starter(monkeypatch, tmp_path):
+def test_runs_record_lane_and_starter(monkeypatch, tmp_path, making):
     async def scenario():
         from app.documents import Edition, EditionPage
         from app.main import app
@@ -519,7 +521,7 @@ def test_runs_record_lane_and_starter(monkeypatch, tmp_path):
                 seen.add(str(job.id))
             assert (await Edition.get(edition.id)).started_by == me  # the edition keeps the person who made it
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_ownership", OWNER_EMAIL=OWNER, MAKING=making)
 
 
 @needs_mongo
@@ -908,3 +910,88 @@ def test_others_never_see_a_title_made_from_a_file_name(monkeypatch, tmp_path, u
                         assert all("Jane" not in answer.text for answer in said), state
 
     run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_ownership", OWNER_EMAIL=OWNER, MAKING="open")
+
+
+@needs_mongo
+def test_a_stop_between_the_approval_and_its_job_is_not_reported_as_done(monkeypatch, tmp_path):
+    async def scenario():
+        from app.api import editions
+        from app.documents import Edition, GenerationJob
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        book = await _insert_book(site_owner, "public")
+        edition = await _insert_edition(book, "awaiting_plan_review")
+        real, stops = editions._queue_job, []
+
+        async with api_client(app, token=await sign_in(site_owner)) as api:
+
+            async def stop_first(*args):
+                stops.append(await api.post(f"/editions/{edition.id}/cancel"))
+                return await real(*args)
+
+            monkeypatch.setattr(editions, "_queue_job", stop_first)
+            assert (await api.post(f"/editions/{edition.id}/approve-plan")).status_code == 200
+            assert stops[0].status_code == 409
+            assert stops[0].json() == {"detail": "The plan was approved at the same moment. Stop the edition again."}
+            assert (await api.post(f"/editions/{edition.id}/cancel")).status_code == 200  # again, as it says
+        assert (await Edition.get(edition.id)).status == "cancelled"
+        assert await GenerationJob.find(GenerationJob.status == "queued").count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+class _Died(BaseException):
+    """The process is gone: no handler of the request runs."""
+
+
+async def _approval_cut_off(monkeypatch, api, edition, *, job_made: bool):
+    """``approve-plan`` stops between its first write and the link to its job."""
+    from app.api import editions
+
+    real_write = editions.write_fields
+
+    async def die(*args, **kwargs):
+        raise _Died()
+
+    async def die_at_the_link(document, **fields):
+        if "job_id" in fields:
+            raise _Died()
+        await real_write(document, **fields)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(editions, *(("write_fields", die_at_the_link) if job_made else ("_queue_job", die)))
+        with pytest.raises(BaseException):
+            await api.post(f"/editions/{edition.id}/approve-plan")
+
+
+@pytest.mark.parametrize("job_made", [False, True])
+@needs_mongo
+def test_stop_works_again_when_an_approval_died_half_way(monkeypatch, tmp_path, job_made):
+    async def scenario():
+        from app.documents import Edition, EditionPage, GenerationJob, utcnow
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        edition = await _insert_edition(await _insert_book(site_owner, "public"), "awaiting_plan_review")
+        await EditionPage.get_motor_collection().update_one({"page_number": 2}, {"$set": {"status": "drawing"}})
+
+        async with api_client(app, token=await sign_in(site_owner)) as api:
+            await _approval_cut_off(monkeypatch, api, edition, job_made=job_made)
+            assert (await Edition.get(edition.id)).status == "queued"
+
+            young = await api.post(f"/editions/{edition.id}/cancel")
+            assert young.status_code == 409 and (await Edition.get(edition.id)).status == "queued"
+
+            await Edition.get_motor_collection().update_one(
+                {"_id": edition.id}, {"$set": {"updated_at": utcnow() - timedelta(minutes=2)}}
+            )
+            stopped = await api.post(f"/editions/{edition.id}/cancel")
+            assert stopped.status_code == 200 and stopped.json()["status"] == "cancelled", stopped.text
+            assert (await EditionPage.find_one(EditionPage.page_number == 2)).status == "pending"
+            assert await GenerationJob.find({"status": {"$in": ["queued", "running"]}}).count() == 0
+
+            resumed = await api.post(f"/editions/{edition.id}/resume")
+            assert resumed.status_code == 200 and resumed.json()["job"]["status"] == "queued"
+
+    _run(monkeypatch, tmp_path, scenario)

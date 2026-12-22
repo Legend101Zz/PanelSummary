@@ -132,6 +132,11 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
   - `test_the_owner_has_no_limits`: the site owner starts three books in a row with `FREE_DAILY_USD=0`.
   - `test_the_estimate_that_is_held`: a member with 10 pages left and 5,794 words: `high_cost(5794, 10)`; a resume with 4 pages to go and the reading done: `high_cost(5794, 4, reading=False)`.
   - `test_cancel_of_a_queued_free_run_settles_it`.
+  - Four cases from the review of step 3a (`_stop_without_a_job` in `api/editions.py` cancels an edition that says it is at work, has no job and was not written for a minute):
+    - `test_a_start_that_wakes_up_after_a_stop_makes_no_job`: a new start, an approve, a resume and a redraw, each held for over a minute before its job is inserted, while Stop answers 200: no job is made, nothing is drawn, no hold is left, the answer is 409 (404 when the edition is gone).
+    - `test_the_same_after_the_job_was_inserted`: held between the job's insert and the last write: the job does not stay, and the edition stays `cancelled`.
+    - `test_stop_reaches_a_job_that_is_not_linked`: a queued or running job of the edition is stopped whatever the age of the edition's last write.
+    - `test_stop_leaves_a_fresh_resume_alone`: a resume links its new job while Stop is looking: Stop answers 409 and the new job stays. It must fail when the `job_id` filter of the conditional write is taken out.
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement.** Order: checks that need no write; `take_start` (new free runs only); `hold`; claim the edition (insert, or a compare-and-set on `_id`, `status` and `job_id`); insert the job under an id made beforehand. Any failure undoes the earlier steps in reverse. A `DuplicateKeyError` on the edition is "already running": answer with the running one. On the job it is `ONE_RUN`.
 - [ ] **Step 4: The newest-part 409.** Only the book's owner can start a run on it (step 3a Task 6), so "per writer" and "per book" are the same: write the test that shows it (`test_nobody_else_can_make_a_newer_part`), and change nothing.

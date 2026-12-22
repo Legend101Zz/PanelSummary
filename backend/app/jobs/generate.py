@@ -608,12 +608,17 @@ async def finalize(
     return ("succeeded" if status == "complete" else "completed_with_failures"), message
 
 
+async def put_back_drawing_pages(edition_id: str) -> None:
+    """Pages of a run that ended go back to pending, so that a resume draws them."""
+    await EditionPage.get_motor_collection().update_many(
+        {"edition_id": edition_id, "status": "drawing"}, {"$set": {"status": "pending"}}
+    )
+
+
 async def mark_cancelled(job: GenerationJob) -> None:
     edition = await Edition.get(job.edition_id) if job.edition_id else None
     if edition is not None:
-        await EditionPage.get_motor_collection().update_many(
-            {"edition_id": str(edition.id), "status": "drawing"}, {"$set": {"status": "pending"}}
-        )
+        await put_back_drawing_pages(str(edition.id))
         await _set_edition(edition, status="cancelled")
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Annotated, Optional
 
 from bson import ObjectId
@@ -11,7 +12,8 @@ from pydantic import BaseModel, ConfigDict, FailFast
 from app import access
 from app.access import current_user
 from app.continuation import ContinuationError, NewerPartError, check_continue, parts_view
-from app.documents import ACTIVE_EDITION_STATUSES, BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, Totals, User, utcnow
+from app.documents import ACTIVE_EDITION_STATUSES, BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, Totals, User, as_utc, utcnow
+from app.jobs.generate import put_back_drawing_pages
 from app.preflight import check_limits, draw_cost_range
 from app.scope import ScopeError, resolve_scope
 from app.settings import get_settings
@@ -26,6 +28,9 @@ ACTIVE = ACTIVE_EDITION_STATUSES
 # The plan is ready and the job has ended. The runner is idle, so this is not an ACTIVE status,
 # but no second edition may start for the book while one waits (D24).
 WAITING = ("awaiting_plan_review",)
+_APPROVED_MEANWHILE = "The plan was approved at the same moment. Stop the edition again."
+# An edition that says it is at work, has no job and was not written for this long: whoever was making its job died.
+_ABANDONED = timedelta(minutes=1)
 
 
 class GenerateBody(BaseModel):
@@ -338,21 +343,46 @@ async def cancel(edition_id: str, user: Optional[User] = Depends(current_user)) 
             edition = await _reload(edition)  # 404 when it was deleted meanwhile
             if edition.status in (*ACTIVE, *WAITING):
                 # An approve won the race: the drawing job is being made. Do not report a stop that did not happen.
-                raise HTTPException(status_code=409, detail="The plan was approved at the same moment. Stop the edition again.")
+                raise HTTPException(status_code=409, detail=_APPROVED_MEANWHILE)
             return edition_view(edition, full=True)  # stopped or finished meanwhile: nothing is left to stop
         return edition_view(await _reload(edition), full=True)
+    job = None
     if edition.job_id and ObjectId.is_valid(edition.job_id):
         job = await GenerationJob.find_one(GenerationJob.id == ObjectId(edition.job_id))
-        if job is not None and job.status in ("queued", "running"):
-            stop: dict = {"cancel_requested": True}
-            try:
-                if job.status == "queued":
-                    stop.update(status="cancelled", finished_at=utcnow())
-                    await write_fields(edition, status="cancelled")
-                await write_fields(job, **stop)
-            except RowGone:
-                raise HTTPException(status_code=404, detail="Edition not found") from None
+    if job is not None and job.status in ("queued", "running"):
+        stop: dict = {"cancel_requested": True}
+        try:
+            if job.status == "queued":
+                stop.update(status="cancelled", finished_at=utcnow())
+                await write_fields(edition, status="cancelled")
+            await write_fields(job, **stop)
+        except RowGone:
+            raise HTTPException(status_code=404, detail="Edition not found") from None
+    elif edition.status in ACTIVE:
+        edition = await _stop_without_a_job(edition)
     return edition_view(edition, full=True)
+
+
+async def _stop_without_a_job(seen: Edition) -> Edition:
+    """An edition at work whose linked job is not queued or running: an approval has not linked its job yet, or died
+    before it did, or the job has ended just now. A young one answers 409; an old one is stopped here."""
+    edition = await _reload(seen)
+    if edition.status not in (*ACTIVE, *WAITING):
+        return edition  # it ended meanwhile
+    if edition.status in ACTIVE and utcnow() - as_utc(edition.updated_at) >= _ABANDONED:
+        stopped = await Edition.get_motor_collection().update_one(
+            {"_id": seen.id, "status": {"$in": list(ACTIVE)}, "job_id": seen.job_id},
+            {"$set": {"status": "cancelled", "updated_at": utcnow()}},
+        )
+        if stopped.matched_count:
+            # a job that was made and never linked is stopped with it, as any other
+            jobs = GenerationJob.get_motor_collection()
+            of_it = {"kind": "generate", "edition_id": str(seen.id)}
+            await jobs.update_many({**of_it, "status": {"$in": ["queued", "running"]}}, {"$set": {"cancel_requested": True}})
+            await jobs.update_many({**of_it, "status": "queued"}, {"$set": {"status": "cancelled", "finished_at": utcnow()}})
+            await put_back_drawing_pages(str(seen.id))
+            return await _reload(seen)
+    raise HTTPException(status_code=409, detail=_APPROVED_MEANWHILE)
 
 
 async def _queue_job(edition: Edition, message: str, user: User) -> dict:
