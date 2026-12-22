@@ -121,11 +121,15 @@ async def _delete_dependents(book_id: str, known_edition_ids: list[str] | None =
 
 async def delete_book(book: LibraryBook) -> None:
     """Remove the book and all that hangs on it. The PDF file goes before the book row, and the row last, so a deletion
-    that stops half way leaves the book (with its file or without) to delete again, never a file without its book. After
-    the row the file is looked at once more: an upload may have written it back meanwhile. The jobs go first: a running job then loses its lease and stops. A job
-    that ends while this runs can still write a row after the first pass (its own guard sees the book until the row
-    is gone), so the dependent rows are deleted once more after the book row, for the editions the first pass found
-    as well (their rows are gone by then, but a running job's late pages and artifacts still name them)."""
+    that stops half way usually leaves the book (with its file or without) to delete again. A file can still be left
+    with no book: two people's deletions of one PDF each see the other's row and keep it, one finishes, and the process
+    of the other dies after its row went and before the file is looked at once more (which also takes a file that an
+    upload wrote back meanwhile).
+
+    The jobs go first: a running job then loses its lease and stops. A job that ends while this runs can still write a
+    row after the first pass (its own guard sees the book until the row is gone), so the dependent rows are deleted once
+    more after the book row, for the editions the first pass found as well (their rows are gone by then, but a running
+    job's late pages and artifacts still name them)."""
     book_id = str(book.id)
     await stop_jobs(book)
     edition_ids = await _delete_dependents(book_id)
@@ -246,24 +250,6 @@ async def _record_free_pages(google_sub: Optional[str], pages_used: int) -> None
     await FreePagesRecord.get_motor_collection().update_one(
         {"_id": google_id_code(google_sub)}, {"$max": {"pages_used": pages_used}}, upsert=True
     )
-
-
-async def let_go_books_of_missing_owners() -> None:
-    """For the runner, now and then: let go of the books whose owner is not there, as ``delete_account`` does (an upload
-    that landed while its owner was deleted). A book with no owner is the site owner's and is not one of them. Nothing
-    is looked for on the disk: a file goes only with its own book. Logs counts only."""
-    named = await LibraryBook.get_motor_collection().distinct("owner_id", {"owner_id": {"$ne": None}})
-    ids = [ObjectId(one) for one in named if ObjectId.is_valid(one)]
-    users = User.get_motor_collection()
-    there = {str(row["_id"]) async for row in users.find({"_id": {"$in": ids}}, {"_id": 1})}
-    # Not one person at all: more likely the wrong database, or one being restored, than a site everybody left.
-    if not await users.count_documents({}, limit=1):
-        return
-    counts = {"kept": 0, "deleted": 0}
-    for one in ids:
-        if str(one) not in there:
-            await _let_go_books_of(str(one), counts)
-    log.info("books of missing owners: kept=%d deleted=%d", counts["kept"], counts["deleted"])
 
 
 async def delete_account(user: User) -> dict:

@@ -340,7 +340,7 @@ settings (from its environment or `backend/.env`; never put a value in the repos
 | `CORS_ORIGINS` | The exact web origins the API accepts writes from. |
 | `OWNER_EMAIL` | The one Google address that signs in as the owner of the site. It must be exactly the address Google reports. |
 | `SIGNUP_MODE` | `owner` (the default: only the owner may sign up) or `open` (anyone). |
-| `MAKING` | `owner` (the default: only the owner of the site adds books and draws) or `open` (every signed-in person adds books and draws their own). |
+| `MAKING` | `owner` (the default: only the owner of the site adds books and draws) or `open` (every signed-in person adds books; their drawing waits, as the job runner does not take the free lane yet). |
 | `COOKIE_SECURE` | The session cookie is `Secure` unless this is `false`. Only a local stack on plain http turns it off. |
 | `API_DOCS` | `true` serves `/docs`. Off by default. |
 
