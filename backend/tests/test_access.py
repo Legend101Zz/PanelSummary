@@ -265,6 +265,7 @@ def test_a_members_run_is_never_in_the_owner_lane(monkeypatch, tmp_path):
                 ("approve", f"/editions/{edition.id}/approve-plan", "awaiting_plan_review"),
                 ("redraw", f"/editions/{edition.id}/pages/1/redraw", "complete"),
             ):
+                await GenerationJob.find_all().update({"$set": {"status": "failed"}})  # the run before has ended
                 # an edition that was in the owner's lane (a book that changed hands) does not keep it
                 await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$set": {"status": status, "lane": "owner"}})
                 answer = await api.post(url)

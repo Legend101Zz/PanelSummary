@@ -36,6 +36,7 @@ from app.documents import (
     User,
     utcnow,
 )
+from app.free_pages import settle
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -108,6 +109,7 @@ async def _delete_dependents(book_id: str, known_edition_ids: list[str] | None =
     await GenerationJob.get_motor_collection().delete_many({"book_id": book_id})
     edition_ids = [str(row["_id"]) async for row in Edition.get_motor_collection().find({"book_id": book_id}, {"_id": 1})]
     edition_ids += [known for known in known_edition_ids or [] if known not in edition_ids]
+    await _give_money_back(edition_ids)
     if edition_ids:
         in_editions = {"$in": edition_ids}
         await EditionPage.get_motor_collection().delete_many({"edition_id": in_editions})
@@ -117,6 +119,12 @@ async def _delete_dependents(book_id: str, known_edition_ids: list[str] | None =
     await Edition.get_motor_collection().delete_many({"book_id": book_id})
     await BookSource.get_motor_collection().delete_many({"book_id": book_id})
     return edition_ids
+
+
+async def _give_money_back(edition_ids: list[str]) -> None:
+    """The jobs of these editions were just deleted. One that no runner had yet would leave its hold in the day."""
+    for one in edition_ids:
+        await settle(one)
 
 
 async def delete_book(book: LibraryBook) -> None:
@@ -162,6 +170,7 @@ async def _cut_loose(book_id: str, removed_before: list[str] | None = None) -> l
     editions it removed."""
     await GenerationJob.get_motor_collection().delete_many({"book_id": book_id})
     edition_ids = await _edition_ids(book_id)
+    await _give_money_back(edition_ids)
     read = await _with_reading_notes(edition_ids)
     removed = [one for one in edition_ids if one not in read]
     removed += [one for one in removed_before or [] if one not in edition_ids]

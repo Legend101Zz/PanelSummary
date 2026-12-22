@@ -915,14 +915,14 @@ def test_others_never_see_a_title_made_from_a_file_name(monkeypatch, tmp_path, u
 @needs_mongo
 def test_a_stop_between_the_approval_and_its_job_is_not_reported_as_done(monkeypatch, tmp_path):
     async def scenario():
-        from app.api import editions
+        from app import starts
         from app.documents import Edition, GenerationJob
         from app.main import app
 
         site_owner = await make_user("owner")
         book = await _insert_book(site_owner, "public")
         edition = await _insert_edition(book, "awaiting_plan_review")
-        real, stops = editions._queue_job, []
+        real, stops = starts._Start._make_job, []
 
         async with api_client(app, token=await sign_in(site_owner)) as api:
 
@@ -930,7 +930,7 @@ def test_a_stop_between_the_approval_and_its_job_is_not_reported_as_done(monkeyp
                 stops.append(await api.post(f"/editions/{edition.id}/cancel"))
                 return await real(*args)
 
-            monkeypatch.setattr(editions, "_queue_job", stop_first)
+            monkeypatch.setattr(starts._Start, "_make_job", stop_first)
             assert (await api.post(f"/editions/{edition.id}/approve-plan")).status_code == 200
             assert stops[0].status_code == 409
             assert stops[0].json() == {"detail": "The plan was approved at the same moment. Stop the edition again."}
@@ -946,21 +946,14 @@ class _Died(BaseException):
 
 
 async def _approval_cut_off(monkeypatch, api, edition, *, job_made: bool):
-    """``approve-plan`` stops between its first write and the link to its job."""
-    from app.api import editions
+    """``approve-plan`` dies after it claimed the edition: before its job is made, or right after."""
+    from app import starts
 
-    real_write = editions.write_fields
-
-    async def die(*args, **kwargs):
+    async def die(*args):
         raise _Died()
 
-    async def die_at_the_link(document, **fields):
-        if "job_id" in fields:
-            raise _Died()
-        await real_write(document, **fields)
-
     with monkeypatch.context() as patched:
-        patched.setattr(editions, *(("write_fields", die_at_the_link) if job_made else ("_queue_job", die)))
+        patched.setattr(starts._Start, "_confirm" if job_made else "_make_job", die)
         with pytest.raises(BaseException):
             await api.post(f"/editions/{edition.id}/approve-plan")
 
@@ -980,12 +973,12 @@ def test_stop_works_again_when_an_approval_died_half_way(monkeypatch, tmp_path, 
             await _approval_cut_off(monkeypatch, api, edition, job_made=job_made)
             assert (await Edition.get(edition.id)).status == "queued"
 
-            young = await api.post(f"/editions/{edition.id}/cancel")
-            assert young.status_code == 409 and (await Edition.get(edition.id)).status == "queued"
-
-            await Edition.get_motor_collection().update_one(
-                {"_id": edition.id}, {"$set": {"updated_at": utcnow() - timedelta(minutes=2)}}
-            )
+            if not job_made:  # the approval may still be on its way
+                young = await api.post(f"/editions/{edition.id}/cancel")
+                assert young.status_code == 409 and (await Edition.get(edition.id)).status == "queued"
+                await Edition.get_motor_collection().update_one(
+                    {"_id": edition.id}, {"$set": {"updated_at": utcnow() - timedelta(minutes=2)}}
+                )
             stopped = await api.post(f"/editions/{edition.id}/cancel")
             assert stopped.status_code == 200 and stopped.json()["status"] == "cancelled", stopped.text
             assert (await EditionPage.find_one(EditionPage.page_number == 2)).status == "pending"

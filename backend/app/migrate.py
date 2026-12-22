@@ -1,4 +1,4 @@
-"""One-off migrations. ``python -m app.migrate step2 [--apply]``
+"""One-off migrations. ``python -m app.migrate step2 [--apply]`` and ``python -m app.migrate step3 [--apply]``
 
 step2 gives the books that exist before accounts to the owner (the person whose address is OWNER_EMAIL):
 
@@ -12,6 +12,15 @@ Without ``--apply`` nothing is written and no lock is taken: the counts say what
 run holds the row ``{_id: "step2"}`` in the collection ``migration_locks`` while it works and removes it at the end,
 also when it fails. A second applied run changes nothing.
 
+step3 counts what stands in the way of two new unique indexes. With a count above 0 the API and the job runner cannot
+start, because they build the indexes first; neither can step2, so step3 comes before it:
+
+- ``books_with_two_open_editions``: books with more than one edition that is at work or waits for the review of its plan;
+- ``people_with_two_open_runs``: people with more than one run queued or running in the free lane or on their own key.
+
+It names each of them in the log (ids only) and writes nothing, with ``--apply`` too: which edition to stop is for a
+person to decide.
+
 Run it only against the database you mean to change: the settings (``MONGODB_URL``, ``DB_NAME``) decide which.
 Logs carry the owner's user id only.
 """
@@ -24,11 +33,12 @@ import logging
 import sys
 from typing import Optional
 
+from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo.errors import DuplicateKeyError, OperationFailure
 
 from app.accounts import free_handle
 from app.db import close_db, init_db
-from app.documents import LibraryBook, User
+from app.documents import LIVE_RUN, OPEN_EDITION, Edition, GenerationJob, LibraryBook, User
 from app.samples import sample_hashes
 from app.settings import get_settings
 
@@ -127,6 +137,27 @@ async def step2(*, apply: bool) -> dict:
         await _locks().delete_one({"_id": LOCK_ID})  # only reached by the run that made the row
 
 
+async def step3() -> dict:
+    """Reads the database directly: ``init_db`` would build the indexes, which fails while there is something to count."""
+    settings = get_settings()
+    client = AsyncIOMotorClient(settings.mongodb_url)
+
+    async def more_than_one(model, which: dict, by: dict) -> list[dict]:
+        groups = [{"$match": which}, {"$group": {"_id": by, "ids": {"$push": {"$toString": "$_id"}}}}, {"$match": {"ids.1": {"$exists": True}}}]
+        return await client[settings.db_name][model.Settings.name].aggregate(groups).to_list(None)
+
+    try:
+        books = await more_than_one(Edition, OPEN_EDITION, {"book": "$book_id"})
+        people = await more_than_one(GenerationJob, LIVE_RUN, {"user": "$started_by", "lane": "$lane"})
+    finally:
+        client.close()
+    for one in books:
+        log.warning("open editions of one book: book=%s editions=%s", one["_id"].get("book"), " ".join(one["ids"]))
+    for one in people:
+        log.warning("runs of one person: user=%s lane=%s jobs=%s", one["_id"].get("user"), one["_id"].get("lane"), " ".join(one["ids"]))
+    return {"books_with_two_open_editions": len(books), "people_with_two_open_runs": len(people)}
+
+
 async def _run(apply: bool) -> dict:
     await init_db()
     try:
@@ -140,10 +171,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     step = commands.add_parser("step2", help="give the books that exist before accounts to the owner")
     step.add_argument("--apply", action="store_true", help="write the changes (without it nothing is written)")
+    step = commands.add_parser("step3", help="count what stands in the way of the new unique indexes; run it before step2")
+    step.add_argument("--apply", action="store_true", help="there is nothing to write yet: it only counts")
     args = parser.parse_args(argv)
     try:
-        _owner_email()  # refuse before any connection is made
-        counts = asyncio.run(_run(args.apply))
+        if args.command == "step3":
+            counts = asyncio.run(step3())
+        else:
+            _owner_email()  # refuse before any connection is made
+            counts = asyncio.run(_run(args.apply))
     except Refused as refusal:
         print(refusal, file=sys.stderr)
         return 2

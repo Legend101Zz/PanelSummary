@@ -7,6 +7,7 @@ Needs a MongoDB at $TEST_MONGODB_URL (throwaway database); skipped if none is re
 from __future__ import annotations
 
 import asyncio
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -24,7 +25,9 @@ async def _add(lane, *, minutes_ago: float = 0, **fields):
     """A generate job of a lane (``None``: from before lanes), or with ``kind="parse"`` a reading."""
     from app.documents import GenerationJob, utcnow
 
-    values = {"kind": "generate", "book_id": "0" * 24, "lane": lane, "created_at": utcnow() - timedelta(minutes=minutes_ago), **fields}
+    created = utcnow() - timedelta(minutes=minutes_ago)
+    # each of another person: one person has one run at a time in the free lane and in the own-key lane
+    values = {"kind": "generate", "book_id": "0" * 24, "lane": lane, "started_by": uuid.uuid4().hex, "created_at": created, **fields}
     job = GenerationJob(**values)
     await job.insert()
     return job

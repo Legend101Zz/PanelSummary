@@ -9,6 +9,7 @@ Needs a MongoDB at $TEST_MONGODB_URL; skipped if none is reachable.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime, timezone
 
@@ -383,6 +384,53 @@ def test_the_command_prints_the_counts_as_lines(monkeypatch, tmp_path, capsys):
         assert database["users"].count_documents({"email": OWNER}) == 1 and database["migration_locks"].count_documents({}) == 0
         assert migrate.main(["step2", "--apply"]) == 0
         assert capsys.readouterr().out.strip().splitlines()[:2] == ["owner_user: exists", "books_given_owner: 0"]
+    finally:
+        client.drop_database(name)
+        client.close()
+        _forget_settings()
+
+
+@needs_mongo
+def test_step3_counts_what_the_new_indexes_cannot_take(monkeypatch, tmp_path, capsys, caplog):
+    from pymongo.errors import OperationFailure
+
+    from app import migrate
+    from app.db import init_db
+
+    name = _command_env(monkeypatch, tmp_path, OWNER_EMAIL="")  # it gives nothing to anybody: no owner is needed
+    client = MongoClient(MONGO_URL)
+    try:
+        database = client[name]
+        old = {"created_at": NOW, "updated_at": NOW}
+        editions = [("b1", "drawing"), ("b1", "awaiting_plan_review"), ("b1", "complete"), ("b2", "queued"), ("b2", "failed"), ("b3", "cancelled")]
+        kept = database["editions"].insert_many([{"book_id": book, "status": status, **old} for book, status in editions]).inserted_ids
+        runs = [("u1", "free", "queued"), ("u1", "free", "running"), ("u1", "own_key", "queued"), ("u2", "free", "failed"), ("u2", "free", "queued")]
+        runs += [("u3", "owner", "queued"), ("u3", "owner", "running"), (None, None, "queued"), (None, None, "running")]
+        database["generation_jobs"].insert_many(
+            [{"kind": "generate", "book_id": "b", "started_by": who, "lane": lane, "status": status, **old} for who, lane, status in runs]
+        )
+        before = {collection: list(database[collection].find()) for collection in ("editions", "generation_jobs")}
+        for argv in (["step3"], ["step3", "--apply"]):
+            caplog.clear()
+            assert migrate.main(argv) == 0
+            assert capsys.readouterr().out.strip().splitlines() == ["books_with_two_open_editions: 1", "people_with_two_open_runs: 1"]
+            assert f"book=b1 editions={kept[0]} {kept[1]}" in caplog.text and "user=u1 lane=free" in caplog.text
+        assert {collection: list(database[collection].find()) for collection in database.list_collection_names()} == before
+
+        def start():
+            _forget_settings()
+            asyncio.run(init_db())
+
+        with pytest.raises(OperationFailure, match="one_open_edition_per_book"):  # what the API and the runner do first
+            start()
+        database["editions"].update_one({"_id": kept[0]}, {"$set": {"status": "cancelled"}})
+        with pytest.raises(OperationFailure, match="one_run_per_person_and_lane"):
+            start()
+        database["generation_jobs"].update_one({"started_by": "u1", "status": "queued", "lane": "free"}, {"$set": {"status": "cancelled"}})
+        start()
+        _forget_settings()
+        assert migrate.main(["step3"]) == 0
+        assert capsys.readouterr().out.strip().splitlines() == ["books_with_two_open_editions: 0", "people_with_two_open_runs: 0"]
     finally:
         client.drop_database(name)
         client.close()

@@ -27,7 +27,7 @@ def test_edition_view_returns_timings(tmp_path, monkeypatch):
         try:
             t0 = datetime(2026, 10, 9, 10, 0, 0, tzinfo=timezone.utc)
             book = await _insert_book(None)  # editions belong to a book, and a book with no owner is the site owner's
-            full = Edition(book_id=str(book.id), created_at=t0, finished_at=t0 + timedelta(seconds=900))
+            full = Edition(book_id=str(book.id), status="complete", created_at=t0, finished_at=t0 + timedelta(seconds=900))
             await full.insert()
             # What the job runner writes: raw $set of timings.<key> on the document.
             stamps = {

@@ -313,7 +313,7 @@ def test_writes_that_were_on_their_way_are_cleaned_after_the_book_row_is_gone(mo
                     {"_id": edition.id}, {"$set": {"status": "planning", "started_by": str(me.id), "job_id": "late"}}
                 )
                 await GenerationJob(kind="generate", book_id=str(book.id), edition_id=str(edition.id), started_by=str(me.id)).insert()
-                await Edition(book_id=str(book.id), started_by=str(me.id)).insert()
+                await Edition(book_id=str(book.id), status="failed", started_by=str(me.id)).insert()
                 await EditionArtifact(edition_id=str(unread.id), kind="plan", schema_id="s", content={}, content_hash="l", receipt={}).insert()
             return removed
 

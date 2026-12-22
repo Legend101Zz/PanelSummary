@@ -73,7 +73,7 @@ def test_the_edition_view_carries_stand_ins(tmp_path, monkeypatch):
         client_db = await init_db()
         try:
             book = await _insert_book(await make_user("owner"), "public")  # editions belong to a book a guest may read
-            plain = Edition(book_id=str(book.id))
+            plain = Edition(book_id=str(book.id), status="complete")
             await plain.insert()
             reported = Edition(book_id=str(book.id))
             await reported.insert()
