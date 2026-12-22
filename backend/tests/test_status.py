@@ -210,7 +210,7 @@ def test_models_limits_and_plan_review_default_equal_the_settings(tmp_path, monk
         }
         assert body["limits"]["max_pdf_pages"] == 75 and body["limits"]["max_source_words"] == 17500
         assert body["plan_review_default"] is False
-        assert list(body) == ["api", "version", "runner", "worker", "models", "limits", "plan_review_default"]
+        assert list(body) == ["api", "version", "runner", "worker", "models", "limits", "plan_review_default", "free_today"]
 
     _with_stack(tmp_path, monkeypatch, _worker(True), scenario)
 
@@ -246,7 +246,7 @@ def test_a_guest_and_a_member_get_only_what_their_screens_need(tmp_path, monkeyp
 
         s = get_settings()
         full = await _status(app, "owner")
-        assert set(full) == {"api", "version", "runner", "worker", "models", "limits", "plan_review_default"}
+        assert set(full) == {"api", "version", "runner", "worker", "models", "limits", "plan_review_default", "free_today"}
         for who in ("guest", "member"):
             body = await _status(app, who)
             # kept: that the server answers, the limits the landing and upload screens quote, the plan review default
@@ -254,7 +254,7 @@ def test_a_guest_and_a_member_get_only_what_their_screens_need(tmp_path, monkeyp
             assert body["limits"]["max_pdf_pages"] == s.max_pdf_pages
             # dropped: the version, the runner, the worker (and with it key_set and replay) and every model name
             text = json.dumps(body)
-            for word in ("key_set", "replay", "runner", "worker", "models", "model", "last_seen", "version"):
+            for word in ("key_set", "replay", "runner", "worker", "models", "model", "last_seen", "version", "free_today", "spent_usd"):
                 assert word not in text, (who, word)
         assert "reduced" not in full  # the site owner's body is the full one
 
@@ -289,3 +289,28 @@ def test_the_reduced_status_does_not_ask_the_worker(tmp_path, monkeypatch):
         assert sorted(calls) == ["runner", "worker"]
 
     _with_stack(tmp_path, monkeypatch, None, scenario)
+
+
+@needs_mongo
+def test_the_site_owner_is_told_what_free_runs_cost_today(tmp_path, monkeypatch):
+    async def scenario(app):
+        from app.documents import SpendDay, utcnow
+        from app.free_pages import hold, settle, spend, utc_day
+
+        now = utcnow()
+        nothing = {"day": utc_day(now), "spent_usd": 0.0, "held_usd": 0.0, "cap_usd": 4.5, "runs": 0}
+        assert (await _status(app))["free_today"] == nothing
+        assert await SpendDay.get_motor_collection().count_documents({}) == 0  # reading makes no row
+
+        assert await hold("a" * 24, 1.0, now)
+        await spend("a" * 24, 0.25, now)  # open: 0.75 of its hold is still set aside
+        assert await hold("b" * 24, 0.5, now)
+        await spend("b" * 24, 0.1, now)
+        await settle("b" * 24)  # over: only what it spent
+        assert await hold("c" * 24, 0.5, now)
+        await settle("c" * 24)  # over before any call: not a run of the day
+        assert (await _status(app))["free_today"] == {**nothing, "spent_usd": 0.35, "held_usd": 0.75, "runs": 2}
+        for who in ("guest", "member"):
+            assert "free_today" not in await _status(app, who), who
+
+    _with_stack(tmp_path, monkeypatch, _worker(True), scenario, FREE_DAILY_USD="4.5")

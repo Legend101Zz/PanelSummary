@@ -17,8 +17,9 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 from pymongo.errors import DuplicateKeyError
 
-from app import access, deletion, samples, uploads
+from app import access, deletion, free_pages, samples, uploads
 from app.access import current_user
+from app.api.editions import told_stop_code
 from app.pdf_pages import (
     TriedBefore,
     count_pages,
@@ -30,7 +31,7 @@ from app.pdf_pages import (
     unless_tried,
 )
 from app.pdf_process import PAGE_LIMIT_S, PdfProcessDied, PdfTooHeavy, in_pdf_process
-from app.preflight import build_preflight
+from app.preflight import build_preflight, high_cost
 from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, as_utc, utcnow
 from app.jobs.parse import end_reading
 from app.scope import ScopeError, page_words, resolve_scope
@@ -216,7 +217,7 @@ async def list_books(
                 "pages_failed": latest.pages_failed,
                 # Only the code: the shelf band says why the drawing stopped (D11). Only for the people who may edit
                 # the book: the reader views carry no provider text, and neither does the shelf.
-                "provider_stop": {"code": latest.provider_stop.get("code")}
+                "provider_stop": {"code": told_stop_code(latest, site_owner=access.is_site_owner(user))}
                 if latest.provider_stop and access.can_edit(book, user)
                 else None,
             }
@@ -273,7 +274,8 @@ async def preflight(
     if book.status != "parsed":
         raise HTTPException(status_code=409, detail="The book is not parsed yet, so it cannot be measured")
     if section_ids is None and page_from is None and page_to is None:
-        return build_preflight(str(book.id), book.page_count, book.word_count, book.section_count, get_settings())
+        estimate = build_preflight(str(book.id), book.page_count, book.word_count, book.section_count, get_settings())
+        return estimate | {"free": await _free_start(book, user, estimate)}
     source = await BookSource.find_one(BookSource.book_id == str(book.id))
     if source is None:
         raise HTTPException(status_code=409, detail="The book has no parsed text, so it cannot be measured")
@@ -282,9 +284,27 @@ async def preflight(
         resolved = resolve_scope(source.sections, source.units, book.page_count, section_ids=ids, page_from=page_from, page_to=page_to)
     except ScopeError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
-    return build_preflight(
+    estimate = build_preflight(
         str(book.id), resolved.pdf_pages, resolved.words, len(resolved.sections), get_settings(), scope=resolved.scope
     )
+    return estimate | {"free": await _free_start(book, user, estimate)}
+
+
+async def _free_start(book: LibraryBook, user: Optional[User], estimate: dict) -> Optional[dict]:
+    """Whether a free run of this text could start now, and how many pages it would draw at most. None for the site
+    owner and for a person who cannot make this manga. It decides nothing: ``app/starts.py`` asks again at the press."""
+    if user is None or access.is_site_owner(user) or not access.can_start_run(book, user):
+        return None
+    pages = min(free_pages.pages_left(user), estimate["estimated_manga_pages"]["high"])
+    usd = high_cost(estimate["source_words"], pages)  # what the door sets aside
+    no = await free_pages.why_not(user, str(book.id), usd, utcnow())
+    return {
+        "pages": pages,
+        "can_start": no is None,
+        "code": no.code if no else None,
+        "message": no.message if no else None,
+        "resets_at": no.resets_at.isoformat() if no and no.resets_at else None,
+    }
 
 
 # The page image depends on who asks (the source is for the maker, or everyone for a sample): never a shared cache.

@@ -22,7 +22,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.responses import RedirectResponse
 
-from app import access, accounts, deletion, google, samples
+from app import access, accounts, deletion, free_pages, google, samples
 from app.documents import AuthFlow, User, as_utc, utcnow
 from app.sessions import (
     clear_session_cookie,
@@ -152,6 +152,23 @@ async def callback(
 
 # --- who am I, profile, sign out ---
 
+
+async def _free_view(user: Optional[User]) -> Optional[dict]:
+    """What is left of the free pages. None for a guest and for the site owner, who has no limit."""
+    if user is None or access.is_site_owner(user):
+        return None
+    now = utcnow()
+    limit, left = get_settings().free_pages_per_account, free_pages.pages_left(user)
+    _, goes_on_left = await free_pages.left_today(user, now)
+    return {
+        "limit": limit,
+        "used": limit - left,
+        "left": left,
+        "goes_on_left": goes_on_left,
+        "resets_at": free_pages.next_reset(now).isoformat(),
+    }
+
+
 @router.get("/me")
 async def me(request: Request, response: Response) -> dict:
     """Who is asking. A guest, or a dead cookie, is `user: null` (never an error). A signed-in person gets
@@ -168,6 +185,7 @@ async def me(request: Request, response: Response) -> dict:
         "google": settings.google_configured,
         "making": settings.making,
         "can_make": access.can_make(user),
+        "free": await _free_view(user),
         # the delete route refuses a row whose STORED role is owner, whatever the owner address says now,
         # and a row that owns the installed sample
         "can_delete": user is not None and user.role != "owner" and not await samples.owns_installed_sample(user),

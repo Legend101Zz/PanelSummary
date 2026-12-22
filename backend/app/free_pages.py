@@ -25,7 +25,7 @@ from pymongo import ReturnDocument
 
 from app import access
 from app.accounts import google_id_code
-from app.documents import FreePagesRecord, FreeStart, SpendDay, User, as_utc
+from app.documents import LIVE_RUN, FreePagesRecord, FreeStart, GenerationJob, SpendDay, User, as_utc
 from app.settings import get_settings
 
 RefusalCode = Literal["FREE_PAGES_OUT", "FREE_RUN_TODAY", "FREE_AGAIN_TODAY", "FREE_DAY_BUDGET", "ONE_RUN"]
@@ -137,6 +137,16 @@ async def _give_back(user: User, day: str, counter: str) -> None:
         await FreeStart.get_motor_collection().update_one({"_id": _start_id(user, day), counter: {"$gt": 0}}, {"$inc": {counter: -1}})
 
 
+async def left_today(user: User, now: datetime) -> tuple[int, int]:
+    """How often the person may still start a free run today, and go on with one. Only read."""
+    settings = get_settings()
+    row = await FreeStart.get_motor_collection().find_one({"_id": _start_id(user, utc_day(now))}) or {}
+    return (
+        max(0, settings.free_runs_per_day - row.get("count", 0)),
+        max(0, settings.free_goes_on_per_day - row.get("again", 0)),
+    )
+
+
 # --- the money of a day ---
 #
 # Amounts are floats. Each is rounded to a millionth of a dollar when it comes in and each sum when it is read, which
@@ -214,3 +224,36 @@ async def committed_on(day: str) -> float:
     """What is spent or set aside: for an open run the larger of its hold and its spending, for a closed one its
     spending."""
     return await _total(day, _COMMITTED)
+
+
+async def day_totals(day: str) -> dict:
+    """The day of all free runs as the site owner reads it. ``held_usd`` is set aside and not spent; ``runs`` counts
+    those that have spent or hold something."""
+    row = await SpendDay.get_motor_collection().find_one({"_id": day}) or {}
+    spent, committed = await spent_on(day), await committed_on(day)
+    return {
+        "day": day,
+        "spent_usd": spent,
+        "held_usd": round(committed - spent, _PLACES),
+        "cap_usd": get_settings().free_daily_usd,
+        "runs": sum(1 for run in row.get("runs", {}).values() if run.get("open") or run.get("spent")),
+    }
+
+
+# --- what a press would say ---
+
+
+async def why_not(user: User, book_id: str, usd: float, now: datetime) -> Optional[Refusal]:
+    """Why a new free run of this book, at this cost, would be refused now, in the order in which ``app/starts.py``
+    asks; None when it would not be. Only read: the press asks everything again."""
+    if not pages_left(user):
+        return refusal("FREE_PAGES_OUT", now)
+    elsewhere = {**LIVE_RUN, "started_by": str(user.id), "lane": "free", "book_id": {"$ne": book_id}}
+    if await GenerationJob.get_motor_collection().count_documents(elsewhere, limit=1):
+        return refusal("ONE_RUN", now)
+    if not (await left_today(user, now))[0]:
+        return refusal("FREE_RUN_TODAY", now)
+    cap = get_settings().free_daily_usd
+    if cap <= 0 or round(await committed_on(utc_day(now)) + _amount(usd), _PLACES) > round(cap, _PLACES):
+        return refusal("FREE_DAY_BUDGET", now)
+    return None
