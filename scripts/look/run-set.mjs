@@ -3,13 +3,14 @@
 //
 //   node scripts/look/run-set.mjs [--only shots,reader,...] [--jobs 2] [--out <dir>]
 //
-//   --only   the checks to run, by name (default: all; `--only list` prints the names); they run in the order of the list below
+//   --only   the checks to run, by name (default: all; `--only list` prints the names, "(alone)" after a check that runs alone); they run in
+//            the order of the list below
 //   --jobs   how many checks that only read may run at once (1 to 8, default 2)
 //   --out    where each check's output goes, as <out>/<name>.txt (default: a new folder in the temp dir); pictures go under <out>/pictures/
 //
 // What may run together. Every check below is a command line of its own (the commands the gate was run with). A check that only READS the
-// fixture database, in the same seed state, runs beside others up to --jobs. A check that reseeds, lets a write through (`upload-send`) or reads the page frame by frame (`slide-choose`: lost frames fail it falsely),
-// runs alone: nothing else runs while it does. The run seeds the state a check needs before it starts, never while another check runs.
+// fixture database, in the same seed state, runs beside others up to --jobs. A check that reseeds, lets a write through (`upload-send`), reads the page frame by frame (`slide-choose`: lost frames fail it falsely)
+// or opens the file chooser (`upload`: beside others the chooser did not open), runs alone: nothing else runs while it does. The run seeds the state a check needs before it starts, never while another check runs.
 // Each check has a time limit; one that is still running then is killed and is a FAIL. Each check's output is read for its result line: a
 // check that printed none, or ran zero checks, or exited with another code than 0 is a FAIL. A check that fails while others were running is
 // run once more alone: the summary line says both results, the summary lists such reruns, and it counts as a FAIL only if it fails alone too.
@@ -40,7 +41,8 @@ const SEEDS = { done: ["--state", "done"], visitor: ["--state", "done", "--with-
 
 /**
  * Every check, in the order they run. { name, args (after `node scripts/look/`; "{out}" is this check's picture folder), seed, exclusive, limit,
- * leaves }. `seed` is the state it reads, or "own" when it seeds by itself. `exclusive`: it reseeds, lets a write through or reads the page frame by frame (`slide-choose`), so it runs alone.
+ * leaves }. `seed` is the state it reads, or "own" when it seeds by itself. `exclusive`: it reseeds, lets a write through, reads the page frame by frame (`slide-choose`)
+ * or opens the file chooser (`upload`), so it runs alone.
  * `leaves`: the state it leaves the database in, when that is known (shift-check ends on `done`). `writes`: it adds to the database.
  * `seed: "none"`: it needs no database state (press), so no seed is made for it and it leaves the state as it was.
  * `optional`: not run unless named with --only (it needs something the plain run does not have).
@@ -71,7 +73,8 @@ export const CHECKS = [
   // reads the page frame by frame: frames lost on a busy machine fail it falsely, so nothing runs beside it (it reseeds nothing)
   { name: "slide-choose", args: ["book-check.mjs", "slide-choose", C, "--expect", "choose", "--choose", "--slide"], seed: "done", exclusive: true, limit: 15 * MIN },
   { name: "pickup", args: ["pickup-check.mjs", "pickup", `${H},${C}`], seed: "done", exclusive: false, limit: 15 * MIN },
-  { name: "upload", args: ["upload-check.mjs", "upload"], seed: "done", exclusive: false, limit: 15 * MIN },
+  // runs alone: beside other checks its Enter on "Choose a PDF" did not open the file chooser (both PR B full runs), and it passed alone each time
+  { name: "upload", args: ["upload-check.mjs", "upload"], seed: "done", exclusive: true, limit: 15 * MIN },
   { name: "reader", args: ["reader-check.mjs", "reader", H], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "account", args: ["account-check.mjs", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
   { name: "settings", args: ["settings-check.mjs", "settings"], seed: "done", exclusive: false, limit: 15 * MIN },
@@ -103,7 +106,7 @@ const option = (name) => {
   return i < 0 ? null : argv[i + 1];
 };
 if (option("only") === "list") {
-  console.log(CHECKS.map((c) => `${c.name}${c.optional ? " (only when named)" : ""}`).join("\n"));
+  console.log(CHECKS.map((c) => `${c.name}${c.exclusive ? " (alone)" : ""}${c.optional ? " (only when named)" : ""}`).join("\n"));
   process.exit(0);
 }
 const JOBS = parseJobs(option("jobs"), 2);

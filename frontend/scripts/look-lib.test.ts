@@ -97,7 +97,7 @@ describe("run-set's list", () => {
   it("measures layout shift on every page shift-check knows: `shift` the book page, `shift-pages` all the others", () => {
     const root = resolve(__dirname, "../..");
     const names = execFileSync(process.execPath, ["scripts/look/run-set.mjs", "--only", "list"], { cwd: root, encoding: "utf8" }).trim().split("\n");
-    expect(names.slice(0, 2)).toEqual(["shift", "shift-pages"]);
+    expect(names.slice(0, 2)).toEqual(["shift (alone)", "shift-pages (alone)"]);
     expect(SHIFT_PAGES).toEqual(["shelf", "welcome", "book", "reader", "upload", "settings", "404"]);
   });
   it("lists press, the check that presses the paid buttons against faked answers, and it is not an optional one", () => {
@@ -105,6 +105,16 @@ describe("run-set's list", () => {
     const names = execFileSync(process.execPath, ["scripts/look/run-set.mjs", "--only", "list"], { cwd: root, encoding: "utf8" }).trim().split("\n");
     expect(names).toContain("press");
     expect(names).not.toContain("press (only when named)");
+  });
+  it("marks the checks that run alone, and upload is one of them (it failed beside other checks in both PR B full runs, and passed alone)", () => {
+    const root = resolve(__dirname, "../..");
+    const names = execFileSync(process.execPath, ["scripts/look/run-set.mjs", "--only", "list"], { cwd: root, encoding: "utf8" }).trim().split("\n");
+    expect(names).toContain("upload (alone)");
+    expect(names).toContain("slide-choose (alone)");
+    expect(names).toContain("guard-before (alone)");
+    expect(names).toContain("upload-send (alone) (only when named)");
+    // the reading checks still run beside others
+    for (const n of ["shots", "reader", "account", "settings", "shelf", "press"]) expect(names).toContain(n);
   });
 });
 

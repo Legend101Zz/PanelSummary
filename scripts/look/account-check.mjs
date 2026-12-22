@@ -23,7 +23,9 @@
 // Per screen: no sideways scroll, every link, button and field at least 44 px, sentences at least 16 px and labels at least 14 px, and
 // in a dialog: focus goes in, Tab and Shift+Tab stay in, Esc closes, the page behind is live again and focus goes back to the
 // control that opened the sign-in dialog. (The measuring and the dialog checks are in kit.mjs, shared with visitor-check.mjs.) The
-// Google link is never pressed: its address is read, and its host must be the API's and its path /auth/google/start.
+// Google link is never pressed while it is live: its address is read, and its host must be the API's and its path /auth/google/start.
+// One pass clicks it while the phone sheet leaves (the click must do nothing); there every request to /auth/google/** is aborted
+// before the click and counted, so a failing run never reaches Google, and an attempt fails the check.
 //
 // Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted. Pressing a control may
 // cause one (the handle dialog's Close sends welcomed: true in the background; Keep it, Save, Save handle, a privacy switch and Sign
@@ -776,6 +778,13 @@ for (const [w, h] of SIZES) {
     page.on("request", (r) => {
       if (/\/auth\/google/.test(r.url())) hits.push(r.url());
     });
+    // this pass clicks the Google link (while the sheet leaves, when it must do nothing): if it ever did something, the request stops
+    // here, before the click can reach Google, and is counted (the check below fails on it)
+    const googleTries = [];
+    await page.route("**/auth/google/**", (route) => {
+      googleTries.push(route.request().url());
+      return route.abort();
+    });
     await go(page, "/welcome");
     const opener = page.locator("main").getByRole("button", { name: "Sign in" });
     const dlg = page.getByRole("dialog", { name: "Sign in" });
@@ -814,7 +823,7 @@ for (const [w, h] of SIZES) {
     check(await page.evaluate(() => !document.activeElement?.closest("[role=dialog]")), tg("the link cannot take focus while the sheet leaves"));
     await page.keyboard.press("Enter");
     await page.waitForTimeout(100);
-    check(page.url() === url0 && hits.length === 0, tg(`the click and Enter on the Google link did nothing: same address, no request to /auth/google (${page.url()}, ${hits.length})`));
+    check(page.url() === url0 && hits.length === 0 && googleTries.length === 0, tg(`the click and Enter on the Google link did nothing: same address, no request to /auth/google (${page.url()}, ${hits.length} seen, ${googleTries.length} stopped)`));
     await checkLeaves(page, tg("Esc"), null);
     // a second run of the same, to measure where focus goes back (the sheet is gone by now, so this is a fresh one)
     await openIt();
