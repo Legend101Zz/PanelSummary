@@ -5,9 +5,9 @@ import { usePathname } from "next/navigation";
 import type { Features } from "@/lib/features";
 import { useMe } from "@/lib/me";
 import { APP_VERSION } from "@/lib/version";
-import { SIGN_IN } from "@/lib/words";
+import { PRIVACY_LINK, SIGN_IN } from "@/lib/words";
 import { useSignIn } from "@/components/account/SignInProvider";
-import { Button, FeedIcon, Mark, PersonIcon, PlusIcon, SettingsIcon, ShelfIcon, Wordmark } from "@/components/ui";
+import { Button, FeedIcon, Mark, PersonIcon, PlusIcon, SettingsIcon, ShelfIcon, TextLink, Wordmark } from "@/components/ui";
 import type { NavId } from "./nav";
 import { currentNav, makeSlot, railItems } from "./nav";
 import styles from "./shell.module.css";
@@ -17,13 +17,15 @@ const ICONS: Record<NavId, typeof ShelfIcon> = { feed: FeedIcon, shelf: ShelfIco
 /**
  * The desktop left rail (821 px and up): the logo, the pages, the plain "Make your own manga" button (only for the person who can
  * make; its place stays empty while we do not know who this is), and a quiet foot.
- * The foot holds the version and, when accounts are on, who is signed in (initial, name, handle) or, for a guest where anyone may
- * sign in, one sentence and the Sign in button. While we do not know who this is (loading, or the server did not answer) and
- * where sign-in is not open or not set up, it shows nothing about people. While we do not know who this is it holds an empty room
+ * The foot holds the version with the Privacy link beside it (for everyone, so it does not wait for the answer) and, when accounts
+ * are on, who is signed in (initial, name, handle) or, for a guest where anyone may sign in, one sentence and the Sign in button.
+ * While we do not know who this is (loading, or the server did not answer) and where sign-in is not open or not set up, it shows
+ * nothing about people. While we do not know who this is it holds an empty room
  * (aria-hidden, no control) that the stylesheet sizes for the remembered view, so the foot does not jump when the answer comes.
  */
 export function SideRail({ features }: { features: Features }) {
-  const cur = currentNav(usePathname());
+  const pathname = usePathname();
+  const cur = currentNav(pathname);
   const me = useMe();
   const signIn = useSignIn();
   const user = features.accounts && me.status === "ready" ? me.user : null;
@@ -77,7 +79,12 @@ export function SideRail({ features }: { features: Features }) {
           </div>
         ) : null}
         {features.accounts && me.status !== "ready" ? <div aria-hidden="true" className={styles.footRoom} data-reserve="foot" /> : null}
-        <p className={styles.version}>PanelSummary {APP_VERSION}</p>
+        <div className={styles.footLine}>
+          <p className={styles.version}>PanelSummary {APP_VERSION}</p>
+          <TextLink href="/privacy" kind="secondary" aria-current={pathname === "/privacy" ? "page" : undefined}>
+            {PRIVACY_LINK}
+          </TextLink>
+        </div>
       </div>
     </aside>
   );

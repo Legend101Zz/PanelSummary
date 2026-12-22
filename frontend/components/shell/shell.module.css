@@ -94,6 +94,8 @@
 .guest { display: flex; flex-direction: column; gap: 12px; }
 .guestLine { margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); }
 .version { margin: 0; font-size: 14px; line-height: 1.4; color: var(--app-ink2); }
+/* The last line of the foot: the version, and the Privacy link (the kit's footer link, 44 px high) at the other end. */
+.footLine { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; }
 
 /* ---- the phone tab bar ---- */
 .tabbar { display: none; }

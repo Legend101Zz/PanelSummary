@@ -356,3 +356,35 @@ describe("Sign out row: the place of the problem", () => {
     expect(row(null, true)).toMatch(/<button[^>]*aria-disabled="true"|<button[^>]*disabled/);
   });
 });
+
+describe("About links the Privacy page (the phone's way to it: the rail foot is not on a phone)", () => {
+  const OWNER_USER: MeUser = { ...person, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" };
+  const about = (h: string) => h.slice(h.indexOf('<section id="about"'), h.indexOf("</section>", h.indexOf('<section id="about"')));
+  const privacyLinks = (h: string) =>
+    [...h.matchAll(/<a ([^>]*)>([\s\S]*?)<\/a>/g)].filter((m) => /\bhref="\/privacy"/.test(m[1])).map((m) => ({ attrs: m[1], name: m[2].replace(/<[^>]+>/g, "").trim() }));
+
+  it("for a guest, a member, the site owner, when the server did not answer, and with accounts off", () => {
+    const cases: [string, Features, MeState | undefined][] = [
+      ["guest", FEATURES, GUEST],
+      ["member", FEATURES, { ...GUEST, user: person, canDelete: true }],
+      ["owner", FEATURES, { ...GUEST, user: OWNER_USER, canMake: true }],
+      ["offline", FEATURES, OFFLINE],
+      ["accounts off", OFF, undefined],
+    ];
+    for (const [who, features, me] of cases) {
+      const h = html(features, me);
+      const links = privacyLinks(about(h));
+      expect(links, who).toHaveLength(1);
+      expect(links[0].name, who).toBe("Privacy");
+      expect(links[0].attrs, who).not.toContain("aria-label");
+      // the one link to the page on the screen; the Privacy chapter of a signed-in person is "#privacy", another place
+      expect(privacyLinks(h), who).toHaveLength(1);
+    }
+  });
+
+  it("stands under the GitHub link, in the first part of About", () => {
+    const a = about(html(FEATURES, GUEST));
+    expect(a.indexOf('href="/privacy"')).toBeGreaterThan(a.indexOf("github.com/Legend101Zz/PanelSummary"));
+    expect(a.indexOf('href="/privacy"')).toBeLessThan(a.indexOf(">About PanelSummary<"));
+  });
+});
