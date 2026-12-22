@@ -86,24 +86,43 @@ export function themeColorStale(pref: ThemePref, first: { id: string; content: s
 }
 
 /**
- * Next.js rebuilds the theme-color metas of <head> on a client move to another page, and drops ours. This watches the head and
- * puts the choice's meta back in front, so the browser bar keeps the chosen colour on every page. Returns the stop function.
- * It is global on purpose: the root layout mounts it once for every page, and it does nothing while the choice is System
- * and ours is not in the head.
+ * Another tab changed the theme (or cleared storage): this tab shows the stored theme at once, with no reveal and no swing.
+ * Without it this tab would keep the old theme while the stored choice, which the lamp's name and the browser bar read, is the new one.
+ */
+export function followStoredTheme(e: { key: string | null }, apply: (pref: ThemePref) => void = applyTheme, read: () => ThemePref = readTheme): void {
+  if (e.key === null || e.key === THEME_KEY) apply(read());
+}
+
+/**
+ * The theme stays in step on every page; the root layout mounts this once (ThemeColorKeeper). Returns the stop function.
+ * - Another tab's choice: ONE `storage` listener for the tab follows it (followStoredTheme), whatever page is open, with a lamp or
+ *   Settings on it or not.
+ * - The browser bar: Next.js rebuilds the theme-color metas of <head> on a client move to another page, and drops ours. This watches
+ *   the head and puts the choice's meta back in front, so the browser bar keeps the chosen colour on every page. It does nothing
+ *   while the choice is System and ours is not in the head.
  */
 export function keepThemeColor(): () => void {
-  if (typeof document === "undefined" || typeof MutationObserver === "undefined") return () => undefined;
-  const fix = () => {
-    const el = document.head.querySelector('meta[name="theme-color"]');
-    const pref = readTheme();
-    if (!themeColorStale(pref, el ? { id: el.id, content: el.getAttribute("content") ?? "" } : null)) return;
-    document.getElementById(THEME_COLOR_ID)?.remove();
-    applyThemeColor(pref);
+  if (typeof document === "undefined") return () => undefined;
+  const win = typeof window === "undefined" ? null : window;
+  const follow = (e: StorageEvent) => followStoredTheme(e);
+  win?.addEventListener("storage", follow);
+  let watch: MutationObserver | null = null;
+  if (typeof MutationObserver !== "undefined") {
+    const fix = () => {
+      const el = document.head.querySelector('meta[name="theme-color"]');
+      const pref = readTheme();
+      if (!themeColorStale(pref, el ? { id: el.id, content: el.getAttribute("content") ?? "" } : null)) return;
+      document.getElementById(THEME_COLOR_ID)?.remove();
+      applyThemeColor(pref);
+    };
+    watch = new MutationObserver(fix);
+    watch.observe(document.head, { childList: true });
+    fix();
+  }
+  return () => {
+    win?.removeEventListener("storage", follow);
+    watch?.disconnect();
   };
-  const watch = new MutationObserver(fix);
-  watch.observe(document.head, { childList: true });
-  fix();
-  return () => watch.disconnect();
 }
 
 export function applyTheme(pref: ThemePref, root?: Pick<HTMLElement, "setAttribute" | "removeAttribute">): void {

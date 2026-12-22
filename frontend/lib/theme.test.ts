@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { THEME_COLORS, THEME_COLOR_ID, THEME_KEY, THEME_SCRIPT, applyTheme, applyThemeColor, keepThemeColor, parseTheme, readTheme, resolveTheme, themeAttribute, themeColorStale, toggleTheme, writeTheme } from "./theme";
+import { describe, expect, it, vi } from "vitest";
+import { THEME_COLORS, THEME_COLOR_ID, THEME_KEY, THEME_SCRIPT, applyTheme, applyThemeColor, followStoredTheme, keepThemeColor, parseTheme, readTheme, resolveTheme, themeAttribute, themeColorStale, toggleTheme, writeTheme } from "./theme";
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const data = { ...initial };
@@ -340,5 +340,120 @@ describe("the browser bar follows the choice", () => {
         g.document = saved;
       }
     });
+  });
+});
+
+describe("another tab changes the theme", () => {
+  it("followStoredTheme: a storage event for the theme key, or a cleared storage, applies the stored theme once", () => {
+    for (const key of [THEME_KEY, null]) {
+      const apply = vi.fn();
+      followStoredTheme({ key }, apply, () => "dark");
+      expect(apply).toHaveBeenCalledTimes(1);
+      expect(apply).toHaveBeenCalledWith("dark");
+    }
+  });
+
+  it("followStoredTheme: an event for any other key does nothing", () => {
+    const apply = vi.fn();
+    followStoredTheme({ key: "ps-view" }, apply, () => "dark");
+    followStoredTheme({ key: "" }, apply, () => "dark");
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  /**
+   * One tab with no lamp and no Settings (a book page, the reader, /upload): only what the root layout mounts for every page runs
+   * (ThemeColorKeeper: keepThemeColor). No useTheme user is mounted, so nothing of useTheme.ts listens.
+   */
+  function tab(stored: string | null) {
+    type L = (e: { key: string | null }) => void;
+    type Meta = { id: string; name: string; content: string; remove: () => void; setAttribute: (k: string, v: string) => void; getAttribute: (k: string) => string | null };
+    const listeners: Record<string, L[]> = {};
+    const children: Meta[] = [];
+    const meta = (): Meta => {
+      const m: Meta = {
+        id: "",
+        name: "",
+        content: "",
+        remove: () => void children.splice(children.indexOf(m), 1),
+        setAttribute: (k, v) => void ((m as unknown as Record<string, string>)[k] = v),
+        getAttribute: (k) => (k === "content" ? m.content : null),
+      };
+      return m;
+    };
+    for (const [content, media] of [["#F4EFE3", "light"], ["#0E1424", "dark"]]) Object.assign(children[children.push(meta()) - 1], { name: "theme-color", content, media });
+    const attrs: Record<string, string> = {};
+    const store = { value: stored };
+    const g = globalThis as Record<string, unknown>;
+    const saved = { window: g.window, document: g.document, localStorage: g.localStorage, MutationObserver: g.MutationObserver };
+    g.window = {
+      addEventListener: (t: string, l: L) => void (listeners[t] ??= []).push(l),
+      removeEventListener: (t: string, l: L) => void (listeners[t] = (listeners[t] ?? []).filter((x) => x !== l)),
+    };
+    g.document = {
+      documentElement: { setAttribute: (k: string, v: string) => void (attrs[k] = v), removeAttribute: (k: string) => void delete attrs[k] },
+      head: {
+        querySelector: () => children.find((c) => c.name === "theme-color") ?? null,
+        insertBefore: (el: Meta, ref: Meta | null) => void children.splice(ref ? children.indexOf(ref) : children.length, 0, el),
+        get firstChild() {
+          return children[0] ?? null;
+        },
+      },
+      getElementById: (id: string) => children.find((c) => c.id === id) ?? null,
+      createElement: meta,
+    };
+    g.localStorage = { getItem: (k: string) => (k === THEME_KEY ? store.value : null) };
+    g.MutationObserver = class {
+      observe() {}
+      disconnect() {}
+    };
+    if (stored === "light" || stored === "dark") attrs["data-theme"] = stored;
+    return {
+      store,
+      attrs,
+      listeners,
+      /** The other tab wrote the key (or cleared storage): the browser fires `storage` here. */
+      storage: (key: string | null) => (listeners.storage ?? []).forEach((l) => l({ key })),
+      first: () => children.find((c) => c.name === "theme-color") ?? null,
+      restore: () => Object.assign(g, saved),
+    };
+  }
+
+  it("the keeper of every page follows it: data-theme and the browser-bar meta change at once, with no useTheme user mounted", () => {
+    const t = tab("dark");
+    try {
+      const stop = keepThemeColor();
+      expect(t.attrs["data-theme"]).toBe("dark");
+      expect(t.first()).toMatchObject({ id: THEME_COLOR_ID, content: THEME_COLORS.dark });
+      // the lamp in the other tab switches to light
+      t.store.value = "light";
+      t.storage(THEME_KEY);
+      expect(t.attrs["data-theme"]).toBe("light");
+      expect(t.first()).toMatchObject({ id: THEME_COLOR_ID, content: THEME_COLORS.light });
+      // another key: nothing
+      t.store.value = "dark";
+      t.storage("ps-view");
+      expect(t.attrs["data-theme"]).toBe("light");
+      // storage cleared there: System here (no attribute, none of our metas)
+      t.store.value = null;
+      t.storage(null);
+      expect(t.attrs["data-theme"]).toBeUndefined();
+      expect(t.first()?.id).toBe("");
+      stop();
+      expect(t.listeners.storage ?? []).toHaveLength(0);
+    } finally {
+      t.restore();
+    }
+  });
+
+  it("the keeper adds ONE storage listener, and its stop takes it away", () => {
+    const t = tab(null);
+    try {
+      const stop = keepThemeColor();
+      expect(t.listeners.storage).toHaveLength(1);
+      stop();
+      expect(t.listeners.storage ?? []).toHaveLength(0);
+    } finally {
+      t.restore();
+    }
   });
 });

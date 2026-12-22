@@ -3,31 +3,22 @@
 // The React hook for the theme. The pure parts (and the blocking script) are in ./theme.ts,
 // which server components can import.
 import { useCallback, useSyncExternalStore } from "react";
-import { THEME_EVENT, THEME_KEY, applyTheme, parseTheme, readTheme, resolveTheme, toggleTheme, writeTheme } from "./theme";
+import { THEME_EVENT, applyTheme, parseTheme, readTheme, resolveTheme, toggleTheme, writeTheme } from "./theme";
 import type { ResolvedTheme, ThemePref } from "./theme";
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 /**
- * Another tab changed the theme (or cleared storage): this tab shows the stored theme at once, with no reveal and no swing.
- * Without it the other tab's lamp would change its name while the page and the browser bar stayed on the old theme.
+ * A user of the theme reads it again when it may have changed: this tab's switch (THEME_EVENT), the system setting, or another tab
+ * (`storage`), so the lamp's name and the Settings choice follow. Applying another tab's theme to this page is not done here: one
+ * listener for the whole tab does it on every page (lib/theme.ts keepThemeColor, mounted by the root layout).
  */
-export function followStoredTheme(e: { key: string | null }, apply: (pref: ThemePref) => void = applyTheme, read: () => ThemePref = readTheme): void {
-  if (e.key === null || e.key === THEME_KEY) apply(read());
-}
-
-// One listener for the whole tab, however many components use the theme: the first to subscribe adds it, the last to leave removes it.
-let followers = 0;
-const follow = (e: StorageEvent) => followStoredTheme(e);
-
 export function subscribeTheme(onChange: () => void): () => void {
-  if (followers++ === 0) window.addEventListener("storage", follow);
   window.addEventListener("storage", onChange);
   window.addEventListener(THEME_EVENT, onChange);
   const mq = window.matchMedia ? window.matchMedia(DARK_QUERY) : null;
   mq?.addEventListener("change", onChange);
   return () => {
-    if (--followers === 0) window.removeEventListener("storage", follow);
     window.removeEventListener("storage", onChange);
     window.removeEventListener(THEME_EVENT, onChange);
     mq?.removeEventListener("change", onChange);

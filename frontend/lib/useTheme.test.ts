@@ -1,25 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { THEME_KEY } from "./theme";
-import { followStoredTheme, subscribeTheme } from "./useTheme";
+import { afterEach, describe, expect, it } from "vitest";
+import { subscribeTheme } from "./useTheme";
 
-describe("another tab changes the theme", () => {
-  it("a storage event for the theme key, or a cleared storage, applies the stored theme once", () => {
-    for (const key of [THEME_KEY, null]) {
-      const apply = vi.fn();
-      followStoredTheme({ key }, apply, () => "dark");
-      expect(apply).toHaveBeenCalledTimes(1);
-      expect(apply).toHaveBeenCalledWith("dark");
-    }
-  });
-
-  it("an event for any other key does nothing", () => {
-    const apply = vi.fn();
-    followStoredTheme({ key: "ps-view" }, apply, () => "dark");
-    followStoredTheme({ key: "" }, apply, () => "dark");
-    expect(apply).not.toHaveBeenCalled();
-  });
-});
-
+// followStoredTheme and the one listener that follows another tab are in lib/theme.ts (keepThemeColor), tested in theme.test.ts.
 describe("subscribeTheme", () => {
   type L = (e: unknown) => void;
   let listeners: Record<string, L[]>;
@@ -34,15 +16,16 @@ describe("subscribeTheme", () => {
     delete (globalThis as { window?: unknown }).window;
   });
 
-  it("two consumers share one tab-following listener, and the last one out removes it", () => {
+  it("each user only reads the theme again on storage (its own listener); none of them applies another tab's theme", () => {
     fakeWindow();
-    const a = subscribeTheme(() => undefined);
-    const b = subscribeTheme(() => undefined);
-    // each consumer listens for storage to re-read; one more listener follows the other tab, once for all of them
-    expect(listeners.storage).toHaveLength(3);
-    a();
-    expect(listeners.storage).toHaveLength(2);
-    b();
+    const a = () => undefined;
+    const b = () => undefined;
+    const stopA = subscribeTheme(a);
+    const stopB = subscribeTheme(b);
+    expect(listeners.storage).toEqual([a, b]);
+    stopA();
+    expect(listeners.storage).toEqual([b]);
+    stopB();
     expect(listeners.storage ?? []).toHaveLength(0);
     expect(listeners["ps-theme-change"] ?? []).toHaveLength(0);
   });

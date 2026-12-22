@@ -41,7 +41,8 @@
 // at once. A MutationObserver on <html>, set before the click, must count exactly one change of data-theme after the reveal and 1.2 s more.
 // A held Enter (first press, then repeats for 1.5 s, with and without reduced motion) must change data-theme exactly once. With two pages
 // of one context, a click in A changes data-theme, the lamp's name and the browser-bar meta in B once and at once, and B's next click goes
-// the right way.
+// the right way. And with A on a book page (no lamp there), a click in B changes A's data-theme and its first theme-color meta once and
+// at once, and they (and A's lamp's name) are still right after A makes a client move to `/`.
 // --cpu <n> slows the CPU of that case n times (Chrome): the case must pass with it too.
 //
 // --measure prints, for each page, the boxes of the lamp, the plate, the stand and the key column, the light ratio, and the computed widths
@@ -748,6 +749,71 @@ async function twoTabsCase(who, w, theme) {
   }
 }
 
+/**
+ * Two tabs, and the one that follows has no lamp: page A on a book page (no lamp and no Settings there, so nothing of useTheme.ts runs
+ * in A), the lamp pressed in tab B. A's data-theme and its browser-bar meta (the first theme-color meta of the head, ours) change at
+ * once: one listener for the whole tab follows the other tab on every page (lib/theme.ts keepThemeColor). Then A makes a client move
+ * to `/` (Next.js rebuilds the head's metas there): A's theme, its meta and its lamp's name are still the new theme, at once and 1 s later.
+ */
+async function bookTabCase(who, w, theme) {
+  const tag = `lamp ${who} ${w} ${theme} two tabs, A on a book page`;
+  const next = other(theme);
+  const ctx = await openContext(w, { theme, who });
+  try {
+    const a = await ctx.newPage();
+    const b = await ctx.newPage();
+    if (!(await openShelf(b, `${tag} (B)`, who))) return;
+    const id = await b.evaluate(() => document.querySelector('[data-stand] [data-stop]:not([data-stop="add"])')?.getAttribute("data-stop") ?? null);
+    if (!id) return fail(`${tag}: B's shelf has no book to open in A`);
+    await a.goto(`${WEB}/books/${id}`, { waitUntil: "domcontentloaded" });
+    try {
+      await a.waitForSelector("main[data-state]", { timeout: 30000 });
+    } catch {
+      return fail(`${tag}: the book page did not show in A within 30 s`);
+    }
+    // A: what the theme is, the head's first theme-color meta (the one the browser bar uses), and the lamp's name if a lamp is there
+    const look = () =>
+      a.evaluate(() => {
+        const m = document.head.querySelector('meta[name="theme-color"]');
+        return { theme: document.documentElement.getAttribute("data-theme"), first: m ? { id: m.id, content: (m.getAttribute("content") ?? "").toUpperCase() } : null, lamps: document.querySelectorAll("button[data-lamp]").length, name: document.querySelector("button[data-lamp]")?.getAttribute("aria-label") ?? null };
+      });
+    const before = await look();
+    check(before.lamps === 0 && before.theme === theme, `${tag}: A is a book page with no lamp, in "${theme}" (lamps ${before.lamps}, data-theme ${before.theme})`);
+    await a.evaluate(WRITES_OBSERVER);
+    await b.bringToFront();
+    await b.locator("button[data-lamp]").first().click();
+    const right = ([t, c]) => {
+      const m = document.head.querySelector('meta[name="theme-color"]');
+      return document.documentElement.getAttribute("data-theme") === t && !!m && m.id === "ps-theme-color" && (m.getAttribute("content") ?? "").toUpperCase() === c;
+    };
+    let followed = true;
+    try {
+      await a.waitForFunction(right, [next, COLOUR[next]], { timeout: 3000 });
+    } catch {
+      followed = false;
+    }
+    const sa = await look();
+    check(followed, `${tag}: a click in B changes A at once: data-theme "${sa.theme}", first theme-color meta ${JSON.stringify(sa.first)} (wanted "${next}", ps-theme-color ${COLOUR[next]})`);
+    const c = themeChanges(await a.evaluate(() => window.__themeWrites), sa.theme);
+    check(c.n === 1, `${tag}: A's data-theme changed exactly once (${c.n} change(s): ${c.path})`);
+    // A makes a client move to the shelf: Next.js rebuilds the head's metas; the theme, the meta and the lamp's name stay the new theme
+    await a.bringToFront();
+    await a.evaluate(() => window.next.router.push("/"));
+    try {
+      await a.waitForFunction(() => location.pathname === "/" && !!document.querySelector("[data-stand] button[data-lamp]"), null, { timeout: 30000 });
+    } catch {
+      return fail(`${tag}: A's client move to / did not show the shelf with its lamp within 30 s`);
+    }
+    for (const when of ["at once", "1 s later"]) {
+      if (when !== "at once") await a.waitForTimeout(1000);
+      const s = await look();
+      check(s.theme === next && s.first?.id === "ps-theme-color" && s.first?.content === COLOUR[next] && s.name === NAME[next], `${tag}: after A's client move to /, ${when}: data-theme "${s.theme}", first theme-color meta ${JSON.stringify(s.first)}, lamp "${s.name}" (wanted "${next}", ps-theme-color ${COLOUR[next]}, "${NAME[next]}")`);
+    }
+  } finally {
+    await ctx.close();
+  }
+}
+
 async function lampSection() {
   if (BROWSER !== "chrome") return info("the lamp checks run in Chrome only");
   const widths = [1440, 390].filter((w) => WIDTHS.includes(w));
@@ -829,9 +895,10 @@ async function lampSection() {
         }
       }
     }
-    // 4. a held Enter switches once, and every open tab follows a switch (once, with no reveal)
+    // 4. a held Enter switches once, and every open tab follows a switch (once, with no reveal), a tab with no lamp too
     for (const reduced of [false, true]) await heldEnterCase(who, widths[0], reduced);
     for (const theme of THEME) await twoTabsCase(who, widths[0], theme);
+    for (const theme of THEME) await bookTabCase(who, widths[0], theme);
   }
 }
 await lampSection();
