@@ -279,3 +279,30 @@ cancel   Cancel
 - [ ] Backend, frontend and package tests green locally and in CI.
 - [ ] Whole-pull-request review on `opus`, with the Privacy words checked sentence by sentence. One fix wave, one scoped re-review.
 - [ ] Merge into `release/v0.4`; `git ls-remote origin refs/heads/main` is unchanged.
+
+### Task 9: Only an upload may have a large body
+
+Added 23 Dec, after the review of Task 3. FastAPI reads and parses a body before any route runs, so before it knows who asks. Measured on the code of `main`, as a guest: 6 MB of JSON to `POST /books/{id}/visibility` stops the API for 3.2 s and is echoed back whole in the 422; 6 MB of an urlencoded form to `POST /upload` stops it for 2.4 s and takes 349 MB.
+
+**Files:**
+- Create: `backend/app/body_limit.py`
+- Modify: `backend/app/main.py`
+- Test: `backend/tests/test_body_limit.py` (new)
+
+**Interfaces:**
+- Produces: `BodyLimitMiddleware` (ASGI, same style as `OriginCheckMiddleware` in `app/origin.py`), `SMALL_BODY = 64 * 1024`.
+- The rule, in one sentence: a `POST /upload` whose content type is `multipart/form-data` passes untouched; every other HTTP request may have a body of at most `SMALL_BODY` bytes. Above it: 413 with `{"detail": "That request is too large."}`, and the route does not run. WebSockets pass untouched.
+- It must also work on the code of `main` as it is (there `/upload` still uses `File(...)`), because it may go live alone.
+
+- [ ] **Step 1: Write failing tests**, with raw ASGI calls where the body matters:
+  - `test_a_large_json_body_is_refused_before_it_is_parsed`: 413, the exact sentence, the answer is small, for a guest and for the site owner.
+  - `test_a_large_content_length_is_refused_unread`: the `receive` fails the test when it is called.
+  - `test_a_body_with_no_length_is_counted`: chunks with no `Content-Length`; refused as soon as the count passes the limit, and no more chunks are asked for.
+  - `test_a_body_at_the_limit_reaches_the_route_whole`: exactly `SMALL_BODY` bytes, sent in several chunks with no length.
+  - `test_a_plain_form_to_upload_is_refused_when_large` and `test_a_multipart_upload_is_untouched`.
+  - `test_the_refusal_has_cors_headers`: for an allowed origin.
+  - `test_a_get_does_not_wait_for_a_body`.
+- [ ] **Step 2: Run them.** Expected: FAIL.
+- [ ] **Step 3: Implement.** A request with neither `Content-Length` nor `Transfer-Encoding` passes at once. A decimal `Content-Length` above the limit is refused unread. Otherwise read at most the limit, then replay what was read as one body message, and after it hand over to the real `receive`. The middleware sits inside the CORS one.
+- [ ] **Step 4: Run the whole backend suite.** Expected: PASS.
+- [ ] **Step 5: Commit** `fix: only an upload may have a large body`.
