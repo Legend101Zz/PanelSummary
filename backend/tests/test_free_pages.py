@@ -439,7 +439,7 @@ def test_the_words_of_each_refusal(monkeypatch, tmp_path):
                 "FREE_RUN_TODAY", "You can start one free manga a day, and you started one today.", MIDNIGHT,
             ),
             "FREE_AGAIN_TODAY": (
-                "FREE_AGAIN_TODAY", "You went on with a free manga 7 times today. Try again tomorrow.", MIDNIGHT,
+                "FREE_AGAIN_TODAY", "You continued a free manga 7 times today. Try again tomorrow.", MIDNIGHT,
             ),
             "FREE_DAY_BUDGET": ("FREE_DAY_BUDGET", "Free pages are used up for today.", MIDNIGHT),
             "ONE_RUN": ("ONE_RUN", "You already have a manga being drawn. Wait until it is done, or stop it.", None),

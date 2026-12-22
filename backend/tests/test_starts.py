@@ -400,7 +400,7 @@ def test_the_sixth_time_in_a_day_is_refused(monkeypatch, tmp_path, who):
                 return
             said = {
                 "code": "FREE_AGAIN_TODAY",
-                "message": "You went on with a free manga 5 times today. Try again tomorrow.",
+                "message": "You continued a free manga 5 times today. Try again tomorrow.",
                 "resets_at": next_reset(utcnow()).isoformat(),
             }
             assert [(a.status_code, a.json()["detail"]) for a in sixth] == [(409, said)] * 2

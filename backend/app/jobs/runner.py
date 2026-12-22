@@ -17,6 +17,7 @@ import secrets
 import socket
 import traceback
 from datetime import timedelta, timezone
+from typing import TYPE_CHECKING
 
 from bson import ObjectId
 from pymongo import ReturnDocument
@@ -26,6 +27,9 @@ from app.deletion import sweep_leftovers
 from app.documents import Edition, GenerationJob, JobEvent, RunnerHeartbeat, utcnow
 from app.lanes import SLOTS, claimable, lane_filter
 from app.settings import get_settings
+
+if TYPE_CHECKING:
+    from app.jobs.free_run import FreeRun
 
 logger = logging.getLogger("panelsummary.runner")
 
@@ -48,10 +52,13 @@ class BookGone(Exception):
 
 
 class ProviderStop(Exception):
-    """The model provider refused the work (limit, auth, or unavailable after retries).
+    """The model provider refused the work (limit, auth, or unavailable after retries), or a free run has used up its
+    pages or the day's budget (``free_run.FREE_STOPS``).
 
     The job stops at once and sends nothing more. ``str(error)`` is the visible reason.
     """
+
+    sent = False  # set where a call was to be made: whether an earlier try of it may have reached the model
 
     def __init__(self, code: str, message: str, detail: dict | None = None):
         super().__init__(message)
@@ -68,6 +75,7 @@ class JobContext:
         self.lost = False  # cancelled because the lease is no longer this runner's
         self.said_waiting = False
         self.full_since: float | None = None  # since when the worker has had no place for any call of this job
+        self.free: FreeRun | None = None  # set when a free run begins: its page count and its share of the day
 
     async def event(self, stage: str, message: str, *, done: int | None = None, total: int | None = None) -> None:
         update: dict = {"stage": stage, "message": message}
@@ -222,9 +230,15 @@ async def execute(job: GenerationJob) -> None:
 
 
 async def _execute(job: GenerationJob) -> None:
-    from app.jobs.generate import mark_cancelled, mark_failed, run_generate_job
+    from app.jobs.free_run import settle_run
+    from app.jobs.generate import ended_before, mark_cancelled, mark_failed, run_generate_job
     from app.jobs.parse import NOT_NOW, end_reading, run_parse_job
 
+    # Before anything else, a late Stop too: it would turn a manga that is complete into a cancelled one.
+    if job.kind == "generate" and (over := await ended_before(job)) is not None:
+        logger.info("job %s had nothing left to do: its edition had ended", job.id)
+        await finish(job.id, *over)
+        return
     ctx = JobContext(job)
     stop = asyncio.Event()
     beat = asyncio.create_task(_heartbeat(ctx, stop))
@@ -239,6 +253,7 @@ async def _execute(job: GenerationJob) -> None:
         outcome = (status, message, None)
     except BookGone:
         outcome = ("cancelled", "The book was deleted.", None)
+        await settle_run(job)
     except JobCancelled:
         if ctx.lost and await GenerationJob.get_motor_collection().count_documents({"_id": job.id}, limit=1):
             outcome = None  # nobody stopped it: it is lost to this run, which writes no end. It is claimed again
@@ -247,9 +262,11 @@ async def _execute(job: GenerationJob) -> None:
             if job.kind == "generate":
                 await mark_cancelled(job)
     except ProviderStop as refused:
-        # Not a crash: the provider said no. The reason is the message; resume continues later.
-        logger.warning("job %s stopped by the provider (%s)", job.id, refused.code)
-        outcome = ("failed", "Stopped: the model provider refused the request", str(refused))
+        # Not a crash: the provider said no, or a free run is out of pages or money. The reason is the message; resume
+        # continues later.
+        logger.warning("job %s stopped (%s)", job.id, refused.code)
+        message = str(refused) if job.lane == "free" else "Stopped: the model provider refused the request"
+        outcome = ("failed", message, str(refused))
         if job.kind == "generate":
             await mark_failed(job, str(refused), refused.detail | {"code": refused.code})
     except Exception as error:  # noqa: BLE001 — a job failure must be recorded, not lost

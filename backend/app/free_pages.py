@@ -33,7 +33,7 @@ RefusalCode = Literal["FREE_PAGES_OUT", "FREE_RUN_TODAY", "FREE_AGAIN_TODAY", "F
 _SENTENCES: dict[str, str] = {
     "FREE_PAGES_OUT": "You used your {pages} free pages.",
     "FREE_RUN_TODAY": "You can start one free manga a day, and you started one today.",
-    "FREE_AGAIN_TODAY": "You went on with a free manga {goes_on} times today. Try again tomorrow.",
+    "FREE_AGAIN_TODAY": "You continued a free manga {goes_on} times today. Try again tomorrow.",
     "FREE_DAY_BUDGET": "Free pages are used up for today.",
     "ONE_RUN": "You already have a manga being drawn. Wait until it is done, or stop it.",
 }

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Optional
 
 from app.settings import Settings
 
@@ -144,11 +144,21 @@ BASIS_MEASURED_MODEL = _M3  # kept for older readers
 MEASURED_POLICIES = frozenset(run.policy for run in FIT_RUNS)
 
 
-def _budget(words: int, sections: int) -> tuple[int, int]:
-    """The page budget the plan goal enforces (adaptation-plan.ts pageBudget), without claims."""
-    minimum = max(sections * 2, round(words / 650), 3)
+def _budget(words: float, sections: int, core_claims: int = 0) -> tuple[int, int]:
+    """The page budget the plan goal enforces (adaptation-plan.ts pageBudget). An estimate knows no claims yet."""
+    minimum = max(sections * 2, math.ceil(core_claims / 3), round(words / 650), 3)
     maximum = max(minimum + 2, min(140, round(words / 260)))
     return minimum, maximum
+
+
+def free_plan_pages(words: int, sections: int, left: int, *, core_claims: int = 0) -> Optional[dict[str, int]]:
+    """The page budget for the plan of somebody with ``left`` pages left. None when the largest plan the goal would
+    make for such a text fits: then the goal is told nothing and uses its own budget."""
+    # The goal rounds a half up and Python to the even number: the thousandth takes every half up here too.
+    minimum, maximum = _budget(words + 0.001, sections, core_claims)
+    if left >= maximum:
+        return None
+    return {"min": min(minimum, left), "max": left, "target": left}
 
 
 def check_limits(
