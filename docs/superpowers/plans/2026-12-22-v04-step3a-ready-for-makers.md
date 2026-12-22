@@ -320,6 +320,39 @@ Added 23 Dec, after the review of the live fix. Measured on the code of `main`: 
 - [ ] **Step 4: Run the whole backend suite.** Expected: PASS.
 - [ ] **Step 5: Commit** `fix: a small request costs little`.
 
+### Task 11: A stranger's PDF is opened in a process of its own
+
+Added 23 Dec, after Task 10. PyMuPDF keeps Python's interpreter lock while it works, so a thread does not help during one heavy page: a PDF made for it can stop the API for as long as the page takes, stop the job runner's heartbeat while it is read, or take the server's 8 GB. Only the site owner can upload today; this must stand before `MAKING=open`.
+
+**Files:**
+- Create: `backend/app/pdf_process.py` (it replaces `backend/app/pdf_thread.py`, which goes)
+- Modify: `backend/app/api/library.py`, `backend/app/api/samples.py`, `backend/app/jobs/parse.py`, `backend/app/main.py` (the child ends with the API)
+- Test: `backend/tests/test_pdf_process.py` (new), `backend/tests/test_page_images.py`, the parse job's tests
+
+**Interfaces:**
+- Produces (`app/pdf_process.py`):
+  - `class PdfTooHeavy(Exception)`: the time limit passed, the memory limit was met, or the child died.
+  - `class PdfBusy(Exception)`: `MAX_WAITING = 40` calls are waiting already.
+  - `async def in_pdf_process(function, *args, limit_s: float)`: one child process for each parent process, one call at a time, the others wait their turn. The time limit counts from the start of the call, not from the start of the waiting. When it passes, the child is killed and the next call gets a new one.
+  - `PAGE_LIMIT_S = 15`, `READ_LIMIT_S = 120`, `MEMORY_LIMIT_MB = 1500`.
+- The child never loads the web app, the database or the settings; it starts in under a second; it ends when its parent ends, also when the parent is killed. The memory limit is `RLIMIT_AS`, set by the child itself; where the system refuses it (macOS), that is logged once and the rest still holds.
+
+- [ ] **Step 1: Write failing tests**, with small functions of the test module as the work:
+  - `test_the_api_answers_while_a_page_takes_long`: a call that holds the interpreter lock for 2 seconds; `/health` answers in under 0.2 s meanwhile.
+  - `test_a_call_over_its_time_is_ended`: a call that never ends, limit 0.5 s: `PdfTooHeavy`, the child is gone, the next call works.
+  - `test_a_child_that_dies_is_replaced`: `os._exit(1)` in the child.
+  - `test_memory_is_limited`: Linux only (skipped with a reason elsewhere; CI runs it).
+  - `test_calls_wait_their_turn_and_too_many_are_refused`.
+  - `test_the_child_ends_with_its_parent`: kill a parent started by the test, look for the child.
+  - `test_an_error_in_the_child_is_the_error_in_the_parent`: `NoTextError` keeps its type and sentence.
+  - The page image: `PdfTooHeavy` is 422 `This page is too heavy to show.`, and a small marker in the book's cache folder answers the next request without trying again; `PdfBusy` is 503 `Too many pages are being drawn right now. Try again in a moment.`
+  - The parse job: `PdfTooHeavy` ends the book as failed with `This PDF is too heavy to read. Try a smaller or simpler one.`; the runner's heartbeat goes on while a PDF is read.
+- [ ] **Step 2: Run them.** Expected: FAIL.
+- [ ] **Step 3: Implement.** One waiting thread in the parent talks to the child over a pipe; it waits with the interpreter lock free.
+- [ ] **Step 4: Measure**: 40 different uncached pages at once from a guest and the longest `/health` wait; one honest page before and after (it must not be more than 20 ms slower); the child's memory when idle.
+- [ ] **Step 5: Run the whole backend suite.** Expected: PASS, and not more than 5 seconds slower than before.
+- [ ] **Step 6: Commit** `feat: PDFs are opened in a process of their own, with a time and a memory limit`.
+
 ## Before the pull request
 
 - [ ] The full look set once: `node scripts/look/run-set.mjs --jobs 2`. The result goes into the pull request body.
