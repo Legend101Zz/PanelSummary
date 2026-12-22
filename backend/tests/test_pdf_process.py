@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from app import pdf_process
-from app.pdf_process import PdfBusy, PdfTooHeavy, in_pdf_process
+from app.pdf_process import PdfBusy, PdfProcessDown, PdfTooHeavy, in_pdf_process
 
 LINUX = sys.platform == "linux"
 
@@ -86,6 +86,10 @@ def no_room_for_a_picture():
     import fitz
 
     fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 10**7, 10**7), False)  # 300 TB
+
+
+def a_fault_in_the_reader(_path):
+    raise KeyError("blocks")
 
 
 def fill_the_memory():
@@ -312,10 +316,13 @@ def test_the_child_ends_with_its_parent(tmp_path, state):
             os.kill(pid, signal.SIGKILL)
 
 
-def test_a_child_that_cannot_start_is_not_a_heavy_pdf(monkeypatch):
-    monkeypatch.setattr(sys, "executable", shutil.which("false"))
-    with pytest.raises(RuntimeError, match="did not start"):
+@pytest.mark.parametrize("python", [shutil.which("false"), "/nowhere/python"], ids=["ends at once", "is not there"])
+def test_a_child_that_cannot_start_is_not_a_heavy_pdf(monkeypatch, python):
+    monkeypatch.setattr(sys, "executable", python)
+    with pytest.raises(PdfProcessDown):
         asyncio.run(child())
+    monkeypatch.undo()
+    assert asyncio.run(child())
 
 
 # --- what the child is given, and what comes back ---

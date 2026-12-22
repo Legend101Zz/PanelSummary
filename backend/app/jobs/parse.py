@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from app.documents import BookSource, LibraryBook, utcnow
 from app.jobs.runner import BookGone, JobCancelled, JobContext
-from app.pdf_process import READ_LIMIT_S, PdfBusy, PdfTooHeavy, in_pdf_process
-from app.sources.pdf_source import NoTextError, ParsedSource, parse_pdf
+from app.pdf_process import READ_LIMIT_S, PdfBusy, PdfProcessDown, PdfTooHeavy, in_pdf_process
+from app.sources.pdf_source import LockedPdfError, NoTextError, ParsedSource, parse_pdf
 from app.writes import RowGone, write_fields
 
+logger = logging.getLogger(__name__)
+
 TOO_HEAVY = "This PDF is too heavy to read. Try a smaller or simpler one."
+DAMAGED = "We could not read this PDF. It may be damaged."
+NOT_NOW = "We could not read this PDF right now. Upload it again in a few minutes."
 TRY_AGAIN_S = 1
 
 
@@ -43,6 +48,22 @@ async def _read(ctx: JobContext, pdf_path: str) -> ParsedSource:
             cancelled.cancel()
 
 
+def _why_not_read(ctx: JobContext, error: Exception) -> str:
+    """What the person is told. An error nobody expected goes to the log, without the file it was about."""
+    if isinstance(error, (NoTextError, LockedPdfError)):
+        return str(error)
+    if isinstance(error, PdfTooHeavy):
+        return TOO_HEAVY
+    if isinstance(error, PdfProcessDown):  # logged where it happened; the PDF was never opened
+        return NOT_NOW
+    if isinstance(error, OSError):  # its text and its traceback name the file
+        technical = f"{type(error).__name__}: {error.strerror}"
+    else:
+        technical = "\n".join([f"{type(error).__name__}: {error}", *getattr(error, "__notes__", [])])
+    logger.warning("[parse %s] the PDF could not be read: %s", ctx.job.id, technical)
+    return DAMAGED
+
+
 async def run_parse_job(ctx: JobContext) -> tuple[str, str]:
     book = await LibraryBook.get(ctx.job.book_id)
     if book is None:
@@ -55,8 +76,10 @@ async def run_parse_job(ctx: JobContext) -> tuple[str, str]:
     await ctx.event("parsing", "Reading the PDF")
     try:
         parsed = await _read(ctx, book.pdf_path)
-    except (NoTextError, PdfTooHeavy) as error:
-        why = TOO_HEAVY if isinstance(error, PdfTooHeavy) else str(error)
+    except JobCancelled:
+        raise
+    except Exception as error:  # noqa: BLE001 - whatever it is, the book does not stay on "parsing"
+        why = _why_not_read(ctx, error)
         await _update_book(book, status="failed", error=why)
         return "failed", why
 

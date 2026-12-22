@@ -10,7 +10,7 @@ from pathlib import Path
 import fitz
 import pytest
 
-from app.sources.pdf_source import PARSER_NAME, NoTextError, _clean, parse_pdf
+from app.sources.pdf_source import PARSER_NAME, LockedPdfError, NoTextError, _clean, parse_pdf
 
 BODY = 11
 HEADING = 20
@@ -143,3 +143,17 @@ def test_page_words_sum_to_the_word_count(parsed):
     assert sum(words) == parsed.word_count
     assert words[0] == 0  # the title page has no body text
     assert all(w > 0 for w in words[1:])
+
+
+@pytest.mark.parametrize("passwords, locked", [({"user_pw": "a", "owner_pw": "b"}, True), ({"owner_pw": "b"}, False)], ids=["to open", "to change"])
+def test_a_pdf_that_needs_a_password_says_so(tmp_path, passwords, locked):
+    """A password that only guards printing or changing does not stop the reading."""
+    path = tmp_path / "book.pdf"
+    with fitz.open(_book(tmp_path / "plain.pdf")) as doc:
+        doc.save(path, encryption=fitz.PDF_ENCRYPT_AES_256, **passwords)
+    if not locked:
+        assert parse_pdf(path).units
+        return
+    with pytest.raises(LockedPdfError) as error:
+        parse_pdf(path)
+    assert str(error.value) == "This PDF is locked with a password. Upload one without a password."

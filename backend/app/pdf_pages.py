@@ -5,11 +5,15 @@ The API names these functions but does not run them, so PyMuPDF is loaded only w
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 from typing import Optional
 
 from app.pdf_process import PdfTooHeavy
+
+MAX_PIXELS = 16_000_000  # in one picture: an A4 page at the largest scale has 4.5 million
+MAX_SIDE = 20_000
 
 
 def count_pages(path: Path) -> Optional[int]:
@@ -23,15 +27,31 @@ def count_pages(path: Path) -> Optional[int]:
         return None
 
 
+def fitting_scale(width: float, height: float, scale: float) -> float:
+    """The asked scale, or the largest one at which the picture of the page has no more than ``MAX_PIXELS``."""
+    if not (0 < width < math.inf and 0 < height < math.inf):  # nor for a size that is not a number
+        raise PdfTooHeavy("the page has no size")
+    if math.ceil(width * scale) * math.ceil(height * scale) > MAX_PIXELS:
+        scale = math.sqrt(MAX_PIXELS / (width * height))
+        # PyMuPDF rounds a side up to whole pixels: the sides are rounded down first, so that they still fit.
+        scale = min(math.floor(width * scale) / width, math.floor(height * scale) / height)
+    if not all(1 <= side * scale <= MAX_SIDE for side in (width, height)):
+        raise PdfTooHeavy("the page is too long and thin")
+    return scale
+
+
 def render_pdf_page(path: Path, page_num: int, scale: float = 2.0) -> Optional[bytes]:
-    """The PNG of one page. None: there is no such page or file."""
+    """The PNG of one page, at a smaller scale than asked when the page is very large. None: there is no such page or
+    file."""
     import fitz
 
     try:
         with fitz.open(path) as doc:
             if not 1 <= page_num <= doc.page_count:
                 return None
-            return doc[page_num - 1].get_pixmap(matrix=fitz.Matrix(scale, scale)).tobytes("png")
+            page = doc[page_num - 1]
+            scale = fitting_scale(page.rect.width, page.rect.height, scale)
+            return page.get_pixmap(matrix=fitz.Matrix(scale, scale)).tobytes("png")
     except fitz.FileNotFoundError:
         return None
 
@@ -42,8 +62,8 @@ def heavy_marker(cache: Path) -> Path:
 
 
 def draw_page(path: Path, cache: Path, page_num: int, scale: float) -> Optional[bytes]:
-    """The PNG of one page of a book, also written to ``cache``. A request that waited for the same page gets what the
-    one before it found."""
+    """The PNG of one page of a book, also written to ``cache``, which is named after the asked scale. A request that
+    waited for the same page gets what the one before it found."""
     try:
         return cache.read_bytes()
     except FileNotFoundError:

@@ -419,6 +419,83 @@ def test_a_page_is_drawn_at_its_scale_and_a_page_that_is_not_there_is_none(tmp_p
     assert render_pdf_page(tmp_path / "gone.pdf", 1) is None
 
 
+def _page_of(tmp_path, width, height) -> pathlib.Path:
+    path = tmp_path / "book.pdf"
+    with fitz.open() as doc:
+        doc.new_page(width=width, height=height).draw_circle((width / 2, height / 2), min(width, height) / 3)
+        doc.save(path)
+    return path
+
+
+def test_an_a4_page_at_the_largest_scale_is_drawn_as_asked(tmp_path):
+    from app.pdf_pages import render_pdf_page
+
+    path = _page_of(tmp_path, 595.28, 841.89)
+    with fitz.open(path) as doc:
+        asked = doc[0].get_pixmap(matrix=fitz.Matrix(3, 3))
+    drawn = fitz.Pixmap(render_pdf_page(path, 1, 3.0))
+    assert (drawn.width, drawn.height) == (asked.width, asked.height) == (1786, 2526) and drawn.samples == asked.samples
+
+
+def test_a_very_large_page_is_drawn_smaller_with_its_shape_kept(tmp_path):
+    from app.pdf_pages import render_pdf_page
+
+    drawn = fitz.Pixmap(render_pdf_page(_page_of(tmp_path, 14_400, 14_400), 1, 3.0))
+    assert 15_900_000 < drawn.width * drawn.height <= 16_000_000 and drawn.width == drawn.height
+
+
+@needs_mongo
+def test_a_large_page_of_a_book_and_of_a_sample_come_back_smaller(monkeypatch, tmp_path):
+    """The cached picture keeps the name of the scale that was asked, so that the next request finds it."""
+
+    async def scenario():
+        from app import samples
+        from app.main import app
+
+        large = _page_of(tmp_path, 5_000, 4_000)
+        async with await owner_client(app) as api:
+            book = await _book()
+            shutil.copy(large, book.pdf_path)
+            info = samples.SampleInfo("large", "Large", "hash", large.name, "hash", tmp_path)
+            monkeypatch.setattr(samples, "sample_info", lambda _id: info)
+            answers = [await api.get(url) for url in (f"/books/{book.id}/pdf/page/1?scale=2.0", "/samples/large/pdf/page/1")]
+        for answer in answers:
+            drawn = fitz.Pixmap(answer.content)
+            assert 15_900_000 < drawn.width * drawn.height <= 16_000_000
+            assert drawn.width / drawn.height == pytest.approx(5 / 4, abs=0.001)
+        assert [p.name for p in _cache_of(book).iterdir()] == ["page-1-2.0.png"]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+def test_a_strip_is_drawn_only_while_its_sides_make_sense(tmp_path):
+    from app.pdf_pages import render_pdf_page
+    from app.pdf_process import PdfTooHeavy
+
+    strip = _page_of(tmp_path, 14_400, 3)
+    drawn = fitz.Pixmap(render_pdf_page(strip, 1, 1.0))
+    assert (drawn.width, drawn.height) == (14_400, 3)
+    with pytest.raises(PdfTooHeavy):  # 28,800 pixels wide
+        render_pdf_page(strip, 1, 2.0)
+    with pytest.raises(PdfTooHeavy):  # half a pixel high
+        render_pdf_page(_page_of(tmp_path, 100, 1), 1, 0.5)
+
+
+def test_the_scale_is_the_largest_that_fits_and_a_size_that_is_nonsense_is_refused():
+    """PyMuPDF puts a normal size in place of a nonsense one today; nothing here relies on it."""
+    from app.pdf_pages import MAX_PIXELS, fitting_scale
+    from app.pdf_process import PdfTooHeavy
+
+    for width, height in [(3_000, 2_000), (2_383.94, 3_370.39), (4_321.7, 1_234.5), (14_400, 700.3)]:
+        scale = fitting_scale(width, height, 3.0)
+        side = (fitz.Rect(0, 0, width, height) * fitz.Matrix(scale, scale)).irect
+        assert scale < 3.0 and 0.99 * MAX_PIXELS < side.width * side.height <= MAX_PIXELS, (width, height)
+    for size in (0, -5, float("nan"), float("inf")):
+        for page in ((size, 800), (600, size)):
+            with pytest.raises(PdfTooHeavy):
+                fitting_scale(*page, 2.0)
+
+
 def test_an_image_appears_in_the_cache_only_whole(monkeypatch, tmp_path):
     """Another request reads the cache while this one writes it, and a browser keeps what it got for a week."""
     from app.pdf_pages import draw_page

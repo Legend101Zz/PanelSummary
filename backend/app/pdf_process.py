@@ -49,6 +49,10 @@ class PdfBusy(Exception):
     """Not now: ``MAX_WAITING`` calls are waiting already, or this process is being stopped."""
 
 
+class PdfProcessDown(RuntimeError):
+    """The child could not be started. The fault is the server's, never the PDF's."""
+
+
 async def in_pdf_process(function: Callable[..., T], *args: Any, limit_s: float) -> T:
     """``function(*args)`` in the PDF process, when its turn comes. ``limit_s`` counts from there, not from now.
 
@@ -241,7 +245,11 @@ class _Line:
     def _new_child(self, call: _Call) -> _Child:
         if self._child is not None:
             self._child.close()
-        child = _Child()
+        try:
+            child = _Child()
+        except OSError as error:
+            logger.error("the PDF process could not be started: %s", error)
+            raise PdfProcessDown("The PDF process did not start.") from error
         with self._changed:
             self._child = child
             if call.ended:  # meanwhile, when there was no child to end
@@ -257,8 +265,7 @@ class _Line:
             pass  # it is gone already
         if limited is None:
             lost = self._lost(child, call, "it did not start", time.monotonic() - begun)
-            # Its first word never came, so this is no fault of a PDF.
-            raise lost if isinstance(lost, PdfBusy) else RuntimeError("The PDF process did not start.")
+            raise lost if isinstance(lost, PdfBusy) else PdfProcessDown("The PDF process did not start.")
         if not limited and not self._told_no_limit:
             self._told_no_limit = True
             logger.warning("this system does not limit the memory of the PDF process")
