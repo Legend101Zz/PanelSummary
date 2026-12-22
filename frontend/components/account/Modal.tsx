@@ -38,23 +38,25 @@ function inertTheRest(layer: HTMLElement): () => void {
 /**
  * Where focus goes when a dialog is left with no opener to go back to: the page's <main> (made focusable without joining the Tab order,
  * with no ring: nobody pressed it). Done before the dialog is hidden from a screen reader, so a hidden element never holds focus.
+ * A page that does not take the focus (hidden, inert) never blurs: then the tabindex and the outline are undone at once.
  */
-function focusThePage(): void {
+export function focusThePage(): void {
   const page = document.getElementById("main") ?? document.querySelector<HTMLElement>("main");
   if (!page) return;
   const own = page.hasAttribute("tabindex");
   const outline = page.style.outline;
+  const undo = () => {
+    if (!own) page.removeAttribute("tabindex");
+    page.style.outline = outline;
+  };
   if (!own) page.setAttribute("tabindex", "-1");
   page.style.outline = "none";
-  page.addEventListener(
-    "blur",
-    () => {
-      if (!own) page.removeAttribute("tabindex");
-      page.style.outline = outline;
-    },
-    { once: true },
-  );
+  page.addEventListener("blur", undo, { once: true });
   page.focus({ preventScroll: true });
+  if (document.activeElement !== page) {
+    page.removeEventListener("blur", undo);
+    undo();
+  }
 }
 
 export interface ModalProps {
