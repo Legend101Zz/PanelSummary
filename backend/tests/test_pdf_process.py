@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from app import pdf_process
-from app.pdf_process import PdfBusy, PdfProcessDown, PdfTooHeavy, in_pdf_process
+from app.pdf_process import PdfBusy, PdfProcessDied, PdfProcessDown, PdfTooHeavy, in_pdf_process
 
 LINUX = sys.platform == "linux"
 
@@ -167,6 +167,51 @@ def a_source_of(path):
     return ParsedSource("test", 1, "A title", "", [Section("s1", "Opening", 1, 1, 1, ["s1u1"])], [unit], 1, "hash")
 
 
+_KEPT: list[bytes] = []  # in the child: it lives as long as the child does
+
+
+def keep(mb, answer=None):
+    """Takes memory and never gives it back, as PyMuPDF's cache does. An error is raised in place of an answer."""
+    _KEPT.append(b"x" * (mb << 20))
+    if isinstance(answer, Exception):
+        raise answer
+    return os.getpid(), answer
+
+
+def answer_and_die():
+    """The process ends between its answer and what it says about its memory."""
+    sys.modules["__main__"]._most_memory_mb = lambda: os._exit(1)
+    return os.getpid()
+
+
+def take(mb):
+    """Takes memory and gives it back."""
+    return len(b"x" * (mb << 20)) and os.getpid()
+
+
+def with_no_room_left(tries, above_mb, seconds, function, *args):
+    """``function(*args)``, but after ``seconds`` there is no memory when this child keeps more than ``above_mb``.
+    ``tries`` gets the time of each try."""
+    with open(tries, "a") as file:
+        file.write(f"{time.monotonic()}\n")
+    if sum(map(len, _KEPT)) > above_mb << 20:
+        time.sleep(seconds)
+        raise MemoryError
+    return function(*args)
+
+
+def draw_and_keep(path, cache, page_num, keep_free):
+    """``draw_page``. The first page leaves 60 MB behind, and any other finds no room beside them. The last one finds
+    none anywhere."""
+    from app.pdf_pages import draw_page
+
+    if page_num == 1:
+        keep(60)
+        return draw_page(path, cache, page_num, keep_free)
+    above_mb = -1 if page_num == 3 else 50
+    return with_no_room_left(path.with_suffix(".tries"), above_mb, 0, draw_page, path, cache, page_num, keep_free)
+
+
 def fill_the_memory():
     return len(bytearray(pdf_process.MEMORY_LIMIT_MB * 1024 * 1024))
 
@@ -294,6 +339,125 @@ def test_memory_is_limited():
         assert await child()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.skipif(not LINUX, reason="only Linux limits the memory of a process (RLIMIT_AS); CI runs this")
+def test_beside_the_most_a_child_may_keep_there_is_room_for_a_large_page():
+    async def scenario():
+        first, _ = await in_pdf_process(keep, 450, limit_s=5)
+        assert await in_pdf_process(take, 600, limit_s=5) == first  # its first try: the same child
+        second, _ = await in_pdf_process(keep, 450, limit_s=5)
+        assert await in_pdf_process(take, 1100, limit_s=5) not in (first, second)  # too much beside 450, and not alone
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("answer", [bytes(20_000_000), ValueError("no such page")], ids=["an answer", "an error"])
+def test_a_child_that_has_used_much_memory_is_replaced_once_it_has_answered(monkeypatch, caplog, answer):
+    monkeypatch.setattr(pdf_process, "RETIRE_ABOVE_MB", 150)
+
+    async def scenario():
+        first = await child()
+        assert (await in_pdf_process(keep, 20, limit_s=5))[0] == first == await child()  # not for a little
+        if isinstance(answer, Exception):
+            with pytest.raises(ValueError, match="no such page"):
+                await in_pdf_process(keep, 200, answer, limit_s=5)
+        else:
+            assert await in_pdf_process(keep, 200, answer, limit_s=5) == (first, answer)
+        assert gone(first)  # already now, and not when the next call comes
+        second = await child()
+        assert second != first and await child() == second
+
+    with caplog.at_level(logging.INFO, logger="app.pdf_process"):
+        asyncio.run(scenario())
+    assert not _said(caplog)  # nothing went wrong
+    assert len([r for r in caplog.records if "is replaced" in r.getMessage()]) == 1
+
+
+def test_an_answer_is_not_lost_when_the_child_dies_right_after_it():
+    async def scenario():
+        first = await child()
+        assert await in_pdf_process(answer_and_die, limit_s=5) == first
+        assert await child() != first and gone(first)
+
+    asyncio.run(scenario())
+
+
+def test_the_memory_of_the_service_itself_does_not_count(monkeypatch):
+    """Linux starts the count of ``ru_maxrss`` for a new program with what the one that started it has used."""
+    monkeypatch.setattr(pdf_process, "RETIRE_ABOVE_MB", 150)
+    ours = b"x" * (250 << 20)
+
+    async def scenario():
+        assert await child() == await child()
+
+    asyncio.run(scenario())
+    assert len(ours)
+
+
+def test_a_call_that_finds_the_memory_used_up_is_tried_once_more_in_a_fresh_child(tmp_path):
+    async def scenario():
+        first, _ = await in_pdf_process(keep, 60, limit_s=5)
+        second = await in_pdf_process(with_no_room_left, tmp_path / "tries", 50, 0, os.getpid, limit_s=5)
+        assert second != first and gone(first)
+        assert await child() == second
+
+    asyncio.run(scenario())
+    assert len((tmp_path / "tries").read_text().split()) == 2
+
+
+@pytest.mark.parametrize("before, tries", [("nothing", 1), ("another call", 2)])
+def test_what_finds_no_memory_in_a_fresh_child_is_too_heavy(tmp_path, before, tries):
+    async def scenario():
+        if before == "another call":
+            await child()
+        with pytest.raises(PdfTooHeavy):
+            await in_pdf_process(with_no_room_left, tmp_path / "tries", -1, 0, os.getpid, limit_s=5)
+        assert await child()
+
+    asyncio.run(scenario())
+    assert len((tmp_path / "tries").read_text().split()) == tries
+
+
+def test_both_tries_together_have_the_time_of_one_call(tmp_path, caplog):
+    async def scenario():
+        await in_pdf_process(keep, 60, limit_s=5)
+        with pytest.raises(PdfTooHeavy):
+            await in_pdf_process(
+                with_no_room_left, tmp_path / "tries", 50, 0.7, never_ends, tmp_path / "started", limit_s=1
+            )
+        ended = time.monotonic()
+        _, second = map(float, (tmp_path / "tries").read_text().split())
+        assert ended - second < 0.7  # it had 0.3 s left, and not a second
+
+    with caplog.at_level(logging.WARNING, logger="app.pdf_process"):
+        asyncio.run(scenario())
+    assert "over its time limit of 1 s" in _said(caplog)[-1]
+
+
+def test_a_caller_that_goes_away_in_the_second_try_leaves_nothing_stuck(tmp_path):
+    async def scenario():
+        await in_pdf_process(keep, 60, limit_s=5)
+        work = (with_no_room_left, tmp_path / "tries", 50, 0, never_ends, tmp_path / "started")
+        running = asyncio.create_task(in_pdf_process(*work, limit_s=60))
+        await there(tmp_path / "started")
+        second = pdf_process._LINE._child.process.pid
+        running.cancel()
+        assert await child() != second and gone(second)
+
+    asyncio.run(scenario())
+
+
+def test_a_child_that_dies_gets_no_second_try(tmp_path):
+    """Whatever ended it is most likely still there: the server is short of memory, or the PDF crashes the reader."""
+
+    async def scenario():
+        await in_pdf_process(keep, 60, limit_s=5)
+        with pytest.raises(PdfProcessDied):
+            await in_pdf_process(with_no_room_left, tmp_path / "tries", 99, 0, ended_by_the_system, limit_s=5)
+
+    asyncio.run(scenario())
+    assert len((tmp_path / "tries").read_text().split()) == 1
 
 
 @pytest.mark.skipif(LINUX, reason="Linux takes the limit")

@@ -27,6 +27,8 @@ def main(pipe_number: int, memory_limit_mb: int, max_answer_mb: int) -> None:
         while True:
             answer = _answer(pipe.recv_bytes())
             pipe.send_bytes(answer if len(answer) <= max_answer_mb * 1024 * 1024 else TOO_LARGE)
+            del answer  # or it would be there beside the next one
+            pipe.send_bytes(pickle.dumps(_most_memory_mb()))
             signal.setitimer(signal.ITIMER_REAL, 0)
 
 
@@ -49,6 +51,18 @@ def _limit_memory(megabytes: int) -> bool:
     except (ValueError, OSError):
         return False
     return True
+
+
+def _most_memory_mb() -> int:
+    """The most memory this process has held at one time (resident memory: what was reserved and never used is not in
+    it). On Linux not from ``ru_maxrss``: there a new program begins with the count of the one that started it, and the
+    API may have held a lot."""
+    if sys.platform == "linux":
+        with open("/proc/self/status") as status:
+            return next(int(line.split()[1]) for line in status if line.startswith("VmHWM:")) // 1024
+    import resource
+
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // (1024 * 1024)  # macOS counts in bytes
 
 
 def _answer(work: bytes) -> bytes:

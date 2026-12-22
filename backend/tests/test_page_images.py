@@ -25,6 +25,7 @@ from app.pdf_process import PdfBusy, in_pdf_process
 from helpers import api_client, heavy_pdf, make_user, owner_client, run_scenario, untitled_pdf
 from test_ownership import _insert_book, _pdf
 from test_pdf_process import (
+    draw_and_keep,
     draw_from_a_broken_disk,
     ended_by_the_system,
     gone,
@@ -493,6 +494,36 @@ def test_a_file_the_server_cannot_read_is_a_fault_of_the_server(monkeypatch, tmp
         assert len(said) == 1 and trouble in said[0].getMessage()
         for private in (path.stem, book.title, str(tmp_path)):
             assert private not in caplog.text, private
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_page_does_not_pay_for_the_memory_of_the_pages_before_it(monkeypatch, tmp_path):
+    """The first page leaves no room for the second one, which is drawn all the same. The third finds no room anywhere:
+    that is its own fault, found out in two tries, and never tried again."""
+
+    async def scenario():
+        from app.api import library
+        from app.main import app
+
+        new_line(monkeypatch)
+        async with await owner_client(app) as api:
+            book = await _book()
+            await book.set({"page_count": 9})
+            pathlib.Path(book.pdf_path).write_bytes(_pages(9))
+            tries = pathlib.Path(book.pdf_path).with_suffix(".tries")
+            monkeypatch.setattr(library, "draw_page", draw_and_keep)
+            for page in (1, 2):
+                answer = await api.get(f"/books/{book.id}/pdf/page/{page}")
+                assert answer.status_code == 200 and answer.content.startswith(b"\x89PNG"), page
+            assert not list(_cache_of(book).glob("*.heavy"))
+            assert len(tries.read_text().split()) == 2
+            for _ in range(2):
+                answer = await api.get(f"/books/{book.id}/pdf/page/3")
+                assert (answer.status_code, answer.json()) == TOO_HEAVY
+            assert [p.name for p in _cache_of(book).glob("*.heavy")] == ["page-3-2.0.heavy"]
+            assert len(tries.read_text().split()) == 4
 
     _run(monkeypatch, tmp_path, scenario)
 
