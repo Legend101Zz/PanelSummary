@@ -84,9 +84,11 @@ export function ContinueNext({
   narrow: boolean;
   onContinue: (continueFrom: string, sectionIds: string[]) => void;
 }) {
-  const [chosen, setChosen] = useState<string[] | null>(null);
+  // the choice belongs to the part it continues: when the page shows a newer part, the next section is chosen again
+  const from = parts.continue_from;
+  const [picked, setPicked] = useState<{ from: string | null; ids: string[] } | null>(null);
   const [choosing, setChoosing] = useState(false);
-  const selected = continueSelection(chosen, parts.remaining);
+  const selected = continueSelection(picked && picked.from === from ? picked.ids : null, parts.remaining);
   const titles = parts.remaining.filter((s) => selected.includes(s.id)).map((s) => s.title);
   const [estimate, setEstimate] = useState<Preflight | null | undefined>(undefined);
   const key = selected.join(",");
@@ -115,7 +117,6 @@ export function ContinueNext({
   const lines = estimate ? preflightLines(estimate) : null;
   const off = selected.length === 0 || pending || held || estimate?.within_limits === false;
   const why = pending ? undefined : selected.length === 0 ? "Choose at least one section." : estimate?.within_limits === false ? estimate.blocking_reasons.join(" ") : undefined;
-  const from = parts.continue_from;
   if (!from) return null;
 
   return (
@@ -132,7 +133,7 @@ export function ContinueNext({
               <li key={s.id}>
                 <Checkbox
                   checked={selected.includes(s.id)}
-                  onChange={() => setChosen(toggleSection(selected, s.id, parts.remaining))}
+                  onChange={() => setPicked({ from, ids: toggleSection(selected, s.id, parts.remaining) })}
                   label={
                     <span className={styles.sectionLabel}>
                       <span>{s.title}</span>

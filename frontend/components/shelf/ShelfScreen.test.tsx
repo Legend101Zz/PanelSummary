@@ -192,6 +192,42 @@ describe("the member's line stays on a phone", () => {
   });
 });
 
+describe("the shelf while it loads says nothing about whose shelf it is", () => {
+  it("its plate is blank: no Made by you (a guest's stand is Public manga), no Public manga, no number; hidden from assistive technology", () => {
+    const html = unescape(renderToStaticMarkup(createElement(ShelfLoading)));
+    expect(html).not.toContain("Made by you");
+    expect(html).not.toContain("Public manga");
+    expect(html).not.toContain("··");
+    const plate = /<div[^>]*class="[^"]*skLabel[^"]*"[^>]*>[\s\S]*?skBlank[\s\S]*?<\/div><\/div>/.exec(html)?.[0] ?? "";
+    expect(plate).toMatch(/^<div[^>]*aria-hidden="true"/);
+    expect(plate).not.toMatch(/<h[1-6]\b/);
+    expect(plate.replace(/<[^>]+>/g, "").trim()).toBe("");
+  });
+  it("the blank holds the width the words had (7.72em of title type and the 12 px gap that followed the number) and their line", () => {
+    const css = readFileSync(new URL("./stand.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/\.skBlank\s*\{[^}]*display:\s*inline-block;[^}]*width:\s*calc\(7\.72em \+ 12px\)/);
+  });
+});
+
+describe("the shelf's skeleton stands where the shelf will (shift-check's shelf:skeleton rows measure it)", () => {
+  const css = readFileSync(new URL("./stand.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const phone = css.slice(css.indexOf("@media (max-width: 820px)"));
+  it("its row is one shelf row of the real stand (--row-h), on a phone too", () => {
+    expect(css).toMatch(/\.skRow\s*\{[^}]*height:\s*var\(--row-h\)/);
+    expect(phone).not.toMatch(/\.skRow\s*\{[^}]*height:/);
+  });
+  it("on a phone its plate shows only for the remembered maker view: the public shelf has none there", () => {
+    expect(phone).toMatch(/\.skLabel\s*\{[^}]*display:\s*none/);
+    expect(phone).toMatch(/:global\(html\[data-view="maker"\]\)\s*\.skLabel\s*\{[^}]*display:\s*block/);
+  });
+  it("on a phone the limits block keeps the maker's two lines, and only a stub for everyone else (the public shelf has no limits line)", () => {
+    const sheet = readFileSync(new URL("./shelf.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const small = sheet.slice(sheet.indexOf("@media (max-width: 820px)"));
+    expect(small).toMatch(/\.head \.limitsSk\s*\{[^}]*height:\s*46\.4px/);
+    expect(small).toMatch(/:global\(html\[data-view="guest"\]\)\s*\.limitsSk,\s*:global\(html\[data-view="member"\]\)\s*\.limitsSk\s*\{[^}]*height:\s*20px/);
+  });
+});
+
 describe("the shelf while it loads shows no maker control", () => {
   it("has no link to /upload and no Add a book: it holds space only, until /auth/me says maker", () => {
     const html = unescape(renderToStaticMarkup(createElement(ShelfLoading)));

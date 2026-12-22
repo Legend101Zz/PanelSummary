@@ -215,8 +215,46 @@ export function cleanSeedEnv(env = process.env) {
   return out;
 }
 
+// Every seed this process has in flight, by process-group id. A seed is in a group of its own, so a script that is killed or stopped would
+// leave it running: the group is ended when this process exits and on SIGINT, SIGTERM and SIGHUP, and `endSeeds()` ends them by hand.
+const liveSeeds = new Map(); // pid -> { ended: boolean, closed: Promise<void> }
+const killSeedGroup = (pid) => {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {}
+};
+const endSeedsNow = () => {
+  for (const [pid, seed] of liveSeeds) {
+    seed.ended = true;
+    killSeedGroup(pid);
+  }
+};
+let guardsOn = false;
+function guardSeeds() {
+  if (guardsOn) return;
+  guardsOn = true;
+  process.on("exit", endSeedsNow);
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+    process.on(signal, () => {
+      endSeedsNow();
+      // a script with a handler of its own keeps its way of ending; without one the signal ends the script as it would have
+      if (process.listenerCount(signal) <= 1) process.exit(code);
+    });
+  }
+}
+
+/** Ends every seed this process has in flight, with everything each started, and resolves when they are gone. The seed in flight fails as "stopped" and is not tried again. */
+export async function endSeeds() {
+  const waits = [...liveSeeds.values()].map((s) => s.closed);
+  endSeedsNow();
+  await Promise.race([Promise.all(waits), new Promise((r) => setTimeout(r, 3000))]);
+}
+
+const STOPPED = "the seed was stopped";
+
 /** One try of the seed, in a process group of its own so that a hung seed is killed with everything it started. Resolves to null, or to why it failed. */
 function seedOnce(root, args, env, limitMs) {
+  guardSeeds();
   return new Promise((resolve) => {
     const child = spawn(join(root, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(root, "storage"), ...args], {
       cwd: root,
@@ -224,6 +262,9 @@ function seedOnce(root, args, env, limitMs) {
       stdio: ["ignore", "ignore", "pipe"],
       detached: true,
     });
+    const seed = { ended: false, closed: null };
+    seed.closed = new Promise((r) => child.once("close", r));
+    if (child.pid) liveSeeds.set(child.pid, seed);
     let err = "";
     let timedOut = false;
     child.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
@@ -235,13 +276,18 @@ function seedOnce(root, args, env, limitMs) {
         child.kill("SIGKILL");
       }
     }, limitMs);
-    child.on("error", (e) => {
+    const forget = () => {
       clearTimeout(timer);
+      if (child.pid) liveSeeds.delete(child.pid);
+    };
+    child.on("error", (e) => {
+      forget();
       resolve(`could not start: ${e.message}`);
     });
     child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      if (timedOut) resolve(`no answer in ${Math.round(limitMs / 1000)} s (killed)`);
+      forget();
+      if (seed.ended) resolve(STOPPED);
+      else if (timedOut) resolve(`no answer in ${Math.round(limitMs / 1000)} s (killed)`);
       else if (code === 0) resolve(null);
       else resolve(`${signal ? `signal ${signal}` : `exit ${code}`}: ${err.trim().split("\n").slice(-2).join(" ").slice(0, 300)}`);
     });
@@ -260,8 +306,31 @@ export async function seedFixture(root, args, { label = args.filter((a) => !a.st
   const started = Date.now();
   const first = await seedOnce(root, args, seedEnv, limitMs);
   if (first === null) return (Date.now() - started) / 1000;
+  if (first === STOPPED) throw new Error(`the seed (${label}) was stopped`);
   log(`seed (${label}) failed: ${first}; trying once more`);
   const second = await seedOnce(root, args, seedEnv, limitMs);
   if (second === null) return (Date.now() - started) / 1000;
+  if (second === STOPPED) throw new Error(`the seed (${label}) was stopped`);
   throw new Error(`the seed (${label}) failed twice: first ${first}; then ${second}`);
+}
+
+// ---------------------------------------------------------------------------- console errors in a result line
+/** The longest console error the look scripts print. */
+export const CONSOLE_ERROR_LIMIT = 2000;
+
+/** One console error or page error as text: whole, up to 2000 characters, and a note when it was cut (so a hydration error keeps the attribute's name). */
+export function errorText(e, limit = CONSOLE_ERROR_LIMIT) {
+  const text = String(e);
+  return text.length <= limit ? text : `${text.slice(0, limit)} ... (${text.length - limit} more characters not shown)`;
+}
+
+/**
+ * The errors of a page for the end of a check's message, each on its own lines and indented (so no result line is mistaken for one):
+ * "" when there are none, else a newline and the first `max` errors, then a count of the rest.
+ */
+export function errorBlock(errors, max = 5) {
+  if (!errors.length) return "";
+  const lines = errors.slice(0, max).flatMap((e, i) => errorText(e).split("\n").map((l, j) => `${j === 0 ? `    ${i + 1}) ` : "       "}${l}`));
+  if (errors.length > max) lines.push(`    ${errors.length - max} more console errors`);
+  return `\n${lines.join("\n")}`;
 }

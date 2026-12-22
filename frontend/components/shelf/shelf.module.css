@@ -149,6 +149,9 @@
   .head .soonLine { order: 3; flex: 1 1 100%; font-size: 16px; padding-bottom: 10px; }
   .head .limitsLine { order: 3; flex: 1 1 100%; padding-bottom: 10px; }
   .head .limitsSk { order: 3; flex: 1 1 100%; height: 46.4px; margin-bottom: 10px; }
+  /* a guest's and a member's public shelf has no limits line on a phone (just the title): its skeleton keeps only a stub of it, so the first plank
+     stands within 24 px of where it will (shift-check shelf:skeleton). The maker's skeleton keeps the full two lines above. */
+  :global(html[data-view="guest"]) .limitsSk, :global(html[data-view="member"]) .limitsSk { height: 20px; }
   .head .addButton { min-height: 44px; padding: 0 14px; font-size: 16px; box-shadow: 3px 3px 0 var(--app-shadow); }
   .head .addRoom { width: 144.2px; }
   :global(html[data-view="maker"]) .addRoom { min-height: 44px; }

@@ -1,8 +1,12 @@
 // The pure parts of the look scripts' running (scripts/look/lib.mjs): which checks may run together, how a check's output is read,
 // the order of results that were measured side by side, and the line that stops a seed aimed at the wrong stack.
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error a plain .mjs module, not typed
-import { finalOf, nextStep, orderedPool, parseJobs, readResult, seedTargetProblem, summarize, summaryLine } from "../../scripts/look/lib.mjs";
+import { SHIFT_PAGES, bookHeightVerdict, endGroup, finalOf, firstFailLine, nextStep, orderedPool, parseJobs, readResult, rerunPassLines, seedTargetProblem, skeletonVerdict, stateAfter, summarize, summaryLine } from "../../scripts/look/lib.mjs";
 
 const check = (name: string, seed = "done", exclusive = false) => ({ name, seed, exclusive });
 
@@ -20,6 +24,81 @@ describe("seedTargetProblem", () => {
   });
   it("lets another API seed when it is told its database", () => {
     expect(seedTargetProblem({ LOOK_API: "http://localhost:8010", SEED_MONGODB_URL: "mongodb://127.0.0.1:27019" })).toBeNull();
+    expect(seedTargetProblem({ LOOK_API: "http://localhost:8000", SEED_MONGODB_URL: "mongodb://127.0.0.1:27018" })).toBeNull();
+  });
+  it("stops the API of one stack with the database of the other, both ways, with one line that names both", () => {
+    const first = seedTargetProblem({ SEED_MONGODB_URL: "mongodb://127.0.0.1:27019" }); // LOOK_API not set is the first stack's
+    expect(first).toMatch(/http:\/\/localhost:8000/);
+    expect(first).toMatch(/27019/);
+    expect(first).not.toMatch(/\n/);
+    expect(seedTargetProblem({ LOOK_API: "http://localhost:8000", SEED_MONGODB_URL: "mongodb://127.0.0.1:27019" })).toBe(first);
+    const second = seedTargetProblem({ LOOK_API: "http://localhost:8010", SEED_MONGODB_URL: "mongodb://127.0.0.1:27018" });
+    expect(second).toMatch(/http:\/\/localhost:8010/);
+    expect(second).toMatch(/27018/);
+  });
+  it("knows a stack's database however its address is written", () => {
+    for (const url of ["mongodb://localhost:27019", "mongodb://127.0.0.1:27019/", "mongodb://127.0.0.1:27019/?directConnection=true"])
+      expect(seedTargetProblem({ LOOK_API: "http://localhost:8000", SEED_MONGODB_URL: url })).not.toBeNull();
+  });
+  it("leaves a database that is neither stack's to the seed, which has its own list", () => {
+    expect(seedTargetProblem({ LOOK_API: "http://localhost:8010", SEED_MONGODB_URL: "mongodb://127.0.0.1:27028" })).toBeNull();
+  });
+});
+
+describe("bookHeightVerdict (shift-check: a row's two loads must each have what the row measures)", () => {
+  const load = (gap: number | null, move?: number) => ({ gap, gen: move === undefined ? null : { first: 120, move } });
+  const row = { gapMax: 24, genMax: 8 };
+  it("passes when both loads found a .top with little empty space under it", () => {
+    const v = bookHeightVerdict([load(4), load(10)], { ...row, state: "partial", who: "owner" });
+    expect(v).toMatchObject({ gap: 10, gapMissing: false, gapBad: false, genBad: false });
+  });
+  it("fails when EITHER load found no .top, not only when both did", () => {
+    for (const loads of [[load(4), load(null)], [load(null), load(4)], [load(null), load(null)]]) {
+      const v = bookHeightVerdict(loads, { ...row, state: "partial", who: "guest" });
+      expect(v.gapMissing).toBe(true);
+      expect(v.gapBad).toBe(true);
+    }
+  });
+  it("lets the private book's not-found screen for a guest and a member have no .top, and not the owner's", () => {
+    expect(bookHeightVerdict([load(null), load(null)], { ...row, state: "private", who: "member" }).gapBad).toBe(false);
+    expect(bookHeightVerdict([load(null), load(null)], { ...row, state: "private", who: "owner" }).gapBad).toBe(true);
+  });
+  it("fails the owner's not-drawn row when EITHER load drew no Generate manga; other rows do not need it", () => {
+    for (const loads of [[load(4, 0), load(4)], [load(4), load(4, 0)], [load(4), load(4)]]) {
+      const v = bookHeightVerdict(loads, { ...row, state: "not-drawn", who: "owner" });
+      expect(v.genMissing).toBe(true);
+      expect(v.genBad).toBe(true);
+    }
+    expect(bookHeightVerdict([load(4, 0), load(4, 2)], { ...row, state: "not-drawn", who: "owner" })).toMatchObject({ genMove: 2, genBad: false });
+    expect(bookHeightVerdict([load(4), load(4)], { ...row, state: "not-drawn", who: "guest" }).genBad).toBe(false);
+  });
+  it("judges the worse of the two loads", () => {
+    expect(bookHeightVerdict([load(4), load(30)], { ...row, state: "partial", who: "owner" })).toMatchObject({ gap: 30, gapBad: true });
+    expect(bookHeightVerdict([load(4, 9), load(4, 0)], { ...row, state: "not-drawn", who: "owner" })).toMatchObject({ genMove: 9, genBad: true });
+  });
+});
+
+describe("skeletonVerdict (a skeleton against the page it stands for)", () => {
+  it("passes within the limit, either way", () => {
+    expect(skeletonVerdict({ skeleton: 424, real: 400 }, 24)).toMatchObject({ ok: true, diff: 24 });
+    expect(skeletonVerdict({ skeleton: 376, real: 400 }, 24)).toMatchObject({ ok: true, diff: -24 });
+  });
+  it("fails past the limit", () => {
+    expect(skeletonVerdict({ skeleton: 425, real: 400 }, 24)).toMatchObject({ ok: false, diff: 25 });
+    expect(skeletonVerdict({ skeleton: 44, real: 856 }, 24).ok).toBe(false);
+  });
+  it("fails when either was not found", () => {
+    expect(skeletonVerdict({ skeleton: null, real: 400 }, 24)).toMatchObject({ ok: false, missing: "skeleton" });
+    expect(skeletonVerdict({ skeleton: 400, real: null }, 24)).toMatchObject({ ok: false, missing: "page" });
+  });
+});
+
+describe("run-set's list", () => {
+  it("measures layout shift on every page shift-check knows: `shift` the book page, `shift-pages` all the others", () => {
+    const root = resolve(__dirname, "../..");
+    const names = execFileSync(process.execPath, ["scripts/look/run-set.mjs", "--only", "list"], { cwd: root, encoding: "utf8" }).trim().split("\n");
+    expect(names.slice(0, 2)).toEqual(["shift", "shift-pages"]);
+    expect(SHIFT_PAGES).toEqual(["shelf", "welcome", "book", "reader", "upload", "settings", "404"]);
   });
 });
 
@@ -186,5 +265,117 @@ describe("summary", () => {
     expect(summarize([entry("shots", "PASS", 5, 0, 1), hard]).pass).toBe(false);
     expect(summarize([entry("shots", "FAIL", 5, 1, 1, { why: "x" })]).pass).toBe(false);
     expect(summarize([]).pass).toBe(false);
+  });
+});
+
+describe("a console error printed on its own lines", () => {
+  it("counts as one FAIL, and its indented lines are not read as results", () => {
+    const text = "ok   one\nFAIL 390-light: no console errors\n    1) A tree hydrated but some attributes\n       FAIL ok PASS inside the text\nSOME CHECKS FAILED\n";
+    expect(readResult(text, 1)).toMatchObject({ result: "FAIL", passed: 1, failed: 1 });
+    expect(firstFailLine(text, "x")).toBe("FAIL 390-light: no console errors");
+  });
+});
+
+describe("firstFailLine", () => {
+  it("takes the first FAIL line of a check's output, cut at 300 characters", () => {
+    expect(firstFailLine("ok   a\nFAIL b: the title is wrong\nFAIL c\nSOME CHECKS FAILED\n", "x")).toBe("FAIL b: the title is wrong");
+    expect(firstFailLine(`FAIL ${"y".repeat(500)}`, "x")).toHaveLength(300);
+  });
+  it("falls back to the first line that names an error, then to the reason", () => {
+    expect(firstFailLine("ok a\nbrowserContext.newPage: Target page, context or browser has been closed\n", "no result line")).toMatch(/^browserContext\.newPage/);
+    expect(firstFailLine("Error: boom\n   at x", "no result line")).toBe("Error: boom");
+    expect(firstFailLine("nothing useful\n", "no result line")).toBe("no result line");
+  });
+});
+
+describe("rerunPassLines", () => {
+  const entry = (name: string, result: string, extra = {}) => ({ name, result, passed: 1, failed: result === "PASS" ? 0 : 1, seconds: 1, why: "", ...extra });
+  it("says none when no check needed its lone rerun", () => {
+    expect(rerunPassLines([entry("shots", "PASS"), entry("reader", "PASS")])).toEqual(["rerun-passes: none"]);
+    expect(rerunPassLines([])).toEqual(["rerun-passes: none"]);
+  });
+  it("names each check that failed beside others and passed alone, with its first FAIL line underneath", () => {
+    const flaky = entry("shots", "FAIL", { firstFail: "FAIL 390-light: console error: hydration", again: entry("shots", "PASS") });
+    const flaky2 = entry("errors", "FAIL", { why: "no result line", again: entry("errors", "PASS") });
+    const lines = rerunPassLines([entry("shift", "PASS"), flaky, flaky2]);
+    expect(lines).toEqual(["rerun-passes: shots, errors", "  shots: FAIL 390-light: console error: hydration", "  errors: no result line"]);
+  });
+  it("leaves out a check that failed alone as well (that one is a plain FAIL)", () => {
+    const hard = entry("reader", "FAIL", { why: "x", again: entry("reader", "FAIL", { why: "x" }) });
+    expect(rerunPassLines([hard])).toEqual(["rerun-passes: none"]);
+  });
+  it("cuts a long first FAIL line at 300 characters", () => {
+    const flaky = entry("shots", "FAIL", { firstFail: "z".repeat(900), again: entry("shots", "PASS") });
+    expect(rerunPassLines([flaky])[1]).toBe(`  shots: ${"z".repeat(300)}`);
+  });
+  it("is part of the summary, apart from its lines, and does not change the verdict", () => {
+    const flaky = entry("shots", "FAIL", { firstFail: "FAIL a", again: entry("shots", "PASS") });
+    const s = summarize([entry("reader", "PASS"), flaky]);
+    expect(s.pass).toBe(true);
+    expect(s.rerunPasses).toEqual(["rerun-passes: shots", "  shots: FAIL a"]);
+    expect(summarize([entry("reader", "PASS")]).rerunPasses).toEqual(["rerun-passes: none"]);
+  });
+});
+
+describe("stateAfter", () => {
+  it("a check that leaves a state, and passed, leaves it", () => {
+    expect(stateAfter({ name: "shift", leaves: "done" }, "PASS", null)).toBe("done");
+  });
+  it("a check that leaves a state but failed or was killed leaves the state unknown, so the next check and the end reseed", () => {
+    expect(stateAfter({ name: "shift", leaves: "done" }, "FAIL", "done")).toBeNull();
+    expect(stateAfter({ name: "shift", leaves: "done" }, "FAIL", null)).toBeNull();
+  });
+  it("a check that leaves nothing in particular keeps the state as it was", () => {
+    expect(stateAfter({ name: "shots" }, "PASS", "done")).toBe("done");
+    expect(stateAfter({ name: "shots" }, "FAIL", "done")).toBe("done");
+    expect(stateAfter({ name: "shots" }, "PASS", null)).toBeNull();
+  });
+});
+
+describe("endGroup", { timeout: 30_000 }, () => {
+  const root = mkdtempSync(join(tmpdir(), "look-endgroup-"));
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const until = async (fn: () => boolean) => {
+    for (let i = 0; i < 100 && !fn(); i++) await wait(50);
+  };
+  it("asks first, so the child can end what it started, and does not kill when it answers", async () => {
+    const mark = join(root, "asked");
+    const child = spawn("sh", ["-c", `trap 'echo asked > "${mark}"; exit 0' TERM; while :; do sleep 0.1; done`], { detached: true, stdio: "ignore" });
+    await until(() => child.pid !== undefined);
+    await wait(300); // the trap is set
+    const started = Date.now();
+    await endGroup(child, 5000);
+    expect(existsSync(mark)).toBe(true);
+    expect(readFileSync(mark, "utf8")).toBe("asked\n");
+    expect(Date.now() - started).toBeLessThan(4000);
+    expect(alive(child.pid as number)).toBe(false);
+  });
+  it("kills the whole group after the grace when the child ignores the request", async () => {
+    const pids = join(root, "pids");
+    const child = spawn("sh", ["-c", `trap '' TERM; sleep 60 & echo $! > "${pids}"; wait`], { detached: true, stdio: "ignore" });
+    await until(() => existsSync(pids));
+    await wait(200);
+    const sleeper = Number(readFileSync(pids, "utf8").trim());
+    expect(alive(sleeper)).toBe(true);
+    await endGroup(child, 400);
+    await until(() => !alive(sleeper));
+    expect(alive(sleeper)).toBe(false);
+    expect(alive(child.pid as number)).toBe(false);
+  });
+  it("does nothing to a child that has already ended", async () => {
+    const child = spawn("sh", ["-c", "exit 0"], { detached: true, stdio: "ignore" });
+    await new Promise((r) => child.once("close", r));
+    await endGroup(child, 100);
+  });
+  it("tidies up", () => {
+    rmSync(root, { recursive: true, force: true });
   });
 });

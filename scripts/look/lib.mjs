@@ -1,19 +1,60 @@
 // The pure parts of the look scripts' running: no browser, no seed, no file here, so each can be tested alone
 // (frontend/scripts/look-lib.test.ts). Used by shift-check.mjs, run-set.mjs and kit.mjs.
 
+// ---------------------------------------------------------------------------- shift-check
+/** The pages shift-check.mjs measures (its --pages). run-set.mjs measures them in two checks: `shift` the book page, `shift-pages` the others. */
+export const SHIFT_PAGES = ["shelf", "welcome", "book", "reader", "upload", "settings", "404"];
+
+/**
+ * The book page's own height in one row of shift-check, from the row's two measured loads ({ gap, gen } each: gap is null when the load
+ * found no .top, gen is null when it never drew "Generate manga"). Each load must have what the row measures: a row fails when EITHER load
+ * lacks it, not only when both do. Only the private book's rows for a guest and a member (the not-found screen) may have no .top; only the
+ * owner's not-drawn row needs "Generate manga". The worse load counts. Returns { gap, genMove, gapMissing, genMissing, gapBad, genBad }.
+ */
+export function bookHeightVerdict(loads, { state, who, gapMax, genMax }) {
+  const known = (x) => x !== null && x !== undefined;
+  const gaps = loads.map((l) => l.gap).filter(known);
+  const moves = loads.map((l) => l.gen?.move).filter(known);
+  const gap = gaps.length ? Math.max(...gaps) : null;
+  const genMove = moves.length ? Math.max(...moves) : null;
+  const gapMissing = !(state === "private" && who !== "owner") && gaps.length < loads.length;
+  const genMissing = state === "not-drawn" && who === "owner" && moves.length < loads.length;
+  return { gap, genMove, gapMissing, genMissing, gapBad: gapMissing || (gap !== null && gap > gapMax), genBad: genMissing || (genMove !== null && genMove > genMax) };
+}
+
+/** A skeleton against the page it stands for, in px ({ skeleton, real }, null when not found). Returns { ok, diff, missing: null | "skeleton" | "page" }. */
+export function skeletonVerdict({ skeleton, real }, limit) {
+  const missing = skeleton === null || skeleton === undefined ? "skeleton" : real === null || real === undefined ? "page" : null;
+  const diff = missing ? null : skeleton - real;
+  return { ok: !missing && Math.abs(diff) <= limit, diff, missing };
+}
+
 // ---------------------------------------------------------------------------- the second stack
 /** The API of the first stack. A script that seeds against any other API must be told which database that API uses. */
 export const FIRST_API = "http://localhost:8000";
+/** The two stacks that run side by side (README.md, "A second stack"): each one's API and the port of its own MongoDB. */
+const STACKS = [
+  { api: FIRST_API, mongo: "27018" },
+  { api: "http://localhost:8010", mongo: "27019" },
+];
 
 /**
- * One plain line when a script that would seed is aimed at another stack than the first and has not been told that stack's database
- * (SEED_MONGODB_URL): the seed would then write the first stack's data. Null when it is safe to seed. Decided from the
- * environment alone, before any database is touched.
+ * One plain line when a script that would seed is not aimed at one stack: another API than the first with no database named
+ * (SEED_MONGODB_URL: the seed would then write the first stack's data), or a database that belongs to another stack than the API (a
+ * SEED_MONGODB_URL left over in the shell: the seed would write the other stack's data, under a run that may be going on there). Null when
+ * it is safe to seed. Decided from the environment alone, before any database is touched.
  */
 export function seedTargetProblem(env) {
   const api = (env.LOOK_API ?? FIRST_API).replace(/\/+$/, "");
-  if (api === FIRST_API || (env.SEED_MONGODB_URL ?? "") !== "") return null;
-  return `look: LOOK_API is ${api}, not ${FIRST_API}, and SEED_MONGODB_URL is not set: a seed would overwrite the first stack's data. Set SEED_MONGODB_URL (the second stack: mongodb://127.0.0.1:27019) and run again. Nothing was seeded.`;
+  const database = env.SEED_MONGODB_URL ?? "";
+  if (database === "") {
+    if (api === FIRST_API) return null;
+    return `look: LOOK_API is ${api}, not ${FIRST_API}, and SEED_MONGODB_URL is not set: a seed would overwrite the first stack's data. Set SEED_MONGODB_URL (the second stack: mongodb://127.0.0.1:27019) and run again. Nothing was seeded.`;
+  }
+  const port = /^mongodb:\/\/[^/?]*:(\d+)/.exec(database)?.[1];
+  const owner = STACKS.find((s) => s.mongo === port);
+  if (!owner || owner.api === api) return null;
+  return `look: LOOK_API is ${api}, but SEED_MONGODB_URL names port ${port}, the database of the stack at ${owner.api}: a seed would overwrite that stack's data. Set both for the same stack and run again. Nothing was seeded.`;
 }
 
 // ---------------------------------------------------------------------------- running things side by side
@@ -136,6 +177,61 @@ export function summaryLine(entry) {
   return `${base} (${entry.why || "failed"}) | run again alone: ${a.result} ${a.passed} passed ${a.failed} failed ${seconds(a)}${a.result === "FAIL" && a.why ? ` (${a.why})` : ""}`;
 }
 
+/** The first line of a failed check's output that says why: a FAIL line, else a line that names an error (`Error: ...`, `browserContext.newPage: ...`), else `why`. Cut at 300 characters. */
+export function firstFailLine(text, why = "", limit = 300) {
+  const lines = String(text).split("\n").map((l) => l.replace(/\s+$/, ""));
+  const line = lines.find((l) => /^FAIL\b/.test(l)) ?? lines.find((l) => /^\S*(Error|Exception)\b|^[\w$]+\.[\w$]+: /.test(l)) ?? why;
+  return String(line).slice(0, limit);
+}
+
+/**
+ * The line, always printed directly before the last line of a run: the checks that failed beside others and passed when run alone
+ * (`rerun-passes: shots, errors`, or `rerun-passes: none`), each with its first FAIL line underneath (cut at 300 characters).
+ * Such a check does not fail the run, but it is a finding to look into: something in it depends on the load.
+ */
+export function rerunPassLines(entries) {
+  const flaky = entries.filter((e) => e.again && e.again.result === "PASS");
+  if (!flaky.length) return ["rerun-passes: none"];
+  return [`rerun-passes: ${flaky.map((e) => e.name).join(", ")}`, ...flaky.map((e) => `  ${e.name}: ${String(e.firstFail || e.why || "failed").slice(0, 300)}`)];
+}
+
+/** The state the database is in after a check ended: what the check leaves, but only when it passed; unknown (null) when it did not. */
+export function stateAfter(check, result, before) {
+  if (check.leaves) return result === "PASS" ? check.leaves : null;
+  return before;
+}
+
+/**
+ * Ends a check's process group the polite way first: SIGTERM, so the script can end what it started (a seed in its own group), then
+ * SIGKILL for whatever is left after `graceMs`. Only the group of a child this script started. Resolves when that is done.
+ */
+export async function endGroup(child, graceMs = 3000) {
+  const send = (signal) => {
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      try {
+        child.kill(signal);
+      } catch {}
+    }
+  };
+  const over = () => child.exitCode !== null || child.signalCode !== null;
+  if (over()) return;
+  send("SIGTERM");
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, graceMs);
+    child.once("close", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    if (over()) {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
+  send("SIGKILL"); // whatever of the group is left (a no-op when the group is gone)
+}
+
 /** The whole summary: a line per check in the order of `entries`, the reruns listed, and the verdict. */
 export function summarize(entries) {
   const lines = entries.map(summaryLine);
@@ -143,5 +239,5 @@ export function summarize(entries) {
   if (reruns.length)
     lines.push(`run again alone (${reruns.length}): ${reruns.map((e) => `${e.name} (${e.result} with others, ${e.again.result} alone)`).join(", ")}`);
   const pass = entries.length > 0 && entries.every((e) => finalOf(e).result === "PASS");
-  return { lines, pass };
+  return { lines, pass, rerunPasses: rerunPassLines(entries) };
 }

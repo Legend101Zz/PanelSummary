@@ -219,6 +219,7 @@ def test_insert_into_a_launch_t5_database_writes_no_token_file(seed, monkeypatch
     from test_preflight import MONGO_URL
 
     db_name = f"launch_t5_{uuid.uuid4().hex[:8]}"
+    monkeypatch.setattr(seed, "SHARED_TEST_URL", "")  # this test runs against the test MongoDB on purpose; the rule itself is tested by address below
     try:
         target = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=False)
         capsys.readouterr()
@@ -263,6 +264,13 @@ def test_insert_still_refuses_any_other_database(seed, monkeypatch, tmp_path):
         ("mongodb://127.0.0.1:27020", "launch_t5_x", True),  # the private launch database stays
         ("mongodb://127.0.0.1:27018", "launch_t5_x", False),
         ("mongodb://localhost:27020", "launch_t5_x", False),
+        ("mongodb://127.0.0.1:27020,evil.example:27017", "launch_t5_x", False),  # a second host after the port
+        ("mongodb://127.0.0.1:1@evil.example:27017", "launch_t5_x", False),  # "127.0.0.1:1" is a user name here
+        ("mongodb://127.0.0.1:27028", "launch_t5_x", False),  # the shared test MongoDB is never wiped
+        ("mongodb://127.0.0.1:27028/", "launch_t5_x", False),
+        ("mongodb://127.0.0.1:27020/", "launch_t5_x", True),  # a trailing slash is used today
+        ("mongodb://127.0.0.1:", "launch_t5_x", False),
+        ("mongodb://127.0.0.1:27020/admin", "launch_t5_x", False),
         ("", "ps_frontend_fixture", False),
     ],
 )

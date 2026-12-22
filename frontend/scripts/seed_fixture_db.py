@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -39,6 +40,7 @@ from pathlib import Path
 # The two stacks a fixture seed may fill, by exact address (the second is the other worktree's stack). Not a pattern.
 FIXTURE_URLS = ("mongodb://127.0.0.1:27018", "mongodb://127.0.0.1:27019")
 FIXTURE_DB = "ps_frontend_fixture"
+SHARED_TEST_URL = "mongodb://127.0.0.1:27028"  # the shared test MongoDB: never wiped by a seed
 REPO = Path(__file__).resolve().parents[2]
 BACKEND = REPO / "backend"
 SESSIONS_FILE = REPO / ".dev" / "fixture-sessions.json"
@@ -179,12 +181,14 @@ def target_allowed(url: str, name: str) -> bool:
     """Whether a seed may wipe and fill this database. Decided from the two strings alone, before any connection.
 
     Allowed: the fixture database on one of the two exact fixture addresses (a trailing slash does not matter), or a database
-    named launch_t5* on a 127.0.0.1 address that is not the first stack's. `localhost`, another host, another port, a user
-    in the address or any other database name is refused."""
+    named launch_t5* on exactly mongodb://127.0.0.1:<port> (digits only) that is not the first stack's and not the shared test
+    MongoDB (27028). `localhost`, another host, a second host, a user in the address, a path or any other database name is refused."""
     bare = url.rstrip("/")
     if name == FIXTURE_DB and bare in FIXTURE_URLS:
         return True
-    return bare.startswith("mongodb://127.0.0.1:") and bare != FIXTURE_URLS[0] and name.startswith("launch_t5")
+    if not name.startswith("launch_t5") or not re.fullmatch(r"mongodb://127\.0\.0\.1:\d+", bare):
+        return False
+    return bare != FIXTURE_URLS[0] and bare != SHARED_TEST_URL
 
 
 def insert(payload: dict) -> None:

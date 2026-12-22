@@ -2,6 +2,7 @@
 // server refused the request. No React, no DOM, no fetch: the page passes in what it can ask, so every outcome is tested here.
 import { PAID_LINE_MS } from "../ui/paidGuard";
 import { ApiError, isActive, type EditionDetail, type EditionStatus } from "../../lib/api";
+import type { PhoneBarKind } from "./phoneBar";
 import { START_BAR_FOUND, START_BAR_LOADING, START_BAR_NONE, START_BAR_UNSURE, START_FOUND, START_LOADING, START_NONE, START_UNSURE } from "../../lib/words";
 
 /** The paid buttons of the book page. Retry and Resume send the same request; the page words them differently. */
@@ -120,6 +121,13 @@ export function startedSince(before: Extract<Before, { mode: "same" }>, after: {
   return after.job_id !== before.jobId || (isActive(after.status) && !isActive(before.status));
 }
 
+/**
+ * The same edition is no longer where it was at the press: a run was made or is going, or its status changed without one (the plan was
+ * stopped, by a Stop that got no answer or in another tab, so nothing started and nothing can). Both answer what the check asks, and
+ * the page shows the edition as it is now.
+ */
+export const movedOn = (before: Extract<Before, { mode: "same" }>, after: { status: EditionStatus; job_id: string | null }): boolean => startedSince(before, after) || after.status !== before.status;
+
 export interface LookDeps extends FlowDeps {
   list: () => Promise<readonly { id: string }[]>;
 }
@@ -145,7 +153,7 @@ export async function lookOnce(c: Looking, d: LookDeps): Promise<LookOutcome> {
       return d.stale() ? { kind: "stale" } : { kind: "no-answer" };
     }
     if (d.stale()) return { kind: "stale" };
-    if (startedSince(before, edition)) {
+    if (movedOn(before, edition)) {
       d.apply(edition);
       return { kind: "found-loaded", editionId: before.editionId };
     }
@@ -185,17 +193,23 @@ export type StartCheck =
   /** Two looks found nothing. The buttons are on again; the page still looks now and then, so a run that was being made is not left unreported. */
   | { id: number; kind: PaidKind; phase: "none"; before: Before };
 
+/** The refusal to show: the server's answer, and for Continue whether the page now shows the newer part it was behind on. */
+export type Refusal = { status: number; reason: string; newerShown?: boolean };
+
 /** A refused press, after the page read once whether a run is going (settleRefusal). */
-export type PressOutcome = StartOutcome | { kind: "running"; editionId: string; loaded: boolean } | { kind: "unsure" };
+export type PressOutcome = Exclude<StartOutcome, { kind: "refused" }> | ({ kind: "refused" } & Refusal) | { kind: "running"; editionId: string; loaded: boolean } | { kind: "unsure" };
 
 /**
  * What the page does with the outcome of a press: the refusal to show (the server's words), and the check to keep (undefined: leave
- * the check as it is; null: none). A refusal says only that THIS press started nothing, so it never ends a check an earlier press left open.
+ * the check as it is; null: none). A refusal says only that THIS press started nothing, so it never ends a check an earlier press left
+ * open, unless the newer part that check looks for came on the page with it.
  */
-export function afterStart(outcome: PressOutcome, kind: PaidKind, before: Before, id: number): { refusal: { status: number; reason: string } | null; check: StartCheck | null | undefined } {
+export function afterStart(outcome: PressOutcome, kind: PaidKind, before: Before, id: number): { refusal: Refusal | null; check: StartCheck | null | undefined } {
   switch (outcome.kind) {
-    case "refused":
-      return { refusal: { status: outcome.status, reason: outcome.reason }, check: undefined };
+    case "refused": {
+      const { kind: _refused, ...refusal } = outcome;
+      return { refusal, check: refusal.newerShown ? null : undefined };
+    }
     case "loaded":
       return { refusal: null, check: null };
     case "running":
@@ -210,21 +224,28 @@ export function afterStart(outcome: PressOutcome, kind: PaidKind, before: Before
   }
 }
 
-export type RefusalOutcome = { kind: "refusal" } | { kind: "running"; editionId: string; loaded: boolean } | { kind: "unsure" } | { kind: "stale" };
+export type RefusalOutcome = { kind: "refusal"; newerShown?: boolean } | { kind: "running"; editionId: string; loaded: boolean } | { kind: "unsure" } | { kind: "stale" };
 
 /**
  * A 409 can mean that a run is already going (a late run from an earlier press, another tab). Before the page says the press failed, it
- * reads once: a run found is drawn and the refusal is dropped; a read that answers and finds nothing leaves the refusal. Another refusal
+ * reads once: a run found is drawn and the refusal is dropped (so is it when the plan was stopped meanwhile: the page then shows that);
+ * a read that answers and finds nothing leaves the refusal, and the page shows what was read. Another refusal
  * proves nothing about a run and asks nothing. A read that does not answer is "cannot tell" (unsure): a run may be going, so the page
  * looks, as after no answer, and does not state the refusal.
+ *
+ * Continue is refused with a 409 when the book has a newer part than the page shows. (A run that is going or waiting is not refused: the
+ * server answers with that run.) So its refusal always stands, whatever the read says, and the page shows the newest part when it could read it.
  */
 export async function settleRefusal(status: number, before: Before, d: LookDeps): Promise<RefusalOutcome> {
   if (status !== 409) return { kind: "refusal" };
-  const seen = await lookOnce({ before, looks: 0 }, d);
+  let read: EditionDetail | null = null;
+  const seen = await lookOnce({ before, looks: 0 }, { ...d, fetch: async (id) => (read = await d.fetch(id)) });
   if (seen.kind === "stale") return { kind: "stale" };
+  if (before.mode === "new" && before.newest !== null) return { kind: "refusal", newerShown: seen.kind === "found-loaded" };
   if (seen.kind === "found-loaded") return { kind: "running", editionId: seen.editionId, loaded: true };
   if (seen.kind === "found-not-loaded") return { kind: "running", editionId: seen.editionId, loaded: false };
   if (seen.kind === "no-answer") return { kind: "unsure" };
+  if (read) d.apply(read);
   return { kind: "refusal" };
 }
 
@@ -270,7 +291,7 @@ export function settledBy(c: StartCheck | null, edition: { id: string; status: E
   if (!c || !edition) return false;
   if (c.phase === "loading") return (c.kind === "generate" || c.kind === "continue" || c.kind === "found") && edition.id === c.editionId;
   if (c.before.mode === "new") return edition.id !== c.before.newest;
-  return edition.id === c.before.editionId && startedSince(c.before, edition);
+  return edition.id === c.before.editionId && movedOn(c.before, edition);
 }
 
 /**
@@ -317,10 +338,11 @@ export const RESULT_LINE_MS = PAID_LINE_MS;
 
 /**
  * Whether the bar's result line is up: it is armed (6 s from the look's end; the page disarms it when the choice changes) and
- * nothing has happened since: no press is out, none was refused, and Generate is not off for a reason of its own, which the live
- * total above it says and the line would cover.
+ * nothing has happened since: no press is out and none was refused. In the bar with Generate manga, that button must also not be off for a
+ * reason of its own, which the live total above it says and the line would cover (the bar with Draw the pages has neither).
  */
-export const barResultUp = (o: { armed: boolean; sending: PaidKind | null; refusal: boolean; generateOff: boolean }): boolean => o.armed && o.sending === null && !o.refusal && !o.generateOff;
+export const barResultUp = (o: { kind: PhoneBarKind; armed: boolean; sending: PaidKind | null; refusal: boolean; generateOff: boolean }): boolean =>
+  o.armed && o.sending === null && !o.refusal && !(o.kind === "generate" && o.generateOff);
 
 /** What the check's live region says: its words, unless a refusal is on the screen in their place (the old sentence is not read out again). */
 export const saidByCheck = (note: StartNote | null, refusalOnScreen: boolean): string | null => (refusalOnScreen ? null : (note?.text ?? null));

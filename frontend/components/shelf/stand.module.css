@@ -194,6 +194,9 @@
 }
 
 /* ---- the loading skeleton (B12): flat blocks with a sheen, the shelf's widths stepping down in height ---- */
+/* the blank plate: the width "·· Made by you" had (the type of the number and the title, 7.72em, and the 12 px gap between them), on the title's line.
+   It sits in the real plate row (.labelWrap), so the plank under the skeleton is where the shelf's first plank will be (shift-check: shelf:skeleton) */
+.skBlank { display: inline-block; width: calc(7.72em + 12px); }
 .skRow {
   display: flex;
   align-items: flex-end;
@@ -237,6 +240,9 @@
   .labelWrap > * { font-size: 18px !important; }
   /* the public shelf: its h1 says "Public manga" right above, so on a phone the plate stays out (the section keeps its name through aria-labelledby) */
   .stand[data-plate="wide"] .labelWrap { display: none; }
+  /* the public shelf (a guest's, a member's) has no plate on a phone: the skeleton's plate stands only for the remembered maker view */
+  .skLabel { display: none; }
+  :global(html[data-view="maker"]) .skLabel { display: block; }
 
   /* the phone's "Made by you" row has no bookend (B2 phone: only the lower shelf has one) */
   .bookend { display: none; }

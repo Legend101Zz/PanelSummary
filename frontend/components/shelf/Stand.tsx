@@ -32,8 +32,19 @@ export function Plank() {
   return <div aria-hidden="true" className={styles.plank} />;
 }
 
-/** "01 Made by you" on its plate, at the frame's padding. The title is "Public manga" on the stand a reader sees. */
-export function ShelfLabel({ id, number = "01", title = "Made by you" }: { id?: string; number?: string; title?: string }) {
+/**
+ * "01 Made by you" on its plate, at the frame's padding. The title is "Public manga" on the stand a reader sees. While the shelf loads we
+ * do not know whose stand it is, so the plate is blank: the real plate's row and size, with no number and no words.
+ */
+export function ShelfLabel({ id, number = "01", loading = false, title = "Made by you" }: { id?: string; number?: string; loading?: boolean; title?: string }) {
+  if (loading)
+    return (
+      <div className={cx(styles.labelWrap, styles.skLabel)} data-plate-row="" aria-hidden="true">
+        <ChapterLabel size={22} as="p">
+          <span className={styles.skBlank}>{"\u00a0"}</span>
+        </ChapterLabel>
+      </div>
+    );
   return (
     <div className={styles.labelWrap} data-plate-row="">
       <ChapterLabel number={number} id={id} size={22}>

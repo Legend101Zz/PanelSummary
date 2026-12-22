@@ -245,6 +245,10 @@ describe("what the page does with each outcome, for every paid button", () => {
     const r = afterStart({ kind: "refused", status: 409, reason: "No." }, kind, before(kind), 7);
     expect(r).toEqual({ refusal: { status: 409, reason: "No." }, check: undefined });
   });
+  it("a refused Continue with the newer part on the page: the refusal is said, and a check an earlier press left open is over (the page has what it looked for)", () => {
+    const o = afterStart({ kind: "refused", status: 409, reason: "The server said no.", newerShown: true }, "continue", beforeFor("continue", { id: "e1", status: "complete", job_id: "j1" }), 7);
+    expect(o).toEqual({ refusal: { status: 409, reason: "The server said no.", newerShown: true }, check: null });
+  });
   it.each(KINDS)("%s: a run that was going when the press was refused is drawn, with no refusal", (kind) => {
     expect(afterStart({ kind: "running", editionId: "e2", loaded: true }, kind, before(kind), 7)).toEqual({ refusal: null, check: null });
     expect(afterStart({ kind: "running", editionId: "e2", loaded: false }, kind, before(kind), 7)).toEqual({ refusal: null, check: { id: 7, kind, phase: "loading", editionId: "e2" } });
@@ -416,6 +420,17 @@ describe("settledBy: the page's own edition shows the run, so the check is over"
       expect(settledBy(looking(kind), e("e2", "queued", "j2"))).toBe(false);
     }
   });
+  it("Approve: a plan that was stopped meanwhile answers the question too, in the page's own edition and in a look: nothing started and nothing can", async () => {
+    const before = beforeFor("approve", { id: "e1", status: "awaiting_plan_review", job_id: "j1" });
+    for (const phase of ["looking", "none"] as const) {
+      const c = { id: 1, kind: "approve", phase, before, looks: 0 } as StartCheck;
+      expect(settledBy(c, e("e1", "cancelled", "j1"))).toBe(true);
+      expect(settledBy(c, e("e1", "awaiting_plan_review", "j1"))).toBe(false);
+    }
+    const d = deps({ fetch: async () => detail("e1", "cancelled", "j1") });
+    expect(await lookOnce({ before, looks: 0 }, d)).toEqual({ kind: "found-loaded", editionId: "e1" });
+    expect(d.apply).toHaveBeenCalledTimes(1);
+  });
   it("an edition the page could not load: it is settled when the page has it (a new-edition kind only: the others always have it)", () => {
     expect(settledBy({ id: 1, kind: "generate", phase: "loading", editionId: "e2" }, e("e2", "queued", "j2"))).toBe(true);
     expect(settledBy({ id: 1, kind: "generate", phase: "loading", editionId: "e2" }, null)).toBe(false);
@@ -451,24 +466,50 @@ describe("settleRefusal: a 409 proves only that this press started nothing", () 
     expect(await settleRefusal(409, sb, d)).toEqual({ kind: "running", editionId: "e1", loaded: true });
     expect(d.apply.mock.calls[0][0].job_id).toBe("j2");
   });
-  it("409 and a new edition is in the list (Generate, Continue): it is drawn and there is no refusal", async () => {
+  const first: Before = { mode: "new", newest: null };
+  it("409 and the page had no edition (Generate): the one in the list is drawn and there is no refusal", async () => {
     const d = deps({ list: async () => [{ id: "e2" }, { id: "e1" }] });
-    expect(await settleRefusal(409, nb, d)).toEqual({ kind: "running", editionId: "e2", loaded: true });
+    expect(await settleRefusal(409, first, d)).toEqual({ kind: "running", editionId: "e2", loaded: true });
   });
   it("409 and the run cannot be loaded yet: it is running, the page says so", async () => {
     const d = deps({ list: async () => [{ id: "e2" }], fetch: async () => { throw gone; } });
-    expect(await settleRefusal(409, nb, d)).toEqual({ kind: "running", editionId: "e2", loaded: false });
+    expect(await settleRefusal(409, first, d)).toEqual({ kind: "running", editionId: "e2", loaded: false });
+  });
+  it.each(["complete", "failed", "cancelled", "drawing"] as const)("Continue, 409, and the book has a newer part (%s): the page has it now and the refusal stands, because this press started nothing", async (status) => {
+    const d = deps({ list: async () => [{ id: "e3" }, { id: "e2" }, { id: "e1" }], fetch: async () => detail("e3", status, "j3") });
+    expect(await settleRefusal(409, nb, d)).toEqual({ kind: "refusal", newerShown: true });
+    expect(d.apply.mock.calls.map(([e]) => e.id)).toEqual(["e3"]);
+  });
+  it("Continue, 409, and the newer part cannot be read, or the list cannot: the refusal stands and nothing says that a newer part is shown or that a drawing started", async () => {
+    const noPart = deps({ list: async () => [{ id: "e2" }], fetch: async () => { throw gone; } });
+    expect(await settleRefusal(409, nb, noPart)).toEqual({ kind: "refusal", newerShown: false });
+    const noList = deps({ list: async () => { throw refused(503); } });
+    expect(await settleRefusal(409, nb, noList)).toEqual({ kind: "refusal", newerShown: false });
+    const nothingNewer = deps({ list: async () => [{ id: "e1" }] });
+    expect(await settleRefusal(409, nb, nothingNewer)).toEqual({ kind: "refusal", newerShown: false });
+    for (const d of [noPart, noList, nothingNewer]) expect(d.apply).not.toHaveBeenCalled();
+  });
+  it("409 because the plan was stopped meanwhile (a Stop with no answer, another tab): the page shows the stopped plan instead of offering it again", async () => {
+    const d = deps({ fetch: async () => detail("e1", "cancelled", "j1") });
+    expect(await settleRefusal(409, beforeFor("approve", { id: "e1", status: "awaiting_plan_review", job_id: "j1" }), d)).toEqual({ kind: "running", editionId: "e1", loaded: true });
+    expect(d.apply.mock.calls[0][0].status).toBe("cancelled");
   });
   it("409 and nothing is going: the refusal stands (read once)", async () => {
     const d = deps({ fetch: async () => detail("e1", "awaiting_plan_review", "j1") });
     expect(await settleRefusal(409, sb, d)).toEqual({ kind: "refusal" });
     expect(d.fetch).toHaveBeenCalledTimes(1);
   });
+  it("409 and nothing is going: the edition that was read for it goes on the page (it is newer than the one the page holds)", async () => {
+    const read = detail("e1", "awaiting_plan_review", "j1");
+    const d = deps({ fetch: async () => read });
+    await settleRefusal(409, sb, d);
+    expect(d.apply.mock.calls).toEqual([[read]]);
+  });
   it("409 and the read does not answer: it cannot be told, so it is not stated as a refusal (a run may be going)", async () => {
     const same = deps({ fetch: async () => { throw gone; } });
     expect(await settleRefusal(409, sb, same)).toEqual({ kind: "unsure" });
     const fresh = deps({ list: async () => { throw refused(503); } });
-    expect(await settleRefusal(409, nb, fresh)).toEqual({ kind: "unsure" });
+    expect(await settleRefusal(409, first, fresh)).toEqual({ kind: "unsure" });
     expect(same.fetch).toHaveBeenCalledTimes(1);
     expect(fresh.list).toHaveBeenCalledTimes(1);
   });
@@ -532,7 +573,7 @@ describe("the bar's line on a phone", () => {
 });
 
 describe("the result line on a phone makes way for the choice", () => {
-  const up = { armed: true, sending: null, refusal: false, generateOff: false } as const;
+  const up = { kind: "generate", armed: true, sending: null, refusal: false, generateOff: false } as const;
   it("shows for as long as 'Press again' does", () => {
     expect(RESULT_LINE_MS).toBe(PAID_LINE_MS);
     expect(RESULT_LINE_MS).toBe(6000);
@@ -543,6 +584,13 @@ describe("the result line on a phone makes way for the choice", () => {
     expect(barResultUp({ ...up, sending: "generate" })).toBe(false);
     expect(barResultUp({ ...up, refusal: true })).toBe(false);
     expect(barResultUp({ ...up, generateOff: true })).toBe(false);
+  });
+  it("over Draw the pages it is up whatever Generate's reason to be off is: that bar has no Generate and no live total", () => {
+    const review = { ...up, kind: "review", generateOff: true } as const;
+    expect(barResultUp(review)).toBe(true);
+    expect(barResultUp({ ...review, armed: false })).toBe(false);
+    expect(barResultUp({ ...review, sending: "approve" })).toBe(false);
+    expect(barResultUp({ ...review, refusal: true })).toBe(false);
   });
 });
 

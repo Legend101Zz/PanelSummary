@@ -19,7 +19,8 @@
 //      and the status line says "Press again to resume drawing.";
 //  (k) the deliberate second press: 500 ms after (j)'s line, a second element.click() is taken (as a screen reader's would
 //      be). Its POST is aborted in the browser by the route below and never reaches the API; the case expects exactly that
-//      one attempt, to the fixture edition's resume URL, and the dialog's error notice (the aborted request fails);
+//      one attempt, to the fixture edition's resume URL, and the dialog's notice (the aborted request got no answer, so the notice
+//      says that we could not confirm that the drawing resumed, not that it did not);
 //  (l) a real press that began inside the time window and ended after it (mouse down at ~720 ms, up at ~1120 ms): refused;
 //  (m) two quick real taps across the window (~780 ms, then ~1040 ms, under 400 ms apart): both refused;
 //  and in (j) and (l): the Resume drawing button does not move when the status line appears.
@@ -39,6 +40,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
+import { errorBlock } from "./kit.mjs";
 import { seedTargetProblem } from "./lib.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -438,7 +440,8 @@ for (const [w, h] of [
   s = await state(page);
   check(tried(from) === 1, `${w} (k) the second press 500 ms after the line was taken: exactly one request attempted (${tried(from)})`);
   check(attempts[attempts.length - 1] === resumeUrl, `${w} (k) it was the fixture edition's resume (${attempts[attempts.length - 1]})`);
-  check(/Drawing could not be resumed/.test(s.alert ?? ""), `${w} (k) the aborted request shows the error notice ("${s.alert}")`);
+  // an aborted request got no answer: the notice must not claim the outcome (the server could have taken it)
+  check(s.alert === "We could not confirm that the drawing resumed. Open the book to see.", `${w} (k) the aborted request shows the notice that does not claim the outcome ("${s.alert}")`);
   check(s.dialogs === 1 && s.path === "/" && s.status === "", `${w} (k) the dialog stays open; the line has gone (${s.path}, "${s.status}")`);
   const books = await fetch(`${API}/books`).then((r) => r.json());
   const prince = books.find((b) => b.id === PRINCE);
@@ -532,7 +535,7 @@ for (const [w, h] of [
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
 
-  check(errors.length === 0, `${w} no page errors ${errors.join(" | ")}`);
+  check(errors.length === 0, `${w} no page errors${errorBlock(errors)}`);
   await ctx.close();
 }
 await browser.close();

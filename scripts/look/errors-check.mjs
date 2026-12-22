@@ -3,7 +3,7 @@
 // Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (screenshots; default the temp dir).
 //
 // At 1440x900, 390x844 and 390x664, light and dark (a fresh browser context each), it opens and checks:
-//   1. /nope, the 404: HTTP status 404, one h1 "This page is not here.", exactly one orange control and it is a link to /, the
+//   1. /nope, the 404, read once the app knows who this is (its button is the person's): HTTP status 404, one h1 "This page is not here.", exactly one orange control and it is a link to /, the
 //      shell around it (rail on a desktop, tab bar on a phone), no sideways scroll, targets of 44 px, text of 14 px and more
 //      (sentences 16 px and more), the focus ring (3 px solid, offset 3 px), the starburst inside the screen, no console errors.
 //   2. /books/000000000000000000000000, a book that does not exist: the not-found state of the book page, in the same look.
@@ -36,6 +36,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { errorBlock } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -230,7 +231,7 @@ async function checkState(page, errors, tag, theme, w, expect, file) {
   }
   const ring = await focusRing(page, "main a[class*='primary'], main button[class*='primary']");
   check(ring.match && ring.width === "3px" && ring.style === "solid" && ring.offset === "3px" && ring.color === FOCUS[theme], `${tag}: the focus ring of the orange control is 3 px solid, offset 3 px, the focus colour (${ring.width} ${ring.style} ${ring.offset} ${ring.color})`);
-  check(errors.length === 0, `${tag}: no console errors${errors.length ? " (" + errors.slice(0, 2).join(" / ") + ")" : ""}`);
+  check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
   return m;
 }
 
@@ -246,6 +247,10 @@ for (const theme of ["light", "dark"]) {
       const resp = await page.goto(`${WEB}/nope`, { waitUntil: "load", timeout: 60000 });
       check(resp?.status() === 404, `${tag}: HTTP status 404 (${resp?.status()})`);
       await page.waitForSelector("h1", { timeout: 20000 });
+      // the page's words and its one button depend on who this is ("Go to my shelf" is the maker's): read it only once the app knows.
+      // Until /auth/me has answered, the rail holds the room of its foot (data-reserve="foot"; in the page at every width)
+      const known = await page.waitForFunction(() => !!document.querySelector("aside") && !document.querySelector('[data-reserve="foot"]'), null, { timeout: 20000 }).then(() => true, () => false);
+      check(known, `${tag}: the app knew who this is before the page was read (the rail's foot room went)`);
       await checkState(page, errors, tag, theme, w, { h1: "This page is not here.", lead: "The link may be old, or the manga was made private or deleted.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `404-${size}`);
       await ctx.close();
     }
@@ -467,7 +472,7 @@ async function loadingCase({ name, w, h, theme, reduced, show, done, expectH1, a
       }
       info(`${tag}: layout jump: first block "${before.firstText}" top ${Math.round(before.firstTop)} -> "${after.firstText}" ${Math.round(after.firstTop)} (${dTop >= 0 ? "+" : ""}${Math.round(dTop)} px), left ${Math.round(before.firstLeft)} -> ${Math.round(after.firstLeft)}; main top ${Math.round(before.mainTop)} -> ${Math.round(after.mainTop)}, main width ${Math.round(before.mainWidth)} -> ${Math.round(after.mainWidth)}; page height ${before.pageHeight} -> ${after.pageHeight}`);
     }
-    check(errors.length === 0, `${tag}: no console errors${errors.length ? " (" + errors.slice(0, 2).join(" / ") + ")" : ""}`);
+    check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
   } catch (e) {
     fail(`${tag}: ${String(e).slice(0, 300)}`);
   } finally {

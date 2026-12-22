@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookDetail } from "@/lib/api";
 import { readFileSync } from "node:fs";
+import { LOADING, WHOLE_BLOCKED_SOFT } from "@/lib/words";
 import { EstimateCard } from "./EstimateCard";
 
 const BOOK = { id: "b1", title: "Just So Stories", author: "Rudyard Kipling", sections: [], page_count: 88, word_count: 36130 } as unknown as BookDetail;
@@ -167,5 +168,19 @@ describe("the estimate box of the chooser is always there (Task 10)", () => {
     expect(css).toMatch(/\.estimateSlotHeld > \.ghost \{[^}]*visibility: hidden/);
     expect(css).toMatch(/@keyframes reveal \{[\s\S]*?clip-path: inset\(0 0 100% 0\)[\s\S]*?clip-path: inset\(0\)/);
     expect(css).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{[^@]*\.reveal \{[^}]*animation: reveal 200ms/);
+  });
+});
+
+describe("the words of a book over the limit before a choice", () => {
+  it("come from lib/words.ts: what still works, with the two links", () => {
+    const html = renderToStaticMarkup(createElement(EstimateCard, { ...props(true), scope: null, wholeBlocked: true }));
+    const soft = /<p class="[^"]*soft[^"]*">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? "";
+    expect(soft.replace(/<[^>]+>/g, "")).toBe(`${WHOLE_BLOCKED_SOFT.lead}${WHOLE_BLOCKED_SOFT.add}${WHOLE_BLOCKED_SOFT.or}${WHOLE_BLOCKED_SOFT.shelf}${WHOLE_BLOCKED_SOFT.end}`);
+    expect(soft.replace(/<[^>]+>/g, "")).toBe("You can still read the PDF here. Add a shorter book or go back to My shelf.");
+    const links = [...soft.matchAll(/<a [^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => [m[1], m[2].replace(/<[^>]+>/g, "")]);
+    expect(links).toEqual([["/upload", WHOLE_BLOCKED_SOFT.add], ["/", WHOLE_BLOCKED_SOFT.shelf]]);
+  });
+  it("the loading line of a view that names nothing more is one word kept in lib/words.ts", () => {
+    expect(LOADING).toBe("Loading");
   });
 });

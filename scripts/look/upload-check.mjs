@@ -42,6 +42,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { errorBlock } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -476,7 +477,7 @@ async function flowChecks(browser) {
     await page.waitForTimeout(150);
     const a = await active(page);
     check(a.type === "file" && /Choose another PDF/.test(a.text), `focus: after an error, focus is on "Choose another PDF" (${JSON.stringify(a)})`);
-    check(errors.length === 0, `focus: no console errors (${errors.join(" | ")})`);
+    check(errors.length === 0, `focus: no console errors${errorBlock(errors)}`);
     await ctx.close();
   }
   // 2. focus is somewhere else (a link of the rail): the error does not take it
@@ -515,7 +516,7 @@ async function flowChecks(browser) {
       () => ok("cancel: choosing a file again works (the simulated upload starts again)"),
       () => fail("cancel: choosing a file again did not start the upload"),
     );
-    check(errors.length === 0, `cancel: no console errors (${errors.join(" | ")})`);
+    check(errors.length === 0, `cancel: no console errors${errorBlock(errors)}`);
     await ctx.close();
   }
   // 4. Cancel with the mouse (focus was not in the zone before the click on a non-focus-keeping target is not needed): the click itself puts focus on Cancel
@@ -577,7 +578,7 @@ async function flowChecks(browser) {
       () => ok("held key, Cancel: a fresh Enter on Cancel cancels"),
       () => fail("held key, Cancel: a fresh Enter on Cancel did not cancel"),
     );
-    check(errors.length === 0, `held key, Cancel: no console errors (${errors.join(" | ")})`);
+    check(errors.length === 0, `held key, Cancel: no console errors${errorBlock(errors)}`);
     await ctx.close();
   }
   // 5b. Try again (it sends the file again)
@@ -598,7 +599,7 @@ async function flowChecks(browser) {
     await page.waitForFunction(() => document.querySelector('[role="alert"]'), null, { timeout: 4000 }).catch(() => {});
     await page.waitForTimeout(400);
     check(sends === 2, `held key, Try again: a fresh Enter on Try again sends it again (uploads sent ${sends})`);
-    check(errors.length === 0, `held key, Try again: no console errors (${errors.join(" | ")})`);
+    check(errors.length === 0, `held key, Try again: no console errors${errorBlock(errors)}`);
     await ctx.close();
   }
   // 5c. Open the book (a link: it navigates)
@@ -620,7 +621,7 @@ async function flowChecks(browser) {
       () => ok("held key, Open the book: a fresh Enter on Open the book opens the book page"),
       () => fail(`held key, Open the book: a fresh Enter did not open the book (${page.url()})`),
     );
-    check(errors.length === 0, `held key, Open the book: no console errors (${errors.join(" | ")})`);
+    check(errors.length === 0, `held key, Open the book: no console errors${errorBlock(errors)}`);
     await ctx.close();
   }
   // 5d. Choose another PDF (a refused file: focus goes to the chooser, which must not reopen on a repeat)
@@ -644,7 +645,7 @@ async function flowChecks(browser) {
       () => ok("held key, Choose another PDF: a fresh Enter opens the chooser"),
       () => fail("held key, Choose another PDF: a fresh Enter did not open the chooser"),
     );
-    check(errors.length === 0, `held key, Choose another PDF: no console errors (${errors.join(" | ")})`);
+    check(errors.length === 0, `held key, Choose another PDF: no console errors${errorBlock(errors)}`);
     await ctx.close();
   }
 
@@ -657,7 +658,7 @@ async function flowChecks(browser) {
     await page.waitForTimeout(200);
     const a = await page.evaluate(() => ({ tag: document.activeElement?.tagName, text: (document.activeElement?.textContent ?? "").trim().slice(0, 40), inZone: !!document.activeElement?.closest('[data-zone="reading"]') }));
     check(a.tag === "H2" && a.text === "Reading your PDF" && a.inZone, `reading: focus is on the zone's heading "Reading your PDF" (${JSON.stringify(a)})`);
-    check(errors.length === 0, `reading: no console errors (${errors.join(" | ")})`);
+    check(errors.length === 0, `reading: no console errors${errorBlock(errors)}`);
     await ctx.close();
   }
 
@@ -680,7 +681,7 @@ async function flowChecks(browser) {
     await page.waitForTimeout(150);
     const a = await active(page);
     check(a.tag === "BUTTON" && /Cancel/.test(a.text), `dialog blur: after the window's blur, the chosen file still puts focus on Cancel (${JSON.stringify(a)})`);
-    check(errors.length === 0, `dialog blur: no console errors (${errors.join(" | ")})`);
+    check(errors.length === 0, `dialog blur: no console errors${errorBlock(errors)}`);
     await ctx.close();
   }
 }
@@ -734,7 +735,7 @@ async function runState(browser, state, theme, [w, h]) {
       if (reduced) check(!anims.some((n) => /pop/.test(n)), `${tag}: with reduced motion the DROP! burst does not pop (${JSON.stringify(anims)})`);
       else info(`${tag}: animations on the zone: ${JSON.stringify(anims)}`);
     }
-    check(errors.length === 0, `${tag}: no console errors (${errors.slice(0, 2).join(" | ")})`);
+    check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
   } catch (e) {
     fail(`${tag}: ${String(e).split("\n")[0].slice(0, 200)}`);
     await page.screenshot({ path: OUT + `${state.name}__${w}x${h}__${theme}__ERROR.png` }).catch(() => {});
@@ -782,7 +783,7 @@ async function realUploads(browser) {
       } else {
         check(/\/books\/[0-9a-f]{24}$/.test(new URL(page.url()).pathname), `${name}: the page went to the book page (${new URL(page.url()).pathname}); the script stops here`);
       }
-      check(errors.length === 0, `${name}: no console errors (${errors.slice(0, 2).join(" | ")})`);
+      check(errors.length === 0, `${name}: no console errors${errorBlock(errors)}`);
     } catch (e) {
       fail(`${name}: ${String(e).split("\n")[0].slice(0, 200)}`);
     } finally {

@@ -6,7 +6,7 @@ import { usePoll } from "@/lib/hooks";
 import { useCanMake, useMe } from "@/lib/me";
 import { useSignIn } from "@/components/account/SignInProvider";
 import { ArrowLeftIcon, BookIcon, Button, ChapterLabel, FileIcon, PagesIcon, PersonIcon, Skeleton, UploadIcon } from "@/components/ui";
-import { ADD_BOOK_LEDE, SIGN_IN, VISITOR, WHAT_HAPPENS_NEXT, shelfButton, whatWorks, type LimitValues, type WorksIcon } from "@/lib/words";
+import { ADD_BOOK_LEDE, LOADING, SIGN_IN, VISITOR, WHAT_HAPPENS_NEXT, shelfButton, whatWorks, type LimitValues, type WorksIcon } from "@/lib/words";
 import { MakeSoon } from "./MakeSoon";
 import { OfflineGate } from "./OfflineGate";
 import { UploadPanel } from "./UploadPanel";
@@ -42,7 +42,7 @@ function UploadSkeleton() {
   return (
     <main id="main" aria-busy="true" data-skeleton="upload">
       <p role="status" className="sr-only">
-        Loading
+        {LOADING}
       </p>
       <div className={styles.skelBox} aria-hidden="true">
         <div className={styles.skelGap} aria-hidden="true" />

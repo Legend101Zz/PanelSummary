@@ -242,6 +242,10 @@ export const ESTIMATE_TAB_CHOICE = "Estimate for your choice";
  * of a real estimate come to), they are never shown or read, and they are not an estimate of anything.
  */
 export const ESTIMATE_HOLD_LINES = { pages: "00 to 00 pages", firstPage: "0 to 0 min", total: "0 to 00 min", cost: "0.00 to 0.00" };
+/** Under Generate on a book over the limit, before a choice: what still works, around its two links (to /upload and to the shelf). */
+export const WHOLE_BLOCKED_SOFT = { lead: "You can still read the PDF here. ", add: "Add a shorter book", or: " or go back to ", shelf: "My shelf", end: "." };
+/** What a loading view says to a screen reader (its one `<p role="status" className="sr-only">`) when it names nothing more. */
+export const LOADING = "Loading";
 export const ESTIMATE_HOLD_BASIS = "Estimate at MiniMax-M3 rates, not a bill.";
 
 // ---------------------------------------------------------------------------
@@ -715,6 +719,12 @@ export const START_BAR_LOADING = "The drawing has started.";
 export const START_BAR_FOUND = "This book has a manga.";
 export const START_BAR_UNSURE = "Checking if a drawing started.";
 export const START_BAR_NONE = "No new drawing found. You can try again.";
+/** A Continue the server refused because another tab had already gone on: said only when the newest part is on the page. */
+export const NEWER_PART_SHOWN = "This book already has a newer part. It is shown now.";
+/** The server may have taken a Stop that got no clear answer, so this does not say that the drawing could not be stopped. It names Stop: the words of a check can be beside it. */
+export const STOP_UNSURE = "Stop got no clear answer, so the drawing may not have stopped. You can press Stop again.";
+/** The shelf's "Resume drawing" got no clear answer: the server may have taken it, so this does not say that it did not resume. */
+export const RESUME_UNSURE = "We could not confirm that the drawing resumed. Open the book to see.";
 
 /** The label of the Continue button: one section by its title, or a count. Never "Generate manga". */
 export function continueLabel(titles: string[]): string {

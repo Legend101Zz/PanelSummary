@@ -13,8 +13,11 @@
 // Each check has a time limit; one that is still running then is killed and is a FAIL. Each check's output is read for its result line: a
 // check that printed none, or ran zero checks, or exited with another code than 0 is a FAIL. A check that fails while others were running is
 // run once more alone: the summary line says both results, the summary lists such reruns, and it counts as a FAIL only if it fails alone too.
+// A check that passed only alone is still a finding: the line `rerun-passes: none` (or `rerun-passes: shots, errors`, each name with its first
+// FAIL line underneath) is printed directly before the last line, always.
 //
-// The run always ends on the plain `done` seed (also on a signal), and its last line is `RUN-SET END pass` or `RUN-SET END fail`; the exit
+// The run always ends on the plain `done` seed (also on a signal; a check that is stopped is asked to end first, so no seed is left running, and
+// the database is on `done` only when the check that left it there passed), and its last line is `RUN-SET END pass` or `RUN-SET END fail`; the exit
 // code is 1 on any FAIL. Safety: this script opens no page itself; every check keeps its own rule that aborts requests that write, and the
 // exceptions are the ones README.md lists ("The safety rule"; `upload-send` is the one that lets the upload through, and runs only when
 // named). The second stack: set LOOK_URL, LOOK_API and SEED_MONGODB_URL (README.md).
@@ -23,8 +26,8 @@ import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSy
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { seedFixture } from "./kit.mjs";
-import { nextStep, parseJobs, readResult, seedTargetProblem, summarize, summaryLine } from "./lib.mjs";
+import { endSeeds, seedFixture } from "./kit.mjs";
+import { SHIFT_PAGES, endGroup, firstFailLine, nextStep, parseJobs, readResult, seedTargetProblem, stateAfter, summarize, summaryLine } from "./lib.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const H = "1299c0bd0f84fc7722eeb820"; // Happy Prince
@@ -43,7 +46,9 @@ const SEEDS = { done: ["--state", "done"], visitor: ["--state", "done", "--with-
  */
 const guard = (name, book, seedState, expect, ...more) => ({ name, args: ["book-check.mjs", name, book, "--guard", seedState, "--expect", expect, ...more], seed: "own", exclusive: true, limit: 12 * MIN });
 export const CHECKS = [
+  // layout shift in two checks: the book page in its six states, and every other page shift-check knows
   { name: "shift", args: ["shift-check.mjs", "--pages", "book"], seed: "own", exclusive: true, limit: 60 * MIN, leaves: "done" },
+  { name: "shift-pages", args: ["shift-check.mjs", "--pages", SHIFT_PAGES.filter((p) => p !== "book").join(",")], seed: "own", exclusive: true, limit: 60 * MIN, leaves: "done" },
   guard("guard-before", C, "done", "before"),
   guard("guard-choose", C, "done", "choose", "--choose"),
   guard("guard-review", H, "review", "review"),
@@ -112,15 +117,8 @@ mkdirSync(join(OUT, "pictures"), { recursive: true });
 // ---------------------------------------------------------------------------- running one check
 /** The checks that run now, by name, each with its child. */
 const running = new Map();
-const killGroup = (child) => {
-  try {
-    process.kill(-child.pid, "SIGKILL");
-  } catch {
-    try {
-      child.kill("SIGKILL");
-    } catch {}
-  }
-};
+// A check is asked to stop first (SIGTERM: it ends the seed it may have in flight), and killed after a few seconds if it does not.
+const killGroup = (child) => endGroup(child, 3000);
 
 /** Runs a check's command, writes its output to <out>/<name>.txt (a rerun to <name>.again.txt) and reads its result. Resolves to the entry. */
 function runCheck(check, { rerun }) {
@@ -156,7 +154,7 @@ function runCheck(check, { rerun }) {
       const text = readFileSync(file, "utf8");
       let read = readResult(text, spawnError || timedOut || signal ? 1 : code);
       if (timedOut || signal || spawnError) read = { ...read, result: "FAIL", why: note };
-      done({ name: check.name, ...read, seconds, overlap: record.overlap, file });
+      done({ name: check.name, ...read, firstFail: read.result === "FAIL" ? firstFailLine(text, read.why) : "", seconds, overlap: record.overlap, file });
     };
     child.on("error", (e) => finish(null, null, e.message));
     child.on("close", (code, signal) => finish(code, signal, null));
@@ -192,7 +190,7 @@ async function main() {
     note(`start ${check.name}${rerun ? " (again, alone)" : ""}${running.size ? ` (with ${[...running.keys()].join(", ")})` : ""}`);
     const p = runCheck(check, { rerun }).then((entry) => {
       inFlight.delete(p);
-      if (check.leaves) seedNow = check.leaves;
+      seedNow = stateAfter(check, entry.result, seedNow); // a check that leaves a state leaves it only when it passed; else it is not known
       if (rerun) {
         const first = entries.get(check.name);
         entries.set(check.name, { ...first, again: entry });
@@ -226,6 +224,7 @@ async function main() {
       try {
         await seedState(step.seed);
       } catch (e) {
+        if (signalCode) break; // the run was stopped while it seeded: nothing failed, finish() seeds the done state
         // a second failure fails the check that needed it, with the reason; the run goes on with the rest
         const failed = pending.shift();
         note(`${e.message}`);
@@ -246,7 +245,8 @@ async function main() {
 
 /** The end of every run, however it ends: nothing running, the database on the plain done seed, then the summary and the last line. */
 async function finish(crash) {
-  for (const { child } of running.values()) killGroup(child);
+  await Promise.all([...running.values()].map(({ child }) => killGroup(child)));
+  await endSeeds(); // a seed of this script still in flight (the one a check waits for) is ended before the last one starts
   let seedProblem = null;
   if (touched && seedNow !== "done") {
     try {
@@ -257,19 +257,20 @@ async function finish(crash) {
   }
   const list = chosen.filter((c) => entries.has(c.name)).map((c) => entries.get(c.name));
   const missing = chosen.filter((c) => !entries.has(c.name)).map((c) => c.name);
-  const { lines, pass } = summarize(list);
+  const { lines, pass, rerunPasses } = summarize(list);
   console.log("");
   console.log(`summary (${OUT}):`);
   for (const l of lines) console.log(l);
   if (missing.length) console.log(`not run: ${missing.join(", ")}`);
   if (crash) console.log(`run-set stopped: ${crash.message ?? crash}`);
   if (seedProblem) console.log(seedProblem);
+  for (const l of rerunPasses) console.log(l);
   const ok = pass && !missing.length && !crash && !seedProblem && !signalCode;
   console.log(`RUN-SET END ${ok ? "pass" : "fail"}`);
   return ok;
 }
 
-for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
   process.on(signal, async () => {
     if (ended) return;
     console.error(`run-set: ${signal}: stopping what runs, then seeding the plain done state`);
