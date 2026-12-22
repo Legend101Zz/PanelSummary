@@ -24,11 +24,13 @@ from app.api.samples import router as samples_router
 from app.body_limit import BodyLimitMiddleware
 from app.db import close_db, init_db
 from app.origin import OriginCheckMiddleware
+from app.pdf_pages import PageNotShown
 from app.pdf_process import PdfBusy, PdfTooHeavy, stopped_with_the_service
 from app.refusals import short_refusal
 from app.settings import get_settings
 
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 # The database driver's own command log (DEBUG) quotes every query, with the emails, states and tokens in
 # them. Whatever level the root logger is given, that stays off.
 logging.getLogger("pymongo").setLevel(logging.WARNING)
@@ -67,6 +69,12 @@ app.add_exception_handler(RequestValidationError, short_refusal)
 @app.exception_handler(PdfTooHeavy)
 async def page_too_heavy(_request: Request, _error: PdfTooHeavy) -> JSONResponse:
     return JSONResponse({"detail": "This page is too heavy to show."}, status_code=422)
+
+
+@app.exception_handler(PageNotShown)
+async def page_not_shown(_request: Request, error: PageNotShown) -> JSONResponse:
+    logger.warning("a page of a PDF could not be shown: %s", error)
+    return JSONResponse({"detail": "This page can't be shown."}, status_code=422)
 
 
 @app.exception_handler(PdfBusy)

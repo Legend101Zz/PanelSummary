@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import uuid
 from typing import Optional
 
@@ -53,6 +54,18 @@ async def owner_client(app, *, origin: Optional[str] = ORIGIN) -> httpx.AsyncCli
     user = await make_user("owner")
     assert is_site_owner(user), "set OWNER_EMAIL=owner@example.test for this test, or the sample owner is only a member"
     return api_client(app, token=await sign_in(user), origin=origin)
+
+
+@functools.lru_cache(maxsize=None)  # the same bytes each time: a test sends "the same file" again
+def untitled_pdf(word: str = "plain") -> bytes:
+    """A readable PDF with no title in its data and no heading on page 1: every line is body text."""
+    import fitz
+
+    with fitz.open() as doc:
+        page = doc.new_page()
+        for line in range(16):
+            page.insert_text((72, 72 + 14 * line), f"the {word} river went past the old mill and on to line {line}")
+        return doc.tobytes()
 
 
 def heavy_pdf(levels: int = 12) -> bytes:

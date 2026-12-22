@@ -55,6 +55,8 @@ JobStatus = Literal["queued", "running", "succeeded", "completed_with_failures",
 
 class LibraryBook(Document):
     title: str
+    # The title is made from the uploaded file's name, which may name a person: see ``access.shown_title``.
+    title_from_file: bool = False
     author: str = ""
     original_filename: str = ""
     pdf_hash: str

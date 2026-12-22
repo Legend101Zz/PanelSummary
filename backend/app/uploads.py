@@ -170,7 +170,12 @@ async def take_upload(user: User, now: datetime) -> None:
     raise UploadRefused(429, f"You can add {limit} books a day. Try again tomorrow.")
 
 
+def keep_free() -> int:
+    """How many bytes of the disk stay free."""
+    return int(get_settings().min_free_disk_gb * 1024**3)
+
+
 def room_on_disk(folder: Path) -> bool:
     """Whether the disk that holds ``folder`` (which need not exist yet) still has the free room it must keep."""
     there = next(path for path in (folder, *folder.parents) if path.exists())
-    return shutil.disk_usage(there).free >= get_settings().min_free_disk_gb * 1024**3
+    return shutil.disk_usage(there).free >= keep_free()

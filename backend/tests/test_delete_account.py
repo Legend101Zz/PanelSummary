@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import logging
 
+import pytest
+
 from helpers import api_client, make_user, run_scenario, sign_in
 from test_ownership import _insert_book, _insert_edition
 from test_preflight import needs_mongo
@@ -819,11 +821,61 @@ def test_a_session_made_while_the_account_is_deleted_goes_too(monkeypatch, tmp_p
 
         async def sign_in_late(*args):
             await real(*args)
-            if not made:  # the sessions are gone already, the user row is not
+            if not made:  # the person is about to go
                 made.append(await sign_in(me))
 
         monkeypatch.setattr(deletion, "_record_free_pages", sign_in_late)
         assert await deletion.delete_account(me) == {"kept": 0, "deleted": 0, "sessions": 1}
         assert made and await Session.find_all().count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_deletion_that_stops_before_the_person_goes_can_be_tried_again(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import LibraryBook, User
+        from app.main import app
+
+        me = await make_user("member")
+        await _full_book(me, read=False)
+
+        async def refuse(*args, **kwargs):
+            raise RuntimeError("the database said no")
+
+        async with api_client(app, token=await sign_in(me)) as api:
+            with monkeypatch.context() as patched:
+                patched.setattr(User.get_motor_collection(), "find_one_and_delete", refuse)
+                with pytest.raises(RuntimeError):
+                    await api.post("/auth/delete", json={"handle": "sample"})
+            assert (await api.get("/auth/me")).json()["user"]["handle"] == "sample"
+            assert (await api.post("/auth/delete", json={"handle": "sample"})).status_code == 200
+            assert (await api.get("/auth/me")).json()["user"] is None
+        assert await User.get(me.id) is None and await LibraryBook.find_all().count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_after_the_person_is_gone_no_session_signs_in(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import Session, User
+        from app.main import app
+
+        me = await make_user("member")
+        await _full_book(me, read=False)
+
+        async def refuse(*args, **kwargs):
+            raise RuntimeError("the database said no")
+
+        async with api_client(app, token=await sign_in(me)) as api:
+            with monkeypatch.context() as patched:
+                patched.setattr(Session.get_motor_collection(), "delete_many", refuse)
+                with pytest.raises(RuntimeError):
+                    await api.post("/auth/delete", json={"handle": "sample"})
+            assert await User.get(me.id) is None and await Session.find_all().count() == 1  # the session stayed
+            answer = await api.get("/auth/me")
+            assert answer.status_code == 200 and answer.json()["user"] is None
+            assert (await api.post("/auth/delete", json={"handle": "sample"})).status_code == 401
 
     _run(monkeypatch, tmp_path, scenario)

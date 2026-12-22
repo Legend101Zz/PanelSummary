@@ -176,6 +176,7 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
     else:
         for key, value in book_doc.items():
             setattr(book, key, value)
+        book.title_from_file = False  # the sample's own title now
         book.pdf_path = str(pdf_path)
         book.owner_id = str(owner.id)
         book.visibility = "public"

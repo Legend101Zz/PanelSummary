@@ -8,19 +8,22 @@ The database tests need a MongoDB at $TEST_MONGODB_URL and are skipped if none i
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
 import pathlib
 import shutil
 import signal
+import sys
 import threading
+import time
 
 import fitz
 import pytest
 
 from app.pdf_process import PdfBusy, in_pdf_process
-from helpers import heavy_pdf, make_user, owner_client, run_scenario
+from helpers import api_client, heavy_pdf, make_user, owner_client, run_scenario, untitled_pdf
 from test_ownership import _insert_book, _pdf
-from test_pdf_process import gone, hold_each_draw, never_ends, there
+from test_pdf_process import gone, hold_each_draw, never_ends, never_ends_with, new_line, there
 from test_preflight import needs_mongo
 
 
@@ -86,6 +89,7 @@ def test_a_cached_image_that_disappears_is_drawn_again_and_is_read_in_a_thread(m
 
 SAMPLE_PAGE = "/samples/andersen/pdf/page/1"
 TOO_HEAVY = (422, {"detail": "This page is too heavy to show."})
+NOT_SHOWN = (422, {"detail": "This page can't be shown."})
 
 
 class _Gate:
@@ -120,12 +124,13 @@ class _Gate:
 
 
 def _no_pdf_is_opened(monkeypatch):
-    from app.api import library
+    from app.api import library, samples
 
     async def refuse(*_args, **_kwargs):
         pytest.fail("the PDF was opened")
 
-    monkeypatch.setattr(library, "in_pdf_process", refuse)
+    for module in (library, samples):
+        monkeypatch.setattr(module, "in_pdf_process", refuse)
 
 
 async def _book(**fields):
@@ -206,6 +211,9 @@ def test_a_page_number_the_book_does_not_have_is_404_before_the_pdf_is_opened(mo
                 answer = await api.get(url.replace("page/1", f"page/{number}"))
                 assert (answer.status_code, answer.json()) == (404, {"detail": "Page out of range"}), number[:10]
             assert (await api.get(url.replace("page/1", "page/" + "9" * 5000))).status_code == 422
+            for number in ("0", "-1"):
+                answer = await api.get(url.replace("page/1", f"page/{number}"))
+                assert (answer.status_code, answer.json()) == (400, {"detail": "Bad page number"})
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -310,7 +318,7 @@ async def _heavy_book(monkeypatch):
 @needs_mongo
 def test_a_page_that_is_too_heavy_is_tried_once(monkeypatch, tmp_path):
     """The first request waits for the time limit. A request in the line behind it, and any later one, is answered
-    from the marker in the book's cache folder. Another scale is another try."""
+    from the marker in the book's cache folder, for a day."""
 
     async def scenario():
         from app.main import app
@@ -324,11 +332,201 @@ def test_a_page_that_is_too_heavy_is_tried_once(monkeypatch, tmp_path):
             for answer in await asyncio.gather(*both):
                 assert (answer.status_code, answer.json()) == TOO_HEAVY
             assert [(p.name, p.stat().st_size) for p in _cache_of(book).iterdir()] == [("page-1-2.0.heavy", 0)]
-            assert (await api.get(f"{url}?scale=1.0")).status_code == 422
-            assert (_cache_of(book) / "page-1-1.0.heavy").is_file()
+            marker = _cache_of(book) / "page-1-2.0.heavy"
+            with monkeypatch.context() as patch:
+                _no_pdf_is_opened(patch)
+                for almost_a_day in (0, 23.9 * 3600):
+                    _made_before(marker, almost_a_day)
+                    again = await api.get(f"{url}?scale=1.0")  # an old address: there is one scale
+                    assert (again.status_code, again.json()) == TOO_HEAVY
+            _made_before(marker, 24.1 * 3600)
+            pathlib.Path(book.pdf_path).write_bytes(_pdf())
+            assert (await api.get(url)).status_code == 200
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+def _made_before(marker: pathlib.Path, seconds: float) -> None:
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    then = time.time() - seconds
+    os.utime(marker, (then, then))
+
+
+@needs_mongo
+def test_after_three_heavy_pages_the_whole_book_is_too_heavy(monkeypatch, tmp_path):
+    """Only what is drawn already is still shown. A marker older than a day does not count."""
+
+    async def scenario():
+        from app.main import app
+
+        async with await owner_client(app) as api:
+            book = await _book()
+            await book.set({"page_count": 9})
+            pathlib.Path(book.pdf_path).write_bytes(_pages(9))
+            url, folder = f"/books/{book.id}/pdf/page", _cache_of(book)
+            assert (await api.get(f"{url}/1")).status_code == 200
+            for page, before in ((2, 0), (3, 0), (4, 25 * 3600)):
+                _made_before(folder / f"page-{page}-2.0.heavy", before)
+            assert (await api.get(f"{url}/5")).status_code == 200  # two of them, and an old one
+
+            gate = _Gate(monkeypatch, tmp_path)
+            ahead = asyncio.create_task(api.get(f"{url}/6"))
+            await gate.wait_for_a_draw()
+            behind = asyncio.create_task(api.get(f"{url}/7"))
+            await gate.wait_for_calls(2)
+            _made_before(folder / "page-4-2.0.heavy", 0)  # while both were asked for already
+            gate.open()
+            assert (await ahead).status_code == 200
+            assert ((await behind).status_code, (await behind).json()) == TOO_HEAVY
+            assert not (folder / "page-7-2.0.heavy").exists()  # it was never tried
+            assert gate.draws() == 1
+
             _no_pdf_is_opened(monkeypatch)
-            again = await api.get(url)
-            assert (again.status_code, again.json()) == TOO_HEAVY
+            for page, answer in ((1, 200), (5, 200), (6, 200), (7, 422), (8, 422)):
+                assert (await api.get(f"{url}/{page}")).status_code == answer, page
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_pdf_whose_pages_are_heavy_to_count_is_tried_once(monkeypatch, tmp_path):
+    async def scenario():
+        from app.api import library
+        from app.main import app
+
+        async with await owner_client(app) as api:
+            book = await _book()
+            await book.set({"page_count": 0})
+            monkeypatch.setattr(library, "PAGE_LIMIT_S", 0.8)
+            monkeypatch.setattr(library, "count_pages", never_ends_with)
+            tried = await asyncio.gather(*(api.get(f"/books/{book.id}/pdf/{what}") for what in ("info", "page/1")))
+            _no_pdf_is_opened(monkeypatch)
+            later = await asyncio.gather(*(api.get(f"/books/{book.id}/pdf/{what}") for what in ("info", "page/1")))
+            assert [(a.status_code, a.json()) for a in (*tried, *later)] == [TOO_HEAVY] * 4
+            assert (pathlib.Path(book.pdf_path).with_suffix(".tries")).read_text() == "one\n"
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_marker_that_cannot_be_written_changes_nothing_for_the_person(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+        from app.settings import get_settings
+
+        async with await owner_client(app) as api:
+            book = await _heavy_book(monkeypatch)
+            get_settings().cache_dir.write_text("a file is in its place")
+            answer = await api.get(f"/books/{book.id}/pdf/page/1")
+            assert (answer.status_code, answer.json()) == TOO_HEAVY
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("what", ["torn", "locked", "no pages", "it may not be opened"])
+def test_a_page_of_a_pdf_that_cannot_be_opened_says_so(monkeypatch, tmp_path, caplog, what):
+    """Whether its pages were counted once or not. It is quick to find out, so nothing is marked."""
+
+    async def scenario():
+        from app.main import app
+
+        with fitz.open(stream=_pdf()) as doc:
+            locked = doc.tobytes(encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="a", owner_pw="b")
+        async with await owner_client(app) as api:
+            book = await _book()
+            path = pathlib.Path(book.pdf_path)
+            path.write_bytes({"torn": b"%PDF-1.7 torn", "locked": locked, "no pages": b""}.get(what, _pdf()))
+            if what == "it may not be opened":
+                path.chmod(0)
+            for page_count in (1, 0):
+                await book.set({"page_count": page_count})
+                answer = await api.get(f"/books/{book.id}/pdf/page/1")
+                assert (answer.status_code, answer.json()) == NOT_SHOWN
+            answer = await api.get(f"/books/{book.id}/pdf/info")  # it would have to count them
+            assert (answer.status_code, answer.json()) == NOT_SHOWN
+            assert not _cache_of(book).exists()
+        said = [r.getMessage() for r in caplog.records if r.name.startswith("app.")]
+        assert any("could not be shown" in line for line in said)
+        for private in (path.stem, book.title, str(tmp_path)):
+            assert private not in caplog.text, private
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_pdf_process_that_does_not_start_is_not_the_fault_of_the_page(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+        from app.pdf_process import PdfProcessDown
+
+        async with await owner_client(app) as api:
+            url = await _page_url()
+            new_line(monkeypatch)
+            monkeypatch.setattr(sys, "executable", "/nowhere/python")
+            with pytest.raises(PdfProcessDown):  # a 500: the test client hands the error on
+                await api.get(url)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+# --- the disk ---
+
+
+@needs_mongo
+@pytest.mark.parametrize("which", ["book", "sample"])
+def test_a_picture_is_shown_and_not_kept_when_the_disk_is_nearly_full(monkeypatch, tmp_path, which):
+    def scenario_with(room):
+        async def scenario():
+            from app.main import app
+            from app.settings import get_settings
+
+            async with await owner_client(app) as api:
+                url = await _page_url() if which == "book" else SAMPLE_PAGE
+                for _ in range(2):
+                    answer = await api.get(url)
+                    assert answer.status_code == 200 and answer.content.startswith(b"\x89PNG")
+            assert len(list(get_settings().cache_dir.rglob("*.*"))) == (1 if room else 0)
+
+        return scenario
+
+    monkeypatch.setenv("MIN_FREE_DISK_GB", "0")
+    _run(monkeypatch, tmp_path, scenario_with(True))
+    shutil.rmtree(tmp_path / "storage")
+    monkeypatch.setenv("MIN_FREE_DISK_GB", "1000000")
+    _run(monkeypatch, tmp_path, scenario_with(False))
+
+
+@needs_mongo
+def test_the_pictures_of_a_sample_are_kept_and_belong_to_its_pdf(monkeypatch, tmp_path):
+    """The landing page shows one: it does not wait in the line behind somebody's heavy PDF."""
+
+    async def scenario():
+        import dataclasses
+
+        from app import samples
+        from app.main import app
+        from app.settings import get_settings
+
+        async with api_client(app) as guest:
+            first = await guest.get(SAMPLE_PAGE)
+            [kept] = get_settings().cache_dir.rglob("*.*")
+            info = samples.sample_info("andersen")
+            assert kept.name == "page-1-2.0.png" and kept.read_bytes() == first.content
+            assert "andersen" in kept.parent.name and info.pdf_hash[:16] in kept.parent.name
+            with monkeypatch.context() as patch:
+                _no_pdf_is_opened(patch)
+                again = await guest.get(SAMPLE_PAGE)
+                assert (again.status_code, again.content) == (200, first.content)
+                assert again.headers["cache-control"] == first.headers["cache-control"] == "public, max-age=3600"
+                for number in ("0", "-1", "3001", "9" * 400):  # no path is built from these
+                    answer = await guest.get(SAMPLE_PAGE.replace("page/1", f"page/{number}"))
+                    assert (answer.status_code, answer.json()) == (404, {"detail": "No such sample page"}), number[:10]
+            (tmp_path / "new.pdf").write_bytes(untitled_pdf())
+            changed = dataclasses.replace(info, pdf_hash="0" * 64, directory=tmp_path, pdf="new.pdf")
+            monkeypatch.setattr(samples, "sample_info", lambda _id: changed)
+            assert (await guest.get(SAMPLE_PAGE)).content != first.content
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -380,6 +578,7 @@ def test_the_child_ends_when_the_api_stops(monkeypatch, tmp_path, told):
         from app import main
 
         monkeypatch.setattr(main, "close_db", lambda: None)  # the test still needs it, to drop the database
+        new_line(monkeypatch)  # it ends stopped
         heard = []
         before = signal.signal(signal.SIGTERM, lambda *_: heard.append("the web server"))
         try:
@@ -408,13 +607,15 @@ def _one_page(tmp_path) -> pathlib.Path:
     return path
 
 
-def test_a_page_is_drawn_at_its_scale_and_a_page_that_is_not_there_is_none(tmp_path):
+def test_a_page_is_drawn_at_twice_its_size_and_a_page_that_is_not_there_is_none(tmp_path):
     from app.pdf_pages import count_pages, render_pdf_page
 
-    path = _one_page(tmp_path)
+    path = _page_of(tmp_path, 595.28, 841.89)  # A4
+    with fitz.open(path) as doc:
+        twice = doc[0].get_pixmap(matrix=fitz.Matrix(2, 2))
+    drawn = fitz.Pixmap(render_pdf_page(path, 1))
+    assert (drawn.width, drawn.height) == (twice.width, twice.height) == (1191, 1684) and drawn.samples == twice.samples
     assert count_pages(path) == 1 and count_pages(tmp_path / "gone.pdf") is None
-    size = {scale: fitz.Pixmap(render_pdf_page(path, 1, scale)).width for scale in (1.0, 2.0)}
-    assert size[2.0] == 2 * size[1.0] and fitz.Pixmap(render_pdf_page(path, 1)).width == size[2.0]
     assert render_pdf_page(path, 0) is None and render_pdf_page(path, 2) is None
     assert render_pdf_page(tmp_path / "gone.pdf", 1) is None
 
@@ -427,27 +628,15 @@ def _page_of(tmp_path, width, height) -> pathlib.Path:
     return path
 
 
-def test_an_a4_page_at_the_largest_scale_is_drawn_as_asked(tmp_path):
-    from app.pdf_pages import render_pdf_page
-
-    path = _page_of(tmp_path, 595.28, 841.89)
-    with fitz.open(path) as doc:
-        asked = doc[0].get_pixmap(matrix=fitz.Matrix(3, 3))
-    drawn = fitz.Pixmap(render_pdf_page(path, 1, 3.0))
-    assert (drawn.width, drawn.height) == (asked.width, asked.height) == (1786, 2526) and drawn.samples == asked.samples
-
-
-def test_a_very_large_page_is_drawn_smaller_with_its_shape_kept(tmp_path):
-    from app.pdf_pages import render_pdf_page
-
-    drawn = fitz.Pixmap(render_pdf_page(_page_of(tmp_path, 14_400, 14_400), 1, 3.0))
-    assert 15_900_000 < drawn.width * drawn.height <= 16_000_000 and drawn.width == drawn.height
+def _pages(number: int) -> bytes:
+    with fitz.open() as doc:
+        for page in range(1, number + 1):
+            doc.new_page().insert_text((72, 72), f"page {page}")
+        return doc.tobytes()
 
 
 @needs_mongo
 def test_a_large_page_of_a_book_and_of_a_sample_come_back_smaller(monkeypatch, tmp_path):
-    """The cached picture keeps the name of the scale that was asked, so that the next request finds it."""
-
     async def scenario():
         from app import samples
         from app.main import app
@@ -458,42 +647,39 @@ def test_a_large_page_of_a_book_and_of_a_sample_come_back_smaller(monkeypatch, t
             shutil.copy(large, book.pdf_path)
             info = samples.SampleInfo("large", "Large", "hash", large.name, "hash", tmp_path)
             monkeypatch.setattr(samples, "sample_info", lambda _id: info)
-            answers = [await api.get(url) for url in (f"/books/{book.id}/pdf/page/1?scale=2.0", "/samples/large/pdf/page/1")]
+            answers = [await api.get(url) for url in (f"/books/{book.id}/pdf/page/1", "/samples/large/pdf/page/1")]
         for answer in answers:
             drawn = fitz.Pixmap(answer.content)
-            assert 15_900_000 < drawn.width * drawn.height <= 16_000_000
+            assert 7_950_000 < drawn.width * drawn.height <= 8_000_000
             assert drawn.width / drawn.height == pytest.approx(5 / 4, abs=0.001)
         assert [p.name for p in _cache_of(book).iterdir()] == ["page-1-2.0.png"]
 
     _run(monkeypatch, tmp_path, scenario)
 
 
-def test_a_strip_is_drawn_only_while_its_sides_make_sense(tmp_path):
-    from app.pdf_pages import render_pdf_page
-    from app.pdf_process import PdfTooHeavy
+def test_a_long_and_thin_page_is_drawn_smaller(tmp_path):
+    from app.pdf_pages import PageNotShown, render_pdf_page
 
-    strip = _page_of(tmp_path, 14_400, 3)
-    drawn = fitz.Pixmap(render_pdf_page(strip, 1, 1.0))
-    assert (drawn.width, drawn.height) == (14_400, 3)
-    with pytest.raises(PdfTooHeavy):  # 28,800 pixels wide
-        render_pdf_page(strip, 1, 2.0)
-    with pytest.raises(PdfTooHeavy):  # half a pixel high
-        render_pdf_page(_page_of(tmp_path, 100, 1), 1, 0.5)
+    for size, drawn_as in (((14_400, 3), (20_000, 5)), ((3, 14_400), (5, 20_000)), ((9_000, 3), (18_000, 6))):
+        drawn = fitz.Pixmap(render_pdf_page(_page_of(tmp_path, *size), 1))
+        assert (drawn.width, drawn.height) == drawn_as
+    with pytest.raises(PageNotShown):
+        render_pdf_page(_page_of(tmp_path, 30_000, 1), 1)  # not even one pixel high
 
 
 def test_the_scale_is_the_largest_that_fits_and_a_size_that_is_nonsense_is_refused():
     """PyMuPDF puts a normal size in place of a nonsense one today; nothing here relies on it."""
-    from app.pdf_pages import MAX_PIXELS, fitting_scale
-    from app.pdf_process import PdfTooHeavy
+    from app.pdf_pages import MAX_PIXELS, PageNotShown, fitting_scale
 
+    assert MAX_PIXELS == 8_000_000
     for width, height in [(3_000, 2_000), (2_383.94, 3_370.39), (4_321.7, 1_234.5), (14_400, 700.3)]:
-        scale = fitting_scale(width, height, 3.0)
+        scale = fitting_scale(width, height)
         side = (fitz.Rect(0, 0, width, height) * fitz.Matrix(scale, scale)).irect
-        assert scale < 3.0 and 0.99 * MAX_PIXELS < side.width * side.height <= MAX_PIXELS, (width, height)
+        assert scale < 2 and 0.99 * MAX_PIXELS < side.width * side.height <= MAX_PIXELS, (width, height)
     for size in (0, -5, float("nan"), float("inf")):
         for page in ((size, 800), (600, size)):
-            with pytest.raises(PdfTooHeavy):
-                fitting_scale(*page, 2.0)
+            with pytest.raises(PageNotShown):
+                fitting_scale(*page)
 
 
 def test_an_image_appears_in_the_cache_only_whole(monkeypatch, tmp_path):
@@ -510,9 +696,35 @@ def test_an_image_appears_in_the_cache_only_whole(monkeypatch, tmp_path):
 
     path = _one_page(tmp_path)
     monkeypatch.setattr(pathlib.Path, "write_bytes", watched)
-    png = draw_page(path, cache, 1, 2.0)
+    png = draw_page(path, cache, 1, 0)
     assert seen == [False]  # written under another name, then moved into place
     assert [p.name for p in cache.parent.iterdir()] == [cache.name] and cache.read_bytes() == png
+
+
+@pytest.mark.parametrize("trouble", [errno.ENOENT, errno.ENOSPC], ids=["it is gone", "the disk is full"])
+@pytest.mark.parametrize("at", ["the folder", "the bytes", "the move"])
+def test_a_picture_that_cannot_be_stored_is_shown_all_the_same(monkeypatch, tmp_path, trouble, at):
+    from app.pdf_pages import draw_page
+
+    cache = tmp_path / "cache" / "page-1-2.0.png"
+    real = pathlib.Path.write_bytes
+
+    def fails(*_args, **_kwargs):
+        raise OSError(trouble, os.strerror(trouble))
+
+    def half_of_it(path, data):
+        real(path, data[: len(data) // 2])
+        fails()
+
+    path = _one_page(tmp_path)
+    if at == "the folder":
+        monkeypatch.setattr(pathlib.Path, "mkdir", fails)
+    elif at == "the bytes":
+        monkeypatch.setattr(pathlib.Path, "write_bytes", half_of_it)
+    else:
+        monkeypatch.setattr(os, "replace", fails)
+    assert draw_page(path, cache, 1, 0).startswith(b"\x89PNG")
+    assert not [p for p in tmp_path.rglob("*") if p.is_file() and p != path]
 
 
 def test_a_cache_folder_removed_as_the_image_is_written_is_no_error(monkeypatch, tmp_path):
@@ -527,4 +739,33 @@ def test_a_cache_folder_removed_as_the_image_is_written_is_no_error(monkeypatch,
 
     path = _one_page(tmp_path)
     monkeypatch.setattr(pathlib.Path, "write_bytes", folder_goes_first)
-    assert draw_page(path, cache, 1, 2.0).startswith(b"\x89PNG")
+    assert draw_page(path, cache, 1, 0).startswith(b"\x89PNG")
+    assert not cache.parent.exists()
+
+
+def test_the_pictures_of_one_book_have_a_limit_together(monkeypatch, tmp_path):
+    from app import pdf_pages
+
+    assert pdf_pages.MAX_CACHE_MB == 300
+    monkeypatch.setattr(pdf_pages, "MAX_CACHE_MB", 1)
+    path, folder = _one_page(tmp_path), tmp_path / "cache"
+    size = len(pdf_pages.render_pdf_page(path, 1))
+    folder.mkdir()
+    (folder / "page-2-2.0.png").write_bytes(bytes(1024 * 1024 - size))
+    assert len(pdf_pages.draw_page(path, folder / "page-1-2.0.png", 1, 0)) == size  # it just fits
+    (folder / "page-1-2.0.png").unlink()
+    (folder / "page-3-2.0.png").write_bytes(b"1")
+    assert len(pdf_pages.draw_page(path, folder / "page-1-2.0.png", 1, 0)) == size
+    assert sorted(p.name for p in folder.iterdir()) == ["page-2-2.0.png", "page-3-2.0.png"]
+
+
+def test_the_disk_keeps_its_free_room(monkeypatch, tmp_path):
+    from app import pdf_pages
+
+    path, cache = _one_page(tmp_path), tmp_path / "cache" / "page-1-2.0.png"
+    size = len(pdf_pages.render_pdf_page(path, 1))
+    usage = shutil.disk_usage(tmp_path)
+    for free, kept in ((9_999 + size, False), (10_000 + size, True)):
+        monkeypatch.setattr(shutil, "disk_usage", lambda _path, free=free: usage._replace(free=free))
+        assert len(pdf_pages.draw_page(path, cache, 1, 10_000)) == size
+        assert cache.exists() is kept

@@ -157,3 +157,89 @@ def test_a_pdf_that_needs_a_password_says_so(tmp_path, passwords, locked):
     with pytest.raises(LockedPdfError) as error:
         parse_pdf(path)
     assert str(error.value) == "This PDF is locked with a password. Upload one without a password."
+
+
+# --- what a PDF says about itself has a limit ---
+
+
+def _saying(path: Path, title: str, author: str, sections: list[str] = ()) -> Path:
+    """The book of these tests with this in its data, and with these sections in its outline, from page 2 on."""
+    with fitz.open(_book(path.with_suffix(".plain"))) as doc:
+        doc.set_metadata({"title": title, "author": author})
+        if sections:
+            doc.set_toc([[1, name, 2 + number] for number, name in enumerate(sections)])
+        doc.save(path)
+    return path
+
+
+def test_a_long_title_author_and_section_are_cut_at_the_end_of_a_word(tmp_path):
+    parsed = parse_pdf(_saying(tmp_path / "book.pdf", "river " * 100_000, "ocean " * 100_000, ["forest " * 1000, "Short"]))
+    assert parsed.title == ("river " * 50).strip()  # 299 letters
+    assert parsed.author == ("ocean " * 50).strip()
+    assert [s.title for s in parsed.sections] == [("forest " * 28).strip(), "Short"]  # 195 letters: 202 are too many
+
+
+def test_one_long_word_is_cut_where_the_limit_is(tmp_path):
+    parsed = parse_pdf(_saying(tmp_path / "book.pdf", "a" * 5000, "b" * 5000, ["c" * 5000]))
+    assert (parsed.title, parsed.author, parsed.sections[0].title) == ("a" * 300, "b" * 300, "c" * 200)
+
+
+def test_what_is_just_short_enough_stays_whole(tmp_path):
+    title, section = "It ends in " + "a" * 289, "It ends in " + "b" * 189
+    parsed = parse_pdf(_saying(tmp_path / "book.pdf", title, title, [section]))
+    assert (parsed.title, parsed.author, parsed.sections[0].title) == (title, title, section)
+    parsed = parse_pdf(_saying(tmp_path / "book.pdf", title + "a", title + " a", [section + "b"]))
+    assert (parsed.title, parsed.author, parsed.sections[0].title) == ("It ends in", title, "It ends in")
+
+
+def test_a_title_and_an_author_on_the_first_page_are_cut_too(tmp_path):
+    with fitz.open() as doc:
+        page = doc.new_page(width=9000)
+        page.insert_text((LEFT, 100), "a" * 1000, fontsize=BODY)
+        page.insert_text((LEFT, 300), "b" * 1000, fontsize=BODY)
+        _write_page(doc, [], [_paragraph("alpha"), _paragraph("bravo")])
+        doc.save(tmp_path / "book.pdf")
+    parsed = parse_pdf(tmp_path / "book.pdf")
+    assert (parsed.title, parsed.author) == ("a" * 300, "b" * 300)
+
+
+@pytest.mark.parametrize("names", ["in the outline", "on the page"])
+def test_a_book_has_at_most_a_thousand_sections_and_loses_no_text(tmp_path, names):
+    """The names of the sections after that are text of the last one."""
+    count = 1003
+    with fitz.open() as doc:
+        for number in range(1, count + 1):
+            page = doc.new_page()
+            if names == "on the page":
+                page.insert_text((LEFT, 72), f"Name {number}", fontsize=HEADING)
+            page.insert_text((LEFT, 200), f"Text {number}", fontsize=BODY)
+            if number == 1:  # a first section that is very short would be front matter
+                page.insert_textbox(fitz.Rect(LEFT, 202, RIGHT, 700), "river " * 130, fontsize=BODY)
+        if names == "in the outline":
+            doc.set_toc([[1, f"Name {number}", number] for number in range(1, count + 1)])
+        doc.save(tmp_path / "book.pdf")
+    parsed = parse_pdf(tmp_path / "book.pdf")
+    assert [s.title for s in parsed.sections] == [f"Name {number}" for number in range(1, 1001)]
+    last = parsed.sections[-1]
+    assert (last.page_start, last.page_end, last.unit_ids) == (1000, 1003, ["s1000u1"])
+    text = parsed.units[-1].text
+    assert [word for word in text.split() if word != "river"] == (
+        "Text 1000 Name 1001 Text 1001 Name 1002 Text 1002 Name 1003 Text 1003".split()
+    )
+
+
+def test_a_pdf_with_more_than_3000_pages_is_not_read(tmp_path):
+    from app.sources.pdf_source import TooManyPagesError
+
+    with fitz.open() as doc:
+        for _ in range(3000):
+            doc.new_page()
+        doc.save(tmp_path / "enough.pdf")
+        pages = int(doc.xref_get_key(doc.pdf_catalog(), "Pages")[1].split()[0])
+        doc.xref_set_key(pages, "Count", "100001")
+        doc.save(tmp_path / "claims more.pdf")
+    with pytest.raises(NoTextError):  # it was read
+        parse_pdf(tmp_path / "enough.pdf")
+    with pytest.raises(TooManyPagesError) as error:
+        parse_pdf(tmp_path / "claims more.pdf")
+    assert str(error.value) == "This PDF has too many pages. We can read up to 3,000."
