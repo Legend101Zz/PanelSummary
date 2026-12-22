@@ -176,22 +176,24 @@ it("answers 404 from the same address the request came in on", () => {
 ```
 deleteTitle  Delete your account?
 deleteBody   This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.
-             The books we started to turn into manga stay with us: the PDF, its text, our reading notes and the drawn pages. We take your name off them, and nobody can open them, not even you.
-             We also keep a code made from your Google id and the number of free pages you used. The code can't be turned back into the id.
+             Books that MiniMax has already read stay with us, private ones too: the PDF, its text, the reading notes and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.
+             If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.
+deleteUnclear  We could not tell whether your account was deleted. Load this page again to see.
 ```
 
   Privacy, section "Deleting your account" (replaces both paragraphs):
 
 ```
-In Settings, under Account, press "Delete account…" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that we never started to turn into manga are deleted too, with their PDF file, unless someone else added the very same file.
-Books that we did start to turn into manga stay, with no owner: the PDF file, its text, our reading notes and the drawn pages. Your account and the name of the file you uploaded are removed from them. Nobody can open these books on the site. We keep them so that later the same PDF does not have to be read and drawn again.
-We also keep a one-way code made from your Google account id, with the number of free pages you used, so that a new account does not get new free pages. The code can't be turned back into the id.
+In Settings, under Account, press "Delete account…" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has not read yet are deleted too, with their PDF file, unless someone else added the very same file.
+Books that MiniMax has already read stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. We keep them so that later the same PDF does not have to be read and drawn again.
+If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id.
 Backups that still hold your account are gone within 7 days, and server logs within 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.
 ```
 
   M1, in "What we get when you sign in with Google", after "next to the manga you make.": `Your first handle is made from your name, and you can change it in Settings.` M2, at the end of the account paragraph of "What we keep about you": `Your account stays until you delete it.` In the same paragraph, in the list of what we keep, after the free-page counter: `the day you last added a book and how many you added that day`. `PRIVACY_UPDATED` is the day the pull request is opened.
 - [ ] **Step 2: Run them.** `npx vitest run lib/words.test.ts components/account components/privacy`. Expected: FAIL.
 - [ ] **Step 3: Implement.** The dialog shows the three paragraphs at 16 px, the second one with `Notice tone="note"`; it sends what was typed, not the handle it was given (`m-7` of the step 2 review); it closes with the same exit motion as the other dialogs.
+  Four small things from earlier reviews, in the same area: (a) a deletion whose 120 seconds pass (status 0) says `deleteUnclear`, never "did not work"; (b) `AccountPanel.tsx` asks `isSiteOwner`; (c) `useServerStatus` asks again every 15 seconds while its answer is missing, through `createPoll`; (d) `app/(reader)/books/[id]/source/page.tsx` calls `replaceState(null, "", url)` as the reader does. And `scripts/look/settings-check.mjs` counts 18 controls (the Privacy link is the 18th) and names it.
 - [ ] **Step 4: Check it against the code.** For each changed sentence write in the report the file and line that makes it true.
 - [ ] **Step 5: Run** the frontend suite and `node scripts/look/run-set.mjs --only account --jobs 1`; look at the dialog at 390 px and 1440 px in light and dark. Expected: all pass, and the whole dialog can be read and used at 390x700.
 - [ ] **Step 6: Commit** `feat: the delete dialog and the Privacy page say what stays`.
