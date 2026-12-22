@@ -15,7 +15,8 @@ export type PlateShows = "always" | "wide";
 /**
  * The ink-drawn stand (B2): a wall with a dot screen, two wooden uprights, the lamp over it and the lamp's light.
  * The light is its own layer under the books, drawn from the bulb (--lamp-at); the lamp comes last in the page, so Tab
- * reaches the shelf's own stop first.
+ * reaches the shelf's own stop first. What stands on it is one slot between the light and the lamp: when it changes (the
+ * skeleton, the books, the bare shelf), React keeps the lamp, so it stays the same element and keeps focus.
  */
 export function StandFrame({ children, className, plate = "always" }: { children: ReactNode; className?: string; plate?: PlateShows }) {
   return (
@@ -63,17 +64,24 @@ export function ShelfLabel({ id, number = "01", loading = false, title = "Made b
 export function BareStand({ title, plate = "always" }: { title?: string; plate?: PlateShows }) {
   return (
     <StandFrame plate={plate}>
-      <section aria-hidden="true" className={styles.section}>
-        <ShelfLabel title={title} />
-        <div className={styles.shelf}>
-          <div aria-hidden="true" className={styles.planks} />
-          <div aria-hidden="true" className={cx(styles.plank, styles.lastPlank)} />
-          <div className={styles.row}>
-            <span className={styles.bare} />
-          </div>
-        </div>
-      </section>
+      <BareShelf title={title} />
     </StandFrame>
+  );
+}
+
+/** What stands on the BareStand (the shelf screen puts it in its own frame). */
+export function BareShelf({ title }: { title?: string }) {
+  return (
+    <section aria-hidden="true" className={styles.section}>
+      <ShelfLabel title={title} />
+      <div className={styles.shelf}>
+        <div aria-hidden="true" className={styles.planks} />
+        <div aria-hidden="true" className={cx(styles.plank, styles.lastPlank)} />
+        <div className={styles.row}>
+          <span className={styles.bare} />
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -85,15 +93,17 @@ const SHELF_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "
  * Home and End move along the shelf (moveOnShelf); up and down go to the nearest stop on the line above or below
  * (stopOnNextLine, measured on the rendered row). The stop is
  * remembered by book id, so a poll that adds or reorders books keeps it. "Saved from the feed" joins when the feed is on.
+ * plate "wide": the plate shows only at 821 px and up (the public shelf, where the h1 says the same on a phone).
  */
-export function Stand({
-  books,
-  onPick,
-  outId = null,
-  title,
-  addSlot = true,
-  plate = "always",
-}: {
+export function Stand({ plate = "always", ...shelf }: StandBooksProps & { plate?: PlateShows }) {
+  return (
+    <StandFrame plate={plate}>
+      <StandBooks {...shelf} />
+    </StandFrame>
+  );
+}
+
+export interface StandBooksProps {
   books: ShelfBook[];
   onPick: (book: ShelfBook, spineEl: HTMLElement) => void;
   /** The volume that is picked up (its slot stays empty), if any. */
@@ -102,9 +112,10 @@ export function Stand({
   title?: string;
   /** The "Add a book" slot at the end of the row: only for the person who can make. */
   addSlot?: boolean;
-  /** "wide": the plate shows only at 821 px and up (the public shelf, where the h1 says the same on a phone). */
-  plate?: PlateShows;
-}) {
+}
+
+/** What stands on the Stand: the plate, the planks and the row of volumes (the shelf screen puts it in its own frame). */
+export function StandBooks({ books, onPick, outId = null, title, addSlot = true }: StandBooksProps) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [remembered, setRemembered] = useState<string | null>(null);
   const current = rovingStop(addSlot ? [...books.map((b) => b.id), ADD_STOP] : books.map((b) => b.id), remembered);
@@ -138,29 +149,27 @@ export function Stand({
   }
 
   return (
-    <StandFrame plate={plate}>
-      <section aria-labelledby="shelf-made" className={styles.section}>
-        <ShelfLabel id="shelf-made" title={title} />
-        <div className={styles.shelf}>
-          <div aria-hidden="true" className={styles.planks} />
-          <div aria-hidden="true" className={cx(styles.plank, styles.lastPlank)} />
-          <div ref={rowRef} className={styles.row} onKeyDown={onKeyDown} onFocus={onFocus}>
-            {books.map((book) => (
-              <Volume key={book.id} book={book} onPick={onPick} tabIndex={book.id === current ? 0 : -1} out={book.id === outId} />
-            ))}
-            <span className={styles.end}>
-              {addSlot ? <AddSlot tabIndex={current === ADD_STOP ? 0 : -1} /> : null}
-              <span aria-hidden="true" className={styles.bookend} />
+    <section aria-labelledby="shelf-made" className={styles.section}>
+      <ShelfLabel id="shelf-made" title={title} />
+      <div className={styles.shelf}>
+        <div aria-hidden="true" className={styles.planks} />
+        <div aria-hidden="true" className={cx(styles.plank, styles.lastPlank)} />
+        <div ref={rowRef} className={styles.row} onKeyDown={onKeyDown} onFocus={onFocus}>
+          {books.map((book) => (
+            <Volume key={book.id} book={book} onPick={onPick} tabIndex={book.id === current ? 0 : -1} out={book.id === outId} />
+          ))}
+          <span className={styles.end}>
+            {addSlot ? <AddSlot tabIndex={current === ADD_STOP ? 0 : -1} /> : null}
+            <span aria-hidden="true" className={styles.bookend} />
+          </span>
+          {/* "Room for more" invites adding a book: only the person who can add one sees it */}
+          {addSlot ? (
+            <span aria-hidden="true" className={styles.room}>
+              <span className={styles.roomBox}>Room for more</span>
             </span>
-            {/* "Room for more" invites adding a book: only the person who can add one sees it */}
-            {addSlot ? (
-              <span aria-hidden="true" className={styles.room}>
-                <span className={styles.roomBox}>Room for more</span>
-              </span>
-            ) : null}
-          </div>
+          ) : null}
         </div>
-      </section>
-    </StandFrame>
+      </div>
+    </section>
   );
 }

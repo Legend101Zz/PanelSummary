@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, getEdition, isActive, listBooks, type LibraryBook } from "@/lib/api";
 import { usePoll } from "@/lib/hooks";
@@ -10,7 +10,7 @@ import { SHELF_LOAD_ERROR, VISITOR, limitsSentence, shelfIntro, shelfLabel, type
 import { FirstRun } from "./FirstRun";
 import { OfflineGate } from "./OfflineGate";
 import { usePickUp } from "./PickedVolume";
-import { BareStand, Plank, ShelfLabel, Stand, StandFrame } from "./Stand";
+import { BareShelf, Plank, ShelfLabel, StandBooks, StandFrame, type PlateShows } from "./Stand";
 import type { ShelfBook } from "./spine";
 import { useServerStatus } from "./useServerStatus";
 import { makeView, publicStand, shelfView, type LoadError } from "./views";
@@ -127,28 +127,85 @@ export function ShelfScreen() {
   const canMake = makeView(me) === "maker";
   if (view === "maker" && books && books.length === 0) return <FirstRun status={status} onRefresh={refresh} canMake={canMake} />;
   if (unreachableFirstRun) return <FirstRun status={null} onRefresh={() => { refresh(); load(); }} canMake={canMake} />;
+  // every state below is drawn through the one ShelfFrame: its main, columns and stand stay the same elements from the loading
+  // shelf to the books, so the lamp on the stand is one element all along (it keeps focus, and a switch under way goes on)
+  let frame: ShelfFrameProps;
   if (view === "guest" || view === "member-empty") {
     const stand = publicStand(view, books, publicBooks, error, publicError);
-    if (stand.loading) return <ShelfLoading />;
     const retry = () => {
       void load();
       if (view === "member-empty") void loadPublic();
     };
-    return (
-      <>
-        <PublicShelf books={stand.list} error={stand.error} signedIn={view === "member-empty"} onRetry={retry} onPick={pick} pickedId={pickedId} />
-        {dialog}
-      </>
-    );
+    frame = stand.loading
+      ? loadingFrame()
+      : publicFrame({ books: stand.list, error: stand.error, signedIn: view === "member-empty", onRetry: retry, onPick: pick, pickedId });
+  } else if ((books === null && !error) || (view === "loading" && !error)) {
+    frame = loadingFrame();
+  } else {
+    frame = makerFrame({ books, error, limits: status?.limits, canAdd: view === "maker", onRetry: load, onPick: pick, pickedId });
   }
-  if (books === null && !error) return <ShelfLoading />;
-  if (view === "loading" && !error) return <ShelfLoading />;
 
   return (
     <>
-      <ShelfView books={books} error={error} limits={status?.limits} canAdd={view === "maker"} onRetry={load} onPick={pick} pickedId={pickedId} />
-      {dialog}
+      <ShelfFrame {...frame} />
+      {frame.busy ? null : dialog}
     </>
+  );
+}
+
+/**
+ * What one state of the shelf puts in the frame. The frame's own elements (main, the columns, the stand column and the stand
+ * with its lamp) are the same in every state; only these parts change.
+ */
+export interface ShelfFrameProps {
+  /** The loading shelf: main is aria-busy, and says only "Loading your shelf" to screen readers. */
+  busy?: boolean;
+  /** The bands over the columns: the offline band, or the error with Try again. */
+  error?: { message: string; offline: boolean } | null;
+  onRetry?: () => void;
+  /** The public shelf's columns (its title over or beside the one stand of public manga). */
+  publicCols?: boolean;
+  /** The title column. */
+  head: ReactNode;
+  plate?: PlateShows;
+  /** What stands on the stand: the skeleton, the books, the bare shelf or the empty row. */
+  shelf: ReactNode;
+  /** The line under the stand that says a volume can be picked up. */
+  hint?: boolean;
+}
+
+/** The one frame of every state of the shelf (see ShelfFrameProps): each state fills its slots, and the lamp stays. */
+export function ShelfFrame({ busy = false, error = null, onRetry, publicCols = false, head, plate = "always", shelf, hint = false }: ShelfFrameProps) {
+  const retry = onRetry ?? (() => undefined);
+  return (
+    <main id="main" className={styles.main} aria-busy={busy ? "true" : undefined}>
+      {busy ? (
+        <p role="status" className="sr-only">
+          Loading your shelf
+        </p>
+      ) : null}
+      {error?.offline ? (
+        <div className={styles.full}>
+          <OfflineGate onRetry={retry} />
+        </div>
+      ) : null}
+      {error && !error.offline ? (
+        <div className={cx(styles.full, styles.block)}>
+          <Notice tone="needs" role="alert" title={error.message} />
+          <Button variant="secondary" size="sm" onClick={retry}>
+            Try again
+          </Button>
+        </div>
+      ) : null}
+      <div className={cx(styles.cols, publicCols && styles.publicCols)}>
+        {head}
+        {/* the stand is always there: a shelf that could not load shows it bare, so the books arrive onto it and nothing else moves */}
+        <div className={styles.standCol}>
+          <StandFrame plate={plate}>{shelf}</StandFrame>
+          {hint ? <p className={styles.tapHint}>Tap a volume to pick it up.</p> : null}
+        </div>
+      </div>
+    </main>
   );
 }
 
@@ -166,38 +223,18 @@ export interface ShelfViewProps {
 }
 
 /** The full shelf, or the failed load: the offline band or the error above the title column and the stand. */
-export function ShelfView({ books, error, limits, onRetry, onPick, pickedId = null, canAdd = true }: ShelfViewProps) {
-  return (
-    <main id="main" className={styles.main}>
-      {error?.offline ? (
-        <div className={styles.full}>
-          <OfflineGate onRetry={onRetry} />
-        </div>
-      ) : null}
-      {error && !error.offline ? (
-        <div className={cx(styles.full, styles.block)}>
-          <Notice tone="needs" role="alert" title={error.message} />
-          <Button variant="secondary" size="sm" onClick={onRetry}>
-            Try again
-          </Button>
-        </div>
-      ) : null}
-      <div className={styles.cols}>
-        <ShelfHead volumes={books ? books.length : null} limits={limits} canAdd={canAdd} />
-        {/* the stand is always there: a shelf that could not load shows it bare, so the books arrive onto it and nothing else moves */}
-        <div className={styles.standCol}>
-          {books ? (
-            <>
-              <Stand books={books} onPick={onPick} outId={pickedId} addSlot={canAdd} />
-              <p className={styles.tapHint}>Tap a volume to pick it up.</p>
-            </>
-          ) : (
-            <BareStand />
-          )}
-        </div>
-      </div>
-    </main>
-  );
+export function ShelfView(props: ShelfViewProps) {
+  return <ShelfFrame {...makerFrame(props)} />;
+}
+
+function makerFrame({ books, error, limits, onRetry, onPick, pickedId = null, canAdd = true }: ShelfViewProps): ShelfFrameProps {
+  return {
+    error,
+    onRetry,
+    head: <ShelfHead volumes={books ? books.length : null} limits={limits} canAdd={canAdd} />,
+    shelf: books ? <StandBooks books={books} onPick={onPick} outId={pickedId} addSlot={canAdd} /> : <BareShelf />,
+    hint: !!books,
+  };
 }
 
 export interface PublicShelfProps {
@@ -216,73 +253,61 @@ export interface PublicShelfProps {
  * whose volumes open to Read and Book page. A member's page has the same heading as a guest's.
  * No Add a book, no limits, no keys to make. A signed-in member is told that making their own manga opens soon.
  */
-export function PublicShelf({ books, error, signedIn, onRetry, onPick, pickedId = null }: PublicShelfProps) {
+export function PublicShelf(props: PublicShelfProps) {
+  return <ShelfFrame {...publicFrame(props)} />;
+}
+
+function publicFrame({ books, error, signedIn, onRetry, onPick, pickedId = null }: PublicShelfProps): ShelfFrameProps {
+  return {
+    error,
+    onRetry,
+    publicCols: true,
+    head: <PublicHead books={books} signedIn={signedIn} />,
+    plate: "wide",
+    shelf: !books ? (
+      <BareShelf title={VISITOR.publicTitle} />
+    ) : books.length > 0 ? (
+      <StandBooks books={books} onPick={onPick} outId={pickedId} title={VISITOR.publicTitle} addSlot={false} />
+    ) : (
+      <section aria-labelledby="shelf-public" className={stand.section}>
+        <ShelfLabel id="shelf-public" title={VISITOR.publicTitle} />
+        <div className={stand.emptyRow}>
+          <div className={stand.emptyText}>
+            <p className={styles.emptyHeading}>{VISITOR.noManga}</p>
+          </div>
+        </div>
+        <Plank />
+      </section>
+    ),
+    hint: !!books && books.length > 0,
+  };
+}
+
+/** The public shelf's title column: "Public manga", the member's line that making opens soon, and the keys when there are books. */
+function PublicHead({ books, signedIn }: { books: ShelfBook[] | null; signedIn: boolean }) {
   return (
-    <main id="main" className={styles.main}>
-      {error?.offline ? (
-        <div className={styles.full}>
-          <OfflineGate onRetry={onRetry} />
+    <header className={cx(styles.head, styles.publicHead)}>
+      <h1 className={cx(styles.h1, styles.publicH1)}>{VISITOR.publicTitle}</h1>
+      {signedIn ? <p className={styles.soonLine}>{VISITOR.soon}</p> : null}
+      {books && books.length > 0 ? (
+        <div className={styles.keys}>
+          <span className={styles.keyPair}>
+            <kbd className={styles.kbd}>←</kbd>
+            <kbd className={styles.kbd}>→</kbd>
+            <kbd className={styles.kbd}>↑</kbd>
+            <kbd className={styles.kbd}>↓</kbd>
+          </span>
+          <span>Move along the shelf</span>
+          <kbd className={styles.kbd}>Enter</kbd>
+          <span>Pick up a volume</span>
+          <kbd className={styles.kbd}>Esc</kbd>
+          <span>Put it back</span>
         </div>
+      ) : !books ? (
+        // the keys' room, with nothing in it: where the title column sits above the stand (1281 to 1363 px) the stand must not move when they arrive
+        <span aria-hidden="true" className={styles.keysRoom} />
       ) : null}
-      {error && !error.offline ? (
-        <div className={cx(styles.full, styles.block)}>
-          <Notice tone="needs" role="alert" title={error.message} />
-          <Button variant="secondary" size="sm" onClick={onRetry}>
-            Try again
-          </Button>
-        </div>
-      ) : null}
-      <div className={cx(styles.cols, styles.publicCols)}>
-        <header className={cx(styles.head, styles.publicHead)}>
-          <h1 className={cx(styles.h1, styles.publicH1)}>{VISITOR.publicTitle}</h1>
-          {signedIn ? <p className={styles.soonLine}>{VISITOR.soon}</p> : null}
-          {books && books.length > 0 ? (
-            <div className={styles.keys}>
-              <span className={styles.keyPair}>
-                <kbd className={styles.kbd}>←</kbd>
-                <kbd className={styles.kbd}>→</kbd>
-                <kbd className={styles.kbd}>↑</kbd>
-                <kbd className={styles.kbd}>↓</kbd>
-              </span>
-              <span>Move along the shelf</span>
-              <kbd className={styles.kbd}>Enter</kbd>
-              <span>Pick up a volume</span>
-              <kbd className={styles.kbd}>Esc</kbd>
-              <span>Put it back</span>
-            </div>
-          ) : !books ? (
-            // the keys' room, with nothing in it: where the title column sits above the stand (1281 to 1363 px) the stand must not move when they arrive
-            <span aria-hidden="true" className={styles.keysRoom} />
-          ) : null}
-        </header>
-        {books && books.length > 0 ? (
-          <div className={styles.standCol}>
-            <Stand books={books} onPick={onPick} outId={pickedId} title={VISITOR.publicTitle} addSlot={false} plate="wide" />
-            <p className={styles.tapHint}>Tap a volume to pick it up.</p>
-          </div>
-        ) : null}
-        {!books ? (
-          <div className={styles.standCol}>
-            <BareStand title={VISITOR.publicTitle} plate="wide" />
-          </div>
-        ) : null}
-        {books && books.length === 0 ? (
-          <div className={styles.standCol}>
-            <StandFrame plate="wide">
-              <section aria-labelledby="shelf-public" className={stand.section}>
-                <ShelfLabel id="shelf-public" title={VISITOR.publicTitle} />
-                <div className={stand.emptyRow}>
-                  <div className={stand.emptyText}>
-                    <p className={styles.emptyHeading}>{VISITOR.noManga}</p>
-                  </div>
-                </div>
-                <Plank />
-              </section>
-            </StandFrame>
-          </div>
-        ) : null}
-      </div>
-    </main>
+    </header>
   );
 }
 
@@ -356,33 +381,34 @@ const SKELETON: { w: number; h: number; wp: number; hp: number }[] = [
   { w: 91, h: 242, wp: 0, hp: 0 },
 ];
 
-/** The shelf while it loads (B3ShelfLoading): flat blocks with a sheen on the stand, no words but "Loading" for screen readers. */
+/**
+ * The shelf while it loads (B3ShelfLoading): flat blocks with a sheen on the stand, no words but "Loading" for screen readers.
+ * The lamp on its stand is not part of the skeleton: it is the theme switch for anyone, and the same element once the shelf has loaded.
+ */
 export function ShelfLoading() {
-  return (
-    <main id="main" className={styles.main} aria-busy="true">
-      <p role="status" className="sr-only">
-        Loading your shelf
-      </p>
-      <div className={styles.cols}>
-        <ShelfHead volumes={0} loading />
-        <div className={styles.standCol}>
-          <StandFrame>
-            <ShelfLabel loading />
-            <div className={stand.skRow} aria-hidden="true">
-              {SKELETON.map((s, i) => (
-                <span
-                  key={i}
-                  className={cx(stand.skSpine, s.wp === 0 && stand.skSix)}
-                  style={{ "--w": `${s.w}px`, "--h": `${s.h}px`, "--w-phone": `${s.wp}px`, "--h-phone": `${s.hp}px` } as CSSProperties}
-                >
-                  <Skeleton shape="block" />
-                </span>
-              ))}
-            </div>
-            <Plank />
-          </StandFrame>
+  return <ShelfFrame {...loadingFrame()} />;
+}
+
+function loadingFrame(): ShelfFrameProps {
+  return {
+    busy: true,
+    head: <ShelfHead volumes={0} loading />,
+    shelf: (
+      <>
+        <ShelfLabel loading />
+        <div className={stand.skRow} aria-hidden="true">
+          {SKELETON.map((s, i) => (
+            <span
+              key={i}
+              className={cx(stand.skSpine, s.wp === 0 && stand.skSix)}
+              style={{ "--w": `${s.w}px`, "--h": `${s.h}px`, "--w-phone": `${s.wp}px`, "--h-phone": `${s.hp}px` } as CSSProperties}
+            >
+              <Skeleton shape="block" />
+            </span>
+          ))}
         </div>
-      </div>
-    </main>
-  );
+        <Plank />
+      </>
+    ),
+  };
 }

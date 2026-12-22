@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
-import { createElement } from "react";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookStatus, LibraryBook } from "@/lib/api";
 import { SHELF_LOAD_ERROR, limitsSentence } from "@/lib/words";
+import { NightLamp } from "./Lamp";
 import { PublicShelf, ShelfLoading, ShelfView } from "./ShelfScreen";
 
 const BOOK: LibraryBook = {
@@ -255,5 +256,63 @@ describe("the shelf while it loads shows no maker control", () => {
     expect(view([BOOK], null)).toContain('href="/upload"');
     const guest = renderToStaticMarkup(createElement(ShelfView, { books: [BOOK], error: null, onRetry: () => undefined, onPick: () => undefined, canAdd: false }));
     expect(guest).not.toContain('href="/upload"');
+  });
+});
+
+/**
+ * Where React keeps the lamp: the element types and their places (the child slots React matches by) from what a shelf state
+ * renders down to the lamp. A component with no hooks is opened (called) to see what it renders; one with hooks cannot be called
+ * here and ends the walk with no path. Two states with the same path keep the same lamp element when one replaces the other.
+ */
+function lampPath(node: unknown, slot = "0"): string[] | null {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      const path = lampPath(node[i], `${slot}.${i}`);
+      if (path) return path;
+    }
+    return null;
+  }
+  if (!isValidElement(node)) return null;
+  const el = node as ReactElement<{ children?: ReactNode }>;
+  const type = el.type as unknown;
+  const here = `${typeof type === "string" ? type : typeof type === "function" ? type.name : String(type)}@${slot}`;
+  if (type === NightLamp) return [here];
+  let inner: unknown;
+  if (typeof type === "function") {
+    try {
+      inner = (type as (props: unknown) => unknown)(el.props);
+    } catch {
+      return null;
+    }
+  } else inner = el.props.children;
+  const path = lampPath(inner);
+  return path ? [here, ...path] : null;
+}
+
+describe("the lamp is one element from the loading shelf to the books (it keeps focus; the skeleton holds no control of its own)", () => {
+  const noop = () => undefined;
+  const states: [string, ReactNode][] = [
+    ["the maker's books", ShelfView({ books: [BOOK], error: null, onRetry: noop, onPick: noop })],
+    ["the maker's books, one picked up", ShelfView({ books: [BOOK], error: null, onRetry: noop, onPick: noop, pickedId: "a" })],
+    ["the maker's books under a failed poll", ShelfView({ books: [BOOK], error: { message: SHELF_LOAD_ERROR, offline: false }, onRetry: noop, onPick: noop })],
+    ["the maker's shelf that could not load", ShelfView({ books: null, error: { message: SHELF_LOAD_ERROR, offline: false }, onRetry: noop, onPick: noop })],
+    ["the maker's shelf offline", ShelfView({ books: null, error: { message: SHELF_LOAD_ERROR, offline: true }, onRetry: noop, onPick: noop })],
+    ["a shelf with no Add a book", ShelfView({ books: [BOOK], error: null, onRetry: noop, onPick: noop, canAdd: false })],
+    ["the public shelf", PublicShelf({ books: [BOOK], error: null, signedIn: false, onRetry: noop, onPick: noop })],
+    ["the public shelf of a member", PublicShelf({ books: [BOOK], error: null, signedIn: true, onRetry: noop, onPick: noop })],
+    ["the empty public shelf", PublicShelf({ books: [], error: null, signedIn: false, onRetry: noop, onPick: noop })],
+    ["the public shelf that could not load", PublicShelf({ books: null, error: { message: SHELF_LOAD_ERROR, offline: false }, signedIn: false, onRetry: noop, onPick: noop })],
+    ["the public shelf offline", PublicShelf({ books: null, error: { message: SHELF_LOAD_ERROR, offline: true }, signedIn: true, onRetry: noop, onPick: noop })],
+  ];
+  it("every state keeps the lamp at the place the loading shelf has it, so React keeps the same element", () => {
+    const loading = lampPath(ShelfLoading());
+    expect(loading).not.toBeNull();
+    for (const [name, state] of states) expect({ name, path: lampPath(state) }).toEqual({ name, path: loading });
+  });
+  it("the shelf screen draws every state through that one frame (a state of its own type would remount the stand and its lamp)", () => {
+    const src = readFileSync(new URL("./ShelfScreen.tsx", import.meta.url), "utf8");
+    const screen = src.slice(src.indexOf("export function ShelfScreen("), src.indexOf("\n}\n", src.indexOf("export function ShelfScreen(")));
+    expect(screen).toContain("<ShelfFrame ");
+    expect(screen).not.toMatch(/<(ShelfLoading|ShelfView|PublicShelf)\b/);
   });
 });
