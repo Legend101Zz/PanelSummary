@@ -12,12 +12,13 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from app.pdf_process import PdfBusy, in_pdf_process
-from helpers import heavy_pdf, make_user, owner_client, run_scenario
+from helpers import api_client, heavy_pdf, make_user, owner_client, run_scenario, sign_in, untitled_pdf
 from test_ownership import _file, _insert_book
 from test_pdf_process import a_fault_in_the_reader, gone
 from test_preflight import needs_mongo
@@ -245,5 +246,240 @@ def test_a_runner_that_is_stopped_ends_the_child_at_once(monkeypatch, tmp_path):
             for child in children:
                 if not gone(child, within=0):
                     os.kill(child, signal.SIGKILL)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_pdf_without_a_title_keeps_the_name_of_its_file_for_its_owner(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import BookSource, LibraryBook
+        from app.jobs.runner import claim_job, execute
+        from app.main import app
+
+        async with await owner_client(app) as api:
+            answer = (await api.post("/upload", files=_file(untitled_pdf(), "Jane_Example-diary.pdf"))).json()
+            await execute(await claim_job())  # the real parser
+            book = (await api.get(f"/books/{answer['book']['id']}")).json()
+        assert (book["status"], book["title"]) == ("parsed", "Jane Example diary")
+        row = await LibraryBook.get(answer["book"]["id"])
+        assert row.title_from_file is True
+        assert (await BookSource.find_one(BookSource.book_id == str(row.id))).title == ""
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("in_data, title", [("  The Old Mill  ", "The Old Mill"), ("   ", None)])
+def test_the_title_in_the_pdf_takes_the_place_of_the_file_name(monkeypatch, tmp_path, in_data, title):
+    async def scenario():
+        import fitz
+
+        from app.documents import LibraryBook
+        from app.jobs.runner import execute
+
+        with fitz.open(stream=untitled_pdf(), filetype="pdf") as doc:
+            doc.set_metadata({"title": in_data})
+            data = doc.tobytes()
+        book, job = await _uploaded(data)
+        await book.set({"title_from_file": True})
+        await execute(job)
+        row = await LibraryBook.get(book.id)
+        assert (row.title, row.title_from_file) == ((title, False) if title else (book.title, True))
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+FILE_NAME = "Jane_Example-diary.pdf"
+
+
+async def _member_uploads(api) -> dict:
+    answer = await api.post("/upload", files=_file(untitled_pdf(), FILE_NAME))
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+def _as_member(monkeypatch, tmp_path, scenario, **env):
+    async def signed_in():
+        from app.main import app
+
+        me = await make_user("member")
+        async with api_client(app, token=await sign_in(me)) as api:
+            await scenario(api, me)
+
+    run_scenario(monkeypatch, tmp_path, signed_in, prefix="ps_parse", OWNER_EMAIL="owner@example.test", MAKING="open", **env)
+
+
+@needs_mongo
+@pytest.mark.parametrize(
+    "how", ["an error after the reading", "cancelled before the reading", "cancelled during the reading", "taken up a fourth time"]
+)
+def test_a_book_never_stays_on_parsing_when_its_job_is_over(monkeypatch, tmp_path, caplog, how):
+    async def scenario(api, me):
+        from app.documents import BookSource, GenerationJob, LibraryBook, utcnow
+        from app.jobs import parse
+        from app.jobs.runner import claim_job, execute
+
+        first = await _member_uploads(api)
+        with monkeypatch.context() as patched:
+            if how == "an error after the reading":
+
+                private_text = " ".join(["Jane", "Example", "diary", FILE_NAME])
+
+                async def too_large(*args, **kwargs):
+                    raise RuntimeError(f"BSON document too large: {private_text}")
+
+                patched.setattr(BookSource.get_motor_collection(), "update_one", too_large)
+            if how == "cancelled before the reading":
+                await GenerationJob.get_motor_collection().update_many({}, {"$set": {"cancel_requested": True}})
+            if how == "cancelled during the reading":
+                real = parse.in_pdf_process
+
+                async def cancel_then_read(*args, **kwargs):
+                    contexts[0].cancelled.set()
+                    await asyncio.sleep(1)
+                    return await real(*args, **kwargs)
+
+                contexts = []
+                real_read = parse._read
+
+                async def seen(ctx, path):
+                    contexts.append(ctx)
+                    return await real_read(ctx, path)
+
+                patched.setattr(parse, "_read", seen)
+                patched.setattr(parse, "in_pdf_process", cancel_then_read)
+            if how == "taken up a fourth time":
+                # three runners died with it; nothing is read a fourth time
+                await GenerationJob.get_motor_collection().update_many(
+                    {}, {"$set": {"status": "running", "attempts": 3, "lease_expires_at": utcnow() - timedelta(seconds=1)}}
+                )
+                await LibraryBook.get_motor_collection().update_many({}, {"$set": {"status": "parsing"}})
+
+                async def never(*args, **kwargs):
+                    raise AssertionError("the PDF was read")
+
+                patched.setattr(parse, "_read", never)
+            caplog.set_level(logging.INFO)
+            await execute(await claim_job())
+
+        book = await LibraryBook.get(first["book"]["id"])
+        assert (book.status, book.error) == ("failed", NOT_NOW)
+        job = await GenerationJob.get(first["job_id"])
+        assert job.status == ("cancelled" if how.startswith("cancelled") else "failed")
+        for private in ("Jane", FILE_NAME, book.pdf_hash, str(tmp_path)):
+            assert private not in caplog.text, private
+
+        second = await _member_uploads(api)
+        assert second["cached"] is False and second["job_id"] != first["job_id"]
+        await execute(await claim_job())
+        assert (await LibraryBook.get(book.id)).status == "parsed"
+
+    _as_member(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_reading_is_done_after_two_restarts(monkeypatch, tmp_path):
+    async def scenario(api, me):
+        from app.documents import GenerationJob, LibraryBook, utcnow
+        from app.jobs.runner import claim_job, execute
+
+        first = await _member_uploads(api)
+        await GenerationJob.get_motor_collection().update_many(
+            {}, {"$set": {"status": "running", "attempts": 2, "lease_expires_at": utcnow() - timedelta(seconds=1)}}
+        )
+        await execute(await claim_job())
+        assert (await LibraryBook.get(first["book"]["id"])).status == "parsed"
+
+    _as_member(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_drawing_job_is_taken_up_as_often_as_it_needs(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import GenerationJob
+        from app.jobs import generate
+        from app.jobs.runner import claim_job, execute
+
+        async def draws(ctx):
+            return "succeeded", "Drawn"
+
+        monkeypatch.setattr(generate, "run_generate_job", draws)
+        await GenerationJob(kind="generate", book_id="0" * 24, attempts=9).insert()
+        job = await claim_job()
+        await execute(job)
+        assert (await GenerationJob.get(job.id)).message == "Drawn"
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("job_is", ["cancelled", "failed", "succeeded", "gone", "never linked"])
+@pytest.mark.parametrize("left_on", ["uploaded", "parsing"])
+def test_a_book_left_behind_by_its_job_is_read_again_when_uploaded(monkeypatch, tmp_path, left_on, job_is):
+    async def scenario(api, me):
+        from app.documents import GenerationJob, LibraryBook, User, utcnow
+
+        first = await _member_uploads(api)
+        jobs, books = GenerationJob.get_motor_collection(), LibraryBook.get_motor_collection()
+        await books.update_many({}, {"$set": {"status": left_on}})
+        if job_is in ("gone", "never linked"):
+            await jobs.delete_many({})
+        else:
+            await jobs.update_many({}, {"$set": {"status": job_is}})
+        if job_is == "never linked":  # the API stopped between the book row and the job
+            await books.update_many({}, {"$set": {"parse_job_id": None, "updated_at": utcnow() - timedelta(minutes=5)}})
+
+        second = await _member_uploads(api)
+        assert second["cached"] is False and second["job_id"] != first["job_id"]
+        assert (second["book"]["status"], second["book"]["error"]) == ("uploaded", None)
+        assert (await User.get(me.id)).uploads_that_day == 2
+
+        third = await _member_uploads(api)  # its job waits now
+        assert third["cached"] is True and (await User.get(me.id)).uploads_that_day == 2
+
+    _as_member(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_book_left_behind_says_so_when_no_upload_is_left_today(monkeypatch, tmp_path):
+    async def scenario(api, me):
+        from app.documents import GenerationJob, LibraryBook
+
+        first = await _member_uploads(api)
+        await GenerationJob.get_motor_collection().update_many({}, {"$set": {"status": "cancelled"}})
+        assert (await api.post("/upload", files=_file(untitled_pdf(), FILE_NAME))).status_code == 429
+        book = await LibraryBook.get(first["book"]["id"])
+        assert (book.status, book.error) == ("failed", NOT_NOW)
+
+    _as_member(monkeypatch, tmp_path, scenario, UPLOADS_PER_DAY="1")
+
+
+@needs_mongo
+def test_the_same_file_sent_again_while_it_is_being_added_starts_nothing(monkeypatch, tmp_path):
+    async def scenario(api, me):
+        from app.documents import GenerationJob, LibraryBook
+
+        await _member_uploads(api)
+        # as the other request finds it: the row is there, its job not yet
+        await GenerationJob.get_motor_collection().delete_many({})
+        await LibraryBook.get_motor_collection().update_many({}, {"$set": {"parse_job_id": None}})
+        assert (await _member_uploads(api))["cached"] is True
+        assert await GenerationJob.find_all().count() == 0
+
+    _as_member(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_an_old_job_that_ends_leaves_the_book_of_a_newer_one(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import GenerationJob, LibraryBook
+        from app.jobs.runner import execute
+
+        book, old = await _uploaded(untitled_pdf())
+        await old.set({"cancel_requested": True})
+        await GenerationJob(kind="parse", book_id=str(book.id)).insert()
+        await execute(old)
+        assert (await LibraryBook.get(book.id)).status == "uploaded"
 
     _run(monkeypatch, tmp_path, scenario)

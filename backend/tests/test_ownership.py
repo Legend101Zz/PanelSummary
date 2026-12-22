@@ -5,11 +5,13 @@ Needs a MongoDB at $TEST_MONGODB_URL (throwaway database); skipped if none is re
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 
 import fitz
+import pytest
 
-from helpers import api_client, make_user, owner_client, run_scenario, sign_in
+from helpers import api_client, make_user, owner_client, run_scenario, sign_in, untitled_pdf
 from test_preflight import needs_mongo
 
 OWNER = "owner@example.test"
@@ -836,3 +838,73 @@ def test_a_reader_does_not_see_why_a_page_failed(monkeypatch, tmp_path):
         assert single["error"] == {"message": "the plan's token limit is used up", "code": "PROVIDER_LIMIT"}
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+FILE_NAME, FROM_FILE_NAME = "Jane_Example-diary.pdf", "Jane Example diary"
+
+
+@pytest.mark.parametrize("uploader", ["member", "owner"])
+@needs_mongo
+def test_others_never_see_a_title_made_from_a_file_name(monkeypatch, tmp_path, uploader):
+    """A member's books, and the site owner's copy of the sample PDF: the one case where others reach ``pdf/info``."""
+
+    async def scenario():
+        from app import samples
+        from app.documents import Edition, EditionArtifact, LibraryBook
+        from app.jobs.runner import claim_job, execute
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        me = site_owner if uploader == "owner" else await make_user("member")
+        other = await make_user("member", email="writer@example.test", handle="writer")
+        pdfs = {"failed": _pdf("too little to read"), "no title found": untitled_pdf("second"), "not read yet": untitled_pdf("third")}
+        if uploader == "owner":
+            hashes = frozenset(hashlib.sha256(data).hexdigest() for data in pdfs.values())
+            monkeypatch.setattr(samples, "sample_hashes", lambda: hashes)
+        books = {}
+        async with api_client(app, token=await sign_in(me)) as api:
+            for state, data in pdfs.items():
+                answer = (await api.post("/upload", files=_file(data, FILE_NAME))).json()
+                assert answer["book"]["title"] == FROM_FILE_NAME  # the uploader's own answer
+                books[state] = answer["book"]["id"]
+                if state != "not read yet":
+                    await execute(await claim_job())
+        statuses = [(await LibraryBook.get(book_id)).status for book_id in books.values()]
+        assert statuses == ["failed", "parsed", "uploaded"]
+
+        editions = {}
+        for state, book_id in books.items():
+            edition = Edition(book_id=book_id, status="complete")
+            await edition.insert()
+            await EditionArtifact(
+                edition_id=str(edition.id), kind="understanding", schema_id="s", content_hash="h", receipt={},
+                content={"title": FROM_FILE_NAME, "sections": [], "cast": []},  # as notes made before this held it
+            ).insert()
+            editions[state] = str(edition.id)
+
+        source_is_open = uploader == "owner"
+        viewers = [(None, False), (other, False), (me, True), (site_owner, True)]
+        for viewer, may_see in viewers:
+            wanted = FROM_FILE_NAME if may_see else "Untitled book"
+            async with api_client(app, token=await sign_in(viewer) if viewer else None) as api:
+                shelf = (await api.get("/books", params={"scope": "public"})).json()
+                assert [row["title"] for row in shelf] == [wanted] * 3
+                for state, book_id in books.items():
+                    said = [
+                        await api.get(f"/books/{book_id}"),
+                        await api.get(f"/books/{book_id}/editions"),
+                        await api.get(f"/books/{book_id}/parts"),
+                        await api.get(f"/editions/{editions[state]}"),
+                    ]
+                    assert said[0].json()["title"] == wanted, state
+                    assert said[3].json()["book"]["title"] == wanted, state
+                    info = await api.get(f"/books/{book_id}/pdf/info")
+                    if may_see or source_is_open:
+                        assert info.json()["title"] == wanted, state
+                        said.append(info)
+                    else:
+                        assert info.status_code == 404, state
+                    if not may_see:
+                        assert all("Jane" not in answer.text for answer in said), state
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_ownership", OWNER_EMAIL=OWNER, MAKING="open")

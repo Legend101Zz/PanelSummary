@@ -263,7 +263,8 @@ async def get_edition(edition_id: str, user: Optional[User] = Depends(current_us
     if understanding is not None:
         u = understanding.content
         view["book"] = {
-            "title": u.get("title"),
+            # The manga's title is the model's, which never got the file name; older notes may hold it all the same.
+            "title": access.shown_title(book, user) if book.title_from_file and not full else u.get("title"),
             "author": u.get("author"),
             "logline": u.get("logline"),
             "kind": u.get("kind"),

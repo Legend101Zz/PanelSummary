@@ -229,7 +229,8 @@ def parse_pdf(path: str | Path) -> ParsedSource:
         return ParsedSource(
             parser=PARSER_NAME,
             page_count=doc.page_count,
-            title=((meta.get("title") or "").strip() or title or path.stem).strip(),
+            # Empty when the PDF names none: never the name it is stored under.
+            title=((meta.get("title") or "").strip() or title).strip(),
             author=(meta.get("author") or author).strip(),
             sections=sections,
             units=units,

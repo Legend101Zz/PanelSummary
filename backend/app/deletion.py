@@ -226,14 +226,13 @@ async def _record_free_pages(google_sub: Optional[str], pages_used: int) -> None
 
 
 async def delete_account(user: User) -> dict:
-    """Let go of every book of the person, then end every session, record the free pages used and remove the
-    person. The books are gone through again after the sessions (a request that was already on its way), and books
-    and sessions once more after the person (an upload or a sign-in that landed late; a later one finds no person
-    and cleans up after itself)."""
+    """Let go of every book of the person, record the free pages used, remove the person and then end their sessions.
+    A stop before the person goes leaves them signed in, to try again; after it, a session that is left finds no
+    person. The books are gone through twice (a request that was already on its way) and once more at the end (an
+    upload that landed late; a later one finds no person and cleans up after itself, as a late sign-in does)."""
     user_id = str(user.id)
     counts = {"kept": 0, "deleted": 0}
     await _let_go_books_of(user_id, counts)
-    sessions = (await Session.get_motor_collection().delete_many({"user_id": user_id})).deleted_count
     await _let_go_books_of(user_id, counts)
     # Recorded before the person goes, so a stop in between loses nothing; again from the deleted row, which
     # has the final number.
@@ -244,8 +243,7 @@ async def delete_account(user: User) -> dict:
     row = await users.find_one_and_delete({"_id": user.id})
     if row is not None:
         await _record_free_pages(row.get("google_sub"), row.get("free_pages_used", 0))
-    # a sign-in that was on its way can have made a session after the first pass
-    sessions += (await Session.get_motor_collection().delete_many({"user_id": user_id})).deleted_count
+    sessions = (await Session.get_motor_collection().delete_many({"user_id": user_id})).deleted_count
     await _let_go_books_of(user_id, counts)
     log.info("account deleted user=%s kept=%d deleted=%d sessions=%d", user_id, counts["kept"], counts["deleted"], sessions)
     return {**counts, "sessions": sessions}

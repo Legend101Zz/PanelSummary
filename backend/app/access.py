@@ -114,6 +114,11 @@ def can_see_source(book: LibraryBook, user: Optional[User], *, is_sample: bool) 
     return can_edit(book, user) or (is_sample and can_read(book, user))
 
 
+def shown_title(book: LibraryBook, viewer: Optional[User]) -> str:
+    """The title as this viewer is told it. One made from the file name is for those who may edit the book."""
+    return "Untitled book" if book.title_from_file and not can_edit(book, viewer) else book.title
+
+
 def is_sample_book(book: LibraryBook, owner: Optional[User]) -> bool:
     """The sample PDF, held by the site (no owner, or an owner whose role is owner). A member's own copy of the
     same PDF is not "the sample". An `owner` who is not the book's owner is ignored (treated as no owner)."""

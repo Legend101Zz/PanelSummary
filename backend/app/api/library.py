@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import shutil
+from datetime import timedelta
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -19,7 +20,8 @@ from app.access import current_user
 from app.pdf_pages import count_pages, draw_page, heavy_marker
 from app.pdf_process import PAGE_LIMIT_S, PdfTooHeavy, in_pdf_process
 from app.preflight import build_preflight
-from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, utcnow
+from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, as_utc, utcnow
+from app.jobs.parse import end_reading
 from app.scope import ScopeError, page_words, resolve_scope
 from app.settings import get_settings
 from app.writes import RowGone, write_fields
@@ -27,6 +29,8 @@ from app.writes import RowGone, write_fields
 router = APIRouter()
 
 _OBJECT_ID = re.compile(r"^[0-9a-f]{24}$")
+# A new row has no job while its own upload is still writing the file.
+_BEING_ADDED = timedelta(minutes=1)
 
 
 def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User]) -> dict:
@@ -38,7 +42,7 @@ def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User]) 
     is_sample = access.is_sample_book(book, owner)
     return {
         "id": str(book.id),
-        "title": book.title,
+        "title": access.shown_title(book, viewer),
         "author": book.author,
         "status": book.status,
         # What went wrong reading the PDF is for the people who may edit the book; the field stays, empty.
@@ -97,6 +101,10 @@ async def _add_book(user: User, file: UploadFile) -> dict:
         # A book with no owner counts as the site owner's: until the migration it still holds the PDF's hash, and
         # a second row with that hash would hit the old unique index.
         existing = await LibraryBook.find_one({"owner_id": None, "pdf_hash": pdf_hash})
+    if existing is not None and existing.status in ("parsing", "uploaded"):
+        if existing.parse_job_id is not None or utcnow() - as_utc(existing.updated_at) >= _BEING_ADDED:
+            await end_reading(str(existing.id))  # a job that is over, or gone, may have left it there
+            existing = await LibraryBook.get(existing.id)
     if existing is not None and existing.status in ("parsed", "parsing", "uploaded"):
         return _cached(existing, user)
 
@@ -111,6 +119,7 @@ async def _add_book(user: User, file: UploadFile) -> dict:
         stem = Path(name).stem.replace("_", " ").replace("-", " ").strip()
         existing = LibraryBook(
             title=stem or "Untitled",
+            title_from_file=True,
             original_filename=name,
             pdf_hash=pdf_hash,
             pdf_path=str(pdf_path),
@@ -255,7 +264,7 @@ async def pdf_info(book_id: str, user: Optional[User] = Depends(current_user)) -
     total = await _page_total(book)
     if total is None:
         raise HTTPException(status_code=404, detail="PDF not found")
-    return {"book_id": book_id, "title": book.title, "total_pages": total}
+    return {"book_id": book_id, "title": access.shown_title(book, user), "total_pages": total}
 
 
 @router.get("/books/{book_id}/pdf/page/{page_num}")

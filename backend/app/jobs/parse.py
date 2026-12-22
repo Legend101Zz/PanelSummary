@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Optional
 
-from app.documents import BookSource, LibraryBook, utcnow
+from bson import ObjectId
+
+from app.documents import BookSource, GenerationJob, LibraryBook, utcnow
 from app.jobs.runner import BookGone, JobCancelled, JobContext
 from app.pdf_process import READ_LIMIT_S, PdfBusy, PdfProcessDown, PdfTooHeavy, in_pdf_process
 from app.sources.pdf_source import LockedPdfError, NoTextError, ParsedSource, parse_pdf
@@ -17,6 +20,22 @@ TOO_HEAVY = "This PDF is too heavy to read. Try a smaller or simpler one."
 DAMAGED = "We could not read this PDF. It may be damaged."
 NOT_NOW = "We could not read this PDF right now. Upload it again in a few minutes."
 TRY_AGAIN_S = 1
+# How often one job is taken up: a PDF that takes the runner down every time is not read for ever.
+MAX_READINGS = 3
+
+
+async def end_reading(book_id: str, ending: Optional[ObjectId] = None) -> None:
+    """A book whose reading is over does not stay on "uploaded" or "parsing". ``ending`` is the job that ends right now
+    and still says running. While another reading job of the book waits or runs, nothing happens."""
+    if not ObjectId.is_valid(book_id):
+        return
+    another = {"book_id": book_id, "kind": "parse", "status": {"$in": ["queued", "running"]}, "_id": {"$ne": ending}}
+    if await GenerationJob.get_motor_collection().count_documents(another, limit=1):
+        return
+    await LibraryBook.get_motor_collection().update_one(
+        {"_id": ObjectId(book_id), "status": {"$in": ["uploaded", "parsing"]}},
+        {"$set": {"status": "failed", "error": NOT_NOW, "updated_at": utcnow()}},
+    )
 
 
 async def _update_book(book: LibraryBook, **fields) -> None:
@@ -71,6 +90,8 @@ async def run_parse_job(ctx: JobContext) -> tuple[str, str]:
     existing = await BookSource.find_one(BookSource.book_id == str(book.id))
     if existing is not None and book.status == "parsed":
         return "succeeded", "Already parsed"
+    if ctx.job.attempts > MAX_READINGS:
+        return "failed", NOT_NOW  # the runner ends the book
 
     await _update_book(book, status="parsing")
     await ctx.event("parsing", "Reading the PDF")
@@ -105,10 +126,11 @@ async def run_parse_job(ctx: JobContext) -> tuple[str, str]:
         upsert=True,
     )
 
+    title = parsed.title.strip()
     try:
         await _update_book(
             book,
-            title=parsed.title or book.title,
+            **({"title": title, "title_from_file": False} if title else {}),
             author=parsed.author or book.author,
             page_count=parsed.page_count,
             word_count=parsed.word_count,

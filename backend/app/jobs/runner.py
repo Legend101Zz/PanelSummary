@@ -13,6 +13,7 @@ import asyncio
 import logging
 import os
 import socket
+import traceback
 from datetime import timedelta, timezone
 
 from bson import ObjectId
@@ -169,7 +170,7 @@ async def add_active_time(job: GenerationJob) -> None:
 
 async def execute(job: GenerationJob) -> None:
     from app.jobs.generate import mark_cancelled, mark_failed, run_generate_job
-    from app.jobs.parse import run_parse_job
+    from app.jobs.parse import NOT_NOW, end_reading, run_parse_job
 
     ctx = JobContext(job)
     stop = asyncio.Event()
@@ -196,16 +197,22 @@ async def execute(job: GenerationJob) -> None:
         if job.kind == "generate":
             await mark_failed(job, str(refused), refused.detail | {"code": refused.code})
     except Exception as error:  # noqa: BLE001 — a job failure must be recorded, not lost
-        logger.exception("job %s failed", job.id)
         detail = f"{error.__class__.__name__}: {error}"[:2000]
-        outcome = ("failed", "Failed", detail)
         if job.kind == "generate":
+            logger.exception("job %s failed", job.id)
+            outcome = ("failed", "Failed", detail)
             await mark_failed(job, detail)
+        else:  # the text of an error of the reading can hold the title or the file: the log gets its kind and place
+            where = "".join(traceback.format_tb(error.__traceback__))
+            logger.error("job %s failed: %s\n%s", job.id, type(error).__name__, where)
+            outcome = ("failed", NOT_NOW, detail)
     finally:
         stop.set()
         await beat
     await add_active_time(job)
     await sweep_leftovers(job)  # a write that was already on its way may have outlived the book
+    if job.kind == "parse":  # however it ended. Before ``finish``: a runner that dies in between takes the job up again
+        await end_reading(job.book_id, job.id)
     await finish(job.id, *outcome)
 
 

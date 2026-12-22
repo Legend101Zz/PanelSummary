@@ -299,6 +299,8 @@ def test_install_adopts_the_owners_own_upload_of_the_same_pdf(tmp_path, monkeypa
         assert ids["book_id"] == mine  # the sample joins the book that is already on the shelf
         assert await LibraryBook.find_all().count() == 1
         assert (await LibraryBook.get(mine)).visibility == "public"  # an installed sample is public
+        row = await LibraryBook.get(mine)
+        assert row.title != "my copy" and row.title_from_file is False  # the sample's own title, for everyone
         assert (await api.get(f"/books/{mine}")).json()["status"] == "parsed"
         assert (await api.get(f"/editions/{ids['edition_id']}")).json()["status"] == "complete"
         # the parse job of the upload is still queued, but the book is parsed, so the parse job does nothing
