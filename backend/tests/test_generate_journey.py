@@ -33,6 +33,7 @@ import httpx
 import pytest
 import uvicorn
 from fastapi import FastAPI, Request
+from helpers import owner_client
 
 MONGO_URL = os.environ.get("TEST_MONGODB_URL", "mongodb://127.0.0.1:27018")
 TOKEN = "t" * 40
@@ -160,6 +161,7 @@ def test_generate_goes_through_the_harness_and_failures_stay_visible(tmp_path, m
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "storage"))
     monkeypatch.setenv("AGENT_WORKER_URL", f"http://127.0.0.1:{port}")
     monkeypatch.setenv("AGENT_WORKER_TOKEN", TOKEN)
+    monkeypatch.setenv("OWNER_EMAIL", "owner@example.test")
 
     from app import db as db_module
     from app.settings import get_settings
@@ -187,8 +189,7 @@ def test_generate_goes_through_the_harness_and_failures_stay_visible(tmp_path, m
         try:
             pdf = tmp_path / "book.pdf"
             _make_pdf(pdf)
-            transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://api") as api:
+            async with await owner_client(app) as api:
                 up = (await api.post("/upload", files={"file": ("book.pdf", pdf.read_bytes(), "application/pdf")})).json()
                 book_id = up["book"]["id"]
                 job = await claim_job()
@@ -408,6 +409,7 @@ def _run(tmp_path, monkeypatch, scenario, *, fail_pages=frozenset(), **env):
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "storage"))
     monkeypatch.setenv("AGENT_WORKER_URL", f"http://127.0.0.1:{port}")
     monkeypatch.setenv("AGENT_WORKER_TOKEN", TOKEN)
+    monkeypatch.setenv("OWNER_EMAIL", "owner@example.test")
     for key, value in env.items():
         monkeypatch.setenv(key, value)
 
@@ -426,7 +428,7 @@ def _run(tmp_path, monkeypatch, scenario, *, fail_pages=frozenset(), **env):
         try:
             pdf = tmp_path / "book.pdf"
             _make_three_chapter_pdf(pdf)
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api") as api:
+            async with await owner_client(app) as api:
                 up = (await api.post("/upload", files={"file": ("book.pdf", pdf.read_bytes(), "application/pdf")})).json()
                 await execute(await claim_job())
                 book = (await api.get(f"/books/{up['book']['id']}")).json()

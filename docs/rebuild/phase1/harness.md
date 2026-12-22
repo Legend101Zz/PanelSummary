@@ -10,7 +10,7 @@ Evidence labels:
 - **[Doc]**: a claim in a doc or handoff that I did not verify.
 - **[Inf]**: my inference.
 
-Scratch evidence is in `/private/tmp/claude-501/-Users-comreton-Desktop/3b1640fe-8ce0-4ed7-b544-0b35ca3ba64d/scratchpad/phase1/harness/`. That folder holds the smoke scripts, `live_result_*.json`, the raw seam dumps and the worker logs.
+Scratch evidence is in `<scratchpad>/phase1/harness/`. That folder holds the smoke scripts, `live_result_*.json`, the raw seam dumps and the worker logs.
 
 ---
 

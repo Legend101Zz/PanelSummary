@@ -17,8 +17,14 @@
  *     failed pages.
  *
  * Usage:
- *   node scripts/acceptance/journey.mjs --pdf book.pdf --out DIR [--web http://localhost:3100]
- *        [--api http://127.0.0.1:8000] [--pages 4] [--full] [--timeout-min 90] [--replay] [--check-hosts]
+ *   node scripts/acceptance/journey.mjs --pdf book.pdf --out DIR --session-file FILE [--web http://localhost:3100]
+ *        [--api http://localhost:8000] [--pages 4] [--full] [--timeout-min 90] [--replay] [--check-hosts]
+ *
+ * --session-file FILE (required): the owner's session, made by `python -m app.dev_session owner --out FILE` (run from backend/, with
+ *   DEV_SESSIONS=1 and the API's own MONGODB_URL and DB_NAME; the server must run with OWNER_EMAIL=owner@example.test so that this
+ *   owner is the site owner). Since step 2 only the owner can upload and draw. The cookie goes into every browser context for the web
+ *   host and onto the script's own API reads (a Cookie header); a write of its own would carry the web site's Origin. The web and
+ *   API defaults use `localhost`, the host the cookie belongs to; use localhost in both addresses, not 127.0.0.1.
  *
  * --check-hosts (opt-in): records the host of every request the browser makes and fails the journey if one is not
  *   the --web or the --api host (no third-party request from the app: fonts, telemetry). Off by default.
@@ -27,6 +33,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright-core";
+import { apiFetcher, readSession, signContextIn } from "./session-file.mjs";
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -36,7 +43,8 @@ function arg(name, fallback) {
 }
 
 const WEB = arg("web", "http://localhost:3100");
-const API = arg("api", "http://127.0.0.1:8000");
+const API = arg("api", "http://localhost:8000");
+const SESSION_FILE = arg("session-file");
 const PDF = arg("pdf");
 const OUT = arg("out");
 const READ_PAGES = Number(arg("pages", "4"));
@@ -46,10 +54,12 @@ const FULL = arg("full") === "true";
 const CHECK_HOSTS = arg("check-hosts") === "true";
 const REPLAY = arg("replay") === "true";
 const TIMEOUT_MS = Number(arg("timeout-min", "90")) * 60_000;
-if ((!PDF && !process.argv.includes("--edition")) || !OUT) {
-  console.error("usage: --pdf FILE --out DIR [--full]   |   --edition ID --out DIR");
+if ((!PDF && !process.argv.includes("--edition")) || !OUT || !SESSION_FILE || SESSION_FILE === "true") {
+  console.error("usage: --pdf FILE --out DIR --session-file FILE [--full]   |   --edition ID --out DIR --session-file FILE");
   process.exit(2);
 }
+const SESSION = readSession(SESSION_FILE);
+const apiFetch = apiFetcher(SESSION, API, WEB);
 mkdirSync(OUT, { recursive: true });
 
 const report = { started_at: new Date().toISOString(), web: WEB, api: API, pdf: PDF, checks: [], timings: {}, screenshots: [] };
@@ -58,7 +68,7 @@ const check = (name, ok, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
 };
 const api = async (p) => {
-  const r = await fetch(`${API}${p}`);
+  const r = await apiFetch(p);
   if (!r.ok) throw new Error(`${p} → HTTP ${r.status}`);
   return r.json();
 };
@@ -73,7 +83,7 @@ const shot = async (page, name) => {
 async function readerMatchesStored(page, editionId, pageNumber) {
   return page.evaluate(
     async ({ api, editionId, pageNumber }) => {
-      const stored = await (await fetch(`${api}/editions/${editionId}/pages/${pageNumber}`)).json();
+      const stored = await (await fetch(`${api}/editions/${editionId}/pages/${pageNumber}`, { credentials: "include" })).json();
       const hosts = Array.from(document.querySelectorAll("div")).filter((d) => d.shadowRoot && d.shadowRoot.querySelector("svg"));
       // The page being read is the largest visible shadow-hosted SVG.
       const visible = hosts
@@ -161,6 +171,7 @@ function dbTimings(edition) {
 
 async function runJourney() {
   const desktop = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  await signContextIn(desktop, SESSION, WEB);
   const page = await desktop.newPage();
 
   const EXISTING = arg("edition");
@@ -185,7 +196,8 @@ async function runJourney() {
     await page.getByRole("button", { name: "Generate manga" }).waitFor({ timeout: 5 * 60_000 });
     await shot(page, "01-book-parsed");
 
-    // 2. Generate.
+    // 2. Generate. A paid button takes a press only once it has been still for 400 ms (the press guard): wait for that.
+    await page.locator('button[data-paid="ready"]', { hasText: "Generate manga" }).waitFor({ timeout: 60_000 });
     await page.getByRole("button", { name: "Generate manga" }).click();
     for (;;) {
       const list = await api(`/books/${bookId}/editions`);
@@ -267,6 +279,7 @@ async function runJourney() {
 
   // 5. Phone: panel mode frames the stored panels.
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await signContextIn(phone, SESSION, WEB);
   const mp = await phone.newPage();
   await mp.goto(`${WEB}/books/${bookId}/read?edition=${edition.id}&page=${readable[0] ?? 1}`);
   await mp.waitForFunction(() => Array.from(document.querySelectorAll("div")).some((d) => d.shadowRoot?.querySelector("svg")), null, { timeout: 30_000 });

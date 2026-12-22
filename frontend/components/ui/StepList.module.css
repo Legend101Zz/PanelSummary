@@ -1,11 +1,16 @@
-.list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.step { display: flex; align-items: flex-start; gap: 12px; font-size: 17px; line-height: 1.35; }
-.mark { flex: 0 0 auto; margin-top: 2px; }
-.body { min-width: 0; flex: 1 1 auto; }
-.row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.word { font-size: 14px; font-weight: 400; color: var(--app-text-2); }
+/* The step list (design notes components.md section 17, "Drawing progress"). */
+.list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 18px; }
+.step { display: flex; align-items: flex-start; gap: 12px; min-height: 32px; line-height: 1.35; }
+.mark { flex: none; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; box-sizing: border-box; }
+.done .mark { background: var(--app-ink); color: var(--app-paper); }
+.current .mark { background: var(--app-sky); border: 2px solid var(--app-line); color: var(--app-fixed-ink); }
+.next .mark { border: 2px dashed var(--app-ink2); }
+.body { min-width: 0; flex: 1 1 auto; padding-top: 2px; }
+.row { display: block; }
 .current .label { font-weight: 700; }
-.current .word { color: var(--app-text); font-weight: 700; }
-.next { color: var(--app-text-2); }
+.next .label { color: var(--app-ink2); }
+/* The state word, for assistive technology only: the square says it on screen. */
+.word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 .detail { margin-top: 6px; }
 .num { font-weight: 700; }
+@media (max-width: 767px) { .list { font-size: 16px; } }

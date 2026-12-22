@@ -1,7 +1,7 @@
 /**
  * Contact sheets for environments, props and fx.
  *   tsx scripts/sheet-world.ts [envs|angles|time|props|fx|phone|all]
- * Writes PNGs to $SHEET_DIR (default: the session scratchpad render/sheets).
+ * Writes PNGs to $SHEET_DIR (default: <system temp>/manga-render/sheets).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -16,13 +16,14 @@ import { seeded } from "../src/prng.js";
 import { rig, seatContact } from "../src/rig/index.js";
 import { adoptFragment } from "../src/scene/ids.js";
 import type { CharacterLook } from "../src/contracts.js";
+import { defaultOut } from "./scratch-dir.js";
 
 const FX_LOOK_A: CharacterLook = { kind: "human", age: "adult", build: "average", height: "average", frame: "masc", hair: "messy", hair_tone: "dark", facial_hair: "none", outfit: "long_coat", outfit_tone: "dark", headwear: "none", accessories: [], skin: "light", material: "flesh" };
 const FX_LOOK_B: CharacterLook = { kind: "bird", species: "swallow", tone: "dark" };
 import { svgToPng } from "../src/raster.js";
 
 const OUT =
-  process.env.SHEET_DIR ?? "/private/tmp/claude-501/-Users-comreton-Desktop/3b1640fe-8ce0-4ed7-b544-0b35ca3ba64d/scratchpad/render/sheets";
+  process.env.SHEET_DIR ?? defaultOut("sheets");
 mkdirSync(OUT, { recursive: true });
 const P = "w-";
 

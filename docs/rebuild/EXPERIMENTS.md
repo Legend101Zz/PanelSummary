@@ -4,7 +4,7 @@ Every call went through the application harness: `apps/agent-worker` goal defini
 `packages/agent-runtime` sealed Pi session (pinned 0.80.10) → MiniMax anthropic lane.
 Runner: `apps/agent-worker/scripts/experiment.ts` (in-process, same code path as the
 HTTP worker). Artifacts, traces and rendered PNGs:
-`/Volumes/Mrigesh SSD/Book-Reel-scratch/experiments/` (outside the repo).
+`<scratch>/experiments/` (outside the repo).
 Cost is the Pi catalog estimate (M3 $0.30/$1.20 per M in/out; M2.7-highspeed
 $0.60/$2.40), not a bill. No image-generation model was called: egress files list only
 `api.minimax.io/anthropic/v1/messages`.

@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import { FEATURES } from "@/lib/features";
+import type { Features } from "@/lib/features";
+import type { MeUser } from "@/lib/api";
+import { settingsChapters, shownChapters, showsServerFacts } from "./chapters";
+
+/** Every switch off: what the app was before accounts. FEATURES itself has accounts on from step 2 (task 5). */
+const OFF: Features = { ...FEATURES, accounts: false, feed: false, share: false };
+const line = (list: { number: string; title: string }[]) => list.map((c) => `${c.number} ${c.title}`);
+
+const person: MeUser = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member", default_visibility: "private", welcomed: true, handle_can_change_on: null };
+// these two stand for a person who can make manga (the Drawing chapter is listed); the cases that cannot are in "the Drawing chapter belongs to ..." below
+const GUEST = { user: null, canMake: true };
+const SIGNED_IN = { user: person, canMake: true };
+
+describe("settingsChapters", () => {
+  it("lists four chapters while every feature is off, signed in or not", () => {
+    expect(line(settingsChapters(OFF, GUEST))).toEqual(["01 Reading", "02 Look", "03 Drawing", "04 About"]);
+    expect(line(settingsChapters(OFF, SIGNED_IN))).toEqual(["01 Reading", "02 Look", "03 Drawing", "04 About"]);
+  });
+
+  it("gives each chapter the id its contents link points to", () => {
+    expect(settingsChapters(OFF, GUEST).map((c) => c.id)).toEqual(["reading", "look", "drawing", "about"]);
+  });
+
+  it("lists Account but not Privacy for a guest when accounts are on", () => {
+    expect(FEATURES.accounts).toBe(true);
+    const five = settingsChapters(FEATURES, GUEST);
+    expect(line(five)).toEqual(["01 Reading", "02 Look", "03 Drawing", "04 Account", "05 About"]);
+    expect(five.map((c) => c.id)).toEqual(["reading", "look", "drawing", "account", "about"]);
+  });
+
+  it("lists six chapters, in order and renumbered, for a signed-in person", () => {
+    const six = settingsChapters(FEATURES, SIGNED_IN);
+    expect(line(six)).toEqual(["01 Reading", "02 Look", "03 Privacy", "04 Drawing", "05 Account", "06 About"]);
+    expect(six.map((c) => c.id)).toEqual(["reading", "look", "privacy", "drawing", "account", "about"]);
+  });
+
+  it("does not change with the feed or share switches", () => {
+    expect(line(settingsChapters({ ...OFF, feed: true, share: true }, GUEST))).toEqual(["01 Reading", "02 Look", "03 Drawing", "04 About"]);
+  });
+});
+
+describe("the Drawing chapter belongs to the person who can make manga", () => {
+  const GUEST_NO = { user: null, canMake: false };
+  const MEMBER_NO = { user: person, canMake: false };
+  const OWNER_YES = { user: { ...person, role: "owner" as const }, canMake: true };
+  const ids = (me: { user: MeUser | null; canMake: boolean }) => settingsChapters(FEATURES, me).map((c) => c.id);
+
+  it("a guest and a member are not given it", () => {
+    expect(ids(GUEST_NO)).not.toContain("drawing");
+    expect(ids(MEMBER_NO)).not.toContain("drawing");
+    expect(line(settingsChapters(FEATURES, GUEST_NO))).toEqual(["01 Reading", "02 Look", "03 Account", "04 About"]);
+    expect(line(settingsChapters(FEATURES, MEMBER_NO))).toEqual(["01 Reading", "02 Look", "03 Privacy", "04 Account", "05 About"]);
+  });
+
+  it("the owner is, in its place after Privacy", () => {
+    expect(line(settingsChapters(FEATURES, OWNER_YES))).toEqual(["01 Reading", "02 Look", "03 Privacy", "04 Drawing", "05 Account", "06 About"]);
+  });
+
+  it("is also dropped from what the screen draws, with no gap in the numbers", () => {
+    const BUILT = ["reading", "look", "drawing", "privacy", "account", "about"] as const;
+    expect(line(shownChapters(FEATURES, BUILT, MEMBER_NO))).toEqual(["01 Reading", "02 Look", "03 Privacy", "04 Account", "05 About"]);
+  });
+});
+
+describe("shownChapters", () => {
+  const BUILT = ["reading", "look", "drawing", "about"] as const;
+  it("numbers what is drawn 01, 02, 03, 04 even when accounts add chapters that have no panel", () => {
+    const shown = shownChapters({ ...FEATURES, accounts: true }, BUILT, SIGNED_IN);
+    expect(line(shown)).toEqual(["01 Reading", "02 Look", "03 Drawing", "04 About"]);
+    expect(shown.map((c) => c.id)).toEqual(["reading", "look", "drawing", "about"]);
+  });
+  it("keeps every chapter once its panel is built", () => {
+    expect(line(shownChapters({ ...FEATURES, accounts: true }, [...BUILT, "privacy", "account"], SIGNED_IN))).toEqual(["01 Reading", "02 Look", "03 Privacy", "04 Drawing", "05 Account", "06 About"]);
+  });
+  it("leaves Privacy out for a guest and numbers on without a gap", () => {
+    expect(line(shownChapters(FEATURES, [...BUILT, "privacy", "account"], GUEST))).toEqual(["01 Reading", "02 Look", "03 Drawing", "04 Account", "05 About"]);
+  });
+});
+
+describe("showsServerFacts: Server status and Models for each step", () => {
+  it("belong to the owner role only", () => {
+    expect(showsServerFacts({ user: { ...person, role: "owner" } })).toBe(true);
+    expect(showsServerFacts(SIGNED_IN)).toBe(false);
+    expect(showsServerFacts(GUEST)).toBe(false);
+  });
+});

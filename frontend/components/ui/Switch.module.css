@@ -1,19 +1,42 @@
-.root { position: relative; display: inline-flex; align-items: center; gap: 12px; min-height: var(--app-target); cursor: pointer; font-size: 17px; font-weight: 700; }
-.input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+/* The switch (design notes components.md section 8): 72 x 44, a 3 px ink outline, a 3 px hard shadow. */
+.root { position: relative; display: inline-flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; color: var(--app-ink); font-size: 16px; font-weight: 700; }
+.input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
 .track {
   position: relative;
-  flex: 0 0 auto;
-  width: 46px;
+  flex: none;
+  width: 72px;
+  height: 44px;
+  box-sizing: border-box;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: 999px;
+  background: var(--app-card);
+  box-shadow: 3px 3px 0 var(--app-shadow);
+}
+.knob {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  width: 28px;
   height: 28px;
   box-sizing: border-box;
-  border: var(--app-line-control) solid var(--app-line-strong);
-  border-radius: var(--app-radius-control);
-  background: var(--app-surface);
+  border: var(--app-border) solid var(--app-line);
+  border-radius: 50%;
+  background: var(--app-card);
+  transition: left 0.18s var(--app-ease);
 }
-.knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: var(--app-radius-full); background: var(--app-text); }
-.input:checked + .track { background: var(--app-action); }
-.input:checked + .track .knob { left: 21px; background: var(--app-on-action); }
-.input:focus-visible + .track { outline: var(--app-focus-width) solid var(--app-focus); outline-offset: var(--app-focus-offset); }
-.input:disabled + .track { background: var(--app-surface-2); border-width: var(--app-line-seg); border-color: var(--app-text-2); }
-.input:disabled + .track .knob { background: var(--app-text-2); }
-.root:has(.input:disabled) { cursor: not-allowed; color: var(--app-text-2); }
+.input:checked + .track { background: var(--app-sky); }
+.input:checked + .track .knob { left: 33px; background: var(--app-ink); border-color: var(--app-ink); }
+.input:focus-visible + .track { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+/* Off (not designed in B): the dashed outline of an off button, no shadow. */
+.input:disabled + .track { border-style: dashed; box-shadow: none; }
+.root:has(.input:disabled) { cursor: not-allowed; color: var(--app-ink2); }
+
+.text { display: flex; flex-direction: column; line-height: 1.35; }
+.state { font-size: 14px; font-weight: 700; color: var(--app-ink2); }
+.on { display: none; }
+.input:checked ~ .text .on { display: inline; }
+.input:checked ~ .text .off { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .knob { transition: none; }
+}

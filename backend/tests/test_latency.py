@@ -13,10 +13,10 @@ import asyncio
 import uuid
 
 import fitz
-import httpx
 import pytest
 
 import test_generate_journey as journey
+from helpers import owner_client
 
 pytestmark = journey.pytestmark
 
@@ -41,6 +41,7 @@ def test_pages_start_in_reading_order_and_timings_are_stored(tmp_path, monkeypat
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "storage"))
     monkeypatch.setenv("AGENT_WORKER_URL", f"http://127.0.0.1:{port}")
     monkeypatch.setenv("AGENT_WORKER_TOKEN", journey.TOKEN)
+    monkeypatch.setenv("OWNER_EMAIL", "owner@example.test")
     monkeypatch.setenv("PAGE_CONCURRENCY", str(slots))
 
     from app import db as db_module
@@ -59,8 +60,7 @@ def test_pages_start_in_reading_order_and_timings_are_stored(tmp_path, monkeypat
         try:
             pdf = tmp_path / "book.pdf"
             _make_pdf(pdf, 6)
-            transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://api") as api:
+            async with await owner_client(app) as api:
                 up = (await api.post("/upload", files={"file": ("book.pdf", pdf.read_bytes(), "application/pdf")})).json()
                 book_id = up["book"]["id"]
                 await execute(await claim_job())

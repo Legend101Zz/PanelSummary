@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -37,6 +38,16 @@ class Settings(BaseSettings):
 
     # --- HTTP ---
     cors_origins: str = "http://localhost:3100"
+
+    # --- sign-in (v0.4 step 2). Google is configured when both the id and the secret are set.
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = "http://localhost:8000/api/auth/google/callback"
+    web_origin: str = "http://localhost:3100"
+    owner_email: str = ""  # the one address that signs in as the owner (case-insensitive); empty = nobody
+    signup_mode: Literal["owner", "open"] = "owner"  # "owner": only the owner may sign up; "open": anyone
+    cookie_secure: bool = True  # the session cookie is Secure; local development turns it off
+    api_docs: bool = False  # serve /docs and /openapi.json
 
     # --- agent worker (the MiniMax harness) ---
     agent_worker_url: str = "http://127.0.0.1:8788"
@@ -105,6 +116,10 @@ class Settings(BaseSettings):
             # kept for readers of older editions: the page goal's retry level
             "retry_thinking": self.page_retry_thinking,
         }
+
+    @property
+    def google_configured(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret)
 
     @property
     def pdf_dir(self) -> Path:

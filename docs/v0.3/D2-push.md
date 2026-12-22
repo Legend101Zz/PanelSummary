@@ -5,7 +5,7 @@ Decision: D31 in `docs/decisions.md`. No model call, no MiniMax spend.
 
 ## 1. Cause (from the diagnosis)
 
-The renderer has two camera pushes. Push A (speaker readability, old) had no bound on the other figures. Push B (subject size floor, #42) had a bound, but it kept only the subjects and the speakers. The diagnosis is in `/Volumes/Mrigesh SSD/Book-Reel-scratch/v03/d2-diagnosis/D2-diagnosis.md`. 19 of the 21 figures that a push lost or cut came from push A.
+The renderer has two camera pushes. Push A (speaker readability, old) had no bound on the other figures. Push B (subject size floor, #42) had a bound, but it kept only the subjects and the speakers. The diagnosis is in `<scratch>/v03/d2-diagnosis/D2-diagnosis.md`. 19 of the 21 figures that a push lost or cut came from push A.
 
 ## 2. What changed
 
@@ -75,7 +75,7 @@ The replay journey: JOURNEY PASSED, 61 of 61 checks, edition complete, 22 of 22 
 
 ## 6. Looked at
 
-Before and after of the six worked panels (and page 9 p5): `/Volumes/Mrigesh SSD/Book-Reel-scratch/v03/d2/visual/sheet-01.png` (left 0.6.0, right 0.6.1; the caption text on the sheet says 0.5.0 and 0.6.0 because the script label is old). After: the Elephant's Child head is in every panel, the Ostrich is drawn with its tail, the Student is drawn. The python is still small where it speaks beside the Child: the cost in section 3.
+Before and after of the six worked panels (and page 9 p5): `<scratch>/v03/d2/visual/sheet-01.png` (left 0.6.0, right 0.6.1; the caption text on the sheet says 0.5.0 and 0.6.0 because the script label is old). After: the Elephant's Child head is in every panel, the Ostrich is drawn with its tail, the Student is drawn. The python is still small where it speaks beside the Child: the cost in section 3.
 
 ## 7. Not done
 

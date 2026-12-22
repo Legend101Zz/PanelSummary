@@ -60,7 +60,7 @@ Tests with a fake Anthropic SSE stream (`packages/agent-runtime/test/flash.test.
 
 ## Live smoke (real spend)
 
-Total spend: $0.39 (Pi estimate on M3 rates; cap $1.50). Book for the pages and the plan: `happy-prince-and-other-tales.pdf` (the acceptance run 8 book, same understanding and plan as input, so a page can be compared with run 8). Book for the understanding: `happy-prince-two-tales.pdf` (26 pages, whole text). Evidence: `/Volumes/Mrigesh SSD/Book-Reel-scratch/launch/t0-impl/live/`.
+Total spend: $0.39 (Pi estimate on M3 rates; cap $1.50). Book for the pages and the plan: `happy-prince-and-other-tales.pdf` (the acceptance run 8 book, same understanding and plan as input, so a page can be compared with run 8). Book for the understanding: `happy-prince-two-tales.pdf` (26 pages, whole text). Evidence: `<scratch>/launch/t0-impl/live/`.
 
 | goal | model | thinking asked / sent | result | submits | nudges | text fallback | tokens in / out (cache read) | latency | cost (est.) |
 |---|---|---|---|---|---|---|---|---|---|

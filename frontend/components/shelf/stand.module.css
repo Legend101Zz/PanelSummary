@@ -1,0 +1,267 @@
+/* The stand (design notes shell-and-shelf.md B2): the wall with a 9 px dot screen and the lamp glow, two wooden uprights
+   drawn with inset shadows, planks with grain. Desktop values first, the phone values (820 px and below) at the end.
+   --row-h is one shelf row (the spines stand at its bottom), --plank the plank under it, --spine-h the spine height,
+   --add-row-h a last line that holds only the Add a book slot (the phone's middle shelf is shorter, B2 phone). */
+
+.stand {
+  --row-h: 336px;
+  --plank: 24px;
+  --spine-h: 270px;
+  --gap: 10px;
+  --row-pad: 22px;
+  --add-row-h: var(--row-h);
+  /* The lamp and its light share one place, --lamp-at (measured from the stand's padding box). The lamp hangs at --lamp-x, but never
+     over the plate: its centre is at least the plate's inline end (--plate-end, measured on the longest title) plus half its width
+     plus 12 px from the start, and always 8 px inside the end. --bulb-y is the bulb's centre below the top of the stand. */
+  --lamp-w: 60px;
+  --lamp-half: calc(var(--lamp-w) / 2);
+  --lamp-x: 50%;
+  --plate-end: 314px; /* the end of "Public manga", the longest title, from the start of the stand */
+  --bulb-y: calc(var(--lamp-w) * 58 / 60);
+  --lamp-min: calc(var(--plate-end) + var(--lamp-half) + 12px);
+  --lamp-at: clamp(var(--lamp-min), var(--lamp-x), calc(100% - var(--lamp-half) - 8px));
+
+  position: relative;
+  padding: 0 15px 18px;
+  border: var(--app-border) solid var(--app-line);
+  background-color: var(--app-wall);
+  background-image: radial-gradient(circle, var(--app-dot) 1.1px, transparent 1.6px);
+  background-size: 9px 9px;
+  box-shadow:
+    inset 12px 0 0 var(--app-plank),
+    inset 15px 0 0 var(--app-line),
+    inset -12px 0 0 var(--app-plank),
+    inset -15px 0 0 var(--app-line),
+    6px 6px 0 var(--app-shadow);
+  /* a tip over the first or last spine never widens the page */
+  overflow-x: clip;
+}
+
+/* The lamp's light: a cone from the bulb that widens as it falls, soft at its edges and fading with distance, under the books.
+   The colour is the token; by day it is transparent and the layer is not drawn at all. Two masks cut it: the cone (a conic
+   gradient centred on the bulb, pointing down) and the fall-off (a radial one); where both let light through it shows. */
+.light {
+  display: var(--app-lampdisp);
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--app-lamp);
+  -webkit-mask-image:
+    conic-gradient(from 180deg at var(--lamp-at) var(--bulb-y), #000 0 27deg, transparent 43deg 317deg, #000 333deg 360deg),
+    radial-gradient(circle at var(--lamp-at) var(--bulb-y), #000 0, rgba(0, 0, 0, 0.72) 100px, rgba(0, 0, 0, 0.2) 280px, transparent 560px);
+  mask-image:
+    conic-gradient(from 180deg at var(--lamp-at) var(--bulb-y), #000 0 27deg, transparent 43deg 317deg, #000 333deg 360deg),
+    radial-gradient(circle at var(--lamp-at) var(--bulb-y), #000 0, rgba(0, 0, 0, 0.72) 100px, rgba(0, 0, 0, 0.2) 280px, transparent 560px);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+.section { position: relative; }
+.labelWrap { padding: 18px 20px 0; }
+
+/* ---- the row of volumes ----
+   Every item takes exactly one row plus one plank (its margins), so the wrapped lines are evenly spaced and the planks
+   layer can draw one plank under each line: border, plank with grain, border, then the 6 px hard shadow. The plank under
+   the last line is its own element pinned to the bottom, so that line may be shorter (the Add a book shelf on a phone). */
+.shelf { position: relative; }
+.planks {
+  --period: calc(var(--row-h) + var(--plank));
+  --band: linear-gradient(to bottom, #000 0 calc(var(--plank) + 6px), transparent calc(var(--plank) + 6px));
+  position: absolute;
+  top: var(--row-h);
+  right: 0;
+  bottom: var(--plank);
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      to bottom,
+      var(--app-line) 0 3px,
+      transparent 3px calc(var(--plank) - 3px),
+      var(--app-line) calc(var(--plank) - 3px) var(--plank),
+      var(--app-shadow) var(--plank) calc(var(--plank) + 6px),
+      transparent calc(var(--plank) + 6px)
+    ) 0 0 / 100% var(--period) repeat-y,
+    repeating-linear-gradient(90deg, transparent 0 70px, var(--app-grain) 70px 72px, transparent 72px 150px) 0 0 / 100% var(--period) repeat-y,
+    repeating-linear-gradient(90deg, transparent 0 31px, var(--app-grain) 31px 32px, transparent 32px 97px) 0 0 / 100% var(--period) repeat-y,
+    linear-gradient(to bottom, var(--app-plank) 0 var(--plank), transparent var(--plank)) 0 0 / 100% var(--period) repeat-y;
+  -webkit-mask: var(--band) 0 0 / 100% var(--period) repeat-y;
+  mask: var(--band) 0 0 / 100% var(--period) repeat-y;
+}
+.row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  column-gap: var(--gap);
+  row-gap: 0;
+  padding: 0 var(--row-pad);
+}
+.row.row > * { margin: calc(var(--row-h) - var(--spine-h)) 0 var(--plank); }
+/* from 821 px the books stand in the middle of the stand, under the lamp (the phone's row fills its width: "Room for more") */
+@media (min-width: 821px) {
+  .row { justify-content: center; justify-content: safe center; }
+}
+/* the Add a book slot and "Room for more": a line holding only them is --add-row-h tall */
+.row.row > .end,
+.row.row > .room { margin-top: calc(var(--add-row-h) - var(--spine-h)); }
+.plank.lastPlank { position: absolute; right: 0; bottom: 0; left: 0; z-index: 0; }
+
+/* the bare stand's one blank spine (a shelf that could not load): the height of a book, nothing to see, so the plank is where it is under the books */
+.bare { flex: none; display: block; width: 0; height: var(--spine-h); }
+
+/* The Add a book slot and the bookend stay together at the end of the shelf. */
+.end { flex: none; display: flex; align-items: flex-end; height: var(--spine-h); }
+.bookend {
+  flex: none;
+  width: 16px;
+  height: 150px;
+  margin-left: 6px;
+  border-radius: 3px 3px 0 0;
+  background: var(--app-line);
+  box-shadow: 4px 0 0 var(--app-shadow);
+}
+
+/* Phone only: a dotted "Room for more" box fills what is left of the last line (gone when too narrow to read). */
+.room { display: none; }
+.roomBox {
+  flex: 1;
+  max-width: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 120px;
+  border: 2px dotted var(--app-ink2);
+  border-bottom: 0;
+  color: var(--app-ink2);
+  font-size: 14px;
+  font-weight: 700;
+}
+/* under 120 px it is a sliver with nothing to say: the plank runs empty instead */
+@container (max-width: 119px) {
+  .roomBox { display: none; }
+}
+
+/* One plank under a single row: the empty shelf and the skeleton. */
+.plank {
+  position: relative;
+  z-index: 1;
+  height: var(--plank);
+  border-top: 3px solid var(--app-line);
+  border-bottom: 3px solid var(--app-line);
+  background-color: var(--app-plank);
+  background-image:
+    repeating-linear-gradient(90deg, transparent 0 70px, var(--app-grain) 70px 72px, transparent 72px 150px),
+    repeating-linear-gradient(90deg, transparent 0 31px, var(--app-grain) 31px 32px, transparent 32px 97px);
+  box-shadow: 0 6px 0 var(--app-shadow);
+}
+
+/* ---- the empty shelf (B11): a dotted slot, the "…" and, on a desktop, the words and the button beside it ---- */
+.emptyRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  min-height: 310px;
+  padding: 0 22px;
+}
+.firstSlot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 96px;
+  height: 270px;
+  border: 3px dotted var(--app-line);
+  border-radius: 3px 3px 0 0;
+  color: var(--app-ink);
+}
+.firstPlus { font-family: var(--app-font-display); font-weight: 400; font-size: 40px; line-height: 1.08; }
+.firstWord { writing-mode: vertical-rl; text-orientation: mixed; white-space: normal; font-family: var(--app-font-ui); font-weight: 700; font-size: 16px; line-height: 1.1; }
+.emptyText {
+  flex: 1;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 380px;
+  padding: 18px 0 18px 24px;
+}
+
+/* ---- the loading skeleton (B12): flat blocks with a sheen, the shelf's widths stepping down in height ---- */
+/* the blank plate: the width "·· Made by you" had (the type of the number and the title, 7.72em, and the 12 px gap between them), on the title's line.
+   It sits in the real plate row (.labelWrap), so the plank under the skeleton is where the shelf's first plank will be (shift-check: shelf:skeleton) */
+.skBlank { display: inline-block; width: calc(7.72em + 12px); }
+.skRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: var(--row-h);
+  padding: 0 10px;
+}
+.skSpine { flex: none; display: block; width: var(--w); height: var(--h); }
+.skSpine > span { width: 100%; height: 100%; border-radius: 3px 3px 0 0; }
+/* the skeleton's spines stand in the middle too, so the books do not move sideways when they arrive */
+@media (min-width: 821px) {
+  .skRow { justify-content: center; justify-content: safe center; }
+}
+
+.phoneOnly { display: none; }
+
+@media (max-width: 820px) {
+  .stand {
+    --row-h: 284px;
+    --plank: 20px;
+    --spine-h: 226px;
+    --gap: 6px;
+    --row-pad: 6px;
+    --add-row-h: 266px;
+    padding: 0 11px 12px;
+    box-shadow:
+      inset 8px 0 0 var(--app-plank),
+      inset 11px 0 0 var(--app-line),
+      inset -8px 0 0 var(--app-plank),
+      inset -11px 0 0 var(--app-line),
+      6px 6px 0 var(--app-shadow);
+  }
+  .stand {
+    --lamp-x: 84%;
+    --plate-end: 248px;
+  }
+  /* the public shelf shows no plate on a phone (its h1 says the same), so the lamp has nothing to keep clear of */
+  .stand[data-plate="wide"] { --plate-end: 0px; }
+  .labelWrap { padding: 14px 8px 0; }
+  /* ChapterLabel writes its size inline: the phone sizes are 18 (shelf) and 16 (skeleton). */
+  .labelWrap > * { font-size: 18px !important; }
+  /* the public shelf: its h1 says "Public manga" right above, so on a phone the plate stays out (the section keeps its name through aria-labelledby) */
+  .stand[data-plate="wide"] .labelWrap { display: none; }
+  /* the public shelf (a guest's, a member's) has no plate on a phone: the skeleton's plate stands only for the remembered maker view */
+  .skLabel { display: none; }
+  :global(html[data-view="maker"]) .skLabel { display: block; }
+
+  /* the phone's "Made by you" row has no bookend (B2 phone: only the lower shelf has one) */
+  .bookend { display: none; }
+  .room { flex: 1 1 0; display: flex; align-items: flex-end; min-width: 0; height: var(--spine-h); container-type: inline-size; }
+
+  .emptyRow { gap: 6px; min-height: 284px; padding: 0 6px; }
+  .firstSlot { gap: 8px; width: 72px; height: 230px; }
+  .firstPlus { font-size: 34px; }
+  .firstWord { font-size: 14px; }
+  .emptyText { padding: 0 0 0 10px; }
+
+  .skSpine { width: var(--w-phone); height: var(--h-phone); }
+  .skSix { display: none; }
+
+  .phoneOnly { display: revert; }
+  .deskOnly { display: none; }
+}
+
+/* A narrow phone: the lamp draws smaller, so it clears the plate and the upright (--lamp-w sets its width, --lamp-half follows). */
+@media (max-width: 400px) {
+  .stand { --lamp-w: 50px; }
+}

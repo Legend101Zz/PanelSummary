@@ -3,17 +3,27 @@
 | Script | Use |
 |---|---|
 | `journey.mjs` | Live journey in Chrome (spends MiniMax tokens) |
-| `ui-retry.mjs` | Press "Retry failed pages" in the UI (`--web`, `--api`; default `http://127.0.0.1:3100` and `http://127.0.0.1:8000`) |
-| `export_run.py` | Export one edition for the judges (added by the CI track) |
+| `ui-retry.mjs` | Press "Retry failed pages" in the UI (`--session-file`, `--web`, `--api`; default `http://localhost:3100` and `http://localhost:8000`) |
+| `export_run.py` | Export one edition for the judges (added by the CI track; with `--api` it needs `--session-file`) |
 | `judge/` | Quality judge panel, aggregation, defect kinds and run comparison (this page) |
 
 Full guide: `docs/launch/EVAL.md`.
+
+## Signing in
+
+Since step 2 only the owner can upload and draw, so `journey.mjs` and `ui-retry.mjs` take `--session-file <path>` and
+`export_run.py` takes it with `--api`. It is the file that `python -m app.dev_session owner --out <path>` writes
+(run it from `backend/`, with `DEV_SESSIONS=1` and the API's own `MONGODB_URL` and `DB_NAME`; the API must run with
+`OWNER_EMAIL=owner@example.test` so that the sample owner is the site owner). The file holds the cookie's name and the
+token; the token is never printed. The scripts put the cookie into the browser for the web host and send it on their
+own API reads. Use `localhost` in `--web` and `--api` (the defaults), not `127.0.0.1`: the cookie belongs to `localhost`.
+`live-journey.yml` makes the file with the dev session tool before the journey and passes it.
 
 ## From a live journey to a score
 
 ```sh
 # 1. live journey (spends tokens)
-node scripts/acceptance/journey.mjs --pdf book.pdf --out OUT --full
+node scripts/acceptance/journey.mjs --pdf book.pdf --out OUT --session-file FILE --full   # FILE: see "Signing in" above
 
 # 2. export the edition
 python scripts/acceptance/export_run.py --mongo URL --db NAME [--edition ID] --out DIR
@@ -22,7 +32,7 @@ python scripts/acceptance/export_run.py --mongo URL --db NAME [--edition ID] --o
 (cd packages/manga-render && npx tsx scripts/svg-dir-to-png.ts DIR/judge 1000)
 
 # 4. judge panel: Workflow tool, scriptPath = scripts/acceptance/judge/judge-workflow.js
-#    args = {"judgeDir":"DIR/judge","pages":[1,46],"judges":3,"groupSize":6,"model":"sonnet","label":"launch1"}
+#    args = {"judgeDir":"DIR/judge","pages":[1,46],"judges":3,"groupSize":6,"model":"sonnet","label":"launch1","rubric":"docs/rebuild/research/craft.md"}
 #    Save the returned list as DIR/judgments.json
 
 # 5. aggregate and compare with the run-8 baseline
@@ -92,7 +102,7 @@ telemetry and other third-party calls). The check is off by default, so the live
 same host name in `--web` as the browser really uses (`127.0.0.1` and `localhost` are different hosts).
 
 ```sh
-node scripts/acceptance/journey.mjs --pdf book.pdf --out OUT --web http://127.0.0.1:3100 --check-hosts
+node scripts/acceptance/journey.mjs --pdf book.pdf --out OUT --session-file FILE --web http://localhost:3100 --check-hosts
 ```
 
 ## Score a CI live run
@@ -122,7 +132,7 @@ The full description is in `docs/launch/CI.md`.
 | `model` | `sonnet` | Model of the judge agents |
 | `bookTitle` | the Wilde tales | Text after "adaptation of" in the prompt |
 | `label` | `judge` | Agent labels: `label:jN:pA-B` |
-| `rubric` | `craft.md` in the main checkout | Path of the rubric file |
+| `rubric` | (required) | Path of the rubric file (`docs/rebuild/research/craft.md`); the workflow stops without it |
 
 The result is a flat list. Each item has `judge` (1 to N), `page`, `scores`, `ships`,
 `what_works` and `defects`. The prompt is the run-8 text. A test verifies that the script and

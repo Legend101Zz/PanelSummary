@@ -1,0 +1,52 @@
+import type { Features } from "@/lib/features";
+import type { MeUser } from "@/lib/api";
+import { ACCOUNT } from "@/lib/words";
+
+/** What the chapters need to know about the visitor: who is signed in, and whether that person can make manga (the Drawing chapter is theirs). */
+export type ChaptersFor = { user: MeUser | null; canMake: boolean };
+
+export type SettingsChapterId = "reading" | "look" | "privacy" | "drawing" | "account" | "about";
+
+export interface SettingsChapter {
+  id: SettingsChapterId;
+  /** Two digits, counted from 01 in the order the chapters are listed. */
+  number: string;
+  title: string;
+}
+
+/**
+ * The chapters of Settings, in order (design notes upload-reader-misc.md (c)). Privacy and Account belong to accounts:
+ * Account is there whenever accounts are on (a guest finds sign-in there, and on a phone it is the way in), Privacy only for a signed-in person
+ * (it is the default for the manga that person makes). Drawing is for the person who can make manga: with accounts on, a guest and a
+ * member are not offered it (a control a person cannot use is not shown).
+ * Step 3 inserts "Model and key" after Drawing. The screen draws a panel only for a chapter that has content today.
+ */
+export function settingsChapters(f: Features, me: ChaptersFor): SettingsChapter[] {
+  const list: { id: SettingsChapterId; title: string }[] = [
+    { id: "reading", title: "Reading" },
+    { id: "look", title: "Look" },
+    ...(f.accounts && me.user ? [{ id: "privacy" as const, title: ACCOUNT.privacyTitle }] : []),
+    ...(!f.accounts || me.canMake ? [{ id: "drawing" as const, title: "Drawing" }] : []),
+    ...(f.accounts ? [{ id: "account" as const, title: ACCOUNT.accountTitle }] : []),
+    { id: "about", title: "About" },
+  ];
+  return list.map((c, i) => ({ ...c, number: String(i + 1).padStart(2, "0") }));
+}
+
+/**
+ * "Server status" and "Models for each step" (the sub-chapters of Drawing) are facts about the server: the owner role's
+ * only. A member and a guest never see them, and the server does not send them what they would show.
+ */
+export function showsServerFacts(me: ChaptersFor): boolean {
+  return me.user?.role === "owner";
+}
+
+/**
+ * The chapters the screen draws: the ones in `built`, numbered again from 01 in the order shown, so a missing panel leaves no gap
+ * in the numbers or the contents.
+ */
+export function shownChapters(f: Features, built: readonly SettingsChapterId[], me: ChaptersFor): SettingsChapter[] {
+  return settingsChapters(f, me)
+    .filter((c) => built.includes(c.id))
+    .map((c, i) => ({ ...c, number: String(i + 1).padStart(2, "0") }));
+}

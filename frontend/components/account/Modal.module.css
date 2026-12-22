@@ -1,0 +1,90 @@
+/* The one dialog and sheet of the app's accounts (design notes components.md section 13; frames B4SignIn and B4SignInPhone): the sign-in
+   dialog and the handle dialog both stand in it. The layer sits above the tab bar (z-index 30) and the picked-up volume. */
+.scrim { position: fixed; inset: 0; z-index: 100; background: var(--app-scrim); }
+.dialog {
+  position: fixed;
+  z-index: 101;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 480px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 28px 28px 24px;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: 10px;
+  background: var(--app-card);
+  box-shadow: 8px 8px 0 var(--app-shadow);
+  color: var(--app-ink);
+  font-family: var(--app-font-ui);
+  font-size: 18px;
+  line-height: 1.45;
+}
+.dialog:focus { outline: none; }
+.handle { display: none; }
+.close { position: absolute; right: 12px; top: 12px; }
+.body { display: flex; flex-direction: column; gap: 16px; align-items: stretch; }
+/* The title runs clear of the Close button in the corner. */
+.head { display: flex; align-items: center; gap: 14px; margin-right: 40px; }
+.title { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 30px; line-height: 1.08; letter-spacing: 0.005em; }
+.text { margin: 0; font-size: 18px; line-height: 1.45; }
+/* 16 px: the frame's 14 px is below the house floor for a sentence. */
+.small { margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .scrim { animation: fade 160ms ease-out; }
+  .dialog { animation: pop 200ms var(--app-ease); }
+  /* The exit: the reverse of the opening, and nothing under it takes a click while it plays. */
+  .scrim[data-closing] { pointer-events: none; animation: fade-out var(--app-exit) var(--app-ease-back) forwards; }
+  .dialog[data-closing] { pointer-events: none; animation: pop-out var(--app-exit) var(--app-ease-back) forwards; }
+}
+/* With reduced motion it is taken away at once (usePresence); this only keeps a late one from showing. */
+@media (prefers-reduced-motion: reduce) {
+  .scrim[data-closing], .dialog[data-closing] { display: none; }
+}
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pop {
+  from { opacity: 0; transform: translate(-50%, calc(-50% + 12px)); }
+  to { opacity: 1; transform: translate(-50%, -50%); }
+}
+@keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes pop-out {
+  from { opacity: 1; transform: translate(-50%, -50%); }
+  to { opacity: 0; transform: translate(-50%, calc(-50% + 12px)); }
+}
+@keyframes sink {
+  from { transform: translateY(0); }
+  to { transform: translateY(calc(100% + 8px)); }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(32px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* At 820 px and below it is a bottom sheet with a grab handle. */
+@media (max-width: 820px) {
+  .dialog {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    transform: none;
+    width: auto;
+    max-width: none;
+    max-height: 90dvh;
+    padding: 22px 18px calc(26px + env(safe-area-inset-bottom, 0px));
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -6px 0 var(--app-shadow);
+  }
+  .handle { display: block; position: absolute; left: 50%; top: 8px; transform: translateX(-50%); width: 48px; height: 5px; border-radius: 3px; background: var(--app-ink2); }
+  .title { font-size: 26px; }
+  .text { font-size: 16px; }
+}
+@media (max-width: 820px) and (prefers-reduced-motion: no-preference) {
+  .dialog { animation: rise 220ms var(--app-ease); }
+  .dialog[data-closing] { animation: sink var(--app-exit) var(--app-ease-back) forwards; }
+}

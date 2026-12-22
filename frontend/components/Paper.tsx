@@ -1,9 +1,8 @@
 /**
  * Paper objects: the manuscript sheet (pencil-blue guides and crop marks, used
- * for anything not inked yet), the book cover, and its obi band.
+ * for anything not inked yet).
  */
 import type { ReactNode } from "react";
-import type { Tone } from "@/lib/words";
 import styles from "./Paper.module.css";
 
 /** Manga manuscript paper: inner frame, trim line and crop marks in non-photo blue. */
@@ -34,49 +33,6 @@ export function Sheet({
     <div data-tone={tone} className={`${styles.sheet} ${tone === "redpen" ? styles.sheetRedpen : ""} ${busy ? styles.busy : ""} ${className}`}>
       <ManuscriptGuides tone={tone} />
       {children ? <div className={styles.sheetContent}>{children}</div> : null}
-    </div>
-  );
-}
-
-export function Obi({ tone, children, progress }: { tone: Tone; children: ReactNode; progress?: number }) {
-  return (
-    <div className={`${styles.obi} ${styles[`obi_${tone}`]}`}>
-      <span className={styles.obiText}>{children}</span>
-      {progress !== undefined ? (
-        <span className={styles.obiTrack} aria-hidden="true">
-          <span className={styles.obiFill} style={{ width: `${Math.max(3, Math.min(100, progress * 100))}%` }} />
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
-/** A book cover: the real first page when one is drawn, else a manuscript sheet with the title. */
-export function Cover({
-  art,
-  title,
-  author,
-  obi,
-  size = "shelf",
-}: {
-  art?: ReactNode;
-  title: string;
-  author?: string;
-  obi?: ReactNode;
-  size?: "shelf" | "hero";
-}) {
-  return (
-    <div className={`${styles.cover} ${size === "hero" ? styles.coverHero : ""}`}>
-      {art ?? (
-        <div className={styles.blank}>
-          <ManuscriptGuides />
-          <div className={styles.blankTitle}>
-            <span className={styles.blankTitleText}>{title}</span>
-            {author ? <span className={styles.blankAuthor}>{author}</span> : null}
-          </div>
-        </div>
-      )}
-      {obi}
     </div>
   );
 }

@@ -11,10 +11,13 @@ never used.
 
 ```sh
 PANELSUMMARY_DB_NAME=panelsummary_acceptance ./start.sh
-node scripts/acceptance/journey.mjs --pdf book.pdf --out OUT --full      # spends MiniMax tokens
-node scripts/acceptance/journey.mjs --edition EDITION_ID --out OUT --full # re-verify, no spend
-node scripts/acceptance/ui-retry.mjs BOOK_ID OUT                          # press "Retry failed pages"
+node scripts/acceptance/journey.mjs --pdf book.pdf --out OUT --session-file FILE --full      # spends MiniMax tokens
+node scripts/acceptance/journey.mjs --edition EDITION_ID --out OUT --session-file FILE --full # re-verify, no spend
+node scripts/acceptance/ui-retry.mjs BOOK_ID OUT --session-file FILE                          # press "Retry failed pages"
 ```
+
+`FILE` is the owner's session file (since v0.4 step 2 only the owner can upload and draw). How to make it: "Signing in" in
+`scripts/acceptance/README.md`.
 
 The journey drives Google Chrome (Playwright, headless): upload through the UI, press
 **Generate manga**, read every accepted page in the main reader, open the Sources drawer,

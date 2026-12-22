@@ -68,7 +68,7 @@ Limits of the join: the judges' findings are free text per page, not per panel. 
 
 ## 4. Before and after images (looked at with the Read tool)
 
-Side by side, old (left) and new (right). Set a: `/Volumes/Mrigesh SSD/Book-Reel-scratch/launch/w2r-impl/img/a/pairs/`. Set b: `.../img/b/pairs/`. Files are `<run>-page-NN.png` (run: p0, ci, r8).
+Side by side, old (left) and new (right). Set a: `<scratch>/launch/w2r-impl/img/a/pairs/`. Set b: `.../img/b/pairs/`. Files are `<run>-page-NN.png` (run: p0, ci, r8).
 
 | # | Page | Verdict | Note |
 |---|---|---|---|

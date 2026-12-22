@@ -1,5 +1,6 @@
 import { useId } from "react";
 import type { InputHTMLAttributes, ReactNode } from "react";
+import { CloseIcon } from "./icons";
 import { cx } from "./cx";
 import styles from "./NumberField.module.css";
 
@@ -12,7 +13,7 @@ export interface NumberFieldProps extends Omit<InputHTMLAttributes<HTMLInputElem
   suffix?: ReactNode;
 }
 
-/** An 88 x 48 px number box. An invalid box has a 2.5 px coral edge AND a written hint: never colour alone. */
+/** An 88 x 48 px number box (design B `.inp`). An invalid box has a 4 px ink edge AND a written hint with an X mark: never colour alone. */
 export function NumberField({ label, hint, invalid = false, suffix, id, className, ...rest }: NumberFieldProps) {
   const uid = useId();
   const inputId = id ?? `${uid}-in`;
@@ -23,11 +24,16 @@ export function NumberField({ label, hint, invalid = false, suffix, id, classNam
         {label}
       </label>
       <span className={styles.line}>
-        <input {...rest} id={inputId} type="number" inputMode="numeric" className={styles.input} aria-invalid={invalid || undefined} aria-describedby={hint ? hintId : undefined} />
+        <input {...rest} id={inputId} type="number" inputMode="numeric" className={styles.input} aria-invalid={invalid || undefined} aria-describedby={hint ? hintId : rest["aria-describedby"]} />
         {suffix ? <span className={styles.suffix}>{suffix}</span> : null}
       </span>
       {hint ? (
         <span id={hintId} className={cx(styles.hint, !invalid && styles.hintPlain)}>
+          {invalid ? (
+            <span className={styles.bad} aria-hidden="true">
+              <CloseIcon size={14} strokeWidth={3} />
+            </span>
+          ) : null}
           {hint}
         </span>
       ) : null}

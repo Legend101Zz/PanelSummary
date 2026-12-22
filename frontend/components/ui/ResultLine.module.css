@@ -1,11 +1,12 @@
+/* The range strip in the design B look: the estimate range is a tinted bar with an ink edge, the actual value an ink mark. */
 .root { display: block; font-variant-numeric: tabular-nums; }
-.title { margin: 0; font-size: 17px; font-weight: 700; }
+.title { margin: 0; font-size: 16px; font-weight: 700; }
 .rng { position: relative; height: 66px; margin-top: 4px; }
-.av { position: absolute; top: 0; font-size: 14px; font-weight: 800; white-space: nowrap; }
-.outside { font-weight: 600; color: var(--app-text-2); }
-.bar { position: absolute; left: 0; right: 0; top: 26px; height: 14px; border: 1px solid var(--app-line); box-sizing: border-box; border-radius: var(--app-radius-range); background: var(--app-surface-2); }
-.mark { position: absolute; top: 20px; width: 4px; height: 26px; margin-left: -2px; border-radius: var(--app-radius-mark); background: var(--app-action); }
-.lo, .hi { position: absolute; top: 46px; font-size: 13px; color: var(--app-text-2); }
+.av { position: absolute; top: 0; font-size: 14px; font-weight: 700; white-space: nowrap; }
+.outside { font-weight: 500; color: var(--app-ink2); }
+.bar { position: absolute; left: 0; right: 0; top: 26px; height: 14px; box-sizing: border-box; border: 2px solid var(--app-line); border-radius: 4px; background: var(--app-tint-sky); }
+.mark { position: absolute; top: 20px; width: 4px; height: 26px; margin-left: -2px; border-radius: 2px; background: var(--app-ink); }
+.lo, .hi { position: absolute; top: 46px; font-size: 14px; color: var(--app-ink2); }
 .lo { left: 0; }
 .hi { right: 0; }
-.note { margin: 2px 0 0; font-size: 15px; line-height: 1.4; color: var(--app-text-2); }
+.note { margin: 2px 0 0; font-size: 16px; line-height: 1.4; color: var(--app-ink2); }

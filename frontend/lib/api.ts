@@ -4,7 +4,9 @@
  * only uploads, asks for generation, and reads.
  */
 
-export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+import { forgetView } from "@/lib/view";
+
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -51,7 +53,22 @@ export interface Book {
   created_at: string;
 }
 
-export interface LibraryBook extends Book {
+/** Who owns a book and what the person who asks may do with it (the server's `book_view`). */
+export interface BookAccess {
+  /** The handle of the owner, or null for a book from before accounts. */
+  owner_handle: string | null;
+  visibility: "public" | "private";
+  /** The person who asks owns it. */
+  mine: boolean;
+  /** May change it: draw, retry, delete, Keep private, read the PDF and the estimate. */
+  can_edit: boolean;
+  /** May start a paid run on it. */
+  can_make: boolean;
+  /** May read the source PDF and the receipts. */
+  can_see_source: boolean;
+}
+
+export interface LibraryBook extends Book, BookAccess {
   latest_edition: EditionSummary | null;
 }
 
@@ -63,7 +80,7 @@ export interface BookSection {
   word_count: number;
 }
 
-export interface BookDetail extends Book {
+export interface BookDetail extends Book, BookAccess {
   sections: BookSection[];
   /** Words per PDF page, index = PDF page - 1. A page with no body text is 0. Empty before the PDF is parsed. */
   page_words?: number[];
@@ -89,6 +106,8 @@ export interface Job {
   events: JobEvent[];
   created_at: string;
   finished_at: string | null;
+  /** True in the view a reader gets: no events, no message, no error. */
+  reduced?: boolean;
 }
 
 export interface Totals {
@@ -169,6 +188,8 @@ export interface Edition {
   active_seconds?: number | null;
   /** Cost range to draw the planned pages. Set only while status is awaiting_plan_review. */
   draw_estimate_usd?: Range | null;
+  /** True in the view a reader gets: no policy, no spend, no stop reason, no error, no timings. */
+  reduced?: boolean;
 }
 
 export interface EditionPageSummary {
@@ -288,6 +309,9 @@ export interface GenerateResult {
 // Transport
 // ---------------------------------------------------------------------------
 
+/** What a failed fetch says. It names no command: only the screens that know the person runs the site add one (lib/operator.ts). */
+const OFFLINE_MESSAGE = "Can't reach PanelSummary. Try again in a minute.";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -329,9 +353,9 @@ async function readError(response: Response): Promise<string> {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init });
+    response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init, credentials: "include" });
   } catch {
-    throw new ApiError("Can't reach the PanelSummary server. Check that the backend is running.", 0);
+    throw new ApiError(OFFLINE_MESSAGE, 0);
   }
   if (!response.ok) throw new ApiError(await readError(response), response.status);
   return (await response.json()) as T;
@@ -344,10 +368,59 @@ const post = <T>(path: string, body?: unknown) =>
   });
 
 // ---------------------------------------------------------------------------
+// Who is signed in (server: backend/app/api/auth.py). The session is a cookie the browser keeps; every call
+// above sends it (credentials: "include").
+// ---------------------------------------------------------------------------
+
+export interface MeUser {
+  id: string;
+  name: string;
+  handle: string;
+  email: string;
+  role: "owner" | "member";
+  default_visibility: "public" | "private";
+  welcomed: boolean;
+  /** The day the handle may be changed again (ISO), or null when it may be changed now. */
+  handle_can_change_on: string | null;
+}
+
+export interface Me {
+  /** Null for a guest, and for a cookie that no longer belongs to anyone. */
+  user: MeUser | null;
+  /** Who may sign in: only the owner, or anyone. */
+  signup: "owner" | "open";
+  /** Whether Google sign-in is set up on this server. */
+  google: boolean;
+  /** Whether this person may draw new manga. */
+  can_make: boolean;
+  /** Whether the person may delete their own account here: not the owner account. */
+  can_delete: boolean;
+}
+
+export const getMe = () => request<Me>("/auth/me");
+/** Change the profile: only the fields given are sent. A refused field throws ApiError(422) with the reason. */
+export const updateMe = (patch: { name?: string; handle?: string; default_visibility?: "public" | "private"; welcomed?: boolean }) =>
+  post<MeUser>("/auth/me", patch);
+/** Delete the signed-in person's account and their manga. `handle` is typed to confirm. The server answers 409 for the owner account and 422 for a handle that does not match. */
+export const deleteAccount = async (handle: string): Promise<void> => {
+  await post<{ ok: boolean }>("/auth/delete", { handle });
+  forgetView();
+};
+export const signOut = async (): Promise<void> => {
+  await post<{ ok: boolean }>("/auth/signout");
+  forgetView();
+};
+/** Where the browser goes to sign in with Google; `next` is the page to come back to (a path on this site). */
+export const signInUrl = (next: string) => `${API_URL}/auth/google/start?next=${encodeURIComponent(next)}`;
+
+// ---------------------------------------------------------------------------
 // Books
 // ---------------------------------------------------------------------------
 
-export const listBooks = () => request<LibraryBook[]>("/books");
+/** "mine": the shelf of the person who asks (a guest gets the public list). "public": every public book. */
+export const listBooks = (scope: "mine" | "public" = "mine") => request<LibraryBook[]>(scope === "mine" ? "/books" : `/books?scope=${scope}`);
+/** Keep a book private, or make it public again. Only its owner may. */
+export const setVisibility = (bookId: string, visibility: "public" | "private") => post<LibraryBook>(`/books/${bookId}/visibility`, { visibility });
 export const getBook = (bookId: string) => request<BookDetail>(`/books/${bookId}`);
 export const getPdfInfo = (bookId: string) => request<PdfInfo>(`/books/${bookId}/pdf/info`);
 export const pdfPageUrl = (bookId: string, page: number, scale = 2) => `${API_URL}/books/${bookId}/pdf/page/${page}?scale=${scale}`;
@@ -357,6 +430,7 @@ export function uploadPdf(file: File, onProgress?: (fraction: number) => void, s
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${API_URL}/upload`);
+    xhr.withCredentials = true;
     xhr.responseType = "json";
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress?.(event.loaded / event.total);
@@ -368,7 +442,7 @@ export function uploadPdf(file: File, onProgress?: (fraction: number) => void, s
         reject(new ApiError(typeof detail === "string" ? detail : `The server answered ${xhr.status}`, xhr.status));
       }
     };
-    xhr.onerror = () => reject(new ApiError("Can't reach the PanelSummary server. Check that the backend is running.", 0));
+    xhr.onerror = () => reject(new ApiError(OFFLINE_MESSAGE, 0));
     xhr.onabort = () => reject(new ApiError("Upload cancelled", 0));
     signal?.addEventListener("abort", () => xhr.abort());
     const form = new FormData();
@@ -473,15 +547,18 @@ export const isActive = (status: EditionStatus | undefined | null) => !!status &
 
 export interface ServerStatus {
   api: "ok";
-  version: string;
-  runner: { running: boolean; last_seen: string | null };
+  /** True for everyone but the site owner: the answer holds the limits and the plan review default only. */
+  reduced?: boolean;
+  /** The next four are the site owner's: they are missing from the reduced answer. */
+  version?: string;
+  runner?: { running: boolean; last_seen: string | null };
   /**
    * key_set says that the drawing service has a MiniMax key. It cannot say that MiniMax accepts it.
    * replay is true when the worker is the replay worker: it uses no key, and key_set is then false.
    */
-  worker: { reachable: boolean; key_set: boolean; replay: boolean };
+  worker?: { reachable: boolean; key_set: boolean; replay: boolean };
   /** The thinking level asked for each step. What was sent is on the receipts. */
-  models: { step: "understanding" | "plan" | "pages"; model: string; thinking: string }[];
+  models?: { step: "understanding" | "plan" | "pages"; model: string; thinking: string }[];
   limits: { max_pdf_size_mb: number; max_pdf_pages: number; max_source_words: number; page_attempts: number; page_concurrency: number };
   plan_review_default: boolean;
 }
@@ -543,8 +620,8 @@ export interface SamplePreview {
     first_is_page_1: boolean;
     total_seconds: number | null;
   };
-  cost_usd: number;
-  estimate: { estimated_manga_pages: Range; estimated_minutes: { first_page: Range; total: Range }; estimated_cost_usd: Range };
+  /** Pages and minutes only: the preview is open to everyone, and money is the maker's to see. */
+  estimate: { estimated_manga_pages: Range; estimated_minutes: { first_page: Range; total: Range } };
   /** The SVG of manga page 1. */
   cover_svg: string;
   /** The SVG of manga page 13, the large page of the landing (null when the package has no accepted page 13). */

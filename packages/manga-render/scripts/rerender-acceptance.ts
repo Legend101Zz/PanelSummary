@@ -1,8 +1,11 @@
 /**
  * Re-render the pages of a real acceptance run with the current renderer.
  *
- *   npx tsx scripts/rerender-acceptance.ts [--run <dir>] [--out <dir>] [--only 3,4,7]
- *                                          [--before] [--pairs] [--debug] [--quiet]
+ *   SCRATCH_DIR=<dir> npx tsx scripts/rerender-acceptance.ts [--run <dir>] [--out <dir>] [--only 3,4,7]
+ *                                                            [--before] [--pairs] [--debug] [--quiet]
+ *
+ * The run folder is --run, or $ACCEPTANCE_RUN, or $SCRATCH_DIR/acceptance/run1. The output folder
+ * is --out, or $RERENDER_OUT, or <system temp>/manga-render/v3.
  *
  * Each `<run>/judge/page-NN.json` holds `{ spec, planned, ... }`; the cast and
  * locations come from `<run>/understanding.json`. Output:
@@ -20,17 +23,16 @@ import type { BookUnderstanding, PlannedPage } from "../src/contracts.js";
 import { isAcceptable, renderPageDetailed } from "../src/index.js";
 import { svgToPng } from "../src/raster.js";
 import { esc, n } from "../src/svg.js";
+import { defaultOut, scratchDir } from "./scratch-dir.js";
 
-const DEFAULT_RUN = "/Volumes/Mrigesh SSD/Book-Reel-scratch/acceptance/run1";
-const DEFAULT_OUT =
-  "/private/tmp/claude-501/-Users-comreton-Desktop/3b1640fe-8ce0-4ed7-b544-0b35ca3ba64d/scratchpad/render/v3";
+const DEFAULT_OUT = defaultOut("v3");
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
-const run = arg("--run") ?? process.env.ACCEPTANCE_RUN ?? DEFAULT_RUN;
+const run = arg("--run") ?? process.env.ACCEPTANCE_RUN ?? path.join(scratchDir(), "acceptance", "run1");
 const outRoot = arg("--out") ?? process.env.RERENDER_OUT ?? DEFAULT_OUT;
 const before = process.argv.includes("--before");
 const pairs = process.argv.includes("--pairs");

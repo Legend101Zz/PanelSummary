@@ -17,7 +17,7 @@ Upload PDF → click Generate → does THIS architecture run? → does the resul
 
 ## Tracks
 
-Each track has its own branch and its own worktree in `/Volumes/Mrigesh SSD/Book-Reel-worktrees/`.
+Each track has its own branch and its own worktree in `<worktrees>/`.
 Each track goes: implement → independent adversarial review (re-runs, mutation checks) → fix the must-fix items → PR into `release/v0.1`.
 The orchestrator merges a PR only with green CI and an approved review.
 

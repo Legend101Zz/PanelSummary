@@ -1,0 +1,50 @@
+/* One hover and one press, shared by links, tabs, rows and thumbnails (v0.4 step 2, part E).
+   A control picks them up with `composes: hoverLine press from "<path>/ui/interact.module.css";` in a single-class rule.
+   Hover shows only where a pointer can hover, so a tap leaves nothing "hovered". A hover has no transition of its own:
+   it is a state, not a movement. The one short ease is the press (transform only, --app-press).
+   Buttons do not use these: they have no hover, and keep their own 4 px press. */
+
+@media (hover: hover) {
+  /* Text links, contents links, disclosure labels: the underline gets thicker. The label inside may carry the
+     underline (a span), or the element itself may. */
+  .hoverLine:hover {
+    text-decoration-line: underline;
+  }
+  .hoverLine:hover,
+  .hoverLine:hover * {
+    text-decoration-thickness: 4px;
+    text-underline-offset: 5px;
+  }
+
+  /* Side-rail links: a 2 px ink outline on the same box (no fill, no change of size). The fill belongs to the current page
+     alone, so a hovered link is never taken for it; the current page's link gets nothing on hover. A link that has the keyboard
+     focus keeps its focus ring and shows no hover outline (both are an outline). */
+  .hoverOutline:hover:not([aria-current="page"]):not(:focus-visible) {
+    outline: 2px solid var(--app-ink);
+    outline-offset: -2px;
+  }
+
+  /* Tabs, thumbnails, Settings rows: a 2 px lift. The strip around the lifted box keeps the hit area where it was, so a
+     pointer resting on an edge does not make the control flicker on and off. A strip is placed from the padding edge, so a
+     control with a border sets --lift-edge to the width of that border. */
+  .hoverLift {
+    position: relative;
+  }
+  .hoverLift:hover {
+    transform: translateY(-2px);
+  }
+  .hoverLift:hover::after {
+    content: "";
+    position: absolute;
+    z-index: -1; /* under the control's own content, so a click or a test reaches the input or the link inside */
+    inset: calc(-2px - var(--lift-edge, 0px)) calc(0px - var(--lift-edge, 0px));
+  }
+}
+
+/* The press: a 1 px push, a short ease both ways. After the hover rules, so a pressed lifted control goes down. */
+.press {
+  transition: transform var(--app-press) var(--app-ease);
+}
+.press:active {
+  transform: translateY(1px);
+}

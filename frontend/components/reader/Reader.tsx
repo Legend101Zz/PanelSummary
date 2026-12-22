@@ -11,18 +11,51 @@ import {
   listEditions,
   loadPage,
   resumeEdition,
+  type BookDetail,
   type EditionDetail,
   type EditionPage,
 } from "@/lib/api";
 import { useMedia, usePoll, useReducedMotion } from "@/lib/hooks";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
-import { plainReason, plural, providerStopLines, stageLine, voiceLabel } from "@/lib/words";
+import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
+import { useOperatorHints } from "@/lib/operator";
+import { PAID_AGAIN, plainReason, plural, providerStopLines, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
+import { useCanMake } from "@/lib/me";
+import {
+  RUN_LOAD_MS,
+  RUN_LOOK_MS,
+  START_NOTE_ID,
+  afterEdition,
+  afterLoad,
+  afterLook,
+  beforeFor,
+  discountEarlyLook,
+  holdsPaidButtons,
+  loadOnce,
+  lookOnce,
+  runFound,
+  type FlowDeps,
+  type StartCheck,
+} from "@/components/book/startCheck";
 import { SvgPage } from "@/components/SvgPage";
 import { Sheet } from "@/components/Paper";
-import { ArrowLeft, ChevronLeft, ChevronRight, PageIcon, PanelsIcon, SourceIcon, ZoomReset } from "@/components/Icons";
+import { PageIcon, ZoomReset } from "@/components/Icons";
+import {
+  ArrowLeftIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  GridIcon,
+  PageIcon as PageGlyph,
+  PanelsIcon as PanelsGlyph,
+  SourcesIcon,
+} from "@/components/ui";
 import { PAGE, chipBesidePage, maxZoom, overflows, panelCam, restScale, scrollStep, toPage, useCameraRig, zoomCam, type PageView, type Size } from "./camera";
+import { canShowFin } from "./fin";
+import { retryView, runRetry, type RetryKind } from "./retryCheck";
+import { Fin } from "./FinView";
 import { PagePicker } from "./PagePicker";
-import { groupPages, pageLabel, ticksAreButtons } from "./picker";
+import { ReaderPaidButton } from "./ReaderPaidButton";
+import { CHIP_BTN_W, groupPages, pageLabel, stripFits, ticksAreButtons } from "./picker";
 import { SourceDrawer } from "./SourceDrawer";
 import { transcript } from "./transcript";
 import { useStageGestures } from "./gestures";
@@ -48,8 +81,11 @@ export function Reader({ bookId }: { bookId: string }) {
 
   const [editionId, setEditionId] = useState<string | null>(params.get("edition"));
   const [edition, setEdition] = useState<EditionDetail | null>(null);
-  const [bookTitle, setBookTitle] = useState<string>("");
-  const [fatal, setFatal] = useState<string | null>(null);
+  // the book as this reader may see it: its title, who made it and whether the source PDF is theirs to open
+  const [book, setBook] = useState<BookDetail | null>(null);
+  const bookTitle = book?.title ?? "";
+  const hints = useOperatorHints();
+  const [fatal, setFatal] = useState<ReaderEndKind | null>(null);
   const [pos, setPos] = useState<Pos>({ page: urlPage, panel: 0 });
   const [loaded, setLoaded] = useState<{ n: number; page: EditionPage | null; missing?: boolean; error?: string } | null>(null);
   const [mode, setMode] = useState<Mode>("page");
@@ -66,8 +102,13 @@ export function Reader({ bookId }: { bookId: string }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [chrome, setChrome] = useState(true);
   const [stage, setStage] = useState<Size | null>(null);
+  // Retry failed pages / Resume drawing: a paid request. `retrying`: the request is out. `retryCheck`: it got no clear answer (or the run could not be
+  // loaded), so the reader finds out. `retryRefusal`: the server's own sentence, for a refused press only. See retryCheck.ts.
   const [retrying, setRetrying] = useState(false);
-  const [retryError, setRetryError] = useState<string | null>(null);
+  const [retryCheck, setRetryCheck] = useState<StartCheck | null>(null);
+  const [retryRefusal, setRetryRefusal] = useState<string | null>(null);
+  // the end of a finished manga, shown over the last page; the address bar does not change
+  const [finOpen, setFinOpen] = useState(false);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const drawerHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -78,6 +119,7 @@ export function Reader({ bookId }: { bookId: string }) {
   const rig = useCameraRig();
   const reduced = useReducedMotion();
   const wide = useMedia("(min-width: 1024px)", true);
+  const canMake = useCanMake(); // the dead end's way back is "my shelf" for the maker only
 
   // After a client navigation Next.js focuses the first element, the "Skip to content" link. Move that focus to the main region. A direct load is left alone, so Tab from the top still reaches the skip link.
   const mainRef = useRef<HTMLDivElement>(null);
@@ -105,7 +147,7 @@ export function Reader({ bookId }: { bookId: string }) {
 
   useEffect(() => {
     getBook(bookId)
-      .then((b) => setBookTitle(b.title))
+      .then((b) => setBook(b))
       .catch(() => undefined);
   }, [bookId]);
 
@@ -114,26 +156,32 @@ export function Reader({ bookId }: { bookId: string }) {
     listEditions(bookId)
       .then((list) => {
         if (list[0]) setEditionId(list[0].id);
-        else setFatal("This book has no manga yet. Generate it from the book's page.");
+        else setFatal("empty");
       })
-      .catch((e) => setFatal(e instanceof ApiError && e.status === 404 ? "This book is not on your shelf." : "The manga could not be loaded."));
+      .catch((e) => setFatal(e instanceof ApiError && e.status === 404 ? "missing" : "load"));
   }, [bookId, editionId]);
 
   const loadEdition = useCallback(async () => {
     if (!editionId) return;
     try {
-      setEdition(await getEdition(editionId));
+      const found = await getEdition(editionId);
+      // an edition of another book (the address was made by hand) is not here, even if this person may read it
+      if (wrongBook(found, bookId)) setFatal("missing");
+      else setEdition(found);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 404) setFatal("This edition does not exist.");
+      if (e instanceof ApiError && e.status === 404) setFatal("missing");
       else throw e;
     }
-  }, [editionId]);
+  }, [editionId, bookId]);
 
   useEffect(() => {
-    loadEdition().catch(() => setFatal("The manga could not be loaded. Check that the PanelSummary server is running."));
+    loadEdition().catch(() => setFatal("load"));
   }, [loadEdition]);
 
   const total = edition ? edition.page_total || edition.pages.length : 0;
+  // FIN needs a finished manga with at least one drawn page; it counts the pages that were drawn (read) and those that are missing
+  const drawnPages = edition ? edition.pages.filter((p) => p.status === "accepted").length : 0;
+  const finReady = canShowFin(edition?.status) && drawnPages > 0;
   const summary = edition?.pages.find((p) => p.page_number === pos.page);
   const current = loaded && loaded.n === pos.page ? loaded : null;
   const page = current?.page ?? null;
@@ -207,8 +255,7 @@ export function Reader({ bookId }: { bookId: string }) {
   // ---------------------------------------------------------------- mode
 
   useEffect(() => {
-    const saved = readPreference("reader-mode");
-    setMode(saved === "page" || saved === "panel" ? saved : window.innerWidth < 700 ? "panel" : "page");
+    setMode(resolveReaderMode(readPreference(READER_MODE_PREF), window.innerWidth));
     setView(readPreference("reader-view") === "whole" ? "whole" : "read");
   }, []);
 
@@ -223,7 +270,7 @@ export function Reader({ bookId }: { bookId: string }) {
     animateNext.current = true;
     setMode(m);
     setZoom(REST);
-    savePreference("reader-mode", m);
+    savePreference(READER_MODE_PREF, m);
   };
 
   // ---------------------------------------------------------------- camera
@@ -291,17 +338,44 @@ export function Reader({ bookId }: { bookId: string }) {
       setPos({ page: pos.page, panel: panelIndex + 1 });
       return;
     }
+    // Next on the last stop of a finished manga opens FIN; on any other last page it does nothing, as before
+    if (total > 0 && pos.page >= total && finReady) {
+      setZoom(REST);
+      setDrawerOpen(false);
+      setChrome(true); // the bars come back with FIN: Previous is the way back on a touch screen
+      setFinOpen(true);
+      return;
+    }
     goToPage(pos.page + 1, 0);
-  }, [mode, panels.length, panelIndex, pos.page, goToPage]);
+  }, [mode, panels.length, panelIndex, pos.page, goToPage, total, finReady, setZoom]);
 
   const prev = useCallback(() => {
+    if (finOpen) {
+      setFinOpen(false);
+      return;
+    }
     if (mode === "panel" && panels.length && panelIndex > 0) {
       animateNext.current = true;
       setPos({ page: pos.page, panel: panelIndex - 1 });
       return;
     }
     goToPage(pos.page - 1, mode === "panel" ? -1 : 0);
-  }, [mode, panels.length, panelIndex, pos.page, goToPage]);
+  }, [mode, panels.length, panelIndex, pos.page, goToPage, finOpen]);
+
+  // Any move to another page or panel (a tick, the picker, Home, End) ends FIN. When FIN closes, focus goes back to the reading area.
+  useEffect(() => setFinOpen(false), [pos]);
+  // the manga is not finished any more (a run started again): there is no ending to show
+  useEffect(() => {
+    if (!finReady) setFinOpen(false);
+  }, [finReady]);
+  const finWas = useRef(false);
+  useEffect(() => {
+    if (finWas.current && !finOpen) {
+      const a = document.activeElement;
+      if (!a || a === document.body) mainRef.current?.focus({ preventScroll: true });
+    }
+    finWas.current = finOpen;
+  }, [finOpen]);
 
   const zoomed = mode === "page" && accepted && zoom.z > 1.001;
   const panable = mode === "page" && accepted && !!stage && overflows(stage, base * zoom.z);
@@ -386,6 +460,8 @@ export function Reader({ bookId }: { bookId: string }) {
       if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      // an account dialog (sign-in, handle) is open over the reader: its keys are its own, the page behind is inert
+      if (document.querySelector("[data-account-modal]")) return;
       if (pickerOpen && e.key !== "Escape") return;
       switch (e.key) {
         case "ArrowDown":
@@ -455,19 +531,102 @@ export function Reader({ bookId }: { bookId: string }) {
     });
   };
 
-  const retry = async () => {
-    if (!editionId) return;
-    setRetrying(true);
-    setRetryError(null);
+  // The one place that changes the check: once it shows that a run exists, no refusal of an earlier press stays on the page.
+  const checkRef = useRef<StartCheck | null>(null);
+  const sendingRef = useRef(false);
+  const checkCount = useRef(0);
+  const lookBusy = useRef(false);
+  const lastCountedLook = useRef(0);
+  const epoch = useRef(0);
+  const changeCheck = useCallback((next: StartCheck | null) => {
+    checkRef.current = next;
+    setRetryCheck(next);
+    if (runFound(next)) setRetryRefusal(null);
+  }, []);
+  // The person opened another book or edition: nothing from an earlier press may reach the page.
+  useEffect(() => {
+    epoch.current += 1;
+    sendingRef.current = false;
+    setRetrying(false);
+    changeCheck(null);
+    setRetryRefusal(null);
+    return () => {
+      epoch.current += 1;
+    };
+  }, [bookId, editionId, changeCheck]);
+  // What the engine asks and applies for one press or one check: dropped once the person left or the check is over.
+  const flowFor = useCallback(
+    (checkId: number | null): FlowDeps => {
+      const mine = epoch.current;
+      return {
+        fetch: (id) => getEdition(id),
+        apply: (next) => {
+          if (!wrongBook(next, bookId)) setEdition(next);
+        },
+        stale: () => epoch.current !== mine || (checkId !== null && checkRef.current?.id !== checkId),
+      };
+    },
+    [bookId],
+  );
+  const lookNow = useCallback(async () => {
+    const c = checkRef.current;
+    if (!c || (c.phase !== "looking" && c.phase !== "none") || lookBusy.current) return;
+    lookBusy.current = true;
     try {
-      await resumeEdition(editionId);
-      await loadEdition();
-    } catch (e) {
-      setRetryError(e instanceof Error ? e.message : "That did not work.");
+      const looksBefore = c.phase === "looking" ? c.looks : 0;
+      const startedAt = Date.now();
+      const asked = await lookOnce({ before: c.before, looks: looksBefore }, { ...flowFor(c.id), list: async () => [] });
+      const outcome = discountEarlyLook(asked, looksBefore, startedAt - lastCountedLook.current);
+      if (outcome.kind === "again" && outcome.looks > looksBefore) lastCountedLook.current = startedAt;
+      const now = checkRef.current;
+      if (!now || now.id !== c.id || (now.phase !== "looking" && now.phase !== "none")) return;
+      const next = afterLook(now, outcome);
+      if (next !== undefined) changeCheck(next);
     } finally {
-      setRetrying(false);
+      lookBusy.current = false;
+    }
+  }, [flowFor, changeCheck]);
+  const loadNow = useCallback(async () => {
+    const c = checkRef.current;
+    if (!c || c.phase !== "loading") return;
+    const next = afterLoad(c, await loadOnce(c.editionId, flowFor(c.id)));
+    if (next !== undefined && checkRef.current?.id === c.id) changeCheck(next);
+  }, [flowFor, changeCheck]);
+  // The reader asks again, at the book page's pace: for a run it accepted but could not load, and for a run it cannot see. A look that finds
+  // nothing is asked once more before the page says so, then now and then.
+  usePoll(loadNow, RUN_LOAD_MS, retryCheck?.phase === "loading");
+  usePoll(lookNow, RUN_LOOK_MS, retryCheck?.phase === "looking" || retryCheck?.phase === "none");
+  // The reader's own edition (its poll) may show the run before the check does.
+  useEffect(() => {
+    const next = afterEdition(retryCheck, edition);
+    if (next !== undefined) changeCheck(next);
+  }, [retryCheck, edition, changeCheck]);
+
+  // One paid request per press: a second press, while one is out or while the reader finds out, sends nothing.
+  const retry = async (kind: RetryKind) => {
+    if (!editionId || !edition || sendingRef.current || holdsPaidButtons(checkRef.current)) return;
+    sendingRef.current = true;
+    setRetrying(true);
+    setRetryRefusal(null);
+    lastCountedLook.current = 0;
+    const mine = epoch.current;
+    const id = ++checkCount.current;
+    try {
+      const done = await runRetry(kind, beforeFor(kind, edition), id, { ...flowFor(null), send: () => resumeEdition(editionId) });
+      if (done.stale || epoch.current !== mine) return;
+      // first the check: one that shows the run takes the refusal of an earlier press with it, and this press's own is set after it
+      if (done.check !== undefined) changeCheck(done.check);
+      if (done.refusal) setRetryRefusal(done.refusal);
+      // no answer: look at once, then at the reader's own pace (usePoll above)
+      if (done.check?.phase === "looking") void lookNow();
+    } finally {
+      if (epoch.current === mine) {
+        sendingRef.current = false;
+        setRetrying(false);
+      }
     }
   };
+  const retryState = retryView(retryCheck, retrying, retryRefusal);
 
   // ---------------------------------------------------------------- render
 
@@ -477,12 +636,18 @@ export function Reader({ bookId }: { bookId: string }) {
   const atEnd = total > 0 && pos.page >= total && (mode !== "panel" || !panels.length || panelIndex >= panels.length - 1);
 
   if (fatal) {
+    const mayMake = book?.can_make === true;
+    const end = readerEnd(fatal, mayMake, hints, canMake);
+    // "Back to the book" only where the book page is there for this person: the maker's, or a book that loaded
+    const backToBook = mayMake || !!book || fatal === "load";
     return (
       <div className={styles.reader}>
         <div className={styles.fatal}>
-          <p>{fatal}</p>
-          <Link href={bookHref} className="btn btn-ink">
-            Back to the book
+          {end.lines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+          <Link href={backToBook ? bookHref : "/"} className="btn btn-ink">
+            {backToBook ? "Back to the book" : shelfButton(canMake)}
           </Link>
         </div>
       </div>
@@ -493,43 +658,52 @@ export function Reader({ bookId }: { bookId: string }) {
     <div className={`${styles.reader} ${drawerOpen && wide ? styles.withDrawer : ""}`}>
       {chrome ? (
         <header className={styles.topbar}>
-          <Link href={bookHref} className={styles.backLink} aria-label={`Back to ${bookTitle || "the book"}`}>
-            <ArrowLeft />
-            <span className={styles.backTitle}>{bookTitle}</span>
-          </Link>
-          <p className={styles.counter}>
-            {total ? (
-              <>
-                Page {pos.page} <span className={styles.counterOf}>of {total}</span>
-                {activePanel ? <span className={styles.counterPanel}>Panel {panelIndex + 1} of {panels.length}</span> : null}
-              </>
-            ) : (
-              " "
-            )}
-          </p>
-          <div className={styles.tools}>
-            <div className={styles.modes} role="group" aria-label="Reading mode">
-              <button type="button" className={styles.modeBtn} aria-pressed={mode === "page"} onClick={() => chooseMode("page")}>
-                <PageIcon />
-                <span className={styles.modeLabel}>Page</span>
-              </button>
-              <button type="button" className={styles.modeBtn} aria-pressed={mode === "panel"} onClick={() => chooseMode("panel")}>
-                <PanelsIcon />
-                <span className={styles.modeLabel}>Panels</span>
+          <div className={styles.topRow}>
+            <Link href={bookHref} className={styles.backLink} aria-label={`Back to ${bookTitle || "the book page"}`}>
+              <ArrowLeftIcon size={22} />
+            </Link>
+            <p className={styles.title}>{bookTitle}</p>
+            <p className={styles.counter}>
+              {finOpen ? (
+                "The end"
+              ) : total ? (
+                <>
+                  Page {pos.page} <span className={styles.counterOf}>of {total}</span>
+                  {activePanel ? <span className={styles.counterPanel}>Panel {panelIndex + 1} of {panels.length}</span> : null}
+                </>
+              ) : (
+                " "
+              )}
+            </p>
+          </div>
+          {finOpen ? (
+            // FIN keeps the tools row's box (empty, no control), so the counter and the page strip stay where they were
+            <div className={styles.tools} aria-hidden="true" data-tools-empty="true" />
+          ) : (
+            <div className={styles.tools}>
+              <div className={styles.modes} role="group" aria-label="Reading mode">
+                <button type="button" className={styles.modeBtn} aria-pressed={mode === "page"} onClick={() => chooseMode("page")}>
+                  <PageGlyph size={18} />
+                  <span>Page</span>
+                </button>
+                <button type="button" className={styles.modeBtn} aria-pressed={mode === "panel"} onClick={() => chooseMode("panel")}>
+                  <PanelsGlyph size={18} />
+                  <span>Panels</span>
+                </button>
+              </div>
+              <button
+                ref={sourceButtonRef}
+                type="button"
+                className={styles.sourceBtn}
+                aria-expanded={drawerOpen}
+                aria-controls="source-drawer"
+                onClick={toggleDrawer}
+              >
+                <SourcesIcon size={18} />
+                <span>Sources</span>
               </button>
             </div>
-            <button
-              ref={sourceButtonRef}
-              type="button"
-              className={styles.sourceBtn}
-              aria-expanded={drawerOpen}
-              aria-controls="source-drawer"
-              onClick={toggleDrawer}
-            >
-              <SourceIcon />
-              <span className={styles.modeLabel}>Sources</span>
-            </button>
-          </div>
+          )}
         </header>
       ) : null}
 
@@ -537,6 +711,7 @@ export function Reader({ bookId }: { bookId: string }) {
         <div
           ref={stageRef}
           className={`${styles.stage} ${accepted ? styles.stageInteractive : ""} ${zoomed ? styles.stageZoomed : ""}`}
+          inert={finOpen}
           role="group"
           aria-roledescription="manga page"
           aria-label={total ? `Page ${pos.page} of ${total}` : "Manga page"}
@@ -562,6 +737,7 @@ export function Reader({ bookId }: { bookId: string }) {
             </>
           ) : (
             <PageState
+              canMake={book?.can_make === true}
               bookId={bookId}
               pageNumber={pos.page}
               total={total}
@@ -570,7 +746,9 @@ export function Reader({ bookId }: { bookId: string }) {
               missing={!!current.missing}
               error={current.error}
               retrying={retrying}
-              retryError={retryError}
+              retryHeld={retryState.held}
+              retryNote={retryState.note}
+              retryError={retryState.refusal}
               onRetry={retry}
             />
           )}
@@ -596,6 +774,10 @@ export function Reader({ bookId }: { bookId: string }) {
           ) : null}
         </div>
 
+        {finOpen ? (
+          <Fin title={bookTitle || "This manga"} pages={drawnPages} missing={Math.max(0, total - drawnPages)} lastPageSvg={accepted && page ? page.svg : null} bookHref={bookHref} madeBy={book ? { mine: book.mine, owner_handle: book.owner_handle } : null} />
+        ) : null}
+
         {drawerOpen ? (
           <>
             {!wide ? <div className={styles.scrim} onClick={toggleDrawer} aria-hidden="true" /> : null}
@@ -608,6 +790,7 @@ export function Reader({ bookId }: { bookId: string }) {
                 from={readerHref}
                 activePanel={activePanel?.id ?? null}
                 debug={debug}
+                canSeeSource={book?.can_see_source === true}
                 onClose={toggleDrawer}
               />
             </aside>
@@ -617,8 +800,9 @@ export function Reader({ bookId }: { bookId: string }) {
 
       {chrome ? (
         <footer className={styles.bottombar}>
-          <button type="button" className={styles.navBtn} onClick={prev} disabled={atStart} aria-label={mode === "panel" ? "Previous panel" : "Previous page"}>
-            <ChevronLeft />
+          <button type="button" className={styles.navBtn} onClick={prev} disabled={atStart && !finOpen} aria-label={mode === "panel" ? "Previous panel" : "Previous page"}>
+            <ChevronLeftIcon size={22} />
+            <span>Previous</span>
           </button>
           {edition && total ? (
             <div className={styles.middle} ref={midRef}>
@@ -633,7 +817,8 @@ export function Reader({ bookId }: { bookId: string }) {
                         <button
                           type="button"
                           className={`${styles.tick} ${styles[`tick_${st}`]}`}
-                          aria-current={n === pos.page ? "page" : undefined}
+                          data-read={finOpen || n < pos.page ? "true" : undefined}
+                          aria-current={!finOpen && n === pos.page ? "page" : undefined}
                           aria-label={label}
                           title={label}
                           onClick={() => goToPage(n)}
@@ -642,16 +827,23 @@ export function Reader({ bookId }: { bookId: string }) {
                     );
                   })}
                 </ol>
-              ) : (
-                // too many pages for 44 px buttons: a picture of the book; the picker is the control
-                <div className={styles.strip} aria-hidden="true">
+              ) : stripFits(midW - PICKER_BTN_W - (chipInBar ? CHIP_BTN_W : 0), total) ? (
+                // too many pages for 44 px buttons: a picture of the book, only when it fits; the picker is the control
+                <div className={styles.strip} role="img" aria-label={finOpen ? `All ${total} pages read` : `Page ${pos.page} of ${total}`}>
                   {Array.from({ length: total }, (_, i) => {
                     const n = i + 1;
                     const st = edition.pages.find((p) => p.page_number === n)?.status ?? "pending";
-                    return <span key={n} className={`${styles.seg} ${styles[`tick_${st}`]}`} data-current={n === pos.page ? "true" : undefined} />;
+                    return (
+                      <span
+                        key={n}
+                        className={`${styles.seg} ${styles[`tick_${st}`]}`}
+                        data-read={finOpen || n < pos.page ? "true" : undefined}
+                        data-current={!finOpen && n === pos.page ? "true" : undefined}
+                      />
+                    );
                   })}
                 </div>
-              )}
+              ) : null}
               {chipInBar ? (
                 <button type="button" className={styles.pickerBtn} aria-pressed={view === "whole"} onClick={toggleView}>
                   <PageIcon />
@@ -667,23 +859,17 @@ export function Reader({ bookId }: { bookId: string }) {
                 aria-label={`All pages. Page ${pos.page} of ${total}`}
                 onClick={() => setPickerOpen((o) => !o)}
               >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-                  <rect x="4" y="4" width="6" height="6" />
-                  <rect x="14" y="4" width="6" height="6" />
-                  <rect x="4" y="14" width="6" height="6" />
-                  <rect x="14" y="14" width="6" height="6" />
-                </svg>
+                <GridIcon size={20} />
                 <span className={styles.pickerWide}>All pages</span>
-                <span className={styles.pickerNarrow}>
-                  Page {pos.page} <span className={styles.counterOf}>of {total}</span>
-                </span>
+                <span className={styles.pickerNarrow}>All</span>
               </button>
             </div>
           ) : (
             <span />
           )}
-          <button type="button" className={styles.navBtn} onClick={next} disabled={atEnd} aria-label={mode === "panel" ? "Next panel" : "Next page"}>
-            <ChevronRight />
+          <button type="button" className={styles.navBtn} onClick={next} disabled={finOpen || (atEnd && !finReady)} aria-label={mode === "panel" ? "Next panel" : "Next page"}>
+            <span>Next</span>
+            <ChevronRightIcon size={22} />
           </button>
         </footer>
       ) : null}
@@ -738,7 +924,13 @@ function Transcript({ page }: { page: EditionPage }) {
   );
 }
 
-function PageState({
+/** An edition that belongs to another book than the route's: shown as not here. */
+export function wrongBook(edition: Pick<EditionDetail, "book_id">, bookId: string): boolean {
+  return edition.book_id !== bookId;
+}
+
+export function PageState({
+  canMake,
   bookId,
   pageNumber,
   total,
@@ -747,9 +939,13 @@ function PageState({
   missing,
   error,
   retrying,
+  retryHeld,
+  retryNote,
   retryError,
   onRetry,
 }: {
+  /** Drawing costs money: only the person who may make this manga is offered Retry or Resume. */
+  canMake: boolean;
   pageNumber: number;
   total: number;
   edition: EditionDetail;
@@ -757,12 +953,19 @@ function PageState({
   missing: boolean;
   bookId: string;
   error?: string;
+  /** A request is out. */
   retrying: boolean;
+  /** Retry is off: a request is out, or the reader is finding out whether a drawing started (retryCheck.ts). */
+  retryHeld: boolean;
+  /** What the reader knows while it finds out (words.ts START_*), or null. The button that went off points at it. */
+  retryNote: string | null;
+  /** The server's own sentence about a refused press, or null. */
   retryError: string | null;
-  onRetry: () => void;
+  onRetry: (kind: RetryKind) => void;
 }) {
+  const hints = useOperatorHints();
   const active = isActive(edition.status);
-  const canResume = !active && edition.status !== "complete";
+  const canResume = canMake && !active && edition.status !== "complete";
   const failedCount = edition.pages.filter((p) => p.status === "failed").length;
   let tone: "pencil" | "redpen" = "pencil";
   let title: string;
@@ -775,7 +978,7 @@ function PageState({
     body = (
       <>
         <p>{error}</p>
-        <p>Check that the server is running, then reload this page.</p>
+        <p>{hints ? "Check that the server is running, then reload this page." : "Reload this page to try again."}</p>
       </>
     );
     action = (
@@ -789,7 +992,10 @@ function PageState({
   } else if (page.status === "failed") {
     tone = "redpen";
     title = "This page could not be drawn";
-    body = (
+    // a visitor is told the title and the count only: the reason is hidden from them, and the way on is the maker's
+    body = !canMake ? (
+      <>{failedCount > 1 ? <p>{plural(failedCount, "page")} in this book could not be drawn.</p> : null}</>
+    ) : (
       <>
         <p className={styles.reason}>{plainReason(page.error?.message).plain}</p>
         {plainReason(page.error?.message).detail ? <p className={styles.detail}>Technical detail: {plainReason(page.error?.message).detail}</p> : null}
@@ -804,15 +1010,23 @@ function PageState({
       </>
     );
     if (canResume) {
+      // keyed by page: a page turn is a new button, so its 400 ms guard starts again (ReaderPaidButton.tsx)
       action = (
-        <button type="button" className="btn btn-redpen" onClick={onRetry} disabled={retrying}>
+        <ReaderPaidButton
+          key={`retry:${pageNumber}`}
+          again={PAID_AGAIN.retry}
+          className="btn btn-redpen"
+          onPress={() => onRetry("retry")}
+          disabled={retryHeld}
+          describedBy={retryHeld && retryNote ? START_NOTE_ID : undefined}
+        >
           {retrying ? "Retrying" : "Retry failed pages"}
-        </button>
+        </ReaderPaidButton>
       );
     }
   } else {
     title = page.status === "drawing" ? `Page ${pageNumber} is being drawn` : `Page ${pageNumber} is waiting to be drawn`;
-    const stopLines = !active && edition.status === "failed" && edition.provider_stop ? providerStopLines(edition.provider_stop) : null;
+    const stopLines = !active && edition.status === "failed" && edition.provider_stop ? providerStopLines(edition.provider_stop, 0, hints) : null;
     body = active ? (
       <p>It will appear here as soon as it is ready. This view refreshes on its own.</p>
     ) : stopLines ? (
@@ -826,9 +1040,16 @@ function PageState({
     );
     if (canResume) {
       action = (
-        <button type="button" className="btn" onClick={onRetry} disabled={retrying}>
+        <ReaderPaidButton
+          key={`resume:${pageNumber}`}
+          again={PAID_AGAIN.resume}
+          className="btn"
+          onPress={() => onRetry("resume")}
+          disabled={retryHeld}
+          describedBy={retryHeld && retryNote ? START_NOTE_ID : undefined}
+        >
           {retrying ? "Resuming" : "Resume drawing"}
-        </button>
+        </ReaderPaidButton>
       );
     }
   }
@@ -841,7 +1062,16 @@ function PageState({
             <p className={styles.stateTitle}>{title}</p>
             {body}
             {action}
-            {retryError ? <p className={styles.reason} role="alert">{`Could not start again. ${retryError}`}</p> : null}
+            {canMake && retryNote ? (
+              <p id={START_NOTE_ID} className={styles.reason}>
+                {retryNote}
+              </p>
+            ) : null}
+            {canMake && retryError ? (
+              <p className={styles.reason} role="alert">
+                {retryError}
+              </p>
+            ) : null}
             <Link href={`/books/${bookId}`} className={styles.stateBack}>
               Back to the book
             </Link>

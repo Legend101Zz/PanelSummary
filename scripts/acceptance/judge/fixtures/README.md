@@ -10,7 +10,7 @@ Check done when they were made: for every file, the kind rates, the strict count
 mean, the failed pages and the defect totals equal the ones computed from the original
 `judgments.json` and `aggregate.json`.
 
-The source paths are on the build machine's SSD (`/Volumes/Mrigesh SSD/Book-Reel-scratch/`).
+The source paths are on the build machine's SSD, in the `Book-Reel-scratch` folder.
 They are not in the repository. Every run used a panel of 3 Sonnet judges with the run-8 rubric.
 The code commit is the one that GitHub Actions or the local run used; the run's `edition.json`
 has no commit field, so the commits come from `docs/v0.2/PLAN.md` (section 6 ledger), `docs/launch/`

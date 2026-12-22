@@ -1,0 +1,35 @@
+/* Status badge (design notes components.md section 2). Each state has its own icon, word and shape:
+   solid ink, sky fill, sun tint, heavy outline, dashed. Colour is never the only signal. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 2px 10px 2px 7px;
+  box-sizing: border-box;
+  border: 2px solid var(--app-line);
+  border-radius: 4px;
+  font-family: var(--app-font-ui);
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.25;
+  color: var(--app-ink);
+  background: var(--app-card);
+  white-space: nowrap;
+}
+.badge svg { flex: none; width: 16px; height: 16px; }
+
+.plain { background: var(--app-card); }
+/* Drawing now */
+.sky { background: var(--app-sky-soft); }
+/* Stopped: the pale section sun, not the sun yellow of the page 1 moment */
+.sun { background: var(--app-tint-sun); }
+/* Couldn't read the PDF: the heavy outline, on the warning tint */
+.warn { background: var(--app-warn-bg); border-width: 3px; }
+/* Finished: solid ink */
+.ink { background: var(--app-ink); color: var(--app-paper); border-color: var(--app-ink); }
+
+/* Private */
+.pill { border-radius: 999px; }
+/* Not drawn yet */
+.dashed { background: transparent; border-style: dashed; }

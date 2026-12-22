@@ -4,7 +4,7 @@ This file records the v0.3 gate results. Every number was measured during the v0
 quality judges are the same panel as in v0.2: 3 Sonnet judges with the run-8 rubric (`docs/launch/EVAL.md`). They
 are AI judges, not readers. The tables come from `scripts/acceptance/judge/compare_runs.py` (a failed page counts as
 0; defect rates are blocker plus major defects per judge-page with the v0.1 classifier `kinds.py`). Evidence paths are
-on the build machine's SSD (`/Volumes/Mrigesh SSD/Book-Reel-scratch/v03/`); they are not in the repository.
+on the build machine's SSD (`<scratch>/v03/`); they are not in the repository.
 
 The book classes and the sealed commitment are in `PLAN.md` §2 and `HOLDOUT.md`.
 

@@ -1,8 +1,36 @@
+/* The estimate (design notes components.md section 21): always a range, always labelled as an estimate, never a bill. */
 .root { display: block; }
-.list { display: grid; grid-template-columns: max-content 1fr; gap: 8px 40px; margin: 0; font-size: 17px; }
-.list dt { color: var(--app-text-2); }
+.framed {
+  position: relative;
+  max-width: 620px;
+  margin-top: 15px;
+  padding: 18px 22px 16px;
+  box-sizing: border-box;
+  border: var(--app-border) solid var(--app-line);
+  background: var(--app-card);
+  box-shadow: 4px 4px 0 var(--app-shadow);
+}
+/* The ink tab with its slanted end, sitting on the top edge. */
+.tab {
+  position: absolute;
+  top: -15px;
+  left: 16px;
+  padding: 2px 18px 2px 10px;
+  background: var(--app-ink);
+  color: var(--app-paper);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 20px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.framed .list { margin-top: 6px; }
+.list { display: grid; grid-template-columns: max-content 1fr; align-items: baseline; gap: 10px 32px; margin: 0; font-size: 18px; line-height: 1.4; }
+.list dt { font-size: 16px; color: var(--app-ink2); }
 .list dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
-.basis { margin: 14px 0 0; font-size: 15px; line-height: 1.45; color: var(--app-text-2); }
+/* "Estimates, not a bill.": under a dotted rule. */
+.basis { margin: 10px 0 0; padding-top: 8px; border-top: 2px dotted var(--app-ink2); font-size: 16px; font-weight: 700; line-height: 1.45; color: var(--app-ink2); }
 .detail { margin-top: 2px; }
 @media (max-width: 479px) {
   .list { grid-template-columns: 1fr; gap: 0; }

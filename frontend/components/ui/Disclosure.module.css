@@ -1,27 +1,31 @@
 .root { display: block; }
 .toggle {
+  composes: hoverLine press from "./interact.module.css";
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: var(--app-target);
+  min-height: 44px;
   padding: 0;
   border: 0;
+  border-radius: var(--app-radius);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 700;
   cursor: pointer;
 }
-.label { text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
-.toggle:hover .label { text-decoration-thickness: 3px; }
+.toggle:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+.label { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
+/* The detail: a flat card with the house line, no shadow. */
 .panel {
   margin: 0 0 4px;
   padding: 12px 14px;
-  border-radius: var(--app-radius-input);
-  background: var(--app-surface-2);
-  color: var(--app-text);
-  font-size: 14px;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: var(--app-radius);
+  background: var(--app-card);
+  color: var(--app-ink);
+  font-size: 16px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }

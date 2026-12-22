@@ -10,10 +10,11 @@ export const meta = {
 
 const A = args || {}
 if (!A.judgeDir) throw new Error('args.judgeDir is required')
+if (!A.rubric) throw new Error('args.rubric is required (the path of docs/rebuild/research/craft.md)')
 if (!Array.isArray(A.pages) || A.pages.length !== 2) throw new Error('args.pages must be [first, last]')
 const JUDGE_DIR = A.judgeDir
 const BOOK_TITLE = A.bookTitle || 'Oscar Wilde\'s "The Happy Prince and Other Tales" (public domain)'
-const RUBRIC = A.rubric || '/Volumes/Mrigesh SSD/Book-Reel/docs/rebuild/research/craft.md'
+const RUBRIC = A.rubric
 const JUDGES = A.judges || 3
 const GROUP = A.groupSize || 6
 const MODEL = A.model || 'sonnet'

@@ -7,7 +7,7 @@
  *
  *   npx tsx scripts/sheet-v3.ts [eyes|statue|poses|birds|plants|props|world|fx] ...
  *
- * Writes v3-*.png to $SHEET_DIR (default: the session scratchpad render/sheets-v3).
+ * Writes v3-*.png to $SHEET_DIR (default: <system temp>/manga-render/sheets-v3).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -22,10 +22,10 @@ import { svgToPng } from "../src/raster.js";
 import { INK, PAGE_BG, STROKE, toneDefs } from "../src/style.js";
 import { esc, n } from "../src/svg.js";
 import { seeded } from "../src/prng.js";
+import { defaultOut } from "./scratch-dir.js";
 
 const OUT =
-  process.env.SHEET_DIR ??
-  "/private/tmp/claude-501/-Users-comreton-Desktop/3b1640fe-8ce0-4ed7-b544-0b35ca3ba64d/scratchpad/render/sheets-v3";
+  process.env.SHEET_DIR ?? defaultOut("sheets-v3");
 mkdirSync(OUT, { recursive: true });
 const args = process.argv.slice(2);
 const want = (k: string) => args.length === 0 || args.includes(k);

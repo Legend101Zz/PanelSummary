@@ -2,7 +2,7 @@
  * Contact sheets for every non-human rig. Usage:
  *   npx tsx scripts/sheet-creatures.ts [filter...]
  * Filters: bird animal insect object plant spirit emblem expr poses small anchors
- * Writes PNGs to $SHEET_DIR (default: the session scratchpad render/sheets).
+ * Writes PNGs to $SHEET_DIR (default: <system temp>/manga-render/sheets).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -20,10 +20,10 @@ import { rig } from "../src/rig/index.js";
 import { svgToPng } from "../src/raster.js";
 import { INK, PAGE_BG, STROKE, toneDefs } from "../src/style.js";
 import { esc, n } from "../src/svg.js";
+import { defaultOut } from "./scratch-dir.js";
 
 const OUT =
-  process.env.SHEET_DIR ??
-  "/private/tmp/claude-501/-Users-comreton-Desktop/3b1640fe-8ce0-4ed7-b544-0b35ca3ba64d/scratchpad/render/sheets";
+  process.env.SHEET_DIR ?? defaultOut("sheets");
 mkdirSync(OUT, { recursive: true });
 
 interface Cell {

@@ -1,181 +1,309 @@
-/* The book page (the control room). App tokens only (--app-*). The reader's tokens are not used here. */
+/* The book page in the design B look (design notes book-page.md). App tokens only, the new names (--app-paper, --app-card,
+   --app-ink, --app-ink2, --app-line ...). The hero (back link, volume, title, badge) is in book-hero.module.css.
+   Desktop values first; the phone values (820 px and below, where the tab bar shows) in the media queries. */
 
-.main { max-width: var(--app-max); margin: 0 auto; padding: 0 var(--app-gutter) 56px; box-sizing: border-box; }
-.backRow { padding: 8px 0 12px; }
-
-/* ----------------------------------------------------------------- hero */
-.top { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-areas: "cover text" "cover logline" "console console"; grid-template-rows: auto 1fr auto; gap: 12px 40px; align-items: start; }
-.text { grid-area: text; align-self: end; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-bottom: 4px; }
-.cover { grid-area: cover; width: 220px; }
-.console { grid-area: console; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.title { margin: 0; font-size: clamp(34px, 4.6vw, 54px); line-height: 1.05; font-weight: 800; letter-spacing: var(--app-tracking-heading); text-wrap: balance; overflow-wrap: anywhere; }
-.author { margin: 0; font-size: 19px; font-weight: 700; }
-.facts { margin: 0; font-size: 17px; color: var(--app-text-2); }
-.logline { grid-area: logline; align-self: start; margin: 0; font-size: 17px; line-height: 1.55; color: var(--app-text-2); max-width: 56ch; }
-.coverBand { margin: 8px 0 0; font-size: 13px; font-weight: 700; color: var(--app-text-2); }
-.coverBandNeeds { margin: 8px 0 0; padding: 4px 8px; font-size: 13px; font-weight: 700; background: var(--app-needs-you); color: var(--app-on-fill); border: var(--app-line-seg) solid var(--app-line-strong); border-radius: var(--app-radius-sm); display: inline-block; }
-
-@media (max-width: 767px) {
-  .top { grid-template-columns: minmax(0, 1fr); grid-template-areas: "text" "console" "logline" "cover"; grid-template-rows: none; gap: 16px; }
-  .text { align-self: start; gap: 6px; }
-  .title { font-size: 28px; line-height: 1.08; }
-  .author { font-size: 15px; line-height: 1.35; }
-  .console [role="alert"] p { font-size: 16px; line-height: 1.4; }
-  .facts { font-size: 15px; }
-  .cover { width: 120px; margin-top: 4px; }
-  .backRow { padding-top: 4px; }
+.main {
+  /* the stacking context for the hero's speed-line burst (z-index -1): behind all the page's content */
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+  padding: 22px 48px 40px;
+  box-sizing: border-box;
+  color: var(--app-ink);
+  /* the speed lines behind the volume are wider than the column: they never make the page scroll sideways */
+  overflow-x: clip;
+}
+@media (max-width: 820px) {
+  .main { gap: 18px; padding: 8px 16px 28px; }
 }
 
-/* While a run is active, on a desktop screen: a smaller cover (still 2:3), a tighter run card, so the page 1 band
-   with "Start reading" is in the first screen at 1440x820 (final-journey finding). The phone layout is unchanged. */
-@media (min-width: 768px) {
-  .top[data-live="true"] { grid-template-columns: 120px minmax(0, 1fr); gap: 12px 32px; }
-  .top[data-live="true"] .cover { width: 120px; }
-  .top[data-live="true"] .title { font-size: clamp(32px, 3.4vw, 44px); }
-  /* A two-line title pushed the page 1 band out of the first screen at 1440x820 (#89): the logline waits until the run is over. */
-  .top[data-live="true"] .logline { display: none; }
-  .top[data-live="true"] .console { gap: 12px; }
-  .liveCard { padding-top: 20px; padding-bottom: 20px; }
-  .top .liveCard > :not(:first-child) { margin-top: 12px; }
-  .liveCard .liveSteps { gap: 4px; }
+/* ----------------------------------------------------------------- shared pieces of a state body */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 620px;
+  padding: 16px 20px;
+  box-sizing: border-box;
+  border: var(--app-border) solid var(--app-line);
+  background: var(--app-card);
+  box-shadow: 4px 4px 0 var(--app-shadow);
+}
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+/* the big orange buttons of the frames: Generate manga, Read it now */
+.cta { min-height: 60px; padding: 0 30px; font-size: 19px; }
+.cta svg { width: 22px; height: 22px; }
+.soft { margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); max-width: 40em; }
+.note { margin: 0; font-size: 16px; line-height: 1.5; color: var(--app-ink2); max-width: 40em; }
+.kick { margin: 0; font-size: 14px; font-weight: 700; line-height: 20px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--app-ink2); }
+.mono { margin: 6px 0 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 14px; overflow-wrap: anywhere; }
+@media (max-width: 820px) {
+  .actions > * { width: 100%; }
+  .actions > .keepSize { width: auto; }
 }
 
-/* ----------------------------------------------------------------- loading and whole-page errors */
-.skBack { padding: 8px 0 12px; }
-.skRows { display: flex; flex-direction: column; gap: 14px; margin: 18px 0 22px; }
-.missing { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; padding: 56px 0; max-width: 34em; }
-.missingTitle { margin: 0; font-size: clamp(34px, 5vw, 54px); line-height: 1.05; font-weight: 800; letter-spacing: var(--app-tracking-heading); }
-.loadError { display: flex; flex-direction: column; gap: 16px; max-width: 40em; padding-top: 12px; }
-.buttonRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
-
-/* ----------------------------------------------------------------- A, the estimate */
-.cardTitle { margin: 0 0 16px; font-size: 26px; line-height: 1.15; font-weight: 800; letter-spacing: var(--app-tracking-heading); }
-.estimateCard { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px 48px; }
-.estimateCard:has(.choose) { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
-.estimateBody { align-content: start; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 48px; min-width: 0; }
-.estLeft, .estRight { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; min-width: 0; }
-.estLeft > *, .estRight > * { max-width: 100%; }
-.estLeft .cardTitle { margin-bottom: 4px; }
-.refusal { grid-column: 1 / -1; }
-@media (min-width: 768px) {
-  .estimateCard:not(:has(.choose)) .estimateBody { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; }
-  .estimateCard:not(:has(.choose)) .estRight { padding-top: 46px; }
+/* The run note (book-page.md section 4): one plain box for anything the run needs you to know.
+   The icon and the bold first sentence carry the meaning, the tint only helps. */
+.runNote {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 640px;
+  padding: 14px 16px;
+  box-sizing: border-box;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: var(--app-radius);
+  background: var(--app-warn-bg);
+  color: var(--app-ink);
+  font-size: 18px;
+  line-height: 1.45;
 }
-.limitNote, .drawsLine, .generateLine, .chooseNote, .overNote, .chooseLead { margin: 0; font-size: 15px; line-height: 1.5; color: var(--app-text-2); }
-.drawsLine { color: var(--app-text); font-weight: 700; }
-.generateLine { max-width: 36em; }
-.chooseToggle { margin-top: -8px; }
-@media (max-width: 767px) {
-  .estimateCard:has(.choose) { grid-template-columns: minmax(0, 1fr); }
-  .cardTitle { font-size: 22px; }
+.runNoteIcon { flex: none; display: flex; margin-top: 2px; }
+.runNoteIcon svg { width: 24px; height: 24px; }
+.runNoteBody { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 4px; }
+.runNoteBody p { margin: 0; }
+@media (max-width: 820px) {
+  .runNote { font-size: 16px; }
 }
 
-/* ----------------------------------------------------------------- 6A, choose what to draw */
+/* The tick strip with its count in words. */
+.stripRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.strip { flex: 1 1 260px; min-width: 0; max-width: 420px; }
+.stripCount { font-size: 14px; color: var(--app-ink2); white-space: nowrap; }
+
+/* ----------------------------------------------------------------- reading the PDF, loading */
+.headline { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 26px; line-height: 1.15; overflow-wrap: anywhere; }
+@media (max-width: 820px) { .headline { font-size: 22px; } }
+.skRows { display: flex; flex-direction: column; gap: 14px; }
+/* The estimate card while its estimate loads holds the height of the estimate panel (measured from the real panel: 280 px, on a phone 256 px),
+   and the run's summary holds the 44 px row of its closed comparison while the estimate it compares with loads. Both are empty, aria-hidden boxes. */
+.estimateHold { min-height: 280px; box-sizing: border-box; }
+.resultHold { min-height: 44px; }
+@media (max-width: 820px) { .estimateHold { min-height: 256px; } }
+/* the labels wrap on the narrowest phones, so the real panel is taller there (measured: +22 px up to 365 px wide, +45 px up to 352 px) */
+@media (max-width: 365px) { .estimateHold { min-height: 278px; } }
+@media (max-width: 352px) { .estimateHold { min-height: 301px; } }
+.skActions { display: flex; flex-wrap: wrap; gap: 14px; }
+
+/* ----------------------------------------------------------------- 2a and 2b, before drawing and choosing */
+.before { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; max-width: 640px; }
+.before > * { max-width: 100%; }
+.estimate { width: 100%; }
+/* the estimate box: while choosing it is always there and as tall as a filled estimate (an invisible copy sizes it), so
+   ticking a section, or switching to PDF pages, does not move what is under it; before choosing it holds nothing of its own */
+.estimateSlot { width: 100%; }
+.estimateSlotHeld { display: grid; }
+/* its height is the invisible filled estimate's (EstimateGhost), whatever the width: the real content sits on it, at the top */
+.estimateSlotHeld > * { grid-area: 1 / 1; min-width: 0; align-self: start; }
+.estimateSlotHeld > .ghost { visibility: hidden; pointer-events: none; align-self: stretch; }
+.estimateSlotHeld .estimateHold { min-height: 0; align-self: stretch; }
+/* nothing chosen: words, no number, and no look of a price */
+.estimatePick {
+  margin: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border: var(--app-border) dashed var(--app-line);
+  color: var(--app-ink2);
+  font-size: 18px;
+  font-weight: 700;
+  text-align: center;
+}
+/* the block under the box (Generate manga, Keep private): it slides by transform to its new place (flip.ts), 200 ms */
+.slide { display: flex; flex-direction: column; gap: 22px; }
+@media (max-width: 820px) { .slide { gap: 18px; } }
+/* the line that appears when a choice is made is uncovered from the top, in the same 200 ms; none of it under reduced motion */
+@keyframes reveal { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
+@media (prefers-reduced-motion: no-preference) { .reveal { animation: reveal 200ms cubic-bezier(.2, .7, .2, 1) backwards; } }
+.intro { margin: 0; font-size: 18px; line-height: 1.45; max-width: 36em; }
+.chooseGrid { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 28px; }
+.chooseLeft { flex: 1 1 400px; min-width: 0; }
+.chooseRight { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 22px; position: sticky; top: 20px; }
+.chooseRight .estimate { margin-top: 0; }
+/* the chooser's right column is narrow (about 250 px inside the frame): the kit gives each label its whole one-line width
+   there, and the values ran past the frame. Here a label wraps and its value keeps its width, unless even that does not fit */
+@media (min-width: 821px) {
+  .chooseRight .estimate dl { grid-template-columns: minmax(min-content, 1fr) minmax(min-content, max-content); column-gap: 16px; }
+  /* a label that wraps wraps evenly ("The chosen / pages are / ready in", not a lone "in"): the same number of lines */
+  .chooseRight .estimate dt { text-wrap: balance; }
+}
+.chooseToggle { align-self: flex-start; }
+@media (max-width: 820px) {
+  .before { gap: 18px; }
+  .intro { font-size: 16px; }
+  .chooseGrid { gap: 18px; }
+  .chooseLeft, .chooseRight { flex-basis: 100%; }
+  .chooseRight { position: static; gap: 18px; }
+  /* the estimate stays label and value side by side on a phone (the kit stacks them below 480 px), so Generate stays in view */
+  section.estimate { padding: 14px 14px 12px; }
+  .estimate dl { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 14px; font-size: 16px; }
+  .estimate dd { margin-bottom: 0; }
+}
+
 .choose { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.choose .cardTitle { margin-bottom: 0; }
-.chooseSub { margin: 0; font-size: 15px; font-weight: 800; }
-.sectionList ul { list-style: none; margin: 8px 0 12px; padding: 0; border-top: var(--app-line-hair) solid var(--app-line); }
-.sectionList li { border-bottom: var(--app-line-hair) solid var(--app-line); }
+.legend { margin: 0 0 8px; padding: 0; }
+.sectionList ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: var(--app-border) solid var(--app-line);
+  background: var(--app-card);
+  box-shadow: 4px 4px 0 var(--app-shadow);
+}
+.sectionList li:last-child > * { border-bottom: 0; }
 .sectionLabel { display: flex; flex-direction: column; gap: 2px; }
-.sectionPages { font-size: 14px; color: var(--app-text-2); }
+.sectionPages { font-size: 14px; font-weight: 500; color: var(--app-ink2); }
 .rangeBox { display: flex; flex-direction: column; gap: 10px; }
-.rangeFields { display: flex; flex-wrap: wrap; gap: 16px 24px; align-items: flex-start; }
-.rangeHint { margin: 0; font-size: 15px; font-weight: 700; }
-.meters { display: flex; flex-direction: column; gap: 14px; }
-.overNote { font-weight: 700; color: var(--app-text); }
+.rangeFields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 24px; }
+.rangeHint { margin: 0; font-size: 16px; font-weight: 700; }
+.totals { display: flex; flex-direction: column; gap: 14px; }
+/* 2b: "10,730 of 17,500 words" bold, "3 sections chosen" under it (desktop) or beside it (the phone bar) */
+.totalHead { display: flex; flex-direction: column; gap: 4px; }
+.totalRow { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.totalWords { margin: 0; font-size: 18px; font-weight: 800; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.totalChosen { margin: 0; font-size: 16px; line-height: 1.4; color: var(--app-ink2); }
+.totalRow .totalWords { font-size: 16px; white-space: nowrap; }
+.totalRow .totalChosen { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* the kit meter with no head of its own: the words above say what it measures */
+.totalsBar { display: flex; flex-direction: column; gap: 6px; }
+/* the words meters are bare (Meter bare): the head above says the words. Under the head the bar keeps its usual 8 px. */
+.wordsMeter > :first-child { margin-top: 8px; }
+.totalsBar .barMeter > :first-child { height: 16px; }
+.overNote { margin: 0; display: flex; align-items: flex-start; gap: 8px; font-size: 16px; font-weight: 700; line-height: 1.4; }
+.overNote svg { flex: none; margin-top: 1px; }
+.drawsLine { margin: 0; font-size: 16px; font-weight: 700; }
 
-/* ----------------------------------------------------------------- B and C, the run card */
-.clock { font-variant-numeric: tabular-nums; }
-.timeBelow { margin: 12px 0 0; font-size: 17px; }
-.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 14px; overflow-wrap: anywhere; margin: 6px 0 0; }
-.result { display: flex; flex-direction: column; gap: 12px; }
-.resultPair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 40px; }
-.resultNote, .gapsNote { margin: 0; font-size: 15px; color: var(--app-text-2); line-height: 1.5; }
-.gapsNote { color: var(--app-text); }
-@media (max-width: 767px) { .resultPair { grid-template-columns: minmax(0, 1fr); } }
+/* ----------------------------------------------------------------- 2c, drawing now */
+.statusHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.steps { gap: 6px; }
 
-.failures { margin-top: 18px; padding-top: 18px; border-top: var(--app-line-hair) solid var(--app-line); }
-.failures + p, .failures ~ p { margin: 12px 0 0; }
-.failuresTitle { margin: 0 0 12px; font-size: 20px; font-weight: 800; letter-spacing: var(--app-tracking-heading); }
-.failures ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
-.failureRow { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 14px; align-items: start; }
-.failureRow p { margin: 4px 0 0; font-size: 15px; color: var(--app-text); }
-.failureThumb { display: block; width: 56px; }
+/* ----------------------------------------------------------------- 2d, page 1 is ready */
+.moment { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 4px 0 6px; }
+.momentBtn { position: relative; margin-top: -10px; }
+.momentNote { margin: 0; font-size: 16px; color: var(--app-ink2); text-align: center; }
+/* the burst pops once (240 ms); with reduced motion it is simply there */
+@media (prefers-reduced-motion: reduce) {
+  .momentStar { animation: none !important; }
+}
+.progress { display: flex; flex-direction: column; gap: 10px; max-width: 620px; }
+.progressHead { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.progressLine { margin: 0; font-size: 18px; font-weight: 700; }
+.progress > .keepSize { align-self: flex-start; }
+@media (max-width: 820px) {
+  .moment { gap: 8px; }
+  .progressLine { font-size: 16px; }
+}
+
+/* ----------------------------------------------------------------- 2f and finished, the run summary */
+.summaryLine { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.45; }
+.resultPair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 40px; margin-top: 6px; }
+@media (max-width: 820px) { .resultPair { grid-template-columns: minmax(0, 1fr); } }
+
+.failures { display: flex; flex-direction: column; gap: 14px; max-width: 640px; }
+.failures ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.failureRow { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 14px; align-items: start; }
+.failureRow p { margin: 4px 0 0; font-size: 16px; line-height: 1.45; }
+.failureThumb { display: block; width: 48px; }
 
 /* ----------------------------------------------------------------- 6B, review the plan */
-.review { display: flex; flex-direction: column; gap: 22px; }
-.reviewLead { margin: 0; font-size: 18px; }
-.reviewCosts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 28px; font-size: 17px; }
-.reviewCosts > div { display: contents; }
-.reviewCosts dt { color: var(--app-text-2); }
-.reviewCosts dd { margin: 0; font-weight: 700; }
-.reviewHead { margin: 0 0 8px; font-size: 18px; font-weight: 800; }
-.castList { list-style: none; margin: 8px 0 0; padding: 0; columns: 2 280px; column-gap: 32px; font-size: 15px; line-height: 1.45; }
+.review { display: flex; flex-direction: column; gap: 22px; max-width: 760px; }
+.reviewLead { margin: 0; font-size: 18px; line-height: 1.45; }
+.reviewHead { margin: 0 0 8px; font-family: var(--app-font-display); font-weight: 400; font-size: 20px; line-height: 1.15; }
+.logline { margin: 0; font-size: 18px; line-height: 1.5; max-width: 56ch; }
+.castList { list-style: none; margin: 0; padding: 0; columns: 2 260px; column-gap: 32px; font-size: 16px; line-height: 1.45; }
 .castList li { break-inside: avoid; padding: 4px 0; }
-.beatList { list-style: none; margin: 0; padding: 0; border-top: var(--app-line-hair) solid var(--app-line); }
-.beatList li { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 10px; padding: 10px 0; border-bottom: var(--app-line-hair) solid var(--app-line); font-size: 15px; line-height: 1.5; }
-.beatNum { font-weight: 800; }
-.omittedList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; font-size: 15px; line-height: 1.5; }
+.beatList { list-style: none; margin: 0; padding: 0; border-top: 2px dotted var(--app-ink2); }
+.beatList li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 10px; padding: 10px 0; border-bottom: 2px dotted var(--app-ink2); font-size: 16px; line-height: 1.5; }
+.beatNum { font-family: var(--app-font-num); font-size: 18px; line-height: 1.3; }
+.omittedList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; font-size: 16px; line-height: 1.5; }
 .omittedList li { display: flex; flex-direction: column; gap: 2px; }
-.omittedList li span { color: var(--app-text-2); }
-
-/* ----------------------------------------------------------------- D, the Pages grid */
-.block { margin-top: 48px; }
-.blockHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 18px; }
-.blockTitle { margin: 0; font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: var(--app-tracking-heading); }
-.blockMeta { margin: 0; font-size: 16px; color: var(--app-text-2); flex: 1 1 260px; }
-.beatSwitch { margin-left: auto; }
-.grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 22px 16px; }
-.cell { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.cellLink { display: block; text-decoration: none; color: inherit; border-radius: var(--app-radius-range); }
-.cellNum { font-size: 15px; font-weight: 700; }
-@media (max-width: 767px) {
-  .block { margin-top: 36px; }
-  .blockTitle { font-size: 26px; }
-  .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 12px; }
+.omittedList li span { color: var(--app-ink2); }
+@media (max-width: 820px) {
+  .reviewLead, .logline { font-size: 16px; }
 }
+
+/* ----------------------------------------------------------------- the Pages section (book-page.md section 3) */
+.pages { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
+.pagesHead { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.pagesHint { margin: 0; flex: 1 1 240px; font-size: 16px; line-height: 1.45; color: var(--app-ink2); }
+.beatSwitch { margin-left: auto; }
+.grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 18px 14px; }
+.cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cellLink { display: block; color: inherit; text-decoration: none; }
+.cellLink:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+.cellNum { font-family: var(--app-font-num); font-weight: 400; font-size: 18px; line-height: 1; letter-spacing: 0.02em; }
+.cellNumSoft { color: var(--app-ink2); }
+/* the slot of a page that is not drawn (yet) */
+.slot { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 2 / 3; box-sizing: border-box; }
+.slotWaiting { border: 2px dashed var(--app-ink2); }
+.slotDrawing { isolation: isolate; overflow: hidden; border: var(--app-border) solid var(--app-line); background-color: var(--app-sky-soft); }
+.slotBurst { position: absolute; inset: -60%; z-index: -1; pointer-events: none; }
+.slotFailed {
+  border: var(--app-border) solid var(--app-line);
+  background-color: var(--app-card);
+  clip-path: polygon(0% 0.0%, 7% 4.2%, 0% 8.3%, 7% 12.5%, 0% 16.7%, 7% 20.8%, 0% 25.0%, 7% 29.2%, 0% 33.3%, 7% 37.5%, 0% 41.7%, 7% 45.8%, 0% 50.0%, 7% 54.2%, 0% 58.3%, 7% 62.5%, 0% 66.7%, 7% 70.8%, 0% 75.0%, 7% 79.2%, 0% 83.3%, 7% 87.5%, 0% 91.7%, 7% 95.8%, 0% 100.0%, 92% 100.0%, 100% 95.8%, 92% 91.7%, 100% 87.5%, 92% 83.3%, 100% 79.2%, 92% 75.0%, 100% 70.8%, 92% 66.7%, 100% 62.5%, 92% 58.3%, 100% 54.2%, 92% 50.0%, 100% 45.8%, 92% 41.7%, 100% 37.5%, 92% 33.3%, 100% 29.2%, 92% 25.0%, 100% 20.8%, 92% 16.7%, 100% 12.5%, 92% 8.3%, 100% 4.2%, 92% 0.0%);
+}
+.slotWords { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0 6px; text-align: center; font-size: 14px; font-weight: 700; line-height: 1.2; }
+.slotFailed .slotWords { gap: 2px; }
+.slotHuh { font-family: var(--app-font-display); font-weight: 400; font-size: 24px; line-height: 1; }
+@media (max-width: 820px) {
+  .pages { margin-top: 4px; }
+  .pagesLabel { font-size: 18px !important; }
+  .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
 .beats { display: flex; flex-direction: column; gap: 28px; }
-.beatSection { margin: 0 0 8px; font-size: 16px; font-weight: 800; }
-.beatSection span { font-weight: 400; color: var(--app-text-2); }
-.beatList2 { list-style: none; margin: 0; padding: 0; border-top: var(--app-line-hair) solid var(--app-line); }
-.beatRow { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 18px; padding: 16px 0; border-bottom: var(--app-line-hair) solid var(--app-line); }
+.beatSection { margin: 0 0 8px; font-size: 16px; font-weight: 700; }
+.beatSection span { font-weight: 500; color: var(--app-ink2); }
+.beatList2 { list-style: none; margin: 0; padding: 0; border-top: 2px dotted var(--app-ink2); }
+.beatRow { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 18px; padding: 16px 0; border-bottom: 2px dotted var(--app-ink2); }
 .beatThumb { display: flex; flex-direction: column; gap: 4px; }
 .beatBody p { margin: 0; font-size: 16px; line-height: 1.55; max-width: 46em; }
-.beatBody .beatState { margin-top: 6px; font-size: 14px; color: var(--app-text-2); }
+.beatBody .beatState { margin-top: 6px; font-size: 16px; color: var(--app-ink2); }
 .redraw { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; }
-.redrawNote { font-size: 14px; color: var(--app-text-2); }
+.redrawNote { font-size: 14px; color: var(--app-ink2); }
 
-/* ----------------------------------------------------------------- E and F */
-.lower { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; margin-top: 48px; align-items: start; }
+/* ----------------------------------------------------------------- Contents and About */
+.lower { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 24px; margin-top: 28px; }
 .lower:empty { display: none; }
-@media (max-width: 767px) { .lower { grid-template-columns: minmax(0, 1fr); margin-top: 36px; } }
-.contents { padding: 24px 28px; border: var(--app-line-control) solid var(--app-line); border-radius: var(--app-radius-card); background: var(--app-surface); }
-.contentsHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 12px; }
-.contentsHead .blockTitle { font-size: 28px; }
-.contentsHead .blockMeta { flex: 0 1 auto; }
-.contents ol { list-style: none; margin: 0; padding: 0; border-top: var(--app-line-hair) solid var(--app-line); }
-.contents li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 8px 0; min-height: 44px; border-bottom: var(--app-line-hair) solid var(--app-line); box-sizing: border-box; }
+@media (max-width: 1023px) { .lower { grid-template-columns: minmax(0, 1fr); } }
+.box { box-sizing: border-box; min-width: 0; border: var(--app-border) solid var(--app-line); background: var(--app-card); box-shadow: 4px 4px 0 var(--app-shadow); }
+.contents { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px; }
+.contentsHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.contents ol { list-style: none; margin: 0; padding: 0; }
+.contents li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; min-height: 44px; padding: 6px 0; box-sizing: border-box; border-bottom: 2px dotted var(--app-ink2); }
 .contents li:last-child { border-bottom: 0; }
-.contentsNum { font-weight: 800; }
-.contentsTitle { font-size: 17px; }
+.contentsNum { font-family: var(--app-font-num); font-size: 18px; line-height: 1; }
+.contentsTitle { font-size: 17px; overflow-wrap: anywhere; }
 .contentsLinks { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 16px; }
-.contentsLink { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--app-text); text-decoration: underline; text-underline-offset: 3px; }
-.contentsManga { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--app-text-2); }
-@media (max-width: 767px) {
-  .contents { padding: 18px; }
-  .contents li { grid-template-columns: 24px minmax(0, 1fr); }
+.contentsLink { composes: hoverLine press from "../ui/interact.module.css"; display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--app-ink); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; border-radius: var(--app-radius); }
+.contentsLink:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+.contentsManga { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; font-weight: 700; color: var(--app-ink2); }
+@media (max-width: 820px) {
+  .contents { padding: 14px; }
+  .contents li { grid-template-columns: 26px minmax(0, 1fr); }
   .contentsLinks { grid-column: 2; justify-content: flex-start; }
 }
-.about { padding: 8px 28px; border: var(--app-line-control) solid var(--app-line); border-radius: var(--app-radius-card); background: var(--app-surface); }
-.aboutBody { padding: 4px 0 18px; font-size: 15px; line-height: 1.55; }
-.aboutBody h3 { margin: 18px 0 6px; font-size: 16px; font-weight: 800; }
+.about { padding: 6px 22px; }
+.aboutBody { padding: 4px 0 18px; font-size: 16px; line-height: 1.55; }
+.aboutBody h3 { margin: 18px 0 6px; font-size: 17px; font-weight: 700; }
 .aboutBody p { margin: 0; }
 .aboutBody ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
-.aboutBody li span { color: var(--app-text-2); }
-.none { color: var(--app-text-2); }
-@media (max-width: 767px) { .about { padding: 6px 18px; } }
+.aboutBody li span { color: var(--app-ink2); }
+.none { color: var(--app-ink2); }
+@media (max-width: 820px) { .about { padding: 4px 14px; } }
 
-/* ----------------------------------------------------------------- phone bottom bar */
-.barText { margin: 0; font-size: 15px; color: var(--app-text-2); }
+/* ----------------------------------------------------------------- whole-page states */
+.loadError { display: flex; flex-direction: column; gap: 16px; max-width: 40em; }
 
-.barActions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; }
+/* ----------------------------------------------------------------- the phone bottom bar: the buttons and one line of status */
+.bar { display: flex; flex-direction: column; gap: 8px; padding-bottom: 10px; }
+/* one line: it never makes the bar taller */
+.barStatus { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.barActions { display: flex; gap: 10px; }
+.barActions > :first-child { flex: 1 1 auto; min-width: 0; }
+.barActions > :not(:first-child) { flex: none; }

@@ -10,10 +10,13 @@ from __future__ import annotations
 from datetime import timedelta
 
 import httpx
-from fastapi import APIRouter
+from typing import Optional
 
-from app import APP_VERSION
-from app.documents import RunnerHeartbeat, utcnow
+from fastapi import APIRouter, Depends
+
+from app import APP_VERSION, access
+from app.access import current_user
+from app.documents import RunnerHeartbeat, User, utcnow
 from app.settings import Settings, get_settings
 
 router = APIRouter()
@@ -53,9 +56,29 @@ async def worker_state(settings: Settings) -> dict:
     return {"reachable": True, "key_set": ready and not replay, "replay": replay}
 
 
+def _limits(settings: Settings) -> dict:
+    return {
+        "max_pdf_size_mb": settings.max_pdf_size_mb,
+        "max_pdf_pages": settings.max_pdf_pages,
+        "max_source_words": settings.max_source_words,
+        "page_attempts": settings.page_attempts,
+        "page_concurrency": settings.page_concurrency,
+    }
+
+
 @router.get("/status")
-async def status() -> dict:
+async def status(user: Optional[User] = Depends(current_user)) -> dict:
+    """The route stays open (the landing and the upload screen quote the limits), but only the site owner gets the
+    server's inside: the version, the runner, the worker (and whether it has a key) and the model names. Everyone else
+    gets what their screens need, marked ``reduced`` like the reduced reader views, and the worker is not asked."""
     settings = get_settings()
+    if not access.is_site_owner(user):
+        return {
+            "api": "ok",
+            "reduced": True,
+            "limits": _limits(settings),
+            "plan_review_default": settings.plan_review_default,
+        }
     return {
         "api": "ok",
         "version": APP_VERSION,
@@ -67,12 +90,6 @@ async def status() -> dict:
             {"step": "plan", "model": settings.plan_model, "thinking": settings.plan_thinking},
             {"step": "pages", "model": settings.page_model, "thinking": settings.page_thinking},
         ],
-        "limits": {
-            "max_pdf_size_mb": settings.max_pdf_size_mb,
-            "max_pdf_pages": settings.max_pdf_pages,
-            "max_source_words": settings.max_source_words,
-            "page_attempts": settings.page_attempts,
-            "page_concurrency": settings.page_concurrency,
-        },
+        "limits": _limits(settings),
         "plan_review_default": settings.plan_review_default,
     }

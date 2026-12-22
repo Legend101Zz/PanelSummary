@@ -9,6 +9,9 @@ Collections (new names, so an older database's v1 documents never collide):
 - edition_pages      — one row per planned page; unique (edition_id, page_number)
 - generation_jobs    — leased background jobs (parse, generate)
 - runner_heartbeat   — one document, written by the job runner on every poll
+- users              — people who signed in with Google (handle, role, settings)
+- sessions           — one sign-in on one browser; the id is the SHA-256 of the cookie token
+- auth_flows         — one sign-in in progress (state, PKCE verifier, nonce); expires after 10 minutes
 """
 
 from __future__ import annotations
@@ -23,6 +26,11 @@ from pydantic import BaseModel, Field
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def as_utc(moment: datetime) -> datetime:
+    """A moment as timezone-aware UTC. MongoDB drivers may hand back naive datetimes: those are UTC."""
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
 
 
 BookStatus = Literal["uploaded", "parsing", "parsed", "failed"]
@@ -54,12 +62,17 @@ class LibraryBook(Document):
     section_count: int = 0
     parser: str = ""
     parse_job_id: Optional[str] = None
+    # Who owns the book (a user id as a string). None = a book from before accounts: only the site owner sees it
+    # until a migration gives it an owner. A private book is shown to its owner and the site owner only.
+    owner_id: Optional[str] = None
+    visibility: Literal["public", "private"] = "public"
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
         name = "library_books"
-        indexes = [pymongo.IndexModel([("pdf_hash", 1)], unique=True)]
+        # One person holds a PDF once; two people may hold the same PDF.
+        indexes = [pymongo.IndexModel([("owner_id", 1), ("pdf_hash", 1)], unique=True)]
 
 
 class BookSource(Document):
@@ -126,6 +139,9 @@ class Edition(Document):
     # Sum of the run times of this edition's jobs (the runner adds each job's time at its end), so
     # the pause between a stop and a resume does not count. 0 = not recorded (older editions).
     active_seconds: float = 0.0
+    # Which lane the run was made in, and the user id of the person who started it (None = before accounts).
+    lane: Optional[str] = None
+    started_by: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
     finished_at: Optional[datetime] = None
@@ -214,6 +230,8 @@ class GenerationJob(Document):
     message: str = "Queued"
     error: Optional[str] = None
     cancel_requested: bool = False
+    lane: Optional[str] = None
+    started_by: Optional[str] = None
     lease_owner: Optional[str] = None
     lease_expires_at: Optional[datetime] = None
     attempts: int = 0
@@ -242,4 +260,68 @@ class RunnerHeartbeat(Document):
         indexes = [pymongo.IndexModel([("key", 1)], unique=True)]
 
 
-DOCUMENTS = [LibraryBook, BookSource, Edition, EditionArtifact, BookUnderstanding, EditionPage, GenerationJob, RunnerHeartbeat]
+class User(Document):
+    google_sub: Optional[str] = None
+    email: str  # lower case
+    name: str
+    picture_url: Optional[str] = None
+    handle: str
+    handle_changed_at: Optional[datetime] = None
+    role: Literal["owner", "member"]
+    default_visibility: Literal["public", "private"] = "public"
+    welcomed: bool = False
+    free_pages_used: int = 0
+    created_at: datetime = Field(default_factory=utcnow)
+
+    class Settings:
+        name = "users"
+        indexes = [
+            pymongo.IndexModel([("email", 1)], unique=True),
+            pymongo.IndexModel([("handle", 1)], unique=True),
+            # "sparse" in effect: only people who have a Google id are indexed. A real sparse index would
+            # still index the null that a missing id is stored as, and a second such person would collide.
+            pymongo.IndexModel([("google_sub", 1)], unique=True, partialFilterExpression={"google_sub": {"$type": "string"}}),
+        ]
+
+
+class Session(Document):
+    id: str  # type: ignore[assignment]  # SHA-256 hex of the cookie token; the token itself is never stored
+    user_id: str
+    created_at: datetime = Field(default_factory=utcnow)
+    last_seen_at: datetime = Field(default_factory=utcnow)
+    expires_at: datetime
+
+    class Settings:
+        name = "sessions"
+        indexes = [
+            pymongo.IndexModel([("expires_at", 1)], expireAfterSeconds=0),
+            pymongo.IndexModel([("user_id", 1)]),
+        ]
+
+
+class AuthFlow(Document):
+    id: str  # type: ignore[assignment]  # the OAuth `state`
+    flow_hash: str
+    code_verifier: str
+    nonce: str
+    next: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+    class Settings:
+        name = "auth_flows"
+        indexes = [pymongo.IndexModel([("created_at", 1)], expireAfterSeconds=600)]
+
+
+DOCUMENTS = [
+    LibraryBook,
+    BookSource,
+    Edition,
+    EditionArtifact,
+    BookUnderstanding,
+    EditionPage,
+    GenerationJob,
+    RunnerHeartbeat,
+    User,
+    Session,
+    AuthFlow,
+]

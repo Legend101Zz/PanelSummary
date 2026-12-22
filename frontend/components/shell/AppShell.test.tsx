@@ -1,0 +1,142 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { FEATURES } from "@/lib/features";
+import type { Features } from "@/lib/features";
+import { MeContext, type MeState } from "@/lib/me";
+
+const path = vi.hoisted(() => ({ current: "/" as string | null }));
+vi.mock("next/navigation", () => ({ usePathname: () => path.current }));
+
+import { AppShell } from "./AppShell";
+
+const render = (p: string | null = "/", features: Features = FEATURES, me?: MeState) => {
+  path.current = p;
+  const shell = createElement(AppShell, { features, children: createElement("main", { id: "main" }, "Body") });
+  return renderToStaticMarkup(me ? createElement(MeContext.Provider, { value: me }, shell) : shell);
+};
+const USER = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" as const, default_visibility: "private" as const, welcomed: true, handle_can_change_on: null };
+/** Who is asking: the site owner (can make), a signed-in member, a guest, and the moments we do not know. */
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {}, ...over });
+const OWNER = ME({ user: { ...USER, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" }, canMake: true });
+const MEMBER = ME({ user: USER });
+const GUEST = ME({});
+const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
+
+describe("the tab bar's columns come from the grid, not from a count", () => {
+  it("sets no --tabs variable, whoever is asking", () => {
+    for (const me of [undefined, GUEST, MEMBER, OWNER, ME({ status: "loading" }), ME({ status: "offline" })]) expect(render("/", FEATURES, me)).not.toContain("--tabs");
+    expect(render("/", { ...FEATURES, feed: true }, OWNER)).not.toContain("--tabs");
+  });
+  it("the owner has the Make link and no empty slot; loading has the slot and no link", () => {
+    const owner = render("/", FEATURES, OWNER);
+    expect(owner).toContain('href="/upload"');
+    expect(owner).not.toContain('data-slot="make"');
+    const loading = render("/", FEATURES, ME({ status: "loading" }));
+    expect(loading).toContain('data-slot="make"');
+    expect(loading).not.toContain('href="/upload"');
+  });
+  it("while we ask who this is, the rail foot holds a room with nothing in it; it is gone once the answer is in", () => {
+    for (const status of ["loading", "offline"] as const) expect(render("/", FEATURES, ME({ status }))).toContain('data-reserve="foot"');
+    for (const me of [GUEST, MEMBER, OWNER]) expect(render("/", FEATURES, me)).not.toContain('data-reserve="foot"');
+    expect(render("/", { ...FEATURES, accounts: false }, ME({ status: "loading" }))).not.toContain('data-reserve="foot"');
+  });
+});
+
+describe("AppShell", () => {
+  it("has one rail landmark (Main) and one tab bar landmark (Tabs)", () => {
+    const out = render();
+    expect(count(out, /<nav [^>]*aria-label="Main"/g)).toBe(1);
+    expect(count(out, /<nav [^>]*aria-label="Tabs"/g)).toBe(1);
+  });
+
+  it("links Make your own manga to /upload, in the rail and on the tab bar, for the person who can make", () => {
+    const out = render("/", FEATURES, OWNER);
+    expect(out).toMatch(/<a [^>]*href="\/upload"[^>]*>(?:(?!<\/a>).)*Make your own manga<\/span><\/a>/);
+    expect(out).toMatch(/<a [^>]*aria-label="Make your own manga"[^>]*href="\/upload"|<a [^>]*href="\/upload"[^>]*aria-label="Make your own manga"/);
+  });
+
+  it("shows no Make button in the rail and no Make circle on the tab bar to a guest or a member", () => {
+    for (const me of [GUEST, MEMBER]) {
+      const out = render("/", FEATURES, me);
+      expect(out).not.toContain('href="/upload"');
+      expect(out).not.toContain("Make your own manga");
+      expect(count(out, /data-slot="make"/g)).toBe(0); // Shelf and You: no empty column
+    }
+  });
+
+  it("keeps the place of Make empty while we do not know who this is (loading, or the server did not answer): nothing to press, nothing jumps", () => {
+    for (const status of ["loading", "offline"] as const) {
+      const out = render("/", FEATURES, ME({ status }));
+      expect(out).not.toContain('href="/upload"');
+      expect(out).not.toContain("Make your own manga");
+      expect(out).toContain('data-slot="make"'); // the rail's place and the tab bar's column
+      expect(count(out, /data-slot="make"/g)).toBe(2);
+      // one in the tab bar, aria-hidden, holding no control
+      const bar = /<nav [^>]*aria-label="Tabs"[\s\S]*?<\/nav>/.exec(out)![0];
+      expect(count(bar, /data-slot="make"/g)).toBe(1);
+      expect(bar).toMatch(/<span[^>]*aria-hidden="true"[^>]*data-slot="make"[^>]*><\/span>|<span[^>]*data-slot="make"[^>]*aria-hidden="true"[^>]*><\/span>/);
+    }
+    expect(count(render("/", FEATURES, OWNER), /data-slot="make"/g)).toBe(0);
+  });
+
+  it("says My shelf in the rail and on the tab bar to the maker, and only Shelf to everyone else", () => {
+    const owner = render("/", FEATURES, OWNER);
+    expect(count(owner, /My shelf/g)).toBe(2);
+    for (const me of [GUEST, MEMBER, ME({ status: "loading" }), ME({ status: "offline" })]) {
+      const out = render("/", FEATURES, me);
+      expect(out).not.toContain("My shelf");
+      expect(count(out, /Shelf<\/(?:span|a)>/g)).toBe(2);
+    }
+    // the provider's default is "loading": no one is called the maker before the server has answered
+    expect(render()).not.toContain("My shelf");
+  });
+
+  it("shows no Feed while the feed flag is off, and no sign-in or account foot", () => {
+    const out = render();
+    expect(out).not.toContain("Feed");
+    expect(out).not.toContain('href="/feed"');
+    expect(out).not.toContain("@sample");
+  });
+
+  it("shows Feed in both bars when the flag is on, and the tab grid counts the tabs", () => {
+    const out = render("/", { ...FEATURES, feed: true });
+    expect(count(out, /href="\/feed"/g)).toBe(2);
+    expect(count(out, /<nav [^>]*aria-label="Tabs"[\s\S]*?<\/nav>/g)).toBe(1);
+  });
+
+  it("marks the current page with aria-current in both bars", () => {
+    const out = render("/books/abc", FEATURES, OWNER);
+    expect(count(out, /aria-current="page"/g)).toBe(2);
+    expect(out).toMatch(/aria-current="page"[^>]*>(?:(?!<\/a>).)*My shelf/);
+    expect(render("/upload", FEATURES, OWNER)).toMatch(/aria-current="page"[^>]*href="\/upload"|href="\/upload"[^>]*aria-current="page"/);
+    expect(count(render("/nope"), /aria-current="page"/g)).toBe(0);
+  });
+
+  it("keeps the skip link first, wraps the page in #app-content and has no theme button", () => {
+    const out = render();
+    expect(out.indexOf("Skip to content")).toBeLessThan(out.indexOf("<nav"));
+    expect(out).toContain('id="app-content"');
+    expect(out).toContain('id="main"');
+    expect(out).not.toContain("Dark theme");
+  });
+
+  it("shows the account foot only when accounts are on (they are on in FEATURES from step 2)", () => {
+    const me: MeState = {
+      status: "ready",
+      user: { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member", default_visibility: "private", welcomed: true, handle_can_change_on: null },
+      signup: "owner",
+      google: true,
+      canMake: false,
+      canDelete: false,
+      refresh: async () => {},
+    };
+    expect(FEATURES.accounts).toBe(true);
+    expect(render("/", { ...FEATURES, accounts: false }, me)).not.toContain("@sample");
+    expect(render("/", FEATURES, me)).toContain("@sample");
+  });
+
+  it("keeps the version line in the rail foot", () => {
+    expect(render()).toContain("PanelSummary v0.4");
+  });
+});

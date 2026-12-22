@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from app.api.library import _check_id, get_book_or_404
-from app.continuation import ContinuationError, check_continue, parts_view
-from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, utcnow
+from app import access
+from app.access import current_user
+from app.continuation import ContinuationError, NewerPartError, check_continue, parts_view
+from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, Totals, User, utcnow
 from app.preflight import check_limits, draw_cost_range
 from app.scope import ScopeError, resolve_scope
 from app.settings import get_settings
@@ -18,6 +20,9 @@ from app import worker_client
 
 router = APIRouter()
 
+
+# The lane every run is made in for now: only the site owner can start one.
+LANE = "owner"
 ACTIVE = ("queued", "understanding", "planning", "drawing")
 # The plan is ready and the job has ended. The runner is idle, so this is not an ACTIVE status,
 # but no second edition may start for the book while one waits (D24).
@@ -51,19 +56,16 @@ def policy_snapshot(review_plan: bool = False) -> dict:
     }
 
 
-async def get_edition_or_404(edition_id: str) -> Edition:
-    edition = await Edition.get(_check_id(edition_id))
-    if edition is None:
+async def _reload(edition: Edition) -> Edition:
+    """The same edition as it is now, after a raw database update changed it under the object."""
+    fresh = await Edition.find_one(Edition.id == edition.id)
+    if fresh is None:  # deleted meanwhile
         raise HTTPException(status_code=404, detail="Edition not found")
-    return edition
+    return fresh
 
 
-async def job_view(job_id: str | None) -> dict | None:
-    if not job_id:
-        return None
-    job = await GenerationJob.get(job_id)
-    if job is None:
-        return None
+def _job_dict(job: GenerationJob, *, full: bool) -> dict:
+    """A job as the pages show it. Someone who may not edit the book sees the progress only: no events, no error, no message."""
     return {
         "id": str(job.id),
         "kind": job.kind,
@@ -71,20 +73,32 @@ async def job_view(job_id: str | None) -> dict | None:
         "stage": job.stage,
         "done": job.done,
         "total": job.total,
-        "message": job.message,
-        "error": job.error,
+        # The runner writes the text of every event here too, failures included, so a reader gets progress from
+        # stage, done and total and an empty string (the field stays a string).
+        "message": job.message if full else "",
+        "error": job.error if full else None,
         "cancel_requested": job.cancel_requested,
-        "events": [{"at": e.at.isoformat(), "stage": e.stage, "message": e.message} for e in job.events[-30:]],
+        "events": [{"at": e.at.isoformat(), "stage": e.stage, "message": e.message} for e in job.events[-30:]] if full else [],
         "created_at": job.created_at.isoformat(),
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+        "reduced": not full,
     }
+
+
+async def job_view(job_id: str | None, *, full: bool) -> dict | None:
+    if not job_id or not ObjectId.is_valid(job_id):
+        return None
+    job = await GenerationJob.find_one(GenerationJob.id == ObjectId(job_id))
+    return None if job is None else _job_dict(job, full=full)
 
 
 def _iso(value) -> str:
     return value.isoformat() if hasattr(value, "isoformat") else str(value)
 
 
-def edition_view(edition: Edition) -> dict:
+def edition_view(edition: Edition, *, full: bool) -> dict:
+    """The edition as the pages show it. `full` is whether the viewer may edit the book. Someone who may not sees
+    the same shape with the money, the policy and the failure details taken out (`reduced` is true)."""
     return {
         "id": str(edition.id),
         "book_id": edition.book_id,
@@ -100,24 +114,25 @@ def edition_view(edition: Edition) -> dict:
         "first_page_number": edition.first_page_number,
         "understanding_version": edition.understanding_version,
         "understanding_version_produced": edition.understanding_version_produced,
-        "totals": edition.totals.model_dump(),
-        "policy": edition.policy,
-        "error": edition.error,
-        "provider_stop": edition.provider_stop,
+        "totals": edition.totals.model_dump() if full else Totals().model_dump(),
+        "policy": edition.policy if full else {},
+        "error": edition.error if full else None,
+        "provider_stop": edition.provider_stop if full else None,
         "job_id": edition.job_id,
         "created_at": edition.created_at.isoformat(),
         "finished_at": edition.finished_at.isoformat() if edition.finished_at else None,
         # Milestones from the job runner (ISO strings; a key is absent until it happened).
-        "timings": {key: _iso(value) for key, value in (edition.timings or {}).items()},
+        "timings": {key: _iso(value) for key, value in (edition.timings or {}).items()} if full else None,
         # Sum of the run times of the jobs; null when not recorded (v0.1 editions).
         "active_seconds": round(edition.active_seconds, 1) if edition.active_seconds else None,
-        # Cost range to draw the planned pages; only while the plan waits for review.
-        "draw_estimate_usd": draw_cost_range(edition.page_total) if edition.status in WAITING else None,
+        # Cost range to draw the planned pages; only while the plan waits for review, and only for those who may edit.
+        "draw_estimate_usd": draw_cost_range(edition.page_total) if full and edition.status in WAITING else None,
+        "reduced": not full,
     }
 
 
 @router.post("/books/{book_id}/editions")
-async def generate(book_id: str, body: Optional[GenerateBody] = None) -> dict:
+async def generate(book_id: str, body: Optional[GenerateBody] = None, user: Optional[User] = Depends(current_user)) -> dict:
     """The Generate button: start a harness-driven MiniMax adaptation.
 
     No body: the whole book, drawn without a plan review (the v0.1 behaviour). With a body the
@@ -128,14 +143,16 @@ async def generate(book_id: str, body: Optional[GenerateBody] = None) -> dict:
     understanding of the earlier edition as a prior, so the cast, the places and the looks stay the same. The
     answer is 422, with a plain reason, when the scope is missing, the earlier edition is not finished, or the
     scope overlaps a scope that the earlier edition or the parts before it drew (an overlap is a source unit
-    in both scopes). The size limits (D19) apply to the new scope. Without ``continue_from`` nothing changes.
+    in both scopes). It is 409 when the book has a newer edition than the one to continue: only the newest can be
+    continued. The size limits (D19) apply to the new scope. Without ``continue_from`` nothing changes.
     """
-    book = await get_book_or_404(book_id)
+    book = await access.book_for_write(book_id, user)
+    user = access.require_maker(user)
     if book.status != "parsed":
         raise HTTPException(status_code=409, detail="The book is not parsed yet")
     running = await Edition.find(Edition.book_id == book_id, {"status": {"$in": [*ACTIVE, *WAITING]}}).first_or_none()
     if running is not None:
-        return {"edition": edition_view(running), "job": await job_view(running.job_id), "already_running": True}
+        return {"edition": edition_view(running, full=True), "job": await job_view(running.job_id, full=True), "already_running": True}
     settings = get_settings()
     body = body or GenerateBody()
     scope: Optional[dict] = None
@@ -165,30 +182,35 @@ async def generate(book_id: str, body: Optional[GenerateBody] = None) -> dict:
     if reasons:
         raise HTTPException(status_code=422, detail=" ".join(reasons))
     review = settings.plan_review_default if body.review_plan is None else body.review_plan
-    edition = Edition(book_id=book_id, policy=policy_snapshot(review), scope=scope)
+    edition = Edition(book_id=book_id, policy=policy_snapshot(review), scope=scope, lane=LANE, started_by=str(user.id))
     if body.continue_from is not None:
-        earlier = await Edition.get(_check_id(body.continue_from))
-        if earlier is None:
-            raise HTTPException(status_code=404, detail="The edition to continue was not found")
+        try:
+            earlier, _ = await access.edition_for_read(body.continue_from, user)
+        except HTTPException as error:
+            raise HTTPException(status_code=404, detail="The edition to continue was not found") from error
         try:
             prior, first_page = await check_continue(earlier, book_id, resolved, source.sections, source.units, book.page_count)
+        except NewerPartError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
         except ContinuationError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         edition.continues_edition_id = str(earlier.id)
         edition.first_page_number = first_page
         edition.understanding_version = prior.version
     await edition.insert()
-    job = GenerationJob(kind="generate", book_id=book_id, edition_id=str(edition.id), message="Waiting for the generator")
+    job = GenerationJob(
+        kind="generate", book_id=book_id, edition_id=str(edition.id), message="Waiting for the generator", lane=LANE, started_by=str(user.id)
+    )
     await job.insert()
     edition.job_id = str(job.id)
     await edition.save()
-    return {"edition": edition_view(edition), "job": await job_view(edition.job_id), "already_running": False}
+    return {"edition": edition_view(edition, full=True), "job": await job_view(edition.job_id, full=True), "already_running": False}
 
 
 @router.get("/books/{book_id}/parts")
-async def book_parts(book_id: str) -> dict:
+async def book_parts(book_id: str, user: Optional[User] = Depends(current_user)) -> dict:
     """The parts of the book as one series, and the sections that remain after the last part (D38)."""
-    book = await get_book_or_404(book_id)
+    book = await access.book_for_read(book_id, user)
     source = await BookSource.find_one(BookSource.book_id == book_id)
     if source is None:
         return {"book_id": book_id, "parts": [], "remaining": [], "can_continue": False, "continue_from": None}
@@ -196,18 +218,20 @@ async def book_parts(book_id: str) -> dict:
 
 
 @router.get("/books/{book_id}/editions")
-async def list_editions(book_id: str) -> list[dict]:
-    await get_book_or_404(book_id)
+async def list_editions(book_id: str, user: Optional[User] = Depends(current_user)) -> list[dict]:
+    book = await access.book_for_read(book_id, user)
+    full = access.can_edit(book, user)
     editions = await Edition.find(Edition.book_id == book_id).sort("-created_at").to_list()
-    return [edition_view(e) for e in editions]
+    return [edition_view(e, full=full) for e in editions]
 
 
 @router.get("/editions/{edition_id}")
-async def get_edition(edition_id: str) -> dict:
-    edition = await get_edition_or_404(edition_id)
+async def get_edition(edition_id: str, user: Optional[User] = Depends(current_user)) -> dict:
+    edition, book = await access.edition_for_read(edition_id, user)
+    full = access.can_edit(book, user)
     pages = await EditionPage.find(EditionPage.edition_id == edition_id).sort("+page_number").to_list()
-    view = edition_view(edition)
-    view["job"] = await job_view(edition.job_id)
+    view = edition_view(edition, full=full)
+    view["job"] = await job_view(edition.job_id, full=full)
     view["pages"] = [
         {
             "page_number": p.page_number,
@@ -215,7 +239,8 @@ async def get_edition(edition_id: str) -> dict:
             "status": p.status,
             "attempts": p.attempts,
             "beat": p.beat,
-            "error": (p.error or {}).get("message") if p.status == "failed" else None,
+            # the reason can carry provider and plan messages: only those who may edit the book read it
+            "error": (p.error or {}).get("message") if p.status == "failed" and full else None,
         }
         for p in pages
     ]
@@ -252,8 +277,9 @@ async def get_edition(edition_id: str) -> dict:
 
 
 @router.get("/editions/{edition_id}/pages/{page_number}")
-async def get_page(edition_id: str, page_number: int) -> dict:
-    await get_edition_or_404(edition_id)
+async def get_page(edition_id: str, page_number: int, user: Optional[User] = Depends(current_user)) -> dict:
+    _, book = await access.edition_for_read(edition_id, user)
+    full = access.can_edit(book, user)
     page = await EditionPage.find_one(EditionPage.edition_id == edition_id, EditionPage.page_number == page_number)
     if page is None:
         raise HTTPException(status_code=404, detail="Page not found")
@@ -281,13 +307,14 @@ async def get_page(edition_id: str, page_number: int) -> dict:
         "sources": [
             {"panel": panel.get("id"), "source": panel.get("source", [])} for panel in (page.spec or {}).get("panels", [])
         ],
-        "error": page.error if page.status == "failed" else None,
+        "error": page.error if page.status == "failed" and full else None,
     }
 
 
 @router.post("/editions/{edition_id}/cancel")
-async def cancel(edition_id: str) -> dict:
-    edition = await get_edition_or_404(edition_id)
+async def cancel(edition_id: str, user: Optional[User] = Depends(current_user)) -> dict:
+    """Stop a run. The book's owner may always stop one, whether or not they can start one."""
+    edition, _ = await access.edition_for_write(edition_id, user)
     if edition.status in WAITING:
         # The job has ended; there is nothing to signal. Stop the edition itself (D24).
         result = await Edition.get_motor_collection().update_one(
@@ -296,9 +323,9 @@ async def cancel(edition_id: str) -> dict:
         if result.modified_count == 0:
             # An approve won the race: the drawing job is being made. Do not report a stop that did not happen.
             raise HTTPException(status_code=409, detail="The plan was approved at the same moment. Stop the edition again.")
-        return edition_view(await get_edition_or_404(edition_id))
-    if edition.job_id:
-        job = await GenerationJob.get(edition.job_id)
+        return edition_view(await _reload(edition), full=True)
+    if edition.job_id and ObjectId.is_valid(edition.job_id):
+        job = await GenerationJob.find_one(GenerationJob.id == ObjectId(edition.job_id))
         if job is not None and job.status in ("queued", "running"):
             job.cancel_requested = True
             if job.status == "queued":
@@ -307,36 +334,44 @@ async def cancel(edition_id: str) -> dict:
                 edition.status = "cancelled"
                 await edition.save()
             await job.save()
-    return edition_view(edition)
+    return edition_view(edition, full=True)
 
 
-async def _queue_job(edition: Edition, message: str) -> dict:
+async def _queue_job(edition: Edition, message: str, user: User) -> dict:
     """Queue a new generate job for an edition. The job reuses every accepted artifact and page."""
-    job = GenerationJob(kind="generate", book_id=edition.book_id, edition_id=str(edition.id), message=message)
+    job = GenerationJob(
+        kind="generate", book_id=edition.book_id, edition_id=str(edition.id), message=message, lane=LANE, started_by=str(user.id)
+    )
     await job.insert()
     edition.job_id = str(job.id)
     edition.status = "queued"
     edition.error = None
     edition.provider_stop = None
     await edition.save()
-    return {"edition": edition_view(edition), "job": await job_view(edition.job_id)}
+    return {"edition": edition_view(edition, full=True), "job": await job_view(edition.job_id, full=True)}
+
+
+async def _resume(edition: Edition, user: User) -> dict:
+    """Continue an edition: reuses every accepted artifact and page. The caller has checked who is asking."""
+    if edition.status in ACTIVE:
+        return {"edition": edition_view(edition, full=True), "job": await job_view(edition.job_id, full=True)}
+    if edition.status in WAITING:
+        raise HTTPException(status_code=409, detail="The plan waits for review. Approve it to start drawing, or stop the edition.")
+    return await _queue_job(edition, "Resuming", user)
 
 
 @router.post("/editions/{edition_id}/resume")
-async def resume(edition_id: str) -> dict:
-    """Continue an edition: reuses every accepted artifact and page."""
-    edition = await get_edition_or_404(edition_id)
-    if edition.status in ACTIVE:
-        return {"edition": edition_view(edition), "job": await job_view(edition.job_id)}
-    if edition.status in WAITING:
-        raise HTTPException(status_code=409, detail="The plan waits for review. Approve it to start drawing, or stop the edition.")
-    return await _queue_job(edition, "Resuming")
+async def resume(edition_id: str, user: Optional[User] = Depends(current_user)) -> dict:
+    edition, _ = await access.edition_for_write(edition_id, user)
+    user = access.require_maker(user)
+    return await _resume(edition, user)
 
 
 @router.post("/editions/{edition_id}/approve-plan")
-async def approve_plan(edition_id: str) -> dict:
+async def approve_plan(edition_id: str, user: Optional[User] = Depends(current_user)) -> dict:
     """Start drawing after a plan review (D24). It reuses the understanding and the plan."""
-    edition = await get_edition_or_404(edition_id)
+    edition, _ = await access.edition_for_write(edition_id, user)
+    user = access.require_maker(user)
     if edition.status not in WAITING:
         raise HTTPException(status_code=409, detail="This edition is not waiting for a plan review")
     # Atomic: one write moves the status out of WAITING and records the approval.
@@ -358,9 +393,9 @@ async def approve_plan(edition_id: str) -> dict:
     )
     if result.modified_count == 0:
         raise HTTPException(status_code=409, detail="This edition is not waiting for a plan review")
-    edition = await get_edition_or_404(edition_id)
+    edition = await _reload(edition)
     try:
-        return await _queue_job(edition, "Drawing the approved plan")
+        return await _queue_job(edition, "Drawing the approved plan", user)
     except Exception:
         # No job was made. Put the edition back to the review so the owner can try again.
         await Edition.get_motor_collection().update_one(
@@ -371,13 +406,14 @@ async def approve_plan(edition_id: str) -> dict:
 
 
 @router.post("/editions/{edition_id}/pages/{page_number}/redraw")
-async def redraw_page(edition_id: str, page_number: int) -> dict:
+async def redraw_page(edition_id: str, page_number: int, user: Optional[User] = Depends(current_user)) -> dict:
     """Draw one page again (for example after a renderer or skill fix).
 
     Only this page is reset; every other accepted page and artifact is reused.
     The old attempt's receipts are kept on the page for audit.
     """
-    edition = await get_edition_or_404(edition_id)
+    edition, _ = await access.edition_for_write(edition_id, user)
+    user = access.require_maker(user)
     if edition.status in ACTIVE:
         raise HTTPException(status_code=409, detail="The edition is still generating")
     if edition.status in WAITING:
@@ -389,21 +425,23 @@ async def redraw_page(edition_id: str, page_number: int) -> dict:
     page.attempts = 0
     page.updated_at = utcnow()
     await page.save()
-    return await resume(edition_id)
+    return await _resume(edition, user)
 
 
 @router.get("/jobs/{job_id}")
-async def get_job(job_id: str) -> dict:
-    view = await job_view(_check_id(job_id))
-    if view is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    return view
+async def get_job(job_id: str, user: Optional[User] = Depends(current_user)) -> dict:
+    job = await access.job_for_read(job_id, user)
+    book = await access.book_for_read(job.book_id, user)
+    return _job_dict(job, full=access.can_edit(book, user))
 
 
 @router.get("/editions/{edition_id}/receipts")
-async def receipts(edition_id: str) -> dict:
-    """Every model call behind this edition, for audit."""
-    edition = await get_edition_or_404(edition_id)
+async def receipts(edition_id: str, user: Optional[User] = Depends(current_user)) -> dict:
+    """Every model call behind this edition, for audit. Only for those who may edit the book: nobody else gets
+    even a call to the worker."""
+    edition, book = await access.edition_for_read(edition_id, user)
+    if not access.can_edit(book, user):
+        raise HTTPException(status_code=404, detail="Not found")
     artifacts = await EditionArtifact.find(EditionArtifact.edition_id == edition_id).to_list()
     pages = await EditionPage.find(EditionPage.edition_id == edition_id).sort("+page_number").to_list()
     calls = [a.receipt | {"artifact": a.kind} for a in artifacts] + list(edition.stage_failures)

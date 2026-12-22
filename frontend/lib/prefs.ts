@@ -18,3 +18,14 @@ export function writeReviewPlan(on: boolean): void {
     // Storage is blocked: the choice lasts for this page only.
   }
 }
+
+/** How the reader shows a book: "page" is a whole page at a time, "panel" is panel by panel. Kept in this browser (position.ts preferences). */
+export type ReaderMode = "page" | "panel";
+export const READER_MODE_PREF = "reader-mode";
+/** Narrower than this and the reader opens panel by panel until the viewer chooses. */
+export const READER_PANEL_WIDTH = 700;
+
+/** The mode the reader opens in: the saved one, else panel by panel on a narrow screen and a whole page on a wide one. */
+export function resolveReaderMode(saved: string | null, viewportWidth: number): ReaderMode {
+  return saved === "page" || saved === "panel" ? saved : viewportWidth < READER_PANEL_WIDTH ? "panel" : "page";
+}

@@ -1,6 +1,6 @@
 # Phase 1: backend production path audit
 
-Scope: the backend path from PDF upload to the reader API, on branch `product/harness-manga` (HEAD `a5e4fbc`, based on `v2-architecture` @ `47ea74d`). This phase was read-only. The only files written are this report and scratch probes under `/private/tmp/claude-501/-Users-comreton-Desktop/3b1640fe-8ce0-4ed7-b544-0b35ca3ba64d/scratchpad/phase1/`. `git status` was clean before and after every run.
+Scope: the backend path from PDF upload to the reader API, on branch `product/harness-manga` (HEAD `a5e4fbc`, based on `v2-architecture` @ `47ea74d`). This phase was read-only. The only files written are this report and scratch probes under `<scratchpad>/phase1/`. `git status` was clean before and after every run.
 
 Labels used below:
 - **[Code]**: resolved by reading the current code (cited as file:line; paths are relative to `backend/app/` unless shown otherwise).

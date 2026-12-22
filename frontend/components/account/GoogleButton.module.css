@@ -1,0 +1,21 @@
+/* The Google button (design notes components.md section 15, .gbtn). Google's own colours, as tokens: --app-g-*. */
+.gbtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  align-self: stretch;
+  min-height: 48px;
+  padding: 0 18px;
+  box-sizing: border-box;
+  border: 1px solid var(--app-g-line);
+  border-radius: 4px;
+  background: var(--app-g-bg);
+  color: var(--app-g-text);
+  font: 500 16px/20px "Roboto", system-ui, sans-serif;
+  letter-spacing: 0.25px;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.gbtn:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }

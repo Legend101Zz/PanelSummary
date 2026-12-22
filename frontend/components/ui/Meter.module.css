@@ -1,10 +1,37 @@
+/* The bar (design notes components.md section 17, `.prog`). The stripes are fixed ink in both themes. */
 .root { display: block; }
-.head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 17px; font-weight: 700; }
-.value { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.track { display: flex; height: 14px; margin-top: 6px; border-radius: var(--app-radius-full); background: var(--app-track); overflow: hidden; }
-.progress .track { height: 8px; }
-.fill { background: var(--app-text); height: 100%; }
-/* the 2 px on-fill edge between the fill and the coral part, drawn as the first 2 px of the coral part */
-.over { background: linear-gradient(90deg, var(--app-on-fill) 0 2px, var(--app-needs-you) 2px); height: 100%; }
-.note { margin: 6px 0 0; font-size: 15px; line-height: 1.4; color: var(--app-text-2); }
-.noteOver { color: var(--app-text); font-weight: 700; }
+.head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 16px; font-weight: 700; }
+.value { font-size: 20px; font-weight: 900; font-variant-numeric: tabular-nums; }
+/* A progress percent is a number: Anton. */
+.progress .value { font-family: var(--app-font-num); font-weight: 400; font-size: 28px; line-height: 1; letter-spacing: 0.02em; }
+.track {
+  position: relative;
+  display: flex;
+  height: 22px;
+  margin-top: 8px;
+  box-sizing: border-box;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: 4px;
+  background: var(--app-card);
+  overflow: hidden;
+}
+.progress .track { height: 28px; }
+.fill {
+  flex: none;
+  height: 100%;
+  box-sizing: border-box;
+  background-color: var(--app-sky);
+  background-image: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--app-fixed-ink) 18%, transparent) 0 4px, transparent 4px 10px);
+  border-right: var(--app-border) solid var(--app-line);
+}
+/* Over the limit the bar turns peach. The ink edge of the fill is the limit; the part after it is hatched. */
+.isOver .fill { background-color: var(--app-warn-bg); }
+.over {
+  flex: none;
+  height: 100%;
+  background-color: var(--app-warn-bg);
+  background-image: repeating-linear-gradient(-45deg, var(--app-ink2) 0 2px, transparent 2px 8px);
+}
+.note { margin: 6px 0 0; font-size: 16px; line-height: 1.4; color: var(--app-ink2); }
+.noteOver { font-size: 16px; color: var(--app-ink); font-weight: 700; }
+.bare { margin-top: 0; }

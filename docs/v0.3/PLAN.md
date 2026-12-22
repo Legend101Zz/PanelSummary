@@ -50,7 +50,7 @@ Every quality claim of v0.3 is measured on books that no implementer saw. See `H
 
 ## 3. Tracks
 
-Each track works in its own worktree on the SSD (`/Volumes/Mrigesh SSD/Book-Reel-worktrees/v03-<track>`),
+Each track works in its own worktree on the SSD (`<worktrees>/v03-<track>`),
 on its own branch (`v03/<track>`), with its own ports and database. A track lands by a pull request into
 `release/v0.3` with green CI and an independent review. Only the orchestrator merges.
 

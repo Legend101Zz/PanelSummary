@@ -14,7 +14,6 @@ import socket
 import uuid
 from contextlib import closing
 
-import httpx
 import pytest
 
 from app.preflight import (
@@ -30,6 +29,7 @@ from app.preflight import (
     estimate,
 )
 from app.settings import Settings
+from helpers import owner_client
 
 MONGO_URL = os.environ.get("TEST_MONGODB_URL", "mongodb://127.0.0.1:27018")
 
@@ -230,7 +230,7 @@ def test_preflight_endpoint_and_generate_refusal(tmp_path, monkeypatch):
     port = journey._free_port()
     server = journey._serve(worker.app, port)
     db_name = f"ps_preflight_{uuid.uuid4().hex[:8]}"
-    _env(monkeypatch, tmp_path, db_name, worker_port=port, MAX_SOURCE_WORDS="6000", MAX_PDF_PAGES="30")
+    _env(monkeypatch, tmp_path, db_name, worker_port=port, MAX_SOURCE_WORDS="6000", MAX_PDF_PAGES="30", OWNER_EMAIL="owner@example.test")
 
     async def scenario():
         from app.db import init_db
@@ -253,8 +253,7 @@ def test_preflight_endpoint_and_generate_refusal(tmp_path, monkeypatch):
             )
             for b in (ok, too_long, too_many_pages, unparsed):
                 await b.insert()
-            transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://api") as api:
+            async with await owner_client(app) as api:
                 # inside the limits: exact shape, limits echoed from configuration
                 r = await api.get(f"/books/{ok.id}/preflight")
                 assert r.status_code == 200
@@ -356,7 +355,7 @@ def test_a_150_page_book_is_outside_the_limit_but_one_section_is_inside(tmp_path
     port = journey._free_port()
     server = journey._serve(worker.app, port)
     db_name = f"ps_scope_{uuid.uuid4().hex[:8]}"
-    _env(monkeypatch, tmp_path, db_name, worker_port=port)  # default limits: 75 pages, 17,500 words
+    _env(monkeypatch, tmp_path, db_name, worker_port=port, OWNER_EMAIL="owner@example.test")  # default limits: 75 pages, 17,500 words
 
     async def scenario():
         from app.db import init_db
@@ -369,8 +368,7 @@ def test_a_150_page_book_is_outside_the_limit_but_one_section_is_inside(tmp_path
             await book.insert()
             source.book_id = str(book.id)
             await source.insert()
-            transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://api") as api:
+            async with await owner_client(app) as api:
                 detail = (await api.get(f"/books/{book.id}")).json()
                 assert len(detail["page_words"]) == 150 and sum(detail["page_words"]) == detail["word_count"] == 30000
                 assert detail["page_words"][0] == 200 and detail["page_words"][149] == 200  # 5,000 words over 25 pages

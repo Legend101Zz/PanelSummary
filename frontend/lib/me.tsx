@@ -1,0 +1,87 @@
+"use client";
+
+import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { getMe, type MeUser } from "@/lib/api";
+import { rememberView } from "@/lib/view";
+
+/** What the browser knows about who is signed in. `offline`: the server did not answer; then nobody is shown as signed in. */
+export type MeData = {
+  status: "loading" | "ready" | "offline";
+  user: MeUser | null;
+  signup: "owner" | "open";
+  google: boolean;
+  canMake: boolean;
+  /** The person may delete their own account here: a signed-in member, never the owner account. */
+  canDelete: boolean;
+};
+export type MeState = MeData & { refresh: () => Promise<void> };
+
+const LOADING: MeData = { status: "loading", user: null, signup: "owner", google: false, canMake: false, canDelete: false };
+
+/** Ask the server once. Never throws: a failed load is `offline` with no user. */
+export async function loadMe(): Promise<MeData> {
+  try {
+    const me = await getMe();
+    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make, canDelete: me.can_delete === true };
+  } catch {
+    return { ...LOADING, status: "offline" };
+  }
+}
+
+/** Whether the provider asks the server when it mounts: not when a value was handed in (tests), which is used as it is. */
+export const loadsOnMount = (value: MeState | undefined): boolean => !value;
+
+/** Loads on request and reports each answer. When two loads overlap, only the newest one reports. */
+export function meLoader(report: (state: MeData) => void) {
+  let latest = 0;
+  return {
+    async refresh(): Promise<void> {
+      const mine = ++latest;
+      const state = await loadMe();
+      if (mine === latest) report(state);
+    },
+  };
+}
+
+/** Wraps the setter for the provider: a ready answer is remembered (it sizes empty space on the next visit), then handed on. */
+export function reportMe(set: (s: MeData) => void): (s: MeData) => void {
+  return (s) => {
+    rememberView(s);
+    set(s);
+  };
+}
+
+/** Run `run` the first time only for this flag. A ref keeps its value across React StrictMode's dev remount, so an effect that uses this loads once per provider. */
+export function startOnce(flag: { current: boolean }, run: () => void): void {
+  if (flag.current) return;
+  flag.current = true;
+  run();
+}
+
+const MeContext = createContext<MeState>({ ...LOADING, refresh: async () => {} });
+
+/** Loads who is signed in once, when the page opens. `value` is for tests: it is used as it is and nothing is loaded. */
+export function MeProvider({ children, value }: { children?: ReactNode; value?: MeState }) {
+  const [data, setData] = useState<MeData>(LOADING);
+  const loader = useRef<ReturnType<typeof meLoader> | null>(null);
+  loader.current ??= meLoader(reportMe(setData));
+  const refresh = useMemo(() => () => loader.current!.refresh(), []);
+
+  const started = useRef(false);
+  useEffect(() => {
+    if (!loadsOnMount(value)) return;
+    startOnce(started, () => void refresh());
+  }, [value, refresh]);
+
+  const state = useMemo<MeState>(() => value ?? { ...data, refresh }, [value, data, refresh]);
+  return createElement(MeContext.Provider, { value: state }, children);
+}
+
+export const useMe = (): MeState => useContext(MeContext);
+
+/** Whether this person is the maker. False until the server has answered: no word and no control comes from anything stored in the browser. */
+export const useCanMake = (): boolean => {
+  const me = useMe();
+  return me.status === "ready" && me.canMake;
+};
+export { MeContext };

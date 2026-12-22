@@ -141,7 +141,7 @@ of the current code. Output: `f1-impl/calibration.json`.
 Spend: 0.913 USD of the 1.00 USD cap (17 live runs of one page, Pi estimates).
 Method: `apps/agent-worker/scripts/replay-page.ts` runs the real `MANGA_PAGE` goal (the same `executeDefinition` path as the worker)
 on page 12 with the inputs of an export. The key came from the Keychain in the same shell command and was not printed.
-Replay files: `/Volumes/Mrigesh SSD/Book-Reel-scratch/launch/f1-impl/<variant>/` (`*.trace.json`, `*.calls.jsonl` with every reply the model received, `*.png`).
+Replay files: `<scratch>/launch/f1-impl/<variant>/` (`*.trace.json`, `*.calls.jsonl` with every reply the model received, `*.png`).
 
 Code variants:
 

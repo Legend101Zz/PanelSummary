@@ -1,0 +1,677 @@
+"""Delete an account, and a book with everything that hangs on it (v0.4 step 2, task 13).
+
+Needs a MongoDB at $TEST_MONGODB_URL (throwaway database); skipped if none is reachable.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from helpers import api_client, make_user, run_scenario, sign_in
+from test_ownership import _insert_book, _insert_edition
+from test_preflight import needs_mongo
+
+OWNER = "owner@example.test"
+SENTENCE = "Type your handle to confirm."
+
+
+def _run(monkeypatch, tmp_path, scenario):
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_delete", OWNER_EMAIL=OWNER)
+
+
+async def _full_book(owner, *, title="A book", pdf_hash=None):
+    """A book with every kind of row that hangs on one, a cache folder and its PDF file."""
+    from app.documents import BookSource, BookUnderstanding, EditionArtifact, EditionPage
+    from app.settings import get_settings
+
+    book = await _insert_book(owner, "public", title=title, pdf_hash=pdf_hash, with_pdf=True)
+    edition = await _insert_edition(book)
+    parse = await _parse_job(book)
+    await BookSource(book_id=str(book.id), parser="test", content_hash="c").insert()
+    await EditionArtifact(
+        edition_id=str(edition.id), kind="plan", schema_id="s", content={}, content_hash="h", receipt={}
+    ).insert()
+    await BookUnderstanding(book_id=str(book.id), version=1, understanding={}, edition_id=str(edition.id)).insert()
+    cache = get_settings().cache_dir / str(book.id)
+    cache.mkdir(parents=True)
+    (cache / "page-1-2.0.png").write_bytes(b"png")
+    assert await EditionPage.find(EditionPage.edition_id == str(edition.id)).count() == 2
+    return book, edition, parse
+
+
+async def _parse_job(book):
+    from app.documents import GenerationJob
+
+    job = GenerationJob(kind="parse", book_id=str(book.id), status="succeeded", stage="done")
+    await job.insert()
+    return job
+
+
+async def _rows_of(book, edition) -> dict:
+    """How many rows of each kind still hang on this book."""
+    from app.documents import (
+        BookSource,
+        BookUnderstanding,
+        Edition,
+        EditionArtifact,
+        EditionPage,
+        GenerationJob,
+        LibraryBook,
+    )
+    from app.settings import get_settings
+
+    return {
+        "book": await LibraryBook.find(LibraryBook.id == book.id).count(),
+        "source": await BookSource.find(BookSource.book_id == str(book.id)).count(),
+        "editions": await Edition.find(Edition.book_id == str(book.id)).count(),
+        "pages": await EditionPage.find(EditionPage.edition_id == str(edition.id)).count(),
+        "artifacts": await EditionArtifact.find(EditionArtifact.edition_id == str(edition.id)).count(),
+        "understandings": await BookUnderstanding.find(BookUnderstanding.book_id == str(book.id)).count(),
+        "jobs": await GenerationJob.find(GenerationJob.book_id == str(book.id)).count(),
+        "cache": int((get_settings().cache_dir / str(book.id)).exists()),
+    }
+
+
+EVERYTHING = {"book": 1, "source": 1, "editions": 1, "pages": 2, "artifacts": 1, "understandings": 1, "jobs": 2, "cache": 1}
+NOTHING = dict.fromkeys(EVERYTHING, 0)
+
+
+@needs_mongo
+def test_a_member_deletes_their_account(monkeypatch, tmp_path, caplog):
+    async def scenario():
+        from app.documents import Session, User
+        from app.main import app
+        from app.sessions import session_cookie_name
+
+        site_owner = await make_user("owner")
+        me = await make_user("member")
+        other = await make_user("member", email="other@example.test", handle="other")
+        mine = [await _full_book(me, title="first"), await _full_book(me, title="second")]
+        theirs = await _full_book(other, title="theirs")
+        public_of_owner = await _insert_book(site_owner, "public", title="shown")
+        token = await sign_in(me)
+        second_token = await sign_in(me)  # a second browser
+        other_token = await sign_in(other)
+        caplog.set_level(logging.INFO)
+
+        async with api_client(app, token=token) as api:
+            deleted = await api.post("/auth/delete", json={"handle": "@Sample"})
+            assert deleted.status_code == 200 and deleted.json() == {"ok": True}
+            assert deleted.headers["cache-control"] == "no-store"
+            cleared = [h for h in deleted.headers.get_list("set-cookie") if h.startswith(session_cookie_name() + "=")]
+            assert len(cleared) == 1 and ("Max-Age=0" in cleared[0] or "expires=" in cleared[0].lower())
+
+            # the old cookie is nobody now: a guest on the page that says who is asking ...
+            assert (await api.get("/auth/me")).json()["user"] is None
+            # ... and 401 on a write, and on a second deletion
+            assert (await api.post(f"/books/{public_of_owner.id}/visibility", json={"visibility": "private"})).status_code == 401
+            assert (await api.post("/auth/delete", json={"handle": "sample"})).status_code == 401
+        async with api_client(app, token=second_token) as api:  # the other browser of the same person
+            assert (await api.get("/auth/me")).json()["user"] is None
+
+        assert await User.get(me.id) is None and await Session.find(Session.user_id == str(me.id)).count() == 0
+        for book, edition, _ in mine:
+            assert await _rows_of(book, edition) == NOTHING
+        assert not any((tmp_path / "storage" / "pdfs").glob(f"{mine[0][0].pdf_hash}*"))
+        # nobody else lost anything
+        assert await _rows_of(theirs[0], theirs[1]) == EVERYTHING
+        assert (tmp_path / "storage" / "pdfs" / f"{theirs[0].pdf_hash}.pdf").is_file()
+        assert await User.get(other.id) is not None and await User.get(site_owner.id) is not None
+        assert await Session.find(Session.user_id == str(other.id)).count() == 1
+        async with api_client(app, token=other_token) as api:
+            assert (await api.get("/auth/me")).json()["user"]["handle"] == "other"
+
+        # the log names the person by id only
+        text = "\n".join(record.getMessage() for record in caplog.records)
+        assert str(me.id) in text
+        for private in (me.email, me.handle, me.name, "other@example.test", token):
+            assert private not in text
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_wrong_handle_deletes_nothing(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import Session, User
+        from app.main import app
+
+        me = await make_user("member")
+        book, edition, _ = await _full_book(me)
+        token = await sign_in(me)
+        async with api_client(app, token=token) as api:
+            for body in ({"handle": "other"}, {"handle": ""}, {"handle": "sampl"}, {"handle": "SAMPLE "[:-1] + "x"}):
+                refused = await api.post("/auth/delete", json=body)
+                assert refused.status_code == 422 and refused.json() == {"detail": SENTENCE}, body
+            assert (await api.post("/auth/delete", json={})).status_code == 422  # no handle sent
+            assert (await api.post("/auth/delete", json={"handle": "sample", "extra": 1})).status_code == 422
+            assert (await api.get("/auth/me")).json()["user"]["handle"] == "sample"
+        assert await User.get(me.id) is not None and await Session.find(Session.user_id == str(me.id)).count() == 1
+        assert await _rows_of(book, edition) == EVERYTHING
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_guest_and_a_missing_origin_delete_nothing(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import User
+        from app.main import app
+
+        me = await make_user("member")
+        book, edition, _ = await _full_book(me)
+        token = await sign_in(me)
+        async with api_client(app) as guest:
+            refused = await guest.post("/auth/delete", json={"handle": "sample"})
+            assert refused.status_code == 401 and refused.json() == {"detail": "Sign in first."}
+        async with api_client(app, token=token, origin=None) as api:  # no bypass of the Origin check
+            assert (await api.post("/auth/delete", json={"handle": "sample"})).status_code == 403
+        async with api_client(app, token=token, origin="http://evil.example") as api:
+            assert (await api.post("/api/auth/delete", json={"handle": "sample"})).status_code == 403
+        assert await User.get(me.id) is not None and await _rows_of(book, edition) == EVERYTHING
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_owner_account_cannot_be_deleted_here(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import Session, User
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        book, edition, _ = await _full_book(site_owner)
+        token = await sign_in(site_owner)
+        async with api_client(app, token=token) as api:
+            for body in ({"handle": "sample_owner"}, {"handle": "wrong"}):  # the role is checked before the handle
+                refused = await api.post("/auth/delete", json=body)
+                assert refused.status_code == 409 and refused.json() == {"detail": "The owner account can't be deleted here."}
+            assert (await api.get("/auth/me")).json()["user"]["handle"] == "sample_owner"
+        assert await User.get(site_owner.id) is not None and await Session.find(Session.user_id == str(site_owner.id)).count() == 1
+        assert await _rows_of(book, edition) == EVERYTHING
+
+        # a stored owner whose address no longer matches is a member for access, but the stored role still protects
+        stale = await make_user("owner", email="old-owner@example.test", handle="old_owner")
+        async with api_client(app, token=await sign_in(stale)) as api:
+            refused = await api.post("/auth/delete", json={"handle": "old_owner"})
+            assert refused.status_code == 409
+        assert await User.get(stale.id) is not None
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_another_persons_copy_of_the_pdf_survives(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        first = await make_user("member")
+        second = await make_user("member", email="other@example.test", handle="other")
+        shared = "ab" * 32
+        one = await _full_book(first, title="one", pdf_hash=shared)
+        two = await _full_book(second, title="two", pdf_hash=shared)
+        assert one[0].pdf_path == two[0].pdf_path
+        file = tmp_path / "storage" / "pdfs" / f"{shared}.pdf"
+        assert file.is_file()
+
+        async with api_client(app, token=await sign_in(first)) as api:
+            assert (await api.post("/auth/delete", json={"handle": "sample"})).status_code == 200
+        assert file.is_file()  # the other book still has it
+        async with api_client(app, token=await sign_in(second)) as api:
+            info = await api.get(f"/books/{two[0].id}/pdf/info")
+            assert info.status_code == 200 and info.json()["total_pages"] == 1
+            assert (await api.post("/auth/delete", json={"handle": "other"})).status_code == 200
+        assert not file.exists()  # the last book that held it is gone
+        assert not any((tmp_path / "storage" / "pdfs").iterdir())
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_deleting_a_book_leaves_the_file_of_a_book_with_the_same_pdf_even_for_the_same_person(monkeypatch, tmp_path):
+    """The rule is about the hash, not about who holds it: another row with this hash keeps the file."""
+
+    async def scenario():
+        from app.deletion import delete_book
+        from app.documents import LibraryBook
+
+        site_owner = await make_user("owner")
+        member = await make_user("member")
+        shared = "cd" * 32
+        mine = await _insert_book(member, "public", pdf_hash=shared, with_pdf=True)
+        ownerless = await _insert_book(None, "public", pdf_hash=shared)
+        file = tmp_path / "storage" / "pdfs" / f"{shared}.pdf"
+        await delete_book(mine)
+        assert file.is_file() and await LibraryBook.get(ownerless.id) is not None
+        await delete_book(ownerless)
+        assert not file.exists()
+        assert site_owner is not None
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_pdf_path_outside_the_pdf_folder_is_never_removed(monkeypatch, tmp_path):
+    async def scenario():
+        from app.deletion import delete_book
+
+        member = await make_user("member")
+        elsewhere = tmp_path / "somewhere-else.pdf"
+        elsewhere.write_bytes(b"%PDF-1.4")
+        book = await _insert_book(member, "public")
+        book.pdf_path = str(elsewhere)
+        await book.save()
+        await delete_book(book)
+        assert elsewhere.is_file()
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_deleting_a_book_asks_its_active_jobs_to_stop_first(monkeypatch, tmp_path):
+    async def scenario():
+        from datetime import timedelta
+
+        from app import deletion
+        from app.documents import GenerationJob, utcnow
+
+        member = await make_user("member")
+        book, edition, _ = await _full_book(member)
+        queued = GenerationJob(kind="generate", book_id=str(book.id), edition_id=str(edition.id), status="queued")
+        running = GenerationJob(
+            kind="generate", book_id=str(book.id), edition_id=str(edition.id), status="running", lease_owner="r:1",
+            lease_expires_at=utcnow() + timedelta(minutes=5),
+        )
+        finished = GenerationJob(kind="generate", book_id=str(book.id), edition_id=str(edition.id), status="succeeded")
+        for job in (queued, running, finished):
+            await job.insert()
+
+        seen = {}
+        real_stop = deletion.stop_jobs
+
+        async def spy(target):
+            await real_stop(target)
+            seen["queued"] = await GenerationJob.get(queued.id)
+            seen["running"] = await GenerationJob.get(running.id)
+            seen["finished"] = await GenerationJob.get(finished.id)
+            seen["pages"] = await _rows_of(book, edition)  # nothing is removed before the jobs were asked to stop
+
+        monkeypatch.setattr(deletion, "stop_jobs", spy)
+        await deletion.delete_book(book)
+
+        # the same mechanism as POST /editions/{id}/cancel: the flag the runner's heartbeat watches, and a queued job ends
+        assert (seen["queued"].cancel_requested, seen["queued"].status) == (True, "cancelled") and seen["queued"].finished_at is not None
+        assert (seen["running"].cancel_requested, seen["running"].status) == (True, "running")
+        assert (seen["finished"].cancel_requested, seen["finished"].status) == (False, "succeeded")
+        assert seen["pages"]["pages"] == 2 and seen["pages"]["book"] == 1
+        assert await _rows_of(book, edition) == NOTHING
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_row_written_after_the_first_sweep_of_a_book_deletion_is_removed_too(monkeypatch, tmp_path):
+    async def scenario():
+        from app import deletion
+        from app.documents import BookSource, BookUnderstanding, EditionArtifact, EditionPage, GenerationJob
+
+        member = await make_user("member")
+        book, edition, _ = await _full_book(member)
+        real = deletion._delete_dependents
+        calls = []
+
+        async def late_write_after_the_first_sweep(book_id, *rest):
+            found = await real(book_id, *rest)
+            calls.append(book_id)
+            if len(calls) == 1:
+                # a job that ends in the middle of the deletion: its guard still sees the book row, so its rows land now
+                await BookSource(book_id=book_id, parser="late", content_hash="late").insert()
+                await BookUnderstanding(book_id=book_id, version=2, understanding={}, edition_id=str(edition.id)).insert()
+                await GenerationJob(kind="parse", book_id=book_id, status="running").insert()
+                # a running generate job's late page and artifact: the edition row is already gone, the ids are not
+                await EditionPage(edition_id=str(edition.id), page_number=99, section_id="s1", status="accepted", svg="<svg/>").insert()
+                await EditionArtifact(
+                    edition_id=str(edition.id), kind="plan", schema_id="s", content={}, content_hash="late", receipt={}
+                ).insert()
+            return found
+
+        monkeypatch.setattr(deletion, "_delete_dependents", late_write_after_the_first_sweep)
+        await deletion.delete_book(book)
+
+        assert await _rows_of(book, edition) == NOTHING  # the late source, understanding, job, page and artifact went with the book
+        assert len(calls) == 2
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_deleting_an_account_with_no_books_or_a_half_deleted_book_still_works(monkeypatch, tmp_path):
+    async def scenario():
+        from app.deletion import delete_account
+        from app.documents import EditionPage, GenerationJob, User
+
+        bare = await make_user("member")
+        assert await delete_account(bare) == {"books": 0, "sessions": 0}
+        assert await User.get(bare.id) is None
+
+        # a deletion that stopped half way (the jobs and the pages are already gone, the book is not) can be run again
+        member = await make_user("member", email="other@example.test", handle="other")
+        book, edition, _ = await _full_book(member)
+        await GenerationJob.get_motor_collection().delete_many({"book_id": str(book.id)})
+        await EditionPage.get_motor_collection().delete_many({"edition_id": str(edition.id)})
+        await sign_in(member)
+        assert await delete_account(member) == {"books": 1, "sessions": 1}
+        assert await _rows_of(book, edition) == NOTHING and await User.get(member.id) is None
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_job_of_a_deleted_book_ends_quietly(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import BookUnderstanding, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook
+        from app.jobs.runner import claim_job, execute
+
+        member = await make_user("member")
+
+        async def finished(job_id):
+            job = await GenerationJob.get(job_id)
+            assert (job.status, job.message, job.error) == ("cancelled", "The book was deleted.", None)
+            assert job.finished_at is not None and job.lease_owner is None
+            assert [(event.stage, event.message) for event in job.events][-1] == ("cancelled", "The book was deleted.")
+
+        # a generate job whose edition was deleted
+        book = await _insert_book(member, "public")
+        edition = Edition(book_id=str(book.id), status="queued")
+        await edition.insert()
+        job = GenerationJob(kind="generate", book_id=str(book.id), edition_id=str(edition.id))
+        await job.insert()
+        await edition.delete()
+        await execute(await claim_job())
+        await finished(job.id)
+
+        # a generate job whose book was deleted (the edition may still be there)
+        book2 = await _insert_book(member, "public")
+        edition2 = Edition(book_id=str(book2.id), status="queued")
+        await edition2.insert()
+        job2 = GenerationJob(kind="generate", book_id=str(book2.id), edition_id=str(edition2.id))
+        await job2.insert()
+        await book2.delete()
+        await execute(await claim_job())
+        await finished(job2.id)
+        assert (await Edition.get(edition2.id)).status == "queued"  # the runner touched nothing of it
+
+        # a parse job whose book was deleted
+        book3 = await _insert_book(member, "public")
+        job3 = GenerationJob(kind="parse", book_id=str(book3.id))
+        await job3.insert()
+        await book3.delete()
+        await execute(await claim_job())
+        await finished(job3.id)
+
+        assert await EditionPage.find_all().count() == 0
+        assert await EditionArtifact.find_all().count() == 0 and await BookUnderstanding.find_all().count() == 0
+        assert await LibraryBook.find(LibraryBook.id == book.id).count() == 1  # the book that stayed is untouched
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_job_whose_row_was_deleted_with_its_book_does_not_come_back(monkeypatch, tmp_path):
+    """The runner finishing a job that no longer has a row writes nothing and raises nothing."""
+
+    async def scenario():
+        from app.documents import Edition, GenerationJob
+        from app.jobs.runner import claim_job, execute
+
+        member = await make_user("member")
+        book = await _insert_book(member, "public")
+        edition = Edition(book_id=str(book.id), status="queued")
+        await edition.insert()
+        job = GenerationJob(kind="generate", book_id=str(book.id), edition_id=str(edition.id))
+        await job.insert()
+        claimed = await claim_job()
+        assert claimed is not None
+        await GenerationJob.get_motor_collection().delete_one({"_id": job.id})
+        await edition.delete()
+        await book.delete()
+        await execute(claimed)
+        assert await GenerationJob.find_all().count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+# --- a job that is running when the account is deleted must not bring anything back ---
+
+
+async def _nothing_of_the_book_is_left(book_id: str) -> None:
+    from app.documents import (
+        BookSource,
+        BookUnderstanding,
+        Edition,
+        EditionArtifact,
+        EditionPage,
+        LibraryBook,
+    )
+
+    assert await LibraryBook.find_all().count() == 0
+    for model in (BookSource, Edition, EditionPage, EditionArtifact, BookUnderstanding):
+        assert await model.find_all().count() == 0, model.__name__
+
+
+@needs_mongo
+def test_a_parse_job_running_while_the_account_is_deleted_does_not_bring_the_book_back(monkeypatch, tmp_path):
+    async def scenario():
+        import asyncio
+        import hashlib
+        import shutil
+
+        import test_generate_journey as journey
+        from app import deletion
+        from app.documents import GenerationJob, LibraryBook
+        from app.jobs import parse
+        from app.jobs.runner import claim_job, execute
+        from app.main import app
+        from app.settings import get_settings
+
+        member = await make_user("member")
+        source = tmp_path / "book.pdf"
+        journey._make_three_chapter_pdf(source)
+        pdf_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+        target = get_settings().pdf_dir / f"{pdf_hash}.pdf"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(source, target)
+        book = LibraryBook(title="Book", pdf_hash=pdf_hash, pdf_path=str(target), status="uploaded", owner_id=str(member.id), visibility="public")
+        await book.insert()
+        await GenerationJob(kind="parse", book_id=str(book.id), message="Waiting").insert()
+
+        loop = asyncio.get_running_loop()
+        real_parse = parse.parse_pdf
+
+        def parse_while_the_person_leaves(path):
+            result = real_parse(path)  # the PDF is read; then, before the answer is stored, the account is deleted
+            asyncio.run_coroutine_threadsafe(deletion.delete_account(member), loop).result(timeout=30)
+            return result
+
+        monkeypatch.setattr(parse, "parse_pdf", parse_while_the_person_leaves)
+        await execute(await claim_job())  # no exception
+
+        await _nothing_of_the_book_is_left(str(book.id))
+        assert await GenerationJob.find_all().count() == 0
+        async with api_client(app) as guest:
+            assert (await guest.get("/books", params={"scope": "public"})).json() == []
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+def _journey_job_that_loses_its_book(monkeypatch, tmp_path, *, goal: str, outcome: str):
+    """The owner's book is generated; during the first worker call of `goal` the owner's account is deleted. `outcome` is
+    what that call then answers: "real" (the worker's own answer) or "cancelled" (what a lost lease gives)."""
+    import test_generate_journey as journey
+
+    async def scenario(api, worker, book):
+        from app import deletion
+        from app.documents import GenerationJob, User
+        from app.jobs import generate
+        from app.jobs.runner import claim_job, execute
+        from app.worker_client import WorkerOutcome
+
+        real_run_goal = generate.run_goal
+        state = {"fired": False}
+
+        async def run_goal(goal_type, *args, **kwargs):
+            answer = await real_run_goal(goal_type, *args, **kwargs)
+            if goal_type == goal and not state["fired"]:
+                state["fired"] = True
+                await deletion.delete_account(await User.find_one(User.email == "owner@example.test"))
+                if outcome == "cancelled":
+                    return WorkerOutcome(state="CANCELLED", result=None, error=None, trace=answer.trace)
+            return answer
+
+        monkeypatch.setattr(generate, "run_goal", run_goal)
+        started = await api.post(f"/books/{book['id']}/editions")
+        assert started.status_code == 200
+        await execute(await claim_job())  # no exception
+        assert state["fired"]
+        await _nothing_of_the_book_is_left(book["id"])
+        assert await GenerationJob.find_all().count() == 0
+
+    journey._run(tmp_path, monkeypatch, scenario)
+
+
+@needs_mongo
+def test_a_generate_job_that_loses_its_book_in_the_understanding_writes_nothing(monkeypatch, tmp_path):
+    _journey_job_that_loses_its_book(monkeypatch, tmp_path, goal="BOOK_UNDERSTANDING", outcome="real")
+
+
+@needs_mongo
+def test_a_generate_job_that_loses_its_book_while_a_page_is_drawn_writes_nothing(monkeypatch, tmp_path):
+    _journey_job_that_loses_its_book(monkeypatch, tmp_path, goal="MANGA_PAGE", outcome="real")
+
+
+@needs_mongo
+def test_a_page_whose_call_is_cancelled_by_the_deletion_does_not_come_back(monkeypatch, tmp_path):
+    _journey_job_that_loses_its_book(monkeypatch, tmp_path, goal="MANGA_PAGE", outcome="cancelled")
+
+
+@needs_mongo
+def test_the_runner_sweeps_what_a_late_write_left_behind(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import (
+            BookSource,
+            BookUnderstanding,
+            Edition,
+            EditionArtifact,
+            EditionPage,
+            GenerationJob,
+            LibraryBook,
+        )
+        from app.jobs.runner import claim_job, execute
+
+        member = await make_user("member")
+        kept, kept_edition, _ = await _full_book(member, title="kept")
+        gone = await _insert_book(member, "public", title="gone")
+        gone_edition = Edition(book_id=str(gone.id), status="queued")
+        await gone_edition.insert()
+        # rows a late write left for a book and an edition that are no longer there
+        await BookSource(book_id=str(gone.id), parser="test", content_hash="c").insert()
+        await EditionPage(edition_id=str(gone_edition.id), page_number=1, section_id="s1").insert()
+        await EditionArtifact(edition_id=str(gone_edition.id), kind="plan", schema_id="s", content={}, content_hash="h", receipt={}).insert()
+        await BookUnderstanding(book_id=str(gone.id), version=1, understanding={}, edition_id=str(gone_edition.id)).insert()
+        job = GenerationJob(kind="generate", book_id=str(gone.id), edition_id=str(gone_edition.id))
+        await job.insert()
+        await gone_edition.delete()
+        await gone.delete()
+        # the book that stays is not touched by the sweep
+        before = await _rows_of(kept, kept_edition)
+
+        await execute(await claim_job())
+        assert (await GenerationJob.get(job.id)).status == "cancelled"
+        for model in (BookSource, EditionPage, EditionArtifact):
+            assert await model.find({"$or": [{"book_id": str(gone.id)}, {"edition_id": str(gone_edition.id)}]}).count() == 0, model
+        assert await BookUnderstanding.find({"book_id": str(gone.id)}).count() == 0
+        assert await LibraryBook.find(LibraryBook.id == kept.id).count() == 1
+        assert await _rows_of(kept, kept_edition) == before == EVERYTHING
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+SAMPLE_SENTENCE = "This account holds the site's sample book, so it can't be deleted here."
+
+
+async def _install_sample_as_owner(app) -> dict:
+    from helpers import owner_client
+
+    async with await owner_client(app) as api:
+        installed = await api.post("/samples/andersen")
+        assert installed.status_code == 200
+        return installed.json()
+
+
+def _the_address_moves_on(monkeypatch):
+    """The owner address changes and the API restarts: the settings are read again."""
+    from app.settings import get_settings
+
+    monkeypatch.setenv("OWNER_EMAIL", "new-owner@example.test")
+    get_settings.cache_clear()
+
+
+async def _the_old_owner_signs_in_again(user) -> None:
+    """What the next sign-in does to the old row: the stored role follows the address and drops to member."""
+    from app.documents import User
+
+    await User.get_motor_collection().update_one({"_id": user.id}, {"$set": {"role": "member"}})
+
+
+@needs_mongo
+def test_a_member_who_owns_the_installed_sample_cannot_delete_the_account(monkeypatch, tmp_path):
+    """Final review I-1: after an owner-address change the old row is a member that still owns the sample."""
+
+    async def scenario():
+        from app.documents import Edition, LibraryBook, User
+        from app.main import app
+
+        ids = await _install_sample_as_owner(app)
+        old_owner = await User.find_one(User.email == OWNER)
+        private = await _insert_book(old_owner, "private", title="a private book of the old owner")
+        _the_address_moves_on(monkeypatch)
+        await _the_old_owner_signs_in_again(old_owner)
+        old_owner = await User.get(old_owner.id)
+        assert old_owner.role == "member"
+
+        async with api_client(app, token=await sign_in(old_owner)) as api:
+            me = (await api.get("/auth/me")).json()
+            assert me["user"]["role"] == "member" and me["can_make"] is False
+            assert me["can_delete"] is False  # the control is not shown either
+            refused = await api.post("/auth/delete", json={"handle": "sample_owner"})
+            assert refused.status_code == 409 and refused.json() == {"detail": SAMPLE_SENTENCE}
+            # the guard comes before the handle check, as the owner-account one does
+            assert (await api.post("/auth/delete", json={"handle": "wrong"})).status_code == 409
+        assert await User.get(old_owner.id) is not None
+        assert await LibraryBook.get(ids["book_id"]) is not None and await LibraryBook.get(private.id) is not None
+        assert await Edition.get(ids["edition_id"]) is not None
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_sample_guard_is_for_the_sample_copy_only(monkeypatch, tmp_path):
+    """An ordinary member is not refused, with books of their own, or with their own upload of the sample's PDF."""
+
+    async def scenario():
+        from app.documents import LibraryBook, User
+        from app.main import app
+        from app.samples import sample_info
+
+        ids = await _install_sample_as_owner(app)
+        sample_hash = sample_info("andersen").pdf_hash
+        reader = await make_user("member")
+        own_copy = await _insert_book(reader, "private", title="my own upload of the same PDF", pdf_hash=sample_hash)
+        async with api_client(app, token=await sign_in(reader)) as api:
+            assert (await api.get("/auth/me")).json()["can_delete"] is True
+            deleted = await api.post("/auth/delete", json={"handle": "sample"})
+            assert deleted.status_code == 200 and deleted.json() == {"ok": True}
+        assert await User.get(reader.id) is None and await LibraryBook.get(own_copy.id) is None
+        assert await LibraryBook.get(ids["book_id"]) is not None  # the sample is untouched
+
+    _run(monkeypatch, tmp_path, scenario)

@@ -1,0 +1,397 @@
+"""The step 2 migration: the books that exist before accounts go to the owner (v0.4 step 2, task 13).
+
+Old-style data is made with raw inserts (no `owner_id`, no `visibility`) and the old unique index on `pdf_hash` is
+made by hand. Every test uses a throwaway database with a random name that is dropped at the end; the migration is
+never pointed at any other database.
+
+Needs a MongoDB at $TEST_MONGODB_URL; skipped if none is reachable.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+import pytest
+from pymongo import MongoClient
+
+from helpers import run_scenario
+from test_preflight import MONGO_URL, _env, needs_mongo
+
+OWNER = "owner@example.test"
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+
+
+def _run(monkeypatch, tmp_path, scenario, **env):
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_migrate", **{"OWNER_EMAIL": OWNER, **env})
+
+
+def _sample_hash() -> str:
+    from app.samples import sample_hashes
+
+    return sorted(sample_hashes())[0]
+
+
+def _old_book(title: str, pdf_hash: str) -> dict:
+    """A book as the v0.3 code stored it: no owner_id, no visibility."""
+    return {
+        "title": title, "author": "", "original_filename": f"{title}.pdf", "pdf_hash": pdf_hash,
+        "pdf_path": f"/old/{pdf_hash}.pdf", "status": "parsed", "error": None, "page_count": 3, "word_count": 90,
+        "section_count": 1, "parser": "test", "parse_job_id": None, "created_at": NOW, "updated_at": NOW,
+    }  # fmt: skip
+
+
+async def _old_world() -> list[dict]:
+    """Three old books (one of them the sample) and the old unique index on the PDF hash."""
+    from app.documents import LibraryBook
+
+    books = LibraryBook.get_motor_collection()
+    await books.create_index([("pdf_hash", 1)], unique=True, name="pdf_hash_1")
+    docs = [_old_book("sample", _sample_hash()), _old_book("mine", "aa" * 32), _old_book("another", "bb" * 32)]
+    await books.insert_many(docs)
+    return docs
+
+
+async def _snapshot() -> dict:
+    """Everything in the database: the names of the collections, every document and every index."""
+    from app.documents import LibraryBook
+
+    database = LibraryBook.get_motor_collection().database
+    out = {}
+    for name in sorted(await database.list_collection_names()):
+        collection = database[name]
+        out[name] = (await collection.find({}).sort("_id", 1).to_list(None), sorted((await collection.index_information()).keys()))
+    return out
+
+
+async def _lock_rows() -> list[dict]:
+    from app.documents import LibraryBook
+
+    return await LibraryBook.get_motor_collection().database["migration_locks"].find({}).to_list(None)
+
+
+@needs_mongo
+def test_dry_run_writes_nothing(monkeypatch, tmp_path):
+    async def scenario():
+        from app import migrate
+
+        await _old_world()
+        before = await _snapshot()
+        counts = await migrate.step2(apply=False)
+        assert counts == {
+            "owner_user": "created", "books_given_owner": 3, "books_made_private": 2, "books_left_public": 1,
+            "old_index_dropped": True,  # in a dry run: "would be"
+        }  # fmt: skip
+        assert await _snapshot() == before  # no user, no book changed, no index dropped, no lock collection
+        assert "migration_locks" not in before and await _lock_rows() == []
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_dry_run_takes_no_lock_and_ignores_one(monkeypatch, tmp_path):
+    async def scenario():
+        from app import migrate
+        from app.documents import LibraryBook
+
+        await _old_world()
+        await LibraryBook.get_motor_collection().database["migration_locks"].insert_one({"_id": "step2"})
+        counts = await migrate.step2(apply=False)
+        assert counts["books_given_owner"] == 3
+        assert [row["_id"] for row in await _lock_rows()] == ["step2"]  # the other run's lock is still there
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_apply_gives_every_book_to_the_owner_and_hides_all_but_the_sample(monkeypatch, tmp_path):
+    async def scenario():
+        from app import migrate
+        from app.access import is_private, is_site_owner, owns
+        from app.documents import LibraryBook, User
+
+        await _old_world()
+        counts = await migrate.step2(apply=True)
+        assert counts == {
+            "owner_user": "created", "books_given_owner": 3, "books_made_private": 2, "books_left_public": 1,
+            "old_index_dropped": True,
+        }  # fmt: skip
+
+        users = await User.find_all().to_list()
+        assert len(users) == 1
+        user = users[0]
+        assert (user.email, user.role, user.google_sub, user.handle, user.welcomed) == (OWNER, "owner", None, "reader", False)
+        assert is_site_owner(user)
+
+        books = {book.title: book for book in await LibraryBook.find_all().to_list()}
+        assert {title: book.owner_id for title, book in books.items()} == dict.fromkeys(books, str(user.id))
+        assert all(isinstance(book.owner_id, str) for book in books.values())
+        assert {title: book.visibility for title, book in books.items()} == {"sample": "public", "mine": "private", "another": "private"}
+        assert not is_private(books["sample"]) and is_private(books["mine"]) and is_private(books["another"])
+        assert all(owns(book, user) for book in books.values())
+        assert await _lock_rows() == []  # the lock is removed at the end
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_owner_row_is_never_made_from_the_email(monkeypatch, tmp_path):
+    async def scenario():
+        from app import migrate
+        from app.documents import User
+
+        await _old_world()
+        await migrate.step2(apply=True)
+        user = await User.find_one(User.email == OWNER)
+        assert user.handle == "reader" and "owner" not in user.handle and user.name == ""
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_owner_handle_is_a_free_one_when_reader_is_taken(monkeypatch, tmp_path):
+    async def scenario():
+        from app import migrate
+        from app.documents import User
+        from helpers import make_user
+
+        await make_user("member", handle="reader")
+        await migrate.step2(apply=True)
+        owner = await User.find_one(User.email == OWNER)
+        assert owner.handle != "reader" and owner.handle.startswith("reader") and 3 <= len(owner.handle) <= 20
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_apply_drops_the_old_index_so_two_people_can_hold_one_pdf(monkeypatch, tmp_path):
+    async def scenario():
+        from pymongo.errors import DuplicateKeyError
+
+        from app import migrate
+        from app.documents import LibraryBook, User
+        from helpers import make_user
+
+        docs = await _old_world()
+        books = LibraryBook.get_motor_collection()
+        await make_user("member")
+        member = await User.find_one(User.email == "reader@example.test")
+        copy = {**_old_book("copy", docs[1]["pdf_hash"]), "owner_id": str(member.id), "visibility": "public"}
+        with pytest.raises(DuplicateKeyError):  # before: the index lets one PDF in once
+            await books.insert_one(dict(copy))
+
+        counts = await migrate.step2(apply=True)
+        assert counts["old_index_dropped"] is True and "pdf_hash_1" not in await books.index_information()
+        await books.insert_one(dict(copy))  # after: another person may hold the same PDF
+        assert await LibraryBook.find(LibraryBook.pdf_hash == docs[1]["pdf_hash"]).count() == 2
+        with pytest.raises(DuplicateKeyError):  # but one person still holds it once
+            await books.insert_one({**copy, "title": "twice"})
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_apply_twice_is_the_same_as_once(monkeypatch, tmp_path):
+    async def scenario():
+        from app import migrate
+
+        await _old_world()
+        await migrate.step2(apply=True)
+        once = await _snapshot()
+        again = await migrate.step2(apply=True)
+        assert again == {
+            "owner_user": "exists", "books_given_owner": 0, "books_made_private": 0, "books_left_public": 0,
+            "old_index_dropped": False,
+        }  # fmt: skip
+        assert await _snapshot() == once
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_an_existing_owner_row_gets_the_books_and_keeps_its_role(monkeypatch, tmp_path):
+    async def scenario():
+        from app import migrate
+        from app.documents import LibraryBook, User
+        from helpers import make_user
+
+        await _old_world()
+        row = await make_user("member", email=OWNER, handle="kept", google_sub="sub-owner")  # stored role is left alone
+        counts = await migrate.step2(apply=True)
+        assert counts["owner_user"] == "exists"
+        after = await User.get(row.id)
+        assert (after.role, after.handle, after.google_sub, after.name) == ("member", "kept", "sub-owner", row.name)
+        assert await User.find_all().count() == 1
+        assert {book.owner_id for book in await LibraryBook.find_all().to_list()} == {str(row.id)}
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_books_that_already_have_an_owner_are_not_touched(monkeypatch, tmp_path):
+    async def scenario():
+        from app import migrate
+        from app.documents import LibraryBook
+        from helpers import make_user
+
+        await _old_world()
+        member = await make_user("member")
+        books = LibraryBook.get_motor_collection()
+        kept = {**_old_book("theirs", "cc" * 32), "owner_id": str(member.id), "visibility": "public"}
+        await books.insert_one(kept)
+        counts = await migrate.step2(apply=True)
+        assert counts["books_given_owner"] == 3
+        theirs = await LibraryBook.find_one(LibraryBook.title == "theirs")
+        assert (theirs.owner_id, theirs.visibility) == (str(member.id), "public")
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_owner_row_is_claimed_at_first_sign_in(monkeypatch, tmp_path):
+    async def scenario():
+        from app import migrate
+        from app.access import books_for, owns
+        from app.accounts import person_from_google
+        from app.documents import LibraryBook, User
+        from app.google import GoogleClaims
+
+        await _old_world()
+        await migrate.step2(apply=True)
+        made = await User.find_one(User.email == OWNER)
+        claims = GoogleClaims(sub="sub-owner", email="Owner@Example.Test", email_verified=True, name="The Owner", picture=None)
+        result = await person_from_google(claims, NOW)
+        assert result.outcome == "ok" and result.user.id == made.id  # the same person: the books are theirs
+        assert await User.find_all().count() == 1
+        signed_in = await User.get(made.id)
+        assert (signed_in.google_sub, signed_in.role, signed_in.handle) == ("sub-owner", "owner", "reader")
+        books = await LibraryBook.find_all().to_list()
+        assert len(books) == 3 and all(owns(book, signed_in) for book in books)
+        assert len(await books_for(signed_in, "mine")) == 3
+        assert [book.title for book in await books_for(None, "public")] == ["sample"]  # a guest sees the sample only
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_lock_is_removed_when_the_run_fails(monkeypatch, tmp_path):
+    async def scenario():
+        from app import migrate
+        from app.documents import LibraryBook
+
+        await _old_world()
+
+        class Boom(RuntimeError):
+            pass
+
+        async def broken(*args, **kwargs):
+            assert [row["_id"] for row in await _lock_rows()] == ["step2"]  # held while the run works
+            raise Boom("the database went away")
+
+        monkeypatch.setattr(migrate, "_apply", broken)
+        with pytest.raises(Boom):
+            await migrate.step2(apply=True)
+        assert await _lock_rows() == []
+        assert await LibraryBook.find({"owner_id": None}).count() == 3
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_run_that_holds_the_lock_stops_a_second_apply(monkeypatch, tmp_path):
+    async def scenario():
+        from app import migrate
+        from app.documents import LibraryBook, User
+
+        await _old_world()
+        await LibraryBook.get_motor_collection().database["migration_locks"].insert_one({"_id": "step2"})
+        before = await _snapshot()
+        with pytest.raises(migrate.Refused, match="lock"):
+            await migrate.step2(apply=True)
+        assert await _snapshot() == before  # nothing written, and the other run's lock is not removed
+        assert await User.find_all().count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+# --- the command line: main(argv) runs its own event loop, so these tests do not run inside one ---
+
+
+def _command_env(monkeypatch, tmp_path, **extra):
+    name = f"ps_migrate_{uuid.uuid4().hex[:8]}"
+    _env(monkeypatch, tmp_path, name, **extra)
+    return name
+
+
+@needs_mongo
+def test_refuses_without_an_owner_email(monkeypatch, tmp_path, capsys):
+    from app import migrate
+
+    name = _command_env(monkeypatch, tmp_path, OWNER_EMAIL="")
+    client = MongoClient(MONGO_URL)
+    try:
+        for argv in (["step2"], ["step2", "--apply"]):
+            assert migrate.main(argv) == 2
+            captured = capsys.readouterr()
+            assert captured.out == "" and len(captured.err.strip().splitlines()) == 1 and "OWNER_EMAIL" in captured.err
+        assert name not in client.list_database_names()  # it did not even connect to write
+    finally:
+        client.drop_database(name)
+        client.close()
+        _forget_settings()
+
+
+@needs_mongo
+def test_refuses_while_another_run_holds_the_lock(monkeypatch, tmp_path, capsys):
+    from app import migrate
+
+    name = _command_env(monkeypatch, tmp_path, OWNER_EMAIL=OWNER)
+    client = MongoClient(MONGO_URL)
+    try:
+        database = client[name]
+        database["library_books"].insert_one(_old_book("mine", "aa" * 32))
+        database["migration_locks"].insert_one({"_id": "step2"})
+        assert migrate.main(["step2", "--apply"]) == 2
+        captured = capsys.readouterr()
+        assert captured.out == "" and len(captured.err.strip().splitlines()) == 1 and "lock" in captured.err
+        assert database["library_books"].find_one({"title": "mine"}).get("owner_id") is None
+        assert database["users"].count_documents({}) == 0
+        assert database["migration_locks"].count_documents({"_id": "step2"}) == 1  # not ours: left alone
+    finally:
+        client.drop_database(name)
+        client.close()
+        _forget_settings()
+
+
+@needs_mongo
+def test_the_command_prints_the_counts_as_lines(monkeypatch, tmp_path, capsys):
+    from app import migrate
+
+    name = _command_env(monkeypatch, tmp_path, OWNER_EMAIL=OWNER)
+    client = MongoClient(MONGO_URL)
+    try:
+        database = client[name]
+        database["library_books"].insert_many([_old_book("sample", _sample_hash()), _old_book("mine", "aa" * 32)])
+        assert migrate.main(["step2"]) == 0  # a dry run
+        lines = capsys.readouterr().out.strip().splitlines()
+        assert lines == [
+            "owner_user: created", "books_given_owner: 2", "books_made_private: 1", "books_left_public: 1", "old_index_dropped: False",
+        ]
+        assert database["users"].count_documents({}) == 0 and database["migration_locks"].count_documents({}) == 0
+        assert migrate.main(["step2", "--apply"]) == 0
+        assert capsys.readouterr().out.strip().splitlines() == lines
+        assert database["users"].count_documents({"email": OWNER}) == 1 and database["migration_locks"].count_documents({}) == 0
+        assert migrate.main(["step2", "--apply"]) == 0
+        assert capsys.readouterr().out.strip().splitlines()[:2] == ["owner_user: exists", "books_given_owner: 0"]
+    finally:
+        client.drop_database(name)
+        client.close()
+        _forget_settings()
+
+
+def _forget_settings():
+    from app import db as db_module
+    from app.settings import get_settings
+
+    get_settings.cache_clear()
+    db_module.close_db()

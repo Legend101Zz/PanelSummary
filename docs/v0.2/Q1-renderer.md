@@ -17,7 +17,7 @@ New names in the closed vocabulary. Each one is drawn by code in the black-and-w
 - A place that the writer stood in `abstract`, `void`, `country_road` or `meadow` but named a foundry, a dust heap or Paradise is drawn as it.
 - `apps/agent-worker/src/goals/vocabulary.ts` is built from the renderer contracts: no change was needed, and a new test (`vocabulary-sync.test.ts`) fails if the lists differ. One line was added to each of the two SKILL.md files. Versions: `manga-page` 1.11.0, `book-understanding` 1.9.0. The skills size cap went from 1.22 to 1.23 (measured 42198 / 34494 = 1.2233). The decision entry is D28 in `docs/decisions.md`. `repair-once.ts` has no trigger words for the new props: not added, because that would change a calibrated check without a new measurement. `continuity.ts` got one line (`outfit` in the state value list).
 - Tests: `test/story-vocab.test.ts` (38 tests): each prop and backdrop is inside its stated bounds, is deterministic, is in the panel at medium, full and wide shots, and no lettering covers it.
-- Looked at (Read tool): `sheets-v2/props.png`, `sheets-v2/envs.png`, `sheets-v2/envs-night.png`, and in context `sheets-v2/page-01.png` to `page-03.png` (all under `/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/q1/`). The pot reads as a pot beside the bell; the first foundry drawing was a black box and was redrawn.
+- Looked at (Read tool): `sheets-v2/props.png`, `sheets-v2/envs.png`, `sheets-v2/envs-night.png`, and in context `sheets-v2/page-01.png` to `page-03.png` (all under `<scratch>/v02/q1/`). The pot reads as a pot beside the bell; the first foundry drawing was a black box and was redrawn.
 
 ## 2. What changed for #42
 
@@ -28,7 +28,7 @@ New names in the closed vocabulary. Each one is drawn by code in the black-and-w
 
 ## 3. Calibration (old = origin/release/v0.2, 0.5.0; new = this branch, 0.6.0)
 
-124 judged pages (18 final journey, 46 Gate 2 flash, 60 Gate 2b), 581 panels, 597 hero figures outside establishing shots, 353 tails. The same specs and the same code path; 0 crashes. Script: `scripts/calibrate-q1.ts` and `scripts/calibrate-q1-report.py`. Full output: `/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/q1/cal/report.md`. 60 pages are flagged hero_tiny and 18 tail_wrong by at least two of three judges (the regexes of `launch/clusters/kinds2.py`).
+124 judged pages (18 final journey, 46 Gate 2 flash, 60 Gate 2b), 581 panels, 597 hero figures outside establishing shots, 353 tails. The same specs and the same code path; 0 crashes. Script: `scripts/calibrate-q1.ts` and `scripts/calibrate-q1-report.py`. Full output: `<scratch>/v02/q1/cal/report.md`. 60 pages are flagged hero_tiny and 18 tail_wrong by at least two of three judges (the regexes of `launch/clusters/kinds2.py`).
 
 Hero body share of the panel (clipped):
 

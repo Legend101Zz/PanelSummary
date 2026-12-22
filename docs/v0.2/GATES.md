@@ -3,7 +3,7 @@
 This file records the v0.2 gate results. Every number was measured during the v0.2 build on 2026-10-10.
 The quality judges are a panel of 3 Sonnet judges with the run-8 rubric (`docs/launch/EVAL.md`). They are
 AI judges, not readers. Evidence paths are on the build machine's SSD
-(`/Volumes/Mrigesh SSD/Book-Reel-scratch/v02/`); they are not in the repository.
+(`<scratch>/v02/`); they are not in the repository.
 
 ## 1. CI
 

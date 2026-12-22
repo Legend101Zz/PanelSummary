@@ -105,7 +105,7 @@ See section 5 (audit table) and section 6 (size).
 
 ## 4. Calibration
 
-Script: `apps/agent-worker/scripts/calibrate-t1.ts` (`npx tsx scripts/calibrate-t1.ts`). It makes no model call. Input: `/Volumes/Mrigesh SSD/Book-Reel-scratch/acceptance/{run8,run6,run4}`: `understanding.json`, `plan.json`, `units.json`, `judge/page-NN.json`, `judge-scores.json`.
+Script: `apps/agent-worker/scripts/calibrate-t1.ts` (`npx tsx scripts/calibrate-t1.ts`). It makes no model call. Input: `<scratch>/acceptance/{run8,run6,run4}`: `understanding.json`, `plan.json`, `units.json`, `judge/page-NN.json`, `judge-scores.json`.
 
 Definitions:
 - **Judged good**: the page ships, or its mean is at least 3.5 with no score below 3. Run 8: 13 of 46 pages (5 ship). Run 6: 10 of 56 (4 ship). Run 4: 12 of 58 (9 ship).

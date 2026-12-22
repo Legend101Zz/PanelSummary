@@ -80,6 +80,11 @@ jobs:
           --health-retries 20
     env:
       DB_NAME: live_ci
+      # Test values, not secrets. Since step 2 only the site owner can upload and draw: the API runs with the sample owner's address as
+      # OWNER_EMAIL, and the dev session tool signs that person in (no Google). COOKIE_SECURE=false because the run is plain http on
+      # localhost; the session file records the cookie's name, so the scripts need not guess it.
+      OWNER_EMAIL: owner@example.test
+      COOKIE_SECURE: "false"
     steps:
       - name: Set the work directory
         run: echo "LIVE_DIR=$RUNNER_TEMP/live-run" >> "$GITHUB_ENV"
@@ -163,7 +168,8 @@ jobs:
       - name: Build the frontend
         working-directory: frontend
         env:
-          NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
+          # localhost, not 127.0.0.1: the session cookie belongs to the host the page is opened on
+          NEXT_PUBLIC_API_URL: http://localhost:8000
           NEXT_TELEMETRY_DISABLED: "1"
         run: |
           mkdir -p public/fonts
@@ -194,6 +200,7 @@ jobs:
       - name: Start the API, the job runner and the frontend
         run: |
           bk=(MONGODB_URL=mongodb://127.0.0.1:27017 DB_NAME="$DB_NAME"
+              OWNER_EMAIL="$OWNER_EMAIL" COOKIE_SECURE="$COOKIE_SECURE"
               AGENT_WORKER_URL=http://127.0.0.1:8788 AGENT_WORKER_TOKEN="$AGENT_WORKER_TOKEN"
               CORS_ORIGINS=http://127.0.0.1:3100,http://localhost:3100
               UNDERSTANDING_MODEL="$UNDERSTANDING_MODEL" UNDERSTANDING_THINKING="$UNDERSTANDING_THINKING"
@@ -208,24 +215,35 @@ jobs:
           setsid nohup env -C backend "${bk[@]}" .venv/bin/python -m app.runner \
             >"$LIVE_DIR/logs/runner.log" 2>&1 </dev/null &
           echo $! > "$LIVE_DIR/pids/runner.pid"
-          setsid nohup env -C frontend NEXT_PUBLIC_API_URL=http://127.0.0.1:8000 NEXT_TELEMETRY_DISABLED=1 \
+          setsid nohup env -C frontend NEXT_PUBLIC_API_URL=http://localhost:8000 NEXT_TELEMETRY_DISABLED=1 \
             npx next start -p 3100 -H 127.0.0.1 >"$LIVE_DIR/logs/web.log" 2>&1 </dev/null &
           echo $! > "$LIVE_DIR/pids/web.pid"
           for _ in $(seq 1 60); do curl -sf http://127.0.0.1:3100/ >/dev/null && exit 0; sleep 1; done
           echo "::error::frontend not up"; exit 1
 
+      # The owner's session, for the journey and the export. The file stays outside the run folder that is uploaded.
+      - name: Sign the sample owner in
+        working-directory: backend
+        env:
+          DEV_SESSIONS: "1"
+          MONGODB_URL: mongodb://127.0.0.1:27017
+        run: |
+          .venv/bin/python -m app.dev_session owner --out "$LIVE_DIR/session-owner.json"
+
       - name: Run the live journey
         id: journey
         run: |
           node scripts/acceptance/journey.mjs --pdf "$BOOK_PDF" --out "$LIVE_DIR/run" --full \
-            --web http://127.0.0.1:3100 --api http://127.0.0.1:8000 --timeout-min 100
+            --session-file "$LIVE_DIR/session-owner.json" \
+            --web http://localhost:3100 --api http://localhost:8000 --timeout-min 100
 
       - name: Export the run
         if: always()
         run: |
           cd backend
           .venv/bin/python ../scripts/acceptance/export_run.py --mongo mongodb://127.0.0.1:27017 \
-            --db "$DB_NAME" --api http://127.0.0.1:8000 --out "$LIVE_DIR/run/export" || echo "::warning::export failed (no edition?)"
+            --db "$DB_NAME" --api http://localhost:8000 --session-file "$LIVE_DIR/session-owner.json" \
+            --out "$LIVE_DIR/run/export" || echo "::warning::export failed (no edition?)"
           cd ../packages/manga-render
           if [ -d "$LIVE_DIR/run/export/judge" ]; then npx tsx scripts/svg-dir-to-png.ts "$LIVE_DIR/run/export/judge" 1000; fi
 
@@ -281,7 +299,18 @@ jobs:
             echo "::error::the MiniMax key appears in the artifact files; nothing is uploaded"
             exit 1
           fi
-          echo "guard passed: key not found in artifacts"
+          # The owner's session token too (defence in depth: nothing prints it). It is read from the session file, masked in the log, and
+          # handed to grep on its standard input, so it is in no command line. No file (the run stopped before it was made): nothing to look for.
+          if [ -f "$LIVE_DIR/session-owner.json" ]; then
+            SESSION_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$LIVE_DIR/session-owner.json")"
+            [ -n "$SESSION_TOKEN" ] || { echo "::error::the session file holds no token to check against"; exit 1; }
+            echo "::add-mask::$SESSION_TOKEN"
+            if printf '%s\n' "$SESSION_TOKEN" | grep -rqF -f - "$LIVE_DIR/run" "$LIVE_DIR/logs" 2>/dev/null; then
+              echo "::error::the owner's session token appears in the artifact files; nothing is uploaded"
+              exit 1
+            fi
+          fi
+          echo "guard passed: key and session token not found in artifacts"
 
       - name: Upload the run
         if: always() && steps.guard.outcome == 'success'

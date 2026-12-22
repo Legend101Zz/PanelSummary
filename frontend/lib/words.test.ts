@@ -1,32 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { STAND_INS_NOTE, STAND_INS_TITLE, standInDetail, usedWords } from "./words";
+import { STAND_INS_NOTE, STAND_INS_TITLE, aboutHeading, kickerParts, madeByLine, notHereHint, readerEnd, settingsLede, shelfButton, shelfLabel, standInDetail, usedWords } from "./words";
 import { detailText } from "./api";
 import { CONTINUE_CHOOSE, CONTINUE_CHOOSE_DONE, CONTINUE_CHOOSE_LEGEND, CONTINUE_LEAD, CONTINUE_TITLE, PARTS_NOTE, PARTS_TITLE, continueLabel, partLabel, partStatusWord } from "./words";
-import { DRAWING_AGAIN, DRAWING_STARTING, UNKNOWN_PAGE_REASON, stoppedLine, stoppedNote, bookFacts, failedStageLine, moneyRange, plainReason, readableReason, providerStopHeadline, providerStopLines, scopeLabel, shelfStatus, stageLine, readButton } from "./words";
-import { FALLBACK_LIMITS, addBookLede, limitItems, limitsSentence, limitsSettingsLine, notPdfText, readSummary, sampleEstimateSentence, sampleLandingSentence, sampleRealSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
+import { DRAWING_AGAIN, DRAWING_STARTING, UNKNOWN_PAGE_REASON, stoppedLine, stoppedNote, bookFacts, failedStageLine, moneyRange, plainReason, readableReason, providerStopLines, scopeLabel, stageLine, readButton } from "./words";
+import { FALLBACK_LIMITS, limitItems, limitsSentence, limitsSettingsLine, notPdfText, readSummary, sampleLandingSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
 
 describe("words", () => {
-  it("shows completed_with_failures in the red tone", () => {
-    const b: any = { status: "parsed", latest_edition: { status: "completed_with_failures", page_total: 16, pages_accepted: 15 } };
-    const s = shelfStatus(b);
-    expect(s.tone).toBe("redpen");
-    expect(s.text).toContain("1 missing");
-  });
-  it("says on the shelf that MiniMax stopped the drawing", () => {
-    const b: any = { status: "parsed", latest_edition: { status: "failed", page_total: 22, pages_accepted: 5, provider_stop: { code: "PROVIDER_LIMIT" } } };
-    expect(shelfStatus(b).text).toBe("MiniMax limit reached, 5 of 22 drawn");
-    b.latest_edition.provider_stop = null;
-    expect(shelfStatus(b).text).toBe("Drawing stopped");
-  });
-  it("drops the page count when no page is planned", () => {
-    const b: any = { status: "parsed", latest_edition: { status: "failed", page_total: 0, pages_accepted: 0, provider_stop: { code: "PROVIDER_LIMIT" } } };
-    expect(shelfStatus(b).text).toBe("MiniMax limit reached");
-  });
-  it("words the book-page headline for each stop code", () => {
-    expect(providerStopHeadline("PROVIDER_LIMIT")).toBe("Drawing stopped: MiniMax usage limit reached");
-    expect(providerStopHeadline("PROVIDER_AUTH")).toBe("Drawing stopped: MiniMax refused the key");
-    expect(providerStopHeadline("PROVIDER_UNAVAILABLE")).toBe("Drawing stopped: MiniMax not answering");
-  });
   it("maps a token limit to a plain sentence", () => {
     expect(plainReason("token limit hit").plain).toMatch(/ran out of room/);
   });
@@ -35,6 +14,13 @@ describe("words", () => {
     expect(r.plain).toBe(UNKNOWN_PAGE_REASON);
     expect(r.detail).toBe("replay: page 7 is set to fail (FAIL_PAGES), call 2 of 2");
     expect(plainReason("odd text", "The model could not finish drawing the pages.").plain).toBe("The model could not finish drawing the pages.");
+  });
+  it("never takes a crash recorded by the job runner for a readable sentence", () => {
+    // runner.py records a crash as "<ExceptionClass>: <message>"; it can start with a capital and end with a full stop
+    const raw = "RuntimeError: understanding failed after 2 attempts: the book understanding did not pass the checks: section s3 has no claims.";
+    const r = plainReason(raw, "The model could not finish reading the book.");
+    expect(r.plain).toBe("The model could not finish reading the book.");
+    expect(r.detail).toBe(raw);
   });
   it("words a stopped run and a run that starts again", () => {
     expect(stoppedLine(3, 16)).toBe("Stopped at 3 of 16 pages");
@@ -48,13 +34,7 @@ describe("words", () => {
     expect(plainReason("page 14290 broke").plain).not.toMatch(/busy/);
     expect(plainReason("HTTP 429").plain).toMatch(/busy/);
   });
-  it("says manga pages on the cover band for a complete edition", () => {
-    const b: any = { status: "parsed", latest_edition: { status: "complete", page_total: 18, pages_accepted: 18 } };
-    expect(shelfStatus(b).text).toBe("18 manga pages");
-  });
-  it("words an edition that waits for a plan review, on the shelf and in the stage line", () => {
-    const b: any = { status: "parsed", latest_edition: { status: "awaiting_plan_review", page_total: 16, pages_accepted: 0 } };
-    expect(shelfStatus(b)).toEqual({ text: "Plan ready to review", tone: "quiet" });
+  it("words an edition that waits for a plan review in the stage line", () => {
     expect(stageLine("awaiting_plan_review", [], 16)).toBe("The plan is ready: 16 pages");
     expect(stageLine("awaiting_plan_review", [], 1)).toBe("The plan is ready: 1 page");
   });
@@ -86,7 +66,15 @@ describe("words", () => {
     const limit = providerStopLines({ code: "PROVIDER_LIMIT", type: "rate_limit_error", message: "Token Plan usage limit reached" }, 11);
     expect(limit.plain).toContain("11 pages were not tried yet");
     expect(limit.detail).toBe("rate_limit_error: Token Plan usage limit reached");
-    expect(providerStopLines({ code: "PROVIDER_AUTH" }).next).toBe("Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.");
+    // `what` is the sentence without the pages kept (a phone shows the pages in the strip under the buttons)
+    expect(limit.what).toBe("MiniMax says the usage limit is reached (the plan limit or a short rate limit). Nothing more was sent, so nothing more was spent.");
+    expect(limit.plain.startsWith(limit.what)).toBe(true);
+    // a failure reason names no button: each place that shows it names its own (Try again, Resume drawing, ...)
+    expect(plainReason("insufficient_quota (2056)").plain).not.toMatch(/press/i);
+    // only the person who runs the site is told where the key lives
+    expect(providerStopLines({ code: "PROVIDER_AUTH" }, 0, true).next).toBe("Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.");
+    expect(providerStopLines({ code: "PROVIDER_AUTH" }).next).toBe("The drawing stopped on our side. Try again later.");
+    expect(providerStopLines({ code: "PROVIDER_AUTH" }, 3, false).next).not.toMatch(/MINIMAX_API_KEY|Resume/);
     expect(providerStopLines({ code: "PROVIDER_UNAVAILABLE" }).next).toBe("Wait a few minutes. Then press Resume drawing.");
   });
   it("labels what a run draws", () => {
@@ -101,9 +89,6 @@ describe("U1 copy", () => {
     expect(limitItems(FALLBACK_LIMITS)).toEqual(["Selectable text, not a scan", "In English", "Up to 60 MB", "Up to 75 PDF pages", "Up to 17,500 words"]);
     expect(limitsSentence(FALLBACK_LIMITS)).toBe("A PDF with selectable text, in English, up to 60 MB, 75 PDF pages and 17,500 words.");
     expect(limitItems({ max_pdf_size_mb: 10, max_pdf_pages: 5, max_source_words: 1000 })[2]).toBe("Up to 10 MB");
-  });
-  it("says sections, not chapters, on Add a book", () => {
-    expect(addBookLede(60)).toBe("Choose a PDF with selectable text, up to 60 MB. It is uploaded to your PanelSummary server, which reads its text and finds its sections.");
   });
   it("words the upload errors with a next step", () => {
     expect(notPdfText("notes.txt")).toBe("notes.txt is not a PDF. Choose a .pdf file.");
@@ -130,11 +115,6 @@ describe("U1 copy", () => {
     };
     const pre: any = { estimated_manga_pages: { low: 11, high: 18 }, estimated_minutes: { first_page: { low: 2, high: 31 }, total: { low: 5, high: 58 } }, estimated_cost_usd: { low: 0.33, high: 0.75 } };
     const f = sampleRunFacts(edition, pre);
-    expect(sampleEstimateSentence(f)).toBe("Before the run, the estimate was 11 to 18 manga pages, page 1 in 2 to 31 min, all pages in 5 to 58 min and $0.33 to $0.75.");
-    expect(sampleRealSentence(f)).toBe("The real run made 18 pages: the first page drawn after 3 min 47 s, all pages after 7 min 08 s and an estimated $0.46 (not a bill).");
-    const withPage1 = sampleRunFacts({ ...edition, timings: { ...edition.timings, page_1_at: "2026-10-09T10:11:37.478000+00:00" } }, null);
-    expect(sampleRealSentence(withPage1)).toContain("page 1 after 3 min 58 s");
-    expect(sampleEstimateSentence(withPage1)).toBeNull();
     expect(sampleLandingSentence("Four Tales", 4, 22, f)).toBe("Four Tales: 4 sections, 22 PDF pages, 18 manga pages, drawn in 7 min 08 s. The estimate before the run was 5 to 58 min.");
   });
   it("words the limits of Settings", () => {
@@ -149,14 +129,6 @@ describe("Gate 1 fix wave copy", () => {
     expect(w.splitNextStep(w.withNextStep("FileDataError: x"))).toEqual({ title: "The PDF could not be read. The file may be damaged.", next: "Choose another PDF." });
     expect(w.splitNextStep("The server answered 502. Try again in a moment.")).toEqual({ title: "The server answered 502.", next: "Try again in a moment." });
     expect(w.splitNextStep("Something else")).toEqual({ title: "Something else", next: null });
-  });
-  it("marks the failed limit on its own chip", async () => {
-    const w = await import("./words");
-    expect(w.limitChips(w.FALLBACK_LIMITS).every((c) => !c.failed)).toBe(true);
-    const size = w.limitChips(w.FALLBACK_LIMITS, { limit: "size", fileMb: 72 });
-    expect(size[2]).toEqual({ text: "Up to 60 MB (this file: 72 MB)", failed: true });
-    expect(size.filter((c) => c.failed)).toHaveLength(1);
-    expect(w.limitChips(w.FALLBACK_LIMITS, { limit: "scan" })[0]).toEqual({ text: "Selectable text, not a scan (this file: a scan)", failed: true });
   });
   it("shows the thinking level that is sent", async () => {
     const w = await import("./words");
@@ -279,8 +251,182 @@ describe("continue with the next section (M1)", () => {
 });
 
 describe("version text", () => {
-  it("names v0.3 and the v0.2.0 release date", async () => {
+  it("names the version it is given", async () => {
     const w = await import("./words");
-    expect(w.SETTINGS_VERSION).toBe("PanelSummary v0.3. Version 0.2.0 was released on 10 October 2026.");
+    const { APP_VERSION } = await import("./version");
+    expect(APP_VERSION).toBe("v0.4");
+    expect(w.settingsVersion(APP_VERSION)).toBe("PanelSummary v0.4");
+  });
+  it("confirms a saved choice in words", async () => {
+    const w = await import("./words");
+    expect(w.settingSaved("Dark")).toBe("Saved: Dark.");
+  });
+});
+
+describe("Add a book in the B look", () => {
+  it("lists what works with the limits of the server", async () => {
+    const w = await import("./words");
+    const items = w.whatWorks({ max_pdf_size_mb: 10, max_pdf_pages: 5, max_source_words: 1000 });
+    expect(items.map((i) => i.bold)).toEqual(["A PDF with text you can select", "In English", "Up to 10 MB", "Up to 5 PDF pages and 1,000 words"]);
+    expect(items.map((i) => i.icon)).toEqual(["file", "book", "upload", "pages"]);
+  });
+
+  it("writes a file size and the sent part of it", async () => {
+    const w = await import("./words");
+    expect(w.uploadSentText(3250585, 0.62)).toBe("3.1 MB · 1.9 MB sent");
+    expect(w.fileSizeText(2048)).toBe("2 KB");
+    expect(w.uploadSentText(3250585, 0)).toBe("3.1 MB · 0 KB sent");
+    expect(w.fileSizeText(10)).toBe("1 KB");
+    expect(w.uploadSentText(1048576, 2)).toBe("1.0 MB · 1.0 MB sent");
+  });
+
+  it("words the three upload errors of the frames, and the rest", async () => {
+    const w = await import("./words");
+    const large = w.uploadProblem({ fileName: "big.pdf", message: "big.pdf is 84 MB. The limit is 60 MB.", next: "Choose a PDF of 60 MB or less.", failed: { limit: "size", fileMb: 84 } });
+    expect(large).toMatchObject({ kind: "too-large", title: "This PDF is too large", what: "big.pdf is 84 MB. The limit is 60 MB." });
+    const scan = w.uploadProblem({ fileName: "scan.pdf", message: "The PDF has no extractable text.", next: "Use a PDF with selectable text.", failed: { limit: "scan" } });
+    expect(scan).toMatchObject({ kind: "no-text", title: "We couldn’t find any text", what: "scan.pdf looks like photos of pages, so there is no text to read." });
+    const word = w.uploadProblem({ fileName: "notes.docx", message: w.notPdfText("notes.docx").replace(" Choose a .pdf file.", ""), next: "Choose a .pdf file.", failed: null });
+    expect(word).toMatchObject({ kind: "not-pdf", title: "This file is not a PDF", what: "notes.docx is a Word file.", todo: "Save it as a PDF, then add it again." });
+    expect(w.uploadProblem({ fileName: "a.xyz", message: "a.xyz is not a PDF.", next: "Choose a .pdf file.", failed: null }).what).toBe("a.xyz is not a PDF.");
+    const other = w.uploadProblem({ fileName: "a.pdf", message: "The server answered 502.", next: "Try again in a moment.", failed: null });
+    expect(other).toMatchObject({ kind: "other", what: "The server answered 502.", todo: "Try again in a moment." });
+    // a damaged file: the button already says "Choose another PDF"
+    expect(w.uploadProblem({ fileName: "a.pdf", message: "The PDF could not be read. The file may be damaged.", next: "Choose another PDF.", failed: null }).todo).toBeNull();
+  });
+});
+
+describe("the paid buttons' \"Press again\" lines (the press guard)", () => {
+  it("one line for each paid button of the book page", async () => {
+    const { PAID_AGAIN } = await import("./words");
+    expect(PAID_AGAIN).toEqual({
+      generate: "Press again to generate the manga.",
+      draw: "Press again to draw the pages.",
+      resume: "Press again to resume drawing.",
+      tryAgain: "Press again to try again.",
+      retry: "Press again to retry the failed pages.",
+      continueNext: "Press again to continue with the next section.",
+      redraw: "Press again to draw this page again.",
+    });
+  });
+});
+
+describe("words for a hosted site", () => {
+  it("the server being unreachable: the plain line for everyone, the operator's check only on request", async () => {
+    const w = await import("./words");
+    expect(w.OFFLINE_SENTENCE).toBe("Can't reach PanelSummary. Try again in a minute.");
+    expect(w.offlineSentence(false)).toBe("Can't reach PanelSummary. Try again in a minute.");
+    expect(w.offlineSentence(true)).toBe("Can't reach the PanelSummary server. Check that it is running (./start.sh).");
+    expect(w.bookOfflineLine(false)).toBe(w.OFFLINE_SENTENCE);
+    expect(w.bookOfflineLine(true)).toMatch(/\.\/start\.sh/);
+    expect(w.bookLoadErrorLine(false)).not.toMatch(/start\.sh|server is running/);
+    expect(w.bookLoadErrorLine(true)).toMatch(/\.\/start\.sh/);
+  });
+  it("a started upload with no job: the operator's runner check, or try again", async () => {
+    const w = await import("./words");
+    expect(w.noJobNext(true)).toBe(w.NO_JOB_NEXT);
+    expect(w.noJobNext(false)).toBe(w.TRY_AGAIN_NEXT);
+  });
+  it("Settings and About speak for a server that is not on this computer", async () => {
+    const w = await import("./words");
+    expect(w.SETTINGS_LEDE).toBe("Your reading settings, your privacy and your account.");
+    expect(w.SETTINGS_LEAVES).toBe("The book text and a preview of each page go to MiniMax to make the manga.");
+    expect(w.SETTINGS_DATA).toBe("On the PanelSummary server.");
+  });
+  it("no sentence for a visitor names this computer, a command or an environment key", async () => {
+    const w = await import("./words");
+    for (const t of [w.OFFLINE_SENTENCE, w.SETTINGS_LEDE, w.SETTINGS_LEAVES, w.SETTINGS_DATA, w.PROVIDER_AUTH_PLAIN_NEXT, w.bookOfflineLine(false), w.bookLoadErrorLine(false), w.noJobNext(false)]) {
+      expect(t).not.toMatch(/start\.sh|stop\.sh|MINIMAX_API_KEY|your computer|backend|MongoDB/);
+    }
+  });
+  it("the 404 line follows accounts: private or deleted manga exist only with them", async () => {
+    const { notFoundLine } = await import("./words");
+    expect(notFoundLine({ accounts: true, feed: false, share: false })).toBe("The link may be old, or the manga was made private or deleted.");
+    expect(notFoundLine({ accounts: false, feed: false, share: true })).toBe("The link may be old, or the address may be mistyped.");
+  });
+  it("a manga that is not there or not for this person", async () => {
+    const { NOT_HERE } = await import("./words");
+    expect(NOT_HERE.title).toBe("This manga is not here.");
+    expect("hint" in NOT_HERE).toBe(false); // the hint depends on who reads it: notHereHint
+  });
+  it("Delete account: the button, the dialog and the owner line", async () => {
+    const { ACCOUNT } = await import("./words");
+    expect(ACCOUNT.deleteButton).toBe("Delete account…");
+    expect(ACCOUNT.ownerCantDelete).toBe("The owner account can't be deleted here.");
+    expect(ACCOUNT.sampleCantDelete).toBe("This account holds the site's sample book, so it can't be deleted here.");
+    expect(ACCOUNT.deleteTitle).toBe("Delete your account?");
+    expect(ACCOUNT.deleteBody).toBe("This deletes your account and the manga you made. You can't undo this.");
+    expect(ACCOUNT.deleteField("sample")).toBe("Type @sample to confirm");
+    expect(ACCOUNT.deleteCancel).toBe("Cancel");
+    expect(ACCOUNT.deleteConfirm).toBe("Delete my account");
+  });
+  it("who made it: you, @handle, or nobody named", async () => {
+    const { madeByWho } = await import("./words");
+    expect(madeByWho(true, "sample_owner")).toBe("made by you");
+    expect(madeByWho(true, null)).toBe("made by you");
+    expect(madeByWho(false, "sample_owner")).toBe("made by @sample_owner");
+    expect(madeByWho(false, null)).toBe("");
+  });
+});
+
+describe("readerEnd: the reader's dead ends say nothing of making to a visitor (final review m-4)", () => {
+  it("the maker keeps the words that say what to do next", () => {
+    expect(readerEnd("missing", true, false).lines).toEqual(["This edition does not exist."]);
+    expect(readerEnd("empty", true, false).lines).toEqual(["This book has no manga yet. Generate it from the book's page."]);
+  });
+  it("a visitor reads the same words as every other not-here page, and no word of making", () => {
+    expect(readerEnd("missing", false, false).lines).toEqual(["This manga is not here.", "Check the link, or go to the shelf."]);
+    expect(readerEnd("empty", false, false).lines).toEqual(["No manga to read yet."]);
+    for (const kind of ["missing", "empty", "load"] as const) {
+      const text = readerEnd(kind, false, false).lines.join(" ");
+      expect(text).not.toMatch(/Generate|Resume|Retry|draw|MiniMax|server is running/i);
+    }
+  });
+  it("the maker on an address that has no edition and no book reads the hint and the button in the same voice", () => {
+    // no book loaded, so the book says nothing of making; the viewer is the maker: "your shelf", over "Go to my shelf"
+    expect(readerEnd("missing", false, false, true).lines).toEqual(["This manga is not here.", "Check the link, or go to your shelf."]);
+    expect(readerEnd("missing", false, false, false).lines).toEqual(["This manga is not here.", "Check the link, or go to the shelf."]);
+    expect(readerEnd("missing", false, false).lines).toEqual(["This manga is not here.", "Check the link, or go to the shelf."]);
+    // the viewer's word changes nothing for a book the person may make
+    expect(readerEnd("missing", true, false, true).lines).toEqual(["This edition does not exist."]);
+  });
+  it("a failed load says to check the server only where operator hints show", () => {
+    expect(readerEnd("load", true, true).lines.join(" ")).toContain("Check that the PanelSummary server is running.");
+    expect(readerEnd("load", false, false).lines.join(" ")).toContain("Try again in a minute.");
+  });
+});
+
+describe("words for people who cannot make manga", () => {
+  it("the shelf words are the maker's own only", () => {
+    expect([shelfLabel(true), shelfLabel(false)]).toEqual(["My shelf", "Shelf"]);
+    expect([shelfButton(true), shelfButton(false)]).toEqual(["Go to my shelf", "Go to the shelf"]);
+    expect(notHereHint(false)).toBe("Check the link, or go to the shelf.");
+    expect(notHereHint(true)).toBe("Check the link, or go to your shelf.");
+  });
+  it("About and the lede say nothing a visitor does not have", () => {
+    expect(aboutHeading(false)).toBe("About PanelSummary");
+    expect(aboutHeading(true)).toBe("What leaves your computer");
+    expect(settingsLede(false)).not.toMatch(/privacy/i);
+    expect(settingsLede(false)).toBe("Your reading settings, and how to sign in.");
+    expect(settingsLede(true)).toBe("Your reading settings, your privacy and your account.");
+  });
+  it("the kicker keeps the handle apart, as typed", () => {
+    const k = kickerParts("Oscar Wilde", "sample_owner", false);
+    expect(k.handle).toBe("@sample_owner");
+    expect(k.lead + k.handle).toBe(madeByLine("Oscar Wilde", "sample_owner"));
+    expect(kickerParts("Oscar Wilde", "sample_owner", true).handle).toBeNull();
+  });
+  it("the kicker's lead and handle read like madeByLine in every case", () => {
+    for (const [author, handle] of [["Oscar Wilde", "sample_owner"], ["  Oscar Wilde ", null], ["", "sample_owner"], [undefined, null]] as const) {
+      const k = kickerParts(author, handle, false);
+      expect(k.lead + (k.handle ?? "")).toBe(madeByLine(author, handle));
+    }
+    expect(kickerParts("Oscar Wilde", null, true)).toEqual({ lead: "Book by Oscar Wilde · made by you", handle: null });
+    expect(kickerParts(null, null, true)).toEqual({ lead: "Made by you", handle: null });
+  });
+  it("Keep private says on or off once", async () => {
+    const { KEEP_PRIVATE } = await import("./words");
+    expect(KEEP_PRIVATE.on).toBe("Private, only you see it");
+    expect(KEEP_PRIVATE.off).toBe("Public, anyone with the link can read it");
   });
 });

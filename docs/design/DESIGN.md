@@ -495,6 +495,10 @@ components:
   menu-scrim:
     backgroundColor: "{colors.app-scrim}"
 ---
+
+> Note: this document describes the v0.2 design. The v0.4 "Weekly Shonen" look replaced its typefaces, tokens and screens.
+> See `docs/design/README.md` and the v0.4 spec (`docs/superpowers/specs/2026-12-18-v04-manga-site-design.md`).
+
 # Design System: PanelSummary
 
 ## Overview

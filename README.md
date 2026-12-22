@@ -61,7 +61,8 @@ which parts of the book it adapts, and the reader can show them.
   redraws only those pages. Nothing accepted is paid for twice. If MiniMax stops a run (for example at a usage
   limit), the run card says so and "Resume drawing" continues it later.
 - **A reader made for manga.** Page mode on a desktop, panel-by-panel mode on a phone, a page picker for long books,
-  and a light and a dark theme.
+  and a light and a dark theme. The app screens use the v0.4 "Weekly Shonen" look: hard black lines, flat
+  shadows and one orange main action ([`docs/design/README.md`](docs/design/README.md)).
 - **Runs on your computer.** Your books and pages stay in a local database. Only the book text and page previews go
   to MiniMax, through the worker. The app makes no other third-party request and has no telemetry.
 - **Low cost.** A whole book cost about $0.70 to $2.00 in the v0.3 runs (estimates at MiniMax-M3 rates, not a bill).
@@ -83,8 +84,8 @@ estimates at MiniMax-M3 rates, not a bill.
 
 ### *Thirteen Jataka Tales*, Ellen C. Babbitt (1912)
 
-39 PDF pages → 28 manga pages, about $0.97. This book was sealed during the v0.3 build: the code was never tuned on it.
-The MiniMax usage limit stopped the run at page 18, and one "Resume drawing" press finished it.
+39 PDF pages → 28 manga pages, about $0.97. This book was sealed during the v0.3 build: the code was never tuned
+on it. The MiniMax usage limit stopped the run at page 18, and one "Resume drawing" press finished it.
 
 | "Why the Owl Is Not King of the Birds" | "The Foolish, Timid Rabbit" |
 |---|---|
@@ -149,6 +150,8 @@ stand-in instead ([#81](https://github.com/Legend101Zz/PanelSummary/issues/81)).
 as European towns ([#122](https://github.com/Legend101Zz/PanelSummary/issues/122)).
 
 ## The app
+
+The screenshots in this section show the v0.2 look. The v0.4 look replaced it.
 
 | The first run | The shelf |
 |---|---|
@@ -280,15 +283,19 @@ Step 2 is not optional. If `backend/.venv` does not exist, `start.sh` runs a pla
 (`rm -rf backend/.venv`) and do step 2. A later `start.sh` would skip the install because the
 directory exists.
 
-After `start.sh` prints the URL, open it. On a new database the first run must show (a status line
-and "Drop a PDF here"). After that the shelf page ("Your shelf") shows. Also run
-`curl http://127.0.0.1:8000/health`. It must answer `{"status":"ok", ...}`. The API documents
-are at `http://127.0.0.1:8000/docs`.
+After `start.sh` prints the URL, open it. Open it on `localhost`, not `127.0.0.1`: the sign-in cookie
+belongs to the host name you use, and the local stack is set up for `localhost`. On a new database the
+first run must show (a status line and "Drop a PDF here"). After that the shelf page ("Your shelf")
+shows. Also run `curl http://localhost:8000/health`. It must answer `{"status":"ok", ...}`.
+
+The API documents (`/docs`) are only served when the server runs with `API_DOCS=true`. `start.sh` sets
+it for this local stack and for nothing else. A server that does not set it answers 404 there, and the
+default is off.
 
 | Service | Where |
 |---|---|
-| Frontend (the app and the reader) | http://127.0.0.1:3100 |
-| API | http://127.0.0.1:8000 (docs at `/docs`) |
+| Frontend (the app and the reader) | http://localhost:3100 |
+| API | http://localhost:8000 (docs at `/docs` on this local stack only) |
 | Agent worker (MiniMax harness) | 127.0.0.1:8788 (token-protected, loopback only) |
 | Job runner | `python -m app.runner` (no port) |
 | MongoDB | 127.0.0.1:27018, data in `.dev/mongo` |
@@ -306,7 +313,7 @@ export PANELSUMMARY_WEB_PORT=3240 PANELSUMMARY_API_PORT=8140 \
 ```
 
 You can also set `PANELSUMMARY_DB_NAME` to use a different database name. Open the app at
-`http://127.0.0.1:` and the web port. Never use port 3000. `start.sh` refuses it as the web port.
+`http://localhost:` and the web port. Never use port 3000. `start.sh` refuses it as the web port.
 Do not stop or probe the process on it.
 
 ### Database
@@ -318,6 +325,56 @@ be in `backend/.env`. Logs are in `.dev/logs/`.
 Generation policy lives in `backend/app/settings.py` (environment-overridable, for example
 `PAGE_MODEL`, `PAGE_THINKING`, `PAGE_VISION`, `PAGE_CONCURRENCY`, `PLAN_REVIEW_DEFAULT`) and is
 recorded on every edition. See D13 in `docs/decisions.md` for the current values and the reasons.
+
+### Sign-in, and a signed-in session without Google
+
+Since step 2 of v0.4, people sign in with Google and every book has an owner. Only the owner of the site can
+upload and draw; anyone can read the public manga, signed in or not. The API reads these settings (from its
+environment or `backend/.env`; never put a value in the repository):
+
+| Setting | What it is |
+|---|---|
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The Google app. Without both, sign-in is off and everyone is a guest. |
+| `GOOGLE_REDIRECT_URI` | The public address of the sign-in callback, as the Google app lists it. |
+| `WEB_ORIGIN` | The address of the web app. People are sent back here after Google. |
+| `CORS_ORIGINS` | The exact web origins the API accepts writes from. |
+| `OWNER_EMAIL` | The one Google address that signs in as the owner of the site. It must be exactly the address Google reports. |
+| `SIGNUP_MODE` | `owner` (the default: only the owner may sign up) or `open` (anyone). |
+| `COOKIE_SECURE` | The session cookie is `Secure` unless this is `false`. Only a local stack on plain http turns it off. |
+| `API_DOCS` | `true` serves `/docs`. Off by default. |
+
+`./start.sh` takes the Google values and `OWNER_EMAIL` from the environment (or the macOS Keychain items it
+names in its header), starts with `SIGNUP_MODE=open`, `COOKIE_SECURE=false` and `API_DOCS=true`, and says in one
+line whether sign-in is set up. It never prints a value. Without Google values the stack still starts, with sign-in off.
+
+To look at the app signed in without going to Google, make a test session. Run it from `backend/`, with the
+same `MONGODB_URL` and `DB_NAME` as the API (a different database gives a token that the API reads as a guest):
+
+```sh
+cd backend
+DEV_SESSIONS=1 MONGODB_URL=mongodb://127.0.0.1:27018 DB_NAME=panelsummary \
+  .venv/bin/python -m app.dev_session owner --out ../.dev/owner-session.json    # or: member
+```
+
+It refuses unless `DEV_SESSIONS=1` is set and the database is one plain address on this machine. It writes the
+cookie's name and the token to a private file (mode 600) and never prints the token. The owner session is the
+owner of the site only when the API runs with `OWNER_EMAIL=owner@example.test` (the sample owner's address). The
+fixture seed and the look scripts use the same two sample people; see `scripts/look/README.md`.
+
+### Move an existing library to step 2
+
+A library from before step 2 has books with no owner. Deploy the new code, then give those books to the owner
+and drop the old one-book-per-PDF index:
+
+```sh
+cd backend
+.venv/bin/python -m app.migrate step2            # a dry run: it prints the counts and writes nothing
+.venv/bin/python -m app.migrate step2 --apply    # writes; running it again changes nothing
+```
+
+Run it with the same settings file the service uses (`MONGODB_URL`, `DB_NAME` and `OWNER_EMAIL` decide
+everything). The steps for a live site, each with a check and an undo, are in
+[`docs/v0.4/STEP2-GO-LIVE.md`](docs/v0.4/STEP2-GO-LIVE.md).
 
 ### Try it without a MiniMax key
 
@@ -386,7 +443,7 @@ In replay mode the first-run status line and Settings say "Replay worker: no Min
     Space, swipe, tap zones, zoom and reduced motion work. The page number is in the URL.
 11. **Sources.** The Sources drawer lists what the page conveys, each panel's PDF pages (links to
     the source viewer), and every line with its fidelity label.
-12. **Settings.** Choose a light, dark or system theme. Settings also shows the server status, the
+12. **Settings.** Choose a light, dark or system theme (it is kept in this browser and applied before the page shows). Settings also shows the server status, the
     models, the limits, what leaves the computer, and the plan review switch.
 13. **The sample.** "Read the sample" on the first run installs the built-in edition "Four Tales by
     Hans Christian Andersen" (18 pages, public-domain text). It makes no model call. It is a real
@@ -459,7 +516,7 @@ frontend/           Next.js: app screens in app/(app), reader and PDF viewer in 
 scripts/acceptance/ live journey, run export, test books and the quality judge harness
 scripts/fixtures/   state seeder (seed_states.py) and the saved runs for the replay worker
 .github/workflows/  CI (ci.yml) and the manual live lane (live-journey.yml)
-docs/               decisions.md, METRICS.md (every release), design/ (v0.2 design), v0.2/ and v0.3/ (track notes),
+docs/               decisions.md, METRICS.md (every release), design/ (v0.4 look, v0.2 design), v0.2/ and v0.3/ (track notes),
                     launch/ (release notes), rebuild/ (evidence), images/v0.2/ (README screenshots),
                     images/examples/ (README example pages)
 ```
@@ -536,7 +593,7 @@ This is not an OSI-approved open-source license, because it does not allow comme
 Some parts have their own licenses, and those licenses apply to them:
 
 - The fonts: SIL Open Font License 1.1. The license text is next to each font family, in an `OFL-*.txt` file:
-  Bricolage Grotesque, Bangers and Comic Neue in `frontend/public/fonts/`; Shippori Mincho B1 and Zen Kaku Gothic New
+  Bangers and Comic Neue in `frontend/public/fonts/`; Dela Gothic One, Anton and Zen Kaku Gothic New
   in `frontend/public/fonts/ui/`; Bangers and Comic Neue in `packages/manga-render/fonts/`.
 - `.claude/skills/simple-english/`: MIT License (its own `LICENSE` file).
 - The books in `scripts/acceptance/books/` are public-domain texts from Project Gutenberg.

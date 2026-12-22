@@ -8,10 +8,12 @@ import { SvgPage } from "./SvgPage";
 /**
  * The first drawn page of an edition, used as the book's cover. Renders
  * nothing (so the caller's fallback shows) until page 1 is accepted.
+ * A try that finds page 1 not drawn yet is not repeated until `retryKey`
+ * changes (the caller changes it when page 1 is drawn or the edition moves on).
  */
-export function useFirstPage(editionId: string | undefined, enabled: boolean) {
+export function useFirstPage<T extends Element = HTMLLIElement>(editionId: string | undefined, enabled: boolean, retryKey = "") {
   const [svg, setSvg] = useState<string | null>(null);
-  const [ref, near] = useNearViewport<HTMLLIElement>();
+  const [ref, near] = useNearViewport<T>();
   useEffect(() => {
     if (!editionId || !enabled || !near || svg) return;
     let live = true;
@@ -23,7 +25,7 @@ export function useFirstPage(editionId: string | undefined, enabled: boolean) {
     return () => {
       live = false;
     };
-  }, [editionId, enabled, near, svg]);
+  }, [editionId, enabled, near, svg, retryKey]);
   return { ref, svg };
 }
 

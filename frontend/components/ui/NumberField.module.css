@@ -1,26 +1,30 @@
+/* A number box as a design B text field (design notes components.md section 7). No hover look. */
 .root { display: inline-flex; flex-direction: column; gap: 6px; }
-.label { font-size: 17px; font-weight: 700; }
+.label { font-size: 16px; font-weight: 700; }
 .line { display: inline-flex; align-items: center; gap: 10px; }
 .input {
   width: 88px;
   height: 48px;
-  padding: 0 12px;
+  padding: 0 14px;
   box-sizing: border-box;
-  border: var(--app-line-control) solid var(--app-line-strong);
-  border-radius: var(--app-radius-input);
-  background: var(--app-surface);
-  color: var(--app-text);
-  font: inherit;
-  font-size: 17px;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: var(--app-radius);
+  background: var(--app-card);
+  color: var(--app-ink);
+  font-family: var(--app-font-ui);
+  font-size: 16px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   appearance: textfield;
   -moz-appearance: textfield;
 }
 .input::-webkit-outer-spin-button, .input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-.input:hover { border-color: var(--app-action); }
-.input[aria-invalid="true"] { border: var(--app-line-error) solid var(--app-needs-you); }
-.input:disabled { background: var(--app-surface-2); color: var(--app-text-2); border: var(--app-line-seg) solid var(--app-text-2); cursor: not-allowed; }
-.suffix { font-size: 17px; color: var(--app-text-2); }
-.hint { font-size: 15px; line-height: 1.4; font-weight: 700; }
-.hintPlain { color: var(--app-text-2); font-weight: 400; }
+.input:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+/* Invalid: a 4 px edge and a written hint with the X mark. */
+.input[aria-invalid="true"] { border-width: 4px; }
+/* Off (not designed in B): the dashed outline of an off button. */
+.input:disabled { color: var(--app-ink2); border-style: dashed; cursor: not-allowed; }
+.suffix { font-size: 16px; color: var(--app-ink2); }
+.hint { display: flex; align-items: center; gap: 8px; font-size: 16px; line-height: 1.4; font-weight: 700; color: var(--app-ink); }
+.hintPlain { font-size: 16px; font-weight: 500; color: var(--app-ink2); }
+.bad { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: var(--app-ink); color: var(--app-paper); }

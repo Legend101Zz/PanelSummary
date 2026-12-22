@@ -45,11 +45,18 @@ BOOKS = REPO / "scripts" / "acceptance" / "books"
 SAMPLE_DIR = BACKEND / "samples" / "andersen"
 TSX = REPO / "apps" / "agent-worker" / "node_modules" / ".bin" / "tsx"
 RENDER_HELPER = Path(__file__).resolve().parent / "render_export_pages.ts"
-DEFAULT_EXPORTS = Path("/Volumes/Mrigesh SSD/Book-Reel-scratch/launch")
 ALLOWED_PREFIXES = ("v02_", "fixture_")
 COLLECTIONS = ["library_books", "book_sources", "editions", "edition_artifacts", "edition_pages", "generation_jobs"]
 FAR_FUTURE = datetime(2099, 1, 1, tzinfo=timezone.utc)
 LEASE_OWNER = "fixture:static"  # nobody ever extends this lease; claim_job only takes expired ones
+# The books made here belong to Sample Owner (the id the frontend fixture seed also gives that person), and one is private.
+# The installed sample (09) goes through the real install code, as Sample Owner, so it is public and guests can read it.
+# Sample Owner is the only person in this database: one row, written here, with the id and values the frontend fixture
+# seed gives that person. The install code finds "the sample" through the site owner, so the seeder runs as that person
+# (OWNER_EMAIL below); a stack that reads this database needs the same OWNER_EMAIL=owner@example.test.
+SAMPLE_OWNER_ID = "5a3b00000000000000000001"
+SAMPLE_OWNER_EMAIL = "owner@example.test"
+PRIVATE_BOOK = "14-limit-no-plan"
 
 NO_SUBMISSION = {"code": "NO_SUBMISSION", "message": "finished without an accepted submission"}
 CUT_OFF = {"code": "NO_SUBMISSION", "message": "output cut off at the token limit without a submission"}
@@ -79,6 +86,37 @@ def with_oid(doc: dict) -> dict:
     from bson import ObjectId
 
     return {**doc, "_id": ObjectId(doc["_id"])}
+
+
+def write_sample_owner(db, now: datetime) -> None:
+    """The one person of this database: Sample Owner, written (or rewritten) under the fixed id. Every other person
+    and every session in this database is removed first; the sessions of nobody are worth keeping."""
+    from bson import ObjectId
+    from app.dev_session import SAMPLE_PEOPLE  # noqa: PLC0415 - needs the backend on the path
+
+    person = SAMPLE_PEOPLE["owner"]
+    assert person["email"] == SAMPLE_OWNER_EMAIL
+    user_id = ObjectId(SAMPLE_OWNER_ID)
+    db.users.delete_many({"_id": {"$ne": user_id}})
+    db.sessions.delete_many({})
+    db.users.replace_one(
+        {"_id": user_id},
+        {
+            "_id": user_id,
+            "google_sub": None,
+            "email": person["email"],
+            "name": person["name"],
+            "picture_url": None,
+            "handle": person["handle"],
+            "handle_changed_at": None,
+            "role": "owner",
+            "default_visibility": "public",
+            "welcomed": True,
+            "free_pages_used": 0,
+            "created_at": now,
+        },
+        upsert=True,
+    )
 
 
 def sha256(data: bytes | str) -> str:
@@ -445,7 +483,7 @@ def main() -> None:
     parser.add_argument("--mongo-url", default=None, help="default: mongodb://127.0.0.1:$PANELSUMMARY_MONGO_PORT (local only)")
     parser.add_argument("--storage", default=os.environ.get("STORAGE_DIR") or str(REPO / "storage"), help="storage directory the API serves PDFs from")
     parser.add_argument("--web", default=None, help="web base URL for the table, for example http://127.0.0.1:3270 (never port 3000)")
-    parser.add_argument("--exports", default=str(DEFAULT_EXPORTS), help='saved run exports, or "none" to use only the committed Andersen run')
+    parser.add_argument("--exports", default=os.environ.get("SEED_EXPORTS_DIR", "none"), help='saved run exports, or "none" to use only the committed Andersen run')
     parser.add_argument("--verify-render", action="store_true", help="stop if today's renderer does not reproduce a saved export page byte for byte")
     parser.add_argument("--out", default=str(REPO / ".dev" / "fixtures"), help="directory for the state table (states.md, states.json)")
     parser.add_argument("--plan-review", choices=["auto", "yes", "no"], default="auto", help="seed the awaiting_plan_review book; auto = only if the backend knows that status")
@@ -462,7 +500,7 @@ def main() -> None:
         refuse("port 3000 belongs to another program")
 
     # The backend reads these when its settings load.
-    os.environ.update({"MONGODB_URL": mongo_url, "DB_NAME": args.db, "STORAGE_DIR": args.storage})
+    os.environ.update({"MONGODB_URL": mongo_url, "DB_NAME": args.db, "STORAGE_DIR": args.storage, "OWNER_EMAIL": SAMPLE_OWNER_EMAIL})
     sys.path.insert(0, str(BACKEND))
     import fitz  # noqa: F401  (fail early if the backend environment is wrong)
     from pymongo import MongoClient
@@ -556,7 +594,8 @@ def main() -> None:
     db = client[args.db]
     for name in COLLECTIONS:
         db[name].drop()
-    db.library_books.create_index("pdf_hash", unique=True)
+    write_sample_owner(db, now)
+    db.library_books.create_index([("owner_id", 1), ("pdf_hash", 1)], unique=True)
     db.book_sources.create_index("book_id", unique=True)
     db.edition_pages.create_index([("edition_id", 1), ("page_number", 1)], unique=True)
     db.edition_artifacts.create_index([("edition_id", 1), ("kind", 1)], unique=True)
@@ -586,6 +625,8 @@ def main() -> None:
             "section_count": 0,
             "parser": "",
             "parse_job_id": None,
+            "owner_id": SAMPLE_OWNER_ID,
+            "visibility": "private" if key == PRIVATE_BOOK else "public",
             "created_at": created,
             "updated_at": created,
         }
@@ -642,6 +683,7 @@ def main() -> None:
 
 async def _install_sample_and_place(db, db_name: str, now: datetime, slot: int, table: list[dict]) -> None:
     from app import db as app_db
+    from app.documents import User
     from app.samples import install_sample
     from app.settings import get_settings
 
@@ -649,7 +691,7 @@ async def _install_sample_and_place(db, db_name: str, now: datetime, slot: int, 
     app_db._client = None
     client = await app_db.init_db()
     try:
-        ids = await install_sample("andersen")
+        ids = await install_sample("andersen", await User.get(SAMPLE_OWNER_ID))
     finally:
         client.close()
         app_db._client = None

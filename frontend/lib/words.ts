@@ -1,67 +1,9 @@
 /** Plain-language wording for statuses, shared by the shelf, book page and reader. */
-import type { Book, EditionDetail, EditionScope, EditionPageSummary, EditionStatus, Fidelity, LibraryBook, Preflight, ProviderStop, Range, TextKind } from "./api";
+import type { Features } from "./features";
+import type { ResolvedTheme } from "./theme";
+import type { Book, EditionScope, EditionPageSummary, EditionStatus, Fidelity, Preflight, ProviderStop, Range, TextKind } from "./api";
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-
-export type Tone = "pencil" | "ink" | "redpen" | "quiet";
-
-/** Short status for the obi band on a cover. */
-export function shelfStatus(book: LibraryBook): { text: string; tone: Tone } {
-  if (book.status === "failed") return { text: "Couldn't read this PDF", tone: "redpen" };
-  if (book.status !== "parsed") return { text: "Reading the PDF", tone: "pencil" };
-  const e = book.latest_edition;
-  if (!e) return { text: "Not drawn yet", tone: "quiet" };
-  switch (e.status) {
-    case "queued":
-      return { text: "Starting", tone: "pencil" };
-    case "understanding":
-      return { text: "Reading the book", tone: "pencil" };
-    case "planning":
-      return { text: "Planning pages", tone: "pencil" };
-    case "awaiting_plan_review":
-      // Family "Not started" (outline band, tone quiet): nothing is drawn and nothing failed. "Needs you"
-      // has the problem icon and the red tone in SCREENS-AND-STATES, which would call a plan a fault.
-      return { text: "Plan ready to review", tone: "quiet" };
-    case "drawing":
-      return { text: `${e.pages_accepted} of ${e.page_total} pages drawn`, tone: "pencil" };
-    case "complete":
-      return { text: plural(e.page_total, "manga page"), tone: "ink" };
-    case "completed_with_failures": {
-      const missing = Math.max(0, e.page_total - e.pages_accepted);
-      return { text: `${e.pages_accepted} of ${e.page_total} drawn, ${missing} missing`, tone: "redpen" };
-    }
-    case "cancelled":
-      return { text: e.page_total ? `Stopped at ${e.pages_accepted} of ${e.page_total} pages` : "Stopped before drawing", tone: "quiet" };
-    case "failed":
-      if (e.provider_stop) {
-        const why = providerStopShort(e.provider_stop.code);
-        return { text: e.page_total ? `${why}, ${e.pages_accepted} of ${e.page_total} drawn` : why, tone: "redpen" };
-      }
-      return { text: "Drawing stopped", tone: "redpen" };
-  }
-}
-
-/** A short plain reason for a provider stop, for the shelf band and the status line. */
-export function providerStopShort(code: string | null | undefined): string {
-  switch (code) {
-    case "PROVIDER_LIMIT":
-      return "MiniMax limit reached";
-    case "PROVIDER_AUTH":
-      return "MiniMax refused the key";
-    default:
-      return "MiniMax not answering";
-  }
-}
-
-/** The book-page headline for a provider stop. */
-export function providerStopHeadline(code: string | null | undefined): string {
-  switch (code) {
-    case "PROVIDER_LIMIT":
-      return "Drawing stopped: MiniMax usage limit reached";
-    default:
-      return `Drawing stopped: ${providerStopShort(code)}`;
-  }
-}
 
 export function stageLine(status: EditionStatus, pages: EditionPageSummary[], total: number, opts?: { keyPointsLeftOut?: number }): string {
   switch (status) {
@@ -115,16 +57,6 @@ export function stoppedNote(drawn: number, total: number): string {
 export function listNumbers(ns: number[]): string {
   if (ns.length <= 1) return ns.join("");
   return `${ns.slice(0, -1).join(", ")} and ${ns[ns.length - 1]}`;
-}
-
-export function editionSummary(edition: EditionDetail): string {
-  const failed = edition.pages.filter((p) => p.status === "failed").length;
-  const ready = edition.pages.filter((p) => p.status === "accepted").length;
-  const total = edition.page_total || edition.pages.length;
-  if (!total) return "";
-  const parts = [`${ready} of ${plural(total, "page")} ready`];
-  if (failed) parts.push(`${plural(failed, "page")} could not be drawn`);
-  return `${parts.join(". ")}.`;
 }
 
 export function bookFacts(book: Book): string {
@@ -188,45 +120,59 @@ export function formatElapsed(totalSeconds: number): string {
 
 export interface ProviderStopLines {
   title: string;
-  /** What happened, in one sentence. */
+  /** What happened, with the pages kept. */
   plain: string;
+  /** What happened, without the pages kept (a phone shows them in the strip under the buttons). */
+  what: string;
   /** What to do next. */
   next: string;
   /** The provider's own words, for a person who wants them. */
   detail: string | null;
 }
 
-/** Plain words for an edition that stopped because MiniMax refused the work (D11). */
-export function providerStopLines(stop: ProviderStop, pendingPages = 0): ProviderStopLines {
+/**
+ * The phone bar's one line after a provider stop (it fits one line at 360 px). The maker's view only: the server sends
+ * no provider_stop to anyone who cannot edit the book, so a guest or member never gets a provider word.
+ */
+export const BAR_PROVIDER_STOP = "MiniMax stopped the drawing.";
+
+/** What a person who runs the site is told when the key is refused. Anyone else is not asked to fix a key. */
+export const PROVIDER_AUTH_OPERATOR_NEXT = "Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.";
+export const PROVIDER_AUTH_PLAIN_NEXT = "The drawing stopped on our side. Try again later.";
+
+/**
+ * Plain words for an edition that stopped because MiniMax refused the work (D11). `operator` is for the person who runs
+ * the site (showOperatorHints): only that person is told where the key lives.
+ */
+export function providerStopLines(stop: ProviderStop, pendingPages = 0, operator = false): ProviderStopLines {
   const kept = pendingPages > 0 ? ` The pages already drawn stay as they are, and ${plural(pendingPages, "page")} ${pendingPages === 1 ? "was" : "were"} not tried yet.` : " The pages already drawn stay as they are.";
   const detail = stop.message ? `${stop.type ? `${stop.type}: ` : ""}${stop.message}` : null;
+  const lines = (title: string, what: string, next: string): ProviderStopLines => ({ title, plain: what + kept, what, next, detail });
   switch (stop.code) {
     case "PROVIDER_LIMIT":
-      return {
-        title: "MiniMax stopped the drawing: usage limit reached",
-        plain: "MiniMax says the usage limit is reached (the plan limit or a short rate limit). Nothing more was sent, so nothing more was spent." + kept,
-        next: "Wait for the limit to reset, or add credits to the plan. Then press Resume drawing.",
-        detail,
-      };
+      return lines(
+        "MiniMax stopped the drawing: usage limit reached",
+        "MiniMax says the usage limit is reached (the plan limit or a short rate limit). Nothing more was sent, so nothing more was spent.",
+        "Wait for the limit to reset, or add credits to the plan. Then press Resume drawing.",
+      );
     case "PROVIDER_AUTH":
-      return {
-        title: "MiniMax did not accept the key or the plan",
-        plain: "MiniMax refused the request, so the drawing stopped. Nothing more was sent." + kept,
-        next: "Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.",
-        detail,
-      };
+      return lines(
+        "MiniMax did not accept the key or the plan",
+        "MiniMax refused the request, so the drawing stopped. Nothing more was sent.",
+        operator ? PROVIDER_AUTH_OPERATOR_NEXT : PROVIDER_AUTH_PLAIN_NEXT,
+      );
     default:
-      return {
-        title: "MiniMax was not answering",
-        plain: "MiniMax did not answer after several tries, so the drawing stopped. Nothing more was sent." + kept,
-        next: "Wait a few minutes. Then press Resume drawing.",
-        detail,
-      };
+      return lines(
+        "MiniMax was not answering",
+        "MiniMax did not answer after several tries, so the drawing stopped. Nothing more was sent.",
+        "Wait a few minutes. Then press Resume drawing.",
+      );
   }
 }
 
 const FAILURE_REASONS: [RegExp, string][] = [
-  [/usage limit|credits|token plan|insufficient_quota|\(2056\)/i, "The MiniMax plan has reached its usage limit. Wait for it to reset or add credits, then press Resume."],
+  // a reason names no button: each place that shows it names the button it shows
+  [/usage limit|credits|token plan|insufficient_quota|\(2056\)/i, "The MiniMax plan has reached its usage limit. Wait for it to reset, or add credits."],
   [/token limit|cut off|max_tokens/i, "The model ran out of room before it finished this page."],
   [/max_submits|rejected on every|every submit/i, "Each version of this page that the model wrote failed the page checks."],
   [/did not fit|overflow|balloon|lettering/i, "The text did not fit on the page."],
@@ -244,8 +190,8 @@ export const UNKNOWN_PAGE_REASON = "This page could not be drawn. The technical 
 export function plainReason(raw: string | null | undefined, unknown: string = UNKNOWN_PAGE_REASON): { plain: string; detail: string | null } {
   const text = (raw ?? "").trim();
   if (!text) return { plain: "No reason was recorded for this failure.", detail: null };
-  // already a full sentence that a person can read: keep it
-  if (text.length > 25 && /^[A-Z].*[.!?]$/.test(text)) return { plain: text, detail: null };
+  // already a full sentence that a person can read: keep it (a crash as the job runner records it, "RuntimeError: ...", is not one)
+  if (text.length > 25 && /^[A-Z].*[.!?]$/.test(text) && !/^\w+(Error|Exception):/.test(text)) return { plain: text, detail: null };
   for (const [re, plain] of FAILURE_REASONS) if (re.test(text)) return { plain, detail: text };
   return { plain: unknown, detail: text };
 }
@@ -279,17 +225,28 @@ export function preflightLines(p: Preflight) {
   };
 }
 
-/**
- * The backend writes the preflight cost basis as one text. When the edition policy uses models other
- * than the measured one, it adds a second part that starts with "The current policy uses". Show that
- * part as its own note, so the reader sees that the numbers were measured on another model.
- */
-export function splitCostBasis(basis: string | null | undefined): { basis: string; modelNote: string | null } {
-  const text = (basis ?? "").trim();
-  const at = text.indexOf("The current policy uses");
-  if (at < 0) return { basis: text.replace(/\.*$/, ""), modelNote: null };
-  return { basis: text.slice(0, at).trim().replace(/\.*$/, ""), modelNote: text.slice(at).trim() };
+/** The rows of the estimate panel, with their labels: the real panel and the invisible copy that holds its height both use this. */
+export function estimateRows(lines: ReturnType<typeof preflightLines>, scoped: boolean) {
+  return [
+    { label: "Manga pages", value: lines.pages },
+    { label: "Page 1 is ready in", value: lines.firstPage },
+    { label: scoped ? "The chosen pages are ready in" : "The whole book is ready in", value: lines.total },
+    { label: "Cost (estimate)", value: lines.cost },
+  ];
 }
+/** The tab words of the estimate panel (the second while choosing). */
+export const ESTIMATE_TAB = "Estimate";
+export const ESTIMATE_TAB_CHOICE = "Estimate for your choice";
+/**
+ * The words of the invisible estimate that holds the chooser's box open: only their length matters (the longest the labels and values
+ * of a real estimate come to), they are never shown or read, and they are not an estimate of anything.
+ */
+export const ESTIMATE_HOLD_LINES = { pages: "00 to 00 pages", firstPage: "0 to 0 min", total: "0 to 00 min", cost: "0.00 to 0.00" };
+/** Under Generate on a book over the limit, before a choice: what still works, around its two links (to /upload and to the shelf). */
+export const WHOLE_BLOCKED_SOFT = { lead: "You can still read the PDF here. ", add: "Add a shorter book", or: " or go back to ", shelf: "My shelf", end: "." };
+/** What a loading view says to a screen reader (its one `<p role="status" className="sr-only">`) when it names nothing more. */
+export const LOADING = "Loading";
+export const ESTIMATE_HOLD_BASIS = "Estimate at MiniMax-M3 rates, not a bill.";
 
 // ---------------------------------------------------------------------------
 // U1 screens: shelf, first run, Add a book, landing, Settings, PDF viewer.
@@ -321,16 +278,20 @@ export function limitsSentence(limits: LimitValues = FALLBACK_LIMITS): string {
   return `A PDF with selectable text, in English, up to ${limits.max_pdf_size_mb} MB, ${limits.max_pdf_pages} PDF pages and ${limits.max_source_words.toLocaleString("en-US")} words.`;
 }
 
-export const SHELF_LEDE = "Books you have added, and the manga drawn from them.";
-export const SHELF_LOAD_ERROR = "The shelf could not be loaded.";
-export const FIRST_RUN_LEDE = "Nothing is on the shelf yet. Add a book as a PDF with selectable text. PanelSummary reads its sections, and you choose when to draw it as manga.";
-
-export function addBookLede(maxMb: number): string {
-  return `Choose a PDF with selectable text, up to ${maxMb} MB. It is uploaded to your PanelSummary server, which reads its text and finds its sections.`;
+/** The line under "My shelf" (B3Shelf). "N saved from the feed." joins it when the feed is on. */
+export function shelfIntro(volumes: number): string {
+  return `${plural(volumes, "volume")} made by you. Pick one up to see what you can do with it.`;
 }
-export const ADD_BOOK_NOTE = "Nothing is drawn yet. You start the manga from the book's page when you are ready.";
+export const SHELF_LOAD_ERROR = "The shelf could not be loaded.";
+/** The empty shelf (B2ShelfEmpty): the slot, the heading and the line; the phone keeps the first sentence. */
+export const EMPTY_SHELF_HEADING = "Your first volume goes here";
+export const EMPTY_SHELF_LINE = "Add a book and we draw it as a manga. It stands on this shelf when it’s done.";
+export const EMPTY_SHELF_LINE_SHORT = "Add a book and we draw it as a manga.";
 
-export const OFFLINE_SENTENCE = "Can't reach the PanelSummary server. Check that it is running (./start.sh).";
+/** The server did not answer. Everyone but the person who runs the site gets the plain line. */
+export const OFFLINE_SENTENCE = "Can't reach PanelSummary. Try again in a minute.";
+export const OFFLINE_OPERATOR = "Can't reach the PanelSummary server. Check that it is running (./start.sh).";
+export const offlineSentence = (operator: boolean): string => (operator ? OFFLINE_OPERATOR : OFFLINE_SENTENCE);
 
 export function notPdfText(name: string): string {
   return `${name} is not a PDF. Choose a .pdf file.`;
@@ -366,7 +327,8 @@ export interface SampleRunFacts {
   firstIsPage1: boolean;
   totalSeconds: number | null;
   costUsd: number | null;
-  estimate: { pages: Range; firstPageMin: Range; totalMin: Range; costUsd: Range } | null;
+  /** The money range is null for the preview: it is open to everyone and carries none. */
+  estimate: { pages: Range; firstPageMin: Range; totalMin: Range; costUsd: Range | null } | null;
 }
 
 /** Real numbers of the sample edition. Nothing here is typed in: every value comes from the edition and its preflight. */
@@ -391,24 +353,7 @@ export function sampleRunFacts(
   };
 }
 
-const money = (n: number) => `$${n.toFixed(2)}`;
 const minRange = (r: Range) => `${Math.max(1, Math.round(r.low))} to ${Math.max(1, Math.round(r.high))} min`;
-
-/** The estimate before the run and the real run, side by side (first run) or as one sentence (landing). */
-export function sampleEstimateSentence(f: SampleRunFacts): string | null {
-  if (!f.estimate) return null;
-  const e = f.estimate;
-  return `Before the run, the estimate was ${Math.round(e.pages.low)} to ${Math.round(e.pages.high)} manga pages, page 1 in ${minRange(e.firstPageMin)}, all pages in ${minRange(e.totalMin)} and ${money(e.costUsd.low)} to ${money(e.costUsd.high)}.`;
-}
-
-export function sampleRealSentence(f: SampleRunFacts): string {
-  const parts: string[] = [];
-  if (f.firstPageSeconds !== null) parts.push(f.firstIsPage1 ? `page 1 after ${formatElapsed(f.firstPageSeconds)}` : `the first page drawn after ${formatElapsed(f.firstPageSeconds)}`);
-  if (f.totalSeconds !== null) parts.push(`all pages after ${formatElapsed(f.totalSeconds)}`);
-  if (f.costUsd !== null) parts.push(`an estimated ${money(f.costUsd)} (not a bill)`);
-  const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] ?? "";
-  return `The real run made ${plural(f.pages, "page")}${list ? `: ${list}` : ""}.`;
-}
 
 /** The landing's sample sentence: "{title}: 4 tales ..." The tale count is the section count of the book. */
 export function sampleLandingSentence(title: string, sections: number, pdfPages: number, f: SampleRunFacts): string {
@@ -418,17 +363,29 @@ export function sampleLandingSentence(title: string, sections: number, pdfPages:
 }
 
 // Settings and about (design section 8). Copy marked [suggested] in the design.
-export const SETTINGS_LEDE = "How this copy of PanelSummary is set up. You can change the theme and the plan review here. The other settings are read-only in this version.";
+export const SETTINGS_LEDE = "Your reading settings, your privacy and your account.";
+/** The line under the Settings title: a guest has no privacy settings, only the way to sign in. */
+export const settingsLede = (signedIn: boolean): string => (signedIn ? SETTINGS_LEDE : "Your reading settings, and how to sign in.");
+/** The first part of the About chapter. "What leaves your computer" stays the maker's own; it does not fit someone reading on a hosted site. */
+export const aboutHeading = (canMake: boolean): string => (canMake ? "What leaves your computer" : "About PanelSummary");
+export const SETTINGS_BROWSER_ONLY = "This choice is kept in this browser only.";
+export const SETTINGS_READING_LEGEND = "In the reader, show";
+export const SETTINGS_READING_WHOLE = "A whole page";
+export const SETTINGS_READING_PANELS = "Panel by panel, scrolling";
+export const SETTINGS_THEME_LEGEND = "Theme";
+export const SETTINGS_THEME_NOTE = "Only the PDF viewer keeps its own dark room in every theme.";
+/** The line that confirms a saved choice: a word and a check mark, never only a colour. */
+export const settingSaved = (what: string): string => `Saved: ${what}.`;
 export const SETTINGS_SET_NOTE = "\"Set\" is the most the check can say: it cannot see if MiniMax accepts the key. A refused key shows during a run as \"MiniMax refused the key\".";
 export const SETTINGS_MODELS_NOTE =
   "The column shows what the server sends. The server asks for no thinking on the plan and the pages, but the Flash model cannot turn thinking off, so it is sent \"low\". A retry is sent \"medium\". The owner can set any step to MiniMax-M3 with an environment setting. The app does not change models by itself. Each page gets a PNG preview of itself to check.";
-export const SETTINGS_LEAVES =
-  "The book text and a PNG preview of each drawn page go to MiniMax (api.minimax.io). In the final v0.1 test run, the drawing service contacted no other host. No image-generation model is used. In your browser, the app talks only to your own PanelSummary server.";
+export const SETTINGS_LEAVES = "The book text and a preview of each page go to MiniMax to make the manga.";
 export const SETTINGS_COST = "Costs are estimates at MiniMax-M3 rates, because MiniMax publishes no price for the M3.1 Flash model. They are not a bill.";
-export const SETTINGS_DATA = "On your computer, in MongoDB and the stored PDFs.";
-export const SETTINGS_VERSION = "PanelSummary v0.3. Version 0.2.0 was released on 10 October 2026.";
+export const SETTINGS_DATA = "On the PanelSummary server.";
+/** The version line of About. The version itself is APP_VERSION (lib/version.ts), the same text as the rail foot. */
+export const settingsVersion = (version: string): string => `PanelSummary ${version}`;
 export const SETTINGS_CREDITS =
-  "The interface is set in Bricolage Grotesque. The manga lettering uses Comic Neue for balloons and captions and Bangers for sound effects. Bricolage Grotesque, Comic Neue and Bangers are all under the SIL Open Font License. The sample texts are from Project Gutenberg.";
+  "The interface is set in Dela Gothic One, Anton and Zen Kaku Gothic New. The manga lettering uses Comic Neue for balloons and captions and Bangers for sound effects. All of these fonts are under the SIL Open Font License. The sample texts are from Project Gutenberg.";
 export const REVIEW_PLAN_NOTE = "When this is on, PanelSummary shows the plan of the pages before it draws, and you press the button to start the drawing. It is off until you turn it on.";
 export const NOT_AVAILABLE = "Not available in this version";
 export const GITHUB_URL = "https://github.com/Legend101Zz/PanelSummary";
@@ -467,6 +424,20 @@ export const tooLargeNext = (maxMb: number) => `Choose a PDF of ${maxMb} MB or l
 /** The next step after a server error that may pass by itself. */
 export const TRY_AGAIN_NEXT = "Try again in a moment.";
 export const NO_JOB_NEXT = "Check that the PanelSummary job runner is running (./start.sh), then try again.";
+/** The first run's "no key" block: the person who runs the site only (showOperatorHints). */
+export const FIRST_RUN_KEY = {
+  title: "PanelSummary has no MiniMax key.",
+  body: "Put MINIMAX_API_KEY in backend/.env, or in the macOS Keychain item minimax_api_key. Then run ./stop.sh and ./start.sh.",
+} as const;
+
+/** The book page, when it could not be loaded or a run could not start for lack of an answer: the operator's hint, or the plain line. */
+export const bookOfflineLine = (operator: boolean): string =>
+  operator ? "Can’t reach the PanelSummary server. Check that it is running (./start.sh), then try again." : OFFLINE_SENTENCE;
+export const bookLoadErrorLine = (operator: boolean): string =>
+  operator ? "Check that the PanelSummary server is running (./start.sh), then try again." : "Try again in a minute.";
+
+/** The next step when the server took the file but started no job: the operator's check, or the plain "try again" for anyone else. */
+export const noJobNext = (operator: boolean): string => (operator ? NO_JOB_NEXT : TRY_AGAIN_NEXT);
 export const ALREADY_ON_SHELF = "This book is already on your shelf.";
 
 const NEXT_STEP = /^([\s\S]*?)\s*(Choose a PDF of \d[\d,]* MB or less\.|Use a PDF with selectable text\.|Choose another PDF\.|Choose a \.pdf file\.|Try again in a moment\.|Check that the PanelSummary job runner is running \(\.\/start\.sh\), then try again\.)$/;
@@ -483,16 +454,6 @@ export const serverAnsweredText = (status: number) => `The server answered ${sta
 
 export type FailedLimit = { limit: "size"; fileMb: number } | { limit: "scan" };
 
-/** The five limit chips of the drop zone. The one that failed carries what is true of this file, in the same chip. */
-export function limitChips(limits: LimitValues = FALLBACK_LIMITS, failed?: FailedLimit | null): { text: string; failed: boolean }[] {
-  const items = limitItems(limits);
-  return items.map((text, i) => {
-    if (failed?.limit === "scan" && i === 0) return { text: `${text} (this file: a scan)`, failed: true };
-    if (failed?.limit === "size" && i === 2) return { text: `${text} (this file: ${failed.fileMb} MB)`, failed: true };
-    return { text, failed: false };
-  });
-}
-
 /**
  * What the worker SENDS as the thinking level. The Flash model cannot turn thinking off, so "off" is sent as "low".
  * Any other model gets the level as it was asked.
@@ -500,7 +461,84 @@ export function limitChips(limits: LimitValues = FALLBACK_LIMITS, failed?: Faile
 export function thinkingSent(model: string, asked: string): string {
   return asked === "off" && /flash/i.test(model) ? "low" : asked;
 }
-export const AFTER_UPLOAD = "PanelSummary reads the text and finds the sections. Then the book's page opens by itself.";
+
+// ---------------------------------------------------------------------------
+// v0.4 Add a book in the B look (design notes upload-reader-misc.md, section (a)).
+// ---------------------------------------------------------------------------
+
+export const ADD_BOOK_LEDE = "Give us a PDF and we draw it as a black-and-white manga.";
+
+export type WorksIcon = "file" | "book" | "upload" | "pages";
+
+/** "What works": the facts a PDF must meet, with the limits of the server. `soft` is the quiet second line. */
+export function whatWorks(limits: LimitValues = FALLBACK_LIMITS): { icon: WorksIcon; bold: string; soft?: string }[] {
+  return [
+    { icon: "file", bold: "A PDF with text you can select", soft: "Not a scan or photos of pages." },
+    { icon: "book", bold: "In English", soft: "Other languages come later." },
+    { icon: "upload", bold: `Up to ${limits.max_pdf_size_mb} MB` },
+    { icon: "pages", bold: `Up to ${limits.max_pdf_pages} PDF pages and ${limits.max_source_words.toLocaleString("en-US")} words`, soft: "A longer book is fine: you choose the sections to draw." },
+  ];
+}
+
+/** "What happens next" (desktop only). */
+export const WHAT_HAPPENS_NEXT: { bold: string; soft: string }[] = [
+  { bold: "We read your PDF", soft: "Takes a few seconds. The book page opens by itself." },
+  { bold: "You check the estimate", soft: "Pages, time and cost, before anything is drawn." },
+  { bold: "We draw it", soft: "You can read page 1 while the rest is drawn." },
+];
+
+/** Reading your PDF: the steps after "Uploaded". */
+export const READING_STEP_NOW = "Finding the text…";
+export const READING_STEP_WAITING = "Waiting to read the PDF";
+export const READING_STEP_NEXT = "Counting sections and words";
+export const READING_NOTE = "When it’s read, the book page opens by itself.";
+
+/** "3.1 MB" for a file size; a file under 1 MB is shown in KB. */
+export function fileSizeText(bytes: number): string {
+  return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${bytes <= 0 ? 0 : Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+/** "3.1 MB · 1.9 MB sent" under the file name while a file goes up. */
+export function uploadSentText(bytes: number, fraction: number): string {
+  const sent = Math.min(1, Math.max(0, fraction)) * bytes;
+  return `${fileSizeText(bytes)} · ${fileSizeText(sent)} sent`;
+}
+
+export type UploadProblemKind = "too-large" | "no-text" | "not-pdf" | "other";
+export interface UploadProblem {
+  kind: UploadProblemKind;
+  /** The heading: what is wrong, in one line. */
+  title: string;
+  /** One sentence about this file. */
+  what: string;
+  /** What to do, one sentence. Null when the button says it already. */
+  todo: string | null;
+}
+
+const WORD_FILES: Record<string, string> = { docx: "a Word file", doc: "a Word file", txt: "a text file", rtf: "a text file", epub: "an e-book file", png: "a picture", jpg: "a picture", jpeg: "a picture" };
+
+/**
+ * The three errors of the upload screen (too large, no text, not a PDF) and the rest, as the frames word them.
+ * `message` and `next` are what useUploadFlow sets on an error phase; `failed` says which limit the file broke.
+ */
+export function uploadProblem(p: { fileName?: string; message: string; next: string | null; failed: FailedLimit | null }): UploadProblem {
+  const name = p.fileName?.trim() || null;
+  if (p.failed?.limit === "size") {
+    return { kind: "too-large", title: "This PDF is too large", what: p.message, todo: "Save a smaller copy, for example without the pictures, or split the book into parts. Then add it again." };
+  }
+  if (p.failed?.limit === "scan") {
+    return {
+      kind: "no-text",
+      title: "We couldn’t find any text",
+      what: `${name ?? "This PDF"} looks like photos of pages, so there is no text to read.`,
+      todo: "Use a PDF where you can select the text, or run this one through a text recognition (OCR) tool first.",
+    };
+  }
+  if (/ is not a PDF\.?$/.test(p.message)) {
+    const ext = name?.split(".").pop()?.toLowerCase() ?? "";
+    return { kind: "not-pdf", title: "This file is not a PDF", what: WORD_FILES[ext] && name ? `${name} is ${WORD_FILES[ext]}.` : p.message, todo: "Save it as a PDF, then add it again." };
+  }
+  return { kind: "other", title: "We couldn’t add this PDF", what: p.message, todo: p.next && p.next !== "Choose another PDF." ? p.next : null };
+}
 
 // ---------------------------------------------------------------------------
 // Release prep: server status when the drawing service is the replay worker.
@@ -644,10 +682,49 @@ export function partLabel(part: number, first: number, last: number | null): str
 export const PARTS_TITLE = "Parts of the book";
 export const PARTS_NOTE = "Each part is read on its own, and its pages count from 1 in the reader. Here the pages continue from part to part.";
 export const CONTINUE_TITLE = "Continue with the next section";
+/** A typical estimate line of the next part, drawn invisibly while the real one loads, so the card has its height from the first frame. */
+export const CONTINUE_ESTIMATE_HOLD = "This part: about 12 to 17 pages, $0.33 to $0.87, ready in 2 to 19 min. Estimates, not a bill.";
+/** The estimate box while the chooser is open with no section picked: a word to do, never a number. */
+export const ESTIMATE_PICK = "Pick a section";
 export const CONTINUE_LEAD = "The next part keeps the same cast, the same looks and the same places as the parts before it.";
 export const CONTINUE_CHOOSE = "Choose other sections";
 export const CONTINUE_CHOOSE_DONE = "Use the next section";
 export const CONTINUE_CHOOSE_LEGEND = "Sections after the last part";
+
+/**
+ * The line a paid button shows when it refuses a press (components/ui/PaidButton.tsx): the press began too soon after the
+ * button appeared or moved, or did not begin on it. The next press is taken.
+ */
+export const PAID_AGAIN = {
+  generate: "Press again to generate the manga.",
+  draw: "Press again to draw the pages.",
+  resume: "Press again to resume drawing.",
+  tryAgain: "Press again to try again.",
+  retry: "Press again to retry the failed pages.",
+  continueNext: "Press again to continue with the next section.",
+  redraw: "Press again to draw this page again.",
+} as const;
+
+/**
+ * A paid request that was sent: what the page says while it finds out whether a drawing started. None of these says "did not start"
+ * or "nothing was spent" unless the server refused the request (the words of a refusal stay as they were).
+ */
+export const START_LOADING = "The drawing has started. This page is still loading it.";
+export const START_UNSURE = "We got no clear answer, so we cannot tell if the drawing started. Checking now.";
+export const START_NONE = "We looked twice and found no new drawing. You can try again.";
+/** The page found an edition of this book by itself and cannot load it yet: true for a finished manga too. */
+export const START_FOUND = "This book has a manga. This page is still loading it.";
+/** The same, short, for the status line of a phone's bottom bar. */
+export const START_BAR_LOADING = "The drawing has started.";
+export const START_BAR_FOUND = "This book has a manga.";
+export const START_BAR_UNSURE = "Checking if a drawing started.";
+export const START_BAR_NONE = "No new drawing found. You can try again.";
+/** A Continue the server refused because another tab had already gone on: said only when the newest part is on the page. */
+export const NEWER_PART_SHOWN = "This book already has a newer part. It is shown now.";
+/** The server may have taken a Stop that got no clear answer, so this does not say that the drawing could not be stopped. It names Stop: the words of a check can be beside it. */
+export const STOP_UNSURE = "Stop got no clear answer, so the drawing may not have stopped. You can press Stop again.";
+/** The shelf's "Resume drawing" got no clear answer: the server may have taken it, so this does not say that it did not resume. */
+export const RESUME_UNSURE = "We could not confirm that the drawing resumed. Open the book to see.";
 
 /** The label of the Continue button: one section by its title, or a count. Never "Generate manga". */
 export function continueLabel(titles: string[]): string {
@@ -664,3 +741,171 @@ export function partStatusWord(status: string, failed: number): string | null {
   if (status === "awaiting_plan_review") return "Waiting for your review";
   return "Drawing";
 }
+
+/**
+ * The sentence under the 404 title: only what is true today. With accounts on, a manga can be made private or deleted, and a
+ * private one answers 404 to everyone else; without accounts nothing can be, so the old link or a typo is all there is.
+ */
+export function notFoundLine(f: Features): string {
+  return f.accounts ? "The link may be old, or the manga was made private or deleted." : "The link may be old, or the address may be mistyped.";
+}
+
+/** The line at the top of the Sources drawer. Without the right to see the PDF, there is no "where it comes from in the PDF". */
+export const sourcesIntro = (canSeeSource: boolean): string =>
+  canSeeSource ? "Each line on this page, where it comes from in the PDF, and how close it stays to the book." : "Each line on this page, and how close it stays to the book.";
+
+/** A manga the person may not see, or that is not there: the reader's page, the book page and the source viewer say the same. */
+export const NOT_HERE = {
+  title: "This manga is not here.",
+  /** The source viewer, when the PDF file is gone but the person may see the source. */
+  pdfGone: "The manga pages are still here.",
+} as const;
+
+/** The line under a not-here title: the maker has a shelf of their own, everyone else has "the shelf". */
+export const notHereHint = (canMake: boolean): string => `Check the link, or go to ${canMake ? "your" : "the"} shelf.`;
+
+/** The word for the shelf in the rail, the tab bar and the back links. "My shelf" is the maker's only; before we know who this is, it is "Shelf". */
+export const shelfLabel = (canMake: boolean): string => (canMake ? "My shelf" : "Shelf");
+/** The button that goes to the shelf, on the 404, the Make screens and the reader's dead end. */
+export const shelfButton = (canMake: boolean): string => (canMake ? "Go to my shelf" : "Go to the shelf");
+
+/**
+ * The reader's dead ends. `load`: the manga could not be loaded; `missing`: no such edition (or one that is another book's, or
+ * private: a private one answers like a missing one); `empty`: the book has no edition. The maker's words say what to do next;
+ * a visitor's say nothing of making, and a missing edition reads like every other not-here page. `canMake` comes from the book
+ * (null when there is no such book); `viewerCanMake` comes from the person and picks "your shelf" or "the shelf" in the hint of a
+ * not-here page, so the hint and the button under it (`shelfButton`) agree.
+ */
+export type ReaderEndKind = "load" | "missing" | "empty";
+export function readerEnd(kind: ReaderEndKind, canMake: boolean, hints: boolean, viewerCanMake = false): { lines: string[] } {
+  if (kind === "load") {
+    const way = hints ? "Check that the PanelSummary server is running." : "Try again in a minute.";
+    return { lines: [`The manga could not be loaded. ${way}`] };
+  }
+  if (kind === "missing") return { lines: canMake ? ["This edition does not exist."] : [NOT_HERE.title, notHereHint(viewerCanMake)] };
+  return { lines: [canMake ? "This book has no manga yet. Generate it from the book's page." : VISITOR.noManga] };
+}
+
+/** Sign-in: the dialog and sheet, the rail foot for a guest, and the notices after a sign-in that did not finish. */
+export const SIGN_IN = {
+  burst: "HI!",
+  title: "Sign in to keep your shelf",
+  body: "Sign in to keep your own shelf of manga.",
+  button: "Continue with Google",
+  smallPrint: "We use your Google name, photo and email. We never post to your Google account.",
+  railGuest: "Read as a guest. Sign in to keep your own shelf.",
+  railButton: "Sign in",
+  /** The server refused: only the owner may sign in for now. */
+  closed: "Sign-in for everyone opens soon.",
+  /** The sign-in did not finish (Google or the server). */
+  failed: "Sign-in did not work. Try again.",
+} as const;
+
+/** The handle dialog, the Account and Privacy chapters of Settings, and signing out. */
+export const ACCOUNT = {
+  /** The two sentences the server uses for a handle (backend/app/accounts.py); a test keeps them the same. */
+  handleLength: "A handle has 3 to 20 characters: letters a to z, numbers and _.",
+  handleUnavailable: "This handle is not available.",
+  dialogTitle: "This is your handle",
+  dialogBody: "People see it next to the manga you make. You can change it now. After that, once every 30 days.",
+  dialogField: "Your handle",
+  keepIt: "Keep it",
+  save: "Save",
+  /** Any failure that is not a sentence from the server. */
+  saveFailed: "Saving did not work. Try again.",
+  signOutFailed: "Sign-out did not work. Try again.",
+  privacyTitle: "Privacy",
+  privacySwitch: "New manga are public",
+  privacyHint: "Each manga also has its own Keep private switch.",
+  accountTitle: "Account",
+  displayName: "Display name",
+  handle: "Handle",
+  saveHandle: "Save handle",
+  saved: "Saved.",
+  email: "Email",
+  signInMethod: "Sign-in method",
+  google: "Google",
+  signOut: "Sign out",
+  deleteButton: "Delete account…",
+  /** In place of the button for the owner account. */
+  ownerCantDelete: "The owner account can't be deleted here.",
+  /** In place of the button for a member who holds the site's sample book (the server's 409 sentence). */
+  sampleCantDelete: "This account holds the site's sample book, so it can't be deleted here.",
+  deleteTitle: "Delete your account?",
+  deleteBody: "This deletes your account and the manga you made. You can't undo this.",
+  deleteField: (handle: string): string => `Type @${handle} to confirm`,
+  deleteCancel: "Cancel",
+  deleteConfirm: "Delete my account",
+  deleteBusy: "Deleting",
+  /** The server did not delete: any reason that is not a sentence it gave. */
+  deleteFailed: "Deleting did not work. Try again.",
+  ownerOnly: "For now only the owner of this site can sign in.",
+  notSetUp: "Sign-in is not set up on this server.",
+} as const;
+
+/** "You can change your handle again on 18 January 2027." The date comes written out. */
+export const handleChangeAgain = (date: string): string => `You can change your handle again on ${date}.`;
+
+/** The shelf, the Make screens and the book page for a person who cannot make manga: a guest, or a member while making opens soon. */
+export const VISITOR = {
+  /** The title of the one stand of public manga. */
+  publicTitle: "Public manga",
+  /** The stand has no book. */
+  noManga: "No manga to read yet.",
+  /** Under the stand for a signed-in member, and the title of the Make screen. */
+  soon: "Making your own manga opens soon.",
+  /** Under the "opens soon" title on /upload for a member who cannot make manga yet. */
+  soonLine: "Until then, read the public manga on the shelf.",
+  /** Over the sign-in dialog on /upload for a guest. */
+  signInToMake: "Sign in to make your own manga.",
+  /** The volume's accessible name and tip for a book only its owner sees. */
+  privateWord: "Private.",
+  /** What a picked-up volume says when it was not finished: only what can be read. */
+  pagesToRead: (n: number): string => `${plural(n, "page")} to read.`,
+  /** The reading line for a book that has no page to read yet. */
+  nothingToRead: "No pages to read yet.",
+  /** A PDF that could not be read, as a visitor sees the volume. */
+  unreadable: "This book could not be read.",
+} as const;
+
+/** "made by you" for the person who made the book, "made by @sample" for anyone else, nothing when the book has no owner to name. */
+export function madeByWho(mine: boolean, handle: string | null): string {
+  if (mine) return "made by you";
+  return handle ? `made by @${handle}` : "";
+}
+
+/** The kicker over a title for a person who did not make the book: "Book by Jane Austen · made by @sample". */
+export function madeByLine(author: string | null | undefined, handle: string | null): string {
+  const by = madeByWho(false, handle);
+  const who = author?.trim();
+  if (who && by) return `Book by ${who} · ${by}`;
+  if (who) return `Book by ${who}`;
+  return by ? `Made by @${handle}` : "";
+}
+
+/**
+ * The kicker over a title, in two parts so the page can set the handle as it was typed (the kicker is in capitals, a handle is not).
+ * For a person who did not make the book `lead + handle` is `madeByLine`. For the maker the handle is null and the lead says "made by you".
+ */
+export function kickerParts(author: string | null | undefined, handle: string | null, mine: boolean): { lead: string; handle: string | null } {
+  const who = author?.trim();
+  if (mine) return { lead: who ? `Book by ${who} · made by you` : "Made by you", handle: null };
+  const tag = handle ? `@${handle}` : null;
+  if (who && tag) return { lead: `Book by ${who} · made by `, handle: tag };
+  if (who) return { lead: `Book by ${who}`, handle: null };
+  return tag ? { lead: "Made by ", handle: tag } : { lead: "", handle: null };
+}
+
+/** The Keep private switch of a book: its label, and the line under it for each state. The switch itself says On or Off. */
+export const KEEP_PRIVATE = {
+  label: "Keep private",
+  off: "Public, anyone with the link can read it",
+  on: "Private, only you see it",
+} as const;
+
+/** The night lamp over the shelf is a button: its name says what a click does. */
+export const LAMP = { turnOff: "Turn the lamp off (light theme)", turnOn: "Turn the lamp on (dark theme)" } as const;
+/** Dark is night, with the lamp lit: a click turns it off. In light the lamp hangs unlit: a click lights it. */
+export const lampLabel = (resolved: ResolvedTheme): string => (resolved === "dark" ? LAMP.turnOff : LAMP.turnOn);
+/** The theme a click on the lamp asks for. */
+export const lampNext = (resolved: ResolvedTheme): "light" | "dark" => (resolved === "dark" ? "light" : "dark");

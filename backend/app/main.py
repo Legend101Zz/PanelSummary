@@ -14,14 +14,19 @@ from datetime import datetime, timezone
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.auth import router as auth_router
 from app.api.editions import router as editions_router
 from app.api.library import router as library_router
 from app.api.status import router as status_router
 from app.api.samples import router as samples_router
 from app.db import close_db, init_db
+from app.origin import OriginCheckMiddleware
 from app.settings import get_settings
 
 logging.basicConfig(level=logging.INFO)
+# The database driver's own command log (DEBUG) quotes every query, with the emails, states and tokens in
+# them. Whatever level the root logger is given, that stays off.
+logging.getLogger("pymongo").setLevel(logging.WARNING)
 
 
 @asynccontextmanager
@@ -32,10 +37,19 @@ async def lifespan(_app: FastAPI):
     close_db()
 
 
-app = FastAPI(title="PanelSummary API", version="3.0.0", lifespan=lifespan)
+if "*" in get_settings().cors_origins_list:
+    # Credentials are allowed, so the browser must be told exact origins; a star would let any site in.
+    raise RuntimeError("CORS_ORIGINS must list exact origins, not *.")
+
+_docs = {} if get_settings().api_docs else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+app = FastAPI(title="PanelSummary API", version="3.0.0", lifespan=lifespan, **_docs)
+# The last middleware added is the outermost: CORS answers preflight requests and decorates every
+# response, then the Origin check refuses writes from other sites before any route runs.
+app.add_middleware(OriginCheckMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins_list,
+    allow_credentials=True,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
@@ -43,6 +57,11 @@ app.include_router(library_router)
 app.include_router(editions_router)
 app.include_router(status_router)
 app.include_router(samples_router)
+# Both addresses answer, and both are needed. In production nginx strips "/api/", so requests arrive here as
+# /auth/... . On the local stack there is no proxy, so the browser (and Google's registered local redirect,
+# http://localhost:8000/api/auth/google/callback) arrives as /api/auth/... . Do not drop either mount.
+app.include_router(auth_router, prefix="/auth")
+app.include_router(auth_router, prefix="/api/auth")
 
 
 @app.get("/health")

@@ -1,0 +1,181 @@
+/* The app frame (design notes shell-and-shelf.md part A). The rail shows from 821 px up, the tab bar at 820 px and below. */
+.root {
+  --app-tabbar-h: 0px;
+  position: relative;
+  display: flex;
+  min-height: 100dvh;
+}
+.content {
+  flex: 999 1 560px;
+  min-width: 0;
+}
+
+/* ---- the rail ---- */
+.rail {
+  flex: 0 0 248px;
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  padding: 28px 20px;
+  box-sizing: border-box;
+  border-right: var(--app-border) solid var(--app-line);
+  background: var(--app-card);
+}
+.home {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  text-decoration: none;
+  border-radius: 6px;
+}
+.home:focus-visible, .nav:focus-visible, .tab:focus-visible, .tabmake:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+.navlist { display: flex; flex-direction: column; gap: 6px; }
+.nav {
+  composes: hoverOutline press from "../ui/interact.module.css";
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 12px;
+  border: var(--app-border) solid transparent;
+  border-radius: 6px;
+  font-family: var(--app-font-ui);
+  font-weight: 700;
+  font-size: 17px;
+  text-decoration: none;
+  color: var(--app-ink);
+}
+.nav svg { flex: none; }
+.nav[aria-current="page"] { background: var(--app-ink); color: var(--app-paper); border-color: var(--app-ink); }
+/* The Button kit part, plain (card) in the rail, with the frame's values. The label may wrap onto two lines (min-height 56). */
+.rail .sidemake { width: 100%; justify-content: flex-start; padding: 6px 14px; font-size: 16px; white-space: normal; text-align: left; line-height: 1.2; }
+.rail .sidemake svg { width: 20px; height: 20px; }
+.rail .sidemake[aria-current="page"] { background: var(--app-sky-soft); }
+/* The empty place of the Make button while /auth/me is unanswered. It holds space for the maker only (the remembered view, a box with
+   nothing in it); a guest or a member has no Make button, so for them it takes no room. 56.38 px is the real button's height at 1440
+   (measured on the fixture stack: the label stays on one line in the 208 px inside the rail's padding). */
+.rail .sideSlot { display: none; width: 100%; box-sizing: border-box; }
+:global(html[data-view="maker"]) .sideSlot { display: block; min-height: 56.38px; }
+/* The rail foot's room while /auth/me is unanswered: the account block of a member or the maker (the 44 px avatar row), or for a
+   guest the sign-in block (one 2-line sentence, the 12 px gap and the 48 px Sign in button). Measured on the fixture stack at 1440:
+   guest block 106.38 px, account row 44 px. The foot's own gap puts 12 px between it and the version line, as the real blocks have. */
+.footRoom { --foot-guest: 106.38px; --foot-account: 44px; min-height: var(--foot-guest); }
+:global(html[data-view="member"]) .footRoom { min-height: var(--foot-account); }
+:global(html[data-view="maker"]) .footRoom { min-height: var(--foot-account); }
+.grow { flex: 1; }
+.foot { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: var(--app-border) solid var(--app-line); }
+.account { display: flex; align-items: center; gap: 12px; }
+.avatar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: var(--app-border) solid var(--app-line);
+  background: var(--app-sky);
+  color: #17140F;
+  font-family: var(--app-font-display);
+  font-size: 18px;
+}
+.who { line-height: 1.3; min-width: 0; }
+.name { font-weight: 700; overflow-wrap: anywhere; }
+/* the handle is one line and never breaks inside the name: it ends in "…" when it is too long */
+.handle { min-width: 0; font-size: 14px; color: var(--app-ink2); overflow-wrap: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.guest { display: flex; flex-direction: column; gap: 12px; }
+.guestLine { margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); }
+.version { margin: 0; font-size: 14px; line-height: 1.4; color: var(--app-ink2); }
+
+/* ---- the phone tab bar ---- */
+.tabbar { display: none; }
+/* The empty Make slot while /auth/me is unanswered: a column only when the remembered view is the maker's, so "You" does not slide when the
+   answer arrives. Nothing is in it. The grid makes one equal column per tab (grid-auto-flow: column), so a hidden slot leaves two.
+   72 px is the height of the real Make link (the 52 px circle, 2 px gap, 18 px label; measured at 390), which sets the row's height, so the
+   other tabs do not move 6 px when it arrives. */
+.makeSlot { display: none; }
+/* A tab (inside the phone block below: composes cannot sit in a media query). */
+.tab { composes: hoverLift press from "../ui/interact.module.css"; }
+:global(html[data-view="maker"]) .makeSlot { display: block; min-height: 72px; }
+
+@media (max-width: 820px) {
+  /* 74 px of bar, plus the home-indicator strip on a phone. BottomBar and the content read this. */
+  .root { --app-tabbar-h: calc(74px + env(safe-area-inset-bottom, 0px)); }
+  .rail { display: none; }
+  .content { padding-bottom: calc(var(--app-tabbar-h) + var(--app-bar-h, 0px)); }
+  /* A control that takes keyboard focus scrolls into view above the fixed bars: the tab bar and, on the book page, its bar above it
+     (WCAG 2.4.11). --app-bar-h is set on <html> by BottomBar; --app-tabbar-h only exists on .root, so its expression is repeated here.
+     :where() gives this no weight, so a screen's own scroll-padding (Settings) wins. No change at rest: it only moves scrollIntoView. */
+  :global(html):where(:has(.root)) { scroll-padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px) + var(--app-bar-h, 0px)); }
+  .tabbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    align-items: center;
+    height: var(--app-tabbar-h);
+    padding: 4px 6px calc(8px + env(safe-area-inset-bottom, 0px));
+    box-sizing: border-box;
+    border-top: var(--app-border) solid var(--app-line);
+    background: var(--app-card);
+  }
+  .tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 56px;
+    min-width: 44px;
+    text-decoration: none;
+    font-family: var(--app-font-ui);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 500;
+    color: var(--app-ink2);
+    border-radius: 6px;
+  }
+  .tab[aria-current="page"] { color: var(--app-ink); font-weight: 700; }
+  .ico { display: inline-flex; width: 22px; height: 22px; }
+  .tab[aria-current="page"] .ico { background: var(--app-sky-soft); border-radius: 999px; box-shadow: 0 0 0 5px var(--app-sky-soft); }
+  .tabmake {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-width: 44px;
+    text-decoration: none;
+    font-family: var(--app-font-ui);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 700;
+    color: var(--app-ink);
+    border-radius: 6px;
+    transform: translateY(-10px);
+  }
+  .circle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 52px;
+    height: 52px;
+    box-sizing: border-box;
+    border-radius: 50%;
+    background: var(--app-ink);
+    color: var(--app-paper);
+    border: var(--app-border) solid var(--app-line);
+    box-shadow: 3px 3px 0 var(--app-sky);
+  }
+}

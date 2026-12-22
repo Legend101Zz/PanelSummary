@@ -1,17 +1,20 @@
 """Join the Q1 calibration logs (old and new renderer) with the judges' findings and print the tables.
 
-  python3 scripts/calibrate-q1-report.py <calDir> [--md out.md]
+  SCRATCH_DIR=<dir> python3 scripts/calibrate-q1-report.py <calDir> [--md out.md]
 
 <calDir> holds old-<tag>.json and new-<tag>.json from scripts/calibrate-q1.ts for tags final, g2 and g2b.
-The judge findings are read from the launch scratch dir (same paths as scripts/legibility-join.py).
+The judge findings are read from $SCRATCH_DIR/launch (same paths as scripts/legibility-join.py).
 Kinds come from the regexes of launch/clusters/kinds2.py: hero_tiny (kind 1) and tail_wrong (kind 4).
 A page is "flagged" for a kind when at least two of its three judges raised it as a blocker or major.
 """
-import json, sys, statistics, collections
-sys.path.insert(0, '/Volumes/Mrigesh SSD/Book-Reel-scratch/launch/clusters')
+import json, os, sys, statistics, collections
+SCRATCH = os.environ.get('SCRATCH_DIR')
+if not SCRATCH:
+    sys.exit('SCRATCH_DIR is not set. Point it at the folder that holds the saved runs (the one with launch/, v02/ and v03/ inside).')
+sys.path.insert(0, os.path.join(SCRATCH, 'launch', 'clusters'))
 import kinds2
 
-BASE = '/Volumes/Mrigesh SSD/Book-Reel-scratch/launch/'
+BASE = os.path.join(SCRATCH, 'launch') + os.sep
 JUDG = {'final': 'final-journey/judgments.json', 'g2': 'gate2-flash-ci/judgments.json', 'g2b': 'gate2b-ci/judgments.json'}
 TAGS = ['final', 'g2', 'g2b']
 cal = sys.argv[1]

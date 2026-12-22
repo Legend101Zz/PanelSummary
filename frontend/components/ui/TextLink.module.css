@@ -1,31 +1,36 @@
+/* Links in design B: ink, bold, a 2 px underline. Hover and press are the shared ones (interact.module.css). */
 .link {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: var(--app-target);
-  min-width: var(--app-target);
+  min-height: 44px;
+  min-width: 44px;
   box-sizing: border-box;
-  font-family: inherit;
+  border-radius: var(--app-radius);
+  font-family: var(--app-font-ui);
   font-size: 17px;
   font-weight: 700;
   line-height: 1.2;
-  color: var(--app-text);
+  color: var(--app-ink);
   text-decoration: none;
 }
+.link svg { flex: none; }
+/* Every kind but nav: the underline gets thicker on hover. */
+.lined { composes: hoverLine press from "./interact.module.css"; }
+.link:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
 .label {
   text-decoration: underline;
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 3px;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
 }
-.link:hover .label { text-decoration-thickness: 3px; }
-.link:active { background: var(--app-action-wash-2); border-radius: var(--app-radius-sm); }
 
-.secondary { color: var(--app-text-2); font-size: 15px; }
+/* Back ("My shelf"): the quiet button with the back arrow. */
+.back { padding: 0 6px; }
 
-/* Navigation: plain until it is the current page (2 px underline and 700 weight). */
-.nav { padding: 0 12px; font-weight: 500; font-size: 17px; }
+.secondary { color: var(--app-ink2); font-size: 16px; }
+
+/* Navigation (design notes components.md section 6): plain; the current page is filled with ink. */
+.nav { composes: hoverOutline press from "./interact.module.css"; gap: 12px; min-height: 48px; padding: 0 12px; border: var(--app-border) solid transparent; font-size: 17px; }
 .nav .label { text-decoration: none; }
-.nav:hover .label { text-decoration: underline; text-decoration-thickness: 1.5px; }
-.nav[aria-current="page"] { font-weight: 700; }
-.nav[aria-current="page"] .label { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
-.navMenu { min-height: 56px; width: 100%; font-size: 19px; padding: 0; }
+.nav[aria-current="page"] { background: var(--app-ink); color: var(--app-paper); border-color: var(--app-ink); }
+.navMenu { min-height: 56px; width: 100%; font-size: 19px; }

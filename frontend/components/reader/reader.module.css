@@ -1,14 +1,28 @@
-/* The reading table: graphite around the page, the page the only bright thing */
+/* The reader in design B ("Weekly Shonen", B3ReaderPage / B3ReaderSources and their phone frames).
+   The room follows the theme: the ground is the page ground with screen-tone dots, the bars are cards with a 3 px
+   ink line. The manga page itself is drawn by the renderer on its own paper and never inverts. --app-* tokens only. */
 
 .reader {
   --pad: 28px;
-  --redpen-on-dark: #ea6b5e;
   position: fixed;
   inset: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
-  background: var(--graphite);
-  color: var(--on-graphite);
+  background: var(--app-paper);
+  color: var(--app-ink);
+}
+/* The type of the bars, the drawer, the chips and the not-drawn sheet. It is set on these and not on .reader,
+   so nothing new is inherited by the manga page (its shadow root keeps what it had: the page art does not change). */
+.topbar,
+.bottombar,
+.drawer,
+.viewTools,
+.stateText,
+.fatal {
+  font-family: var(--app-font-ui);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
 }
 @media (max-width: 599px) {
   .reader {
@@ -16,128 +30,202 @@
   }
 }
 .reader :focus-visible {
-  outline-color: var(--pencil);
+  outline: 3px solid var(--app-focus);
+  outline-offset: 3px;
+}
+
+/* ------------------------------------------------------------ the buttons of the bars
+   One look for the square back link, the Sources button and Previous / Next / All pages: the card, a 3 px ink line,
+   a hard 3 px shadow that goes when it is pressed. No hover look (design B has none). */
+.backLink,
+.sourceBtn,
+.navBtn,
+.pickerBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 14px;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: var(--app-radius);
+  background: var(--app-card);
+  color: var(--app-ink);
+  box-shadow: 3px 3px 0 var(--app-shadow);
+  font-family: var(--app-font-ui);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.backLink svg,
+.sourceBtn svg,
+.navBtn svg,
+.pickerBtn svg {
+  flex: none;
+}
+.backLink:active,
+.sourceBtn:active,
+.navBtn:active:not(:disabled),
+.pickerBtn:active {
+  box-shadow: none;
+  transform: translate(3px, 3px);
+}
+/* on: the ink fill, the same as the chosen segment */
+.sourceBtn[aria-expanded="true"],
+.pickerBtn[aria-expanded="true"],
+.pickerBtn[aria-pressed="true"] {
+  background: var(--app-ink);
+  color: var(--app-paper);
+}
+/* off: dashed, soft ink, no shadow */
+.navBtn:disabled {
+  border-style: dashed;
+  background: var(--app-card);
+  color: var(--app-ink2);
+  box-shadow: none;
+  cursor: not-allowed;
 }
 
 /* ------------------------------------------------------------ top bar */
 
 .topbar {
   grid-row: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  display: flex;
   align-items: center;
-  gap: 12px;
-  height: 56px;
-  padding: 0 12px 0 8px;
-  border-bottom: 1px solid var(--graphite-2);
+  gap: 16px;
+  min-height: 68px;
+  padding: 0 20px;
+  border-bottom: var(--app-border) solid var(--app-line);
+  background: var(--app-card);
+}
+.topRow {
+  display: contents;
 }
 .backLink {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  width: 48px;
+  min-width: 48px;
+  padding: 0;
+}
+.title {
   min-width: 0;
-  min-height: 44px;
-  padding: 0 8px;
-  color: var(--on-graphite);
-  text-decoration: none;
-  font-size: 15px;
-}
-.backLink svg {
-  flex: none;
-}
-.backTitle {
+  margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-title);
-  font-weight: 600;
-}
-.backLink:hover .backTitle {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  font-family: var(--app-font-display);
+  font-weight: 400;
+  font-size: 22px;
+  /* tall enough for the display font's ascenders and descenders: the box clips the overflow, so it must hold the glyphs */
+  line-height: 1.45;
 }
 .counter {
-  font-size: 15px;
-  font-weight: 700;
+  margin: 0 auto;
+  /* a fixed width, so "The end" sits where "Page N of M" was */
+  min-width: 7.5em;
+  font-size: 18px;
+  font-weight: 900;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   text-align: center;
 }
 .counterOf {
-  font-weight: 400;
-  color: var(--on-graphite-2);
+  font-weight: 700;
+  color: var(--app-ink2);
 }
 .counterPanel {
   display: block;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 700;
   line-height: 1.2;
-  color: var(--pencil);
+  color: var(--app-ink2);
 }
 .tools {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 12px;
+  /* the row keeps its box when it is empty (FIN) */
+  min-height: 50px;
+  min-width: 328px;
 }
 .modes {
-  display: flex;
-  border: 1.5px solid var(--graphite-3);
-  border-radius: 2px;
+  display: inline-flex;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: var(--app-radius);
+  overflow: hidden;
+  box-shadow: 3px 3px 0 var(--app-shadow);
 }
-.modeBtn,
-.sourceBtn {
+.modeBtn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 40px;
-  min-width: 40px;
-  justify-content: center;
-  padding: 0 11px;
+  min-height: 44px;
+  padding: 0 14px;
   border: 0;
-  background: transparent;
-  color: var(--on-graphite-2);
-  font-size: 14px;
-  font-weight: 500;
+  background: var(--app-card);
+  color: var(--app-ink);
+  font-family: var(--app-font-ui);
+  font-size: 16px;
+  font-weight: 700;
   cursor: pointer;
 }
+.modeBtn + .modeBtn {
+  border-left: var(--app-border) solid var(--app-line);
+}
 .modeBtn[aria-pressed="true"] {
-  background: var(--on-graphite);
-  color: var(--graphite);
-}
-.modeBtn:hover:not([aria-pressed="true"]),
-.sourceBtn:hover {
-  color: var(--on-graphite);
-}
-.sourceBtn {
-  border: 1.5px solid var(--graphite-3);
-  border-radius: 2px;
-}
-.sourceBtn[aria-expanded="true"] {
-  border-color: var(--pencil);
-  color: var(--pencil);
+  background: var(--app-ink);
+  color: var(--app-paper);
 }
 
+/* Phone: two rows. The back arrow loses its frame, the title takes the room, the count sits at the right;
+   the mode switch and Sources sit on the second row. */
 @media (max-width: 699px) {
   .topbar {
-    height: 52px;
+    flex-direction: column;
+    align-items: stretch;
     gap: 6px;
-    padding: 0 8px 0 2px;
+    min-height: 0;
+    padding: 6px 8px 8px;
   }
-  .backTitle {
-    display: none;
+  .topRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
   }
-  /* icon-only on phones; the label stays for screen readers */
-  .modeLabel {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .backLink {
+    width: 44px;
+    min-width: 44px;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
   }
-  .modeBtn,
-  .sourceBtn {
-    padding: 0 9px;
+  .backLink:active {
+    transform: none;
+  }
+  .backLink svg {
+    width: 24px;
+    height: 24px;
+  }
+  .title {
+    flex: 1;
+    font-size: 18px;
+  }
+  .counter {
+    margin: 0;
+    min-width: 7.5em;
+    font-size: 16px;
+    text-align: right;
+  }
+  .tools {
+    justify-content: space-between;
+    min-width: 0;
+    gap: 8px;
   }
 }
 
@@ -151,9 +239,10 @@
   min-height: 0;
 }
 .withDrawer .body {
-  grid-template-columns: minmax(0, 1fr) minmax(340px, 400px);
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 430px);
 }
 
+/* The ground: the page ground with screen-tone dots (a phone has the plain ground). */
 .stage {
   position: relative;
   min-width: 0;
@@ -164,6 +253,13 @@
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+  background-color: var(--app-paper);
+}
+@media (min-width: 700px) {
+  .stage {
+    background-image: radial-gradient(circle, var(--app-dot) 1.15px, transparent 1.7px);
+    background-size: 8px 8px;
+  }
 }
 .stageInteractive {
   cursor: default;
@@ -179,12 +275,13 @@
   position: absolute;
   inset: 0;
 }
+/* Panel by panel: the rest of the page is covered with the ground */
 .mask {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  fill: var(--graphite);
+  fill: var(--app-paper);
   opacity: 0.92;
   pointer-events: none;
 }
@@ -200,35 +297,89 @@
   width: min(100cqw - 2 * var(--pad), (100cqh - 2 * var(--pad)) * 2 / 3);
 }
 .skeleton {
-  aspect-ratio: var(--page-ratio);
-  background: var(--graphite-2);
+  aspect-ratio: 2 / 3;
+  border: var(--app-border) solid var(--app-line);
+  background: var(--app-sk);
 }
 
+/* A page that is not drawn (failed, waiting, stopped): a sheet of page paper in the 3 px frame, lettering in fixed ink,
+   so it reads the same in both themes. The controls inside keep their places and their words. */
+.stateSheet.stateSheet {
+  box-sizing: border-box;
+  border: var(--app-border) solid var(--app-line);
+  background: var(--app-page-paper);
+  box-shadow: 6px 6px 0 var(--app-shadow), var(--app-glow);
+}
 .stateSheet :global(*) {
   -webkit-user-select: text;
   user-select: text;
+}
+/* The sheet is page paper in both themes. The night focus colour (--app-focus, #8FD3FA) is 1.5 : 1 on that paper and
+   would not be seen, so the ring inside the sheet is the fixed ink (the same 3 px, offset 3 px). */
+.stateSheet :focus-visible {
+  outline-color: var(--app-fixed-ink);
 }
 .stateText {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
-  color: var(--ink-2);
-  font-size: 15px;
+  color: var(--app-fixed-ink);
+  font-size: 16px;
   line-height: 1.5;
 }
 .stateTitle {
-  font-family: var(--font-title);
-  font-weight: 700;
+  margin: 0;
+  font-family: var(--app-font-ui);
+  font-weight: 900;
   font-size: clamp(20px, 3.4cqw, 26px);
   line-height: 1.2;
-  color: var(--pencil-ink);
-}
-.stateSheet[data-tone="redpen"] .stateTitle {
-  color: var(--redpen);
+  color: var(--app-fixed-ink);
 }
 .reason {
-  color: var(--ink);
+  color: var(--app-fixed-ink);
+  font-weight: 700;
+}
+.detail {
+  font-size: 16px;
+  color: var(--app-pencil);
+  overflow-wrap: anywhere;
+}
+.stateSheet .stateText :global(.btn) {
+  min-height: 44px;
+  padding: 0 16px;
+  border: var(--app-border) solid var(--app-fixed-ink);
+  border-radius: var(--app-radius);
+  background: var(--app-page-paper);
+  color: var(--app-fixed-ink);
+  box-shadow: 3px 3px 0 var(--app-fixed-ink);
+  font-family: var(--app-font-ui);
+  font-size: 16px;
+  font-weight: 700;
+}
+.stateSheet .stateText :global(.btn:hover) {
+  background: var(--app-page-paper);
+}
+.stateSheet .stateText :global(.btn:active) {
+  box-shadow: none;
+  transform: translate(3px, 3px);
+}
+.stateSheet .stateText :global(.btn[disabled]) {
+  border-style: dashed;
+  color: var(--app-pencil);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.stateSheet .stateBack {
+  margin-top: 6px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--app-fixed-ink);
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
 }
 
 .viewTools {
@@ -244,14 +395,15 @@
   display: flex;
   gap: 8px;
 }
-/* Beside the page, never over it: it shows only where the graphite beside the page is wide enough (camera.ts CHIP_ROOM). */
+/* Beside the page, never over it: it shows only where the ground beside the page is wide enough (camera.ts CHIP_ROOM). */
 .viewHint {
   margin: 0;
   max-width: 150px;
-  font-size: 13px;
+  font-size: 16px;
   line-height: 1.35;
+  text-wrap: balance; /* 16 px wraps to three lines in 150 px: no single word alone on the last line */
   text-align: right;
-  color: var(--on-graphite-2);
+  color: var(--app-ink2);
 }
 .fitBtn {
   display: inline-flex;
@@ -259,14 +411,19 @@
   gap: 8px;
   min-height: 44px;
   padding: 0 14px;
-  border: 0;
-  border-radius: 2px;
-  background: var(--on-graphite);
-  color: var(--graphite);
-  font-size: 14px;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: var(--app-radius);
+  background: var(--app-card);
+  color: var(--app-ink);
+  box-shadow: 3px 3px 0 var(--app-shadow);
+  font-family: var(--app-font-ui);
+  font-size: 16px;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 6px 18px -8px rgba(0, 0, 0, 0.6);
+}
+.fitBtn[aria-pressed="true"] {
+  background: var(--app-ink);
+  color: var(--app-paper);
 }
 
 .fatal {
@@ -280,39 +437,37 @@
   text-align: center;
   font-size: 17px;
 }
+/* "This manga is not here." never leaves "here." alone on a line */
+.fatal p {
+  text-wrap: balance;
+}
+.fatal :global(.btn) {
+  min-height: 48px;
+  padding: 0 18px;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: var(--app-radius);
+  background: var(--app-card);
+  color: var(--app-ink);
+  box-shadow: 4px 4px 0 var(--app-shadow);
+  font-weight: 700;
+}
+.fatal :global(.btn:hover) {
+  background: var(--app-card);
+}
 
 /* ------------------------------------------------------------ bottom bar */
 
 .bottombar {
   grid-row: 3;
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 14px;
-  height: 60px;
-  padding: 0 12px;
-  border-top: 1px solid var(--graphite-2);
+  gap: 18px;
+  min-height: 76px;
+  padding: 0 20px;
+  border-top: var(--app-border) solid var(--app-line);
+  background: var(--app-card);
 }
-.navBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  border: 1.5px solid var(--graphite-3);
-  border-radius: 2px;
-  background: transparent;
-  color: var(--on-graphite);
-  cursor: pointer;
-}
-.navBtn:hover:not(:disabled) {
-  border-color: var(--on-graphite-2);
-}
-.navBtn:disabled {
-  opacity: 0.3;
-  cursor: default;
-}
-
 .middle {
   display: flex;
   align-items: center;
@@ -320,101 +475,104 @@
   gap: 8px;
   min-width: 0;
 }
+/* The tick strip (design B .tk): a drawn page that is read is filled with ink, the page you are on is a taller sky bar,
+   a page ahead is an outline. A page that is not drawn is dashed (waiting) or hatched (could not be drawn),
+   so the state is a shape as well as a colour. */
 .ticks {
   display: flex;
   flex: 1 1 auto;
   justify-content: center;
+  /* no gap: the page ticks are 44 px buttons side by side, as ticksAreButtons() counts them. The 3 px between the
+     bars is the inset of the bar inside each button (::before, 1.5 px each side). */
   gap: 0;
   min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .ticks li {
   flex: 1 1 0;
   max-width: 48px;
   min-width: 44px;
 }
-/* many pages: a picture of the book (not a control) beside the picker button */
+/* many pages: a picture of the book (not a control) beside the picker button. It is rendered only when it fits
+   (stripFits() in picker.ts counts .seg min-width 2px and this 3px gap, so keep them equal). The overflow and
+   pointer-events lines are a safety net: a wrong measurement can never paint over the buttons or catch their taps. */
 .strip {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
   height: 44px;
+  overflow: hidden;
+  pointer-events: none;
 }
 .seg {
   position: relative;
   flex: 1 1 0;
-  max-width: 12px;
-  min-width: 1px;
-  height: 14px;
+  max-width: 40px;
+  min-width: 2px;
+  height: 20px;
 }
-.seg::before {
+.seg::before,
+.tick::before {
   content: "";
   position: absolute;
   left: 0;
   right: 0;
-  top: 5px;
-  height: 4px;
-}
-.seg.tick_accepted::before {
-  background: var(--on-graphite-2);
-}
-.seg.tick_pending::before,
-.seg.tick_drawing::before {
-  box-shadow: inset 0 0 0 1px var(--pencil);
-}
-.seg.tick_failed::before {
-  top: 2px;
-  height: 10px;
-  background: var(--redpen-on-dark);
-}
-.seg[data-current="true"]::before {
-  top: 0;
-  height: 14px;
-  background: var(--on-graphite);
-}
-.pickerBtn {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: 132px;
-  height: 44px;
-  padding: 0 12px;
-  border: 1.5px solid var(--graphite-3);
-  border-radius: 2px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--app-ink2);
   background: transparent;
-  color: var(--on-graphite);
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
 }
-.pickerBtn:hover,
-.pickerBtn[aria-expanded="true"] {
-  border-color: var(--pencil);
+.seg::before {
+  top: 6px;
+  height: 8px;
 }
-.pickerNarrow {
-  display: none;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+.tick::before {
+  left: 1.5px;
+  right: 1.5px;
+  top: 18px;
+  height: 8px;
+  transition:
+    top 120ms var(--app-ease),
+    height 120ms var(--app-ease);
 }
-@media (max-width: 699px) {
-  .pickerWide,
-  .strip {
-    display: none;
-  }
-  .pickerBtn {
-    flex: 1 1 auto;
-    max-width: 240px;
-  }
-  .pickerNarrow {
-    display: inline;
-  }
+.seg[data-read="true"]::before,
+.tick[data-read="true"]::before {
+  background: var(--app-ink);
+  border-color: var(--app-ink);
 }
-/* Each segment is the full cell (the 4px gap is inside it), 40px tall, so a thumb
-   can hit it; only the ::before bar is drawn, and it keeps its old size. */
+/* not drawn yet: a dashed outline; being drawn: dashed on sky soft; could not be drawn: hatched */
+.seg.tick_pending::before,
+.tick.tick_pending::before,
+.seg.tick_drawing::before,
+.tick.tick_drawing::before {
+  border-style: dashed;
+  background: transparent;
+  border-color: var(--app-ink2);
+}
+.seg.tick_drawing::before,
+.tick.tick_drawing::before {
+  background: var(--app-sky-soft);
+}
+.seg.tick_failed::before,
+.tick.tick_failed::before {
+  border-color: var(--app-ink2);
+  background: repeating-linear-gradient(-45deg, var(--app-ink2) 0 2px, transparent 2px 4px);
+}
+.seg[data-current="true"]::before,
+.tick[aria-current="page"]::before {
+  top: 2px;
+  height: 16px;
+  border: 2px solid var(--app-line);
+  border-style: solid;
+  background: var(--app-sky);
+}
+.tick[aria-current="page"]::before {
+  top: 14px;
+}
 .tick {
   position: relative;
   display: block;
@@ -425,68 +583,96 @@
   background: transparent;
   cursor: pointer;
 }
-.tick::before {
-  content: "";
-  position: absolute;
-  left: 2px;
-  right: 2px;
-  top: 20px;
-  height: 4px;
-  transition:
-    height 120ms var(--ease),
-    top 120ms var(--ease);
+.tick:hover:not([aria-current="page"])::before {
+  top: 16px;
+  height: 12px;
 }
-.tick_accepted::before {
-  background: var(--on-graphite-2);
-}
-.tick_pending::before,
-.tick_drawing::before {
-  box-shadow: inset 0 0 0 1px var(--pencil);
-}
-.tick_drawing::before {
-  background: repeating-linear-gradient(-45deg, var(--pencil) 0 2px, transparent 2px 4px);
-}
-.tick_failed::before {
-  background: var(--redpen-on-dark);
-}
-.tick[aria-current="page"]::before {
-  top: 15px;
-  height: 14px;
-}
-.tick_accepted[aria-current="page"]::before {
-  background: var(--on-graphite);
-}
-.tick:hover::before {
-  top: 17px;
-  height: 10px;
-}
-.tick[aria-current="page"]:hover::before {
-  top: 15px;
-  height: 14px;
-}
-
-@media (max-width: 699px) {
-  .bottombar {
-    height: 56px;
-    gap: 10px;
-    padding: 0 8px;
+@media (prefers-reduced-motion: reduce) {
+  .tick::before {
+    transition: none;
   }
 }
 
-/* ------------------------------------------------------------ source drawer */
+.pickerBtn {
+  flex: none;
+  min-width: 132px;
+}
+.pickerNarrow {
+  display: none;
+}
+
+.navBtn {
+  min-width: 52px;
+}
+
+/* Phone: the bar is 72 px; Previous, Next and All are a sign over a word, 56 px tall. */
+@media (max-width: 699px) {
+  .bottombar {
+    min-height: 72px;
+    gap: 6px;
+    padding: 0 6px;
+  }
+  .navBtn,
+  .pickerBtn {
+    flex-direction: column;
+    gap: 2px;
+    min-width: 52px;
+    min-height: 56px;
+    padding: 0 4px;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    font-size: 14px;
+  }
+  .navBtn:active:not(:disabled),
+  .pickerBtn:active {
+    transform: none;
+  }
+  .navBtn:disabled {
+    border-color: transparent;
+    background: transparent;
+    opacity: 0.55;
+  }
+  .pickerBtn[aria-expanded="true"],
+  .pickerBtn[aria-pressed="true"] {
+    border-color: var(--app-line);
+  }
+  .pickerWide {
+    display: none;
+  }
+  .pickerNarrow {
+    display: inline;
+  }
+  .pickerBtn {
+    min-width: 52px;
+  }
+  .navBtn {
+    order: 0;
+  }
+}
+
+/* ------------------------------------------------------------ source drawer
+   Desktop: a 430 px column on the right, a 3 px line and a hard shadow at its left edge.
+   Tablet and phone: a bottom sheet (72 % of the screen) over a scrim. */
 
 .drawer {
+  --mk-quote: #ffffff;
+  --mk-paraphrase: #cbe7f7;
+  --mk-dramatized: #f4e5c2;
+  --mk-metaphor: #e6ddf4;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--sheet);
-  color: var(--ink);
+  border-left: var(--app-border) solid var(--app-line);
+  background: var(--app-card);
+  color: var(--app-ink);
+  box-shadow: -6px 0 0 var(--app-shadow);
 }
 .scrim {
   position: fixed;
   inset: 0;
   z-index: 20;
-  background: rgba(10, 10, 12, 0.55);
+  background: var(--app-scrim);
 }
 @media (max-width: 1023px) {
   .drawer {
@@ -495,10 +681,12 @@
     right: 0;
     bottom: 0;
     z-index: 21;
-    max-height: 78dvh;
-    border-top: 3px solid var(--pencil);
-    box-shadow: 0 -16px 40px -20px rgba(0, 0, 0, 0.7);
-    animation: rise 220ms var(--ease);
+    height: 72dvh;
+    border-left: 0;
+    border-top: var(--app-border) solid var(--app-line);
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -6px 0 var(--app-shadow);
+    animation: rise 220ms var(--app-ease);
   }
 }
 @keyframes rise {
@@ -507,82 +695,191 @@
     opacity: 0;
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .drawer {
+    animation: none;
+  }
+}
 
 .drawerInner {
-  padding: 18px 22px 48px;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
 }
+.grab {
+  display: none;
+  align-self: center;
+  flex: none;
+  width: 48px;
+  height: 5px;
+  margin-top: 8px;
+  border-radius: 3px;
+  background: var(--app-ink2);
+}
+@media (max-width: 1023px) {
+  .grab {
+    display: block;
+  }
+}
+/* The head stays while the body scrolls: the chapter banner "03 Sources" (the number is the page) and Close. */
 .drawerHead {
   position: sticky;
-  top: -18px;
+  top: 0;
   z-index: 1;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: -18px -22px 0;
-  padding: 14px 16px 12px 22px;
-  background: var(--sheet);
-  border-bottom: 1px solid var(--rule);
+  padding: 12px 16px 10px 0;
+  border-bottom: var(--app-border) solid var(--app-line);
+  background: var(--app-card);
+}
+.banner {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.bannerPlate {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 7px 36px 7px 16px;
+  background: var(--app-ink);
+  color: var(--app-paper);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 20px) 100%, 0 100%);
+}
+.bannerNum {
+  font-family: var(--app-font-num);
+  font-size: 20px;
+  line-height: 1;
+  letter-spacing: 0.02em;
 }
 .drawerTitle {
-  font-family: var(--font-title);
-  font-weight: 700;
-  font-size: 21px;
-  line-height: 1.2;
+  margin: 0;
+  font-family: var(--app-font-display);
+  font-weight: 400;
+  font-size: 20px;
+  line-height: 1.1;
 }
 .drawerTitle:focus {
   outline: none;
 }
-.iconBtnLight {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  cursor: pointer;
+.bannerSlash {
+  flex: none;
+  width: 32px;
+  margin-left: -12px;
+  background: var(--app-sky);
+  clip-path: polygon(20px 0, 32px 0, 12px 100%, 0 100%);
 }
-.iconBtnLight:hover {
-  background: var(--board);
+.drawerBody {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 20px 20px;
+}
+@media (max-width: 1023px) {
+  .drawerHead {
+    padding: 6px 10px 8px 0;
+  }
+  .drawerBody {
+    padding: 12px 16px 20px;
+  }
+  /* the bottom sheet banner is 18 px in the frame */
+  .bannerNum,
+  .drawerTitle {
+    font-size: 18px;
+  }
+}
+.drawerIntro {
+  margin: 0;
+  font-size: 16px;
+  color: var(--app-ink2);
 }
 .drawerNote {
-  margin-top: 18px;
-  color: var(--ink-2);
-  font-size: 15px;
+  margin: 0;
+  font-size: 16px;
+  color: var(--app-ink);
+}
+.drawerCount {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
 }
 .drawerSection {
-  margin-top: 22px;
+  margin-top: 10px;
 }
 .drawerH3 {
-  font-size: 15px;
-  font-weight: 700;
-  margin-bottom: 6px;
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 900;
 }
 
+/* The marks: a sign and a word, on a fixed fill with fixed ink, the same in both themes. */
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mk {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 1px 8px 1px 6px;
+  border: 2px solid var(--app-line);
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--app-fixed-ink);
+}
+.mkSign {
+  min-width: 14px;
+  text-align: center;
+  font-weight: 900;
+}
+.mk_quote {
+  background: var(--mk-quote);
+}
+.mk_paraphrase {
+  background: var(--mk-paraphrase);
+}
+.mk_dramatized {
+  background: var(--mk-dramatized);
+}
+.mk_metaphor {
+  background: var(--mk-metaphor);
+}
+
+.claims {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .claims li {
-  padding: 10px 0;
-  border-bottom: 1px solid var(--rule);
+  padding: 8px 0;
+  border-bottom: 2px dotted var(--app-ink2);
 }
 .claims li:last-child {
   border-bottom: 0;
 }
 .claims p {
-  font-family: var(--font-title);
-  font-weight: 600;
+  margin: 0;
   font-size: 16px;
-  line-height: 1.55;
+  line-height: 1.4;
 }
+
 .srcLinks {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   column-gap: 5px;
-  /* the 40px tap area is taller than the 13px text: pull the box back over the gap above and below */
-  margin: -6px 0;
-  font-size: 13px;
-  color: var(--ink-2);
+  font-size: 14px;
+  color: var(--app-ink2);
 }
 .srcItem {
   display: inline-flex;
@@ -591,160 +888,142 @@
   white-space: nowrap;
 }
 .srcLink {
-  color: var(--pencil-ink);
-  font-weight: 700;
-  text-decoration: underline;
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 3px;
-  /* the whole "PDF page N" text is the link, with a 40px tall tap area */
   display: inline-flex;
   align-items: center;
-  min-height: 40px;
-  padding: 0 4px;
-  margin: 0 -4px;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 2px;
+  color: var(--app-ink);
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
+.panels {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .panels > li {
-  padding: 12px 12px 14px;
-  margin: 0 -12px;
-  border-left: 3px solid transparent;
+  padding: 6px 0 4px;
+  border-bottom: 2px dotted var(--app-ink2);
+  border-left: 0 solid transparent;
 }
 .panelActive {
-  border-left-color: var(--pencil) !important;
-  background: var(--pencil-wash);
+  margin: 0 -8px;
+  padding-left: 8px !important;
+  padding-right: 8px !important;
+  background: var(--app-sky-soft);
+  border-left: 4px solid var(--app-line) !important;
 }
 .panelHead {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.panelHead .srcLinks {
+  align-items: center;
+  gap: 8px;
   margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 .panelNum {
-  font-size: 14px;
-  font-weight: 700;
+  min-width: 22px;
+  padding: 0 6px;
+  background: var(--app-ink);
+  color: var(--app-paper);
+  font-family: var(--app-font-num);
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1.3;
+  text-align: center;
 }
 .noText {
-  margin-top: 4px;
+  margin: 4px 0 0;
   font-size: 14px;
-  color: var(--ink-3);
+  color: var(--app-ink2);
 }
 .lines {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .line {
-  padding-left: 12px;
-  border-left: 2px solid var(--ink);
-}
-.fid_quote {
-  border-left-style: solid;
-}
-.fid_paraphrase {
-  border-left-style: dashed;
-}
-.fid_dramatized {
-  border-left-style: dotted;
-  border-left-width: 3px;
-}
-.fid_metaphor {
-  border-left-style: double;
-  border-left-width: 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 0;
 }
 .lineMeta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 10px;
-  font-size: 13px;
-  line-height: 1.4;
-}
-.voice {
+  font-size: 14px;
   font-weight: 700;
-}
-.fidelity {
-  color: var(--ink-2);
+  line-height: 1.3;
+  color: var(--app-ink2);
 }
 .lineText {
-  display: block;
-  font-size: 15px;
-  line-height: 1.5;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.4;
 }
 .lineSfx {
-  display: block;
-  font-family: "PS Bangers", var(--font-ui);
-  font-size: 18px;
+  margin: 0;
+  font-family: "PS Bangers", var(--app-font-ui);
+  font-size: 20px;
   letter-spacing: 0.04em;
 }
 
 .legend {
-  margin-top: 26px;
+  margin-top: 8px;
   font-size: 14px;
 }
 .legend summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   cursor: pointer;
-  color: var(--ink-2);
+  font-weight: 700;
   text-decoration: underline;
-  text-underline-offset: 3px;
-  width: fit-content;
+  text-underline-offset: 4px;
 }
 .legend dl {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-top: 12px;
+  margin: 4px 0 0;
 }
-.legend dt {
-  font-weight: 700;
-  color: var(--ink);
+.legend dl > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
 }
 .legend dd {
   margin: 0;
-  color: var(--ink-2);
+  color: var(--app-ink2);
 }
 
 .debug {
-  margin-top: 28px;
-  font-size: 11px;
-  color: var(--ink-3);
+  margin: 20px 0 0;
+  font-size: 12px;
+  color: var(--app-ink2);
   word-break: break-all;
 }
 .debugBadge {
   position: fixed;
   left: 8px;
-  bottom: 64px;
+  bottom: 84px;
   z-index: 5;
   padding: 2px 6px;
-  background: rgba(0, 0, 0, 0.6);
-  color: var(--on-graphite-2);
-  font-size: 11px;
+  background: var(--app-ink);
+  color: var(--app-paper);
+  font-size: 12px;
   pointer-events: none;
-}
-
-.detail {
-  font-size: 13px;
-  opacity: 0.8;
-  overflow-wrap: anywhere;
-}
-.stateSheet .stateBack {
-  margin-top: 6px;
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
-  color: #26272b;
-  font-weight: 700;
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 @media (max-width: 480px) {
   .stateText {
     gap: 8px;
-    font-size: 14px;
-    line-height: 1.45;
+    line-height: 1.4;
   }
 }

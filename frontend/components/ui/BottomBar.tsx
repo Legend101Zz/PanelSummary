@@ -14,7 +14,7 @@ export interface BottomBarProps {
   reserveSpace?: boolean;
 }
 
-/** The custom property that the app frame (`app/(app)/frame.module.css`) uses as its bottom padding. */
+/** The custom property that the app frame (`components/shell/shell.module.css`) adds to its bottom padding. */
 export const BAR_HEIGHT_VAR = "--app-bar-h";
 
 /**

@@ -95,7 +95,7 @@ No image-generation model makes the art: PanelSummary's own code draws every pag
 
 - **Real finished manga:** "Four Tales by Hans Christian Andersen" (22 PDF pages, 18 manga pages).
   - The model marked 51 of the 54 key points as shown on the pages. This is the model's own report, and nobody checked each point.
-  - PNG renders of the 18 pages are in the design kit at `/Volumes/Mrigesh SSD/Book-Reel-scratch/design-v02/kit/manga-pages/`, not in the repository.
+  - PNG renders of the 18 pages are in the design kit at `<scratch>/design-v02/kit/manga-pages/`, not in the repository.
 - **Measured quality (v0.1.0 release notes):** three AI judges (Claude Sonnet models) scored each page from 1 to 5 on 8 criteria. No person scored the pages.
   - The strict quality bar is: no criterion below 3, legibility and fidelity 4 or more, and a mean of 3.5 or more.
   - Only some pages pass it: 12 of 60 on the 68-page book and 3 of 18 on the Andersen book.

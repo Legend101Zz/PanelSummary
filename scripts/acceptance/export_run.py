@@ -3,12 +3,14 @@
 
 Usage (from backend/, with its venv):
   python ../scripts/acceptance/export_run.py --mongo mongodb://127.0.0.1:27017 --db NAME \
-      [--edition ID] [--api http://127.0.0.1:8000] --out DIR
+      [--edition ID] [--api http://localhost:8000 --session-file FILE] --out DIR
 
 Without --edition, the latest edition is used.
 Writes: edition.json, receipts.json, egress.json, understanding.json, plan.json,
 units.json and judge/page-NN.{json,svg}. With --api, receipts and egress come
-from the API (egress is the agent worker's own count); else from the database.
+from the API (egress is the agent worker's own count); else from the database. The API answers only the maker, so --api needs
+--session-file FILE: the owner's session, made by `python -m app.dev_session owner --out FILE` (see journey.mjs). Its cookie
+goes on every API read; the token is never printed.
 Render the PNGs after: cd packages/manga-render && npx tsx scripts/svg-dir-to-png.ts DIR/judge 1000
 """
 import argparse
@@ -26,9 +28,20 @@ def dump(obj, path, **kw):
         json.dump(obj, fh, indent=1, ensure_ascii=False, default=str, **kw)
 
 
-def fetch_json(url):
+def read_session_cookie(path):
+    """The Cookie header value ("name=token") from the file that `python -m app.dev_session` wrote."""
     try:
-        with urllib.request.urlopen(url, timeout=30) as r:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return f"{data['cookie']}={data['token']}"
+    except (OSError, ValueError, KeyError) as exc:
+        raise SystemExit(f"The session file {path} is missing or not readable ({type(exc).__name__}): make it with python -m app.dev_session owner --out FILE")
+
+
+def fetch_json(url, cookie=None):
+    try:
+        request = urllib.request.Request(url, headers={"Cookie": cookie} if cookie else {})
+        with urllib.request.urlopen(request, timeout=30) as r:
             return json.load(r)
     except Exception as exc:  # noqa: BLE001 - report, never crash the export
         print(f"warning: {url} failed: {type(exc).__name__}", file=sys.stderr)
@@ -41,8 +54,12 @@ def main() -> int:
     ap.add_argument("--db", required=True)
     ap.add_argument("--edition")
     ap.add_argument("--api")
+    ap.add_argument("--session-file", help="the owner session file (needed with --api)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
+    if a.api and not a.session_file:
+        ap.error("--api needs --session-file (the API answers only the maker)")
+    cookie = read_session_cookie(a.session_file) if a.session_file else None
 
     db = pymongo.MongoClient(a.mongo, serverSelectionTimeoutMS=15000)[a.db]
     out = a.out
@@ -81,7 +98,7 @@ def main() -> int:
     dump(plan, f"{out}/plan.json")
 
     # receipts and egress
-    api_receipts = fetch_json(f"{a.api}/editions/{eid}/receipts") if a.api else None
+    api_receipts = fetch_json(f"{a.api}/editions/{eid}/receipts", cookie) if a.api else None
     if api_receipts:
         receipts = api_receipts
     else:
