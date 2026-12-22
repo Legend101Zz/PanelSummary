@@ -40,8 +40,8 @@ def test_a_session_id_is_the_hash_of_its_token(seed):
     from app.sessions import token_id
 
     users, sessions, tokens = seed.people_and_sessions(NOW)
-    assert set(tokens) == {"owner", "member"} and tokens["owner"] != tokens["member"]
-    assert [s["_id"] for s in sessions] == [token_id(tokens["owner"]), token_id(tokens["member"])]
+    assert set(tokens) == {"owner", "member", "writer"} and len(set(tokens.values())) == 3
+    assert [s["_id"] for s in sessions] == [token_id(tokens[who]) for who in ("owner", "member", "writer")]
     assert [s["user_id"] for s in sessions] == [str(u["_id"]) for u in users]
     assert all(len(s["_id"]) == 64 and s["_id"] != t for s, t in zip(sessions, tokens.values()))
 
@@ -54,20 +54,21 @@ def test_tokens_are_fresh_unless_given(seed):
     assert kept[2] == first
     from app.sessions import token_id
 
-    assert [s["_id"] for s in kept[1]] == [token_id(first["owner"]), token_id(first["member"])]
+    assert [s["_id"] for s in kept[1]] == [token_id(first[who]) for who in ("owner", "member", "writer")]
 
 
-def test_a_token_file_is_reused_only_when_it_holds_both_people_and_the_cookie_name(seed, tmp_path):
+def test_a_token_file_is_reused_only_when_it_holds_all_three_people_and_the_cookie_name(seed, tmp_path):
     f = tmp_path / "fixture-sessions.json"
-    good = {"cookie": "ps_session", "owner": "o" * 43, "member": "m" * 43}
+    good = {"cookie": "ps_session", "owner": "o" * 43, "member": "m" * 43, "writer": "w" * 43}
     f.write_text(json.dumps(good))
-    assert seed.reusable_tokens(f) == {"owner": "o" * 43, "member": "m" * 43}
+    assert seed.reusable_tokens(f) == {"owner": "o" * 43, "member": "m" * 43, "writer": "w" * 43}
     for bad in (
-        {"cookie": "ps_session", "owner": "o" * 43},  # one person missing
-        {"cookie": "ps_session", "owner": "o" * 43, "member": ""},
-        {"cookie": "ps_session", "owner": "x" * 43, "member": "x" * 43},  # the same token twice
-        {"cookie": "__Host-ps_session", "owner": "o" * 43, "member": "m" * 43},  # not this stack's cookie
-        {"owner": "o" * 43, "member": "m" * 43},
+        {"cookie": "ps_session", "owner": "o" * 43},  # two people missing
+        {"cookie": "ps_session", "owner": "o" * 43, "member": "m" * 43},  # a file from before the writer
+        {**good, "member": ""},
+        {**good, "writer": "m" * 43},  # the same token twice
+        {**good, "cookie": "__Host-ps_session"},  # not this stack's cookie
+        {key: value for key, value in good.items() if key != "cookie"},
         ["owner", "member"],
     ):
         f.write_text(json.dumps(bad))
@@ -79,10 +80,11 @@ def test_a_token_file_is_reused_only_when_it_holds_both_people_and_the_cookie_na
 
 def test_the_people_are_the_sample_people_with_every_field(seed):
     users, _, _ = seed.people_and_sessions(NOW)
-    owner, reader = users
+    owner, reader, writer = users
+    assert (writer["name"], writer["email"], writer["handle"], writer["role"]) == ("Sample Writer", "writer@example.test", "writer", "member")
     assert (owner["name"], owner["email"], owner["handle"], owner["role"]) == ("Sample Owner", "owner@example.test", "sample_owner", "owner")
     assert (reader["name"], reader["email"], reader["handle"], reader["role"]) == ("Sample Reader", "reader@example.test", "sample", "member")
-    assert owner["welcomed"] is True and reader["welcomed"] is True
+    assert owner["welcomed"] is True and reader["welcomed"] is True and writer["welcomed"] is True
     from app.documents import User
 
     needed = {name for name in User.model_fields if name not in ("id", "revision_id")}
@@ -115,8 +117,12 @@ def test_the_rows_are_what_the_server_writes_and_reads(seed, monkeypatch, tmp_pa
         await User.get_motor_collection().insert_many(users)
         await Session.get_motor_collection().insert_many(sessions)
 
-        for role, name, handle, can_make in (("owner", "Sample Owner", "sample_owner", True), ("member", "Sample Reader", "sample", False)):
-            async with api_client(app, token=tokens[role]) as api:
+        for who, role, name, handle, can_make in (
+            ("owner", "owner", "Sample Owner", "sample_owner", True),
+            ("member", "member", "Sample Reader", "sample", False),
+            ("writer", "member", "Sample Writer", "writer", False),
+        ):
+            async with api_client(app, token=tokens[who]) as api:
                 body = (await api.get("/auth/me")).json()
             assert body["user"]["name"] == name and body["user"]["handle"] == handle and body["user"]["role"] == role
             assert body["user"]["welcomed"] is True and body["can_make"] is can_make
@@ -182,16 +188,17 @@ def test_insert_writes_the_token_file_and_the_rows_it_names(seed, monkeypatch, t
         capsys.readouterr()
         assert stat.S_IMODE(os.stat(target).st_mode) == 0o600
         written = json.loads(target.read_text())
-        assert set(written) == {"cookie", "owner", "member"} and written["cookie"] == "ps_session"
+        assert set(written) == {"cookie", "owner", "member", "writer"} and written["cookie"] == "ps_session"
 
         client = MongoClient(MONGO_URL, tz_aware=True)
         try:
             db = client[db_name]
-            for role, handle in (("owner", "sample_owner"), ("member", "sample")):
-                session = db["sessions"].find_one({"_id": token_id(written[role])})
+            for who, role, handle in (("owner", "owner", "sample_owner"), ("member", "member", "sample"), ("writer", "member", "writer")):
+                session = db["sessions"].find_one({"_id": token_id(written[who])})
                 person = db["users"].find_one({"_id": ObjectId(session["user_id"])})
                 assert (person["handle"], person["role"], person["welcomed"]) == (handle, role, True)
-            assert db["users"].count_documents({}) == 2 and db["sessions"].count_documents({}) == 2
+            assert db["users"].count_documents({}) == 3 and db["sessions"].count_documents({}) == 3
+            assert db["library_books"].count_documents({"owner_id": "5a3b00000000000000000003"}) == 0  # the writer has no book
         finally:
             client.close()
 
@@ -203,7 +210,7 @@ def test_insert_writes_the_token_file_and_the_rows_it_names(seed, monkeypatch, t
         assert stat.S_IMODE(os.stat(again).st_mode) == 0o600
         client = MongoClient(MONGO_URL)
         try:
-            assert client[db_name]["sessions"].count_documents({}) == 2 and client[db_name]["users"].count_documents({}) == 2
+            assert client[db_name]["sessions"].count_documents({}) == 3 and client[db_name]["users"].count_documents({}) == 3
         finally:
             client.close()
     finally:
@@ -226,7 +233,7 @@ def test_insert_into_a_launch_t5_database_writes_no_token_file(seed, monkeypatch
         assert not target.exists() and not target.parent.exists()
         client = MongoClient(MONGO_URL)
         try:
-            assert client[db_name]["users"].count_documents({}) == 2  # the people are there, the file is not
+            assert client[db_name]["users"].count_documents({}) == 3  # the people are there, the file is not
         finally:
             client.close()
     finally:
@@ -342,8 +349,8 @@ def test_a_reseed_keeps_the_sample_sessions_and_removes_strangers(seed, monkeypa
             again = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=True)
             capsys.readouterr()
             assert json.loads(again.read_text()) == first  # the same tokens
-            assert sorted(str(u["_id"]) for u in db["users"].find()) == ["5a3b00000000000000000001", "5a3b00000000000000000002"]
-            assert sorted(s["_id"] for s in db["sessions"].find()) == sorted(token_id(first[r]) for r in ("owner", "member"))
+            assert sorted(str(u["_id"]) for u in db["users"].find()) == [f"5a3b0000000000000000000{n}" for n in (1, 2, 3)]
+            assert sorted(s["_id"] for s in db["sessions"].find()) == sorted(token_id(first[r]) for r in ("owner", "member", "writer"))
             assert db["users"].count_documents({"email": "stranger@example.test"}) == 0
 
             # a token file with one person missing: fresh tokens for both, written to the file; the old sessions go
@@ -351,16 +358,16 @@ def test_a_reseed_keeps_the_sample_sessions_and_removes_strangers(seed, monkeypa
             fresh = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=True)
             capsys.readouterr()
             made = json.loads(fresh.read_text())
-            assert set(made) == {"cookie", "owner", "member"} and made["owner"] != first["owner"] and made["member"] != first["member"]
-            assert sorted(s["_id"] for s in db["sessions"].find()) == sorted(token_id(made[r]) for r in ("owner", "member"))
-            assert db["users"].count_documents({}) == 2
+            assert set(made) == {"cookie", "owner", "member", "writer"} and made["owner"] != first["owner"] and made["member"] != first["member"]
+            assert sorted(s["_id"] for s in db["sessions"].find()) == sorted(token_id(made[r]) for r in ("owner", "member", "writer"))
+            assert db["users"].count_documents({}) == 3
 
             # a file that is not there at all: fresh tokens, the file is written (mode 600)
             target.unlink()
             third = _run_insert(seed, monkeypatch, tmp_path, db_name=db_name, as_fixture=True)
             capsys.readouterr()
             assert json.loads(third.read_text())["owner"] != made["owner"] and stat.S_IMODE(os.stat(third).st_mode) == 0o600
-            assert db["sessions"].count_documents({}) == 2
+            assert db["sessions"].count_documents({}) == 3
         finally:
             client.close()
     finally:
@@ -369,7 +376,7 @@ def test_a_reseed_keeps_the_sample_sessions_and_removes_strangers(seed, monkeypa
 
 def test_strangers_go_before_the_sample_rows_are_written_and_never_the_sample_ids(seed):
     """The reseed removes every other person and session first (the unique email and handle indexes would refuse the upsert while a
-    stranger holds a sample email or handle), then upserts the two people and their sessions. The delete never matches the sample
+    stranger holds a sample email or handle), then upserts the three people and their sessions. The delete never matches the sample
     ids, so the sample rows are not missing at any moment. Pinned on the source order and the filter."""
     source = SEED.read_text(encoding="utf-8")
     body = source[source.index("def insert(") :]
@@ -413,8 +420,9 @@ def test_a_stranger_holding_a_sample_email_or_handle_does_not_stop_a_reseed(seed
             assert people == {
                 "5a3b00000000000000000001": ("owner@example.test", "sample_owner"),
                 "5a3b00000000000000000002": ("reader@example.test", "sample"),
+                "5a3b00000000000000000003": ("writer@example.test", "writer"),
             }
-            assert db["sessions"].count_documents({}) == 2 and db["sessions"].count_documents({"_id": "s" * 64}) == 0
+            assert db["sessions"].count_documents({}) == 3 and db["sessions"].count_documents({"_id": "s" * 64}) == 0
         finally:
             client.close()
     finally:

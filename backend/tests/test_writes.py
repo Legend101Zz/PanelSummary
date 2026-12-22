@@ -263,6 +263,49 @@ def test_a_start_that_races_a_book_deletion_leaves_nothing(monkeypatch, tmp_path
 
 
 @needs_mongo
+@pytest.mark.parametrize(
+    "route, meanwhile, status, detail",
+    [
+        ("cancel", "deleted", 404, "Edition not found"),
+        ("approve-plan", "deleted", 404, "Edition not found"),
+        ("cancel", "queued", 409, "The plan was approved at the same moment. Stop the edition again."),
+        ("approve-plan", "queued", 409, "This edition is not waiting for a plan review"),
+        ("cancel", "cancelled", 200, None),  # another press stopped it: that is what was asked
+        ("approve-plan", "cancelled", 409, "This edition is not waiting for a plan review"),
+    ],
+)
+def test_a_plan_that_stopped_waiting_meanwhile_gets_a_true_answer(monkeypatch, tmp_path, route, meanwhile, status, detail):
+    async def scenario():
+        from app import access
+        from app.documents import Edition, GenerationJob
+        from app.main import app
+
+        book = await _insert_book(None)
+        edition = await _edition(book, status="awaiting_plan_review", job_status="succeeded")
+        real = access.edition_for_write
+
+        async def load_then_change(*args):
+            found = await real(*args)
+            if meanwhile == "deleted":
+                await found[0].delete()
+            else:
+                await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$set": {"status": meanwhile}})
+            return found
+
+        monkeypatch.setattr(access, "edition_for_write", load_then_change)
+        async with await owner_client(app) as api:
+            answer = await api.post(f"/editions/{edition.id}/{route}")
+        assert answer.status_code == status, answer.text
+        if detail is None:
+            assert answer.json()["status"] == meanwhile
+        else:
+            assert answer.json() == {"detail": detail}
+        assert await GenerationJob.find_all().count() == 1  # no drawing job was made
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_a_resume_that_races_a_book_deletion_queues_nothing(monkeypatch, tmp_path):
     async def scenario():
         from app import access

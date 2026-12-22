@@ -3,6 +3,9 @@
 ``current_user`` works as a FastAPI dependency and can be called directly. The ``require_*`` rules are
 plain functions called inside handlers.
 
+Who may make manga is one rule, ``can_make``, set by ``MAKING``. A run that costs money (start, resume,
+approve, redraw) is for the person who made the manga only: ``require_runner``.
+
 The site owner is a person whose stored role is "owner" AND whose email still equals the owner address
 setting: a stored owner whose address no longer matches is a member, and with no owner address nobody is the
 site owner.
@@ -22,6 +25,7 @@ from fastapi import HTTPException, Request
 from app.accounts import effective_role
 from app.documents import Edition, GenerationJob, LibraryBook, User, utcnow
 from app.sessions import session_cookie_name, session_user
+from app.settings import get_settings
 
 _CACHE = "session_user"
 
@@ -41,7 +45,13 @@ def is_site_owner(user: Optional[User]) -> bool:
 
 
 def can_make(user: Optional[User]) -> bool:
-    return is_site_owner(user)
+    """The site owner always; any signed-in person when making is open."""
+    return is_site_owner(user) or (user is not None and get_settings().making == "open")
+
+
+def lane_for(user: User) -> Literal["owner", "free"]:
+    """The lane a run of this person is made in. The job runner takes the owner's lane only."""
+    return "owner" if is_site_owner(user) else "free"
 
 
 def require_user(user: Optional[User]) -> User:
@@ -53,7 +63,7 @@ def require_user(user: Optional[User]) -> User:
 def require_maker(user: Optional[User]) -> User:
     user = require_user(user)
     if not can_make(user):
-        raise HTTPException(status_code=403, detail="Making your own manga opens soon.")
+        raise HTTPException(status_code=403, detail="Making manga is only open to the site owner right now.")
     return user
 
 
@@ -88,7 +98,16 @@ def can_edit(book: LibraryBook, user: Optional[User]) -> bool:
 
 
 def can_start_run(book: LibraryBook, user: Optional[User]) -> bool:
-    return can_edit(book, user) and can_make(user)
+    """Only the person who made the manga, not everyone who may edit it: the site owner starts no run on a member's."""
+    return owns(book, user) and can_make(user)
+
+
+def require_runner(book: LibraryBook, user: Optional[User]) -> User:
+    """For every route that starts or restarts a job that calls the model."""
+    user = require_maker(user)
+    if not owns(book, user):
+        raise HTTPException(status_code=403, detail="Only the person who made this manga can draw it.")
+    return user
 
 
 def can_see_source(book: LibraryBook, user: Optional[User], *, is_sample: bool) -> bool:

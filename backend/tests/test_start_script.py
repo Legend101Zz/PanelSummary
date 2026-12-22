@@ -56,3 +56,26 @@ def test_only_the_real_agent_worker_is_given_the_key_explicitly():
     given = [line for line in text.splitlines() if 'MINIMAX_API_KEY="$MINIMAX_KEY"' in line]
     assert len(given) == 1 and given[0].lstrip().startswith("MINIMAX_API_KEY=")
     assert text.index(given[0]) > text.index("env -i PATH=")  # inside the worker's `env -i` command, not exported anywhere
+
+
+def _api_env(**env: str) -> dict[str, list[str]]:
+    """What start.sh puts into the lists for the backend processes: the lines from SIGNUP_MODE to the end of API_ENV."""
+    text = START.read_text(encoding="utf-8")
+    start = text.index('\nSIGNUP_MODE="${SIGNUP_MODE')
+    end = text.index("\n# --- API + runner", start)
+    script = "set -u\nMONGO_URL=m DB_NAME=d WORKER_PORT=1 AGENT_WORKER_TOKEN=t WEB_PORT=2 API_PORT=3" + text[start:end]
+    script += '\nfor v in $API_ENV; do print -r -- "api $v"; done; for v in $BACKEND_ENV; do print -r -- "both $v"; done'
+    done = subprocess.run(["zsh", "-c", script], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", **env}, check=True)
+    lists: dict[str, list[str]] = {"api": [], "both": []}
+    for line in done.stdout.splitlines():
+        name, value = line.split(" ", 1)
+        lists[name].append(value)
+    return lists
+
+
+@needs_zsh
+@pytest.mark.parametrize("given, passed", [({}, "owner"), ({"MAKING": ""}, "owner"), ({"MAKING": "open"}, "open")])
+def test_making_goes_to_the_api_only_and_is_owner_unless_asked(given, passed):
+    lists = _api_env(**given)
+    assert f"MAKING={passed}" in lists["api"]
+    assert not any(value.startswith("MAKING=") for value in lists["both"])  # the runner is started with these

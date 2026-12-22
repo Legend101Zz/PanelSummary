@@ -223,7 +223,7 @@ def test_a_guest_and_a_member_are_refused_without_the_body_being_read(monkeypatc
         member = await make_user("member")
         assert await _raw_upload(app, _never_read, length=60 * MB) == (401, {"detail": "Sign in first."})
         assert await _raw_upload(app, _never_read, token=await sign_in(member)) == (
-            403, {"detail": "Making your own manga opens soon."},
+            403, {"detail": "Making manga is only open to the site owner right now."},
         )  # fmt: skip
         await _nothing_was_made(tmp_path)
 

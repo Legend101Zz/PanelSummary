@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     web_origin: str = "http://localhost:3100"
     owner_email: str = ""  # the one address that signs in as the owner (case-insensitive); empty = nobody
     signup_mode: Literal["owner", "open"] = "owner"  # "owner": only the owner may sign up; "open": anyone
+    # Who may make manga: "owner": only the site owner; "open": every signed-in person, on their own manga. A member's
+    # run is made in the free lane, which the job runner does not take.
+    making: Literal["owner", "open"] = "owner"
     cookie_secure: bool = True  # the session cookie is Secure; local development turns it off
     api_docs: bool = False  # serve /docs and /openapi.json
 
