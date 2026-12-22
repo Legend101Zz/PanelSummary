@@ -10,6 +10,8 @@ import asyncio
 import hashlib
 import io
 import json
+import logging
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -168,11 +170,13 @@ def _head(field: str = "file", name: str = "book.pdf") -> bytes:
     ).encode()
 
 
-async def _raw_upload(app, receive, *, token=None, length=None):
+async def _raw_upload(app, receive, *, token=None, length=None, content_type="multipart/form-data"):
     """POST /upload as raw ASGI, so the test decides what every read of the body gives."""
     from app.sessions import session_cookie_name
 
-    headers = [(b"origin", ORIGIN.encode()), (b"content-type", f"multipart/form-data; boundary={BOUNDARY}".encode())]
+    headers = [(b"origin", ORIGIN.encode())]
+    if content_type is not None:
+        headers.append((b"content-type", f"{content_type}; boundary={BOUNDARY}".encode()))
     if token is not None:
         headers.append((b"cookie", f"{session_cookie_name()}={token}".encode()))
     if length is not None:
@@ -564,5 +568,165 @@ def test_an_upload_that_loses_a_race_against_itself_answers_the_book_that_won(mo
         assert (body["cached"], body["job_id"], body["book"]["title"]) == (True, "the-first-job", "The first")
         assert await LibraryBook.find_all().count() == 1 and await GenerationJob.find_all().count() == 0
         assert len(_files_on_disk(tmp_path)) == 1
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+# --- the parser's limits, the content type, the file name ---
+
+
+async def _post_body(api, body: bytes, charset: str = ""):
+    content_type = f"multipart/form-data; boundary={BOUNDARY}" + (f"; charset={charset}" if charset else "")
+    return await api.post("/upload", content=body, headers={"content-type": content_type})
+
+
+def _tail() -> bytes:
+    return f"\r\n--{BOUNDARY}--\r\n".encode()
+
+
+@needs_mongo
+@pytest.mark.parametrize(
+    "headers",
+    [b"X-Long: " + b";a" * (150 * 1024) + b"\r\n", b"X: y\r\n" * (50 * 1024)],
+    ids=["one long part header", "many tiny part headers"],
+)
+def test_part_headers_over_the_parsers_limits_are_refused_fast(monkeypatch, tmp_path, headers):
+    async def scenario():
+        from app.main import app
+
+        head = _head()
+        body = head[:-2] + headers + b"\r\n" + _pdf() + _tail()
+        async with await owner_client(app) as api:
+            started = time.monotonic()
+            answer = await _post_body(api, body)
+            took = time.monotonic() - started
+        assert (answer.status_code, answer.json()) == (400, {"detail": "There was an error parsing the body"})
+        assert took < 1
+        await _nothing_was_made(tmp_path)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_bytes_after_the_last_boundary_are_dropped_without_a_log_line_each(monkeypatch, tmp_path, caplog):
+    async def scenario():
+        from app.main import app
+
+        body = _head() + _pdf() + _tail() + b"x" * (20 * 1024)
+        async with await owner_client(app) as api:
+            caplog.clear()
+            answer = await _post_body(api, body)
+        assert answer.status_code == 200
+        noisy = [r for r in caplog.records if "multipart" in r.name]
+        assert len([r for r in noisy if r.levelno >= logging.WARNING]) <= 1
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("content_type", ["application/x-www-form-urlencoded", "application/json", "multipart/mixed", None])
+def test_a_body_that_is_not_multipart_is_422_without_being_read(monkeypatch, tmp_path, content_type):
+    async def scenario():
+        from app.main import app
+
+        token = await sign_in(await make_user("owner"))
+        status, body = await _raw_upload(app, _never_read, token=token, content_type=content_type)
+        assert status == 422
+        assert body == {"detail": [{"type": "missing", "loc": ["body", "file"], "msg": "Field required", "input": None}]}
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@pytest.mark.parametrize(
+    "raw, cleaned",
+    [
+        ("a book.pdf", "a book.pdf"),
+        ("C:\\books\\x.pdf", "x.pdf"),
+        ("../x.pdf", "x.pdf"),
+        ("a\x00b\nc\x7f\ud800.PDF", "a_b_c__.PDF"),
+        ("n" * 500 + ".Pdf", "n" * 196 + ".Pdf"),
+        ("n" * 196 + ".pdf", "n" * 196 + ".pdf"),
+    ],
+)
+def test_clean_file_name(raw, cleaned):
+    from app.uploads import clean_file_name
+
+    assert clean_file_name(raw) == cleaned
+
+
+@needs_mongo
+@pytest.mark.parametrize(
+    "name, charset, stored",
+    [
+        (b"n" * 1000 + b".pdf", "", "n" * 196 + ".pdf"),
+        (b"a\\\\ud800b.pdf", "unicode_escape", "a_b.pdf"),  # the parser makes this a lone surrogate
+    ],
+    ids=["long", "lone surrogate"],
+)
+def test_the_stored_name_and_title_are_cleaned(monkeypatch, tmp_path, name, charset, stored):
+    async def scenario():
+        from app.documents import LibraryBook
+        from app.main import app
+
+        head = _head(name="NAME").replace(b"NAME", name)
+        async with await owner_client(app) as api:
+            answer = await _post_body(api, head + _pdf() + _tail(), charset)
+        assert answer.status_code == 200
+        book = await LibraryBook.find_one()
+        assert (book.original_filename, book.title) == (stored, stored[:-4].replace("_", " "))
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("held_by_another", [False, True])
+def test_a_book_that_cannot_be_inserted_leaves_no_file_of_its_own(monkeypatch, tmp_path, held_by_another):
+    async def scenario():
+        from pymongo.errors import DocumentTooLarge
+
+        from app.documents import LibraryBook
+        from app.main import app
+
+        data = _pdf()
+        pdf_hash = hashlib.sha256(data).hexdigest()
+        if held_by_another:
+            await _insert_book(await make_user("member"), pdf_hash=pdf_hash)
+
+        async def refuse(book, *args, **kwargs):
+            raise DocumentTooLarge("too large")
+
+        monkeypatch.setattr(LibraryBook, "insert", refuse)
+        async with await owner_client(app) as api:
+            with pytest.raises(DocumentTooLarge):
+                await api.post("/upload", files=_file(data))
+        assert _files_on_disk(tmp_path) == ([f"{pdf_hash}.pdf"] if held_by_another else [])
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize(
+    "error, status, detail",
+    [
+        (OSError(28, "a name that must stay out of the log"), 503, NO_ROOM),
+        (RuntimeError("a name that must stay out of the log"), 400, "There was an error parsing the body"),
+    ],
+    ids=["full temporary disk", "anything else"],
+)
+def test_an_unexpected_error_of_the_form_is_logged_by_type_only(monkeypatch, tmp_path, caplog, error, status, detail):
+    async def scenario():
+        from starlette.formparsers import MultiPartParser
+
+        from app.main import app
+
+        async def fail(parser):
+            raise error
+
+        monkeypatch.setattr(MultiPartParser, "parse", fail)
+        async with await owner_client(app) as api:
+            answer = await api.post("/upload", files=_file(_pdf()))
+        assert (answer.status_code, answer.json()) == (status, {"detail": detail})
+        lines = [r.getMessage() for r in caplog.records if r.name == "app.uploads"]
+        assert len(lines) == 1 and type(error).__name__ in lines[0] and "a name" not in lines[0]
 
     _run(monkeypatch, tmp_path, scenario)

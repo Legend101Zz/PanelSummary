@@ -98,16 +98,17 @@ async def _add_book(user: User, file: UploadFile) -> dict:
         return _cached(existing, user)
 
     if not uploads.room_on_disk(settings.pdf_dir):
-        raise HTTPException(status_code=503, detail="PanelSummary has no room for new books right now. Try again later.")
+        raise HTTPException(status_code=503, detail=uploads.NO_ROOM)
     await uploads.take_upload(user, utcnow())
     pdf_path = settings.pdf_dir / f"{pdf_hash}.pdf"
     await uploads.store(file, pdf_path)
 
     if existing is None:
-        stem = Path(file.filename).stem.replace("_", " ").replace("-", " ").strip()
+        name = uploads.clean_file_name(file.filename)
+        stem = Path(name).stem.replace("_", " ").replace("-", " ").strip()
         existing = LibraryBook(
             title=stem or "Untitled",
-            original_filename=file.filename,
+            original_filename=name,
             pdf_hash=pdf_hash,
             pdf_path=str(pdf_path),
             owner_id=me,
@@ -118,8 +119,12 @@ async def _add_book(user: User, file: UploadFile) -> dict:
         except DuplicateKeyError:  # the same person sent the same file twice at once: answer with the book that won
             won = await LibraryBook.find_one(LibraryBook.owner_id == me, LibraryBook.pdf_hash == pdf_hash)
             if won is None:
+                await deletion.remove_pdf_if_unused(existing)
                 raise
             return _cached(won, user)
+        except Exception:
+            await deletion.remove_pdf_if_unused(existing)  # no row, so nothing would ever remove the file
+            raise
         # Again: another person's deletion may have removed the shared file before this row held it.
         await uploads.store(file, pdf_path)
     job = GenerationJob(kind="parse", book_id=str(existing.id), message="Waiting to read the PDF", started_by=me)

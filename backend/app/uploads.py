@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import os
+import re
 import shutil
 import uuid
 from datetime import datetime
@@ -22,7 +24,13 @@ from app import access
 from app.documents import User, as_utc
 from app.settings import get_settings
 
+log = logging.getLogger(__name__)
+
 BLOCK = 1024 * 1024
+NO_ROOM = "PanelSummary has no room for new books right now. Try again later."
+_NAME_MAX = 200
+# Control characters, and lone surrogates (no database can store them).
+_BAD_NAME_CHARACTER = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 _FORM_ROOM = 1024 * 1024  # what the form's own lines may add to the file
 _UNREADABLE = "There was an error parsing the body"
 
@@ -38,12 +46,27 @@ def _too_large(max_bytes: int) -> UploadRefused:
     return UploadRefused(413, f"PDF too large (max {max_bytes // (1024 * 1024)} MB)")
 
 
+def clean_file_name(raw: str) -> str:
+    """The name of a PDF as it may be stored: no folders, no character that cannot be stored, at most 200
+    characters with its ending kept."""
+    name = _BAD_NAME_CHARACTER.sub("_", re.split(r"[/\\]", raw)[-1])
+    return name if len(name) <= _NAME_MAX else name[: _NAME_MAX - 4] + name[-4:]
+
+
+def _not_a_file() -> RequestValidationError:
+    """What FastAPI answers for a request with no ``file``."""
+    return RequestValidationError([{"type": "missing", "loc": ("body", "file"), "msg": "Field required", "input": None}])
+
+
 async def read_upload_form(request: Request, max_bytes: int) -> UploadFile:
     """The file named ``file`` of the form, read only while the body stays within the limit. The caller closes it."""
     limit = max_bytes + _FORM_ROOM
     length = request.headers.get("content-length", "")
     if length.isdecimal() and int(length) > limit:
         raise _too_large(max_bytes)
+    # Anything else is refused unread: the parser for urlencoded forms has no limit of its own.
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "multipart/form-data":
+        raise _not_a_file()
     read, stopped = 0, None
 
     async def counted_receive():
@@ -66,11 +89,14 @@ async def read_upload_form(request: Request, max_bytes: int) -> UploadFile:
             raise stopped from None
         if isinstance(error, HTTPException):  # the parser's own refusal, with its sentence
             raise
+        log.warning("upload form not read: %s", type(error).__name__)  # the type only: no body, no name
+        if isinstance(error, OSError):  # the temporary disk is full
+            raise UploadRefused(503, NO_ROOM) from error
         raise UploadRefused(400, _UNREADABLE) from error
     file = form.get("file")
     if not isinstance(file, FormFile):
         await form.close()
-        raise RequestValidationError([{"type": "missing", "loc": ("body", "file"), "msg": "Field required", "input": None}])
+        raise _not_a_file()
     return file
 
 
