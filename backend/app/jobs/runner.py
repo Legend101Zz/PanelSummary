@@ -34,6 +34,7 @@ RUNNER_ID = f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(3)}"
 MAX_EVENTS = 200
 HEARTBEAT_MIN_SECONDS = 5.0
 HEARTBEAT_RETRY_SECONDS = 2.0  # between tries after a heartbeat that failed, once the first try at once failed too
+CLAIM_AGAIN_SECONDS = 5.0  # after an error of the database while jobs were claimed
 
 _at_work: set = set()  # the ids of the jobs this process is working on
 
@@ -66,6 +67,7 @@ class JobContext:
         self.cancelled = asyncio.Event()
         self.lost = False  # cancelled because the lease is no longer this runner's
         self.said_waiting = False
+        self.full_since: float | None = None  # since when the worker has had no place for any call of this job
 
     async def event(self, stage: str, message: str, *, done: int | None = None, total: int | None = None) -> None:
         update: dict = {"stage": stage, "message": message}
@@ -297,5 +299,11 @@ async def run_forever() -> None:
     running: dict[asyncio.Task, str] = {}
     while True:
         await beat_runner()
-        if not await fill_slots(running):
+        try:
+            claimed = await fill_slots(running)
+        except Exception as error:  # noqa: BLE001 — the runs at work go on; one that was claimed unseen loses its lease
+            logger.warning("could not look for work: %s", type(error).__name__)
+            await asyncio.sleep(CLAIM_AGAIN_SECONDS)
+            continue
+        if not claimed:
             await asyncio.sleep(settings.job_poll_seconds)

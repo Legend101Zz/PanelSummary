@@ -42,7 +42,8 @@ logger = logging.getLogger("panelsummary.generate")
 WORKER_RETRY_DELAYS = [5, 15, 30, 60]
 
 # A full worker is a wait, not a fault: ask again after about this long (spread, so that waiting calls do not all
-# come at once), look for Stop and for the lease in between, and give up only on a worker that stays full.
+# come at once), look for Stop and for the lease in between, and give up only on a worker that stays full. The limit is
+# the job's: it counts from when the job last had a place, whichever of its calls that was.
 BUSY_RETRY_SECONDS = 5.0
 BUSY_LOOK_SECONDS = 1.0
 BUSY_WAIT_LIMIT_SECONDS = 30 * 60.0
@@ -171,29 +172,39 @@ CANCEL_TRACE_WAIT_SECONDS = 20
 
 
 class _NoMoreCalls(Exception):
-    """While a call waited for a place, the run was told to send nothing more."""
+    """While a call waited, the run was told to send nothing more."""
+
+    sent = False
 
 
-async def _look(ctx: JobContext) -> None:
-    """Between two asks: the heartbeat can be many seconds away, so read the job row for Stop and for the lease."""
-    row = await GenerationJob.get_motor_collection().find_one({"_id": ctx.job.id}, {"cancel_requested": 1})
-    if await taken_by_another(ctx.job.id):
-        ctx.lost = True
+async def _look(ctx: JobContext) -> bool:
+    """Between two asks: the heartbeat can be many seconds away, so read the job row for Stop and for the lease. False
+    when the database did not answer: then nothing is known, and nothing may be sent before the next look. A database
+    that stays away ends the wait all the same: the heartbeat loses the lease."""
+    try:
+        row = await GenerationJob.get_motor_collection().find_one({"_id": ctx.job.id}, {"cancel_requested": 1})
+        if await taken_by_another(ctx.job.id):
+            ctx.lost = True
+    except Exception as error:  # noqa: BLE001
+        logger.warning("job %s could not look for Stop while it waits: %s", ctx.job.id, type(error).__name__)
+        ctx.check_cancel()
+        return False
     if row is None or ctx.lost or row.get("cancel_requested"):
         ctx.cancelled.set()
     ctx.check_cancel()
+    return True
 
 
 async def _wait_for_a_place(ctx: JobContext) -> None:
     loop = asyncio.get_running_loop()
     until = loop.time() + BUSY_RETRY_SECONDS * random.uniform(0.8, 1.2)
     while True:
-        await _look(ctx)
+        seen = await _look(ctx)
         left = until - loop.time()
-        if left <= 0:
+        if left <= 0 and seen:
             return
         try:
-            await asyncio.wait_for(ctx.cancelled.wait(), timeout=min(left, BUSY_LOOK_SECONDS))
+            await asyncio.wait_for(ctx.cancelled.wait(), timeout=min(left, BUSY_LOOK_SECONDS) if left > 0 else BUSY_LOOK_SECONDS)
         except asyncio.TimeoutError:
             pass
 
@@ -211,11 +222,10 @@ async def _call(
 ) -> WorkerOutcome:
     """Call the worker. A full worker is waited for and uses no retry; a worker that is unavailable is retried.
 
-    A ``JobCancelled`` or ``WorkerUnavailable`` that leaves here says in ``sent`` whether a try may have reached the
-    model, and so may have been paid for."""
+    A ``JobCancelled``, ``WorkerUnavailable`` or ``_NoMoreCalls`` that leaves here says in ``sent`` whether a try may
+    have reached the model, and so may have been paid for."""
     loop = asyncio.get_running_loop()
     delays = list(WORKER_RETRY_DELAYS)
-    busy_since: Optional[float] = None
     sent = False
     try:
         while True:
@@ -236,11 +246,13 @@ async def _call(
                 call.cancel()
                 raise JobCancelled()
             cancel_wait.cancel()
+            if not isinstance(call.exception(), WorkerNotSent):
+                ctx.full_since = None  # it had a place
             try:
                 return call.result()
-            except WorkerBusy as error:
-                busy_since = loop.time() if busy_since is None else busy_since
-                if loop.time() - busy_since >= BUSY_WAIT_LIMIT_SECONDS:
+            except WorkerBusy:
+                ctx.full_since = loop.time() if ctx.full_since is None else ctx.full_since
+                if loop.time() - ctx.full_since >= BUSY_WAIT_LIMIT_SECONDS:
                     raise
                 if not ctx.said_waiting:  # once for the job, however many of its calls wait and how long
                     ctx.said_waiting = True
@@ -254,7 +266,7 @@ async def _call(
                 delay = delays.pop(0)
                 logger.warning("worker unavailable for %s (%s); retrying in %ss", run_id, error, delay)
                 await asyncio.sleep(delay)
-    except JobCancelled as stopped:
+    except (JobCancelled, _NoMoreCalls) as stopped:
         stopped.sent = sent
         raise
     except WorkerUnavailable as error:
@@ -266,14 +278,15 @@ async def _call(
 async def _give_back(ctx: JobContext, page: EditionPage, *, sent: bool, limit: int) -> None:
     """A try of a page that ended without an answer about it. One that was never sent counts nothing. One that may
     have been paid for counts, but never as the last: the next run still asks for the page. A page of a job that
-    another runner has taken is that runner's now."""
+    another runner has taken is that runner's now, and one that is no longer being drawn is left as it is."""
     if await taken_by_another(ctx.job.id):
         return
     page.attempts = max(0, min(page.attempts, limit - 1) if sent else page.attempts - 1)
     page.status = "pending"
     page.updated_at = utcnow()
     await EditionPage.get_motor_collection().update_one(
-        {"_id": page.id}, {"$set": {"status": page.status, "attempts": page.attempts, "updated_at": page.updated_at}}
+        {"_id": page.id, "status": "drawing"},
+        {"$set": {"status": page.status, "attempts": page.attempts, "updated_at": page.updated_at}},
     )
 
 
@@ -514,6 +527,10 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     await _set_edition(edition, status="drawing")
     await _mark_timing(str(edition.id), "drawing_started_at")
 
+    # A pending page with all its tries counted had no word about its last one: an error of ours ended that run. It is
+    # asked for once more. Not one that is "drawing": its runner died, perhaps of this very page.
+    at_the_limit = {"edition_id": str(edition.id), "status": "pending", "attempts": {"$gte": settings.page_attempts}}
+    await collection.update_many(at_the_limit, {"$set": {"attempts": settings.page_attempts - 1}})
     # Pages left "drawing" by a dead runner go back to pending.
     await collection.update_many({"edition_id": str(edition.id), "status": "drawing"}, {"$set": {"status": "pending"}})
     # A resumed edition retries failed pages with a fresh attempt budget.
@@ -525,14 +542,18 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     await ctx.event("drawing", f"{progress['done']} of {len(planned_pages)} pages ready", done=progress["done"], total=len(planned_pages))
 
     # Circuit breaker (D11): the first provider refusal that must stop the job lands here. After that no
-    # page starts a new call. Accepted pages stay accepted; pages never tried stay pending.
-    breaker: dict[str, Any] = {"stop": None}
+    # page starts a new call. Accepted pages stay accepted; pages never tried stay pending. The same when a call gave
+    # up on the worker (it stayed full, or away): the run ends with that error, and no page after it waits as long again.
+    breaker: dict[str, Any] = {"stop": None, "gave_up": False}
+
+    def halted() -> bool:
+        return breaker["stop"] is not None or breaker["gave_up"]
 
     async def draw(planned: dict[str, Any]) -> None:
         number = planned["page_number"]
         async with semaphore:
             ctx.check_cancel()
-            if breaker["stop"] is not None:
+            if halted():
                 return
             page = await EditionPage.find_one(EditionPage.edition_id == str(edition.id), EditionPage.page_number == number)
             if page is None or page.status == "accepted":
@@ -552,7 +573,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
             }
             while page.attempts < settings.page_attempts:
                 ctx.check_cancel()
-                if breaker["stop"] is not None:
+                if halted():
                     # Another page met a provider refusal. Send nothing more; this page can be drawn on resume.
                     if page.status == "drawing":
                         page.status = "pending"
@@ -576,12 +597,13 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                         model=policy["page_model"],
                         thinking=policy["page_thinking"] if page.attempts == 1 else policy["page_retry_thinking"],
                         vision=bool(policy.get("page_vision")),
-                        halted=lambda: breaker["stop"] is not None,
+                        halted=halted,
                     )
-                except _NoMoreCalls:
-                    await _give_back(ctx, page, sent=False, limit=settings.page_attempts)
+                except _NoMoreCalls as stopped:
+                    await _give_back(ctx, page, sent=stopped.sent, limit=settings.page_attempts)
                     return
                 except (JobCancelled, WorkerUnavailable) as stopped:
+                    breaker["gave_up"] = breaker["gave_up"] or isinstance(stopped, WorkerUnavailable)
                     await _give_back(ctx, page, sent=getattr(stopped, "sent", False), limit=settings.page_attempts)
                     raise
                 receipt = receipt_from("MANGA_PAGE", run_id, outcome)

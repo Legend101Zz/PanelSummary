@@ -31,7 +31,10 @@ class Places(journey.FakeWorker):
         self.seconds = 0.0  # how long a call takes
         self.active = 0
         self.refused = 0
+        self.refused_pages: set[int] = set()
         self.full_for: set[str] = set()  # goals that always find the worker full
+        self.full_for_pages: set[int] = set()  # the same for single pages
+        self.drop_once: set[int] = set()  # pages whose first call goes out and gets no answer
         self.hold: set[tuple[int, int]] = set()  # (page, try) that stays at work until it is cancelled
         self.held = threading.Event()
         self.stopped = threading.Event()
@@ -44,8 +47,14 @@ class Places(journey.FakeWorker):
     async def runs(self, request: Request):
         body = await request.json()
         goal, page = body["goal_type"], body["input"].get("page_number")
-        if goal in self.full_for or self.active >= self.places:
+        if page in self.drop_once:
+            self.drop_once.discard(page)
+            self.calls.append({"goal_type": goal, "page": page, "run_id": body["run_id"]})
+            return JSONResponse({"error": {"code": "GATEWAY"}}, status_code=502)
+        if goal in self.full_for or page in self.full_for_pages or self.active >= self.places:
             self.refused += 1
+            if page is not None:
+                self.refused_pages.add(page)
             return JSONResponse({"error": {"code": "AT_CAPACITY", "message": "worker is running 4 goals"}}, status_code=429)
         self.active += 1
         try:
@@ -187,6 +196,152 @@ def test_a_worker_that_stays_full_ends_the_run_as_before_and_uses_no_try(tmp_pat
         assert [(p.status, p.attempts) for p in await _pages(edition_id)] == [("pending", 0)] * 3
         worker.full_for = set()
         assert (await _resume_and_run(api, edition_id))["status"] == "complete"
+
+    journey._run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_full_worker_ends_the_run_once(tmp_path, monkeypatch):
+    """The wait is the job's: when one call gives up, the pages after it do not wait as long once more, one by one."""
+    _quick(monkeypatch, limit=0.4)
+
+    async def scenario(api, worker, book):
+        worker.full_for = {"MANGA_PAGE"}
+        edition_id, task = await _start(api, book)
+        await asyncio.wait_for(task, 10)
+        assert worker.refused_pages == {1}  # one page at a time here: pages 2 and 3 never asked
+        job = await _job(edition_id)
+        assert (job.status, job.error) == ("failed", "WorkerUnavailable: agent worker busy (429)")
+        assert [(p.status, p.attempts) for p in await _pages(edition_id)] == [("pending", 0)] * 3
+
+    journey._run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
+
+
+def test_a_page_that_waits_long_does_not_end_a_run_that_gets_places(tmp_path, monkeypatch):
+    _quick(monkeypatch, limit=0.8)
+
+    async def scenario(api, worker, book):
+        worker.seconds, worker.full_for_pages = 0.5, {2}
+        edition_id, task = await _start(api, book)
+        await _until(lambda: 3 in [c["page"] for c in worker.calls if c["goal_type"] == "MANGA_PAGE"])
+        worker.full_for_pages = set()  # page 2 has waited longer than the limit, and page 1 and 3 were drawn meanwhile
+        await asyncio.wait_for(task, 10)
+        edition = (await api.get(f"/editions/{edition_id}")).json()
+        assert (edition["status"], edition["pages_accepted"]) == ("complete", 3), edition["error"]
+
+    journey._run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="2")
+
+
+def test_a_database_error_while_waiting_is_not_the_end(tmp_path, monkeypatch, caplog):
+    _quick(monkeypatch)
+
+    async def scenario(api, worker, book):
+        from app.jobs import generate
+
+        real, failed = generate.taken_by_another, []
+
+        async def away_for_a_while(job_id):
+            if worker.refused and len(failed) < 6:
+                failed.append(worker.refused)
+                raise ConnectionError("mongo.internal is away")
+            return await real(job_id)
+
+        monkeypatch.setattr(generate, "taken_by_another", away_for_a_while)
+        worker.full_for = {"MANGA_PAGE"}
+        edition_id, task = await _start(api, book, section_ids=["s1"])
+        await _until(lambda: len(failed) == 6)
+        assert set(failed) == {1}  # it does not ask for a place while it cannot see whether the run was stopped
+        worker.full_for = set()
+        await asyncio.wait_for(task, 10)
+        assert (await api.get(f"/editions/{edition_id}")).json()["status"] == "complete"
+
+    with caplog.at_level("WARNING"):
+        journey._run(tmp_path, monkeypatch, scenario)
+    said = [r.getMessage() for r in caplog.records if "ConnectionError" in r.getMessage()]
+    assert said and not any("mongo.internal" in text for text in said)
+
+
+def test_stop_is_seen_after_a_database_error_while_waiting(tmp_path, monkeypatch):
+    _quick(monkeypatch, pause=60)
+
+    async def scenario(api, worker, book):
+        from app.jobs import generate
+
+        real, failed = generate.taken_by_another, []
+
+        async def fails_once(job_id):
+            if not failed:
+                failed.append(1)
+                raise ConnectionError("away")
+            return await real(job_id)
+
+        monkeypatch.setattr(generate, "taken_by_another", fails_once)
+        worker.full_for = {"MANGA_PAGE"}
+        edition_id, task = await _start(api, book, section_ids=["s1"])
+        await _until(lambda: failed)
+        await api.post(f"/editions/{edition_id}/cancel")
+        await asyncio.wait_for(task, 3)
+        assert (await api.get(f"/editions/{edition_id}")).json()["status"] == "cancelled"
+
+    journey._run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_pending_page_at_the_limit_is_asked_for_once_more(tmp_path, monkeypatch):
+    """A run that ended by an error of ours leaves the page pending with its last try counted. A page still "drawing" is one
+    whose runner died: it may be what ended the runner, so its tries stay as counted."""
+    _quick(monkeypatch)
+
+    async def scenario(api, worker, book):
+        from app.documents import EditionPage
+
+        worker.full_for = {"MANGA_PAGE"}
+        edition_id, task = await _start(api, book)
+        await _until(lambda: worker.refused >= 3)
+        await api.post(f"/editions/{edition_id}/cancel")
+        await asyncio.wait_for(task, 5)
+        worker.full_for = set()
+        for number, status in ((1, "pending"), (2, "drawing")):
+            row = {"edition_id": edition_id, "page_number": number}
+            await EditionPage.get_motor_collection().update_one(row, {"$set": {"status": status, "attempts": 2}})
+        before = len(worker.calls)
+        edition = await _resume_and_run(api, edition_id)
+        assert sorted(c["page"] for c in worker.calls[before:]) == [1, 3]
+        assert [p["status"] for p in edition["pages"]] == ["accepted", "failed", "accepted"]
+        assert [p.attempts for p in await _pages(edition_id)] == [2, 2, 1]
+
+    journey._run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_dropped_call_counts_as_sent(tmp_path, monkeypatch):
+    """Page 1's call went out and no answer came; before it asks again, the provider refuses page 2."""
+    from app.jobs import generate
+
+    _quick(monkeypatch)
+    monkeypatch.setattr(generate, "WORKER_RETRY_DELAYS", [1.0] * 4)
+
+    async def scenario(api, worker, book):
+        worker.drop_once, worker.limit_on = {1}, {2}
+        edition_id, task = await _start(api, book, section_ids=["s1", "s2"])
+        await asyncio.wait_for(task, 10)
+        assert sorted(c["page"] for c in worker.calls if c["goal_type"] == "MANGA_PAGE") == [1, 2]
+        # page 1's try may have been paid for; the refused one of page 2 was not
+        assert [(p.status, p.attempts) for p in await _pages(edition_id)] == [("pending", 1), ("pending", 0)]
+
+    journey._run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("status", ["accepted", "pending", "failed"])
+def test_a_page_that_is_not_being_drawn_is_not_given_back(tmp_path, monkeypatch, status):
+    async def scenario(api, worker, book):
+        from app.documents import EditionPage, GenerationJob
+        from app.jobs.generate import _give_back
+        from app.jobs.runner import JobContext
+
+        page = EditionPage(edition_id="e1", page_number=1, section_id="s1", status="drawing", attempts=2)
+        await page.insert()
+        await EditionPage.get_motor_collection().update_one({"_id": page.id}, {"$set": {"status": status}})
+        await _give_back(JobContext(GenerationJob(kind="generate", book_id="b1")), page, sent=False, limit=2)
+        now = await EditionPage.get(page.id)
+        assert (now.status, now.attempts) == (status, 2)
 
     journey._run(tmp_path, monkeypatch, scenario)
 
@@ -424,3 +579,50 @@ def test_a_runner_never_claims_a_job_it_still_works_on(tmp_path, monkeypatch):
         await task
 
     journey._run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_database_error_in_the_claim_does_not_end_the_runner(tmp_path, monkeypatch, caplog):
+    async def scenario(api, worker, book):
+        from app.documents import GenerationJob
+        from app.jobs import generate, runner
+
+        go_on, ended = asyncio.Event(), []
+
+        async def work(ctx):
+            await go_on.wait()
+            ended.append(ctx.job.book_id)
+            return "succeeded", "Done"
+
+        real, errors = runner.claim_job, []
+
+        async def claim_job(lane):
+            if lane == "owner" and errors != ["over"] and await GenerationJob.find(GenerationJob.status == "running").count():
+                errors.append(lane)
+                raise ConnectionError("mongo.internal is away")
+            return await real(lane)
+
+        monkeypatch.setattr(generate, "run_generate_job", work)
+        monkeypatch.setattr(runner, "claim_job", claim_job)
+        monkeypatch.setattr(runner, "CLAIM_AGAIN_SECONDS", 0.02, raising=False)
+        await api.post(f"/books/{book['id']}/editions")
+        loop = asyncio.create_task(runner.run_forever())
+        try:
+            await _until(lambda: len(errors) >= 3 or loop.done())
+            assert not loop.done(), loop.exception()
+            go_on.set()  # the run at work was not touched
+            await _until(lambda: ended)
+            errors[:] = ["over"]
+            for _ in range(500):
+                job = await GenerationJob.find_one(GenerationJob.kind == "generate")
+                if job.status == "succeeded":
+                    break
+                await asyncio.sleep(0.01)
+            assert job.status == "succeeded"
+        finally:
+            loop.cancel()
+            await asyncio.gather(loop, return_exceptions=True)
+
+    with caplog.at_level("WARNING"):
+        journey._run(tmp_path, monkeypatch, scenario, JOB_POLL_SECONDS="0.02")
+    said = [r.getMessage() for r in caplog.records if "ConnectionError" in r.getMessage()]
+    assert said and not any("mongo.internal" in text for text in said)
