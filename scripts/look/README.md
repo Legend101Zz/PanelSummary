@@ -291,24 +291,44 @@ once (default 3, 1 to 8). Pictures of the cases that failed go to `<out>/press/`
 
 The cases, each with its promises (a case prints one `ok` / `FAIL` line for each):
 
-- `press`: Generate, Continue, Resume drawing, Retry failed pages, Draw the pages and Draw this page again, each with four answers: no answer
-  (abort), a 500, a 409 with the run found, and accepted with a reload that fails. The page is in the state that has the button (Retry also has
-  Continue and the redraw buttons on it, so there are other paid buttons to hold). Promises: one paid request at most, whatever is pressed while it is
-  out (the button again, every other paid button); every paid button off while the request is out and while the check lasts; after no answer or a 500 the
-  words are START_UNSURE (and the phone bar's START_BAR_UNSURE), before the second look nothing changes, after it the check ends with START_NONE
-  (START_BAR_NONE) and every button is on; a run that turns up later is shown and the words go; a 409 with the run found shows the run and no
-  refusal (for Continue the newer part, see `second-tab`); accepted and not loaded says START_LOADING, keeps asking, and the run shows once it loads;
-  at no point the words "did not start", "could not be started/resumed/drawn again", "nothing was started/spent".
-- `once`: a double click, Enter held down and Space held down on each paid button send exactly one request.
-- `refusal`: a 422 with a reason: the server's sentence is on the page, no check starts, no read of the run is made, the buttons are on again and a second press goes out.
+- `press`: Generate, Continue, Resume drawing, Retry failed pages, Draw the pages and Draw this page again, each with eight answers (Continue six, Generate and
+  Resume nine: see below). The page is in the state that has the button (Retry also has Continue and the redraw buttons on it, so there are other
+  paid buttons to hold). **The answers**: *no answer* (abort); a *500*; *accepted with a reload that fails* (200 with the edition, and the edition cannot
+  be read); the **lost answers**: *no-answer-run-made* (the fake makes the run, then aborts the answer: the run is shown and START_NONE is never on the
+  screen, at any moment) and *no-answer-run-made-read-down* (the run was made and cannot be read for 4 s: Generate and Continue find it in the list and
+  cannot load it, so START_LOADING; the four that read their own edition cannot tell, so START_UNSURE, and a look that is not answered is no look; every
+  paid button held; then the run, never START_NONE); and **the page's 409 path** (the fake's 409 is not what the server always says, see
+  `already-running` below, it is the path the page has for a 409): *409* (a run is going and the read finds it: the run is shown and no refusal),
+  *409-nothing* (the read finds nothing: the refusal stands and the page shows what it read) and *409-read-down* (the read does not answer: START_UNSURE,
+  no refusal, and two empty looks later START_NONE); Continue's 409 is a newer part (see `second-tab`) so it has neither of the last two. And the answers of
+  the server itself (`backend/app/api/editions.py`): *already-running*, for Generate with a run going (200, `already_running: true`) and Resume of an
+  edition that is running (200 with that edition): the run is shown, no refusal, one request.
+  Promises: one paid request at most, whatever is pressed while it is out (the button again, every other paid button), **and the request stays out for 10 s
+  of the page's time with every paid button off and nothing more sent**; every paid button off while the request is out and while the check lasts; after
+  no answer or a 500 the words are START_UNSURE (and the phone bar's START_BAR_UNSURE), before the second look nothing changes, after it the check ends
+  with START_NONE (START_BAR_NONE) and every button is on; a run that turns up later is shown and the words go; accepted and not loaded says
+  START_LOADING, keeps asking, and the run shows once it loads.
+  **At every moment** (not only where the script looks): a watcher in the page from its first paint (a MutationObserver put in before the page's own
+  script, which sends every change of the text, and of `title`, `aria-label`, `aria-description` and `alt`) records every time the screen says one of the
+  false words, and the case FAILs on any of them unless the case is a refusal of the server; in the cases where the run was made it also records every
+  time START_NONE or START_BAR_NONE is on the screen, and FAILs on any.
+- `once`: a double click, Enter held down and Space pressed twice at once on each paid button send exactly one request. (A held Space clicks once, on key
+  up, in the browser, so holding it down proves nothing: only the held Enter tests a held key. The second Space press is the one that could send twice.)
+- `refusal`: a 422 with a reason: the server's sentence is on the page, no check starts, **no read of the run is made** (no read of an edition and no read of
+  the list, from the press to the refusal on the screen), the buttons are on again and a second press goes out; and the words of that refusal for each of the
+  six buttons are matched by the script's false-words expression, so a refusal that is reworded FAILs (the sentences are read from the source, below).
 - `stop`: Stop refused (the server's sentence), with no answer (STOP_UNSURE, Stop back), accepted with a reload that fails ("Stopping", no error; from the
   plan review the state comes from the answer), accepted late (held 9 s); then the next run: a Stop that met Approve half way and a Stop answered while another
   tab started the run again leave no "Stopping" on a run nobody stopped (the wave's item 18, both ways); and a Stop that failed leaves no old message once
   Retry, Resume, Draw this page again, Continue or Draw the pages starts the next run (`stop then ...`).
 - `editions`: the editions request fails (abort, a 500) or never answers: no Generate is offered and Try again is, Try again while the server is still down
-  changes nothing, and Try again with the server back shows the page (or the manga, with no Generate when the book has one).
+  changes nothing, and Try again with the server back shows the page (or the manga, with no Generate when the book has one). When it never answers there
+  is no paid button at any tick, and the page gives up 15 s (`EDITIONS_STALL_MS`, read from `pageState.ts`) after it armed its wait, not before and at
+  most one tick later. The script reads when the page armed it (a wrapper of `setTimeout` put in after the fake clock): the page arms it when it first draws
+  the book, which with the clock held happens 2 to 4 s of the page's time after the pause, because the page commits the book only as the fake clock
+  runs (that is why the message used to come later than 15 s after the book's answer). A real clock does not have this.
 - `second-tab`: a newer part exists, Continue is answered 409: the newer part is shown with NEWER_PART_SHOWN, nothing is sent twice; if the newer part
-  or the editions cannot be read the server's own sentence stands.
+  or the editions cannot be read the server's own sentence stands, and it is in the false-words expression.
 - `phone`: 390 px, scrolled to the bottom: the bar says why its paid button is off (a check's START_BAR line for Generate and for Draw the pages, its
   START_BAR_NONE for 6 s, "No section chosen" and "N words over the limit." for a Generate that is off for its own reason).
 - `estimate`: after Continue the result of the new part is compared with the estimate of that part, not of the part before.
@@ -319,7 +339,12 @@ The cases, each with its promises (a case prints one `ok` / `FAIL` line for each
   buttons: one paid request at most; Retry off while the request is out and while the reader does not know, with the note (`#start-note`) that the button points
   at; START_UNSURE then START_NONE after two looks (Retry back on); START_LOADING while the run is loaded again every 2 s; a run that turns up is shown
   and the words go; a refusal shows the server's own sentence and Retry is on again; never "did not start" or "nothing was spent" unless the
-  server refused, and never a raw error ("Could not start again. ...") on the page.
+  server refused, and never a raw error ("Could not start again. ...", or the page's offline sentence `OFFLINE_MESSAGE`, read from `lib/api.ts`) on the page; the refusal makes no read of the run (asserted).
+
+**The false words** are not written in the script: it reads the page's own refusal sentences from the files that hold them (`actionErrorText` in
+`bookLogic.ts`: "Generate did not start.", "Drawing could not be started.", the redraw sentence, "Drawing could not be resumed." and "Nothing was started and
+nothing was spent."; the titles in `EstimateCard.tsx` and `Parts.tsx`), adds the short phrases that a rewording would keep, and stops the run with one
+line if a source no longer has them. The fake editions list has only the fields of `GET /books/{id}/editions` (no `pages`, no `job`).
 
 **The words** come from `frontend/lib/words.ts`, read by name when the script starts (`START_UNSURE`, `START_NONE`, `START_LOADING`, `STOP_UNSURE`,
 `NEWER_PART_SHOWN`, the `START_BAR_*` lines): a constant it cannot find stops the run with one line, so a rename fails loudly, and a change of the words
@@ -329,9 +354,14 @@ changes no line of the script.
 press guard, the looks every 5 s, the loads every 2 s and the 15 s the editions may take cost milliseconds, and every case lasts a few seconds. The
 real clock is used only for the load and for the few milliseconds the script waits for an answer to be drawn: no case needs it for a wait of the
 page. (A case that needs real time would be one that watches an animation or a transition; none does.) The whole script, 390 and 1440, takes about
-3.6 minutes at the default `--jobs 3` on this Mac (1,535 checks). The page's own timing (how long after an answer a look is made) is the page's; the fake clock does not change what the
+6 minutes at the default `--jobs 3` on this Mac (2,513 checks). The page's own timing (how long after an answer a look is made) is the page's; the fake clock does not change what the
 page does, only how long the script waits. The press guard itself (a press 400 ms after a move) is tested by `book-check.mjs --guard`; here a button is pressed
 only when it says `data-paid="ready"`.
+
+**Not covered** (known, left as they are): the script's own short waits for an answer to be drawn use the real clock, so beside another heavy check (the
+run-set runs it with one) they take longer, not shorter; a 408 is not faked (the page treats it as no answer, as a proxy's); the run watch that the page starts
+when it finds an edition it cannot load (`lookForRun`, START_FOUND) is driven only through the cases above; a press made the instant a button appears is covered
+only by `book-check.mjs --guard`; Stop's own 409 (the plan was approved at the same moment, `editions.py` `cancel`) is not faked.
 
 ## A second stack
 

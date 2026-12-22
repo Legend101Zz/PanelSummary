@@ -90,8 +90,36 @@ const W = {
   stopUnsure: word("STOP_UNSURE"),
 };
 
-/** What the page may say only when the server refused the press: that a drawing did not start, could not be started, or that nothing was spent. */
-const FALSE_WORDS = /did not start|could not be (started|resumed|drawn again)|nothing was (started|spent)|not started/i;
+// ---------------------------------------------------------------------------- the false words (the page's own sentences, read from the source)
+// What the page may say only when the server refused the press: that a drawing did not start, could not be started, or that nothing was spent.
+// The sentences are read from the files that hold them, so a rewording that the script does not know of cannot slip past it: the script dies
+// when one of them is gone (update it), and every refusal case asserts that FALSE_WORDS matches the sentence the page showed.
+const SRC = (path) => readFileSync(new URL(`../../frontend/${path}`, import.meta.url), "utf8");
+const BOOK_LOGIC = SRC("components/book/bookLogic.ts");
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** A sentence of the source as an expression: a `${...}` in it matches any word. */
+const sentenceRe = (lit) => lit.split(/\$\{[^}]*\}/).map(escapeRe).join("\\S*");
+function refusalSentences() {
+  const body = /export function actionErrorText[\s\S]*?\n}\n/.exec(BOOK_LOGIC)?.[0] ?? die("press-check: frontend/components/book/bookLogic.ts has no actionErrorText: the script reads the refusal sentences from it. Update the script.");
+  const what = /const what =([\s\S]*?);\n\s*const next =/.exec(body)?.[1] ?? die("press-check: actionErrorText has no `what` any more. Update the script.");
+  const next = /const next =([\s\S]*?);\n\s*\/\/ No connection/.exec(body)?.[1] ?? die("press-check: actionErrorText has no `next` any more. Update the script.");
+  const lits = (src) => [...src.matchAll(/(["`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((m) => m[2]);
+  const mine = lits(what).filter((s) => /did not start|could not be (started|resumed|drawn again)/i.test(s)); // not the Stop's "could not be stopped"
+  const nothing = lits(next).filter((s) => /nothing was/i.test(s)).map((s) => /Nothing was started and nothing was spent\./.exec(s)?.[0]).filter(Boolean);
+  const title = (file) => /title="([^"]*did not start[^"]*)"/.exec(SRC(file))?.[1] ?? die(`press-check: ${file} has no title that says "did not start" any more. Update the script.`);
+  const all = [...mine, ...nothing, title("components/book/EstimateCard.tsx"), title("components/book/Parts.tsx")];
+  if (mine.length < 4 || nothing.length < 1) die(`press-check: actionErrorText should name four refusals (generate, approve, redraw, resume) and "Nothing was started and nothing was spent."; I read ${mine.length} and ${nothing.length}. Update the script.`);
+  return all;
+}
+const REFUSAL_SENTENCES = refusalSentences();
+const FALSE_WORDS = new RegExp([...REFUSAL_SENTENCES.map(sentenceRe), "did not start", "could not be (started|resumed|drawn again)", "nothing was (started|spent)", "not started"].join("|"), "i");
+/** How long the book page waits for the editions (components/book/pageState.ts): read from the source. */
+const STALL_MS = Number(/^export const EDITIONS_STALL_MS = (\d+);/m.exec(SRC("components/book/pageState.ts"))?.[1] ?? die("press-check: components/book/pageState.ts has no one-line constant EDITIONS_STALL_MS: the script reads it by name. Update the script."));
+/** What the page says when the browser could not reach the server (frontend/lib/api.ts): a raw error that must never stand in the place of a check. */
+const OFFLINE_MESSAGE = (() => {
+  const m = /^const OFFLINE_MESSAGE = ("(?:[^"\\]|\\.)*");/m.exec(SRC("lib/api.ts"));
+  return m ? JSON.parse(m[1]) : die("press-check: lib/api.ts has no one-line constant OFFLINE_MESSAGE: the script reads it by name. Update the script.");
+})();
 const norm = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -119,6 +147,8 @@ function detail(id, status, jobId, pages, extra = {}) {
   };
 }
 const withJob = (e, j) => ({ ...e, job: j });
+/** An edition as GET /books/{id}/editions sends it (edition_view in editions.py): the fields of the detail view without its job, plan, book and pages. */
+const listView = ({ job: _job, has_plan: _plan, plan_omitted: _omitted, book: _book, pages: _pages, ...e }) => e;
 
 /**
  * One fake world: the book, its editions (newest first), and what the page may ask. `spec`: { eds, canContinue, words, limits, write, read }.
@@ -259,7 +289,7 @@ async function runCase(label, spec, width, body) {
           w.inflight--; // it never answers: the script does not wait for it
           await new Promise(() => {});
         }
-        return await (typeof a === "number" ? json(a, { detail: "Bad gateway" }) : json(200, a));
+        return await (typeof a === "number" ? json(a, { detail: "Bad gateway" }) : json(200, a.map(listView)));
       }
       if (mm) {
         const id = mm[1];
@@ -281,6 +311,39 @@ async function runCase(label, spec, width, body) {
       if (w.inflight > 0) w.inflight--;
     }
   });
+  // ---- every moment: a watcher that is in the page from the first paint and sends every sentence of the false words that is on the screen at any
+  // moment (text, and the attributes that are read out), so a flash of "did not start" between two looks of the script is seen. The script
+  // fails the case for any hit while the case does not allow them (S.falseWordsAllowed).
+  w.hits = [];
+  w.noneHits = []; // START_NONE or its phone-bar line, on the screen at any moment
+  await ctx.exposeFunction("__falseHit", (text) => void w.hits.push(text));
+  await ctx.exposeFunction("__noneHit", (text) => void w.noneHits.push(text));
+  await ctx.addInitScript(
+    ({ src, none }) => {
+      const re = new RegExp(src, "i");
+      const sent = new Set();
+      const sentNone = new Set();
+      const say = (t) => {
+        const m = re.exec(t);
+        if (!m) return;
+        const at = Math.max(0, m.index - 30);
+        const around = t.slice(at, m.index + m[0].length + 30).replace(/\s+/g, " ");
+        if (!sent.has(around)) {
+          sent.add(around);
+          window.__falseHit(around);
+        }
+      };
+      const look = (records) => {
+        const seen = document.body ? document.body.innerText.replace(/\s+/g, " ") : "";
+        for (const n of none) if (seen.includes(n) && !sentNone.has(n)) (sentNone.add(n), window.__noneHit(n));
+        say(document.body ? document.body.innerText : "");
+        for (const el of document.querySelectorAll('[role="status"], [role="alert"], [aria-live]')) say(el.textContent ?? "");
+        for (const r of records) if (r.type === "attributes" && r.target instanceof Element) for (const a of ["title", "aria-label", "aria-description", "alt"]) say(r.target.getAttribute(a) ?? "");
+      };
+      new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+    },
+    { src: FALSE_WORDS.source, none: [W.none, W.barNone] },
+  );
   const page = await ctx.newPage();
   page.setDefaultTimeout(10000);
   const errors = [];
@@ -301,8 +364,10 @@ async function runCase(label, spec, width, body) {
       await S.settle();
     }
   };
+  S.initScripts = []; // scripts that run in the page before its own, after the fake clock (a case adds one before S.load)
   S.load = async (path = `/books/${B}`, selector = "main[data-state]") => {
     await page.clock.install({ time: Date.now() });
+    for (const content of S.initScripts) await page.addInitScript({ content });
     await page.goto(WEB + path, { waitUntil: "domcontentloaded" });
     await page.waitForSelector(selector, { timeout: 90000 });
     await S.settle();
@@ -390,6 +455,7 @@ async function runCase(label, spec, width, body) {
   };
   // the promises that every case that presses a paid button keeps (a refusal case switches the first one off)
   S.falseWordsAllowed = false;
+  S.noneForbidden = false; // a case in which the server made the run sets this: the check must never end with START_NONE
   S.always("the page never says that a drawing did not start, or that nothing was spent, unless the server refused", async () => {
     if (S.falseWordsAllowed) return null;
     const said = [await S.text(), ...(await page.evaluate(() => [...document.querySelectorAll('[role="status"], [role="alert"]')].map((e) => e.textContent)))].map(norm);
@@ -402,6 +468,11 @@ async function runCase(label, spec, width, body) {
     await body(S);
     await S.sample("at the end of the case");
     S.end();
+    // the watcher's hits, whenever they were made (a binding's call may still be on its way: one more round trip)
+    await S.settle();
+    const hits = w.hits;
+    if (S.noneForbidden) S.check(w.noneHits.length === 0, `at no moment does the page say "We looked twice and found no new drawing" (a run was made: ${w.noneHits.length ? `it said: "${w.noneHits[0]}"` : "watched on every change of the page"})`);
+    S.check(S.falseWordsAllowed || hits.length === 0, `at no moment, from the first paint to the end, the page says that a drawing did not start or that nothing was spent (watched on every change of the page${S.falseWordsAllowed ? "; this case is a refusal: the server said no, so the words are true" : ""})${!S.falseWordsAllowed && hits.length ? ` -- it said: "${hits[0]}"` : ""}`);
   } catch (e) {
     check(false, `the case stopped: ${String(e).split("\n").slice(0, 2).join(" | ")}`);
   }
@@ -454,7 +525,14 @@ async function openFor(S, k) {
 }
 
 // ---------------------------------------------------------------------------- case 1: the matrix
-const ANSWERS = ["no-answer", "500", "409", "accepted-reload-fails"];
+// The answers the page's own path meets. "409" is the page's 409 path (a run is going: the read finds it), not what the server always says:
+// the server answers a Generate with a run going 200 `already_running` and a Resume of a running edition 200 with it (editions.py), and those
+// are the "already-running" answers. The lost answers: the run was made and the answer was lost ("run-made"), and the read of it is down for 4 s too.
+const ANSWERS = ["no-answer", "500", "409", "accepted-reload-fails", "no-answer-run-made", "no-answer-run-made-read-down", "409-nothing", "409-read-down"];
+/** Which answers the six buttons are pressed with: Continue's 409 is its own (a newer part), so it has no "409-nothing" and no "409-read-down"; only Generate and Resume have "already-running". */
+const answersFor = (k) => [...ANSWERS.filter((a) => k !== "continue" || !a.startsWith("409-")), ...(k === "generate" || k === "resume" ? ["already-running"] : [])];
+/** Generate and Continue make a new edition (the page looks in the list); the others make a new job of the same edition (the page reads that edition). */
+const MAKES_EDITION = new Set(["generate", "continue"]);
 
 function writeFor(w, k, answer) {
   return async (rec) => {
@@ -464,6 +542,27 @@ function writeFor(w, k, answer) {
     if (answer === "409") {
       w.starts(k === "continue" ? "continue-newer" : k);
       return { status: 409, body: { detail: k === "continue" ? "This book already has a newer part. Reload the page to see it." : SENTENCE } };
+    }
+    if (answer === "no-answer-run-made") {
+      w.starts(k);
+      return { abort: true };
+    }
+    if (answer === "no-answer-run-made-read-down") {
+      const run = w.starts(k);
+      w.down.add(run.id);
+      return { abort: true };
+    }
+    if (answer === "409-nothing") return { status: 409, body: { detail: SENTENCE } };
+    if (answer === "409-read-down") {
+      // the server refused and nothing is going, and the read that the page makes after a 409 does not answer
+      if (MAKES_EDITION.has(k)) w.listAnswer = () => "abort";
+      else w.down.add(E1);
+      return { status: 409, body: { detail: SENTENCE } };
+    }
+    if (answer === "already-running") {
+      // editions.py: Generate with a run going answers 200 with that run (`already_running`); Resume of a running edition answers 200 with it
+      const run = w.starts(k);
+      return { status: 200, body: { edition: run, job: run.job, already_running: k === "generate" } };
     }
     const run = w.starts(k);
     w.down.add(run.id);
@@ -476,6 +575,9 @@ async function pressCase(S, k, answer) {
   const K = KINDS[k];
   await openFor(S, k);
   const phoneBar = S.narrow && K.bar;
+  // the server refused (Continue's newer part, a 409 that finds nothing): "did not start" is true then; where it made the run, START_NONE is false
+  if ((answer === "409" && k === "continue") || answer === "409-nothing") S.falseWordsAllowed = true;
+  if (answer === "no-answer-run-made" || answer === "no-answer-run-made-read-down" || answer === "already-running") S.noneForbidden = true;
   // promises that hold at every look: one paid request at most; while a check holds the page, every paid button is off
   S.always("at most ONE paid request left the page", async () => (w.paid().length > 1 ? `${w.paid().length} paid requests: ${w.paid().map((p) => p.path).join(", ")}` : null));
   S.always("every paid button is off while the request is out and while the check lasts", async () => {
@@ -497,6 +599,12 @@ async function pressCase(S, k, answer) {
   await S.pressAll();
   await S.sample("after more presses while the request is out", { held: true });
   S.check(w.paid().length === 1, `more presses while the request is out send nothing (paid requests: ${w.paid().length})`);
+  // the request stays out for 10 s of the page's time: every paid button stays off, and nothing more is sent
+  for (let i = 0; i < 5; i++) {
+    await S.tick(2000, 1000);
+    await S.sample(`the request has been out for ${(i + 1) * 2} s`, { held: true });
+  }
+  S.check(w.paid().length === 1 && (await S.paidOn()).length === 0, `10 s with no answer: still ONE paid request and every paid button is off (paid ${w.paid().length}, on: ${(await S.paidOn()).map((b) => b.text).join(" | ") || "none"})`);
   w.release();
   await S.settle();
 
@@ -530,9 +638,87 @@ async function pressCase(S, k, answer) {
     return;
   }
 
+  const runShown = async () => ["drawing", "ready1"].includes(await S.state()) && (await S.note()) === null;
+
+  if (answer === "no-answer-run-made") {
+    // the run was made and the answer was lost: the first look finds it. The page never says that it found nothing.
+    const shown = await S.eventually(runShown);
+    await S.sample("after the lost answer: the look at once finds the run");
+    S.check(shown, `the run was made, the answer was lost: the run is shown, with no words of a check (state ${await S.state()}, note ${await S.note()})`);
+    S.check((await S.alerts()).length === 0, `and no refusal or error stays on the page: ${JSON.stringify(await S.alerts())}`);
+    await S.tick(12000);
+    await S.sample("12 s later");
+    S.check(w.paid().length === 1 && (await S.note()) === null, `12 s later still ONE request, and no words of a check (paid ${w.paid().length}, note ${await S.note()})`);
+    return;
+  }
+  if (answer === "no-answer-run-made-read-down") {
+    // the run was made and the answer was lost, and the run cannot be read for 4 s. Generate and Continue find it in the list and cannot load it:
+    // "The drawing has started" (the page knows). The others cannot read their edition at all: "no clear answer", and a look the server did not answer is no look.
+    const words = MAKES_EDITION.has(k) ? W.loading : W.unsure;
+    const first = await S.eventually(async () => (await S.note()) === words);
+    await S.sample("after the lost answer, the read is down", { held: true });
+    S.check(first, `the run was made, the read is down: the words are ${MAKES_EDITION.has(k) ? "START_LOADING" : "START_UNSURE"}, not START_NONE: "${await S.note()}"`);
+    if (phoneBar) S.check((await S.bar())?.includes(MAKES_EDITION.has(k) ? W.barLoading : W.barUnsure), `the phone bar says ${MAKES_EDITION.has(k) ? "START_BAR_LOADING" : "START_BAR_UNSURE"}: "${await S.bar()}"`);
+    for (let i = 0; i < 4; i++) {
+      await S.tick(1000, 500);
+      await S.sample(`${i + 1} s with the read down`, { held: true });
+    }
+    S.check((await S.note()) === words && (await S.paidOn()).length === 0, `4 s later the same words, every paid button still off (note "${await S.note()}")`);
+    await S.pressAll();
+    w.down.clear();
+    let shown = false;
+    for (let i = 0; i < 16 && !shown; i++) {
+      await S.tick(500, 500);
+      shown = await runShown();
+    }
+    await S.sample("the read is back");
+    S.check(shown, `the read is back: the run is shown and the words are gone (state ${await S.state()}, note ${await S.note()})`);
+    S.check((await S.alerts()).length === 0 && w.paid().length === 1, `no alert, and still ONE paid request (${w.paid().length})`);
+    return;
+  }
+  if (answer === "already-running") {
+    // the server's own answer for a run that is going: 200 with that run. The page shows it and says nothing of a check.
+    const shown = await S.eventually(runShown);
+    await S.sample("after the 200 with the run that is going");
+    S.check(shown, `the server answered 200 with the run that is going: it is shown, with no words of a check (state ${await S.state()}, note ${await S.note()})`);
+    S.check((await S.alerts()).length === 0 && w.paid().length === 1, `no refusal, no error, ONE request (paid ${w.paid().length}, ${JSON.stringify(await S.alerts())})`);
+    return;
+  }
+  if (answer === "409-nothing") {
+    // a 409 and the read finds nothing: the refusal stands, and the page shows what it read. "Did not start" is true here.
+    const sentence = SENTENCE;
+    const said = await S.eventually(async () => (await S.text()).includes(sentence));
+    await S.sample("after the 409 that finds nothing");
+    S.check(said, `the refusal stands: the server's sentence is on the page ("${sentence}")`);
+    S.check(FALSE_WORDS.test(await S.text()), `and the words of this refusal are the ones this script treats as false for a press that was not refused (FALSE_WORDS matches what the page says for a refused ${k}: "${(await S.alerts()).join(" | ")}")`);
+    S.check((await S.note()) === null && (await S.paidOn()).length === (await S.paid()).length, "no check holds the page: every paid button is on");
+    S.check(await S.eventually(async () => (await S.state()) !== "drawing"), `the page shows what it read (no run: state ${await S.state()})`);
+    await S.tick(9000);
+    S.check(w.paid().length === 1, `nothing was sent twice (paid ${w.paid().length})`);
+    return;
+  }
+  if (answer === "409-read-down") {
+    // a 409 and the read does not answer: a run may be going, so the page looks and does not state the refusal
+    const first = await S.eventually(async () => (await S.note()) === W.unsure);
+    await S.sample("after the 409, the read does not answer", { held: true });
+    S.check(first, `the read after a 409 does not answer: START_UNSURE, not the refusal: "${await S.note()}"`);
+    S.check(!(await S.text()).includes(SENTENCE), "and the server's refusal sentence is not on the page");
+    for (let i = 0; i < 4; i++) {
+      await S.tick(1000, 500);
+      await S.sample(`${i + 1} s with the read down`, { held: true });
+    }
+    S.check((await S.note()) === W.unsure && (await S.paidOn()).length === 0, `4 s later the same words, every paid button still off (note "${await S.note()}")`);
+    w.down.clear();
+    w.listAnswer = null;
+    await S.tick(12000, 1000);
+    const none = await S.eventually(async () => (await S.note()) === W.none);
+    S.check(none, `the read is back and finds nothing, twice: the check ends with START_NONE: "${await S.note()}"`);
+    S.check((await S.paid()).every((b) => !b.off) && w.paid().length === 1, `the buttons are on again and ONE request was sent (paid ${w.paid().length})`);
+    return;
+  }
+
   if (answer === "409") {
     if (k === "continue") {
-      S.falseWordsAllowed = true; // the server refused this press: "The next part did not start." is true
       const shown = await S.eventually(async () => (await S.text()).includes(W.newerShown));
       await S.sample("after the 409");
       S.check(shown, "a 409 for Continue, with the newer part found, says NEWER_PART_SHOWN");
@@ -584,15 +770,21 @@ async function onceCase(S, k, how) {
     const box = await btn.boundingBox();
     await S.page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
   } else {
-    const key = how === "enter-held" ? "Enter" : " ";
     await btn.focus();
-    for (let i = 0; i < 6; i++) await S.page.keyboard.down(key);
-    await S.page.keyboard.up(key);
+    if (how === "enter-held") {
+      // a held Enter repeats keydown: each one is a click
+      for (let i = 0; i < 6; i++) await S.page.keyboard.down("Enter");
+      await S.page.keyboard.up("Enter");
+    } else {
+      // a held Space clicks once, on keyup, in the browser: holding it down proves nothing. Two quick presses are what can send twice.
+      await S.page.keyboard.press(" ");
+      await S.page.keyboard.press(" ");
+    }
   }
   await S.sample("after the press");
   await S.tick(2000);
   await S.sample("2 s later");
-  S.check(w.paid().length === 1, `${how === "double-click" ? "a double click" : how === "enter-held" ? "Enter held down" : "Space held down"} sends exactly ONE request (${w.paid().length})`);
+  S.check(w.paid().length === 1, `${how === "double-click" ? "a double click" : how === "enter-held" ? "Enter held down" : "Space pressed twice at once"} sends exactly ONE request (${w.paid().length})`);
 }
 
 // ---------------------------------------------------------------------------- case 2: a real refusal
@@ -603,10 +795,15 @@ async function refusalCase(S, k) {
   S.always("at most ONE paid request left the page for one press", async () => (w.paid().length > 2 ? `${w.paid().length} paid requests` : null));
   const REASON = "This selection has 20,000 words.";
   w.write = async () => ({ status: 422, body: { detail: REASON } });
+  const gets0 = w.gets.length;
   await S.press(S.button(KINDS[k].label));
   const said = await S.eventually(async () => (await S.text()).includes(REASON));
+  // a read of the run is any read of an edition (not a page's picture) or of the list of editions, from the press to the refusal on the screen (the clock does not run in between)
+  const reads = w.gets.slice(gets0).filter((g) => (g.startsWith("/editions/") && !g.includes("/pages/")) || g === `/books/${B}/editions`);
   S.check(said, `the server's own sentence is on the page: "${REASON}"`);
-  S.check(w.paid().length === 1, `one request, no read of the run to look for (paid ${w.paid().length})`);
+  S.check(w.paid().length === 1 && reads.length === 0, `one request, and no read of the run to look for: a 422 proves that nothing started (paid ${w.paid().length}, reads of an edition or of the list: ${reads.length}${reads.length ? ` ${reads.join(", ")}` : ""})`);
+  const refusalSaid = (await S.alerts()).join(" | ");
+  S.check(FALSE_WORDS.test(refusalSaid), `the refusal of ${k} is in the words this script treats as false for a press that was not refused (FALSE_WORDS matches "${refusalSaid}"), so a rewording cannot go unseen`);
   S.check((await S.note()) === null, `no check starts after a refusal (note: ${await S.note()})`);
   const bs = await S.paid();
   S.check(bs.length > 0 && bs.every((b) => !b.off), `the button is given back: every paid button is on (${bs.map((b) => `${b.text}:${b.off ? "off" : "on"}`).join(" | ")})`);
@@ -812,12 +1009,41 @@ async function editionsCase(S, which) {
   w.read[E1] = async () => E;
   if (which === "hang") mode = "hang";
   if (which === "500") mode = "500";
+  if (which === "hang") {
+    // The page gives up on the editions EDITIONS_STALL_MS (15 s) after it first draws the book: it arms its timer then. With the clock held, that
+    // happens 2 to 4 s of the page's time after the pause (the page commits the book only as the fake clock runs), which is why the message came
+    // later than 15 s after the book's answer. So the script reads when the page armed its 15 s timer (a wrapper of setTimeout, put in after the fake
+    // clock) and asserts the message at 15 s after that, and not before.
+    S.initScripts.push(`(() => {
+      const st = window.setTimeout;
+      window.__stall = { set: null };
+      window.setTimeout = function (fn, ms, ...a) {
+        if (ms === ${STALL_MS} && window.__stall.set === null) window.__stall.set = Date.now();
+        return st.call(this, fn, ms, ...a);
+      };
+    })();`);
+  }
   await S.load(`/books/${B}`, "main");
   if (which === "hang") {
-    await S.tick(14000, 1000);
-    S.check((await S.paid()).length === 0, "while the editions are still awaited (14 s) there is no paid button");
-    // the page gives up on the editions after EDITIONS_STALL_MS (15 s); the wait is counted from when the book answered, so look up to 40 s
-    for (let i = 0; i < 40 && !(await S.text()).includes("The book could not be loaded."); i++) await S.tick(1000, 1000);
+    const TICK = 500;
+    const MSG = "The book could not be loaded.";
+    let seenAt = null;
+    let early = null;
+    let paidSeen = 0;
+    for (let i = 0; i < 80 && seenAt === null; i++) {
+      await S.tick(TICK, TICK);
+      const now = await S.page.evaluate(() => Date.now());
+      const set = await S.page.evaluate(() => window.__stall.set);
+      paidSeen += (await S.paid()).length;
+      if ((await S.text()).includes(MSG)) {
+        seenAt = now;
+        if (set === null || now - set < STALL_MS) early = `${now - (set ?? now)} ms after the timer was armed`;
+      }
+    }
+    const armed = await S.page.evaluate(() => window.__stall.set);
+    S.check(paidSeen === 0, "while the editions are still awaited there is no paid button, at any tick");
+    S.check(armed !== null, "the page armed its 15 s wait for the editions");
+    S.check(seenAt !== null && !early && seenAt - armed <= STALL_MS + TICK, `the page gives up on the editions ${STALL_MS / 1000} s after it armed the wait, not before and at most one tick (${TICK} ms) after (${seenAt === null ? "never within 40 s" : early ?? `${seenAt - armed} ms`})`);
   }
   const msg = await S.eventually(async () => (await S.text()).includes("The book could not be loaded."));
   S.check(msg, `the editions request ${which === "hang" ? "never answers (within 40 s)" : "fails"}: the page says that the book could not be loaded`);
@@ -869,6 +1095,8 @@ async function secondTabCase(S, which) {
     const said = await S.eventually(async () => (await S.text()).includes(SAYS));
     S.check(said, `the newer part cannot be read: the server's own sentence stands ("${SAYS}")`);
     S.check(!(await S.text()).includes(W.newerShown), "and the page does not say that the newer part is shown");
+    const said409 = (await S.alerts()).join(" | ");
+    S.check(FALSE_WORDS.test(said409), `the refusal of Continue is in the words this script treats as false for a press that was not refused (FALSE_WORDS matches "${said409}")`);
   } else {
     const shown = await S.eventually(async () => (await S.text()).includes(W.newerShown));
     S.check(shown, "the 409 says NEWER_PART_SHOWN");
@@ -1094,7 +1322,7 @@ async function readerCase(S, answer) {
   });
   S.always("no raw error text of the request is on the page", async () => {
     const t = await S.text();
-    return /Internal Server Error|Failed to fetch|Could not start again|Bad gateway|connectionfailed/i.test(t) ? "a raw error is on the page" : null;
+    return new RegExp(`Internal Server Error|Failed to fetch|Could not start again|Bad gateway|connectionfailed|${escapeRe(OFFLINE_MESSAGE)}`, "i").test(t) ? "a raw error is on the page" : null;
   });
   if (answer === "refusal") S.falseWordsAllowed = true; // the server said no: "could not be resumed" is true here
   const held = async () => (await retryButton(S).count()) > 0 && !(await retryOn(S));
@@ -1102,11 +1330,14 @@ async function readerCase(S, answer) {
   if (answer === "refusal") {
     const REASON = "This edition has no pages to retry.";
     w.write = async () => ({ status: 422, body: { detail: REASON } });
+    const gets0 = w.gets.length;
     await retryPress(S);
     const said = await S.eventually(async () => (await S.text()).includes(REASON));
     await S.sample("after the refusal");
+    // a read of the run: any read of the edition or the list from the press to the refusal on the screen (a page of the reader is not one)
+    const reads = w.gets.slice(gets0).filter((g) => (g.startsWith("/editions/") && !g.includes("/pages/")) || g === `/books/${B}/editions`);
     S.check(said, `the server's own sentence is on the page: "${REASON}"`);
-    S.check(w.paid().length === 1 && /\/resume$/.test(w.paid()[0].path), `one request, to the resume endpoint, and no read of the run (paid ${w.paid().length}, reads of the edition: ${w.gets.filter((g) => g.startsWith(`/editions/${E1}`) && !g.includes("/pages/")).length})`);
+    S.check(w.paid().length === 1 && /\/resume$/.test(w.paid()[0].path) && reads.length === 0, `one request, to the resume endpoint, and no read of the run (paid ${w.paid().length}, reads of the edition or the list: ${reads.length})`);
     S.check((await S.note()) === null, `no check starts after a refusal (note: ${await S.note()})`);
     S.check(await retryOn(S), "Retry failed pages is on again");
     await S.tick(1000);
@@ -1204,8 +1435,8 @@ const jobs = [];
 const add = (label, spec, width, body) => wanted(label.split(" ")[0] === "estimate" ? "estimate" : label.split(" ")[0], label) && jobs.push({ label: `${label} @${width}`, spec, width, body });
 for (const width of WIDTHS) {
   for (const name of [...new Set(only)]) {
-    if (name === "press") for (const k of Object.keys(KINDS)) for (const a of ANSWERS) add(`press ${k}/${a}`, kindSpec(k), width, (S) => pressCase(S, k, a));
-    if (name === "once") for (const k of Object.keys(KINDS)) for (const how of ["double-click", "enter-held", "space-held"]) add(`once ${k}/${how}`, kindSpec(k), width, (S) => onceCase(S, k, how));
+    if (name === "press") for (const k of Object.keys(KINDS)) for (const a of answersFor(k)) add(`press ${k}/${a}`, kindSpec(k), width, (S) => pressCase(S, k, a));
+    if (name === "once") for (const k of Object.keys(KINDS)) for (const how of ["double-click", "enter-held", "space-twice"]) add(`once ${k}/${how}`, kindSpec(k), width, (S) => onceCase(S, k, how));
     if (name === "refusal") for (const k of Object.keys(KINDS)) add(`refusal ${k}`, kindSpec(k), width, (S) => refusalCase(S, k));
     if (name === "stop") {
       for (const which of ["refused", "no-answer", "accepted-reload-fails", "accepted-late", "review-accepted-reload-fails", "half", "elsewhere-accepted", "elsewhere-404", "elsewhere-503"]) add(`stop ${which}`, {}, width, (S) => stopCase(S, which));
