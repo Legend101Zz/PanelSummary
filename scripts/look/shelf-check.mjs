@@ -55,9 +55,9 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium, webkit } = require("playwright-core");
+const { webkit } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { shelfChecks } from "./kit.mjs";
+import { shelfChecks, launchChrome } from "./kit.mjs";
 
 const WEB = (process.env.LOOK_URL ?? "http://localhost:3100").replace(/\/+$/, "");
 const DEFAULT_WIDTHS = [360, 390, 820, 821, 900, 1024, 1180, 1280, 1281, 1366, 1440, 1920];
@@ -136,7 +136,7 @@ const R = (r) => (r ? `${r.l},${r.t} ${r.w}x${r.h}` : "none");
 // ---------------------------------------------------------------------------- browser
 let browser;
 try {
-  browser = BROWSER === "webkit" ? await webkit.launch({ headless: true }) : await chromium.launch({ channel: "chrome", headless: true });
+  browser = BROWSER === "webkit" ? await webkit.launch({ headless: true }) : await launchChrome();
 } catch (e) {
   stop(`shelf-check: ${BROWSER} did not start: ${String(e.message).split("\n")[0]}`);
 }

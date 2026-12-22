@@ -39,8 +39,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
-import { errorBlock } from "./kit.mjs";
+import { errorBlock, launchChrome } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -75,7 +74,7 @@ const SIZES = [
   [390, 664],
 ];
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchChrome();
 
 /**
  * A fresh context. The route is on the context before any page exists: it aborts and counts every request that is not a GET or

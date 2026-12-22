@@ -28,8 +28,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
-import { errorBlock } from "./kit.mjs";
+import { errorBlock, launchChrome } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -61,7 +60,7 @@ const ORANGE = "rgb(242, 107, 29)";
 const PAPER = { light: "rgb(244, 239, 227)", dark: "rgb(14, 20, 36)" };
 const SUN = { light: "rgb(244, 229, 194)", dark: "rgb(43, 38, 24)" };
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchChrome();
 
 /** A fresh context. `theme` is the browser's colour scheme; `store` is a theme saved in localStorage first (null: nothing stored). */
 async function openContext(w, h, { scheme = "light", store = null, reduced = "no-preference", abortStatus = false } = {}) {

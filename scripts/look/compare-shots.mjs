@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
+import { launchChrome } from "./kit.mjs";
 
 const args = process.argv.slice(2);
 const diffAt = args.indexOf("--diff");
@@ -34,7 +34,7 @@ if (!names.length) {
 }
 if (diffDir) mkdirSync(diffDir, { recursive: true });
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchChrome();
 const page = await browser.newPage();
 await page.setContent("<!doctype html><title>compare</title>");
 

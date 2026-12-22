@@ -38,8 +38,8 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { orderedPool } from "./lib.mjs";
+import { launchChrome } from "./kit.mjs";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 
 // ---------------------------------------------------------------------------- arguments
 const die = (line) => {
@@ -241,7 +241,7 @@ function bookOf(w) {
 const ME = { user: { id: "u", name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner", default_visibility: "public", welcomed: true, handle_can_change_on: null }, signup: "owner", google: true, can_make: true, can_delete: false };
 
 // ---------------------------------------------------------------------------- the browser and the cases
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchChrome();
 const sizeOf = (width) => ({ width, height: width <= 820 ? 844 : 900 });
 
 /** The results of every case, in the order they were asked for. */

@@ -38,9 +38,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { errorBlock } from "./kit.mjs";
+import { errorBlock, launchChrome } from "./kit.mjs";
 import { seedTargetProblem } from "./lib.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -114,7 +113,7 @@ function seed(state) {
   execFileSync(process.execPath, [join(ROOT, "scripts/look/seed-run.mjs"), "--state", state], { cwd: ROOT, env: process.env, stdio: ["ignore", "inherit", "inherit"], timeout: 400000 });
 }
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchChrome();
 
 async function open(w, h) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: "light", serviceWorkers: "block" });

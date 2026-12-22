@@ -36,9 +36,8 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount } from "./kit.mjs";
+import { audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount, launchChrome } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -107,7 +106,7 @@ function stackProblem(seen) {
   return null;
 }
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchChrome();
 try {
   const problem = stackProblem(await readStack(browser));
   if (problem) {

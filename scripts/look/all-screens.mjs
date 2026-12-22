@@ -13,8 +13,7 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
-import { errorText } from "./kit.mjs";
+import { errorText, launchChrome } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const out = process.argv[2];
@@ -29,9 +28,7 @@ const EDITION = "8bd807c518ebcbba9dc61bee";
 
 const attempts = [];
 const problems = [];
-const browser = await chromium.launch({
-  channel: "chrome",
-  headless: true,
+const browser = await launchChrome({
   // software raster on one thread, no LCD text, no font hinting: two runs of the same code give the same pixels
   args: ["--disable-gpu", "--num-raster-threads=1", "--disable-lcd-text", "--font-render-hinting=none", "--disable-partial-raster"],
 });

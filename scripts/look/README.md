@@ -437,6 +437,14 @@ and `SEED_MONGODB_URL` the other's (for example a `SEED_MONGODB_URL` left set in
 the other stack. Stop the second stack with its own `./stop.sh`, and check
 that 3110, 8010, 8798 and 27019 are free.
 
+## How Chrome is launched
+
+Every look script starts Chrome through `launchChrome()` in `kit.mjs`, which runs `scripts/look/chrome-quiet.sh` (headless, no `channel`).
+The script sends Chrome's stdout and stderr to /dev/null. Without it, Google's updater (which Chrome starts about 19 s after launch)
+inherits Playwright's pipes, and `browser.close()` waits until the updater lets go of them: with two Chromes started in the same second
+that took 5 to 10 minutes. `LOOK_CHROME` overrides the Chrome path (the default is the one in /Applications).
+`node scripts/look/quiet-launch-check.mjs` proves it (two browsers, closes under 10 s); `--plain` shows the old launch.
+
 ## About the pictures
 
 `shots.mjs` takes full-page pictures. On a phone, the tab bar and the book page's bottom bar are fixed, so they

@@ -31,9 +31,8 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { HAPPY, PRIVATE_TITLE, STOPPED_TITLE, audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, readStack, shelfChecks, stackProblem } from "./kit.mjs";
+import { HAPPY, PRIVATE_TITLE, STOPPED_TITLE, audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, readStack, shelfChecks, stackProblem, launchChrome } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -74,7 +73,7 @@ const BANNED = [
   "./start.sh",
 ];
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await launchChrome();
 let IDS;
 try {
   const seen = await readStack(browser);
