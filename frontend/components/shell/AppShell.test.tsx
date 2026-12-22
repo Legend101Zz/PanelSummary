@@ -140,3 +140,38 @@ describe("AppShell", () => {
     expect(render()).toContain("PanelSummary v0.4");
   });
 });
+
+describe("the Privacy link in the rail foot", () => {
+  const rail = (html: string) => /<aside[\s\S]*?<\/aside>/.exec(html)![0];
+  /** Every link to /privacy in the markup, with its accessible name (its text; none of them has an aria-label). */
+  const privacyLinks = (html: string) =>
+    [...html.matchAll(/<a ([^>]*)>([\s\S]*?)<\/a>/g)].filter((m) => /\bhref="\/privacy"/.test(m[1])).map((m) => ({ attrs: m[1], name: m[2].replace(/<[^>]+>/g, "").trim() }));
+
+  it("is there for a guest, a member and the site owner, named Privacy, after the version line", () => {
+    for (const me of [GUEST, MEMBER, OWNER]) {
+      const r = rail(render("/", FEATURES, me));
+      const links = privacyLinks(r);
+      expect(links, me.user?.handle ?? "guest").toHaveLength(1);
+      expect(links[0].name).toBe("Privacy");
+      expect(links[0].attrs).not.toContain("aria-label");
+      expect(r.indexOf('href="/privacy"')).toBeGreaterThan(r.indexOf("PanelSummary v0.4"));
+    }
+  });
+
+  it("does not wait for the answer to who this is, and stays with accounts off", () => {
+    for (const me of [ME({ status: "loading" }), ME({ status: "offline" }), undefined]) expect(privacyLinks(rail(render("/", FEATURES, me)))).toHaveLength(1);
+    expect(privacyLinks(rail(render("/", { ...FEATURES, accounts: false })))).toHaveLength(1);
+  });
+
+  it("is marked as the current page on /privacy only, and the rail's own links are not", () => {
+    const on = render("/privacy", FEATURES, GUEST);
+    expect(privacyLinks(rail(on))[0].attrs).toContain('aria-current="page"');
+    expect(count(on, /aria-current="page"/g)).toBe(1);
+    expect(privacyLinks(rail(render("/settings", FEATURES, GUEST)))[0].attrs).not.toContain("aria-current");
+  });
+
+  it("is only in the rail: the phone's way to it is Settings, About", () => {
+    const bar = /<nav [^>]*aria-label="Tabs"[\s\S]*?<\/nav>/.exec(render("/", FEATURES, GUEST))![0];
+    expect(bar).not.toContain('href="/privacy"');
+  });
+});

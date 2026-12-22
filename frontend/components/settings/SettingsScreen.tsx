@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { FocusEvent, ReactNode } from "react";
 import { Button, ChapterLabel, CheckIcon, ExternalIcon, ProblemIcon, RetryIcon, Switch, cx } from "@/components/ui";
@@ -17,6 +18,7 @@ import { APP_VERSION } from "@/lib/version";
 import {
   GITHUB_URL,
   NOT_AVAILABLE,
+  PRIVACY_LINK,
   REPLAY_WORKER_LINE,
   REVIEW_PLAN_NOTE,
   SETTINGS_BROWSER_ONLY,
@@ -265,6 +267,9 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
             {GITHUB_URL.replace(/^https:\/\//, "")}
             <ExternalIcon size={18} />
           </a>
+          <Link className={styles.ext} href="/privacy">
+            {PRIVACY_LINK}
+          </Link>
         </div>
         <Sub title={aboutHeading(canMake)}>
           <p className={styles.note}>{SETTINGS_LEAVES}</p>
