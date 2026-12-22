@@ -11,8 +11,11 @@ import hashlib
 import io
 import json
 import logging
+import os
 import time
+from collections import Counter, namedtuple
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -25,6 +28,16 @@ MB = 1024 * 1024
 TOO_LARGE = "PDF too large (max 1 MB)"
 LIMIT_SENTENCE = "You can add 5 books a day. Try again tomorrow."
 NO_ROOM = "PanelSummary has no room for new books right now. Try again later."
+STILL_OPEN = "Your other PDF is still being added. Try again when that is done."
+
+
+@pytest.fixture(autouse=True)
+def _each_test_begins_and_ends_with_no_upload_open(monkeypatch):
+    from app import uploads
+
+    monkeypatch.setattr(uploads, "_no_room_said_at", None)
+    yield
+    assert uploads._OPEN == set()
 
 
 def _run(monkeypatch, tmp_path, scenario, **env):
@@ -132,19 +145,33 @@ def test_store_leaves_a_file_that_is_there(tmp_path):
     assert path.read_bytes() == b"first" and upload.file.asked == []
 
 
-def test_room_on_disk_keeps_a_floor(monkeypatch, tmp_path):
-    from collections import namedtuple
+def _a_disk_with(monkeypatch, free) -> None:
+    """``free()`` says how many bytes of the disk are free."""
+    from app import uploads
 
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(uploads.shutil, "disk_usage", lambda _path: usage(0, 0, free()))
+
+
+def test_the_floor_counts_what_open_uploads_may_still_take(monkeypatch, tmp_path):
     from app import uploads
     from app.settings import get_settings
 
-    usage = namedtuple("usage", "total used free")
     monkeypatch.setenv("MIN_FREE_DISK_GB", "2")
+    monkeypatch.setenv("MAX_PDF_SIZE_MB", "60")
+    monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "not" / "there" / "yet"))
     get_settings.cache_clear()
     try:
-        for free, expected in ((2 * 1024**3, True), (2 * 1024**3 - 1, False)):
-            monkeypatch.setattr(uploads.shutil, "disk_usage", lambda path, free=free: usage(0, 0, free))
-            assert uploads.room_on_disk(tmp_path / "not" / "there" / "yet") is expected
+        for already_open, new in ((0, 0), (0, 1), (3, 0), (3, 1)):
+            monkeypatch.setattr(uploads, "_OPEN", {str(n) for n in range(already_open)})
+            needed = 2 * 1024**3 + (already_open + new) * 60 * MB
+            _a_disk_with(monkeypatch, lambda needed=needed: needed)
+            uploads.require_room(new=new)
+            _a_disk_with(monkeypatch, lambda needed=needed: needed - 1)
+            with pytest.raises(uploads.UploadRefused) as refused:
+                uploads.require_room(new=new)
+            assert (refused.value.status_code, refused.value.message) == (503, NO_ROOM)
+        monkeypatch.setattr(uploads, "_OPEN", set())
     finally:
         get_settings.cache_clear()
 
@@ -350,13 +377,16 @@ def test_the_sixth_book_of_a_day_is_refused(monkeypatch, tmp_path):
             assert await LibraryBook.find_all().count() == 5 and await GenerationJob.find_all().count() == 5
             assert _files_on_disk(tmp_path) == files
 
-            again = await api.post("/upload", files=_file(books[0]))  # a book they hold: not counted
-            assert again.status_code == 200 and again.json()["cached"] is True
+            # nor is a book they hold looked for: that would need the body
+            again = await api.post("/upload", files=_file(books[0]))
+            assert (again.status_code, again.json()) == (429, {"detail": LIMIT_SENTENCE})
             assert (await User.get(member.id)).uploads_that_day == 5
 
             tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
             monkeypatch.setattr(library, "utcnow", lambda: tomorrow)
             assert (await api.post("/upload", files=_file(books[5]))).status_code == 200
+            again = await api.post("/upload", files=_file(books[0]))  # a book they hold: not counted
+            assert again.status_code == 200 and again.json()["cached"] is True
         row = await User.get(member.id)
         assert (row.upload_day, row.uploads_that_day) == (tomorrow.strftime("%Y-%m-%d"), 1)
 
@@ -402,17 +432,18 @@ def test_the_day_of_the_limit_is_the_utc_day_and_the_number_is_the_setting(monke
 
 
 @needs_mongo
-def test_ten_uploads_at_once_count_exactly(monkeypatch, tmp_path):
-    async def scenario():
-        from app.documents import LibraryBook, User
-        from app.main import app
+def test_ten_uploads_counted_at_once_count_exactly(monkeypatch, tmp_path):
+    """One person has one upload open, but two API processes would not know of each other's: the count holds alone."""
 
-        _members_can_make(monkeypatch)
+    async def scenario():
+        from app.documents import User
+        from app.uploads import UploadRefused, take_upload
+
         member = await make_user("member")
-        async with api_client(app, token=await sign_in(member)) as api:
-            answers = await asyncio.gather(*[api.post("/upload", files=_file(_pdf(f"book {n}"))) for n in range(10)])
-        assert sorted(a.status_code for a in answers) == [200] * 5 + [429] * 5
-        assert await LibraryBook.find_all().count() == 5 and len(_files_on_disk(tmp_path)) == 5
+        now = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
+        taken = await asyncio.gather(*[take_upload(member, now) for _ in range(10)], return_exceptions=True)
+        assert [one for one in taken if one is not None and not isinstance(one, UploadRefused)] == []
+        assert Counter(getattr(one, "message", None) for one in taken) == {None: 5, LIMIT_SENTENCE: 5}
         assert (await User.get(member.id)).uploads_that_day == 5
 
     _run(monkeypatch, tmp_path, scenario)
@@ -438,22 +469,360 @@ def test_a_failed_book_uploaded_again_is_counted(monkeypatch, tmp_path):
     _run(monkeypatch, tmp_path, scenario)
 
 
+def _full(monkeypatch) -> None:
+    from app.uploads import keep_free
+
+    _a_disk_with(monkeypatch, lambda: keep_free())  # nothing is free above the floor
+
+
 @needs_mongo
-def test_a_full_disk_refuses(monkeypatch, tmp_path):
+def test_a_disk_that_fills_while_the_body_arrives_refuses(monkeypatch, tmp_path, caplog):
     async def scenario():
         from app import uploads
         from app.documents import User
         from app.main import app
 
         _members_can_make(monkeypatch)
-        monkeypatch.setattr(uploads, "room_on_disk", lambda folder: False)
+        real_measure = uploads.measure
         member = await make_user("member")
         for person in (member, await make_user("owner")):  # the floor holds for everyone
-            async with api_client(app, token=await sign_in(person)) as api:
-                answer = await api.post("/upload", files=_file(_pdf()))
+            with monkeypatch.context() as patched:
+
+                async def and_the_disk_is_full(*args):
+                    digest = await real_measure(*args)
+                    _full(patched)
+                    return digest
+
+                patched.setattr(uploads, "measure", and_the_disk_is_full)
+                async with api_client(app, token=await sign_in(person)) as api:
+                    answer = await api.post("/upload", files=_file(_pdf()))
             assert (answer.status_code, answer.json()) == (503, {"detail": NO_ROOM})
         await _nothing_was_made(tmp_path)
         assert (await User.get(member.id)).uploads_that_day == 0
+        assert len(_said(caplog)) == 1
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+# --- what is refused before the body is read ---
+
+
+class _Body:
+    """The body of one upload, in pieces. ``given`` counts what was asked for; it can wait or do something before a piece."""
+
+    def __init__(self, pdf: bytes, *, step: int = 64 * 1024, before=None):
+        whole = _head() + pdf + _tail()
+        self.pieces = [whole[at : at + step] for at in range(0, len(whole), step)]
+        self.length, self.given, self.before = len(whole), 0, before
+
+    async def __call__(self):
+        await asyncio.sleep(0)
+        if self.before is not None:
+            await self.before(self)
+        if not self.pieces:
+            return {"type": "http.disconnect"}
+        piece = self.pieces.pop(0)
+        self.given += len(piece)
+        return {"type": "http.request", "body": piece, "more_body": bool(self.pieces)}
+
+
+def _said(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "app.uploads"]
+
+
+async def _until(true, within: float = 5.0) -> None:
+    async with asyncio.timeout(within):
+        while not true():
+            await asyncio.sleep(0.005)
+
+
+@needs_mongo
+def test_what_costs_nothing_to_know_is_refused_in_order_with_the_body_unread(monkeypatch, tmp_path):
+    """Who asks, then the disk, then the day, then an upload of theirs that is open."""
+
+    async def scenario():
+        from app import uploads
+        from app.main import app
+
+        today = datetime.now(timezone.utc).date().isoformat()
+        reader = await make_user("member")
+        used_up = await make_user(
+            "member", email="writer@example.test", handle="writer", upload_day=today, uploads_that_day=5
+        )
+        owner = await make_user("owner", upload_day=today, uploads_that_day=50)  # who is not counted
+        tokens = {who: await sign_in(person) for who, person in (("reader", reader), ("used up", used_up), ("owner", owner))}
+
+        async def answer(who):
+            body = _Body(_pdf())
+            status, said = await _raw_upload(app, body, token=tokens.get(who), length=body.length)
+            assert body.given == 0 or status == 200, (who, status)
+            return status, said.get("detail")
+
+        nobody, not_open = (401, "Sign in first."), (403, "Making manga is only open to the site owner right now.")
+        with monkeypatch.context() as patched:
+            patched.setattr(uploads, "_OPEN", {str(person.id) for person in (reader, used_up, owner)})
+            _full(patched)
+            assert [await answer(who) for who in ("guest", "reader", "owner")] == [nobody, not_open, (503, NO_ROOM)]
+            _members_can_make(patched)
+            assert [await answer(who) for who in ("guest", "reader", "used up")] == [nobody, (503, NO_ROOM), (503, NO_ROOM)]
+            patched.undo()
+            _members_can_make(patched)
+            patched.setattr(uploads, "_OPEN", {str(person.id) for person in (reader, used_up, owner)})
+            assert [await answer(who) for who in ("used up", "reader", "owner")] == [
+                (429, LIMIT_SENTENCE), (429, STILL_OPEN), (429, STILL_OPEN),
+            ]  # fmt: skip
+        await _nothing_was_made(tmp_path)
+        _members_can_make(monkeypatch)
+        assert [(await answer(who))[0] for who in ("used up", "reader", "owner")] == [429, 200, 200]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_an_upload_from_yesterday_is_not_counted_today(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        _members_can_make(monkeypatch)
+        yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).date().isoformat()
+        member = await make_user("member", upload_day=yesterday, uploads_that_day=5)
+        async with api_client(app, token=await sign_in(member)) as api:
+            assert (await api.post("/upload", files=_file(_pdf()))).status_code == 200
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+# --- one open upload for each person ---
+
+
+@needs_mongo
+@pytest.mark.parametrize("role", ["member", "owner"])
+def test_of_ten_uploads_at_once_by_one_person_one_goes_on(monkeypatch, tmp_path, role):
+    async def scenario():
+        from app.documents import LibraryBook
+        from app.main import app
+
+        _members_can_make(monkeypatch)
+        opened = _spooled_files(monkeypatch)
+        token = await sign_in(await make_user(role))
+        others_answered = asyncio.Event()
+
+        async def held(body):
+            if body.given:  # its last piece waits until everybody else has an answer
+                await others_answered.wait()
+
+        bodies = [_Body(b"%PDF" + bytes([n]) * 300_000, before=held) for n in range(10)]
+        sent = [asyncio.create_task(_raw_upload(app, body, token=token)) for body in bodies]
+        await _until(lambda: sum(one.done() for one in sent) == 9)
+        assert sorted(body.given > 0 for body in bodies) == [False] * 9 + [True] and len(opened) == 1
+        others_answered.set()
+        answers = [await one for one in sent]
+        assert [answer for answer in answers if answer[0] != 200] == [(429, {"detail": STILL_OPEN})] * 9
+        assert await LibraryBook.find_all().count() == 1 and len(_files_on_disk(tmp_path)) == 1
+        assert (await _raw_upload(app, _Body(b"%PDF the next one"), token=token))[0] == 200
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_body_that_comes_a_byte_at_a_time_holds_only_its_own_persons_place(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        _members_can_make(monkeypatch)
+        slow = await sign_in(await make_user("member"))
+        other = await sign_in(await make_user("member", email="writer@example.test", handle="writer"))
+        go_on = asyncio.Event()
+
+        async def halfway(body):
+            if body.given == 100:
+                await go_on.wait()
+
+        body = _Body(b"%PDF a small one", step=1, before=halfway)
+        dribbled = asyncio.create_task(_raw_upload(app, body, token=slow))
+        await _until(lambda: body.given == 100)
+        assert await _raw_upload(app, _never_read, token=slow) == (429, {"detail": STILL_OPEN})
+        assert (await _raw_upload(app, _Body(b"%PDF of another person"), token=other))[0] == 200
+        go_on.set()
+        assert (await dribbled)[0] == 200
+        assert (await _raw_upload(app, _Body(b"%PDF the next one"), token=slow))[0] == 200
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+WAYS_OUT = {
+    "it is added": 200,
+    "it is no PDF": 400,
+    "it is too large": 413,
+    "it is no form": 422,
+    "the browser goes away": 400,
+    "the browser goes away without a word": 400,
+    "the disk is full at the end": 503,
+    "none is left at the end": 429,
+    "the temporary disk is full": 503,
+    "an error while the book is added": RuntimeError,
+    "cancelled while the body arrives": asyncio.CancelledError,
+    "cancelled while the book is added": asyncio.CancelledError,
+}
+
+
+@needs_mongo
+@pytest.mark.parametrize("how", WAYS_OUT)
+def test_the_place_is_free_again_after(monkeypatch, tmp_path, how):
+    async def scenario():
+        from starlette.datastructures import UploadFile
+
+        from app import uploads
+        from app.documents import LibraryBook
+        from app.main import app
+
+        _members_can_make(monkeypatch)
+        opened = _spooled_files(monkeypatch)
+        member = await make_user("member")
+        token = await sign_in(member)
+        pdf, at_the_end, reached = b"%PDF" + bytes(300_000), None, asyncio.Event()
+
+        async def waits_for_ever(*_args, **_kwargs):
+            assert uploads._OPEN == {str(member.id)}
+            reached.set()
+            await asyncio.Event().wait()
+
+        async def the_last_piece(body):
+            if len(body.pieces) == 1 and at_the_end is not None:
+                await at_the_end(body)
+
+        async def goes_away(body):
+            body.pieces.clear()
+
+        async def breaks(*_args, **_kwargs):
+            raise RuntimeError("broken")
+
+        async def no_space_left(*_args):
+            raise OSError(28, "No space left on device")
+
+        async def none_left(*_args):
+            raise uploads.UploadRefused(429, LIMIT_SENTENCE)
+
+        with monkeypatch.context() as patched:
+            if how == "it is no PDF":
+                pdf = b"hello"
+            if how == "it is too large":
+                pdf = b"%PDF" + bytes(3 * MB)
+            if how == "the browser goes away":
+                at_the_end = goes_away
+            if how == "the browser goes away without a word":
+                patched.setattr(uploads, "SILENT_S", 0.1)
+                at_the_end = waits_for_ever
+            if how == "the disk is full at the end":
+                at_the_end = lambda _body: asyncio.sleep(0, _full(patched))  # noqa: E731
+            if how == "none is left at the end":
+                patched.setattr(uploads, "take_upload", none_left)
+            if how == "the temporary disk is full":
+                patched.setattr(UploadFile, "write", no_space_left)
+            if how == "an error while the book is added":
+                patched.setattr(LibraryBook, "insert", breaks)
+            if how == "cancelled while the body arrives":
+                at_the_end = waits_for_ever
+            if how == "cancelled while the book is added":
+                patched.setattr(uploads, "take_upload", waits_for_ever)
+            form = "application/json" if how == "it is no form" else "multipart/form-data"
+            sent = asyncio.create_task(
+                _raw_upload(app, _Body(pdf, before=the_last_piece), token=token, content_type=form)
+            )
+            if how.startswith("cancelled"):
+                await asyncio.wait_for(reached.wait(), 5)
+                sent.cancel()
+            want = WAYS_OUT[how]
+            if isinstance(want, int):
+                assert (await sent)[0] == want
+            else:
+                with pytest.raises(want):
+                    await sent
+        assert uploads._OPEN == set()
+        if how != "the temporary disk is full":  # then the parser leaves its file to Python, which closes it with the request
+            assert all(file.closed for file in opened)
+        assert (await _raw_upload(app, _Body(b"%PDF the next one"), token=token))[0] == 200
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_many_people_at_once_never_cross_the_floor(monkeypatch, tmp_path):
+    """Room for three of the largest PDFs above the floor, and ten people who each send one."""
+
+    async def scenario():
+        from starlette.formparsers import MultiPartParser
+
+        from app import uploads
+        from app.main import app
+
+        _members_can_make(monkeypatch)
+        monkeypatch.setattr(MultiPartParser, "max_file_size", 1)  # every temporary file is on the disk
+        opened = _spooled_files(monkeypatch)
+        floor, seen = uploads.keep_free(), []
+
+        def free() -> int:
+            temporary = sum(os.fstat(file.fileno()).st_size for file in opened if not file.closed)
+            folder = _pdf_dir(tmp_path)
+            stored = sum(path.stat().st_size for path in folder.iterdir()) if folder.exists() else 0
+            seen.append(floor + 3 * MB - temporary - stored)
+            return seen[-1]
+
+        _a_disk_with(monkeypatch, free)
+        real_store = uploads.store
+
+        async def store_and_look(*args):
+            await real_store(*args)
+            free()  # the temporary file and the stored one are both there
+
+        def one_after_the_other(number):
+            async def look_and_wait(body):
+                free()
+                if len(body.pieces) == 1 and sent[:number]:  # all are open, and end in turn
+                    await asyncio.wait(sent[:number])
+
+            return look_and_wait
+
+        monkeypatch.setattr(uploads, "store", store_and_look)
+        people = [await make_user("member", email=f"p{n}@example.test", handle=f"person{n}") for n in range(10)]
+        tokens = [await sign_in(person) for person in people]
+        bodies = [_Body(b"%PDF" + bytes([n]) * (MB - 4), before=one_after_the_other(n)) for n in range(10)]
+        sent = []
+        for body, token in zip(bodies, tokens):
+            sent.append(asyncio.create_task(_raw_upload(app, body, token=token)))
+        statuses = Counter(status for status, _ in await asyncio.gather(*sent))
+        assert min(seen) >= floor, (statuses, (min(seen) - floor) / MB)
+        assert sum(body.given == 0 for body in bodies) >= 7  # they were not let in at all
+        # who was let in and ends while another is open can be refused still: a book is on the disk twice for a moment
+        assert set(statuses) == {200, 503} and len(_files_on_disk(tmp_path)) == statuses[200]
+        assert (await _raw_upload(app, _Body(b"%PDF the next one"), token=tokens[0]))[0] == 200
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+# --- the operator is told ---
+
+
+@needs_mongo
+def test_the_operator_is_told_once_a_minute_that_there_is_no_room(monkeypatch, tmp_path, caplog):
+    async def scenario():
+        from app import uploads
+        from app.main import app
+
+        caplog.set_level(logging.INFO, logger="app")
+        _full(monkeypatch)
+        now = [1000.0]
+        monkeypatch.setattr(uploads, "time", SimpleNamespace(monotonic=lambda: now[0]))  # not the event loop's clock
+        owner = await make_user("owner")
+        token = await sign_in(owner)
+        for at, lines in ((1000.0, 1), (1001.0, 1), (1059.0, 1), (1060.0, 2), (1061.0, 2)):
+            now[0] = at
+            assert (await _raw_upload(app, _never_read, token=token))[0] == 503
+            assert len(_said(caplog)) == lines, at
+        assert all(r.levelno == logging.WARNING for r in caplog.records if r.name == "app.uploads")
+        assert "5120 MB" in _said(caplog)[0]  # how much is free
+        for private in (str(tmp_path), str(owner.id), owner.email, owner.handle, owner.name):
+            assert private not in caplog.text, private
 
     _run(monkeypatch, tmp_path, scenario)
 

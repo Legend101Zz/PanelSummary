@@ -665,6 +665,28 @@ def test_a_picture_is_shown_and_not_kept_when_the_disk_is_nearly_full(monkeypatc
 
 
 @needs_mongo
+@pytest.mark.parametrize("which", ["book", "sample"])
+@pytest.mark.parametrize("floor, kept", [(0.6, 0), (0.4, 1)], ids=["under twice the floor", "over it"])
+def test_pictures_stop_being_kept_long_before_uploads_are_refused(monkeypatch, tmp_path, which, floor, kept):
+    """Else the pictures of one account could take the last room, and nobody could add a book."""
+
+    async def scenario():
+        from app.main import app
+        from app.settings import get_settings
+
+        async with await owner_client(app) as api:
+            url = await _page_url() if which == "book" else SAMPLE_PAGE
+            answer = await api.get(url)
+            assert answer.status_code == 200 and answer.content.startswith(b"\x89PNG")
+            assert len(list(get_settings().cache_dir.rglob("*.png"))) == kept
+            uploaded = await api.post("/upload", files={"file": ("book.pdf", untitled_pdf(), "application/pdf")})
+            assert uploaded.status_code == 200, uploaded.text
+
+    monkeypatch.setenv("MIN_FREE_DISK_GB", str(floor * shutil.disk_usage(tmp_path).free / 1024**3))
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_the_pictures_of_a_sample_are_kept_and_belong_to_its_pdf(monkeypatch, tmp_path):
     """The landing page shows one: it does not wait in the line behind somebody's heavy PDF."""
 

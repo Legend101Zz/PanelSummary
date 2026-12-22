@@ -1,18 +1,22 @@
 """Taking in a PDF: the request body is counted as it arrives, the file is read in blocks, and each person has a
-daily limit. The server has little memory and keeps PDFs, so no upload is held whole and the disk has a floor.
+daily limit and one open upload at a time. The server has little memory and keeps PDFs, so no upload is held whole and
+the disk has a floor.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
 import re
 import shutil
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
+from typing import Iterator, Optional
 
 from fastapi import Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -30,6 +34,9 @@ log = logging.getLogger(__name__)
 
 BLOCK = 1024 * 1024
 NO_ROOM = "PanelSummary has no room for new books right now. Try again later."
+STILL_OPEN = "Your other PDF is still being added. Try again when that is done."
+SILENT_S = 60  # a browser that sends nothing more of the body for so long has gone away without a word
+_SAY_NO_ROOM_EVERY_S = 60
 _NAME_MAX = 200
 # Control characters, and lone surrogates (no database can store them).
 _BAD_NAME_CHARACTER = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
@@ -37,6 +44,10 @@ _FORM_ROOM = 1024 * 1024  # what the form's own lines may add to the file
 _UNREADABLE = "There was an error parsing the body"
 # `charset*=...`: the parser ignores the starred form today, so it is looked for separately.
 _STARRED_CHARSET = re.compile(r";\s*charset\*", re.IGNORECASE)
+
+# Who has an upload open, by user id. In the memory of the one API process, as the turns of app/turns.py.
+_OPEN: set[str] = set()
+_no_room_said_at: Optional[float] = None
 
 
 class UploadRefused(Exception):
@@ -48,6 +59,29 @@ class UploadRefused(Exception):
 
 def _too_large(max_bytes: int) -> UploadRefused:
     return UploadRefused(413, f"PDF too large (max {max_bytes // (1024 * 1024)} MB)")
+
+
+def _none_left() -> UploadRefused:
+    return UploadRefused(429, f"You can add {get_settings().uploads_per_day} books a day. Try again tomorrow.")
+
+
+@contextlib.contextmanager
+def open_upload(user: User, now: datetime) -> Iterator[None]:
+    """Around the whole of an upload, before any of its body is read: refuses for what costs nothing to know, and holds
+    the person's one place until the end, however it ends. ``user`` was just loaded: the count that holds is made by
+    ``take_upload``. Nothing here waits, so no other upload comes between the look at the disk and the place."""
+    who = str(user.id)
+    require_room(new=1)
+    used = user.uploads_that_day if user.upload_day == as_utc(now).date().isoformat() else 0
+    if used >= get_settings().uploads_per_day and not access.is_site_owner(user):
+        raise _none_left()
+    if who in _OPEN:
+        raise UploadRefused(429, STILL_OPEN)
+    _OPEN.add(who)
+    try:
+        yield
+    finally:
+        _OPEN.remove(who)
 
 
 def clean_file_name(raw: str) -> str:
@@ -76,19 +110,29 @@ async def read_upload_form(request: Request, max_bytes: int) -> UploadFile:
     # on a small field. No browser sends one.
     if b"charset" in parse_options_header(content_type)[1] or _STARRED_CHARSET.search(content_type):
         raise UploadRefused(400, _UNREADABLE)
-    read, stopped = 0, None
+    read = 0
+    stopped: Optional[BaseException] = None
+
+    def stop(why: BaseException) -> MultiPartException:
+        """The one error on which the parser closes its temporary files. ``why`` is raised in its place afterwards."""
+        nonlocal stopped
+        stopped = why
+        return MultiPartException("stopped")
 
     async def counted_receive():
-        nonlocal read, stopped
-        message = await request.receive()
+        nonlocal read
+        try:
+            async with asyncio.timeout(SILENT_S):
+                message = await request.receive()
+        except asyncio.CancelledError as cancelled:
+            raise stop(cancelled) from None
+        except TimeoutError:
+            raise stop(UploadRefused(400, _UNREADABLE)) from None
         if message["type"] == "http.disconnect":
-            stopped = UploadRefused(400, _UNREADABLE)
-        else:
-            read += len(message.get("body", b""))
-            if read > limit:
-                stopped = _too_large(max_bytes)
-        if stopped is not None:
-            raise MultiPartException("stopped")  # the one error on which the parser closes its temporary files
+            raise stop(UploadRefused(400, _UNREADABLE))
+        read += len(message.get("body", b""))
+        if read > limit:
+            raise stop(_too_large(max_bytes))
         return message
 
     try:
@@ -169,7 +213,7 @@ async def take_upload(user: User, now: datetime) -> None:
             return
     if not await users.count_documents({"_id": user.id}, limit=1):  # deleted while the body arrived
         raise UploadRefused(401, "Sign in first.")
-    raise UploadRefused(429, f"You can add {limit} books a day. Try again tomorrow.")
+    raise _none_left()
 
 
 async def give_back_upload(user: User, taken_at: datetime) -> None:
@@ -186,8 +230,34 @@ def keep_free() -> int:
     return int(get_settings().min_free_disk_gb * 1024**3)
 
 
-def room_on_disk(folder: Path) -> bool:
-    """Whether the disk that holds ``folder`` (which need not exist yet) still has the free room it must keep."""
+def keep_free_of_pictures() -> int:
+    """The same for the saved page pictures. They stop long before uploads do: a picture that is not kept is drawn again,
+    and nobody's reading may take the room for new books."""
+    return 2 * keep_free()
+
+
+def _free_on_disk(folder: Path) -> int:
+    """How many bytes are free on the disk that holds ``folder``, which need not exist yet."""
     with unnamed_disk_faults():
         there = next(path for path in (folder, *folder.parents) if path.exists())
-        return shutil.disk_usage(there).free >= keep_free()
+        return shutil.disk_usage(there).free
+
+
+def require_room(new: int = 0) -> None:
+    """Refuses an upload when the disk could lose the room it must keep: every open upload, and ``new`` ones, may still
+    write the largest PDF. Asked before the body, which goes to a temporary file, and again before that is copied: so an
+    upload never writes more than that between two looks."""
+    global _no_room_said_at
+    settings = get_settings()
+    uploads, free = len(_OPEN) + new, _free_on_disk(settings.pdf_dir)
+    if free - uploads * settings.max_pdf_size_mb * 1024 * 1024 >= keep_free():
+        return
+    now = time.monotonic()
+    if _no_room_said_at is None or now - _no_room_said_at >= _SAY_NO_ROOM_EVERY_S:
+        _no_room_said_at = now
+        log.warning(
+            "an upload was refused for lack of room: %d MB of the disk are free and %d MB must stay free;"
+            " uploads open with this one: %d, each may take %d MB",
+            free // 1024**2, keep_free() // 1024**2, uploads, settings.max_pdf_size_mb,
+        )  # fmt: skip
+    raise UploadRefused(503, NO_ROOM)

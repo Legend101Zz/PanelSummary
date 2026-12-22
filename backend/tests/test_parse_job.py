@@ -6,6 +6,7 @@ Needs a MongoDB at $TEST_MONGODB_URL (throwaway database); skipped if none is re
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import signal
@@ -479,17 +480,31 @@ def test_a_book_left_behind_by_its_job_is_read_again_when_uploaded(monkeypatch, 
 
 
 @needs_mongo
-def test_a_book_left_behind_says_so_when_no_upload_is_left_today(monkeypatch, tmp_path):
+def test_a_book_left_behind_is_read_again_from_the_next_day_when_no_upload_is_left_today(monkeypatch, tmp_path):
+    """Which PDF it is would be known only from the body, which is not read then."""
+
     async def scenario(api, me):
-        from app.documents import GenerationJob, LibraryBook
+        from app.api import library
+        from app.documents import GenerationJob, LibraryBook, utcnow
 
         first = await _member_uploads(api)
         await GenerationJob.get_motor_collection().update_many({}, {"$set": {"status": "cancelled"}})
         assert (await api.post("/upload", files=_file(untitled_pdf(), FILE_NAME))).status_code == 429
-        book = await LibraryBook.get(first["book"]["id"])
-        assert (book.status, book.error) == ("failed", NOT_NOW)
+        assert (await LibraryBook.get(first["book"]["id"])).status == "uploaded"
+        monkeypatch.setattr(library, "utcnow", lambda: utcnow() + timedelta(days=1))
+        second = await _member_uploads(api)
+        assert second["cached"] is False and second["book"]["id"] == first["book"]["id"]
+        assert second["job_id"] != first["job_id"]
 
     _as_member(monkeypatch, tmp_path, scenario, UPLOADS_PER_DAY="1")
+
+
+def _from_two_processes(monkeypatch) -> None:
+    """One API process has one open upload of a person (test_uploads.py). An old process that still finishes its requests
+    does not know those of the new one: then the rows alone keep two sends apart."""
+    from app import uploads
+
+    monkeypatch.setattr(uploads, "open_upload", lambda user, now: contextlib.nullcontext())
 
 
 def _at_the_insert(monkeypatch, meanwhile) -> None:
@@ -532,6 +547,7 @@ def test_the_same_file_sent_twice_at_once_is_read_once(monkeypatch, tmp_path, be
     async def scenario(api, me):
         from app.documents import GenerationJob, LibraryBook, User
 
+        _from_two_processes(monkeypatch)
         uploads = 1
         if before == "a book that failed":
             await _member_uploads(api)
@@ -619,6 +635,7 @@ def test_two_sends_at_the_same_moment_are_read_once_and_counted_once(monkeypatch
     async def scenario(api, me):
         from app.documents import GenerationJob, LibraryBook, User, utcnow
 
+        _from_two_processes(monkeypatch)
         counted = 0
         for round_ in range(5):  # the two meet in another place each time
             pdf = untitled_pdf(f"round{round_}")
