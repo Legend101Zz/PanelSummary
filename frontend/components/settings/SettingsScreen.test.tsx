@@ -12,7 +12,7 @@ import { SignOutRow } from "./AccountPanel";
 import { SettingsScreen } from "./SettingsScreen";
 
 const person: MeUser = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null };
-const GUEST: MeState = { status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {} };
+const GUEST: MeState = { status: "ready", user: null, signup: "owner", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {} };
 const LOADING: MeState = { ...GUEST, status: "loading" };
 const OFFLINE: MeState = { ...GUEST, status: "offline" };
 
@@ -88,6 +88,26 @@ describe("SettingsScreen", () => {
 
   it("offers no sign-in, key or account words while accounts are off", () => {
     expect(html(OFF)).not.toMatch(/Sign in|Model and key|Delete account|own key/i);
+  });
+});
+
+describe("a member who may make is not the site owner", () => {
+  const h = () => html(FEATURES, { ...GUEST, user: person, canMake: true, making: "open" });
+
+  it("has Drawing with the review-plan switch", () => {
+    const drawing = h().slice(h().indexOf('<section id="drawing"'), h().indexOf('<section id="account"'));
+    expect(drawing.match(/role="switch"/g)).toHaveLength(1);
+    expect(drawing).toContain("Review the plan before drawing");
+  });
+
+  it("has no server status, no models, no cost of the server and no word of your computer", () => {
+    for (const words of ["Server status", "Models for each step", "Costs are estimates at MiniMax-M3 rates", "What leaves your computer"]) expect(h()).not.toContain(words);
+    expect(h()).toContain("About PanelSummary");
+  });
+
+  it("the site owner has all of them", () => {
+    const own = html(FEATURES, { ...GUEST, user: { ...person, role: "owner" }, canMake: true });
+    for (const words of ["Server status", "Models for each step", "Costs are estimates at MiniMax-M3 rates", "What leaves your computer"]) expect(own).toContain(words);
   });
 });
 

@@ -134,10 +134,7 @@
    one layout differ the larger number is used, so a wall with no free space is never pushed down.
    The bands over the columns are not counted, so a shelf that could not load holds its places on the stand. */
 @media (min-width: 821px) {
-  .standCol,
-  .emptyMain { --stand-chrome: 46px; }
-  /* the first-run page's one row holds its words and buttons, taller than a row of books */
-  .emptyMain { --row-tall: 362px; }
+  .standCol { --stand-chrome: 46px; }
   /* the notice that there is no key, and the gap under it */
   .emptyMain:has([data-key-notice]) { --key-notice: 218px; }
 }
@@ -152,14 +149,15 @@
   .publicCols > .standCol { --stand-chrome: 109px; }
   .publicCols:has(.soonLine) > .standCol { --stand-chrome: 142px; }
 }
-/* the first-run page: its words wrap onto more lines on the narrower widths */
-@media (min-width: 821px) and (max-width: 832px) {
+/* the first-run page: its words wrap onto more lines on the narrower widths. Each range starts at its width and the next one
+   takes over, with no max-width, so no window width (a fractional one under browser zoom included) falls between two. */
+@media (min-width: 821px) {
   .emptyMain { --stand-chrome: calc(248px + var(--key-notice, 0px)); --row-tall: 388px; }
 }
-@media (min-width: 833px) and (max-width: 893px) {
-  .emptyMain { --stand-chrome: calc(220px + var(--key-notice, 0px)); }
+@media (min-width: 833px) {
+  .emptyMain { --stand-chrome: calc(220px + var(--key-notice, 0px)); --row-tall: 362px; }
 }
-@media (min-width: 894px) and (max-width: 1280px) {
+@media (min-width: 894px) {
   .emptyMain { --stand-chrome: calc(196px + var(--key-notice, 0px)); }
 }
 @media (min-width: 1281px) {

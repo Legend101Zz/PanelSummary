@@ -11,7 +11,7 @@ import { BookNotFound, NotFoundScreen } from "./NotFoundScreen";
 // the shell (rail and tab bar) reads the path
 vi.mock("next/navigation", () => ({ usePathname: () => "/nope" }));
 
-const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {}, ...over });
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {}, ...over });
 const MAKER = ME({ canMake: true });
 const inContext = (me: MeState, el: ReturnType<typeof createElement>) => renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, el));
 

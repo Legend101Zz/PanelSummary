@@ -22,7 +22,7 @@ import { TabBar } from "./TabBar";
 const frontendRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 const USER = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" as const, default_visibility: "private" as const, welcomed: true, handle_can_change_on: null };
-const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "open", google: true, canMake: false, canDelete: false, refresh: async () => {}, ...over });
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "open", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {}, ...over });
 const OWNER = ME({ user: { ...USER, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" }, canMake: true });
 const MEMBER = ME({ user: USER });
 const GUEST = ME({});

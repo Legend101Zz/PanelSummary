@@ -1,5 +1,6 @@
 import type { Features } from "@/lib/features";
 import type { MeUser } from "@/lib/api";
+import { isSiteOwner } from "@/lib/me";
 import { ACCOUNT } from "@/lib/words";
 
 /** What the chapters need to know about the visitor: who is signed in, and whether that person can make manga (the Drawing chapter is theirs). */
@@ -17,8 +18,8 @@ export interface SettingsChapter {
 /**
  * The chapters of Settings, in order (design notes upload-reader-misc.md (c)). Privacy and Account belong to accounts:
  * Account is there whenever accounts are on (a guest finds sign-in there, and on a phone it is the way in), Privacy only for a signed-in person
- * (it is the default for the manga that person makes). Drawing is for the person who can make manga: with accounts on, a guest and a
- * member are not offered it (a control a person cannot use is not shown).
+ * (it is the default for the manga that person makes). Drawing is for the person who can make manga: with accounts on, nobody else
+ * is offered it (a control a person cannot use is not shown).
  * Step 3 inserts "Model and key" after Drawing. The screen draws a panel only for a chapter that has content today.
  */
 export function settingsChapters(f: Features, me: ChaptersFor): SettingsChapter[] {
@@ -35,10 +36,10 @@ export function settingsChapters(f: Features, me: ChaptersFor): SettingsChapter[
 
 /**
  * "Server status" and "Models for each step" (the sub-chapters of Drawing) are facts about the server: the owner role's
- * only. A member and a guest never see them, and the server does not send them what they would show.
+ * only. A member (who may make manga or not) and a guest never see them, and the server does not send them what they would show.
  */
 export function showsServerFacts(me: ChaptersFor): boolean {
-  return me.user?.role === "owner";
+  return isSiteOwner(me);
 }
 
 /**

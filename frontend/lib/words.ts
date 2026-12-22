@@ -366,8 +366,8 @@ export function sampleLandingSentence(title: string, sections: number, pdfPages:
 export const SETTINGS_LEDE = "Your reading settings, your privacy and your account.";
 /** The line under the Settings title: a guest has no privacy settings, only the way to sign in. */
 export const settingsLede = (signedIn: boolean): string => (signedIn ? SETTINGS_LEDE : "Your reading settings, and how to sign in.");
-/** The first part of the About chapter. "What leaves your computer" stays the maker's own; it does not fit someone reading on a hosted site. */
-export const aboutHeading = (canMake: boolean): string => (canMake ? "What leaves your computer" : "About PanelSummary");
+/** The first part of the About chapter. "What leaves your computer" is for the person who runs the site; it does not fit anyone else on a hosted site. */
+export const aboutHeading = (siteOwner: boolean): string => (siteOwner ? "What leaves your computer" : "About PanelSummary");
 export const SETTINGS_BROWSER_ONLY = "This choice is kept in this browser only.";
 export const SETTINGS_READING_LEGEND = "In the reader, show";
 export const SETTINGS_READING_WHOLE = "A whole page";

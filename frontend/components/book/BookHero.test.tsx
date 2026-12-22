@@ -59,7 +59,7 @@ function edition(status: EditionStatus, total: number, accepted: number): Editio
 const render = (b: BookDetail, state: HeroState, e: EditionDetail | null = null) =>
   renderToStaticMarkup(createElement(BookHero, { book: b, edition: e, state, coverSvg: null }));
 
-const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {}, ...over });
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {}, ...over });
 const renderFor = (me: MeState, b: BookDetail, madeBy?: { handle: string | null }) =>
   renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(BookHero, { book: b, edition: null, state: "before", coverSvg: null, madeBy })));
 

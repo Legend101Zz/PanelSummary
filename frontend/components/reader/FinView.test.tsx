@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { MeContext, type MeState } from "@/lib/me";
 import { Fin } from "./FinView";
 
-const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {}, ...over });
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {}, ...over });
 const MAKER = ME({ canMake: true });
 const render = (pages = 18, missing = 0, madeBy: { mine: boolean; owner_handle: string | null } = { mine: true, owner_handle: "sample_owner" }, me: MeState = MAKER) =>
   renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(Fin, { title: "Four Tales", pages, missing, lastPageSvg: null, bookHref: "/books/abc", madeBy })));

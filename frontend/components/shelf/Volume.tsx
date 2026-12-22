@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import type { CSSProperties } from "react";
+import type { CSSProperties, FocusEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFirstPage } from "@/components/CoverArt";
 import { useMedia } from "@/lib/hooks";
@@ -92,10 +92,13 @@ export function tipShift(tip: Sides & { top: number }, stand: Sides, lamp: (Side
   return fitsAfter ? after : inside;
 }
 
+/** A spine under the pointer is already lifted and was measured before the lift: measured again (a click focuses it), its tip would hop. */
+export const measuresOnFocus = (spine: Pick<Element, "matches">): boolean => !spine.matches(":hover");
+
 /**
  * Keeps the tip word inside the stand and clear of the lamp (tipShift): a tip is wider than a thin spine, so over the first
  * or last volume of a line it would hang past the stand's edge (and off a phone screen), and on the top line it would stand
- * over the lamp. Measured when the volume is pointed at or focused.
+ * over the lamp. Measured when the volume is pointed at, or focused without the pointer (measuresOnFocus).
  */
 function useTipInside() {
   const tipRef = useRef<HTMLSpanElement>(null);
@@ -111,7 +114,13 @@ function useTipInside() {
     const shift = tipShift(tip.getBoundingClientRect(), stand.getBoundingClientRect(), lamp, spineCentre);
     if (shift) tip.style.setProperty("--tip-shift", `${Math.round(shift)}px`);
   }, []);
-  return { tipRef, keepIn };
+  const keepInOnFocus = useCallback(
+    (e: FocusEvent<Element>) => {
+      if (measuresOnFocus(e.currentTarget)) keepIn();
+    },
+    [keepIn],
+  );
+  return { tipRef, keepIn, keepInOnFocus };
 }
 
 /**
@@ -171,7 +180,7 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
   // reads from 821 px up only: a phone's first paint (before useMedia has answered) is the phone's own 14 px
   const title = spineTitleFit(book, phone, !!author);
   const Tip = TIP_ICON[state];
-  const { tipRef, keepIn } = useTipInside();
+  const { tipRef, keepIn, keepInOnFocus } = useTipInside();
   const style = {
     "--w": `${spineWidth(book, false)}px`,
     "--w-phone": `${spineWidth(book, true)}px`,
@@ -193,7 +202,7 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
       style={style}
       onClick={(e) => onPick(book, e.currentTarget)}
       onPointerEnter={keepIn}
-      onFocus={keepIn}
+      onFocus={keepInOnFocus}
     >
       <span ref={tipRef} className={styles.tip} aria-hidden="true">
         <Badge icon={<Tip size={16} />}>{spineWord(book)}</Badge>
@@ -257,7 +266,7 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
  * last stop of the arrow keys. A link to /upload, not a volume (Enter follows it).
  */
 export function AddSlot({ tabIndex }: { tabIndex?: number }) {
-  const { tipRef, keepIn } = useTipInside();
+  const { tipRef, keepIn, keepInOnFocus } = useTipInside();
   return (
     <Link
       href="/upload"
@@ -267,7 +276,7 @@ export function AddSlot({ tabIndex }: { tabIndex?: number }) {
       aria-label="Add a book"
       style={{ "--w": "80px", "--w-phone": "60px" } as CSSProperties}
       onPointerEnter={keepIn}
-      onFocus={keepIn}
+      onFocus={keepInOnFocus}
     >
       <span ref={tipRef} className={styles.tip} aria-hidden="true">
         <Badge icon={<UploadIcon size={16} />}>Add a book</Badge>

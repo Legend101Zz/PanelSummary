@@ -494,7 +494,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
     busyRef.current = true;
     setBusy(true);
     setError(null);
-    // Put back still works while it is on its way (the request has no time limit, so blocking it could trap the person);
+    // Put back still works while it is on its way (the request can take until its time limit, and blocking it would trap the person that long);
     // if the volume is back on the shelf when the resume goes through, the shelf is refreshed instead of opening the book.
     const failed = await resumeAndOpen(book, {
       resume: resumeEdition,

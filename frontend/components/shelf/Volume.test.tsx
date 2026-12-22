@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookStatus, EditionStatus, EditionSummary, LibraryBook } from "@/lib/api";
 import { spineColour, spineLabel, spineWidth, type SpineState } from "./spine";
-import { Volume, authorLine, surname, tipShift } from "./Volume";
+import { Volume, authorLine, measuresOnFocus, surname, tipShift } from "./Volume";
 
 function edition(status: EditionStatus, page_total: number, pages_accepted: number): EditionSummary {
   return { id: "e1", status, page_total, pages_accepted };
@@ -307,5 +307,47 @@ describe("tipShift (the tag stays inside the stand and clear of the lamp)", () =
   });
   it("leaves a tag on a lower row, which the lamp does not reach, over its spine", () => {
     expect(tipShift(tag(435, 130, 700), stand, lamp, 500)).toBe(0);
+  });
+});
+
+describe("measuresOnFocus: a spine the pointer has lifted is not measured again", () => {
+  const spine = (hovered: boolean) => ({ matches: (selector: string) => hovered && selector === ":hover" });
+  it("measures for the keyboard, not for the click on a hovered spine", () => {
+    expect(measuresOnFocus(spine(false))).toBe(true);
+    expect(measuresOnFocus(spine(true))).toBe(false);
+  });
+});
+
+describe("the empty shelf's height above the stand: no width between two ranges", () => {
+  const css = readFileSync(new URL("./shelf.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  /** The last value `.emptyMain` gets for a custom property at a window width, as the cascade gives it. */
+  const at = (name: string, width: number) => {
+    let value: string | undefined;
+    for (const [, query, body] of css.matchAll(/@media ([^{]+)\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)) {
+      const min = /min-width: (\d+)px/.exec(query);
+      const max = /max-width: (\d+)px/.exec(query);
+      if ((min && width < Number(min[1])) || (max && width > Number(max[1]))) continue;
+      for (const [, selectors, rules] of body.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (!selectors.split(",").some((s) => s.trim() === ".emptyMain")) continue;
+        value = new RegExp(`${name}: ([^;]+);`).exec(rules)?.[1] ?? value;
+      }
+    }
+    return value;
+  };
+  const chrome = (px: number) => `calc(${px}px + var(--key-notice, 0px))`;
+
+  it.each([
+    [821, 248, "388px"],
+    [832, 248, "388px"],
+    [832.5, 248, "388px"],
+    [833, 220, "362px"],
+    [893.5, 220, "362px"],
+    [894, 196, "362px"],
+    [1280, 196, "362px"],
+    [1280.5, 196, "362px"],
+    [1281, 205, "362px"],
+  ])("at %s px", (width, px, row) => {
+    expect(at("--stand-chrome", width)).toBe(chrome(px));
+    expect(at("--row-tall", width)).toBe(row);
   });
 });

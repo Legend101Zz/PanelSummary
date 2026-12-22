@@ -2,10 +2,52 @@
 
 import { useEffect, useRef, useState } from "react";
 
+export type PollClock = {
+  setTimeout: (fn: () => void, ms: number) => unknown;
+  clearTimeout: (handle: unknown) => void;
+  visible: () => boolean;
+};
+
 /**
- * Run `task` now and then every `ms` while `active`. Waits for each run to
- * finish before scheduling the next, pauses while the tab is hidden, and
- * never overlaps runs.
+ * The scheduler of `usePoll`, without React or the page: one chain of runs, `ms` after the end of the one before. A hidden
+ * tab runs nothing. `onVisible` runs at once when the chain is waiting for its time, and does nothing while a run is out.
+ */
+export function createPoll(task: () => Promise<unknown> | unknown, ms: number, clock: PollClock) {
+  let stopped = false;
+  let running = false;
+  let timer: unknown;
+  const tick = async () => {
+    if (stopped || running) return;
+    running = true;
+    if (clock.visible()) {
+      try {
+        await task();
+      } catch {
+        // the caller shows its own error state; keep polling
+      }
+    }
+    running = false;
+    if (!stopped) timer = clock.setTimeout(tick, ms);
+  };
+  return {
+    start() {
+      timer = clock.setTimeout(tick, ms);
+    },
+    stop() {
+      stopped = true;
+      clock.clearTimeout(timer);
+    },
+    onVisible() {
+      if (stopped || running || !clock.visible()) return;
+      clock.clearTimeout(timer);
+      void tick();
+    },
+  };
+}
+
+/**
+ * Run `task` every `ms` while `active`. Waits for each run to finish before scheduling the next, pauses while the tab is
+ * hidden, and never overlaps runs (createPoll).
  */
 export function usePoll(task: () => Promise<unknown> | unknown, ms: number, active: boolean) {
   const taskRef = useRef(task);
@@ -13,31 +55,16 @@ export function usePoll(task: () => Promise<unknown> | unknown, ms: number, acti
 
   useEffect(() => {
     if (!active) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const tick = async () => {
-      if (stopped) return;
-      if (document.visibilityState === "visible") {
-        try {
-          await taskRef.current();
-        } catch {
-          // the caller shows its own error state; keep polling
-        }
-      }
-      if (!stopped) timer = setTimeout(tick, ms);
-    };
-    timer = setTimeout(tick, ms);
-    const onVisible = () => {
-      if (document.visibilityState === "visible" && !stopped) {
-        clearTimeout(timer);
-        tick();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisible);
+    const poll = createPoll(() => taskRef.current(), ms, {
+      setTimeout: (fn, after) => window.setTimeout(fn, after),
+      clearTimeout: (handle) => window.clearTimeout(handle as number | undefined),
+      visible: () => document.visibilityState === "visible",
+    });
+    poll.start();
+    document.addEventListener("visibilitychange", poll.onVisible);
     return () => {
-      stopped = true;
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
+      poll.stop();
+      document.removeEventListener("visibilitychange", poll.onVisible);
     };
   }, [ms, active]);
 }

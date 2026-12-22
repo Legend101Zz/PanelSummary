@@ -17,7 +17,7 @@ const render = (p: string | null = "/", features: Features = FEATURES, me?: MeSt
 };
 const USER = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" as const, default_visibility: "private" as const, welcomed: true, handle_can_change_on: null };
 /** Who is asking: the site owner (can make), a signed-in member, a guest, and the moments we do not know. */
-const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {}, ...over });
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {}, ...over });
 const OWNER = ME({ user: { ...USER, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" }, canMake: true });
 const MEMBER = ME({ user: USER });
 const GUEST = ME({});
@@ -128,6 +128,7 @@ describe("AppShell", () => {
       signup: "owner",
       google: true,
       canMake: false,
+      making: "owner",
       canDelete: false,
       refresh: async () => {},
     };

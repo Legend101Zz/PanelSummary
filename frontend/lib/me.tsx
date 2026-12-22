@@ -10,19 +10,22 @@ export type MeData = {
   user: MeUser | null;
   signup: "owner" | "open";
   google: boolean;
+  /** The person may draw new manga. It does not say that they run the site: that is `isSiteOwner`. */
   canMake: boolean;
+  /** Who may make manga on this site. "owner" while the server does not say. */
+  making: "owner" | "open";
   /** The person may delete their own account here: a signed-in member, never the owner account. */
   canDelete: boolean;
 };
 export type MeState = MeData & { refresh: () => Promise<void> };
 
-const LOADING: MeData = { status: "loading", user: null, signup: "owner", google: false, canMake: false, canDelete: false };
+const LOADING: MeData = { status: "loading", user: null, signup: "owner", google: false, canMake: false, making: "owner", canDelete: false };
 
 /** Ask the server once. Never throws: a failed load is `offline` with no user. */
 export async function loadMe(): Promise<MeData> {
   try {
     const me = await getMe();
-    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make, canDelete: me.can_delete === true };
+    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make, making: me.making ?? "owner", canDelete: me.can_delete === true };
   } catch {
     return { ...LOADING, status: "offline" };
   }
@@ -79,7 +82,10 @@ export function MeProvider({ children, value }: { children?: ReactNode; value?: 
 
 export const useMe = (): MeState => useContext(MeContext);
 
-/** Whether this person is the maker. False until the server has answered: no word and no control comes from anything stored in the browser. */
+/** Whether this person runs the site: the server's status, the operator's notices and installing the sample are theirs alone. */
+export const isSiteOwner = (me: Pick<MeData, "user">): boolean => me.user?.role === "owner";
+
+/** Whether this person may make manga. False until the server has answered: no word and no control comes from anything stored in the browser. */
 export const useCanMake = (): boolean => {
   const me = useMe();
   return me.status === "ready" && me.canMake;

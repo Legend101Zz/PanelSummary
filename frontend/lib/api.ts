@@ -350,22 +350,42 @@ async function readError(response: Response): Promise<string> {
   return `The server answered ${response.status}`;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let response: Response;
+/** How long a request may take, the reading of its answer included. The upload has no limit (uploadPdf). */
+export const READ_LIMIT_MS = 20_000;
+export const WRITE_LIMIT_MS = 30_000;
+
+async function request<T>(path: string, init?: RequestInit, limitMs = init?.method ? WRITE_LIMIT_MS : READ_LIMIT_MS): Promise<T> {
+  // not AbortSignal.timeout: the test's fake timers do not drive it
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), limitMs);
   try {
-    response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init, credentials: "include" });
-  } catch {
-    throw new ApiError(OFFLINE_MESSAGE, 0);
+    let response: Response;
+    try {
+      response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init, credentials: "include", signal: controller.signal });
+    } catch {
+      throw new ApiError(OFFLINE_MESSAGE, 0);
+    }
+    if (!response.ok) throw new ApiError(await readError(response), response.status);
+    try {
+      return (await response.json()) as T;
+    } catch (e) {
+      if (controller.signal.aborted) throw new ApiError(OFFLINE_MESSAGE, 0);
+      throw e;
+    }
+  } finally {
+    clearTimeout(timer);
   }
-  if (!response.ok) throw new ApiError(await readError(response), response.status);
-  return (await response.json()) as T;
 }
 
-const post = <T>(path: string, body?: unknown) =>
-  request<T>(path, {
-    method: "POST",
-    ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-  });
+const post = <T>(path: string, body?: unknown, limitMs?: number) =>
+  request<T>(
+    path,
+    {
+      method: "POST",
+      ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    },
+    limitMs,
+  );
 
 // ---------------------------------------------------------------------------
 // Who is signed in (server: backend/app/api/auth.py). The session is a cookie the browser keeps; every call
@@ -393,6 +413,8 @@ export interface Me {
   google: boolean;
   /** Whether this person may draw new manga. */
   can_make: boolean;
+  /** Who may make manga: only the owner, or anyone signed in. An older server does not say. */
+  making?: "owner" | "open";
   /** Whether the person may delete their own account here: not the owner account. */
   can_delete: boolean;
 }
@@ -403,7 +425,8 @@ export const updateMe = (patch: { name?: string; handle?: string; default_visibi
   post<MeUser>("/auth/me", patch);
 /** Delete the signed-in person's account and their manga. `handle` is typed to confirm. The server answers 409 for the owner account and 422 for a handle that does not match. */
 export const deleteAccount = async (handle: string): Promise<void> => {
-  await post<{ ok: boolean }>("/auth/delete", { handle });
+  // longer than other writes: there can be many books to go through
+  await post<{ ok: boolean }>("/auth/delete", { handle }, 120_000);
   forgetView();
 };
 export const signOut = async (): Promise<void> => {

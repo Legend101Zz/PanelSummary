@@ -2,6 +2,7 @@
 
 import { Button, Notice, PlusIcon, RetryIcon, Sfx, StatusLine, CheckIcon, ProblemIcon } from "@/components/ui";
 import type { ServerStatus } from "@/lib/api";
+import { isSiteOwner, useMe } from "@/lib/me";
 import { useOperatorHints } from "@/lib/operator";
 import { EMPTY_SHELF_HEADING, EMPTY_SHELF_LINE, EMPTY_SHELF_LINE_SHORT, FIRST_RUN_KEY, limitsSentence, workerStatusLine } from "@/lib/words";
 import { OfflineGate } from "./OfflineGate";
@@ -76,6 +77,9 @@ export function FirstRun({ status, onRefresh, canMake }: { status: ServerStatus 
 function StatusSummary({ status, onRefresh }: { status: ServerStatus | undefined; onRefresh: () => void }) {
   // where the key lives is for the person who runs the site
   const hints = useOperatorHints();
+  // the server's status, the line while it is asked included, is for that person only
+  const siteOwner = isSiteOwner(useMe());
+  if (!siteOwner) return null;
   if (status === undefined) return <StatusLine tone="wait">Checking the PanelSummary server</StatusLine>;
   // the reduced answer (anyone but the site owner) has no runner and no worker: there is nothing of the server's inside to say
   if (!status.runner || !status.worker) return null;
