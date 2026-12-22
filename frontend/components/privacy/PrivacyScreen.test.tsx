@@ -68,6 +68,8 @@ describe("the Privacy page", () => {
     expect(text).toContain("kept for 7 days");
     expect(text).toContain("Delete account…");
     expect(text).toContain("app's own log");
+    expect(text).toContain("Both are kept for 14 days.");
+    expect(text).toContain("server logs within 14 days");
     expect(text).toContain("It never gets your name, email address or anything else from your Google account.");
   });
 });
