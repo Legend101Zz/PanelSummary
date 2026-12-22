@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error a plain .mjs module, not typed
-import { SHIFT_PAGES, bookHeightVerdict, endGroup, finalOf, firstFailLine, nextStep, orderedPool, parseJobs, readResult, rerunPassLines, seedTargetProblem, skeletonVerdict, stateAfter, summarize, summaryLine } from "../../scripts/look/lib.mjs";
+import { SHIFT_PAGES, bookHeightVerdict, endGroup, finalOf, firstFailLine, nextStep, orderedPool, parseJobs, readResult, rerunPassLines, seedTargetProblem, selectChecks, skeletonVerdict, stateAfter, summarize, summaryLine } from "../../scripts/look/lib.mjs";
 
 const check = (name: string, seed = "done", exclusive = false) => ({ name, seed, exclusive });
 
@@ -93,7 +93,29 @@ describe("skeletonVerdict (a skeleton against the page it stands for)", () => {
   });
 });
 
+describe("selectChecks (run-set --only)", () => {
+  const of = (name: string, script: string, optional = false) => ({ name, args: [script], optional });
+  const all = [of("guard-a", "book-check.mjs"), of("shelf", "shelf-check.mjs"), of("bc-b", "book-check.mjs"), of("errors", "errors-check.mjs"), of("send", "upload-check.mjs", true)];
+  const names = (only: string[] | null) => selectChecks(all, only).chosen.map((c: { name: string }) => c.name);
+  it("takes every check but the optional ones when none is named", () => {
+    expect(names(null)).toEqual(["guard-a", "shelf", "bc-b", "errors"]);
+  });
+  it("takes every check that runs book-check.mjs for `book`, in the order of the list, also mixed with other names", () => {
+    expect(names(["book"])).toEqual(["guard-a", "bc-b"]);
+    expect(names(["errors", "book", "send"])).toEqual(["guard-a", "bc-b", "errors", "send"]);
+    expect(names(["book", "bc-b"])).toEqual(["guard-a", "bc-b"]);
+  });
+  it("says which name it does not know", () => {
+    expect(selectChecks(all, ["book", "nope"])).toEqual({ unknown: "nope", chosen: [] });
+  });
+});
+
 describe("run-set's list", () => {
+  it("shows the group name `book`", () => {
+    const root = resolve(__dirname, "../..");
+    const names = execFileSync(process.execPath, ["scripts/look/run-set.mjs", "--only", "list"], { cwd: root, encoding: "utf8" }).trim().split("\n");
+    expect(names.at(-1)).toBe("book (every check of book-check.mjs)");
+  });
   it("measures layout shift on every page shift-check knows: `shift` the book page, `shift-pages` all the others", () => {
     const root = resolve(__dirname, "../..");
     const names = execFileSync(process.execPath, ["scripts/look/run-set.mjs", "--only", "list"], { cwd: root, encoding: "utf8" }).trim().split("\n");

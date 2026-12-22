@@ -17,8 +17,11 @@ export type PlateShows = "always" | "wide";
  * The light is its own layer under the books, drawn from the bulb (--lamp-at); the lamp comes last in the page, so Tab
  * reaches the shelf's own stop first. What stands on it is one slot between the light and the lamp: when it changes (the
  * skeleton, the books, the bare shelf), React keeps the lamp, so it stays the same element and keeps focus.
- * On a tall wall the shelves stand in the middle: the free space is shared by the part above them, where the lamp's cord
- * hangs (data-cord), and the field below, which starts at the shelves and holds them, the light and the lamp.
+ * On a tall wall the shelves stand in the middle: the part above them, where the lamp's cord hangs (data-cord), is half of what
+ * a one-row shelf leaves free in the window. It is worked out from the window, not from what is on the shelf, so the first row
+ * does not move when the books arrive, and further rows grow below it (stand.module.css). The field below starts at the shelves
+ * and holds them, the light and the lamp. With no free wall, and on a page that does not say what it holds around the stand,
+ * the shelves start at the top.
  */
 export function StandFrame({ children, className, plate = "always" }: { children: ReactNode; className?: string; plate?: PlateShows }) {
   return (

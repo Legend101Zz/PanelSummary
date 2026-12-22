@@ -29,10 +29,16 @@
 // A check that finds nothing to measure (no stand, no lamp, no key column, an empty crop) is a FAIL, never a pass, and a kind of check that
 // ran zero times in the whole run is a FAIL too.
 //
-// The middle of the wall (run by default, whatever --widths says): at 1920x1200 and 1440x900, for owner and guest, light and dark, the
-// free space above the shelves (the inner top edge to the first plate) and below them (the last plank's shadow to the inner bottom edge)
-// differ by at most 2 px; the lamp keeps its place over the first section; its cord is one line from the inner top edge to the cap; and the
-// light's cone starts at the bulb.
+// The middle of the wall (run by default, whatever --widths says): at 1920x1200, 1440x900, 1300x1000, 1100x1000 and 821x1180, for owner and
+// guest and for the owner's first-run page (GET /books answered with no book, and GET /status as a real server with a key answers; then the
+// same with no key, so the notice above the stand shows), light and dark, the free space above the shelves (the inner top edge to the
+// first plate) and below them (the last plank's shadow to the inner bottom edge) differ by at most 2 px (shelves pushed down a wall that
+// has no room for that fail too); the lamp keeps its place over the first section; its cord is one line from the
+// inner top edge to the cap; and the light's cone starts at the bulb.
+//
+// The tag and the lamp (run by default): a guest at 1440x900 and 1440x1100, light and dark, with one book on the stand and then with all of
+// them. Each spine is hovered and focused: its tag must not cross the lamp's own drawing (cord, cap, shade, bulb; not its glow or rays) and
+// must stay inside the stand.
 //
 // Nothing moves (run by default, at the same two sizes): the first plank, the plate and the lamp stand within 1 px of where the loading
 // view put them when the shelf arrives with one, two or three rows (owner; the books are copied in the answer to GET /books, in the
@@ -137,7 +143,7 @@ const ok = (m) => results.push("ok   " + m);
 const info = (m) => results.push("info " + m);
 const check = (cond, msg) => (cond ? ok(msg) : fail(msg));
 /** How many times each kind of check could run (a kind that never ran is a FAIL at the end). */
-const ran = { shelf: 0, overlap: 0, band: 0, keys: 0, titles: 0, light: 0, middle: 0, steady: 0 };
+const ran = { shelf: 0, overlap: 0, band: 0, keys: 0, titles: 0, light: 0, middle: 0, steady: 0, tag: 0 };
 /** The "not a button" FAIL is printed once per run. */
 let notButtonSaid = false;
 const R = (r) => (r ? `${r.l},${r.t} ${r.w}x${r.h}` : "none");
@@ -482,72 +488,161 @@ for (const who of WHO) {
 
 // ---------------------------------------------------------------------------- the shelves in the middle of a tall wall, the lamp on its cord
 const TALL = [[1920, 1200], [1440, 900]];
+/** TALL, and one size for each other layout of the page's header above the stand (the constants of shelf.module.css). */
+const MIDDLE = [...TALL, [1300, 1000], [1100, 1000], [821, 1180]];
+/** Measures where the shelves stand on the wall, the lamp's cord and the light, and checks them. */
+async function middleCheck(page, tag) {
+  const g = await readMiddle(page);
+  ran.middle++;
+  const n = (x) => Math.round(x * 10) / 10;
+  check(Math.abs(g.above - g.below) <= 2, `${tag}: ${n(g.above)} px free above the shelves, ${n(g.below)} px below (at most 2 apart)`);
+  check(Math.abs(g.lampDrop) <= 1, `${tag}: the lamp's box starts ${n(g.lampDrop)} px from the first section's top (0, as with no free space)`);
+  check(Math.abs(g.cordTop) <= 1, `${tag}: the cord starts ${n(g.cordTop)} px from the stand's inner top edge (within 1)`);
+  check(g.joint >= -0.5 && g.joint <= 1.5 && g.capGap <= 1, `${tag}: the cord is unbroken down to the cap (the two parts overlap ${n(g.joint)} px; ${n(g.capGap)} px short of the cap)`);
+  check(Math.abs(g.cordOff) <= 0.5 && Math.abs(g.cordWidth - g.lampCordWidth) <= 0.1 && g.sameColour, `${tag}: one straight cord, the drawing's width, of one colour (off by ${n(g.cordOff)} px, ${n(g.cordWidth)} px wide, same colour ${g.sameColour})`);
+  check(Math.abs(g.dx) <= 2 && Math.abs(g.dy) <= 2, `${tag}: the light starts at the bulb (the bulb is ${n(g.dx)}, ${n(g.dy)} px from the cone's origin; within 2)`);
+}
+function readMiddle(page) {
+  return page.evaluate(() => {
+    const stand = document.querySelector("[data-stand]");
+    const lamp = stand.querySelector("[data-lamp]");
+    const light = stand.querySelector("[data-light]");
+    const rect = (el) => el.getBoundingClientRect();
+    const sr = rect(stand);
+    const innerTop = sr.top + stand.clientTop;
+    const innerBottom = innerTop + stand.clientHeight;
+    const label = stand.querySelector("[data-plate-row]").firstElementChild;
+    const plateTop = Math.min(...Array.from(label.children, (c) => rect(c).top));
+    const planks = Array.from(stand.querySelectorAll('[class*="lastPlank"], [class*="stand_plank"]'), (e) => rect(e).bottom);
+    const section = stand.querySelector("section");
+    const path = lamp.querySelector("path");
+    const cap = lamp.querySelector("rect");
+    const bulb = rect(lamp.querySelector("ellipse"));
+    const cord = stand.querySelector("[data-cord] path");
+    // the upper part's line: a vertical path has no width of its own, so its width is the stroke's at the drawing's scale
+    const box = cord ? rect(cord) : null;
+    const wide = cord ? (parseFloat(getComputedStyle(cord).strokeWidth) * rect(cord.ownerSVGElement).width) / 60 : 0;
+    const cr = box ? { top: box.top, bottom: box.bottom, height: box.height, width: wide, left: box.left - wide / 2 } : null;
+    const pr = rect(path);
+    // where the light's mask is centred: a probe laid out inside the light with the same two values
+    // by day the light is not drawn: show it for the length of the reading
+    const was = light.style.display;
+    light.style.display = "block";
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:absolute;left:var(--lamp-at);top:var(--bulb-y);width:0;height:0";
+    light.appendChild(probe);
+    const origin = rect(probe);
+    probe.remove();
+    light.style.display = was;
+    const drawn = cord && cr.height > 0 ? cr : null;
+    return {
+      above: plateTop - innerTop,
+      below: innerBottom - (Math.max(...planks) + 6),
+      lampDrop: rect(lamp).top - rect(section).top,
+      cordTop: (drawn ? drawn.top : pr.top) - innerTop,
+      joint: drawn ? drawn.bottom - pr.top : 0,
+      capGap: rect(cap).top - pr.bottom,
+      cordOff: drawn ? drawn.left + drawn.width / 2 - (pr.left + pr.width / 2 || rect(lamp).left + rect(lamp).width / 2) : 0,
+      cordWidth: drawn ? drawn.width : (3 * rect(lamp).width) / 60,
+      lampCordWidth: (3 * rect(lamp).width) / 60,
+      sameColour: !drawn || getComputedStyle(cord).stroke === getComputedStyle(path).stroke,
+      dx: bulb.left + bulb.width / 2 - origin.left,
+      dy: bulb.top + bulb.height / 2 - origin.top,
+    };
+  });
+}
 const MIDDLE_WHO = WHO.filter((w) => w !== "member");
 for (const who of MIDDLE_WHO) {
   for (const theme of THEME) {
-    const ctx = await openContext(TALL[0][0], { theme, who });
+    const ctx = await openContext(MIDDLE[0][0], { theme, who });
     const page = await ctx.newPage();
-    for (const [w, h] of TALL) {
+    for (const [w, h] of MIDDLE) {
       const tag = `${BROWSER} middle ${who} ${theme} ${w}x${h}`;
       await page.setViewportSize({ width: w, height: h });
       if (!(await openShelf(page, tag, who))) continue;
-      const g = await page.evaluate(() => {
-        const stand = document.querySelector("[data-stand]");
-        const lamp = stand.querySelector("[data-lamp]");
-        const light = stand.querySelector("[data-light]");
-        const rect = (el) => el.getBoundingClientRect();
-        const sr = rect(stand);
-        const innerTop = sr.top + stand.clientTop;
-        const innerBottom = innerTop + stand.clientHeight;
-        const label = stand.querySelector("[data-plate-row]").firstElementChild;
-        const plateTop = Math.min(...Array.from(label.children, (c) => rect(c).top));
-        const planks = Array.from(stand.querySelectorAll('[class*="lastPlank"]'), (e) => rect(e).bottom);
-        const section = stand.querySelector("section");
-        const path = lamp.querySelector("path");
-        const cap = lamp.querySelector("rect");
-        const bulb = rect(lamp.querySelector("ellipse"));
-        const cord = stand.querySelector("[data-cord] path");
-        // the upper part's line: a vertical path has no width of its own, so its width is the stroke's at the drawing's scale
-        const box = cord ? rect(cord) : null;
-        const wide = cord ? (parseFloat(getComputedStyle(cord).strokeWidth) * rect(cord.ownerSVGElement).width) / 60 : 0;
-        const cr = box ? { top: box.top, bottom: box.bottom, height: box.height, width: wide, left: box.left - wide / 2 } : null;
-        const pr = rect(path);
-        // where the light's mask is centred: a probe laid out inside the light with the same two values
-        // by day the light is not drawn: show it for the length of the reading
-        const was = light.style.display;
-        light.style.display = "block";
-        const probe = document.createElement("div");
-        probe.style.cssText = "position:absolute;left:var(--lamp-at);top:var(--bulb-y);width:0;height:0";
-        light.appendChild(probe);
-        const origin = rect(probe);
-        probe.remove();
-        light.style.display = was;
-        const drawn = cord && cr.height > 0 ? cr : null;
-        return {
-          above: plateTop - innerTop,
-          below: innerBottom - (Math.max(...planks) + 6),
-          lampDrop: rect(lamp).top - rect(section).top,
-          cordTop: (drawn ? drawn.top : pr.top) - innerTop,
-          joint: drawn ? drawn.bottom - pr.top : 0,
-          capGap: rect(cap).top - pr.bottom,
-          cordOff: drawn ? drawn.left + drawn.width / 2 - (pr.left + pr.width / 2 || rect(lamp).left + rect(lamp).width / 2) : 0,
-          cordWidth: drawn ? drawn.width : (3 * rect(lamp).width) / 60,
-          lampCordWidth: (3 * rect(lamp).width) / 60,
-          sameColour: !drawn || getComputedStyle(cord).stroke === getComputedStyle(path).stroke,
-          dx: bulb.left + bulb.width / 2 - origin.left,
-          dy: bulb.top + bulb.height / 2 - origin.top,
-        };
-      });
-      ran.middle++;
-      const n = (x) => Math.round(x * 10) / 10;
-      check(Math.abs(g.above - g.below) <= 2, `${tag}: ${n(g.above)} px free above the shelves, ${n(g.below)} px below (at most 2 apart)`);
-      check(Math.abs(g.lampDrop) <= 1, `${tag}: the lamp's box starts ${n(g.lampDrop)} px from the first section's top (0, as with no free space)`);
-      check(Math.abs(g.cordTop) <= 1, `${tag}: the cord starts ${n(g.cordTop)} px from the stand's inner top edge (within 1)`);
-      check(g.joint >= -0.5 && g.joint <= 1.5 && g.capGap <= 1, `${tag}: the cord is unbroken down to the cap (the two parts overlap ${n(g.joint)} px; ${n(g.capGap)} px short of the cap)`);
-      check(Math.abs(g.cordOff) <= 0.5 && Math.abs(g.cordWidth - g.lampCordWidth) <= 0.1 && g.sameColour, `${tag}: one straight cord, the drawing's width, of one colour (off by ${n(g.cordOff)} px, ${n(g.cordWidth)} px wide, same colour ${g.sameColour})`);
-      check(Math.abs(g.dx) <= 2 && Math.abs(g.dy) <= 2, `${tag}: the light starts at the bulb (the bulb is ${n(g.dx)}, ${n(g.dy)} px from the cone's origin; within 2)`);
+      await middleCheck(page, tag);
     }
     await ctx.close();
+  }
+}
+
+// the first-run page (the owner with no book): with a key, and without one (the notice above the stand)
+for (const keySet of WHO.includes("owner") ? [true, false] : []) {
+  for (const theme of THEME) {
+    const ctx = await openContext(MIDDLE[0][0], { theme, who: "owner" });
+    await ctx.route((url) => url.pathname === "/books" || url.pathname === "/status", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const res = await route.fetch();
+      const body = await res.json();
+      // the fixture's worker says it replays, in a longer line than a real one: answer as a real server does
+      return route.fulfill({ response: res, json: Array.isArray(body) ? [] : { ...body, worker: { reachable: true, key_set: keySet, replay: false } } });
+    });
+    const page = await ctx.newPage();
+    for (const [w, h] of MIDDLE) {
+      const tag = `${BROWSER} middle first-run${keySet ? "" : " no key"} ${theme} ${w}x${h}`;
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded" });
+      try {
+        await page.waitForSelector('ul[aria-label="Server status"]', { timeout: 30000 });
+        if (!keySet) await page.waitForSelector('[role="alert"]', { timeout: 30000 });
+        await page.waitForLoadState("networkidle");
+        await page.evaluate(() => document.fonts.ready);
+      } catch {
+        fail(`${tag}: the first-run page did not show within 30 s`);
+        continue;
+      }
+      await middleCheck(page, tag);
+    }
+    await ctx.close();
+  }
+}
+
+// ---------------------------------------------------------------------------- the lifted spine's tag and the lamp
+for (const theme of WHO.includes("guest") ? THEME : []) {
+  for (const h of [900, 1100]) {
+    for (const count of [1, BOOKS.guest]) {
+      const ctx = await openContext(1440, { theme, who: "guest" });
+      await ctx.route((url) => url.pathname === "/books", async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const res = await route.fetch();
+        return route.fulfill({ response: res, json: (await res.json()).slice(0, count) });
+      });
+      const page = await ctx.newPage();
+      await page.setViewportSize({ width: 1440, height: h });
+      const at = `${BROWSER} tag guest ${theme} 1440x${h} ${count} book(s)`;
+      if (await openShelf(page, at, "guest")) {
+        const spines = page.locator('[data-stand] [data-stop]:not([data-stop="add"])');
+        for (let i = 0; i < (await spines.count()); i++) {
+          for (const how of ["hover", "focus"]) {
+            const spine = spines.nth(i);
+            await page.mouse.move(2, 2);
+            await page.evaluate(() => document.activeElement?.blur());
+            if (how === "hover") await spine.hover();
+            else {
+              await page.keyboard.press("Shift"); // the last input is a key, so the focus is drawn (:focus-visible)
+              await spine.focus();
+            }
+            await page.waitForTimeout(400); // the lift and the tip's fade
+            const m = await spine.evaluate((el) => {
+              const box = (e) => {
+                const r = e.getBoundingClientRect();
+                return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) };
+              };
+              const tip = el.querySelector('[class*="tip"] > *');
+              const stand = el.closest("[data-stand]");
+              const parts = Array.from(stand.querySelectorAll('[data-lamp] [class*="cord"], [data-lamp] [class*="cap"], [data-lamp] [class*="shade"], [data-lamp] [class*="bulb"]')).filter((e) => e.getClientRects().length);
+              return { tip: box(tip), text: tip.textContent, shown: getComputedStyle(tip.parentElement).opacity, parts: parts.map(box), stand: box(stand) };
+            });
+            ran.tag++;
+            const tag = `${at}, spine ${i} ${how}`;
+            const hit = m.parts.filter((p) => overlap(m.tip, p));
+            check(m.shown === "1" && m.parts.length >= 4 && !hit.length, `${tag}: the tag "${m.text}" ${R(m.tip)} (opacity ${m.shown}) ${hit.length ? "CROSSES the lamp " + hit.map(R).join(" and ") : `is clear of the lamp's ${m.parts.length} parts`}`);
+            check(m.tip.l >= m.stand.l && m.tip.r <= m.stand.r && m.tip.t >= m.stand.t, `${tag}: the tag stays inside the stand ${R(m.stand)}`);
+          }
+        }
+      }
+      await ctx.close();
+    }
   }
 }
 
@@ -1075,7 +1170,7 @@ async function lampSection() {
 await lampSection();
 
 // ---------------------------------------------------------------------------- the end
-const expected = { shelf: true, overlap: true, titles: true, band: wantBand, keys: wantKeys, light: wantLight, middle: MIDDLE_WHO.length > 0, steady: MIDDLE_WHO.length > 0 };
+const expected = { shelf: true, overlap: true, titles: true, band: wantBand, keys: wantKeys, light: wantLight, middle: MIDDLE_WHO.length > 0, steady: MIDDLE_WHO.length > 0, tag: WHO.includes("guest") };
 for (const [kind, want] of Object.entries(expected)) {
   if (want && ran[kind] === 0) fail(`the "${kind}" check never ran in this run (nothing was measured)`);
 }

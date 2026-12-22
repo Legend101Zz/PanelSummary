@@ -95,7 +95,8 @@ function StatusSummary({ status, onRefresh }: { status: ServerStatus | undefined
         ))}
       </ul>
       {hints && status.worker.reachable && !status.worker.key_set && !status.worker.replay ? (
-        <div className={styles.block}>
+        // the stylesheet counts this block in the height above the stand
+        <div className={styles.block} data-key-notice="">
           <Notice tone="needs" role="alert" title={FIRST_RUN_KEY.title}>
             {FIRST_RUN_KEY.body}
           </Notice>

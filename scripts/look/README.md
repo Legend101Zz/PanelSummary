@@ -205,6 +205,10 @@ lamp, the plate, the light, the wall under the stand and the key hints. It is pa
 light ratio and the empty band under the stand (438 px in a 900 px window); each of those is now a rule that holds. A check that finds
 nothing to measure (no stand, no lamp, no key column, an empty crop) fails; so does a kind of check that ran zero times in the whole run.
 
+Whatever `--widths` says, it also checks that the shelves stand in the middle of the free wall (1920, 1440, 1300, 1100 and 821 px wide, for
+a guest, the owner and the owner's first-run page with and without a key; where there is no free wall they must start at the top), and that
+a lifted spine's tag stays clear of the lamp (a guest at 1440 by 900 and 1440 by 1100, one book and all of them, hover and focus).
+
 - `--browser chrome` (default) or `webkit`. WebKit is a browser download, not a package. Put it in a folder on the SSD, once, from the repository root:
   `PLAYWRIGHT_BROWSERS_PATH="<browsers dir on the SSD>" node node_modules/playwright-core/cli.js install webkit` (it makes `webkit-2203`). Then run with
   the same `PLAYWRIGHT_BROWSERS_PATH`; without it the script stops with one line.
@@ -286,7 +290,8 @@ press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped
 `guard-reading`, `guard-cost`, `scroll-review`, `scroll-choose`), `edge`, `shots`, `bc-partial`, `bc-before`, `bc-choose`, `line-choose`,
 `line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `settings`, `errors`, `visitor`, `shelf` and `press`. (`line-choose` is the twelfth guard run. `upload-send` is
 `upload-check.mjs --upload`, which lets the upload through; it runs only when named with `--only`, and needs `LOOK_PDF`. `shelf` is
-`shelf-check.mjs --require-lamp` in Chrome.) They run in that order.
+`shelf-check.mjs --require-lamp` in Chrome.) They run in that order. In `--only`, `book` stands for
+every check that runs `book-check.mjs` (the guard and scroll runs, the `bc-*` and `line-*` checks and `slide-choose`), also mixed with other names.
 
 - **What runs together.** A check that reseeds (`shift`, `shift-pages`, the guard runs, `edge`), lets a write through (`upload-send`), reads the page frame
   by frame (`slide-choose`: it can fail falsely when frames are lost on a busy machine) or opens the file chooser (`upload`: beside other checks its

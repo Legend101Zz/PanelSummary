@@ -4,7 +4,7 @@
 //   node scripts/look/run-set.mjs [--only shots,reader,...] [--jobs 2] [--out <dir>]
 //
 //   --only   the checks to run, by name (default: all; `--only list` prints the names, "(alone)" after a check that runs alone); they run in
-//            the order of the list below
+//            the order of the list below. `book` names every check that runs book-check.mjs, alone or beside other names
 //   --jobs   how many checks that only read may run at once (1 to 8, default 2)
 //   --out    where each check's output goes, as <out>/<name>.txt (default: a new folder in the temp dir); pictures go under <out>/pictures/
 //
@@ -28,7 +28,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { endSeeds, seedFixture } from "./kit.mjs";
-import { SHIFT_PAGES, endGroup, firstFailLine, nextStep, parseJobs, readResult, seedTargetProblem, stateAfter, summarize, summaryLine } from "./lib.mjs";
+import { CHECK_GROUPS, SHIFT_PAGES, endGroup, firstFailLine, nextStep, parseJobs, readResult, seedTargetProblem, selectChecks, stateAfter, summarize, summaryLine } from "./lib.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const H = "1299c0bd0f84fc7722eeb820"; // Happy Prince
@@ -107,13 +107,14 @@ const option = (name) => {
 };
 if (option("only") === "list") {
   console.log(CHECKS.map((c) => `${c.name}${c.exclusive ? " (alone)" : ""}${c.optional ? " (only when named)" : ""}`).join("\n"));
+  console.log(Object.entries(CHECK_GROUPS).map(([name, script]) => `${name} (every check of ${script})`).join("\n"));
   process.exit(0);
 }
 const JOBS = parseJobs(option("jobs"), 2);
 if (typeof JOBS === "string") stopLine(`run-set: ${JOBS}`);
 const named = option("only") === null ? null : option("only").split(",").map((x) => x.trim()).filter(Boolean);
-if (named) for (const n of named) if (!CHECKS.some((c) => c.name === n)) stopLine(`run-set: --only knows ${CHECKS.map((c) => c.name).join(", ")}, not "${n}".`);
-const chosen = CHECKS.filter((c) => (named ? named.includes(c.name) : !c.optional));
+const { chosen, unknown } = selectChecks(CHECKS, named);
+if (unknown !== null) stopLine(`run-set: --only knows ${[...CHECKS.map((c) => c.name), ...Object.keys(CHECK_GROUPS)].join(", ")}, not "${unknown}".`);
 if (!chosen.length) stopLine("run-set: --only names no check.");
 const needsSeed = chosen.some((c) => c.seed !== "none"); // `--only press` needs no database
 if (needsSeed && !process.env.SEED_BOOKS_DIR) stopLine("run-set: set SEED_BOOKS_DIR to the folder that holds the three fixture PDFs (see README.md).");

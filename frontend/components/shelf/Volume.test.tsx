@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookStatus, EditionStatus, EditionSummary, LibraryBook } from "@/lib/api";
 import { spineColour, spineLabel, spineWidth, type SpineState } from "./spine";
-import { Volume, authorLine, surname } from "./Volume";
+import { Volume, authorLine, surname, tipShift } from "./Volume";
 
 function edition(status: EditionStatus, page_total: number, pages_accepted: number): EditionSummary {
   return { id: "e1", status, page_total, pages_accepted };
@@ -278,5 +278,34 @@ describe("the author line and the spine title", () => {
     const title = /\.title\s*\{([^}]*font-family[^}]*)\}/.exec(css)?.[1] ?? "";
     expect(title).toMatch(/overflow-wrap:\s*normal/);
     expect(title).not.toMatch(/overflow-wrap:\s*(break-word|anywhere)/);
+  });
+});
+
+describe("tipShift (the tag stays inside the stand and clear of the lamp)", () => {
+  const stand = { left: 0, right: 1000 };
+  const lamp = { left: 470, right: 530, bottom: 320 };
+  const tag = (left: number, width: number, top = 300) => ({ left, right: left + width, top });
+  it("leaves a tag that is inside the stand and nowhere near the lamp", () => {
+    expect(tipShift(tag(200, 130), stand, lamp, 265)).toBe(0);
+  });
+  it("keeps a tag clear of the stand's two ends", () => {
+    expect(tipShift(tag(0, 130), stand, lamp, 65)).toBe(34);
+    expect(tipShift(tag(900, 130), stand, lamp, 965)).toBe(-50);
+  });
+  it("moves a tag under the lamp to the side its spine is on", () => {
+    // left of the lamp: the tag ends 4 px before it. Right of it: it starts 4 px after, and 14 px more for the lift's tilt
+    expect(tipShift(tag(385, 130), stand, lamp, 450)).toBe(466 - 515);
+    expect(tipShift(tag(485, 130), stand, lamp, 550)).toBe(548 - 485);
+  });
+  it("takes the other side when the spine's side has no room", () => {
+    expect(tipShift(tag(185, 130), { left: 0, right: 330 }, { left: 200, right: 260, bottom: 320 }, 250)).toBe(196 - 315);
+    expect(tipShift(tag(40, 130), { left: 0, right: 600 }, { left: 100, right: 160, bottom: 320 }, 105)).toBe(178 - 40);
+  });
+  it("puts the tag of a spine right under the lamp before it, also when the lift has tilted the tag", () => {
+    expect(tipShift(tag(421, 130), stand, lamp, 500.4)).toBe(466 - 551);
+    expect(tipShift(tag(435, 130), stand, lamp, 500)).toBe(466 - 565);
+  });
+  it("leaves a tag on a lower row, which the lamp does not reach, over its spine", () => {
+    expect(tipShift(tag(435, 130, 700), stand, lamp, 500)).toBe(0);
   });
 });
