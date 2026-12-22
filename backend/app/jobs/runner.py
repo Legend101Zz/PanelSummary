@@ -79,18 +79,17 @@ class JobContext:
 
 async def claim_job(lane: str) -> GenerationJob | None:
     """The oldest job of a lane that this runner may work on: queued, or left running by a runner that died.
-    None also when the lane has to wait (``lanes.claimable``)."""
-    if not await claimable(lane):
-        return None
+    While the lane has to wait (``lanes.claimable``), only a job that a dead runner left behind and that its person
+    has stopped: ``execute`` ends it before any call to the worker."""
+    waits = not await claimable(lane)
     settings = get_settings()
     now = utcnow()
+    left_behind = {"status": "running", "lease_expires_at": {"$lt": now}}
+    which = {**left_behind, "cancel_requested": True} if waits else {"$or": [{"status": "queued"}, left_behind]}
     raw = await GenerationJob.get_motor_collection().find_one_and_update(
         {
             **lane_filter(lane),
-            "$or": [
-                {"status": "queued"},
-                {"status": "running", "lease_expires_at": {"$lt": now}},
-            ]
+            **which,
         },
         {
             "$set": {

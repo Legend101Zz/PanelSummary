@@ -9,7 +9,10 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 
-from helpers import run_scenario
+import pytest
+
+import test_generate_journey as journey
+from helpers import api_client, claim_next, make_user, run_scenario, sign_in
 from test_preflight import needs_mongo
 
 
@@ -259,3 +262,88 @@ def test_a_reading_is_claimed_while_every_drawing_slot_is_taken(monkeypatch, tmp
         await runs.stop()
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_waiting_lane_gives_out_only_a_stopped_job_that_was_left_behind(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import GenerationJob, utcnow
+        from app.jobs.runner import claim_job
+        from app.settings import get_settings
+
+        past, ahead = utcnow() - timedelta(minutes=1), utcnow() + timedelta(minutes=1)
+        others = [
+            await _add("free", minutes_ago=50),
+            await _add("free", minutes_ago=40, status="running", lease_expires_at=past),
+            await _add("free", minutes_ago=30, status="running", lease_expires_at=ahead, cancel_requested=True),  # its runner is alive
+        ]
+        stopped = await _add("free", minutes_ago=1, status="running", lease_expires_at=past, cancel_requested=True)
+        before = [(await GenerationJob.get(j.id)).model_dump() for j in others]
+        assert (await claim_job("free")).id == stopped.id  # making is closed
+        assert await claim_job("free") is None
+        monkeypatch.setattr(get_settings(), "making", "open")
+        await _add("owner")
+        again = await _add("free", status="running", lease_expires_at=past, cancel_requested=True)
+        assert (await claim_job("free")).id == again.id  # the owner's run is in the way
+        assert await claim_job("free") is None
+        assert [(await GenerationJob.get(j.id)).model_dump() for j in others] == before
+
+    _run(monkeypatch, tmp_path, scenario, MAKING="owner")
+
+
+@needs_mongo
+@pytest.mark.parametrize("in_the_way", ["making is closed", "the owner draws"])
+def test_stop_ends_a_free_run_that_a_dead_runner_left_behind(monkeypatch, tmp_path, in_the_way):
+    """From the press of Stop to the cancelled edition, without one call to the worker."""
+
+    async def scenario(_owner_api, worker, _book):
+        from app.documents import Edition, EditionPage, GenerationJob, utcnow
+        from app.jobs.runner import execute, fill_slots
+        from app.main import app
+        from app.settings import get_settings
+
+        member = await make_user("member")
+        pdf = tmp_path / "theirs.pdf"
+        journey._make_pdf(pdf)
+        async with api_client(app, token=await sign_in(member)) as api:
+            up = (await api.post("/upload", files={"file": ("theirs.pdf", pdf.read_bytes(), "application/pdf")})).json()
+            await execute(await claim_next())
+            worker.fail_pages.add(2)
+            edition_id = await journey._drive(api, up["book"]["id"])
+
+            # As a runner that died while it drew page 2 would leave it
+            job = await GenerationJob.find_one(GenerationJob.edition_id == edition_id)
+            assert job.lane == "free"
+            await GenerationJob.get_motor_collection().update_one(
+                {"_id": job.id},
+                {"$set": {"status": "running", "lease_owner": "gone:1", "lease_expires_at": utcnow() - timedelta(minutes=1), "finished_at": None}},
+            )
+            await Edition.get_motor_collection().update_one({"job_id": str(job.id)}, {"$set": {"status": "drawing"}})
+            await EditionPage.get_motor_collection().update_one({"edition_id": edition_id, "page_number": 2}, {"$set": {"status": "drawing"}})
+            if in_the_way == "making is closed":
+                monkeypatch.setattr(get_settings(), "making", "owner")
+            else:
+                await _add("owner", status="running", lease_expires_at=utcnow() + timedelta(minutes=5))
+
+            calls = len(worker.calls)
+            running: dict = {}
+            assert await fill_slots(running) is False  # nobody pressed Stop: it waits
+            pressed = await api.post(f"/editions/{edition_id}/cancel")
+            assert pressed.status_code == 200, pressed.text
+            assert await fill_slots(running) is True
+            assert list(running.values()) == ["free"]
+            await asyncio.wait_for(asyncio.gather(*running), 5)  # far less than a heartbeat: the slot is free at once
+
+            assert len(worker.calls) == calls
+            assert await _status(job) == "cancelled"
+            edition = (await api.get(f"/editions/{edition_id}")).json()
+            assert edition["status"] == "cancelled"
+            assert [p["status"] for p in edition["pages"]] == ["accepted", "pending"]
+
+            monkeypatch.setattr(get_settings(), "making", "open")
+            resumed = await api.post(f"/editions/{edition_id}/resume")
+            assert resumed.status_code == 200, resumed.text
+            new = await GenerationJob.find_one(GenerationJob.edition_id == edition_id, GenerationJob.status == "queued")
+            assert new.id != job.id and new.lane == "free"
+
+    journey._run(tmp_path, monkeypatch, scenario, MAKING="open")
