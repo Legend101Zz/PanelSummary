@@ -64,6 +64,9 @@ class LibraryBook(Document):
     status: BookStatus = "uploaded"
     error: Optional[str] = None
     page_count: int = 0
+    # The pages of a PDF that was not read, or could not be, counted once for its page pictures. Not ``page_count``:
+    # that one is shown.
+    counted_pages: Optional[int] = None
     word_count: int = 0
     section_count: int = 0
     parser: str = ""

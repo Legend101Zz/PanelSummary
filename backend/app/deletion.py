@@ -122,10 +122,11 @@ async def _delete_dependents(book_id: str, known_edition_ids: list[str] | None =
 async def delete_book(book: LibraryBook) -> None:
     """Remove the book and all that hangs on it. The PDF file goes before the book row, and the row last, so a deletion
     that stops half way leaves the book (with its file or without) to delete again, never a file without its book. After
-    the row the file is looked at once more: an upload may have written it back meanwhile. The jobs go first: a running job then loses its lease and stops. A job
-    that ends while this runs can still write a row after the first pass (its own guard sees the book until the row
-    is gone), so the dependent rows are deleted once more after the book row, for the editions the first pass found
-    as well (their rows are gone by then, but a running job's late pages and artifacts still name them)."""
+    the row the file is looked at once more: an upload may have written it back meanwhile. The jobs go first: a running
+    job then loses its lease and stops. A job that ends while this runs can still write a row after the first pass (its
+    own guard sees the book until the row is gone), so the dependent rows are deleted once more after the book row, for
+    the editions the first pass found as well (their rows are gone by then, but a running job's late pages and artifacts
+    still name them)."""
     book_id = str(book.id)
     await stop_jobs(book)
     edition_ids = await _delete_dependents(book_id)

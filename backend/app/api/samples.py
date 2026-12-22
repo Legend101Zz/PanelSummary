@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app import access, samples
 from app.access import current_user
@@ -14,6 +14,7 @@ from app.pdf_pages import draw_page, kept_picture, picture_name
 from app.pdf_process import PAGE_LIMIT_S, in_pdf_process
 from app.settings import get_settings
 from app.sources.pdf_source import MAX_PAGES
+from app.turns import own_turn
 from app.uploads import keep_free
 
 router = APIRouter()
@@ -50,7 +51,7 @@ async def sample_preview(sample_id: str) -> dict:
 
 
 @router.get("/samples/{sample_id}/pdf/page/{page_num}")
-async def sample_pdf_page(sample_id: str, page_num: int) -> Response:
+async def sample_pdf_page(sample_id: str, page_num: int, request: Request) -> Response:
     """One PDF page of the sample as a PNG, for the landing proof before the sample is installed. It is kept once it is
     drawn: the landing page does not wait behind somebody's PDF."""
     info = samples.sample_info(sample_id)
@@ -61,7 +62,8 @@ async def sample_pdf_page(sample_id: str, page_num: int) -> Response:
         png = await asyncio.to_thread(kept_picture, cache)
         if png is None:
             pdf = info.directory / info.pdf
-            png = await in_pdf_process(draw_page, pdf, cache, page_num, keep_free(), limit_s=PAGE_LIMIT_S)
+            async with own_turn(None, request):  # whoever asks: the route is open, and does not look
+                png = await in_pdf_process(draw_page, pdf, cache, page_num, keep_free(), limit_s=PAGE_LIMIT_S)
     if png is None:
         raise HTTPException(status_code=404, detail="No such sample page")
     return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
