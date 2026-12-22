@@ -73,11 +73,18 @@ describe("deleteError", () => {
     expect(deleteError(new ApiError("The owner account can't be deleted here.", 409))).toBe("The owner account can't be deleted here.");
     expect(deleteError(new ApiError("Type your handle to confirm.", 422))).toBe("Type your handle to confirm.");
   });
-  it("does not say it failed when no answer came (the time limit passed, or the line dropped): the account may be gone", () => {
-    expect(deleteError(new ApiError("Can't reach PanelSummary. Try again in a minute.", 0))).toBe("We could not tell whether your account was deleted. Load this page again to see.");
+  it("does not say it failed when the account may be gone: no answer (the time limit, a dropped line) or an error of 500 or more", () => {
+    for (const e of [
+      new ApiError("Can't reach PanelSummary. Try again in a minute.", 0),
+      new ApiError("The server answered 500", 500),
+      new ApiError("The server answered 502", 502),
+      new ApiError("The server answered 504", 504),
+    ]) {
+      expect(deleteError(e), String(e.status)).toBe("We could not tell whether your account was deleted. Load this page again to see.");
+    }
   });
   it("is one plain sentence for anything else", () => {
-    for (const e of [new ApiError("The server answered 409", 409), new ApiError("The server answered 500", 500), new Error("x"), "nope"]) {
+    for (const e of [new ApiError("The server answered 409", 409), new ApiError("Sign in first.", 401), new ApiError("Not Found", 404), new ApiError("Too many requests", 429), new Error("x"), "nope"]) {
       expect(deleteError(e)).toBe("Deleting did not work. Try again.");
     }
   });

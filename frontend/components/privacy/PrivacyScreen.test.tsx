@@ -91,7 +91,7 @@ describe("the Privacy page says what stays after an account is deleted", () => {
   });
 
   it("says where the first handle comes from", () => {
-    expect(section("google")[1]).toContain("next to the manga you make. Your first handle is made from your name, and you can change it in Settings. The site does not show your photo.");
+    expect(section("google")[1]).toContain("next to the manga you make. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo.");
   });
 
   it("does not say the Google id is only used to sign in and to know whose books are whose: the free-page code is made from it", () => {
@@ -102,7 +102,7 @@ describe("the Privacy page says what stays after an account is deleted", () => {
 
   it("names the upload count among what is kept, and how long the account stays", () => {
     expect(section("keep")[0]).toBe(
-      "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; a free-page counter that nothing uses yet; the day you last added a book and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
+      "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; a count of the free pages you used, which is zero for everyone for now; the day you last added a book and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
     );
   });
 });

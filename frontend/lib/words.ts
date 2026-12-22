@@ -842,9 +842,9 @@ export const ACCOUNT = {
   deleteCancel: "Cancel",
   deleteConfirm: "Delete my account",
   deleteBusy: "Deleting",
-  /** The server did not delete: any reason that is not a sentence it gave. */
+  /** Below 500 (or an error that is no answer of the server's) with no sentence of its own to show. */
   deleteFailed: "Deleting did not work. Try again.",
-  /** No answer came (the time limit passed, or the line dropped): the server may have deleted the account. */
+  /** No answer came (the time limit passed, the line dropped) or an error of 500 or more (a proxy, a failure part way): the account may be deleted. */
   deleteUnclear: "We could not tell whether your account was deleted. Load this page again to see.",
   ownerOnly: "For now only the owner of this site can sign in.",
   notSetUp: "Sign-in is not set up on this server.",
@@ -952,7 +952,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "We ask Google only for your basic profile and email address: not your contacts, not your Drive, not your Gmail. From Google's answer we keep four things: your name, email address, profile photo address and Google account id.",
       ],
       [
-        "We use them only to sign you in, to show you your account, to know who owns which books and who runs the site, and so that deleting an account does not bring back free pages. Other people see only your handle, next to the manga you make. Your first handle is made from your name, and you can change it in Settings. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
+        "We use them only to sign you in, to show you your account, to know who owns which books and who runs the site, and so that deleting an account does not bring back free pages. Other people see only your handle, next to the manga you make. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
       ],
       [
         "PanelSummary's use of information received from Google APIs adheres to the ",
@@ -966,7 +966,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "What we keep about you",
     paragraphs: [
       [
-        "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; a free-page counter that nothing uses yet; the day you last added a book and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
+        "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; a count of the free pages you used, which is zero for everyone for now; the day you last added a book and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
       ],
       [
         "Your sessions, one for each browser you sign in on. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself.",
