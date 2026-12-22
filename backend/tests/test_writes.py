@@ -47,13 +47,36 @@ def test_write_fields_updates_and_never_inserts(monkeypatch, tmp_path):
     _run(monkeypatch, tmp_path, scenario)
 
 
+# The keywords of Beanie's ``Document.replace``. It takes no positional argument here, while ``str.replace``,
+# ``os.replace`` and ``datetime.replace`` take positional ones or keywords of their own (``tzinfo=``).
+_REPLACE_KEYWORDS = {"ignore_revision", "session", "bulk_writer", "link_rule", "skip_actions"}
+
+
+def _whole_document_writes(source: str) -> list[int]:
+    """The lines that write a whole document: ``.save()``, ``.save_changes()`` or a document's ``.replace()``."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        replaces = node.func.attr == "replace" and not node.args and all(k.arg in _REPLACE_KEYWORDS for k in node.keywords)
+        if node.func.attr in ("save", "save_changes") or replaces:
+            found.append(node.lineno)
+    return sorted(found)
+
+
+def test_the_check_for_whole_document_writes_sees_them_and_nothing_else():
+    writes = "book.save()\nbook.save_changes()\nbook.replace()\nbook.replace(session=s)\n"
+    others = "title.replace('_', ' ')\nos.replace(part, path)\nwhen.replace(tzinfo=timezone.utc)\npart.replace(path)\n"
+    assert _whole_document_writes(writes + others) == [1, 2, 3, 4]
+
+
 def test_no_route_or_job_saves_a_whole_document():
-    """``save()`` is an upsert. (``app/samples.py`` is outside: it writes only the site owner's own sample.)"""
+    """``save()`` is an upsert, and ``replace()`` and ``save_changes()`` write a row somebody may have deleted.
+    (``app/samples.py`` is outside: it writes only the site owner's own sample.)"""
     calls = [
-        f"{path.relative_to(APP)}:{node.lineno}"
+        f"{path.relative_to(APP)}:{line}"
         for path in sorted([*(APP / "api").glob("*.py"), *(APP / "jobs").glob("*.py")])
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "save"
+        for line in _whole_document_writes(path.read_text(encoding="utf-8"))
     ]
     assert calls == []
 

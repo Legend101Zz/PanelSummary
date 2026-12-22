@@ -37,7 +37,7 @@ async def stop_jobs(book: LibraryBook) -> None:
     await jobs.update_many({"book_id": book_id, "status": "queued"}, {"$set": {"status": "cancelled", "finished_at": utcnow()}})
 
 
-async def _remove_pdf_if_unused(book: LibraryBook) -> None:
+async def remove_pdf_if_unused(book: LibraryBook) -> None:
     """The file is shared by every book with the same PDF: it goes only when no other book row has that hash (or
     that path), and only when it is a file of our own PDF folder."""
     others = await LibraryBook.get_motor_collection().count_documents(
@@ -81,7 +81,7 @@ async def delete_book(book: LibraryBook) -> None:
     shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
     await LibraryBook.get_motor_collection().delete_one({"_id": book.id})
     await _delete_dependents(book_id, edition_ids)
-    await _remove_pdf_if_unused(book)
+    await remove_pdf_if_unused(book)
 
 
 async def _exists(model, object_id: str | None) -> bool:

@@ -271,6 +271,8 @@ class User(Document):
     default_visibility: Literal["public", "private"] = "public"
     welcomed: bool = False
     free_pages_used: int = 0
+    upload_day: Optional[str] = None  # the UTC day (YYYY-MM-DD) that uploads_that_day counts
+    uploads_that_day: int = 0
     created_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
