@@ -5,8 +5,8 @@ import { useEffect } from "react";
 import { usePoll } from "@/lib/hooks";
 import { useCanMake, useMe } from "@/lib/me";
 import { useSignIn } from "@/components/account/SignInProvider";
-import { ArrowLeftIcon, BookIcon, Button, ChapterLabel, FileIcon, PagesIcon, PersonIcon, UploadIcon } from "@/components/ui";
-import { ADD_BOOK_LEDE, SIGN_IN, VISITOR, WHAT_HAPPENS_NEXT, shelfButton, whatWorks, type LimitValues, type WorksIcon } from "@/lib/words";
+import { ArrowLeftIcon, BookIcon, Button, ChapterLabel, FileIcon, PagesIcon, PersonIcon, Skeleton, UploadIcon } from "@/components/ui";
+import { ADD_BOOK_LEDE, LOADING, SIGN_IN, VISITOR, WHAT_HAPPENS_NEXT, shelfButton, whatWorks, type LimitValues, type WorksIcon } from "@/lib/words";
 import { MakeSoon } from "./MakeSoon";
 import { OfflineGate } from "./OfflineGate";
 import { UploadPanel } from "./UploadPanel";
@@ -19,7 +19,7 @@ const WORKS_ICON: Record<WorksIcon, typeof FileIcon> = { file: FileIcon, book: B
 
 /**
  * /upload. Only the person who can make manga gets the upload screen (makeView): a guest where anyone may sign in gets the
- * sign-in dialog over one line, anyone else gets "Making your own manga opens soon". While we are still asking who this is, nothing.
+ * sign-in dialog over one line, anyone else gets "Making your own manga opens soon". While we are still asking who this is, a hidden skeleton.
  * If the server did not answer, the page title, the offline band and a way to ask again (no making control: we do not know who this is).
  */
 export function AddBookScreen() {
@@ -30,7 +30,28 @@ export function AddBookScreen() {
   if (view === "soon") return <MakeSoon />;
   // the server did not answer: the band and a way to ask again, with no making control (we do not know who this is)
   if (me.status === "offline") return <UploadOffline refresh={me.refresh} />;
-  return <main id="main" aria-busy="true" />;
+  return <UploadSkeleton />;
+}
+
+/**
+ * /upload while we ask who this is: one "Loading" line for a screen reader and a hidden box of skeleton blocks (a title and a line; for the
+ * maker's view also a gap and a drop-zone block). The stylesheet sizes the box for the view this browser last saw (guest, member or maker), so the page holds the
+ * right height. That is space only: no control, no word of the page, and nothing here comes from the remembered view.
+ */
+function UploadSkeleton() {
+  return (
+    <main id="main" aria-busy="true" data-skeleton="upload">
+      <p role="status" className="sr-only">
+        {LOADING}
+      </p>
+      <div className={styles.skelBox} aria-hidden="true">
+        <div className={styles.skelGap} aria-hidden="true" />
+        <Skeleton shape="block" className={styles.skelTitle} />
+        <Skeleton shape="block" className={styles.skelLine} />
+        <Skeleton shape="block" className={styles.skelZone} />
+      </div>
+    </main>
+  );
 }
 
 /** /upload while the server does not answer: the offline band, "Try again" asking `me` again, and the same ask every few seconds until it answers. */

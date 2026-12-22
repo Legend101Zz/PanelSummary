@@ -41,6 +41,7 @@ import {
 } from "@/lib/words";
 import { AccountPanel } from "./AccountPanel";
 import { PrivacyPanel } from "./PrivacyPanel";
+import { SettingsSkeleton } from "./SettingsSkeleton";
 import { Saved } from "./Saved";
 import { shownChapters, showsServerFacts } from "./chapters";
 import type { SettingsChapterId } from "./chapters";
@@ -283,6 +284,10 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
       </>
     ),
   };
+
+  // With accounts on, the chapters depend on who this is: wait for the answer, then draw the right ones at once (no chapter arrives late and
+  // pushes the rest down). Offline is an answer: the guest's chapters, with the band. With accounts off nobody is asked.
+  if (features.accounts && me.status === "loading") return <SettingsSkeleton />;
 
   return (
     <main id="main" className={styles.main}>

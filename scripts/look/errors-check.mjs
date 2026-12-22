@@ -3,7 +3,7 @@
 // Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (screenshots; default the temp dir).
 //
 // At 1440x900, 390x844 and 390x664, light and dark (a fresh browser context each), it opens and checks:
-//   1. /nope, the 404: HTTP status 404, one h1 "This page is not here.", exactly one orange control and it is a link to /, the
+//   1. /nope, the 404, read once the app knows who this is (its button is the person's): HTTP status 404, one h1 "This page is not here.", exactly one orange control and it is a link to /, the
 //      shell around it (rail on a desktop, tab bar on a phone), no sideways scroll, targets of 44 px, text of 14 px and more
 //      (sentences 16 px and more), the focus ring (3 px solid, offset 3 px), the starburst inside the screen, no console errors.
 //   2. /books/000000000000000000000000, a book that does not exist: the not-found state of the book page, in the same look.
@@ -11,14 +11,17 @@
 //      is answered with the real response whose "sections" is a number, so the page throws while it renders and Next shows its
 //      error boundary. One h1 "Something broke on this page.", one orange button "Reload", a link to /, the error id line.
 //   4. the loading views, with the API responses HELD in the script (every GET to the API waits until the script lets it go;
-//      nothing is aborted): the shelf and the book page. And /upload and /settings: their loading view is the neutral skeleton of
-//      the app group (app/(app)/loading.tsx), which Next shows only while the SERVER is still working on the page. These pages
-//      render at once, so a browser cannot hold them: the script looks for the skeleton in the first moments of a load and, when
-//      the server was too quick, says so ("info ... not seen") instead of failing. To look at it, slow the two pages down for a
-//      while (a temporary `await new Promise((r) => setTimeout(r, 6000))` at the top of their page.tsx, NOT committed) and run
+//      nothing is aborted): the shelf, the book page and /settings. For /settings the held answer is /auth/me: the case waits for
+//      main[data-skeleton="settings"] (never for the app's neutral loading screen, which shows first under LOOK_SLOW_PAGES=1 and has no
+//      heading), measures the contents strip and the first chapter in it, lets the answer go, waits for section#reading, measures the same two
+//      in the real page, and fails when either moved or changed height by more than 24 px or when the skeleton does not cover the first screen.
+//      And /upload: its loading view is the neutral skeleton of the app group (app/(app)/loading.tsx), which Next shows only while the SERVER
+//      is still working on the page. That page renders at once, so a browser cannot hold it: the script looks for the skeleton in the first
+//      moments of a load and, when the server was too quick, says so ("info ... not seen") instead of failing. To look at it, slow the page
+//      down for a while (a temporary `await new Promise((r) => setTimeout(r, 6000))` at the top of its page.tsx, NOT committed) and run
 //      with LOOK_SLOW_PAGES=1: then a missing skeleton fails the run. Each loading view: exactly one role="status" with words,
-//      main[aria-busy], no heading "My shelf" on /upload and /settings, no link or button inside the skeleton (the shelf keeps the
-//      real "Add a book" link of its frame), every skeleton block hidden from assistive technology, a running sheen (and none with
+//      main[aria-busy], no heading and no "My shelf" on the shelf and /upload, and on /settings the one h1 "Settings" (its skeleton keeps the page title and nothing that depends on the person), no link or button inside any skeleton (the shelf's
+//      frame holds the room of "Add a book" and of the heading, hidden: a returning link or the words fail the run), every skeleton block hidden from assistive technology, a running sheen (and none with
 //      reduced motion: the pseudo-element is gone and no animation runs on a block). Then the held page is let go and the layout
 //      jump is measured: the top of the first heading, link, button or block, before and after, and the height of the page.
 //
@@ -33,6 +36,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { errorBlock } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -106,9 +110,11 @@ async function openContext(w, h, { scheme, reduced = "no-preference" }) {
     return route.continue();
   });
   await signInAs(ctx, "owner");
+  // the owner is a returning visitor: the browser remembers the maker's view, so the loading views are sized for it (as shift-check.mjs does)
   await ctx.addInitScript((t) => {
     try {
       localStorage.setItem("ps-theme", t);
+      localStorage.setItem("ps-view", "maker");
     } catch {}
   }, scheme);
   const page = await ctx.newPage();
@@ -225,7 +231,7 @@ async function checkState(page, errors, tag, theme, w, expect, file) {
   }
   const ring = await focusRing(page, "main a[class*='primary'], main button[class*='primary']");
   check(ring.match && ring.width === "3px" && ring.style === "solid" && ring.offset === "3px" && ring.color === FOCUS[theme], `${tag}: the focus ring of the orange control is 3 px solid, offset 3 px, the focus colour (${ring.width} ${ring.style} ${ring.offset} ${ring.color})`);
-  check(errors.length === 0, `${tag}: no console errors${errors.length ? " (" + errors.slice(0, 2).join(" / ") + ")" : ""}`);
+  check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
   return m;
 }
 
@@ -241,6 +247,10 @@ for (const theme of ["light", "dark"]) {
       const resp = await page.goto(`${WEB}/nope`, { waitUntil: "load", timeout: 60000 });
       check(resp?.status() === 404, `${tag}: HTTP status 404 (${resp?.status()})`);
       await page.waitForSelector("h1", { timeout: 20000 });
+      // the page's words and its one button depend on who this is ("Go to my shelf" is the maker's): read it only once the app knows.
+      // Until /auth/me has answered, the rail holds the room of its foot (data-reserve="foot"; in the page at every width)
+      const known = await page.waitForFunction(() => !!document.querySelector("aside") && !document.querySelector('[data-reserve="foot"]'), null, { timeout: 20000 }).then(() => true, () => false);
+      check(known, `${tag}: the app knew who this is before the page was read (the rail's foot room went)`);
       await checkState(page, errors, tag, theme, w, { h1: "This page is not here.", lead: "The link may be old, or the manga was made private or deleted.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `404-${size}`);
       await ctx.close();
     }
@@ -312,6 +322,8 @@ function layout(page) {
         // the speed lines and other decoration are hidden and wider than the screen; a skeleton block is a real box
         return r.width > 0 && r.height > 0 && r.width <= innerWidth;
       })
+      // the speed lines behind the book's volume (in the skeleton and in the page) are decoration, not a block
+      .filter((el) => !/burst/i.test(typeof el.className === "string" ? el.className : ""))
       // the back link of the book page is 44 px tall; its skeleton is a line in the middle of a 44 px box: the box is what stands for the link
       .map((el) => ({ el, r: (el.closest('[class*="skBack"]') ?? el).getBoundingClientRect() }))
       .sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left);
@@ -364,14 +376,39 @@ function measureLoading(page) {
 
 const jumps = [];
 
+/** The most the contents strip or the first chapter may move, or change in height, when the real Settings page takes the skeleton's place. */
+const PART_JUMP = 24;
+
+/**
+ * Where Settings keeps its contents strip and its first chapter, in the skeleton and in the real page (the maker's view here). `kind` says
+ * which of the two the script is looking at, so a case that measured the same thing twice cannot pass.
+ */
+const settingsParts = (page) =>
+  page.evaluate(() => {
+    const box = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { top: Math.round((r.top + scrollY) * 10) / 10, h: Math.round(r.height * 10) / 10 };
+    };
+    const skeleton = document.querySelector('main#main[data-skeleton="settings"]');
+    const kind = skeleton ? "skeleton" : document.querySelector("section#reading") ? "page" : "neither";
+    return {
+      kind,
+      strip: box(skeleton ? skeleton.querySelector("[data-skeleton-strip] > span") : document.querySelector('nav[aria-label="Contents"] ol')),
+      chapter: box(skeleton ? skeleton.querySelector('[data-skeleton-chapter="reading"]') : document.querySelector("section#reading")),
+      docH: document.documentElement.scrollHeight,
+      vh: innerHeight,
+    };
+  });
+
 /** One loading view: `show` puts the page in its loading state (and returns), `done` waits until the real screen is there. */
-async function loadingCase({ name, w, h, theme, reduced, show, done, expectH1, allowLinks, optional = false }) {
+async function loadingCase({ name, w, h, theme, reduced, show, done, expectH1, allowLinks, optional = false, busySelector = 'main#main[aria-busy="true"]', parts = null }) {
   const tag = `loading ${name} ${w}x${h} ${theme}${reduced ? " reduced" : ""}`;
   const { ctx, page, errors, hold } = await openContext(w, h, { scheme: theme, reduced: reduced ? "reduce" : "no-preference" });
   try {
     await show(page, hold);
     try {
-      await page.waitForSelector('main#main[aria-busy="true"]', { timeout: optional && !SLOW ? 4000 : 20000 });
+      await page.waitForSelector(busySelector, { timeout: optional && !SLOW ? 4000 : 20000 });
     } catch (e) {
       if (optional && !SLOW) {
         info(`${tag}: the loading view was not seen (the server answered at once; see the header to slow the page down)`);
@@ -383,6 +420,7 @@ async function loadingCase({ name, w, h, theme, reduced, show, done, expectH1, a
     await page.waitForTimeout(250);
     const m = await measureLoading(page);
     const before = await layout(page);
+    const partsBefore = parts ? await parts(page) : null;
     if (optional && !SLOW && !(m.busy && before.busy)) {
       // the quick server swapped the real screen in between the two reads: there is nothing steady to look at
       info(`${tag}: the loading view was not seen (the server answered at once; see the header to slow the page down)`);
@@ -414,14 +452,27 @@ async function loadingCase({ name, w, h, theme, reduced, show, done, expectH1, a
       await page.waitForTimeout(500);
       await hideDev(page);
       const after = await layout(page);
+      const partsAfter = parts ? await parts(page) : null;
       await page.screenshot({ path: `${OUT}loaded-${name}-${w}x${h}-${theme}.png` });
       const dTop = after.firstTop - before.firstTop;
       const dLeft = after.firstLeft - before.firstLeft;
       jumps.push({ name, size: `${w}x${h}`, theme, before, after, dTop, dLeft });
       check(!before.busy || !after.busy, `${tag}: the real screen arrived`);
+      if (parts) {
+        check(partsBefore.kind === "skeleton" && partsAfter.kind === "page", `${tag}: the skeleton was measured, then the real chapters (${partsBefore.kind} -> ${partsAfter.kind})`);
+        const d = (a, b) => (a === null || b === null ? Infinity : Math.round(Math.abs(a - b) * 10) / 10);
+        for (const [what, a, b] of [
+          ["the contents strip's top", partsBefore.strip?.top ?? null, partsAfter.strip?.top ?? null],
+          ["the contents strip's height", partsBefore.strip?.h ?? null, partsAfter.strip?.h ?? null],
+          ["the first chapter's top", partsBefore.chapter?.top ?? null, partsAfter.chapter?.top ?? null],
+          ["the first chapter's height", partsBefore.chapter?.h ?? null, partsAfter.chapter?.h ?? null],
+        ]) check(d(a, b) <= PART_JUMP, `${tag}: ${what} moves ${PART_JUMP} px or less when the real page arrives (${a} -> ${b})`);
+        // the page is taller once its chapters are there: the skeleton must cover the first screen (no blank band under it), and never be taller than the page
+        check(partsBefore.docH >= Math.min(partsBefore.vh, partsAfter.docH) - PART_JUMP && partsBefore.docH <= partsAfter.docH + PART_JUMP, `${tag}: the skeleton page (${partsBefore.docH} px) covers the first screen (${partsBefore.vh} px) and is not taller than the real page (${partsAfter.docH} px)`);
+      }
       info(`${tag}: layout jump: first block "${before.firstText}" top ${Math.round(before.firstTop)} -> "${after.firstText}" ${Math.round(after.firstTop)} (${dTop >= 0 ? "+" : ""}${Math.round(dTop)} px), left ${Math.round(before.firstLeft)} -> ${Math.round(after.firstLeft)}; main top ${Math.round(before.mainTop)} -> ${Math.round(after.mainTop)}, main width ${Math.round(before.mainWidth)} -> ${Math.round(after.mainWidth)}; page height ${before.pageHeight} -> ${after.pageHeight}`);
     }
-    check(errors.length === 0, `${tag}: no console errors${errors.length ? " (" + errors.slice(0, 2).join(" / ") + ")" : ""}`);
+    check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
   } catch (e) {
     fail(`${tag}: ${String(e).slice(0, 300)}`);
   } finally {
@@ -443,7 +494,7 @@ for (const theme of ["light", "dark"]) {
     const reducedAlso = theme === "light" && w !== 390 ? [false, true] : theme === "light" ? [false, true] : [false];
     for (const reduced of reducedAlso) {
       await loadingCase({
-        name: "shelf", w, h, theme, reduced, expectH1: "My shelf", allowLinks: ["A /upload"],
+        name: "shelf", w, h, theme, reduced, expectH1: null,
         show: async (page, hold) => {
           hold.start({ api: true });
           await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded", timeout: 60000 });
@@ -459,7 +510,18 @@ for (const theme of ["light", "dark"]) {
         done: async (page) => page.waitForSelector("main[data-state]", { timeout: 25000 }),
       });
       await loadingCase({ name: "upload", w, h, theme, reduced, expectH1: null, optional: true, show: loadPage("/upload"), done: untilHeading("Add a book") });
-      await loadingCase({ name: "settings", w, h, theme, reduced, expectH1: null, optional: true, show: loadPage("/settings"), done: untilHeading("Settings") });
+      // /auth/me is held (as the shelf and the book hold their data), so the client skeleton is always there to be seen; only the Settings skeleton
+      // counts (with LOOK_SLOW_PAGES=1 the app's neutral loading screen shows first, has no heading, and is waited out). Done is a real chapter.
+      await loadingCase({
+        name: "settings", w, h, theme, reduced, expectH1: "Settings",
+        busySelector: 'main#main[aria-busy="true"][data-skeleton="settings"]',
+        parts: settingsParts,
+        show: async (page, hold) => {
+          hold.start({ api: true });
+          await page.goto(`${WEB}/settings`, { waitUntil: "domcontentloaded", timeout: 60000 });
+        },
+        done: async (page) => page.waitForSelector("section#reading", { timeout: 25000 }),
+      });
     }
   }
 }
@@ -468,7 +530,7 @@ for (const theme of ["light", "dark"]) {
 for (const name of ["shelf", "book", "upload", "settings"]) {
   const mine = jumps.filter((j) => j.name === name);
   if (!mine.length) {
-    if (SLOW || name === "shelf" || name === "book") fail(`layout jump ${name}: not measured`);
+    if (SLOW || name === "shelf" || name === "book" || name === "settings") fail(`layout jump ${name}: not measured`);
     else info(`layout jump ${name}: not measured (its loading view was not seen)`);
     continue;
   }

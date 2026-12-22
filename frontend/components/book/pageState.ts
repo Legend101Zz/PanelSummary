@@ -43,6 +43,42 @@ export function bookPageState(book: Pick<BookDetail, "status">, edition: Edition
   }
 }
 
+/**
+ * The book page draws its top once, when both the book and its editions have answered: until then it shows the skeleton, so the badge,
+ * the state and the buttons never arrive one after another. An editions list that failed or never answers does not count as answered
+ * (the page would show the book with no edition, and with it "Generate manga" on a book that may already have a manga): see bookGate.
+ * Only an answer, even an empty one, makes the page ready.
+ */
+export function bookReady(book: BookDetail | null, editionsLoaded: boolean): boolean {
+  return book !== null && editionsLoaded;
+}
+
+/** How long the book page waits for the editions (the book is there) before it says the book could not be loaded, with Try again. */
+export const EDITIONS_STALL_MS = 15000;
+
+/**
+ * What the page shows: the skeleton while it waits, the page when bookReady, and, when the book is there but the editions list has not
+ * answered for EDITIONS_STALL_MS (`stalled`) or its request failed (`failed`), a message with Try again, never a skeleton for ever and never
+ * a paid button on a book whose editions are not known. A book that did not come has its
+ * own error (not found, offline), so a stall only counts once there is a book.
+ */
+export function bookGate(book: BookDetail | null, editionsLoaded: boolean, stalled: boolean, failed = false): "waiting" | "ready" | "stalled" {
+  if (bookReady(book, editionsLoaded)) return "ready";
+  return book !== null && (stalled || failed) ? "stalled" : "waiting";
+}
+
+/** How long the page waits for the parts of the book (the list of its parts and Continue) before it draws without them. */
+export const PARTS_WAIT_MS = 4000;
+
+/**
+ * The parts of the book grow the top (the parts list, Continue), so a book with an edition waits for them with the book and its
+ * editions. A request that failed counts as answered (`answered`, set by the caller), and one that stays silent stops holding the page
+ * after PARTS_WAIT_MS (`waitedOut`): the page then draws without them, as it did before.
+ */
+export function partsReady(o: { hasEdition: boolean; answered: boolean; waitedOut: boolean }): boolean {
+  return !o.hasEdition || o.answered || o.waitedOut;
+}
+
 export type BadgeTone = "plain" | "sky" | "sun" | "warn" | "ink";
 
 /**

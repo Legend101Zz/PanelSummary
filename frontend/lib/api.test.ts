@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, getMe, listBooks, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
+import { API_URL, deleteAccount, getMe, listBooks, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -71,5 +71,34 @@ describe("signInUrl", () => {
     expect(signInUrl("/books/a?x=1")).toBe(`${API_URL}/auth/google/start?next=%2Fbooks%2Fa%3Fx%3D1`);
     expect(signInUrl("/")).toBe(`${API_URL}/auth/google/start?next=%2F`);
     expect(signInUrl("/books/a?x=1").startsWith(`${API_URL}/auth/google/start?next=`)).toBe(true);
+  });
+});
+
+describe("leaving forgets the remembered view", () => {
+  const memory = () => {
+    const data: Record<string, string> = { "ps-view": "member" };
+    return { data, getItem: (k: string) => data[k] ?? null, setItem: (k: string, v: string) => void (data[k] = v), removeItem: (k: string) => void delete data[k] };
+  };
+
+  it("signOut clears the key once the server says yes, and keeps it on a failure", async () => {
+    const store = memory();
+    vi.stubGlobal("localStorage", store);
+    vi.stubGlobal("fetch", vi.fn(async () => answer({ detail: "boom" }, 500)));
+    await expect(signOut()).rejects.toBeTruthy();
+    expect(store.data["ps-view"]).toBe("member");
+    vi.stubGlobal("fetch", vi.fn(async () => answer({ ok: true })));
+    await signOut();
+    expect("ps-view" in store.data).toBe(false);
+  });
+
+  it("deleteAccount clears the key once the server says yes, and keeps it on a failure", async () => {
+    const store = memory();
+    vi.stubGlobal("localStorage", store);
+    vi.stubGlobal("fetch", vi.fn(async () => answer({ detail: "boom" }, 500)));
+    await expect(deleteAccount("sample")).rejects.toBeTruthy();
+    expect(store.data["ps-view"]).toBe("member");
+    vi.stubGlobal("fetch", vi.fn(async () => answer({ ok: true })));
+    await deleteAccount("sample");
+    expect("ps-view" in store.data).toBe(false);
   });
 });

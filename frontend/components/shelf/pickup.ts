@@ -2,9 +2,9 @@
  * Picking a volume up off the shelf (design notes shell-and-shelf.md B7, B9, B10): the timings, the flight path of the cover,
  * what the picked-up volume offers and the line that says where it stands. Pure: no DOM, no React.
  */
-import { ApiError } from "@/lib/api";
 import { actionErrorText } from "@/components/book/bookLogic";
-import { VISITOR, readButton, stageLine } from "@/lib/words";
+import { classifyFailure } from "@/components/book/startCheck";
+import { RESUME_UNSURE, VISITOR, readButton, stageLine } from "@/lib/words";
 import { finishedShort, gettingReady, spineColour, spineState, type ShelfBook, type SpineColour } from "./spine";
 import { bookView } from "./views";
 
@@ -333,7 +333,8 @@ export function coverColour(book: ShelfBook): SpineColour | "blank" {
 
 /**
  * Resume drawing: resumeEdition, then the book page. Returns null when it went, or the words for a Notice when it did not
- * (the dialog stays). It starts a paid run: never press it while checking.
+ * (the dialog stays): a refusal keeps the server's sentence; no clear answer (no server, a time-out, a server error) may still have
+ * resumed the run, so it says only that we could not confirm it. It starts a paid run: never press it while checking.
  */
 export async function resumeAndOpen(
   book: ShelfBook,
@@ -344,8 +345,8 @@ export async function resumeAndOpen(
   try {
     await deps.resume(editionId);
   } catch (e) {
-    const reason = e instanceof Error ? e.message : "";
-    return actionErrorText("resume", reason, e instanceof ApiError ? e.status : null);
+    const failure = classifyFailure(e);
+    return failure.kind === "refused" ? actionErrorText("resume", failure.reason, failure.status) : RESUME_UNSURE;
   }
   deps.go(`/books/${book.id}`);
   return null;

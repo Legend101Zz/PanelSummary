@@ -6,7 +6,7 @@ import { ApiError, getEdition, isActive, listBooks, type LibraryBook } from "@/l
 import { usePoll } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
 import { Button, Notice, Skeleton, UploadIcon, cx } from "@/components/ui";
-import { SHELF_LOAD_ERROR, VISITOR, limitsSentence, shelfIntro, type LimitValues } from "@/lib/words";
+import { SHELF_LOAD_ERROR, VISITOR, limitsSentence, shelfIntro, shelfLabel, type LimitValues } from "@/lib/words";
 import { FirstRun } from "./FirstRun";
 import { OfflineGate } from "./OfflineGate";
 import { usePickUp } from "./PickedVolume";
@@ -279,7 +279,14 @@ function ShelfHead({ volumes, limits, loading = false, canAdd = true }: { volume
   const known = !loading && volumes !== null;
   return (
     <header className={styles.head}>
-      <h1 className={styles.h1}>My shelf</h1>
+      {loading ? (
+        // no heading words before /auth/me has answered ("My shelf" is the maker's): the heading's line is held, hidden from assistive technology
+        <span aria-hidden="true" className={styles.h1} data-reserve="title">
+          {"\u00a0"}
+        </span>
+      ) : (
+        <h1 className={styles.h1}>{shelfLabel(canAdd)}</h1>
+      )}
       {loading ? (
         <>
           <Skeleton shape="block" width="90%" height={18} className={styles.introSk} />
@@ -292,7 +299,10 @@ function ShelfHead({ volumes, limits, loading = false, canAdd = true }: { volume
           <p className={styles.limitsLine}>{limitsSentence(limits)}</p>
         </>
       )}
-      {(loading || known) && canAdd ? (
+      {loading ? (
+        // the room of the maker's button, with nothing in it: no link, no word. The stylesheet shows it for the remembered maker view only.
+        <span aria-hidden="true" className={styles.addRoom} data-reserve="add" />
+      ) : known && canAdd ? (
         <Button href="/upload" variant="secondary" size="lg" iconStart={<UploadIcon size={20} />} className={styles.addButton}>
           Add a book
         </Button>
@@ -336,7 +346,7 @@ export function ShelfLoading() {
       <ShelfHead volumes={0} loading />
       <div className={styles.standCol}>
         <StandFrame>
-          <ShelfLabel number="··" loading />
+          <ShelfLabel loading />
           <div className={stand.skRow} aria-hidden="true">
             {SKELETON.map((s, i) => (
               <span

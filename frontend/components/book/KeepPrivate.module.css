@@ -1,5 +1,9 @@
-/* The Keep private switch: the switch, one line that says what the state means, and a plain line when a save was refused. */
+/* The Keep private switch: the switch and one line under it. The line says what the state means; when a save was refused it says that instead, in the same place. */
 .keep { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; max-width: 40em; color: var(--app-ink); }
 .line { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); }
 .lock { flex: none; color: var(--app-ink); }
-.problem { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 700; color: var(--app-ink); }
+.alert { font-weight: 700; color: var(--app-ink); }
+/* The line and its three invisible copies share one grid cell: the cell is as tall as the tallest, at any width. */
+.slot { display: grid; min-width: 0; }
+.slot > * { grid-area: 1 / 1; min-width: 0; align-self: start; }
+.reserve { visibility: hidden; pointer-events: none; }

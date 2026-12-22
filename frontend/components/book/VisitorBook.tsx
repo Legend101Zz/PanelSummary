@@ -25,7 +25,7 @@ export function visitorState(book: Pick<BookDetail, "status">, edition: EditionD
 export interface VisitorBookProps {
   bookId: string;
   book: BookDetail;
-  /** The newest edition, or null before the first run (or while it loads). */
+  /** The newest edition, or null before the first run. The page passes this only once the editions list has answered (bookReady). */
   edition: EditionDetail | null;
   coverSvg: string | null;
   /** The saved reading place of this browser (a drawn page 2 or later), or null. */
@@ -50,7 +50,7 @@ export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, 
   const sectionTitles = Object.fromEntries(book.sections.map((s) => [s.id, s.title]));
   const gridState: BookPageState = state === "reading" || state === "loading" ? "drawing" : state;
   return (
-    <main id="main" className={styles.main} data-state={state} data-view="visitor">
+    <main id="main" className={styles.main} data-state={state} data-page="visitor">
       <BookHero book={book} edition={edition} state={state} coverSvg={coverSvg} madeBy={{ handle: book.owner_handle }}>
         {canRead ? (
           <div className={styles.actions}>

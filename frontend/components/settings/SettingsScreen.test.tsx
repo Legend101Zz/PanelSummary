@@ -8,11 +8,13 @@ import { MeContext } from "@/lib/me";
 import type { MeState } from "@/lib/me";
 import { APP_VERSION } from "@/lib/version";
 import { ACCOUNT } from "@/lib/words";
+import { SignOutRow } from "./AccountPanel";
 import { SettingsScreen } from "./SettingsScreen";
 
 const person: MeUser = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null };
 const GUEST: MeState = { status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {} };
 const LOADING: MeState = { ...GUEST, status: "loading" };
+const OFFLINE: MeState = { ...GUEST, status: "offline" };
 
 /** Settings as a person sees it. Without `me`, the page is still loading who is signed in (the context's own default). */
 const html = (features: Features = FEATURES, me?: MeState) => {
@@ -48,8 +50,8 @@ describe("SettingsScreen", () => {
     const four = ["01 reading", "02 look", "03 drawing", "04 about"];
     expect(labels(html(OFF))).toEqual(four);
     expect(nums(html(OFF))).toEqual(["01", "02", "03", "04"]);
-    // a guest, or a page still loading: Account (it is also the phone's way in), no Privacy, and no Drawing (nobody who cannot make is offered it)
-    for (const me of [undefined, GUEST]) {
+    // a guest, or a page the server did not answer for: Account (it is also the phone's way in), no Privacy, and no Drawing (nobody who cannot make is offered it)
+    for (const me of [GUEST, OFFLINE]) {
       expect(labels(html(FEATURES, me))).toEqual(["01 reading", "02 look", "03 account", "04 about"]);
       expect(nums(html(FEATURES, me))).toEqual(["01", "02", "03", "04"]);
     }
@@ -92,8 +94,8 @@ describe("SettingsScreen", () => {
 describe("Account chapter", () => {
   const account = (h: string) => h.slice(h.indexOf('<section id="account"'), h.indexOf("</section>", h.indexOf('<section id="account"')));
 
-  it("is only the title while the page does not know who this is (loading, or the server did not answer)", () => {
-    for (const me of [undefined, LOADING, { ...GUEST, status: "offline" as const, user: person }]) {
+  it("is only the title while the server did not answer (nobody is shown as signed in)", () => {
+    for (const me of [OFFLINE, { ...OFFLINE, user: person }]) {
       const h = html(FEATURES, me);
       const a = account(h);
       expect(a, String(me?.status)).toContain("Account");
@@ -197,8 +199,8 @@ describe("Settings for a hosted site: what each person sees", () => {
     }
   });
 
-  it("About says About PanelSummary and shows no cost line to a guest, a member, and while we do not know who this is", () => {
-    for (const me of [GUEST, MEMBER, LOADING, undefined]) {
+  it("About says About PanelSummary and shows no cost line to a guest, a member, and when the server did not answer", () => {
+    for (const me of [GUEST, MEMBER, OFFLINE]) {
       const h = html(FEATURES, me);
       const about = h.slice(h.indexOf('<section id="about"'));
       expect(about, String(me?.status)).toContain(">About PanelSummary<");
@@ -274,5 +276,83 @@ describe("Settings for a hosted site: what each person sees", () => {
     const g = account(html(FEATURES, GUEST));
     expect(g).not.toMatch(/Delete account|can't be deleted/);
     expect(html(FEATURES, MEMBER)).not.toContain("Delete your account?");
+  });
+});
+
+describe("Settings while we ask who this is", () => {
+  const OWNER_USER: MeUser = { ...person, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" };
+  const CHAPTER_TITLES = ["Reading", "Look", "Privacy", "Drawing", "Account", "About"];
+
+  it("is a skeleton: busy, marked, one Loading line, and not one chapter, link, control or word that depends on the person", () => {
+    for (const me of [undefined, LOADING, { ...LOADING, user: person }]) {
+      const h = html(FEATURES, me);
+      expect(h, String(me?.status)).toContain('aria-busy="true"');
+      expect(h).toContain('data-skeleton="settings"');
+      expect(h).toContain(">Settings</h1>");
+      expect(h).toMatch(/role="status"[^>]*>Loading</);
+      expect(h).not.toContain("<section");
+      expect(h).not.toContain("<a ");
+      expect(h).not.toMatch(/<(input|button|fieldset)/);
+      for (const t of CHAPTER_TITLES) expect(h, t).not.toContain(`>${t}<`);
+      expect(h).not.toMatch(/Sign in|Sign out|Continue with Google|Contents|Your reading settings/);
+    }
+  });
+
+  it("the strip of the skeleton is a hidden shape, not links", () => {
+    const h = html(FEATURES, LOADING);
+    const strip = h.slice(h.indexOf('data-skeleton-strip'), h.indexOf('data-skeleton-strip') + 400);
+    expect(strip).toContain('aria-hidden="true"');
+    expect(h).not.toContain("<nav");
+  });
+
+  it("is a page of its own while accounts are off: nobody has to be asked, the chapters are the same for everyone", () => {
+    const h = html(OFF, LOADING);
+    expect(h).not.toContain("aria-busy");
+    expect(h).toContain('<section id="drawing"');
+  });
+
+  it("offline draws the guest's chapters at once, with no busy mark", () => {
+    const h = html(FEATURES, OFFLINE);
+    expect(h).not.toContain("aria-busy");
+    expect(h).not.toContain("data-skeleton");
+    for (const id of ["reading", "look", "account", "about"]) expect(h).toContain(`<section id="${id}"`);
+    for (const id of ["privacy", "drawing"]) expect(h).not.toContain(`<section id="${id}"`);
+  });
+
+  it("the person who can make has Privacy, Drawing, Account and About in the very first render", () => {
+    const h = html(FEATURES, { ...GUEST, user: OWNER_USER, canMake: true });
+    expect(h).not.toContain("aria-busy");
+    for (const id of ["privacy", "drawing", "account", "about"]) expect(h).toContain(`<section id="${id}"`);
+  });
+
+  it("a signed-in person's Account holds the sign-out problem slot (empty), a guest's has none", () => {
+    for (const user of [person, OWNER_USER]) {
+      const h = html(FEATURES, { ...GUEST, user, canMake: user.role === "owner" });
+      expect(h).toMatch(/<p[^>]*data-slot="sign-out-problem"[^>]*><\/p>/);
+      expect(h).not.toContain('role="alert"');
+    }
+    expect(html(FEATURES, GUEST)).not.toContain("sign-out-problem");
+  });
+});
+
+describe("Sign out row: the place of the problem", () => {
+  const row = (error: string | null, busy = false) => renderToStaticMarkup(createElement(SignOutRow, { busy, error, onSignOut: () => undefined }));
+  const slot = (h: string) => h.match(/<p [^>]*data-slot="sign-out-problem"[^>]*>[\s\S]*?<\/p>/)?.[0] ?? "";
+
+  it("is there before any failure, empty, with no alert role", () => {
+    expect(slot(row(null))).toMatch(/^<p [^>]*><\/p>$/);
+    expect(slot(row(null))).not.toContain("role=");
+  });
+
+  it("after a failure it is the same place, now an alert with the words", () => {
+    const h = row(ACCOUNT.signOutFailed);
+    expect(slot(h)).toContain('role="alert"');
+    expect(slot(h)).toContain(ACCOUNT.signOutFailed);
+    expect(h.match(/data-slot="sign-out-problem"/g)).toHaveLength(1);
+    expect(h.indexOf("Sign out")).toBeLessThan(h.indexOf('data-slot="sign-out-problem"'));
+  });
+
+  it("the button is off while the sign-out runs", () => {
+    expect(row(null, true)).toMatch(/<button[^>]*aria-disabled="true"|<button[^>]*disabled/);
   });
 });

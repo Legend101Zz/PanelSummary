@@ -6,6 +6,7 @@ import {
   CONTINUE_CHOOSE,
   CONTINUE_CHOOSE_DONE,
   CONTINUE_CHOOSE_LEGEND,
+  CONTINUE_ESTIMATE_HOLD,
   CONTINUE_LEAD,
   CONTINUE_TITLE,
   PAID_AGAIN,
@@ -18,6 +19,7 @@ import {
 } from "@/lib/words";
 import { Button, Card, Checkbox, Notice, PaidButton, TextLink, formatCount } from "@/components/ui";
 import { continueSelection, pdfRange, toggleSection } from "./bookLogic";
+import { START_NOTE_ID, type StartNote } from "./startCheck";
 import styles from "./Parts.module.css";
 
 /**
@@ -66,6 +68,8 @@ export function ContinueNext({
   parts,
   pending,
   refusal,
+  held = false,
+  note = null,
   narrow,
   onContinue,
 }: {
@@ -73,12 +77,18 @@ export function ContinueNext({
   parts: BookParts;
   pending: boolean;
   refusal: string | null;
+  /** The page is finding out whether a drawing started: the button is off. */
+  held?: boolean;
+  /** The words of that check (startCheck.ts); they show where the refusal shows. */
+  note?: StartNote | null;
   narrow: boolean;
   onContinue: (continueFrom: string, sectionIds: string[]) => void;
 }) {
-  const [chosen, setChosen] = useState<string[] | null>(null);
+  // the choice belongs to the part it continues: when the page shows a newer part, the next section is chosen again
+  const from = parts.continue_from;
+  const [picked, setPicked] = useState<{ from: string | null; ids: string[] } | null>(null);
   const [choosing, setChoosing] = useState(false);
-  const selected = continueSelection(chosen, parts.remaining);
+  const selected = continueSelection(picked && picked.from === from ? picked.ids : null, parts.remaining);
   const titles = parts.remaining.filter((s) => selected.includes(s.id)).map((s) => s.title);
   const [estimate, setEstimate] = useState<Preflight | null | undefined>(undefined);
   const key = selected.join(",");
@@ -92,7 +102,10 @@ export function ContinueNext({
     let live = true;
     setEstimate(undefined);
     const t = setTimeout(() => {
-      getPreflight(bookId, { section_ids: key.split(",") }).then((p) => live && setEstimate(p));
+      // a failed estimate is no estimate (null): the held line then goes, it never stays as a blank
+      getPreflight(bookId, { section_ids: key.split(",") })
+        .then((p) => live && setEstimate(p))
+        .catch(() => live && setEstimate(null));
     }, 200);
     return () => {
       live = false;
@@ -102,9 +115,8 @@ export function ContinueNext({
   }, [bookId, key]);
 
   const lines = estimate ? preflightLines(estimate) : null;
-  const off = selected.length === 0 || pending || estimate?.within_limits === false;
+  const off = selected.length === 0 || pending || held || estimate?.within_limits === false;
   const why = pending ? undefined : selected.length === 0 ? "Choose at least one section." : estimate?.within_limits === false ? estimate.blocking_reasons.join(" ") : undefined;
-  const from = parts.continue_from;
   if (!from) return null;
 
   return (
@@ -121,7 +133,7 @@ export function ContinueNext({
               <li key={s.id}>
                 <Checkbox
                   checked={selected.includes(s.id)}
-                  onChange={() => setChosen(toggleSection(selected, s.id, parts.remaining))}
+                  onChange={() => setPicked({ from, ids: toggleSection(selected, s.id, parts.remaining) })}
                   label={
                     <span className={styles.sectionLabel}>
                       <span>{s.title}</span>
@@ -146,6 +158,12 @@ export function ContinueNext({
         </p>
       ) : null}
       {estimate?.within_limits === false ? <p className={styles.estimate}>{estimate.blocking_reasons.join(" ")}</p> : null}
+      {estimate === undefined && selected.length > 0 ? (
+        // the estimate is on its way: its line is held (same words as a typical one, not drawn), so the button below does not move
+        <p className={`${styles.estimate} ${styles.estimateHold}`} aria-hidden="true" data-reserve="continue-estimate">
+          {CONTINUE_ESTIMATE_HOLD}
+        </p>
+      ) : null}
       <div className={styles.actions}>
         <PaidButton
           again={PAID_AGAIN.continueNext}
@@ -156,6 +174,7 @@ export function ContinueNext({
           accessibleName={pending ? "Continue: starting" : undefined}
           disabled={off}
           why={off && !pending ? why : undefined}
+          aria-describedby={held && note ? START_NOTE_ID : undefined}
           onClick={() => onContinue(from, selected)}
         >
           {pending ? "Starting" : continueLabel(titles)}
@@ -169,6 +188,10 @@ export function ContinueNext({
       {refusal ? (
         <Notice tone="needs" title="The next part did not start." role="alert">
           {refusal}
+        </Notice>
+      ) : note ? (
+        <Notice tone={note.tone} id={START_NOTE_ID}>
+          {note.text}
         </Notice>
       ) : null}
     </Card>

@@ -167,6 +167,87 @@ def test_continue_needs_a_scope_a_finished_edition_of_this_book(tmp_path, monkey
     _run(tmp_path, monkeypatch, scenario)
 
 
+NEWER_PART = "This book already has a newer part. Reload the page to see it."
+
+
+async def _counts(worker):
+    from app.documents import Edition, GenerationJob
+
+    return await Edition.find_all().count(), await GenerationJob.find_all().count(), len(worker.calls)
+
+
+def test_only_the_newest_part_can_be_continued(tmp_path, monkeypatch):
+    """Two tabs show part 1. One draws part 2. The other must not pay for a part 2 of its own."""
+    monkeypatch.setattr(journey, "FakeWorker", ContinueWorker)
+
+    async def scenario(api, worker, book):
+        bid = book["id"]
+        part1 = await _drive(api, bid, {"section_ids": ["s1"]})
+        part2 = await _drive(api, bid, {"section_ids": ["s2"], "continue_from": part1})
+        before = await _counts(worker)
+        for sections in (["s2"], ["s3"]):  # the same section again, and another one
+            r = await api.post(f"/books/{bid}/editions", json={"section_ids": sections, "continue_from": part1})
+            assert r.status_code == 409 and r.json()["detail"] == NEWER_PART, r.text
+        assert await _counts(worker) == before  # no edition, no job, no worker call
+
+        # It is the rule of the parts list: the part it offers to continue is the one that can be continued.
+        assert (await api.get(f"/books/{bid}/parts")).json()["continue_from"] == part2
+        ok = await api.post(f"/books/{bid}/editions", json={"section_ids": ["s3"], "continue_from": part2})
+        assert ok.status_code == 200 and ok.json()["already_running"] is False
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+def test_a_newer_part_that_failed_or_was_stopped_blocks_too(tmp_path, monkeypatch, status):
+    """The page offers Resume on that part. A second part 2 beside it would be paid for twice."""
+    monkeypatch.setattr(journey, "FakeWorker", ContinueWorker)
+
+    async def scenario(api, worker, book):
+        from app.documents import Edition
+
+        bid = book["id"]
+        part1 = await _drive(api, bid, {"section_ids": ["s1"]})
+        part2 = await Edition.get(await _drive(api, bid, {"section_ids": ["s2"], "continue_from": part1}))
+        part2.status = status
+        await part2.save()
+        before = await _counts(worker)
+        for sections in (["s2"], ["s3"]):
+            r = await api.post(f"/books/{bid}/editions", json={"section_ids": sections, "continue_from": part1})
+            assert r.status_code == 409 and r.json()["detail"] == NEWER_PART, r.text
+        assert await _counts(worker) == before
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_part_of_another_book_is_not_called_an_older_part_of_this_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(journey, "FakeWorker", ContinueWorker)
+
+    async def scenario(api, worker, book):
+        from app.documents import Edition
+
+        bid = book["id"]
+        await _drive(api, bid, {"section_ids": ["s1"]})
+        other = Edition(book_id=(await _second_book(bid)), status="complete", scope={"section_ids": ["s1"]})
+        await other.insert()
+        before = await _counts(worker)
+        r = await api.post(f"/books/{bid}/editions", json={"section_ids": ["s2"], "continue_from": str(other.id)})
+        assert r.status_code == 422 and "belongs to another book" in r.json()["detail"]
+        assert await _counts(worker) == before
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+async def _second_book(book_id):
+    """Another book of the same person."""
+    from app.documents import LibraryBook
+
+    book = await LibraryBook.get(book_id)
+    twin = LibraryBook(**{**book.model_dump(exclude={"id", "revision_id"}), "pdf_hash": "another"})
+    await twin.insert()
+    return str(twin.id)
+
+
 def test_the_limits_apply_to_the_new_scope(tmp_path, monkeypatch):
     monkeypatch.setattr(journey, "FakeWorker", ContinueWorker)
 

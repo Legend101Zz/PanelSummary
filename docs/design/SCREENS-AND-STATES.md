@@ -445,9 +445,10 @@ Screenshots `08` and `09` show a limit of 30 PDF pages because the test lowered 
 **At 390,** the headline, the plain sentence, the next step and both buttons fit in the first screen, with "Technical detail" closed. The whole stop takes at most about 1,700 px before the Pages grid. Today the limit screen is about 3,000 px tall.
 
 **Action errors:**
-- "Drawing could not be stopped." or "Drawing could not be resumed."
-- Then the server reason.
-- Then " Try again in a moment." (or " Check that the server is running, then try again." when there is no connection).
+- The server refused: "Drawing could not be stopped." or "Drawing could not be resumed.", then the server reason, then " Try again in a moment."
+- Stop got no clear answer (no connection, a time-out or a server error; the server may have taken it): "Stop got no clear answer, so the drawing may not have stopped. You can press Stop again."
+- "Resume drawing" on the shelf got no clear answer: "We could not confirm that the drawing resumed. Open the book to see."
+- The words are in `frontend/lib/words.ts` (`STOP_UNSURE`, `RESUME_UNSURE`) and `actionErrorText` in `frontend/components/book/bookLogic.ts`.
 
 ### D. Pages grid
 

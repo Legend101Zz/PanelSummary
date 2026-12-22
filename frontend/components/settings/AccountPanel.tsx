@@ -6,7 +6,7 @@ import type { FormEvent, ReactNode } from "react";
 import { signInUrl, signOut, updateMe } from "@/lib/api";
 import type { MeState } from "@/lib/me";
 import { ACCOUNT, SIGN_IN, handleChangeAgain } from "@/lib/words";
-import { BinIcon, Button, SignOutIcon } from "@/components/ui";
+import { BinIcon, Button, SignOutIcon, cx } from "@/components/ui";
 import { DeleteAccountDialog } from "@/components/account/DeleteAccountDialog";
 import { anotherModalOpen } from "@/components/account/deleteAccount";
 import { GoogleButton } from "@/components/account/GoogleButton";
@@ -266,6 +266,20 @@ function DeleteAccount({ user, canDelete, refresh }: { user: MeUser; canDelete: 
   );
 }
 
+/** The Sign out button and the place of its problem. The place is always there (one line high on a phone), so a failure does not push the page down; the key makes the problem a new element, so a screen reader hears it. */
+export function SignOutRow({ busy, error, onSignOut }: { busy: boolean; error: string | null; onSignOut: () => void }) {
+  return (
+    <div className={styles.signOutRow}>
+      <Button variant="secondary" size="md" iconStart={<SignOutIcon size={20} />} disabled={busy} onClick={onSignOut} className={styles.signOutButton}>
+        {ACCOUNT.signOut}
+      </Button>
+      <p key={error ? "problem" : "empty"} data-slot="sign-out-problem" className={cx(styles.problem, styles.signOutProblem)} role={error ? "alert" : undefined}>
+        {error}
+      </p>
+    </div>
+  );
+}
+
 function SignedIn({ user, canDelete, refresh }: { user: MeUser; canDelete: boolean; refresh: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -305,16 +319,7 @@ function SignedIn({ user, canDelete, refresh }: { user: MeUser; canDelete: boole
           {ACCOUNT.google}
         </p>
       </div>
-      <div className={styles.signOutRow}>
-        <Button variant="secondary" size="md" iconStart={<SignOutIcon size={20} />} disabled={busy} onClick={() => void out()} className={styles.signOutButton}>
-          {ACCOUNT.signOut}
-        </Button>
-        {error ? (
-          <p className={styles.problem} role="alert">
-            {error}
-          </p>
-        ) : null}
-      </div>
+      <SignOutRow busy={busy} error={error} onSignOut={() => void out()} />
       <DeleteAccount user={user} canDelete={canDelete} refresh={refresh} />
     </>
   );

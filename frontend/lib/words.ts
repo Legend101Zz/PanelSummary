@@ -224,6 +224,29 @@ export function preflightLines(p: Preflight) {
   };
 }
 
+/** The rows of the estimate panel, with their labels: the real panel and the invisible copy that holds its height both use this. */
+export function estimateRows(lines: ReturnType<typeof preflightLines>, scoped: boolean) {
+  return [
+    { label: "Manga pages", value: lines.pages },
+    { label: "Page 1 is ready in", value: lines.firstPage },
+    { label: scoped ? "The chosen pages are ready in" : "The whole book is ready in", value: lines.total },
+    { label: "Cost (estimate)", value: lines.cost },
+  ];
+}
+/** The tab words of the estimate panel (the second while choosing). */
+export const ESTIMATE_TAB = "Estimate";
+export const ESTIMATE_TAB_CHOICE = "Estimate for your choice";
+/**
+ * The words of the invisible estimate that holds the chooser's box open: only their length matters (the longest the labels and values
+ * of a real estimate come to), they are never shown or read, and they are not an estimate of anything.
+ */
+export const ESTIMATE_HOLD_LINES = { pages: "00 to 00 pages", firstPage: "0 to 0 min", total: "0 to 00 min", cost: "0.00 to 0.00" };
+/** Under Generate on a book over the limit, before a choice: what still works, around its two links (to /upload and to the shelf). */
+export const WHOLE_BLOCKED_SOFT = { lead: "You can still read the PDF here. ", add: "Add a shorter book", or: " or go back to ", shelf: "My shelf", end: "." };
+/** What a loading view says to a screen reader (its one `<p role="status" className="sr-only">`) when it names nothing more. */
+export const LOADING = "Loading";
+export const ESTIMATE_HOLD_BASIS = "Estimate at MiniMax-M3 rates, not a bill.";
+
 // ---------------------------------------------------------------------------
 // U1 screens: shelf, first run, Add a book, landing, Settings, PDF viewer.
 // Copy marked [suggested] in docs/design/SCREENS-AND-STATES.md is listed in docs/v0.2/U1-screens.md.
@@ -658,6 +681,10 @@ export function partLabel(part: number, first: number, last: number | null): str
 export const PARTS_TITLE = "Parts of the book";
 export const PARTS_NOTE = "Each part is read on its own, and its pages count from 1 in the reader. Here the pages continue from part to part.";
 export const CONTINUE_TITLE = "Continue with the next section";
+/** A typical estimate line of the next part, drawn invisibly while the real one loads, so the card has its height from the first frame. */
+export const CONTINUE_ESTIMATE_HOLD = "This part: about 12 to 17 pages, $0.33 to $0.87, ready in 2 to 19 min. Estimates, not a bill.";
+/** The estimate box while the chooser is open with no section picked: a word to do, never a number. */
+export const ESTIMATE_PICK = "Pick a section";
 export const CONTINUE_LEAD = "The next part keeps the same cast, the same looks and the same places as the parts before it.";
 export const CONTINUE_CHOOSE = "Choose other sections";
 export const CONTINUE_CHOOSE_DONE = "Use the next section";
@@ -676,6 +703,27 @@ export const PAID_AGAIN = {
   continueNext: "Press again to continue with the next section.",
   redraw: "Press again to draw this page again.",
 } as const;
+
+/**
+ * A paid request that was sent: what the page says while it finds out whether a drawing started. None of these says "did not start"
+ * or "nothing was spent" unless the server refused the request (the words of a refusal stay as they were).
+ */
+export const START_LOADING = "The drawing has started. This page is still loading it.";
+export const START_UNSURE = "We got no clear answer, so we cannot tell if the drawing started. Checking now.";
+export const START_NONE = "We looked twice and found no new drawing. You can try again.";
+/** The page found an edition of this book by itself and cannot load it yet: true for a finished manga too. */
+export const START_FOUND = "This book has a manga. This page is still loading it.";
+/** The same, short, for the status line of a phone's bottom bar. */
+export const START_BAR_LOADING = "The drawing has started.";
+export const START_BAR_FOUND = "This book has a manga.";
+export const START_BAR_UNSURE = "Checking if a drawing started.";
+export const START_BAR_NONE = "No new drawing found. You can try again.";
+/** A Continue the server refused because another tab had already gone on: said only when the newest part is on the page. */
+export const NEWER_PART_SHOWN = "This book already has a newer part. It is shown now.";
+/** The server may have taken a Stop that got no clear answer, so this does not say that the drawing could not be stopped. It names Stop: the words of a check can be beside it. */
+export const STOP_UNSURE = "Stop got no clear answer, so the drawing may not have stopped. You can press Stop again.";
+/** The shelf's "Resume drawing" got no clear answer: the server may have taken it, so this does not say that it did not resume. */
+export const RESUME_UNSURE = "We could not confirm that the drawing resumed. Open the book to see.";
 
 /** The label of the Continue button: one section by its title, or a count. Never "Generate manga". */
 export function continueLabel(titles: string[]): string {

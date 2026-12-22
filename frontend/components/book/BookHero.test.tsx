@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -5,6 +6,7 @@ import type { BookDetail, EditionDetail, EditionPageSummary, EditionStatus } fro
 import { MeContext, type MeState } from "@/lib/me";
 import { BookHero, heroMadeBy, type HeroState } from "./BookHero";
 import { softHyphens } from "./Volume";
+import { BookSkeleton } from "./BookSkeleton";
 
 function book(over: Partial<BookDetail> = {}): BookDetail {
   return {
@@ -182,5 +184,90 @@ describe("BookHero made-by on the maker page (the page passes heroMadeBy(book))"
     const html = maker(book({ mine: false, owner_handle: "sample", author: "" }));
     expect(kickerText(html)).toBe("Made by @sample");
     expect(html).not.toMatch(/by you/i);
+  });
+});
+
+describe("the skeleton and the hero draw the same top", () => {
+  const hero = () => renderToStaticMarkup(createElement(BookHero, { book: book(), edition: null, state: "before", coverSvg: null }));
+  const skeleton = () => renderToStaticMarkup(createElement(BookSkeleton));
+
+  it("the skeleton and the hero draw the burst at the same size", () => {
+    expect(skeleton()).toContain('style="width:820px;height:820px"');
+    expect(hero()).toContain('style="width:820px;height:820px"');
+  });
+
+  it("both put the burst in the cover's box, aria-hidden, behind everything", () => {
+    for (const html of [hero(), skeleton()]) {
+      const wrap = /<div class="[^"]*coverWrap[^"]*">([\s\S]*?)<div class="[^"]*(?:skVolume|volume)_/.exec(html)?.[1] ?? "";
+      expect(wrap).toMatch(/<span aria-hidden="true"[^>]*style="width:820px;height:820px"/);
+    }
+  });
+
+  it("both are one .top: the skeleton's box has the hero's own top class (and holds its height with .skTop)", () => {
+    const top = (html: string) => (/<div class="([^"]*top[^"]*)"/.exec(html)?.[1] ?? "").split(/\s+/);
+    expect(top(hero())[0]).toMatch(/top/);
+    expect(top(skeleton())[0]).toBe(top(hero())[0]);
+  });
+
+  it("the skeleton says Loading to a screen reader, holds no heading, link or button, and its blocks are hidden", () => {
+    const html = skeleton();
+    expect(html).toContain("Loading the book");
+    expect(html).not.toMatch(/<(h1|a|button|input)\b/);
+  });
+});
+
+describe("the real top keeps its own height; only the skeleton holds one (book-hero.module.css)", () => {
+  const css = readFileSync(new URL("./book-hero.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  /** Every rule `.top { ... }` (the hero's top, not .skTop) with its declarations, at any media width. */
+  const topRules = [...css.matchAll(/(?:^|[{}\s])\.top\s*\{([^}]*)\}/g)].map((m) => m[1]);
+
+  it(".top has no min-height or height at any width (it has its natural height, so no page is padded to a tallest state)", () => {
+    expect(topRules.length).toBeGreaterThan(0);
+    for (const body of topRules) expect(body).not.toMatch(/(?:^|;|\s)(?:min-)?height\s*:/);
+  });
+
+  it("the skeleton holds a height: a guest's by default, the maker's finished book for the remembered maker view, per breakpoint", () => {
+    expect(css).toMatch(/^\.skTop \{ min-height: \d+px; \}/m);
+    expect(css).toMatch(/^:global\(html\[data-view="maker"\]\) \.skTop \{ min-height: \d+px; \}/m);
+    expect(css).toMatch(/@media \(max-width: 1179px\) \{\s*\.skTop \{ min-height: \d+px; \}\s*:global\(html\[data-view="maker"\]\) \.skTop \{ min-height: \d+px; \}/);
+    expect(css).toMatch(/@media \(max-width: 820px\) \{[^@]*\.skTop \{ min-height: \d+px; \}\s*:global\(html\[data-view="maker"\]\) \.skTop \{ min-height: \d+px; \}/);
+  });
+
+  it("the skeleton's top is an aria-hidden box with no control in it, marked as a reserve; the real top is not", () => {
+    const skeleton = renderToStaticMarkup(createElement(BookSkeleton));
+    const box = /<div class="[^"]*skTop[^"]*"[^>]*>/.exec(skeleton)?.[0] ?? "";
+    expect(box).toContain('aria-hidden="true"');
+    expect(box).toContain('data-reserve="book-top"');
+    const hero = renderToStaticMarkup(createElement(BookHero, { book: book(), edition: null, state: "before", coverSvg: null }));
+    expect(hero).not.toContain("skTop");
+  });
+
+  it("the volume's box is fixed (286 x 500, phone 136 x 289) and the burst sits at fixed pixel offsets in it, never at 50%", () => {
+    expect(css).toMatch(/\.coverWrap \{[^}]*padding: 18px 0 0 14px;[^}]*min-height: 518px/);
+    expect(css).toMatch(/@media \(max-width: 820px\) \{[^@]*\.coverWrap \{[^}]*padding: 12px 0 0 6px;[^}]*min-height: 301px/);
+    expect(css).toMatch(/\n\.burst \{ left: 157px; top: 268px; \}/);
+    expect(css).toMatch(/\.burst \{ left: 74px; top: 169px;/);
+    expect(css).not.toMatch(/\.burst \{[^}]*(?:left|top): 50%/);
+  });
+
+  it("the skeleton's volume is that box: 286 x 500, phone 136 x 289", () => {
+    expect(css).toMatch(/\.skVolume \{[^}]*width: 286px; height: 500px;/);
+    expect(css).toMatch(/\.skVolume \{ width: 136px; height: 289px; \}/);
+  });
+
+  it("the skeleton's blocks fit in the hold: a guest's body is the one button, the maker's view adds the card (display and height by the view rule, on an aria-hidden reserve box)", () => {
+    const skeleton = renderToStaticMarkup(createElement(BookSkeleton));
+    const card = /<div class="[^"]*skCard[^"]*"[^>]*>/.exec(skeleton)?.[0] ?? "";
+    expect(card, "the card block carries skCard").not.toBe("");
+    expect(card).toContain('aria-hidden="true"');
+    expect(card).toContain('data-reserve="book-card"');
+    // a guest sees no card: it is display none until the remembered view is the maker's
+    expect(css).toMatch(/^\.skCard \{ display: none; \}/m);
+    expect(css).toMatch(/^:global\(html\[data-view="maker"\]\) \.skCard \{ display: block; height: \d+px; \}/m);
+    expect(css).toMatch(/@media \(max-width: 1179px\) \{[^@]*:global\(html\[data-view="maker"\]\) \.skCard \{ height: \d+px; \}/);
+    expect(css).toMatch(/@media \(max-width: 820px\) \{[^@]*:global\(html\[data-view="maker"\]\) \.skCard \{ height: \d+px; \}/);
+    // the two text lines that made the skeleton taller than any finished top are gone, and the card's height is not a variable shared with the guest
+    expect(skeleton.match(/skActions/g)).toHaveLength(1);
+    expect(skeleton).not.toMatch(/width:60%|width:30%/);
   });
 });

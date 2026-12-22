@@ -4,6 +4,7 @@ import type { BookDetail, EditionDetail } from "@/lib/api";
 import { PAID_AGAIN, readableReason, scopeLabel, stageLine } from "@/lib/words";
 import { Button, Disclosure, EstimatePanel, Notice, PaidButton, PencilIcon, StepList, formatCount, formatUsd } from "@/components/ui";
 import type { Pending } from "./RunPanel";
+import { START_NOTE_ID, type StartNote } from "./startCheck";
 import styles from "./Book.module.css";
 
 const CAST_SHOWN = 12;
@@ -19,6 +20,9 @@ export function PlanReview({
   edition: e,
   pending,
   actionError,
+  stopError = null,
+  held = false,
+  note = null,
   narrow,
   onApprove,
   onStop,
@@ -27,6 +31,11 @@ export function PlanReview({
   edition: EditionDetail;
   pending: Pending;
   actionError: string | null;
+  /** A Stop the server did not take: always shown, next to the check's note. */
+  stopError?: string | null;
+  /** The page is finding out whether the drawing started (startCheck.ts): Draw the pages is off, and the words of the check show with the error. */
+  held?: boolean;
+  note?: StartNote | null;
   narrow: boolean;
   onApprove: () => void;
   onStop: () => void;
@@ -51,14 +60,23 @@ export function PlanReview({
         <p className={styles.reviewLead}>Nothing is drawn yet. Look at the plan, then draw the pages.</p>
       </div>
       <EstimatePanel className={styles.estimate} tab="Estimate to draw" rows={rows} basis="Estimates, not a bill." />
+      {stopError ? (
+        <Notice tone="needs" role="alert">
+          {stopError}
+        </Notice>
+      ) : null}
       {actionError ? (
         <Notice tone="needs" role="alert">
           {actionError}
         </Notice>
+      ) : note ? (
+        <Notice tone={note.tone} id={START_NOTE_ID}>
+          {note.text}
+        </Notice>
       ) : null}
       <div className={styles.actions}>
         {narrow ? null : (
-          <PaidButton again={PAID_AGAIN.draw} variant="primary" size="lg" iconStart={<PencilIcon size={22} />} onClick={onApprove} loading={busy} disabled={pending === "cancel"}>
+          <PaidButton again={PAID_AGAIN.draw} variant="primary" size="lg" iconStart={<PencilIcon size={22} />} onClick={onApprove} loading={busy} disabled={pending === "cancel" || held}>
             {busy ? "Starting" : "Draw the pages"}
           </PaidButton>
         )}
@@ -139,11 +157,11 @@ export function PlanReview({
 }
 
 /** The one primary action of the review on a phone, for the bottom bar. */
-export function PlanReviewBarButton({ pending, onApprove }: { pending: Pending; onApprove: () => void }) {
+export function PlanReviewBarButton({ pending, onApprove, held = false }: { pending: Pending; onApprove: () => void; held?: boolean }) {
   const busy = pending === "approve";
   return (
     // sm (44 px), as the run bar's buttons: the bar keeps one height from the plan to the drawing, so it covers one band
-    <PaidButton again={PAID_AGAIN.draw} variant="primary" size="sm" fullWidth onClick={onApprove} loading={busy} disabled={pending === "cancel"}>
+    <PaidButton again={PAID_AGAIN.draw} variant="primary" size="sm" fullWidth onClick={onApprove} loading={busy} disabled={pending === "cancel" || held}>
       {busy ? "Starting" : "Draw the pages"}
     </PaidButton>
   );

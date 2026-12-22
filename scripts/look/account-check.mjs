@@ -36,7 +36,7 @@ import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { audit, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount } from "./kit.mjs";
+import { audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -359,7 +359,7 @@ for (const [w, h] of SIZES) {
         await page.waitForTimeout(200);
         check((await notice.innerText()).trim() === "", t(`?signin=${kind}: Close takes the notice away`));
       }
-      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
       await ctx.close();
     }
 
@@ -383,7 +383,7 @@ for (const [w, h] of SIZES) {
       else check((await page.locator("#account a", { hasText: W.google }).count()) === 0, t("no Google link"));
       await checkLook(page, "main", t("Settings"));
       await page.locator("#account").screenshot({ path: `${OUT}account-guest-${slug}-${sz}.png` });
-      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
       await ctx.close();
     }
 
@@ -429,7 +429,7 @@ for (const [w, h] of SIZES) {
         check(!body.includes(button) && !body.includes("Resume drawing") && (await page.getByRole("button", { name: button }).count()) === 0, t(`reader page ${n}: no "${button}" and no "Resume drawing" for a guest`));
       }
       await shot(page, `reader-failed-page-guest-${sz}`);
-      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
       await ctx.close();
     }
     {
@@ -454,7 +454,7 @@ for (const [w, h] of SIZES) {
       await goBare(page, `/books/${HAPPY}/source?page=3`, "header");
       await page.waitForSelector('img[alt*="3"]', { timeout: 20000 });
       check(!/not here/.test(await pageText(page)), t("/books/{id}/source opens the PDF viewer"));
-      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
       await ctx.close();
     }
 
@@ -516,7 +516,7 @@ for (const [w, h] of SIZES) {
       });
       check((await page.locator("#account [role=alert]").innerText()).trim() === W.signOutFailed, t(`Account: the failed sign-out says "${W.signOutFailed}"`));
       await page.locator("#account").screenshot({ path: `${OUT}account-signout-failed-${sz}.png` });
-      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
       await ctx.close();
     }
 
@@ -539,7 +539,7 @@ for (const [w, h] of SIZES) {
       check((await page.locator("#account").getByLabel("Display name").inputValue()) === "Sample Reader", t("Account: the display name is Sample Reader"));
       await checkLook(page, "main", t("Settings"));
       await shot(page, `settings-member-${sz}`, { fullPage: true });
-      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
       await ctx.close();
     }
 
@@ -600,7 +600,7 @@ for (const [w, h] of SIZES) {
         await page.waitForTimeout(250);
         await checkPageLive(page, t("after a click on the scrim"));
       });
-      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
       await ctx.close();
     }
     {
@@ -613,7 +613,7 @@ for (const [w, h] of SIZES) {
       check((await acc.getByRole("button", { name: W.deleteButton }).count()) === 0 && (await acc.innerText()).includes(W.ownerCantDelete), t(`Account has the line "${W.ownerCantDelete}" and no Delete account… button`));
       await checkLook(page, "main", t("Settings with the owner line"));
       await acc.screenshot({ path: `${OUT}account-owner-line-${sz}.png` });
-      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
       await ctx.close();
     }
 
@@ -627,7 +627,7 @@ for (const [w, h] of SIZES) {
       check(/You can change your handle again on \d{1,2} \w+ 20\d\d\./.test(await acc.innerText()), t("Account says when the handle can be changed again"));
       await checkLook(page, "#account", t("Account"));
       await acc.screenshot({ path: `${OUT}account-handle-wait-${sz}.png` });
-      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
       await ctx.close();
     }
 
@@ -688,7 +688,7 @@ for (const [w, h] of SIZES) {
         });
         await checkPageLive(page, t(`after ${how}`));
       }
-      check(errors.length === 0, t(`no console errors ${errors.join(" | ")}`));
+      check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
       await ctx.close();
     }
   }
@@ -740,7 +740,7 @@ for (const [w, h] of SIZES) {
         await page.reload({ waitUntil: "load" });
         await page.waitForTimeout(800);
         check((await page.locator(STATUS).innerText()) === "" && !page.url().includes("signin"), tg("a reload does not repeat the notice"));
-        check(errors.length === 0, tg(`no console errors ${errors.join(" | ")}`));
+        check(errors.length === 0, tg(`no console errors${errorBlock(errors)}`));
         await ctx.close();
       }
       {
@@ -764,7 +764,7 @@ for (const [w, h] of SIZES) {
         check(page.url().startsWith(readUrl) && !page.url().includes("signin"), tg(`reader: Back goes to the reader's clean address (${page.url().replace(WEB, "")})`));
         check((await page.getByRole("button", { name: "Sources", exact: true }).count()) > 0, tg("reader: after Back the READER is shown (its Sources button)"));
         check((await page.locator("body > [role=status]").first().innerText()) === "", tg("reader: no notice after Back"));
-        check(errors.length === 0, tg(`reader: no console errors ${errors.join(" | ")}`));
+        check(errors.length === 0, tg(`reader: no console errors${errorBlock(errors)}`));
         await ctx.close();
       }
     }
@@ -796,7 +796,7 @@ for (const [w, h] of SIZES) {
           await expectWrites(page, tg("clicking around /welcome (nothing to press)"), [], async () => {});
           await go(page, "/");
           check((await page.getByRole("button", { name: /read the sample/i }).count()) === 0 && (await page.getByRole("link", { name: /read the sample/i }).count()) === 0, tg("the shelf has no sample card"));
-          check(errors.length === 0, tg(`no console errors ${errors.join(" | ")}`));
+          check(errors.length === 0, tg(`no console errors${errorBlock(errors)}`));
           await ctx.close();
         }
         // ---- a public copy is installed: "Read a sample" is a link to its reader, never a button, and a click sends no write
@@ -820,7 +820,7 @@ for (const [w, h] of SIZES) {
             await link.first().click();
             await page.waitForURL(/\/books\/[0-9a-f]+\/read\?/, { timeout: 20000 });
           });
-          check(errors.length === 0, tg(`no console errors ${errors.join(" | ")}`));
+          check(errors.length === 0, tg(`no console errors${errorBlock(errors)}`));
           await ctx.close();
         }
       }

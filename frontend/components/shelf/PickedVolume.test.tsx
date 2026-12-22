@@ -263,16 +263,27 @@ describe("PickedVolume for a reader of someone else's book", () => {
   });
 });
 
+/**
+ * The Keep private line a person sees: the <p> the switch is described by. The block also holds invisible copies of both lines (they keep
+ * its height), so a plain look for the words in the markup would find them whatever the line says.
+ */
+const keepLine = (html: string) => {
+  const id = /aria-describedby="([^"]+)"/.exec(html.slice(html.indexOf("data-keep-private")))?.[1];
+  if (!id) return null;
+  const p = new RegExp(`<p id="${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*>([\\s\\S]*?)</p>`).exec(html)?.[1];
+  return p === undefined ? null : p.replace(/<[^>]+>/g, "");
+};
+
 describe("Keep private on the picked-up volume", () => {
   it("is offered to the maker on a finished volume (and a finished one with a page missing), in both states", () => {
     for (const key of ["finished", "short"]) {
       const html = unescape(render(BOOKS[key]));
       expect(html).toContain("Keep private");
-      expect(html).toContain("Public, anyone with the link can read it");
+      expect(keepLine(html)).toBe("Public, anyone with the link can read it");
       expect(html).toContain('role="switch"');
     }
     const priv = unescape(render({ ...BOOKS.finished, visibility: "private" }));
-    expect(priv).toContain("Private, only you see it");
+    expect(keepLine(priv)).toBe("Private, only you see it");
   });
 
   it("is not in the first action's group: the primary action stays the first thing to take focus", () => {

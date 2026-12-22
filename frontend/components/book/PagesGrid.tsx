@@ -98,13 +98,14 @@ function PageCell({ bookId, editionId, page }: { bookId: string; editionId: stri
   );
 }
 
-function BeatRow({
+export function BeatRow({
   bookId,
   editionId,
   page,
   canRedraw,
   redrawing,
   onRedraw,
+  held = false,
 }: {
   bookId: string;
   editionId: string;
@@ -112,6 +113,8 @@ function BeatRow({
   canRedraw: boolean;
   redrawing: boolean;
   onRedraw: (n: number) => void;
+  /** The page is finding out whether a drawing started (startCheck.ts): the button is off. */
+  held?: boolean;
 }) {
   const { ref, svg } = usePageSvg(editionId, page);
   const n = page.page_number;
@@ -150,7 +153,7 @@ function BeatRow({
             <PaidLineSlot>
               {(line) => (
                 <>
-                  <PaidButton again={PAID_AGAIN.redraw} variant="secondary" size="sm" onClick={() => onRedraw(n)} loading={redrawing} accessibleName={`Draw page ${n} again`}>
+                  <PaidButton again={PAID_AGAIN.redraw} variant="secondary" size="sm" onClick={() => onRedraw(n)} loading={redrawing} disabled={held} accessibleName={`Draw page ${n} again`}>
                     {redrawing ? "Drawing again" : "Draw this page again"}
                   </PaidButton>
                   {line ? <PaidLineText>{line}</PaidLineText> : <span className={styles.redrawNote}>About $0.02 (estimate)</span>}
@@ -192,7 +195,9 @@ export function PagesGrid({
   canRedraw,
   redrawing,
   onRedraw,
+  held = false,
   showBeats = true,
+  defaultBeats = false,
 }: {
   bookId: string;
   edition: EditionDetail;
@@ -201,10 +206,14 @@ export function PagesGrid({
   canRedraw: boolean;
   redrawing: number | null;
   onRedraw: (n: number) => void;
+  /** The page is finding out whether a drawing started (startCheck.ts): every Draw this page again is off. */
+  held?: boolean;
   /** The "Show page beats" switch: a reader of someone else's book has no use for the plan's beats. */
   showBeats?: boolean;
+  /** The beat list is shown from the start (the tests render it so). */
+  defaultBeats?: boolean;
 }) {
-  const [beats, setBeats] = useState(false);
+  const [beats, setBeats] = useState(defaultBeats);
   const total = edition.page_total || edition.pages.length;
   if (edition.pages.length === 0) return null;
   const drawn = edition.pages.filter((p) => p.status === "accepted").length;
@@ -241,7 +250,7 @@ export function PagesGrid({
                 </h3>
                 <ol className={styles.beatList2}>
                   {g.pages.map((p) => (
-                    <BeatRow key={p.page_number} bookId={bookId} editionId={edition.id} page={p} canRedraw={canRedraw} redrawing={redrawing === p.page_number} onRedraw={onRedraw} />
+                    <BeatRow key={p.page_number} bookId={bookId} editionId={edition.id} page={p} canRedraw={canRedraw} redrawing={redrawing === p.page_number} onRedraw={onRedraw} held={held} />
                   ))}
                 </ol>
               </section>

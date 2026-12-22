@@ -83,13 +83,20 @@
 // --no-limits (with --choose --line): the GETs of the book's preflight and of the server status answer 503, so the page has
 // no limits: no estimate, no live total, and on a phone the bar holds Generate manga alone. The line checks then prove the
 // bar keeps its box when Generate's line shows there too.
+// --slide (with --choose, the plain checks, light and dark, every size; it stops with one line without --choose or with --reduced): the chooser's slide starts from where
+// the block is. A section is ticked and its estimate arrives, "How the estimate is made" is opened (it grows the estimate and
+// moves what is under it with no render of the page), then a second section is ticked. Every frame from the tick on, the place
+// of the block under the estimate box (the one that holds Generate manga) and of the page under the hero is read: each goes ONE
+// way, from where it was to where it ends (never past its end place, never back), and never by more than 70 % of its way in one
+// frame (a jump the slide does not explain). A block that moves more than a screen does not slide: it must be at its end place
+// in the first frame. Either part not moving at all FAILS (the second tick moves both, so nothing was tested). Nothing presses a button.
 // Safety, before the first press in --guard, --line and the transition proof: the API must list only the fixture's books (the
 // run stops otherwise), and a probe POST from the page must be aborted and counted by the route below (the run stops
 // otherwise). Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted; a
 // run passes only when the attempts are exactly the ones its cases expect, and none reached the network. The plain checks
 // (without --line) and --arrive never press a paid button: any attempt there fails the run.
 import { createRequire } from "node:module";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -97,6 +104,8 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 import { signInAs } from "./session.mjs";
+import { errorBlock, seedFixture } from "./kit.mjs";
+import { seedTargetProblem } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const args = process.argv.slice(2);
@@ -128,6 +137,13 @@ const longChooser = args.includes("--long-chooser");
 // --no-limits (the plain checks, with --choose): the preflight and the server status GETs fail, so the page has no limits
 // and the chooser no live total (see the head)
 const noLimits = args.includes("--no-limits");
+// --slide (with --choose): see the head
+const slideMode = args.includes("--slide");
+// the slide is the chooser's, and reduced motion has none: anywhere else --slide would check nothing, so it stops instead of passing
+if (slideMode && (!choose || reduced)) {
+  console.error(`book-check: --slide needs --choose and runs without --reduced (${!choose ? "--choose is missing" : "--reduced is set"}); nothing was checked.`);
+  process.exit(2);
+}
 const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
 const API = process.env.LOOK_API ?? "http://localhost:8000";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
@@ -138,6 +154,11 @@ if (!expect) throw new Error("--expect <state> is required");
 const reseeds = arrive || !!guard || (!!transition && !(transition.split(":")[0] === "-" && transition.split(":")[1] === "choose"));
 if (reseeds && !process.env.SEED_BOOKS_DIR) {
   console.error("book-check: --arrive, --transition and --guard reseed the fixture: set SEED_BOOKS_DIR to the folder of the seed's three PDFs (see frontend/scripts/seed-fixture.ts)");
+  process.exit(2);
+}
+// aimed at another stack without its database: stop before any seed (a seed would write the first stack's data)
+if (reseeds && seedTargetProblem(process.env)) {
+  console.error(seedTargetProblem(process.env));
   process.exit(2);
 }
 
@@ -204,18 +225,17 @@ async function assertRoute(page, tag) {
   }
 }
 
-/** The fixture seed (it only ever writes the fixture database; its Python side refuses any other). */
-const SEED_CMD = [join(REPO, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(REPO, "storage"), "--state"]];
-// SEED_BOOKS_DIR goes through to the seed with the rest of the environment
-const seedEnv = () => ({ ...process.env, _ZO_DOCTOR: "0", SEED_BOOKS_DIR: process.env.SEED_BOOKS_DIR });
+/** The fixture seed (it only ever writes the fixture database; its Python side refuses any other). seed-run.mjs gives it a 90 s limit and one more try. */
+const SEED_RUN = join(REPO, "scripts/look/seed-run.mjs");
+const seedArgs = (state) => ["--state", state, ...(withReading ? ["--with-reading"] : [])];
 function seed(state) {
-  const r = spawnSync(SEED_CMD[0], [...SEED_CMD[1], state, ...(withReading ? ["--with-reading"] : [])], {
+  const r = spawnSync(process.execPath, [SEED_RUN, ...seedArgs(state)], {
     cwd: REPO,
-    env: seedEnv(),
+    env: process.env,
     encoding: "utf8",
-    // a seed takes a few seconds; one that hangs (seen once: its database helper waited on its input) fails the run instead
-    timeout: 120000,
+    timeout: 400000, // the backstop: seed-run ends itself after two tries of 90 s
   });
+  if (r.stdout) process.stdout.write(r.stdout);
   if (r.error || r.status !== 0) throw new Error(`seed ${state} failed: ${r.error ? String(r.error) : r.stderr.slice(0, 400)}`);
 }
 /** After a reseed the page must still be signed in as the owner: the seed keeps the two sample sessions (the same tokens). A GET /auth/me from the page itself. */
@@ -232,19 +252,7 @@ async function ownerStill(page, tag) {
   check(who === "sample_owner (owner)", `${tag}: after the reseed the page is still signed in as the owner (${who})`);
 }
 /** The same seed, not blocking: the transition proof watches the page (and taps) while it runs. */
-function seedAsync(state) {
-  return new Promise((done, reject) => {
-    const child = spawn(SEED_CMD[0], [...SEED_CMD[1], state, ...(withReading ? ["--with-reading"] : [])], { cwd: REPO, env: seedEnv(), stdio: ["ignore", "ignore", "pipe"] });
-    let err = "";
-    child.stderr.on("data", (d) => (err += d));
-    const timer = setTimeout(() => child.kill(), 120000);
-    child.on("exit", (code) => {
-      clearTimeout(timer);
-      if (code === 0) done();
-      else reject(new Error(`seed ${state} failed: ${err.slice(0, 400)}`));
-    });
-  });
-}
+const seedAsync = (state) => seedFixture(REPO, seedArgs(state)).then(() => {});
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 // a desktop and three phones: 390x844, 390x664 (an iPhone with Safari's bars showing) and 360x740
@@ -949,7 +957,7 @@ if (transition) {
           }
           info(`${tag}: any scroll: ${barCtl.length ? (risks.length ? risks.join("; ") : "no paid control in the body can be under the bar's old controls at any scroll") : "the bar held no enabled control before"}`);
         }
-        check(v.errors.length === 0, `${tag}: no console errors ${v.errors.join(" | ").slice(0, 400)}`);
+        check(v.errors.length === 0, `${tag}: no console errors${errorBlock(v.errors)}`);
       }
       for (const c of ctxs) await c.close();
     }
@@ -1026,7 +1034,7 @@ if (transition) {
         L.lines.some((l) => /^Press again to /.test(l.text));
       check(guarded, `${tag}: guarded (a real tap there right after the change is refused): ${facts}`);
       if (p.theme === "light") await page.screenshot({ path: `${OUT}${label}-proof-${p.w}x${p.h}-${p.scroll}.png` });
-      check(errors.length === 0, `${tag}: no console errors ${errors.join(" | ").slice(0, 400)}`);
+      check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
     } finally {
       await ctx.close();
     }
@@ -1054,15 +1062,44 @@ function guardTargets(editionId) {
 }
 
 /** Seeds the state, opens the book page, and brings it to the state the target lives in (the chooser, the beats). */
-async function openGuarded(theme, w, h, tag, { press } = {}) {
+async function openGuarded(theme, w, h, tag, { press, hold } = {}) {
   seed(guard);
   const opened = await openPage(theme, w, h);
   const { page } = opened;
+  // the probe, before anything is pressed: the abort route covers every page of this context. A press case (c) runs it on a
+  // plain page of the app (its robots.txt, any answer), before the book page is opened.
+  if (press) {
+    await page.goto(`${WEB}/robots.txt`, { waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => {});
+    await assertRoute(page, tag);
+  }
+  if (press && hold) {
+    // A button that arrives with the page (the book page draws its top in one step, parts and all) has no moment of its own
+    // for a press to be timed from: this script would still be loading the page, and then be late. So the page's first answer
+    // (the book's editions) is held until the script is waiting for the button; `release` lets it through, the page draws, and
+    // the button's first frame is the moment the press is timed from, as a person's tap is.
+    let release = () => {};
+    const gate = new Promise((resolve) => (release = resolve));
+    await opened.ctx.route(new RegExp(`^${API.replace(/[.]/g, "\\.")}/books/${bookId}/editions(\\?.*)?$`), async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      await gate;
+      return route.fallback();
+    });
+    try {
+      const resp = await page.goto(`${WEB}/books/${bookId}`, { waitUntil: "commit", timeout: 45000 });
+      if (!resp || !resp.ok()) {
+        fail(`${tag}: the page did not load: status ${resp ? resp.status() : "none"}`);
+        return { ...opened, okLoad: false };
+      }
+    } catch (e) {
+      fail(`${tag}: the page did not load: ${String(e).slice(0, 200)}`);
+      return { ...opened, okLoad: false };
+    }
+    return { ...opened, okLoad: true, release };
+  }
   if (!(await load(page, tag))) return { ...opened, okLoad: false };
   await hideDev(page);
   await page.waitForFunction((s) => document.querySelector("main")?.getAttribute("data-state") === s, choose ? "before" : expect, { timeout: 20000 }).catch(() => {});
-  // the probe, before anything is pressed: the abort route covers this page
-  await assertRoute(page, tag);
+  if (!press) await assertRoute(page, tag);
   if (choose && !press) {
     await page.getByRole("button", { name: "Draw only part of the book" }).click();
     await page.waitForFunction(() => document.querySelector("main")?.getAttribute("data-state") === "choose", null, { timeout: 10000 }).catch(() => {});
@@ -1190,7 +1227,7 @@ async function scrollProof(t, w, h, theme, size) {
     );
     if (at.kind !== "flow") info(`${tag}: under the old rule (page coordinates only) the box moved ${docMoved} px on the page in this scroll, so the clock restarted and this press was refused`);
     await page.screenshot({ path: `${OUT}${label}-scroll-${size}-${nm.replace(/[^A-Za-z0-9]+/g, "-")}.png` });
-    check(g.errors.length === 0, `${tag}: no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+    check(g.errors.length === 0, `${tag}: no console errors${errorBlock(g.errors)}`);
   } finally {
     await g.ctx.close();
   }
@@ -1237,7 +1274,7 @@ async function addressBarProof(t, w, h, theme, size) {
       tried1.length === 0 && L.lines.length > 0 && tried2.length === 1 && isTo(tried2[0], t.path),
       `${tag}: the screen grows 56 px: the bar moves ${moved} px on the screen, data-paid ${r.dp} then ${flips.join(" -> ") || "no change"}; a real press right after: refused (${tried1.length}, the line: ${L.lines.length > 0}); 450 ms later: exactly one request, to ${t.path} (aborted): ${tried2.join(" | ") || "none"}`,
     );
-    check(g.errors.length === 0, `${tag}: no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+    check(g.errors.length === 0, `${tag}: no console errors${errorBlock(g.errors)}`);
   } finally {
     await g.ctx.close();
   }
@@ -1287,7 +1324,7 @@ async function letGoProof(t, w, h, theme, size) {
       `${tag}: scrolled ${steps.length} steps of 37 px; stuck for ${stuck}; the crossing step: screen top ${prev?.top} -> ${cross?.top} (moved ${cross && prev ? Math.round((cross.top - prev.top) * 10) / 10 : "?"} px on the screen, ${cross && prev ? Math.round((cross.top + cross.y - prev.top - prev.y) * 10) / 10 : "?"} px on the page); data-paid changes: ${flips.join(", ") || "none"}`,
     );
     check(steps.length > 2 && crossing > 0, `${tag}: the column stuck, then let go (${steps.length} steps, crossing at step ${crossing})`);
-    check(g.errors.length === 0, `${tag}: no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+    check(g.errors.length === 0, `${tag}: no console errors${errorBlock(g.errors)}`);
   } finally {
     await g.ctx.close();
   }
@@ -1423,7 +1460,7 @@ if (guard) {
         const u2 = await frames();
         check(left === 0 && u1 === u2, `${tag}: with no paid button on the page the loop stops (${left} paid buttons; frames ${u1} then ${u2}, 600 ms later)`);
         await page.screenshot({ path: `${OUT}${label}-cost-${size}.png` });
-        check(g.errors.length === 0, `${tag}: no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+        check(g.errors.length === 0, `${tag}: no console errors${errorBlock(g.errors)}`);
       }
       await g.ctx.close();
       continue;
@@ -1509,7 +1546,7 @@ if (guard) {
             check(okB, `${tag} (b): one real press while ready sends exactly one request, to ${t.path} (aborted): ${tried.join(" | ") || "none"}`);
             check(busy, `${tag} (b): while its request is out the button is busy (aria-busy), and a second real press then sends nothing more (attempts ${tried.length})`);
           }
-          check(g.errors.length === 0, `${tag} (a, b): no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+          check(g.errors.length === 0, `${tag} (a, b): no console errors${errorBlock(g.errors)}`);
         }
         await g.ctx.close();
       }
@@ -1517,7 +1554,8 @@ if (guard) {
 
       // (c) a real press within 100 ms of the button's first appearance: refused, the line; 450 ms later: taken
       {
-        const g = await openGuarded(theme, w, h, `${tag} (c)`, { press: true });
+        const needsClick = (beatsOn && /^Draw page/.test(nm)) || choose;
+        const g = await openGuarded(theme, w, h, `${tag} (c)`, { press: true, hold: !needsClick });
         if (g.okLoad) {
           const { page } = g;
           const from = attempts.length;
@@ -1528,7 +1566,7 @@ if (guard) {
           // in the chooser it appears when the chooser opens, turned off until a section is chosen: open it and choose the
           // first section by script (free controls), as fast as the page allows, so the press comes right after it appeared
           if (choose) await page.evaluate(() => Array.from(document.querySelectorAll("main button")).find((b) => b.textContent.trim() === "Draw only part of the book")?.click());
-          const at = await page
+          const atP = page
             .waitForFunction(
               ([src, picking]) => {
                 if (picking) {
@@ -1558,6 +1596,10 @@ if (guard) {
             )
             .then((hnd) => hnd.jsonValue())
             .catch(() => null);
+          // the page's held answer goes now, with the script already waiting (see openGuarded)
+          if (g.release) g.release();
+          const at = await atP;
+          if (g.release) await hideDev(page).catch(() => {});
           if (!at) fail(`${tag} (c): the button never came where a tap can reach it`);
           else {
             await page.mouse.click(at.x, at.y);
@@ -1609,7 +1651,7 @@ if (guard) {
               );
             }
           }
-          check(g.errors.length === 0, `${tag} (c): no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+          check(g.errors.length === 0, `${tag} (c): no console errors${errorBlock(g.errors)}`);
         }
         await g.ctx.close();
       }
@@ -1650,7 +1692,7 @@ if (guard) {
             tried2.length === 1 && isTo(tried2[0], t.path),
             `${tag} (d): the second bare click, ${Math.round(t2 - t1)} ms after the first, sends exactly one request, to ${t.path} (aborted): ${tried2.join(" | ") || "none"}`,
           );
-          check(g.errors.length === 0, `${tag} (d): no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+          check(g.errors.length === 0, `${tag} (d): no console errors${errorBlock(g.errors)}`);
         }
         await g.ctx.close();
       }
@@ -1719,7 +1761,7 @@ if (guard) {
             if (tried.length === 1) expected.push(tried[0]);
             check(focused && tried.length === 1 && isTo(tried[0], t.path), `${tag} (e ${kn}): ${kn} on the focused, ready button, held for 6 repeats, sends exactly one request, to ${t.path} (aborted): ${tried.join(" | ") || "none"}`);
           }
-          check(g.errors.length === 0, `${tag} (e ${kn}): no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+          check(g.errors.length === 0, `${tag} (e ${kn}): no console errors${errorBlock(g.errors)}`);
         }
         await g.ctx.close();
       }
@@ -1810,7 +1852,7 @@ if (guard) {
               `${tag} (f): the next bare click, ${Math.round(t3 - t2)} ms later (the button still), is taken: exactly one request, to ${t.path} (aborted): ${tried3.join(" | ") || "none"}`,
             );
           }
-          check(g.errors.length === 0, `${tag} (f): no console errors ${g.errors.join(" | ").slice(0, 400)}`);
+          check(g.errors.length === 0, `${tag} (f): no console errors${errorBlock(g.errors)}`);
         }
         await g.ctx.close();
       }
@@ -1821,13 +1863,15 @@ if (guard) {
 /**
  * The estimate panel's words stay inside its frame: every line of text of each visible estimate (a <dl> in a framed box
  * whose words say "estimate") lies within the box's inner edges. A narrow column (the desktop chooser) once pushed the
- * values past the frame.
+ * values past the frame. A panel inside [data-reserve] (the chooser's invisible copy that holds the box's height) is not counted.
  */
 async function estimateInBox(page, tag) {
   const r = await page.evaluate(() => {
     const past = [];
     let panels = 0;
     for (const dl of document.querySelectorAll("main dl")) {
+      // an invisible copy that only holds the box's height ([data-reserve]) is not an estimate (as shift-check.mjs)
+      if (dl.closest("[data-reserve]")) continue;
       const panel = dl.closest("section") ?? dl.parentElement;
       if (!panel || !panel.getClientRects().length || !/estimate/i.test(`${panel.getAttribute("aria-label") ?? ""} ${panel.textContent ?? ""}`)) continue;
       panels++;
@@ -1849,6 +1893,83 @@ async function estimateInBox(page, tag) {
   });
   if (r.panels) check(r.past.length === 0, `${tag}: the estimate's words stay inside its frame (${r.panels} estimate${r.past.length ? `; past it: ${r.past.join("; ")}` : ""})`);
   return r.panels;
+}
+
+/**
+ * --slide: tick a section, open "How the estimate is made" (it moves what is under it with no render of the page), tick a
+ * second section, and follow the block under the estimate box and the page under the hero frame by frame (see the head).
+ */
+async function slideCheck(page, tag) {
+  const boxes = page.locator("main input[type=checkbox]");
+  if ((await boxes.count()) < 2) return fail(`${tag} slide: the chooser has fewer than two sections to tick`);
+  await boxes.nth(0).evaluate((el) => el.click());
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('[data-slot="estimate"] section')).some((x) => !x.closest("[data-reserve]")), null, { timeout: 10000 }).catch(() => {});
+  await page.waitForTimeout(900);
+  const opened = await page.evaluate(() => {
+    const b = Array.from(document.querySelectorAll('[data-slot="estimate"] button')).find((x) => /How the estimate is made/.test(x.textContent ?? "") && !x.closest("[data-reserve]"));
+    if (!b) return false;
+    b.click();
+    return true;
+  });
+  if (!opened) return fail(`${tag} slide: no "How the estimate is made" to open`);
+  await page.waitForTimeout(500);
+  const run = await page.evaluate(
+    (ms) =>
+      new Promise((resolve) => {
+        const place = () => {
+          const slide = document.querySelector('[data-slide="below"]');
+          const lower = document.querySelector('main [class*="lower"]');
+          const top = (el) => (el ? el.getBoundingClientRect().top + window.scrollY : null);
+          return { slide: top(slide), lower: top(lower) };
+        };
+        const before = place();
+        const frames = [];
+        const t0 = performance.now();
+        let stop = false;
+        const tick = () => {
+          frames.push({ t: Math.round(performance.now() - t0), ...place() });
+          if (!stop) requestAnimationFrame(tick);
+        };
+        document.querySelectorAll("main input[type=checkbox]")[1].click();
+        tick();
+        setTimeout(() => {
+          stop = true;
+          resolve({ before, frames, screen: window.innerHeight });
+        }, ms);
+      }),
+    900,
+  );
+  const end = run.frames[run.frames.length - 1];
+  for (const what of ["slide", "lower"]) {
+    const name = what === "slide" ? "the block under the estimate box" : "the page under the hero";
+    const p0 = run.before[what];
+    const E = end[what];
+    if (p0 === null || E === null) {
+      fail(`${tag} slide: ${name} was not found`);
+      continue;
+    }
+    const series = [p0, ...run.frames.map((f) => f[what])];
+    const way = E - p0;
+    const dist = Math.abs(way);
+    if (dist < 1) {
+      // the second tick moves both (it grows the estimate above them): a run where one stayed put tested no slide at all
+      fail(`${tag} slide: ${name} did not move (${p0.toFixed(1)} to ${E.toFixed(1)}), so there was no slide to check`);
+      continue;
+    }
+    const dir = Math.sign(way);
+    const lo = Math.min(p0, E) - 0.5;
+    const hi = Math.max(p0, E) + 0.5;
+    const outside = series.filter((v) => v < lo || v > hi);
+    const back = series.some((v, i) => i > 0 && (v - series[i - 1]) * dir < -0.5);
+    const steps = series.slice(1).map((v, i) => Math.abs(v - series[i]));
+    const biggest = Math.max(...steps);
+    const long = dist > run.screen;
+    const trace = series.filter((v, i) => i === 0 || Math.abs(v - series[i - 1]) > 0.5).map((v) => v.toFixed(1)).join(" > ");
+    check(outside.length === 0, `${tag} slide: ${name} never goes past its end place (from ${p0.toFixed(1)} to ${E.toFixed(1)}; ${outside.length} frame(s) outside; ${trace})`);
+    check(!back, `${tag} slide: ${name} goes one way (${trace})`);
+    if (long) check(Math.abs(series[1] - E) < 1, `${tag} slide: ${name} moves ${Math.round(dist)} px, more than a screen (${run.screen} px): it is at its end place in the first frame (${series[1].toFixed(1)})`);
+    else check(biggest <= 0.7 * dist + 2, `${tag} slide: ${name} never jumps by more than the slide explains (largest frame step ${biggest.toFixed(1)} px of ${Math.round(dist)} px; limit ${(0.7 * dist + 2).toFixed(1)})`);
+  }
 }
 
 if (lineMode) await assertFixture();
@@ -1956,6 +2077,7 @@ for (const theme of transition || guard ? [] : ["light", "dark"]) {
     await page.screenshot({ path: `${OUT}${label}-${tag}.png` });
     await page.screenshot({ path: `${OUT}${label}-${tag}-full.png`, fullPage: true });
     await estimateInBox(page, tag);
+    if (slideMode && choose && !reduced) await slideCheck(page, tag);
     if (lineMode) {
       // the line-shown variant: one bare click on every enabled paid button (refused: no press began on it, and no line
       // showed before, so the guard cannot take it), then the line checks
@@ -2004,7 +2126,7 @@ for (const theme of transition || guard ? [] : ["light", "dark"]) {
         await page.screenshot({ path: `${OUT}${label}-${tag}-line.png` });
       }
     }
-    check(errors.length === 0, `${tag}: no console errors ${errors.join(" | ").slice(0, 400)}`);
+    check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
     await ctx.close();
   }
 }

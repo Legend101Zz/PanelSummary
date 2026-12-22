@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookStatus, LibraryBook } from "@/lib/api";
 import { SHELF_LOAD_ERROR, limitsSentence } from "@/lib/words";
-import { PublicShelf, ShelfView } from "./ShelfScreen";
+import { PublicShelf, ShelfLoading, ShelfView } from "./ShelfScreen";
 
 const BOOK: LibraryBook = {
   id: "a",
@@ -157,5 +157,62 @@ describe("the member's line stays on a phone", () => {
     const html = renderToStaticMarkup(createElement(PublicShelf, { books: [], error: null, signedIn: true, onRetry: () => undefined, onPick: () => undefined }));
     expect(html).toMatch(/<p class="[^"]*soonLine[^"]*">Making your own manga opens soon\.<\/p>/);
     expect(html).not.toMatch(/class="[^"]*\bintro\b[^"]*">Making your own/);
+  });
+});
+
+describe("the shelf while it loads says nothing about whose shelf it is", () => {
+  it("its plate is blank: no Made by you (a guest's stand is Public manga), no Public manga, no number; hidden from assistive technology", () => {
+    const html = unescape(renderToStaticMarkup(createElement(ShelfLoading)));
+    expect(html).not.toContain("Made by you");
+    expect(html).not.toContain("Public manga");
+    expect(html).not.toContain("··");
+    const plate = /<div[^>]*class="[^"]*skLabel[^"]*"[^>]*>[\s\S]*?skBlank[\s\S]*?<\/div><\/div>/.exec(html)?.[0] ?? "";
+    expect(plate).toMatch(/^<div[^>]*aria-hidden="true"/);
+    expect(plate).not.toMatch(/<h[1-6]\b/);
+    expect(plate.replace(/<[^>]+>/g, "").trim()).toBe("");
+  });
+  it("the blank holds the width the words had (7.72em of title type and the 12 px gap that followed the number) and their line", () => {
+    const css = readFileSync(new URL("./stand.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/\.skBlank\s*\{[^}]*display:\s*inline-block;[^}]*width:\s*calc\(7\.72em \+ 12px\)/);
+  });
+});
+
+describe("the shelf's skeleton stands where the shelf will (shift-check's shelf:skeleton rows measure it)", () => {
+  const css = readFileSync(new URL("./stand.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const phone = css.slice(css.indexOf("@media (max-width: 820px)"));
+  it("its row is one shelf row of the real stand (--row-h), on a phone too", () => {
+    expect(css).toMatch(/\.skRow\s*\{[^}]*height:\s*var\(--row-h\)/);
+    expect(phone).not.toMatch(/\.skRow\s*\{[^}]*height:/);
+  });
+  it("on a phone its plate shows only for the remembered maker view: the public shelf has none there", () => {
+    expect(phone).toMatch(/\.skLabel\s*\{[^}]*display:\s*none/);
+    expect(phone).toMatch(/:global\(html\[data-view="maker"\]\)\s*\.skLabel\s*\{[^}]*display:\s*block/);
+  });
+});
+
+describe("the shelf while it loads shows no maker control", () => {
+  it("has no link to /upload and no Add a book: it holds space only, until /auth/me says maker", () => {
+    const html = unescape(renderToStaticMarkup(createElement(ShelfLoading)));
+    expect(html).not.toContain('href="/upload"');
+    expect(html).not.toContain("Add a book");
+    expect(html).not.toMatch(/<(a|button|input)\b/);
+    expect(html).toContain('data-reserve="add"');
+  });
+  it("shows no heading words before /auth/me has answered: no My shelf, no h1, the heading's space is held aria-hidden", () => {
+    const html = unescape(renderToStaticMarkup(createElement(ShelfLoading)));
+    expect(html).not.toContain("My shelf");
+    expect(html).not.toMatch(/<h1\b/);
+    expect(html).toMatch(/<(div|span)[^>]*aria-hidden="true"[^>]*data-reserve="title"[^>]*>/);
+  });
+  it("once ready, the heading is shelfLabel(canMake): My shelf for the maker, Shelf for anyone else", () => {
+    expect(view([BOOK], null)).toContain(">My shelf</h1>");
+    const other = renderToStaticMarkup(createElement(ShelfView, { books: [BOOK], error: null, onRetry: () => undefined, onPick: () => undefined, canAdd: false }));
+    expect(other).toContain(">Shelf</h1>");
+    expect(other).not.toContain("My shelf");
+  });
+  it("the ready maker still has the Add a book link, and the ready guest still has none", () => {
+    expect(view([BOOK], null)).toContain('href="/upload"');
+    const guest = renderToStaticMarkup(createElement(ShelfView, { books: [BOOK], error: null, onRetry: () => undefined, onPick: () => undefined, canAdd: false }));
+    expect(guest).not.toContain('href="/upload"');
   });
 });

@@ -1,5 +1,15 @@
 // Helpers that account-check.mjs and visitor-check.mjs share: the measuring of a screen, and the checks of a dialog.
 // Each check function returns its checks as [passed, message] pairs; the calling script feeds them to its own check().
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { signInAs } from "./session.mjs";
+import { seedTargetProblem } from "./lib.mjs";
+
+const API = (process.env.LOOK_API ?? "http://localhost:8000").replace(/\/+$/, "");
+export const HAPPY = "1299c0bd0f84fc7722eeb820";
+export const PRIVATE_TITLE = "Private Fixture Tales";
+export const STOPPED_TITLE = "Stopped Fixture Tales";
+
 
 /** Text of the page as a reader sees it (hidden things are left out). */
 export const pageText = (page) => page.evaluate(() => document.body.innerText);
@@ -46,18 +56,30 @@ export function audit(page, scope, opts = {}) {
     // lies beyond its box, so its scrollWidth proves nothing: decorative speed lines (aria-hidden) may run past it. What must
     // still fail is visible text or a control that is cut off, so for a clip root look at those: a descendant that is not
     // aria-hidden, has text of its own or is a control, and ends past the root's right edge (or starts before its left edge).
-    let rootWider;
+    // Two kinds are left out because the root's clip does not cut them: a fixed element (or one inside a fixed element), and one
+    // inside a nested scroller (overflow-x auto or scroll) below the root, which scrolls what it holds. `rootWider` is the first
+    // offender as "tag text" (the first 40 characters of its text), or false.
+    let rootWider = false;
     if (getComputedStyle(root).overflowX === "clip") {
       const rr = root.getBoundingClientRect();
       const left = rr.left + root.clientLeft;
       const right = left + root.clientWidth;
       const isControl = (el) => el.matches("a[href],button,[role=button],input:not([type=hidden]),select,textarea,label");
       const hasText = (el) => Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim());
-      rootWider = Array.from(root.querySelectorAll("*")).some((el) => {
-        if (!visible(el) || skip(el) || !(isControl(el) || hasText(el))) return false;
+      const notCut = (el) => {
+        for (let n = el; n && n !== root; n = n.parentElement) {
+          const cs = getComputedStyle(n);
+          if (cs.position === "fixed") return true;
+          if (n !== el && (cs.overflowX === "auto" || cs.overflowX === "scroll")) return true;
+        }
+        return false;
+      };
+      const offender = Array.from(root.querySelectorAll("*")).find((el) => {
+        if (!visible(el) || skip(el) || !(isControl(el) || hasText(el)) || notCut(el)) return false;
         const r = el.getBoundingClientRect();
         return r.width > 0 && (r.right > right + 1 || r.left < left - 1);
       });
+      if (offender) rootWider = `${offender.tagName.toLowerCase()} ${(offender.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40)}`.trim();
     } else rootWider = root.scrollWidth > root.clientWidth + 1;
     return { missing: false, small, under, seen, targetCount: targets.length, pageWider: document.documentElement.scrollWidth > innerWidth, rootWider };
   }, [scope, opts.labelLines ?? null]);
@@ -69,7 +91,7 @@ export async function lookChecks(page, scope, tag, opts = {}) {
   const a = await audit(page, scope, opts);
   if (a.missing) return [[false, `${tag}: ${scope} is not on the page`]];
   return [
-    [!a.pageWider && !a.rootWider, `${tag}: no sideways overflow`],
+    [!a.pageWider && !a.rootWider, `${tag}: no sideways overflow${a.rootWider ? ` (cut off: ${a.rootWider})` : ""}`],
     [a.small.length === 0, `${tag}: ${a.targetCount} targets, all at least 44 px${a.small.length ? " (too small: " + a.small.join("; ") + ")" : ""}`],
     [a.under.length === 0, `${tag}: ${a.seen} texts, sentences at least 16 px and labels at least 14 px${a.under.length ? " (too small: " + a.under.join("; ") + ")" : ""}`],
   ];
@@ -134,4 +156,181 @@ export async function shelfChecks(page, tag) {
     }
     return problems;
   }, [tag]);
+}
+
+// ---------------------------------------------------------------------------- the stack, and the ids of the two visitor books
+export async function readStack(browser) {
+  const seen = {};
+  for (const who of ["guest", "owner", "member"]) {
+    const ctx = await browser.newContext();
+    try {
+      await signInAs(ctx, who);
+      const me = await ctx.request.get(`${API}/auth/me`);
+      seen[who] = me.ok() ? await me.json() : { status: me.status() };
+      if (who === "owner") {
+        const books = await ctx.request.get(`${API}/books`);
+        seen.books = books.ok() ? await books.json() : [];
+        const found = (title) => seen.books.find((b) => b.title === title);
+        const priv = found(PRIVATE_TITLE);
+        const stopped = found(STOPPED_TITLE);
+        seen.ids = { priv: priv?.id ?? null, privEdition: priv?.latest_edition?.id ?? null, stopped: stopped?.id ?? null, stoppedEdition: stopped?.latest_edition?.id ?? null, privJob: null };
+        if (seen.ids.privEdition) {
+          const e = await ctx.request.get(`${API}/editions/${seen.ids.privEdition}`);
+          seen.ids.privJob = e.ok() ? ((await e.json()).job_id ?? null) : null;
+        }
+      }
+    } finally {
+      await ctx.close();
+    }
+  }
+  return seen;
+}
+/** One plain line about what is wrong with the stack for a check that needs the visitor books, or null. */
+export function stackProblem(seen) {
+  const g = seen.guest;
+  if (!g || g.user !== null || g.signup !== "open" || g.google !== true) return "the guest does not see sign-up open and Google set up (GET /auth/me says " + JSON.stringify(g) + ")";
+  if (seen.owner?.user?.role !== "owner" || seen.owner.user.handle !== "sample_owner") return "the owner's session is not Sample Owner as the site owner: start the stack as README.md says (with OWNER_EMAIL=owner@example.test) and seed the fixture";
+  if (seen.member?.user?.role !== "member" || seen.member.user.handle !== "sample") return "the member's session is not Sample Reader: seed the fixture again";
+  const { priv, privEdition, privJob, stopped, stoppedEdition } = seen.ids ?? {};
+  if (!priv || !privEdition || !privJob || !stopped || !stoppedEdition) return `the two visitor books are not there (${PRIVATE_TITLE}, ${STOPPED_TITLE}): seed again with --with-visitor-books`;
+  const happy = seen.books.find((b) => b.id === HAPPY);
+  if (!happy?.latest_edition || !["completed_with_failures", "complete"].includes(happy.latest_edition.status)) return "the Happy Prince book is not finished: seed the state done or complete";
+  if (happy.visibility !== "public") return "the Happy Prince book is not public";
+  return null;
+}
+
+
+// ---------------------------------------------------------------------------- the fixture seed
+/** One seed may take this long (it takes 3 to 9 s when the Mac is busy). A seed that is still running then is killed. */
+export const SEED_LIMIT_MS = 90_000;
+
+/**
+ * The environment a seed gets: only what it reads (SEED_BOOKS_DIR, and SEED_MONGODB_URL when it is set, so a second stack's database is the
+ * one that is seeded), plus PATH and HOME for the tools. Never the stack's own PANELSUMMARY_*, DB_NAME or MONGODB_URL.
+ */
+export function cleanSeedEnv(env = process.env) {
+  const out = { PATH: env.PATH ?? "", HOME: env.HOME ?? "", SEED_BOOKS_DIR: env.SEED_BOOKS_DIR, _ZO_DOCTOR: "0" };
+  if (env.TMPDIR) out.TMPDIR = env.TMPDIR;
+  if (env.SEED_MONGODB_URL) out.SEED_MONGODB_URL = env.SEED_MONGODB_URL;
+  return out;
+}
+
+// Every seed this process has in flight, by process-group id. A seed is in a group of its own, so a script that is killed or stopped would
+// leave it running: the group is ended when this process exits and on SIGINT, SIGTERM and SIGHUP, and `endSeeds()` ends them by hand.
+const liveSeeds = new Map(); // pid -> { ended: boolean, closed: Promise<void> }
+const killSeedGroup = (pid) => {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {}
+};
+const endSeedsNow = () => {
+  for (const [pid, seed] of liveSeeds) {
+    seed.ended = true;
+    killSeedGroup(pid);
+  }
+};
+let guardsOn = false;
+function guardSeeds() {
+  if (guardsOn) return;
+  guardsOn = true;
+  process.on("exit", endSeedsNow);
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+    process.on(signal, () => {
+      endSeedsNow();
+      // a script with a handler of its own keeps its way of ending; without one the signal ends the script as it would have
+      if (process.listenerCount(signal) <= 1) process.exit(code);
+    });
+  }
+}
+
+/** Ends every seed this process has in flight, with everything each started, and resolves when they are gone. The seed in flight fails as "stopped" and is not tried again. */
+export async function endSeeds() {
+  const waits = [...liveSeeds.values()].map((s) => s.closed);
+  endSeedsNow();
+  await Promise.race([Promise.all(waits), new Promise((r) => setTimeout(r, 3000))]);
+}
+
+const STOPPED = "the seed was stopped";
+
+/** One try of the seed, in a process group of its own so that a hung seed is killed with everything it started. Resolves to null, or to why it failed. */
+function seedOnce(root, args, env, limitMs) {
+  guardSeeds();
+  return new Promise((resolve) => {
+    const child = spawn(join(root, "apps/agent-worker/node_modules/.bin/tsx"), ["frontend/scripts/seed-fixture.ts", "--storage", join(root, "storage"), ...args], {
+      cwd: root,
+      env,
+      stdio: ["ignore", "ignore", "pipe"],
+      detached: true,
+    });
+    const seed = { ended: false, closed: null };
+    seed.closed = new Promise((r) => child.once("close", r));
+    if (child.pid) liveSeeds.set(child.pid, seed);
+    let err = "";
+    let timedOut = false;
+    child.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+    }, limitMs);
+    const forget = () => {
+      clearTimeout(timer);
+      if (child.pid) liveSeeds.delete(child.pid);
+    };
+    child.on("error", (e) => {
+      forget();
+      resolve(`could not start: ${e.message}`);
+    });
+    child.on("close", (code, signal) => {
+      forget();
+      if (seed.ended) resolve(STOPPED);
+      else if (timedOut) resolve(`no answer in ${Math.round(limitMs / 1000)} s (killed)`);
+      else if (code === 0) resolve(null);
+      else resolve(`${signal ? `signal ${signal}` : `exit ${code}`}: ${err.trim().split("\n").slice(-2).join(" ").slice(0, 300)}`);
+    });
+  });
+}
+
+/**
+ * Seeds the fixture database with `args` (for example ["--state", "done"]). Each try has a limit of `limitMs` (90 s); a failed try is
+ * printed and tried once more; a second failure throws with both reasons. Stops first, before any database is touched, when the script is aimed
+ * at another stack and SEED_MONGODB_URL is not set. Resolves to the seconds the seed took.
+ */
+export async function seedFixture(root, args, { label = args.filter((a) => !a.startsWith("--storage")).join(" "), env = process.env, limitMs = SEED_LIMIT_MS, log = console.log } = {}) {
+  const problem = seedTargetProblem(env);
+  if (problem) throw new Error(problem);
+  const seedEnv = cleanSeedEnv(env);
+  const started = Date.now();
+  const first = await seedOnce(root, args, seedEnv, limitMs);
+  if (first === null) return (Date.now() - started) / 1000;
+  if (first === STOPPED) throw new Error(`the seed (${label}) was stopped`);
+  log(`seed (${label}) failed: ${first}; trying once more`);
+  const second = await seedOnce(root, args, seedEnv, limitMs);
+  if (second === null) return (Date.now() - started) / 1000;
+  if (second === STOPPED) throw new Error(`the seed (${label}) was stopped`);
+  throw new Error(`the seed (${label}) failed twice: first ${first}; then ${second}`);
+}
+
+// ---------------------------------------------------------------------------- console errors in a result line
+/** The longest console error the look scripts print. */
+export const CONSOLE_ERROR_LIMIT = 2000;
+
+/** One console error or page error as text: whole, up to 2000 characters, and a note when it was cut (so a hydration error keeps the attribute's name). */
+export function errorText(e, limit = CONSOLE_ERROR_LIMIT) {
+  const text = String(e);
+  return text.length <= limit ? text : `${text.slice(0, limit)} ... (${text.length - limit} more characters not shown)`;
+}
+
+/**
+ * The errors of a page for the end of a check's message, each on its own lines and indented (so no result line is mistaken for one):
+ * "" when there are none, else a newline and the first `max` errors, then a count of the rest.
+ */
+export function errorBlock(errors, max = 5) {
+  if (!errors.length) return "";
+  const lines = errors.slice(0, max).flatMap((e, i) => errorText(e).split("\n").map((l, j) => `${j === 0 ? `    ${i + 1}) ` : "       "}${l}`));
+  if (errors.length > max) lines.push(`    ${errors.length - max} more console errors`);
+  return `\n${lines.join("\n")}`;
 }

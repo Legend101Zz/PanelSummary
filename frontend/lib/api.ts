@@ -4,6 +4,8 @@
  * only uploads, asks for generation, and reads.
  */
 
+import { forgetView } from "@/lib/view";
+
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
 
 // ---------------------------------------------------------------------------
@@ -402,9 +404,11 @@ export const updateMe = (patch: { name?: string; handle?: string; default_visibi
 /** Delete the signed-in person's account and their manga. `handle` is typed to confirm. The server answers 409 for the owner account and 422 for a handle that does not match. */
 export const deleteAccount = async (handle: string): Promise<void> => {
   await post<{ ok: boolean }>("/auth/delete", { handle });
+  forgetView();
 };
 export const signOut = async (): Promise<void> => {
   await post<{ ok: boolean }>("/auth/signout");
+  forgetView();
 };
 /** Where the browser goes to sign in with Google; `next` is the page to come back to (a path on this site). */
 export const signInUrl = (next: string) => `${API_URL}/auth/google/start?next=${encodeURIComponent(next)}`;

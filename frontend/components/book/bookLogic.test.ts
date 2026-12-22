@@ -3,6 +3,7 @@ import {
   actionErrorText,
   checkRange,
   drawsLine,
+  estimateFor,
   failedStage,
   firstPageSeconds,
   generateOffReason,
@@ -18,10 +19,24 @@ import {
   toggleSection,
   usageOf,
   continueBody,
+  continueRefusalText,
   continueSelection,
+  resultEstimate,
   showParts,
+  afterStop,
+  stopAnswer,
+  stopErrorAfter,
+  stopErrorFor,
+  stopErrorText,
+  stopRun,
+  stopSettled,
+  stopStillAsked,
   WHOLE_BOOK,
+  type StopError,
 } from "./bookLogic";
+import { afterLook, beforeFor, holdsPaidButtons, type PaidKind, type StartCheck } from "./startCheck";
+import { ApiError, type EditionDetail } from "@/lib/api";
+import { NEWER_PART_SHOWN, STOP_UNSURE } from "@/lib/words";
 
 const pg = (n: number, status: string, section = "s1") => ({ page_number: n, section_id: section, status: status as never, attempts: 1, beat: `beat ${n}`, error: null });
 const book = {
@@ -196,5 +211,204 @@ describe("Contents ranges of a continued book", () => {
     const e1 = { id: "e1", pages: [pg(1, "accepted", "s1"), pg(2, "accepted", "s1")] };
     expect(seriesRanges(one, e1).get("s1")).toEqual([1, 2]);
     expect(seriesRanges(null, e1).get("s1")).toEqual([1, 2]);
+  });
+});
+
+describe("the estimate of the chosen scope belongs to that scope", () => {
+  const whole = { id: "whole" } as never;
+  const a = { id: "a" } as never;
+  const A = JSON.stringify({ section_ids: ["s1"] });
+  const B = JSON.stringify({ section_ids: ["s1", "s2"] });
+  it("the whole book shows the whole book's estimate, a choice not made shows none", () => {
+    expect(estimateFor(null, "null", whole, { key: A, estimate: a })).toBe(whole);
+    expect(estimateFor(undefined, "null", whole, { key: A, estimate: a })).toBeUndefined();
+  });
+  it("a choice shows the estimate asked for that choice", () => {
+    expect(estimateFor({ section_ids: ["s1"] }, A, whole, { key: A, estimate: a })).toBe(a);
+  });
+  it("when the choice changes the old estimate is gone in the same render (undefined: loading), and a late answer for the old choice never shows", () => {
+    expect(estimateFor({ section_ids: ["s1", "s2"] }, B, whole, { key: A, estimate: a })).toBeUndefined();
+    expect(estimateFor({ section_ids: ["s1", "s2"] }, B, whole, null)).toBeUndefined();
+  });
+  it("a failed estimate of this choice is null (no estimate), not loading", () => {
+    expect(estimateFor({ section_ids: ["s1"] }, A, whole, { key: A, estimate: null })).toBeNull();
+  });
+});
+
+describe("resultEstimate: a result is compared with the estimate of its own edition, or with none", () => {
+  const part1 = { pages: 1 } as never;
+  const part2 = { pages: 2 } as never;
+  it("part 1's estimate is part 1's only: after Continue, part 2 has none until its own answers", () => {
+    expect(resultEstimate(null, "e1")).toBeUndefined();
+    expect(resultEstimate({ editionId: "e1", estimate: part1 }, "e1")).toBe(part1);
+    expect(resultEstimate({ editionId: "e1", estimate: part1 }, "e2")).toBeUndefined();
+    expect(resultEstimate({ editionId: "e2", estimate: part2 }, "e2")).toBe(part2);
+  });
+  it("an estimate that failed is none (null), and is not waited for any longer, for its own edition only", () => {
+    expect(resultEstimate({ editionId: "e1", estimate: null }, "e1")).toBeNull();
+    expect(resultEstimate({ editionId: "e1", estimate: null }, "e2")).toBeUndefined();
+  });
+  it("no edition on the page: nothing to compare", () => {
+    expect(resultEstimate({ editionId: "e1", estimate: part1 }, undefined)).toBeUndefined();
+  });
+});
+
+describe("what a refused Continue says", () => {
+  const NEWER = "This book already has a newer part. Reload the page to see it.";
+  it("the page is behind: when it shows the newer part now it says so, otherwise it says the server's sentence and nothing else", () => {
+    expect(NEWER_PART_SHOWN).toBe("This book already has a newer part. It is shown now.");
+    expect(continueRefusalText(409, NEWER, true)).toBe(NEWER_PART_SHOWN);
+    expect(continueRefusalText(409, NEWER, false)).toBe(NEWER);
+  });
+  it("a scope the server refuses keeps its words: the reason, that nothing was spent, and what to do", () => {
+    expect(continueRefusalText(422, "This scope repeats text", false)).toBe("This scope repeats text. Nothing was started and nothing was spent. Choose other sections and try again.");
+    expect(continueRefusalText(422, "", false)).toBe("Nothing was started and nothing was spent. Choose other sections and try again.");
+  });
+});
+
+describe("Stop: a failed Stop always shows, and a Stop that went through never says it failed", () => {
+  it("the stop fails: the error is returned, and the edition is not reloaded", async () => {
+    const calls: string[] = [];
+    const err = new Error("Bad gateway");
+    const r = await stopRun({ cancel: async () => { calls.push("cancel"); throw err; }, reload: async () => { calls.push("reload"); }, accepted: () => calls.push("accepted") });
+    expect(r).toEqual({ kind: "failed", error: err });
+    expect(calls).toEqual(["cancel"]);
+  });
+  it("the stop went through and the reload fails: it says nothing false, and the page has the server's answer to show", async () => {
+    const calls: string[] = [];
+    const r = await stopRun({ cancel: async () => { calls.push("cancel"); return { id: "e1", status: "cancelled" }; }, reload: async () => { calls.push("reload"); throw new Error("down"); }, accepted: (answer) => calls.push(`accepted ${(answer as { status: string }).status}`) });
+    expect(r).toEqual({ kind: "stopped" });
+    expect(calls).toEqual(["cancel", "accepted cancelled", "reload"]);
+  });
+  it("the stop went through and the reload answers: stopped", async () => {
+    expect(await stopRun({ cancel: async () => {}, reload: async () => {}, accepted: () => {} })).toEqual({ kind: "stopped" });
+  });
+  const err = { editionId: "e1", text: "Drawing could not be stopped. Try again in a moment." };
+  const ed = (id: string, status: string) => ({ id, status }) as never;
+  it("a failed Stop shows while its edition is running, queued or waits for a plan review", () => {
+    for (const status of ["queued", "understanding", "planning", "awaiting_plan_review", "drawing"]) expect(stopErrorFor(err, ed("e1", status))).toBe(err.text);
+  });
+  it("and goes when the run has ended, when another edition is shown, or when there is none", () => {
+    for (const status of ["complete", "completed_with_failures", "failed", "cancelled"]) expect(stopErrorFor(err, ed("e1", status))).toBeNull();
+    expect(stopErrorFor(err, ed("e2", "drawing"))).toBeNull();
+    expect(stopErrorFor(err, null)).toBeNull();
+    expect(stopErrorFor(null, ed("e1", "drawing"))).toBeNull();
+  });
+});
+
+describe("a failed Stop's error ends with the run it was about", () => {
+  const KINDS: PaidKind[] = ["generate", "continue", "resume", "retry", "approve", "redraw"];
+  const failed: StopError = { editionId: "e1", text: "Drawing could not be stopped. Try again in a moment." };
+  const ed = (id: string, status: EditionDetail["status"], job_id = "j1", cancel_requested = false) => ({ id, status, job_id, job: { cancel_requested } }) as unknown as EditionDetail;
+  // the edition each button is pressed on after the Stop failed, and the run the press makes
+  const pressedOn: Record<PaidKind, EditionDetail["status"]> = { generate: "cancelled", continue: "complete", resume: "cancelled", retry: "completed_with_failures", approve: "awaiting_plan_review", redraw: "complete" };
+
+  it.each(KINDS)("%s: the press ends it, so the next run never shows it, in the same edition or a new one", (kind) => {
+    const after = stopErrorAfter(failed, { press: kind });
+    expect(after).toBeNull();
+    for (const status of ["queued", "planning", "drawing"] as const) {
+      expect(stopErrorFor(after, ed("e1", status, "j2"))).toBeNull();
+      expect(stopErrorFor(after, ed("e2", status, "j2"))).toBeNull();
+    }
+  });
+  it.each(KINDS.filter((k) => k !== "approve"))("%s: the run ended before the press, and that alone ends it for good", (kind) => {
+    const after = stopErrorAfter(failed, { edition: ed("e1", pressedOn[kind]) });
+    expect(after).toBeNull();
+    expect(stopErrorFor(after, ed("e1", "drawing", "j2"))).toBeNull();
+  });
+  it("a run that goes on keeps it, poll after poll, and so does a plan that waits; no edition on the page proves nothing", () => {
+    for (const status of ["queued", "understanding", "planning", "drawing", "awaiting_plan_review"] as const) expect(stopErrorAfter(failed, { edition: ed("e1", status) })).toBe(failed);
+    expect(stopErrorAfter(failed, { edition: null })).toBe(failed);
+    expect(stopErrorAfter(null, { edition: ed("e1", "drawing") })).toBeNull();
+  });
+  it("another edition on the page ends it: coming back cannot bring it back", () => {
+    expect(stopErrorAfter(failed, { edition: ed("e2", "drawing") })).toBeNull();
+  });
+  it("Stop fails in the plan review while a check from Approve holds the page: no paid press can go out, so it stays, also on the run the look finds (a new job)", () => {
+    const check: StartCheck = { id: 1, kind: "approve", phase: "looking", before: beforeFor("approve", ed("e1", "awaiting_plan_review")), looks: 0 };
+    expect(holdsPaidButtons(check)).toBe(true);
+    expect(stopErrorFor(failed, ed("e1", "awaiting_plan_review"))).toBe(failed.text);
+    expect(afterLook(check, { kind: "found-loaded", editionId: "e1" })).toBeNull();
+    const found = ed("e1", "drawing", "j2");
+    expect(stopErrorFor(stopErrorAfter(failed, { edition: found }), found)).toBe(failed.text);
+  });
+  it("the server shows that the run was asked to stop: the Stop did arrive, so the error goes and stays gone", () => {
+    const stopping = ed("e1", "drawing", "j1", true);
+    expect(stopSettled(stopping)).toBe(true);
+    expect(stopErrorFor(failed, stopping)).toBeNull();
+    expect(stopErrorAfter(failed, { edition: stopping })).toBeNull();
+  });
+  it("a Stop asked of the job that made the plan is not a stop of the plan review", () => {
+    expect(stopSettled(ed("e1", "awaiting_plan_review", "j1", true))).toBe(false);
+    expect(stopErrorFor(failed, ed("e1", "awaiting_plan_review", "j1", true))).toBe(failed.text);
+  });
+});
+
+describe("the page's own 'Stopping' gives way to what a later read says", () => {
+  const read = (status: EditionDetail["status"], job: object | null) => ({ status, job }) as unknown as EditionDetail;
+  it("Stop met Approve half way: the answer said queued, nothing was asked to stop, and the drawing goes on: not stopping", () => {
+    expect(stopStillAsked(read("queued", { id: "j1", cancel_requested: false }))).toBe(false);
+    expect(stopStillAsked(read("drawing", { id: "j2", cancel_requested: false }))).toBe(false);
+  });
+  it("the stopped run ended while this tab was hidden and another tab resumed it: the new run is not stopping", () => {
+    expect(stopStillAsked(read("drawing", { id: "j2", cancel_requested: false }))).toBe(false);
+  });
+  it("the run that was asked to stop is stopping until it ends", () => {
+    expect(stopStillAsked(read("drawing", { id: "j1", cancel_requested: true }))).toBe(true);
+  });
+  it("a read without the job proves nothing: the page keeps saying what the server's answer to Stop said", () => {
+    expect(stopStillAsked(read("drawing", null))).toBe(true);
+  });
+});
+
+describe("the words of a failed Stop say only what the answer proves", () => {
+  it("the server said no: it could not be stopped, with the reason", () => {
+    expect(stopErrorText(new ApiError("The plan was approved at the same moment. Stop the edition again.", 409))).toBe("Drawing could not be stopped. The plan was approved at the same moment. Stop the edition again. Try again in a moment.");
+  });
+  it.each([0, 408, 500, 502, 504])("no clear answer (%i): it may have been stopped, so it does not say that it could not be", (status) => {
+    expect(stopErrorText(new ApiError("Bad gateway", status))).toBe(STOP_UNSURE);
+  });
+  it("a broken body is no clear answer either, and the words claim neither", () => {
+    expect(stopErrorText(new SyntaxError("Unexpected end of JSON input"))).toBe(STOP_UNSURE);
+    expect(STOP_UNSURE).not.toMatch(/could not be stopped|has stopped|was stopped/i);
+  });
+});
+
+describe("an accepted Stop shows from the server's own answer, before and without the reload", () => {
+  const held = (status: EditionDetail["status"], over: object = {}) => ({ id: "e1", status, job_id: "j1", job: { id: "j1", cancel_requested: false }, pages: [pg(1, "pending"), pg(2, "pending")], has_plan: true, ...over }) as unknown as EditionDetail;
+  const answer = (over: object = {}) => ({ id: "e1", status: "cancelled", job_id: "j1", pages_accepted: 0, ...over });
+
+  it("the plan review: the page's edition is stopped, with its pages and the rest as they were", () => {
+    const review = held("awaiting_plan_review");
+    expect(afterStop(review, stopAnswer(answer(), "e1"))).toEqual({ ...review, status: "cancelled" });
+  });
+  it("the plan review, but the drawing had started: the page follows that run (its poll starts), not the plan's job", () => {
+    const next = afterStop(held("awaiting_plan_review"), stopAnswer(answer({ status: "drawing", job_id: "j2" }), "e1"));
+    expect(next).toMatchObject({ id: "e1", status: "drawing", job_id: "j2", job: null });
+    expect(next?.pages).toHaveLength(2);
+  });
+  it("a run that is active stays as it is: its poll is on and brings the end together with the pages drawn until then", () => {
+    for (const status of ["queued", "understanding", "planning", "drawing"] as const) {
+      const e = held(status);
+      expect(afterStop(e, stopAnswer(answer(), "e1"))).toBe(e);
+    }
+  });
+  it("another edition, none, or a run that has ended: nothing changes", () => {
+    const other = held("awaiting_plan_review", { id: "e2" });
+    expect(afterStop(other, stopAnswer(answer(), "e1"))).toBe(other);
+    expect(afterStop(null, stopAnswer(answer(), "e1"))).toBeNull();
+    const ended = held("complete");
+    expect(afterStop(ended, stopAnswer(answer(), "e1"))).toBe(ended);
+  });
+  it("an answer with no usable status is not used: the page stays as it is", () => {
+    for (const a of [null, undefined, "ok", {}, { id: "e1" }, answer({ status: "??" }), answer({ status: "awaiting_plan_review" }), answer({ status: "complete" }), answer({ id: "e9" })]) {
+      expect(stopAnswer(a, "e1")).toBeNull();
+      const e = held("awaiting_plan_review");
+      expect(afterStop(e, stopAnswer(a, "e1"))).toBe(e);
+    }
+  });
+  it("an answer without the job keeps the one the page holds", () => {
+    expect(stopAnswer({ id: "e1", status: "cancelled" }, "e1")).toEqual({ id: "e1", status: "cancelled", job_id: null });
+    expect(afterStop(held("awaiting_plan_review"), stopAnswer({ id: "e1", status: "cancelled" }, "e1"))?.job_id).toBe("j1");
   });
 });

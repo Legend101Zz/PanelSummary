@@ -1,6 +1,7 @@
 // Pure logic of the book page (the control room). No React, no fetch: the page and its parts call these.
-import type { BookDetail, BookParts, BookRemaining, BookSection, GenerateBody, EditionDetail, EditionPageSummary, EditionScope, Preflight, Timings } from "../../lib/api";
-import { plural, type StopStage } from "../../lib/words";
+import { isActive, type BookDetail, type BookParts, type BookRemaining, type BookSection, type GenerateBody, type EditionDetail, type EditionPageSummary, type EditionScope, type EditionStatus, type Preflight, type Timings } from "../../lib/api";
+import { NEWER_PART_SHOWN, STOP_UNSURE, plural, type StopStage } from "../../lib/words";
+import { classifyFailure, type PaidKind } from "./startCheck";
 
 // ---------------------------------------------------------------------------
 // Time
@@ -280,6 +281,16 @@ export function continueBody(continueFrom: string, sectionIds: readonly string[]
   return body;
 }
 
+/**
+ * What a refused Continue says. A 409 is about the page, not the choice (it is behind: the book has a newer part), so it is the server's
+ * sentence, or, once the page shows that part, that it does. Any other refusal is about the choice: the reason, then what to do.
+ */
+export function continueRefusalText(status: number, reason: string, newerShown: boolean): string {
+  if (newerShown) return NEWER_PART_SHOWN;
+  const said = reason.trim() ? reason.trim().replace(/\.?$/, ".") : "";
+  return status === 409 && said ? said : `${said} Nothing was started and nothing was spent. Choose other sections and try again.`.trim();
+}
+
 /** Whether the parts list is worth showing: two parts or more. One part is the edition the page already shows. */
 export const showParts = (parts: readonly unknown[] | undefined): boolean => (parts?.length ?? 0) >= 2;
 
@@ -301,4 +312,115 @@ export function seriesRanges(parts: BookParts | null | undefined, edition: Pick<
     }
   }
   return out;
+}
+
+/** The estimate of the chosen scope, kept with the scope it was asked for. */
+export interface ScopedEstimate {
+  key: string;
+  estimate: Preflight | null;
+}
+
+/**
+ * The estimate the page shows: the whole book's for the whole book, none for a choice not made yet, and for a choice only the
+ * estimate that was asked for THAT choice (its key). An answer for an earlier choice is undefined (still loading), so the old
+ * estimate leaves in the same render as the choice changes, and a late answer for an old choice is never shown.
+ */
+export function estimateFor(scope: EditionScope | null | undefined, scopeKey: string, whole: Preflight | null | undefined, scoped: ScopedEstimate | null): Preflight | null | undefined {
+  if (scope === null) return whole;
+  if (scope === undefined) return undefined;
+  return scoped?.key === scopeKey ? scoped.estimate : undefined;
+}
+
+/** The estimate a finished run is compared with, kept with the edition it was asked for. */
+export interface EditionEstimate {
+  editionId: string;
+  estimate: Preflight | null;
+}
+
+/** The estimate for the edition on the page: undefined until its own has answered (another part's is never used), null when there is none. */
+export function resultEstimate(held: EditionEstimate | null, editionId: string | undefined): Preflight | null | undefined {
+  return held && held.editionId === editionId ? held.estimate : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Stop
+// ---------------------------------------------------------------------------
+
+/**
+ * Ask the server to stop a run, then reload the edition. Only a Stop the server did not accept is a failure: `accepted` gets the server's
+ * answer, which the page shows at once (stopAnswer, afterStop), so a reload that fails takes nothing away and says nothing.
+ */
+export async function stopRun(d: { cancel: () => Promise<unknown>; reload: () => Promise<unknown>; accepted: (answer: unknown) => void }): Promise<{ kind: "stopped" } | { kind: "failed"; error: unknown }> {
+  let answer: unknown;
+  try {
+    answer = await d.cancel();
+  } catch (error) {
+    return { kind: "failed", error };
+  }
+  d.accepted(answer);
+  try {
+    await d.reload();
+  } catch {
+    /* the page already shows the server's answer to Stop */
+  }
+  return { kind: "stopped" };
+}
+
+/** Where the server's answer to an accepted Stop says the edition stands: stopped, or still running (it stops after the pages in progress). null: the answer does not say it. */
+export type StopAnswer = { id: string; status: EditionStatus; job_id: string | null };
+
+export function stopAnswer(answer: unknown, editionId: string): StopAnswer | null {
+  const a = answer as { id?: unknown; status?: EditionStatus; job_id?: unknown } | null | undefined;
+  if (a?.id !== editionId || !a.status || !(a.status === "cancelled" || isActive(a.status))) return null;
+  return { id: editionId, status: a.status, job_id: typeof a.job_id === "string" ? a.job_id : null };
+}
+
+/**
+ * The edition the page shows after an accepted Stop. Nothing polls a plan that waits for review, so there the page takes the state from the
+ * answer. A run that is active stays as it is: the page says that it is stopping, and its poll brings the end with the pages drawn until then
+ * (the answer has no pages, and an ended edition is not polled, so its page count would stay behind).
+ */
+export function afterStop(held: EditionDetail | null, told: StopAnswer | null): EditionDetail | null {
+  if (!held || !told || held.id !== told.id || held.status !== "awaiting_plan_review") return held;
+  const job_id = told.job_id ?? held.job_id;
+  return { ...held, status: told.status, job_id, job: job_id === held.job_id ? held.job : null };
+}
+
+/**
+ * Whether a read of a run that is going leaves the page's own "stopping" standing (a Stop the server took). From then on the reads decide:
+ * a run nobody asked to stop is not stopping. (Stop can meet Approve half way and stop nothing; another tab can start the run again.)
+ */
+export const stopStillAsked = (read: Pick<EditionDetail, "job">): boolean => read.job?.cancel_requested !== false;
+
+/** What a Stop that failed says: that it could not be stopped only when the server said no. Without a clear answer the server may have taken it. */
+export function stopErrorText(error: unknown): string {
+  const f = classifyFailure(error);
+  return f.kind === "refused" ? actionErrorText("cancel", f.reason, f.status) : STOP_UNSURE;
+}
+
+/** The error of a Stop that failed, kept with the edition it was for. */
+export type StopError = { editionId: string; text: string };
+
+type StoppableEdition = Pick<EditionDetail, "id" | "status"> & { job?: { cancel_requested?: boolean } | null };
+
+/** There is nothing left to stop: the run has ended, or the server shows that it was asked to stop (a Stop that got no answer did arrive). */
+export function stopSettled(e: Omit<StoppableEdition, "id">): boolean {
+  if (e.status === "complete" || e.status === "completed_with_failures" || e.status === "failed" || e.status === "cancelled") return true;
+  return isActive(e.status) && !!e.job?.cancel_requested;
+}
+
+/** What the page shows of it: while there is something left to stop in that edition (a run, or a plan that waits for review). */
+export function stopErrorFor(error: StopError | null, edition: StoppableEdition | null): string | null {
+  return error && edition && edition.id === error.editionId && !stopSettled(edition) ? error.text : null;
+}
+
+/**
+ * The error after something happened. It belongs to the run it was about, so it ends, for good, with a paid press that goes out (the next run
+ * is another one, often in the same edition) and with an edition on the page that no longer shows it. A check is not in this list: while
+ * it holds the page no paid press goes out, and the run it finds is one the person tried to stop. That run has a new job, so the error is
+ * not tied to the job.
+ */
+export function stopErrorAfter(error: StopError | null, event: { press: PaidKind } | { edition: StoppableEdition | null }): StopError | null {
+  if ("press" in event) return null;
+  return event.edition && stopErrorFor(error, event.edition) === null ? null : error;
 }

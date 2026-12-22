@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app import access
 from app.access import current_user
-from app.continuation import ContinuationError, check_continue, parts_view
+from app.continuation import ContinuationError, NewerPartError, check_continue, parts_view
 from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, Totals, User, utcnow
 from app.preflight import check_limits, draw_cost_range
 from app.scope import ScopeError, resolve_scope
@@ -143,7 +143,8 @@ async def generate(book_id: str, body: Optional[GenerateBody] = None, user: Opti
     understanding of the earlier edition as a prior, so the cast, the places and the looks stay the same. The
     answer is 422, with a plain reason, when the scope is missing, the earlier edition is not finished, or the
     scope overlaps a scope that the earlier edition or the parts before it drew (an overlap is a source unit
-    in both scopes). The size limits (D19) apply to the new scope. Without ``continue_from`` nothing changes.
+    in both scopes). It is 409 when the book has a newer edition than the one to continue: only the newest can be
+    continued. The size limits (D19) apply to the new scope. Without ``continue_from`` nothing changes.
     """
     book = await access.book_for_write(book_id, user)
     user = access.require_maker(user)
@@ -189,6 +190,8 @@ async def generate(book_id: str, body: Optional[GenerateBody] = None, user: Opti
             raise HTTPException(status_code=404, detail="The edition to continue was not found") from error
         try:
             prior, first_page = await check_continue(earlier, book_id, resolved, source.sections, source.units, book.page_count)
+        except NewerPartError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
         except ContinuationError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         edition.continues_edition_id = str(earlier.id)

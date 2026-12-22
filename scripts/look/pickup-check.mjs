@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { errorBlock } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -174,7 +175,7 @@ for (const theme of ["light", "dark"]) {
       check(after.dialogs === 0 && after.activeVol === lastId, `${tag} long: Esc puts it back, focus on the same spine (${after.activeVol})`);
       check(after.scrollY === y0 && after.overflow === "" && !after.shellInert, `${tag} long: scroll unlocked, shell not inert, page still`);
       await page.screenshot({ path: `${OUT}long-after-${tag}.png` });
-      check(errors.length === 0, `${tag} long: no console errors ${errors.join(" | ").slice(0, 300)}`);
+      check(errors.length === 0, `${tag} long: no console errors${errorBlock(errors)}`);
       await ctx.close();
       continue;
     }
@@ -346,12 +347,12 @@ for (const theme of ["light", "dark"]) {
         await saved.page.screenshot({ path: `${OUT}${slug}-saved.png` });
         await saved.page.keyboard.press("Escape");
         await saved.page.waitForTimeout(reduced ? 150 : 700);
-        check(saved.errors.length === 0, `${slug}: saved place: no console errors ${saved.errors.join(" | ").slice(0, 300)}`);
+        check(saved.errors.length === 0, `${slug}: saved place: no console errors${errorBlock(saved.errors)}`);
         await saved.ctx.close();
       }
       check(finished > 0, `${tag} ${label}: saved place: at least one finished volume was checked (${finished}); seed complete or done`);
     }
-    check(errors.length === 0, `${tag} ${label}: no console errors ${errors.join(" | ").slice(0, 400)}`);
+    check(errors.length === 0, `${tag} ${label}: no console errors${errorBlock(errors)}`);
     await ctx.close();
   }
 }

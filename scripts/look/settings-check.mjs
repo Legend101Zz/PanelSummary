@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { chromium } = require("playwright-core");
+import { errorBlock } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -221,7 +222,7 @@ const SIZES = [
   [780, 1024], // a tablet below the 820 px break: the strip wraps here too
 ];
 
-// ---------------------------------------------------------------------------- 1. the screen at four sizes and two themes
+// ---------------------------------------------------------------------------- 1. the screen at six sizes and two themes
 for (const theme of ["light", "dark"]) {
   for (const [w, h] of SIZES) {
     const tag = `${w}x${h} ${theme}`;
@@ -341,7 +342,7 @@ for (const theme of ["light", "dark"]) {
     check(walked.length === 17 && hidden.length === 0, `${tag}: Tab reached ${walked.length} controls in main (6 contents links, 2 radio groups, 2 switches, the name and handle fields, Save handle, 2 off buttons, Sign out, the GitHub link) and none was covered by the sticky part or the tab bar${hidden.length ? " (" + hidden.map((f) => f.text + " " + f.at).join("; ") + ")" : ""}`);
     await page.screenshot({ path: `${OUT}${w}x${h}-${theme}-end.png` });
 
-    check(errors.length === 0, `${tag}: no console errors${errors.length ? " (" + errors.slice(0, 2).join(" / ") + ")" : ""}`);
+    check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
     await ctx.close();
   }
 }
@@ -412,7 +413,7 @@ for (const theme of ["light", "dark"]) {
     await page.waitForTimeout(150);
     s = await html();
     check(s.attr === "light" && s.bg === PAPER.light, `${tag}: a chosen Light stays light in a dark browser (bg ${s.bg})`);
-    check(errors.length === 0, `${tag}: no console errors${errors.length ? " (" + errors.slice(0, 2).join(" / ") + ")" : ""}`);
+    check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
   }
   await ctx.close();
 }

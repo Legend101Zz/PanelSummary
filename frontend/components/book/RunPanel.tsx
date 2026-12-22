@@ -45,6 +45,7 @@ import {
 import { failedStage, firstPageSeconds, pageCounts, queuedDrawKind, runningSeconds, tookSeconds } from "./bookLogic";
 import type { BookPageState } from "./pageState";
 import type { PhoneBarKind } from "./phoneBar";
+import { START_NOTE_ID, type StartNote } from "./startCheck";
 import { RunNote } from "./RunNote";
 import styles from "./Book.module.css";
 
@@ -78,7 +79,14 @@ export interface RunPanelProps {
   narrow: boolean;
   /** The estimate before the run, for the result. */
   resultPreflight: Preflight | null;
+  /** The estimate that the summary compares the result with has been asked for and has not answered yet: its place is held. */
+  resultPending?: boolean;
   actionError: string | null;
+  /** A Stop the server did not take: always shown, also while a check holds the page, next to the check's note. */
+  stopError?: string | null;
+  /** The page is finding out whether a drawing started (startCheck.ts): Resume and Retry are off, and the words of the check show where an action's error shows. */
+  held?: boolean;
+  note?: StartNote | null;
   pageConcurrency: number | null;
   onStop: () => void;
   onResume: () => void;
@@ -176,7 +184,7 @@ export function RunPanel(p: RunPanelProps) {
     </Button>
   );
   const resumeBtn = (label: string, again: string) => (
-    <PaidButton key="resume" again={again} variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={p.onResume} loading={p.pending === "resume"}>
+    <PaidButton key="resume" again={again} variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={p.onResume} loading={p.pending === "resume"} disabled={p.held}>
       {p.pending === "resume" ? "Resuming" : label}
     </PaidButton>
   );
@@ -189,16 +197,32 @@ export function RunPanel(p: RunPanelProps) {
       iconStart={<RetryIcon size={22} />}
       onClick={p.onRetry}
       loading={p.pending === "retry"}
+      disabled={p.held}
       accessibleName={p.pending === "retry" ? "Retry failed pages: retrying" : undefined}
     >
       {p.pending === "retry" ? "Retrying" : "Retry failed pages"}
     </PaidButton>
   );
-  const actionNotice = p.actionError ? (
+  // the server's refusal first; the words of a check only when there is none (a press clears the error before the check begins)
+  const stopNotice = p.stopError ? (
     <Notice tone="needs" role="alert">
-      {p.actionError}
+      {p.stopError}
     </Notice>
   ) : null;
+  const actionNotice = (
+    <>
+      {stopNotice}
+      {p.actionError ? (
+        <Notice tone="needs" role="alert">
+          {p.actionError}
+        </Notice>
+      ) : p.note ? (
+        <Notice tone={p.note.tone} id={START_NOTE_ID}>
+          {p.note.text}
+        </Notice>
+      ) : null}
+    </>
+  );
   const placeHint = p.readHint && p.canRead ? <p className={styles.soft}>{p.readHint}</p> : null;
 
   // --- 2c and 2d: the run is going --------------------------------------------
@@ -473,14 +497,14 @@ export function RunPanel(p: RunPanelProps) {
       {placeHint}
       {/* after the line that belongs to "Continue from page N" (the place hint), before the run summary */}
       {state === "finished" ? p.keepPrivate : null}
-      <Summary edition={e} total={total} preflight={p.resultPreflight} scope={scope} />
+      <Summary edition={e} total={total} preflight={p.resultPreflight} pending={!!p.resultPending} scope={scope} />
       {failures}
     </>
   );
 }
 
 /** The run summary (finished, B3 phone frame): what it took and cost, the pages drawn, and the estimate beside the result. */
-function Summary({ edition: e, total, preflight, scope }: { edition: EditionDetail; total: number; preflight: Preflight | null; scope: string | null }) {
+function Summary({ edition: e, total, preflight, pending, scope }: { edition: EditionDetail; total: number; preflight: Preflight | null; pending: boolean; scope: string | null }) {
   const took = tookSeconds(e);
   const first = firstPageSeconds(e);
   const cost = e.totals.cost_usd;
@@ -524,6 +548,9 @@ function Summary({ edition: e, total, preflight, scope }: { edition: EditionDeta
           </div>
           <p className={styles.soft}>The grey band is the estimate from before the run.</p>
         </Disclosure>
+      ) : took !== null && pending ? (
+        // the closed comparison is on its way (the estimate is asked for after the page is drawn): its row is held, so nothing below it moves
+        <div className={styles.resultHold} aria-hidden="true" data-reserve="result" />
       ) : null}
     </div>
   );
