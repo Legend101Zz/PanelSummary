@@ -263,7 +263,7 @@ describe("request to response", () => {
     if (first.state !== "SUCCEEDED") expect(first.error.code).toBe("NO_SUBMISSION");
     expect((await handler.execute(pageRequest(pkg, 7, "ed-page7-a1"), signal)).state).toBe("SUCCEEDED");
     expect((await handler.execute(pageRequest(pkg, 8, "ed-page8-a1"), signal)).state).toBe("SUCCEEDED");
-  });
+  }, 30_000); // it draws several pages: up to 5 s on a slow machine
 
   it("PROVIDER_STOP returns the shape of a real refusal once, then lets work continue", async () => {
     const handler = new ReplayHandler(pkg, options({ PROVIDER_STOP: "limit@page=5" }));

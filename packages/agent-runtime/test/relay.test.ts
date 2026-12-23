@@ -29,7 +29,8 @@ const withoutWaits = () => {
   const real = globalThis.setTimeout;
   vi.stubGlobal("setTimeout", Object.assign((run: () => void, ms?: number, ...rest: []) => real(run, ms === 2000 || ms === 4000 ? 1 : ms, ...rest), real));
 };
-const nothingSent = () => expect([two.minimax.length, two.relay.length]).toEqual([0, 0]);
+const onOurKey = () => [...two.minimax, ...two.late];
+const nothingSent = () => expect([onOurKey().length, two.relay.length]).toEqual([0, 0]);
 
 describe("a run on a person's own key never uses ours", () => {
   it.each([
@@ -87,7 +88,7 @@ describe("a run on a person's own key never uses ours", () => {
     const { accepted, trace } = await runGoal(relayed());
     expect(accepted).toEqual({});
     expect(trace).toMatchObject({ provider: "minimax", stop_reason: "accepted", thinking_sent: "adaptive:low", tokens: { input: 10, output: 20 } });
-    expect(two.minimax).toHaveLength(0);
+    expect(onOurKey()).toHaveLength(0);
     expect(two.relay.map((got) => [got.path, got.headers["x-api-key"], got.headers.authorization])).toEqual([["/internal/relay/v1/messages", TICKET, undefined]]);
   });
 
@@ -103,7 +104,7 @@ describe("a run on a person's own key never uses ours", () => {
     withoutWaits();
     two.answers.relay = () => ({ status: 307, headers: { location: "https://api.minimax.io/anthropic/v1/messages" }, text: "" });
     expect((await failed(relayed())).trace?.provider_error?.code).toBe("OWN_KEY_UNAVAILABLE");
-    expect(two.minimax).toHaveLength(0);
+    expect(onOurKey()).toHaveLength(0);
   });
 
   it("sums up a long talk through the relay too", async () => {
@@ -117,7 +118,7 @@ describe("a run on a person's own key never uses ours", () => {
     two.answers.relay = (_got, all) => ({ text: talk[all.length - 1]! });
     await runGoal(relayed({ userPrompt: "x".repeat(1_100_000) }));
     expect(two.relay.map((got) => [Boolean(got.body.tools), got.headers["x-api-key"]])).toEqual([true, true, false, true].map((tools) => [tools, TICKET]));
-    expect(two.minimax).toHaveLength(0);
+    expect(onOurKey()).toHaveLength(0);
   });
 
   it("never mixes 20 runs on own keys with 20 on ours at the same time", async () => {
@@ -136,7 +137,7 @@ describe("a run on a person's own key never uses ours", () => {
     const traces = await Promise.all(Array.from({ length: 40 }, (_, i) => runGoal(i % 2 ? ours(i) : own(i)).then((run) => run.trace)));
     expect(traces.map((trace) => trace.submits)).toEqual(Array(40).fill(2));
     expect([two.minimax.length, two.relay.length]).toEqual([40, 40]);
-    for (const got of two.minimax) {
+    for (const got of onOurKey()) {
       expect(got.text).toContain("on our key, number");
       expect(got.headers["x-api-key"]).toBe(OUR_KEY);
       expect(JSON.stringify(got)).not.toContain("relay-v1");

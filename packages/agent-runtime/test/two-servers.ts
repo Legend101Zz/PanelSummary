@@ -58,18 +58,20 @@ export const submits = (candidate: string, more: Parameters<typeof answerOf>[1] 
 
 /**
  * On our key the library can begin one more call after the accepted answer, before the goal stops it. No real provider is fast enough to
- * answer that one, and here it would be counted now and then. So it is not written down and gets no answer.
+ * answer that one, and here it would be counted now and then. So it gets no answer and stands in a list of its own, `late`: a run on
+ * an own key must leave that one empty too.
  */
 const afterAcceptance = (got: Got) => JSON.stringify(got.body.messages ?? "").includes("ACCEPTED");
 
-async function listen(answer: () => Answer, leftOpen: (got: Got) => boolean = () => false) {
+async function listen(answer: () => Answer, isLate: (got: Got) => boolean = () => false) {
   const got: Got[] = [];
+  const late: Got[] = [];
   const server = createServer(async (request, response) => {
     const parts: Buffer[] = [];
     for await (const part of request) parts.push(part as Buffer);
     const text = Buffer.concat(parts).toString("utf8");
     const one: Got = { path: request.url!, headers: request.headers, text, body: text ? JSON.parse(text) : {}, closed: false };
-    if (leftOpen(one)) return;
+    if (isLate(one)) return void late.push(one);
     got.push(one);
     response.on("close", () => (one.closed = !response.writableFinished));
     const reply = answer()(one, got);
@@ -82,7 +84,7 @@ async function listen(answer: () => Answer, leftOpen: (got: Got) => boolean = ()
     response.end();
   });
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
-  return { got, port: (server.address() as AddressInfo).port, close: () => new Promise((closed) => (server.close(closed), server.closeAllConnections())) };
+  return { got, late, port: (server.address() as AddressInfo).port, close: () => new Promise((closed) => (server.close(closed), server.closeAllConnections())) };
 }
 
 /** Starts both, points the runtime at them, and sets our key. `end` puts everything back. */
@@ -103,6 +105,8 @@ export async function twoServers() {
   return {
     answers,
     minimax: minimax.got,
+    /** Calls to the first server after an accepted answer (see afterAcceptance). */
+    late: minimax.late,
     relay: relay.got,
     /** Addresses outside the two servers that somebody asked for. */
     refused,
