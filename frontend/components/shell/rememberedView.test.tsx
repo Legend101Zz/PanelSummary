@@ -138,8 +138,16 @@ describe("an element that a view rule sizes holds nothing to press", () => {
     expect(targetedClasses()).toEqual(expect.arrayContaining(["makeSlot", "makeRoom", "makeRoomZone", "footRoom", "skelBox", "skelZone", "addRoom", "sideSlot", "sampleRoom", "skTop", "skCard", "skelStrip", "skelLede"]));
   });
 
+  it("but for the loading shelf's stand, where only the lamp's place follows (lib/view.test.ts, LAMP_PLACE): the lamp is the one control on it", () => {
+    const stands = [...walkEls(parse(screens(LOADING).shelf))].filter((el) => classesOf(el).includes("skStand"));
+    expect(stands).toHaveLength(1);
+    const controls = [...walkEls(stands[0])].filter((d) => CONTROLS.has(d.tag));
+    expect(controls).toHaveLength(1);
+    expect(controls[0].attrs).toContain("data-lamp");
+  });
+
   it("every element carrying such a class is aria-hidden or a data-reserve, and has no link, button or input inside it", () => {
-    const targeted = new Set(targetedClasses());
+    const targeted = new Set(targetedClasses().filter((c) => c !== "skStand"));
     expect(targeted.size, "classes a view rule targets").toBeGreaterThan(0);
     const seen = new Set<string>();
     let checked = 0;

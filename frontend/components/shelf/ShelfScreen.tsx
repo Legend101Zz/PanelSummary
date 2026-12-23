@@ -191,10 +191,13 @@ export function ShelfFrame({ busy = false, error = null, onRetry, publicCols = f
           </Button>
         </div>
       ) : null}
-      {/* the loading view's room for the words over a shelf with nothing made yet (FirstRun): it stands in for the title column */}
+      {/* the loading view's room for the words over a shelf with nothing made yet (FirstRun), and over the public one where its title column has
+          the top line: it stands in for the title column */}
       {busy ? <div className={styles.skFirst} aria-hidden="true" data-reserve="first-run" /> : null}
       <div className={cx(styles.cols, publicCols && styles.publicCols)}>
         {head}
+        {/* the same for the public shelf's title column beside the stand */}
+        {busy ? <div className={styles.skGuest} aria-hidden="true" data-reserve="public" /> : null}
         {/* the stand is always there: a shelf that could not load shows it bare, so the books arrive onto it and nothing else moves */}
         <div className={styles.standCol}>
           <StandFrame plate={plate} loading={busy}>{shelf}</StandFrame>

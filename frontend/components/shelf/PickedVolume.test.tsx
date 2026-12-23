@@ -122,6 +122,15 @@ describe("PickedVolume", () => {
     expect(html).toContain(">?!<");
   });
 
+  it("the phone sheet gives a shadow to the buttons that have an edge, and none to Remove from my shelf", () => {
+    const css = readFileSync(new URL("./pickup.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/\.actions > \.plain \{ box-shadow: none; \}/);
+    expect(css.indexOf(".actions > .plain")).toBeGreaterThan(css.indexOf(".actions > .act { width: 100%"));
+    const button = render({ ...BOOKS.finished, saved: true, mine: false }).match(/<button[^>]*>(?:(?!<\/button>).)*Remove from my shelf/)?.[0] ?? "";
+    expect(button).toMatch(/class="[^"]*plain/);
+    expect(render(BOOKS.finished)).not.toMatch(/class="[^"]*plain/);
+  });
+
   it("nothing in the dialog is orange but the primary button (the cover takes the spine colour)", () => {
     const css = readFileSync(new URL("./pickup.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     expect(css).not.toMatch(/--app-action|F26B1D/i);

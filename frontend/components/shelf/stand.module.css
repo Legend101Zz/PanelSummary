@@ -17,6 +17,7 @@
   --lamp-half: calc(var(--lamp-w) / 2);
   --lamp-x: 50%;
   --plate-end: 314px; /* the end of "Public manga", the longest title of a first shelf (but see "saved"), from the start of the stand */
+  --plate-end-saved: 408px;
   --bulb-y: calc(var(--lamp-w) * 58 / 60);
   --lamp-min: calc(var(--plate-end) + var(--lamp-half) + 12px);
   --lamp-at: clamp(var(--lamp-min), var(--lamp-x), calc(100% - var(--lamp-half) - 8px));
@@ -45,8 +46,9 @@
   overflow-x: clip;
 }
 
-/* the only shelf is "Saved from the feed": its plate is the longest */
-.stand[data-plate="saved"] { --plate-end: 408px; }
+/* the only shelf is "Saved from the feed": its plate is the longest. The loading view hangs its lamp there when it was so the last time */
+.stand[data-plate="saved"] { --plate-end: var(--plate-end-saved); }
+:global(html[data-view-shelf="saved"]) .skStand { --plate-end: var(--plate-end-saved); }
 
 /* The shelves on a tall wall: the FIRST row stands where a shelf of one row is in the middle, and further rows grow below it. So the
    part above the shelves must not depend on what is on them (the loading view does not know how many rows are coming). It is worked
@@ -58,8 +60,8 @@
 .hang { position: relative; flex: none; height: calc(var(--drop, 0px) + var(--lean)); margin: 0 calc(-1 * var(--pad-x)); pointer-events: none; }
 .stand[data-plate="wide"] .hang,
 .stand[data-plate="saved"] .hang { height: calc(var(--drop-one, 0px) + var(--lean)); }
-:global(html[data-view="guest"]) .skHang,
 :global(html[data-view-shelf="saved"]) .skHang { height: calc(var(--drop-one, 0px) + var(--lean)); }
+:global(html[data-view="guest"]) .skHang { height: calc(var(--drop-public, 0px) + var(--lean)); }
 :global(html[data-view-shelf="first"]) .skHang { height: calc(var(--drop-first, 0px) + var(--lean)); }
 @media (min-width: 821px) {
   .stand {
@@ -71,7 +73,8 @@
     --free: calc(var(--wall) - var(--stand-chrome) - var(--one-row));
     --drop: max(0px, (var(--free) - var(--saved-row)) / 2);
     --drop-one: max(0px, var(--free) / 2);
-    /* the loading view of a shelf with nothing made yet: the same sum with the first-run page's own numbers */
+    /* the loading view of the public shelf, and of one with nothing made yet: the same sums with those pages' own numbers */
+    --drop-public: max(0px, (var(--wall) - var(--public-chrome) - var(--one-row)) / 2);
     --drop-first: max(0px, (var(--wall) - var(--first-chrome) - 112px - var(--first-tall) - var(--first-saved) - 2 * var(--plank)) / 2);
   }
 }
@@ -308,10 +311,10 @@
   .stand {
     --lamp-x: 84%;
     --plate-end: 248px;
+    --plate-end-saved: 341px;
   }
   /* the public shelf shows no plate on a phone (its h1 says the same), so the lamp has nothing to keep clear of */
   .stand[data-plate="wide"] { --plate-end: 0px; }
-  .stand[data-plate="saved"] { --plate-end: 341px; }
   .labelWrap { padding: 14px 8px 0; }
   /* ChapterLabel writes its size inline: the phone sizes are 18 (shelf) and 16 (skeleton). */
   .labelWrap > * { font-size: 18px !important; }
@@ -337,6 +340,20 @@
 
   .phoneOnly { display: revert; }
   .deskOnly { display: none; }
+}
+
+/* "Saved from the feed" as the only shelf: the longest plate and the lamp share a phone's width, so the plate is smaller (its row is not),
+   and on the narrowest ones a row that stands alone goes without its number */
+@media (max-width: 460px) {
+  .stand { --plate-end-saved: 295px; }
+  .stand[data-plate="saved"] .labelWrap { min-height: 48px; }
+  .stand[data-plate="saved"] .labelWrap > * { font-size: 15px !important; }
+}
+@media (max-width: 389px) {
+  /* one line for the longest plate, "02 Saved from the feed", too */
+  .labelWrap > * { font-size: 16px !important; }
+  .stand { --plate-end-saved: 265px; }
+  .stand[data-plate="saved"] .labelWrap span { display: none; }
 }
 
 /* A narrow phone: the lamp draws smaller, so it clears the plate and the upright (--lamp-w sets its width, --lamp-half follows). */

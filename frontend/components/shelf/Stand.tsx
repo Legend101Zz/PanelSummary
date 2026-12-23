@@ -11,7 +11,7 @@ import styles from "./stand.module.css";
 
 /**
  * When the plate (the stand's title) shows: always, or only from 821 px, where the page's own heading is not right above it. "saved": always, and
- * it is "Saved from the feed", the longest one, so the lamp hangs further along (stand.module.css).
+ * it is "Saved from the feed", the longest one, so the lamp hangs further along, and on a phone the plate is smaller (stand.module.css).
  */
 export type PlateShows = "always" | "wide" | "saved";
 
@@ -29,7 +29,7 @@ export type PlateShows = "always" | "wide" | "saved";
  */
 export function StandFrame({ children, className, plate = "always", loading = false }: { children: ReactNode; className?: string; plate?: PlateShows; loading?: boolean }) {
   return (
-    <div className={cx(styles.stand, className)} data-stand="" data-plate={plate}>
+    <div className={cx(styles.stand, loading && styles.skStand, className)} data-stand="" data-plate={plate}>
       <div aria-hidden="true" className={cx(styles.hang, loading && styles.skHang)} data-cord="">
         <svg focusable="false" viewBox="0 0 60 1" preserveAspectRatio="none">
           <path d="M30 0 V1" />

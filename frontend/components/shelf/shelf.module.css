@@ -11,7 +11,7 @@
   display: flex;
   flex-direction: column;
   gap: 32px;
-  padding: 22px 32px 24px;
+  padding: 22px 32px;
 }
 .full { flex: none; min-width: 0; }
 .cols {
@@ -52,13 +52,33 @@
 :global(html[data-view="maker"]) .addRoom { display: block; min-height: 56px; }
 /* the loading view: a block stands for the limits line (two lines), so what is under it does not move when the line arrives */
 .head .limitsSk { height: 46px; }
-/* a guest's column has no such line */
+/* a guest's column has no such line, and no count of volumes */
 :global(html[data-view="guest"]) .limitsSk { display: none; }
 /* nothing made yet, the last time: the first run has its words over a stand as wide as the page, so the title column gives way to their height
-   (.skFirst; the page's gap comes under it). Measured on the first-run page of a member (shift-check.mjs, shelf:skeleton-first) */
+   (.skFirst; the page's gap comes under it). Measured on the first-run page of a member */
 .skFirst { display: none; }
 :global(html[data-view-shelf="first"]) .skHead { display: none; }
 :global(html[data-view-shelf="first"]) .skFirst { display: block; height: 83px; }
+@media (min-width: 821px) and (max-width: 893px) {
+  :global(html[data-view-shelf="first"]) .skFirst { height: 109.6px; }
+}
+@media (min-width: 894px) and (max-width: 1280px) {
+  :global(html[data-view-shelf="first"]) .skFirst { height: 86.4px; }
+}
+/* the public shelf the last time: its wider title column beside the stand, or over it where that has the top line on its own. A phone's head is
+   the same for everybody */
+.skGuest { display: none; flex: 1 1 420px; }
+@media (min-width: 821px) {
+  :global(html[data-view="guest"]) .skHead { display: none; }
+  :global(html[data-view="guest"]) .skFirst { display: block; height: 43.2px; }
+}
+@media (min-width: 1281px) {
+  :global(html[data-view="guest"]) .skFirst { height: 181.8px; }
+}
+@media (min-width: 1364px) {
+  :global(html[data-view="guest"]) .skFirst { display: none; }
+  :global(html[data-view="guest"]) .skGuest { display: block; }
+}
 /* the loading view's two intro lines: one box, so its height can follow the real intro's (see the 821 to 1280 block) */
 .introSk { display: flex; flex-direction: column; gap: 18px; }
 .keys { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px 12px; font-size: 16px; color: var(--app-ink2); }
@@ -92,7 +112,7 @@
 .offline > :first-child { width: 100%; box-sizing: border-box; }
 
 /* ---- the empty shelf (B11): the title above the stand; the words sit on the shelf (desktop) or before it (phone) ---- */
-.emptyMain { display: flex; flex-direction: column; gap: 20px; padding: 22px 32px 24px; }
+.emptyMain { display: flex; flex-direction: column; gap: 20px; padding: 22px 32px; }
 /* from 821 px the page is the window high and the stand takes what the words leave, as on the full shelf */
 @media (min-width: 821px) {
   .emptyMain { min-height: 100dvh; }
@@ -103,7 +123,7 @@
 .emptyWords { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
 .emptyHeading { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 28px; line-height: 1.15; }
 .emptyLine { margin: 0; font-size: 18px; line-height: 1.45; }
-.sample { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.sample { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-height: 44px; }
 
 /* The server status, one line */
 .statusLine { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--app-ink2); }
@@ -136,23 +156,26 @@
   .head .limitsSk { height: 23.2px; }
 }
 /* What the page holds above and below the stand, per layout: the stand places its shelves from the window's height less this
-   (--stand-chrome, stand.module.css; 46 px, the page's own padding, where the title column is beside the stand). Measured on the
+   (--stand-chrome, stand.module.css; 44 px, the page's own padding, where the title column is beside the stand: with two rows that is a
+   window of 900 px, to the pixel). Measured on the
    fixture shelf (the first-run page with a real server's status line, which is shorter than the replay worker's). Where states of
    one layout differ the larger number is used, so a wall with no free space is never pushed down.
    The bands over the columns are not counted, so a shelf that could not load holds its places on the stand. */
 @media (min-width: 821px) {
-  .standCol { --stand-chrome: 46px; }
+  .standCol { --stand-chrome: 44px; }
+  .main { --public-chrome: 44px; }
+  .publicCols > .standCol { --stand-chrome: var(--public-chrome); }
   /* the notice that there is no key, and the gap under it */
   .emptyMain:has([data-key-notice]) { --key-notice: 218px; }
 }
 @media (min-width: 821px) and (max-width: 1099px) {
-  .standCol { --stand-chrome: 220px; }
+  .standCol { --stand-chrome: 218px; }
 }
 @media (min-width: 1100px) and (max-width: 1280px) {
-  .standCol { --stand-chrome: 197px; }
+  .standCol { --stand-chrome: 195px; }
 }
 @media (min-width: 821px) and (max-width: 1280px) {
-  .publicCols > .standCol { --stand-chrome: 109px; }
+  .main { --public-chrome: 107px; }
 }
 /* the first-run page, and the loading view that goes by it: its words wrap onto more lines on the narrower widths. Each range starts at
    its width and the next one takes over, with no max-width, so no window width (a fractional one under browser zoom included) falls
@@ -171,7 +194,7 @@
   .main, .emptyMain { --first-chrome: 205px; }
 }
 @media (min-width: 1281px) and (max-width: 1363px) {
-  .publicCols > .standCol { --stand-chrome: 260px; }
+  .main { --public-chrome: 258px; }
 }
 /* the public shelf's title column is wider (420 px): up to 1363 px it takes the top line on its own, as the others do to 1280 */
 @media (min-width: 1281px) and (max-width: 1363px) {
@@ -196,7 +219,7 @@
   .head .limitsSk { order: 3; flex: 1 1 100%; height: 46.4px; margin-bottom: 10px; }
   /* a member's line is one, the limits of a PDF are two */
   :global(html[data-view="member"]) .limitsSk { height: 23.2px; }
-  :global(html[data-view-shelf="first"]) .skFirst { height: 300px; }
+  :global(html[data-view-shelf="first"]) .skFirst { height: 346.8px; }
   .head .addButton { min-height: 44px; padding: 0 14px; font-size: 16px; box-shadow: 3px 3px 0 var(--app-shadow); }
   .head .addRoom { width: 144.2px; }
   :global(html[data-view="maker"]) .addRoom { min-height: 44px; }

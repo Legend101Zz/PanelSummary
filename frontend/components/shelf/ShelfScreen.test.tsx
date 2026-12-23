@@ -193,9 +193,12 @@ describe("My shelf of a member who cannot make manga", () => {
     expect(shelf({ books: [BOOK] })).toContain('data-plate="always"');
     // the plate's end, on both sizes of screen: longer than "Public manga"'s
     const css = readFileSync(new URL("./stand.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const ends = [...css.matchAll(/([^{}]*)\{[^}]*--plate-end:\s*(\d+)px/g)].map((m) => [m[1].includes('"saved"'), Number(m[2])] as const);
-    expect(ends.filter(([saved]) => saved)).toHaveLength(2);
-    expect(Math.max(...ends.map(([, px]) => px))).toBe(ends.find(([saved]) => saved)![1]);
+    const px = (name: string) => [...css.matchAll(new RegExp(`${name}:\\s*(\\d+)px`, "g"))].map((m) => Number(m[1]));
+    expect(Math.max(...px("--plate-end"))).toBeLessThan(px("--plate-end-saved")[0]);
+    expect(css).toContain('.stand[data-plate="saved"] { --plate-end: var(--plate-end-saved); }');
+    // on a phone the plate is smaller, so that it and the lamp (50 px, 12 px beside it) have room between the uprights (11 px)
+    expect(css).toMatch(/@media \(max-width: 389px\) \{\s*\.labelWrap > \* \{ font-size: 16px !important; \}/);
+    for (const [width, end] of [[390, px("--plate-end-saved")[2]], [360, px("--plate-end-saved")[3]]]) expect(end + 12 + 50, `${width}`).toBeLessThanOrEqual(width - 22 - 11);
   });
   it("counts what stands on it only when something does, and then says how to pick it up", () => {
     expect(shelf({})).not.toMatch(/Pick one up|Tap a volume|Move along/);
@@ -252,13 +255,27 @@ describe("the shelf's skeleton stands where the shelf will (shift-check's shelf:
     // the settled shelf has neither
     expect(view([BOOK], null)).not.toMatch(/skFirst|skHead/);
   });
+  it("for a guest the public shelf's title column stands in for the head: beside the stand where it is there, over it below 1364 px", () => {
+    const html = renderToStaticMarkup(createElement(ShelfLoading));
+    expect(html).toMatch(/<div class="[^"]*skGuest[^"]*" aria-hidden="true" data-reserve="public"><\/div>/);
+    const sheet = readFileSync(new URL("./shelf.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    // the same column as the settled one's
+    expect(sheet).toContain(".publicHead { flex-basis: 420px; }");
+    expect(sheet).toContain(".skGuest { display: none; flex: 1 1 420px; }");
+    const wide = sheet.slice(sheet.indexOf("@media (min-width: 821px) {\n  :global(html[data-view=\"guest\"])"));
+    expect(wide).toMatch(/^@media \(min-width: 821px\) \{\s*:global\(html\[data-view="guest"\]\) \.skHead \{ display: none; \}\s*:global\(html\[data-view="guest"\]\) \.skFirst \{ display: block; height: 43\.2px; \}/);
+    // one number for the room over and under the public stand, before and after the answer
+    expect(sheet).toContain(".publicCols > .standCol { --stand-chrome: var(--public-chrome); }");
+    expect(view([BOOK], null)).not.toContain("skGuest");
+  });
   it("the first shelf hangs where a stand of its rows is in the middle, before and after the answer", () => {
     const hang = [...css.matchAll(/([^{}]*\.(?:h|skH)ang)\s*\{[^}]*height:\s*calc\(var\(--(drop[a-z-]*), 0px\) \+ var\(--lean\)\)/g)].map((m) => [m[1].trim(), m[2]]);
     expect(hang).toEqual([
       [".hang", "drop"],
       // the public stand and a lone saved row have one shelf; the loading view goes by what was seen last
       ['.stand[data-plate="wide"] .hang,\n.stand[data-plate="saved"] .hang', "drop-one"],
-      [':global(html[data-view="guest"]) .skHang,\n:global(html[data-view-shelf="saved"]) .skHang', "drop-one"],
+      [':global(html[data-view-shelf="saved"]) .skHang', "drop-one"],
+      [':global(html[data-view="guest"]) .skHang', "drop-public"],
       [':global(html[data-view-shelf="first"]) .skHang', "drop-first"],
     ]);
     // what was seen last says nothing about a shelf that is there

@@ -557,7 +557,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
     const variant = a.kind;
     if (a.action === "unsave") {
       return (
-        <Button key={actionKey(a, i)} variant={variant} className={styles.act} iconStart={<Icon size={20} />} loading={busy} onClick={unsave}>
+        <Button key={actionKey(a, i)} variant={variant} className={cx(styles.act, styles.plain)} iconStart={<Icon size={20} />} loading={busy} onClick={unsave}>
           {busy ? SAVED_ROW.removing : a.label}
         </Button>
       );

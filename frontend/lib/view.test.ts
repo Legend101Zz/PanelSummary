@@ -218,10 +218,13 @@ const STRING_FORMS: [string, RegExp][] = [
  *  - Selector: `:global(html[data-view="maker"|"member"|"guest"]) .local`, or the same with `data-view-shelf="first"|"saved"` or
  *    `data-view-book="other"`, and nothing else (one local class, no pseudo, no descendant).
  *  - Declarations: min-height, height, display, grid-template-* and grid-auto-* only. No content, visibility, opacity, colour or custom property.
+ *  - The one exception, LAMP_PLACE: where the lamp of the loading shelf hangs, clear of the plate that is coming. The lamp is there for everybody
+ *    in every state; only its place along the wall follows the last visit.
  * Comments are not read. Rules inside @media or @supports count the same. `rel` is the file's path under frontend/.
  */
 const VIEW_SELECTOR = /^:global\(html\[(?:data-view="(?:maker|member|guest)"|data-view-shelf="(?:first|saved)"|data-view-book="other")\]\)\s+\.[A-Za-z][A-Za-z0-9]*$/;
 const SPACE_ONLY = /^(?:min-height|height|display|grid-template-[a-z-]+|grid-auto-[a-z-]+)$/;
+const LAMP_PLACE = /^:global\(html\[data-view-shelf="saved"\]\) \.skStand \{ --plate-end: var\(--plate-end-saved\); \}$/;
 
 /** CSS escapes undone, so `data\-view` and `\64 ata-view` read as `data-view`: `\` + 1 to 6 hex digits (+ one space) is that character, `\` + any other character is that character. */
 function unescapeCss(css: string): string {
@@ -235,7 +238,7 @@ function cssProblems(rel: string, text: string): string[] {
   // `selector { body }` with no braces inside the body; an @media wrapper is skipped because its own body holds a brace
   for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const selectors = m[1].trim();
-    if (!/data-view/i.test(selectors)) continue;
+    if (!/data-view/i.test(selectors) || LAMP_PLACE.test(m[0].trim())) continue;
     const parts = selectors.split(",").map((s) => s.trim());
     for (const part of parts) if (!VIEW_SELECTOR.test(part)) found.push(`${rel}: selector "${part}" is not :global(html[data-view="..."]) followed by one local class`);
     for (const decl of m[2].split(";")) {
@@ -321,6 +324,7 @@ describe("only view.ts reads the remembered view", () => {
       `/* the data-view attribute is set by a script */ .a { color: red; }`,
       `:global(html[data-view-shelf="first"]) .a { display: none; } :global(html[data-view-shelf="saved"]) .a, :global(html[data-view-book="other"]) .b { height: 1px; }`,
       `.a { content: "x"; visibility: hidden; }`,
+      `:global(html[data-view-shelf="saved"]) .skStand { --plate-end: var(--plate-end-saved); }`,
     ];
     for (const css of ok) expect(problemsIn("components/x.module.css", css), css).toEqual([]);
     const bad = [
@@ -330,6 +334,8 @@ describe("only view.ts reads the remembered view", () => {
       `:global(html[data-view="maker"]) .a { opacity: 1; }`,
       `:global(html[data-view="maker"]) .a { background: url(x.png); }`,
       `:global(html[data-view="maker"]) .a { --room: 1px; }`,
+      `:global(html[data-view-shelf="saved"]) .a { --plate-end: var(--plate-end-saved); }`,
+      `:global(html[data-view-shelf="saved"]) .skStand { --plate-end: var(--plate-end-saved); color: red; }`,
       `html[data-view="maker"] .a { display: block; }`,
       `html[data-view=maker] .a { display: block; }`,
       `[data-view="maker"] .a { display: block; }`,

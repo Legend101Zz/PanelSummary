@@ -33,7 +33,7 @@ const MAKE: NavItem = { id: "make", label: "Make", href: "/upload" };
 /** On the phone Settings is "You". It stays Settings until accounts exist. */
 const YOU: NavItem = { id: "settings", label: "You", href: "/settings" };
 
-/** Where the name of the site leads: where `/` does (next.config.ts), without the way over it. The feed also while we do not know who this is. */
+/** Where the name of the site leads: where `/` does (app/route.ts), without the way over it. The feed also while we do not know who this is. */
 export const homeHref = (me: Pick<MeState, "status" | "user">): string => (me.status === "ready" && me.user ? "/shelf" : "/feed");
 
 /**
