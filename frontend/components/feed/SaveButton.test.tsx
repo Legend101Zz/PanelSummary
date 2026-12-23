@@ -329,8 +329,11 @@ describe("a guest", () => {
     await it.settle();
     expect(open.mock.calls.map(([from, why]) => [from, why!.reason])).toEqual([["the button", "save"]]);
     expect([server.asked, it.problem()]).toEqual([[], ""]);
-    it.again({}, { ...GUEST });
-    expect(open).toHaveBeenCalledTimes(1);
+    // once: not again when the server is lost and comes back
+    it.again({}, { ...GUEST, status: "offline" });
+    it.again({}, GUEST);
+    await it.settle();
+    expect([open.mock.calls.length, server.asked]).toEqual([1, []]);
   });
 
   it("and a member's early press is done as soon as it is known", async () => {

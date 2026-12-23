@@ -92,6 +92,14 @@ describe("a save that is under way when the list is asked for", () => {
 
 describe("the mark of a sign-in that began with Save", () => {
   beforeEach(() => vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} }));
+  it("goes without a new question for the list, also when the person has done nothing yet", async () => {
+    const s = await open("?book=a&page=2&back=save");
+    s.site.go("/feed?book=a&page=2");
+    server.search = "?book=a&page=2";
+    s.draw();
+    await s.settle();
+    expect(server.asks).toBe(1);
+  });
   it("stays when the feed writes its address, and the list is not asked for again when it goes", async () => {
     leaveSave("a", Date.now());
     const s = await open("?book=a&page=2&back=save");
