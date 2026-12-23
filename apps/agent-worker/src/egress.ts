@@ -10,7 +10,7 @@ export function countEgress(key: string): void {
   counts.set(key, (counts.get(key) ?? 0) + 1);
 }
 
-/** `count` gets each host and path; the thread of an own-key run (relay-run.ts) hands them to the worker. */
+/** `count` gets each host and path; the process of an own-key run (relay-child.mjs) hands them to the worker. */
 export function installEgressRecorder(count = countEgress): void {
   if (installed) return;
   installed = true;
