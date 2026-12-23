@@ -156,6 +156,14 @@ function child(code: string): URL {
   writeFileSync(file, `import { Worker } from "node:worker_threads"; const watch = new Worker(new URL("${watch}")); ${code}`);
   return pathToFileURL(file);
 }
+/** What a process has to load before relay-child.mjs, so that this function runs there in the place of our goals. All the rest is the real one. */
+function goalInstead(executeGoal: string): URL {
+  const goal = `data:text/javascript,${encodeURIComponent(`export const executeGoal = ${executeGoal};`)}`;
+  const hooks = `export const resolve = (name, context, next) => (name.endsWith("/run-goal.ts") ? { url: ${JSON.stringify(goal)}, shortCircuit: true } : next(name, context));`;
+  const file = path.join(folder, `${(files += 1)}.mjs`);
+  writeFileSync(file, `import { register } from "node:module"; register(${JSON.stringify(`data:text/javascript,${encodeURIComponent(hooks)}`)});`);
+  return pathToFileURL(file);
+}
 const request = { ...body("t"), relay } as unknown as GoalRequest;
 /** What a program in place of relay-child.mjs says is heard here: `process.send({ asked: <word> })`. */
 const heard = (word: string) => egressSnapshot()[word] ?? 0;
@@ -303,13 +311,8 @@ describe("the process of an own-key run", { timeout: 60_000 }, () => {
   });
 
   it("asks that of the outcome of every goal", async () => {
-    // The real program, with a goal in the place of ours that gives this outcome: no real one is so large.
-    const goal = "data:text/javascript,export const executeGoal = async () => ({ state: 'SUCCEEDED', result: 'x'.repeat(8e6), trace: { cost_usd: 1 } })";
-    const hooks = `export const resolve = (name, context, next) => (name.endsWith("/run-goal.ts") ? { url: ${JSON.stringify(goal)}, shortCircuit: true } : next(name, context));`;
-    const code = `
-      const { register } = await import("node:module");
-      register(${JSON.stringify(`data:text/javascript,${encodeURIComponent(hooks)}`)});
-      await import(${JSON.stringify(new URL("../src/relay-child.mjs", import.meta.url))});`;
+    const large = goalInstead("async () => ({ state: 'SUCCEEDED', result: 'x'.repeat(8e6), trace: { cost_usd: 1 } })"); // no real one is so large
+    const code = `await import("${large}"); await import("${new URL("../src/relay-child.mjs", import.meta.url)}");`;
     expect(await executeRelayGoal(request, undefined, child(code))).toEqual({ ...TOO_MUCH, trace: { cost_usd: 1 } });
   });
 });
@@ -325,6 +328,41 @@ it("a fault after the answer was accepted is not quoted either", async () => {
   await two.end();
   expect(outcome).toMatchObject({ state: "FAILED", error: { code: "RUNTIME_ERROR", message: "the goal failed inside the worker" } });
 });
+
+it("the process ends with its worker, also when that is killed while something keeps the process busy", async () => {
+  // The real worker, as start.sh starts it, with one place, and the real program of a run. Only the goal is another one: it says a word
+  // and is busy without end. No answer does that for sure, because each one that we know of is a fault that gets closed.
+  const busy = goalInstead('() => new Promise(() => process.send({ asked: "busy" }, () => { for (;;) {} }))');
+  const first = path.join(folder, `${(files += 1)}.mjs`);
+  writeFileSync(
+    first,
+    `import { ChildProcess } from "node:child_process";
+    const { spawn } = ChildProcess.prototype;
+    ChildProcess.prototype.spawn = function (options) {
+      if (options.args.at(-1).endsWith("relay-child.mjs")) options.args.splice(1, 0, "--import", "${busy}");
+      return spawn.call(this, options);
+    };`,
+  );
+  const port = await freePort();
+  const env = { MINIMAX_API_KEY: OUR_KEY, AGENT_WORKER_TOKEN: TOKEN, AGENT_WORKER_PORT: String(port), RELAY_URL: process.env.RELAY_URL!, RELAY_MAX_CONCURRENCY: "1", TMPDIR: tmpdir() };
+  const worker = spawn(process.execPath, ["--import", pathToFileURL(first).href, "--import", import.meta.resolve("tsx"), path.resolve(import.meta.dirname, "../src/index.ts")], { env, stdio: "ignore" });
+  let pid: number | undefined;
+  try {
+    const real = (url: string, payload?: object) => fetch(`http://127.0.0.1:${port}${url}`, { method: payload ? "POST" : "GET", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: payload && JSON.stringify(payload) });
+    await vi.waitFor(async () => expect((await real("/readyz")).status).toBe(200), { timeout: 60_000, interval: 200 });
+    real("/internal/v2/relay-runs", body("first", { relay })).catch(() => {});
+    await vi.waitFor(async () => expect(((await (await real("/internal/v2/egress")).json()) as { hosts: object }).hosts).toMatchObject({ busy: 1 }), { timeout: 60_000, interval: 200 });
+    pid = childOf(worker.pid!);
+    expect((await real("/internal/v2/relay-runs", body("second", { relay }))).status).toBe(429);
+
+    expect(isThere(pid)).toBe(true);
+    worker.kill("SIGKILL");
+    await vi.waitFor(() => expect(isThere(pid!)).toBe(false), { timeout: 20_000, interval: 100 });
+  } finally {
+    worker.kill("SIGKILL");
+    if (pid && isThere(pid)) process.kill(pid, "SIGKILL"); // it would be busy for ever
+  }
+}, 180_000);
 
 describe("a real goal through the relay", () => {
   const REPLAY = path.resolve(import.meta.dirname, "../../../scripts/fixtures/replays/happy-prince-two-tales");
@@ -415,37 +453,14 @@ describe("a real goal through the relay", () => {
     expect(two.relay).toHaveLength(0);
   }, 60_000);
 
-  it("ends with its worker, also when that is killed while an answer keeps the process busy", async () => {
-    // The real worker, as start.sh starts it, with one place. This name is a pattern that the checks of the goal never finish.
+  it("meets the guard in front of the tools as well", async () => {
     const [figure, ...cast] = understanding.cast;
-    const claim = understanding.claims.find((one: { section_id: string }) => figure.sections.includes(one.section_id));
-    const hostile = {
-      ...understanding,
-      cast: [{ ...figure, name: "(a|aa)+$", look: { ...figure.look, kind: "human" }, states: [] }, ...cast],
-      claims: understanding.claims.map((one: object) => (one === claim ? { ...one, kind: "event", text: `${"a".repeat(60)} b dies.` } : one)),
-    };
-    two.answers.relay = () => ({ text: answerOf([{ tool: "submit_understanding", args: JSON.stringify({ candidate_json: JSON.stringify(hostile) }) }], { piece: 10_000 }) });
-    const port = await freePort();
-    const env = { MINIMAX_API_KEY: OUR_KEY, AGENT_WORKER_TOKEN: TOKEN, AGENT_WORKER_PORT: String(port), RELAY_URL: process.env.RELAY_URL!, RELAY_MAX_CONCURRENCY: "1", TMPDIR: tmpdir() };
-    const worker = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), path.resolve(import.meta.dirname, "../src/index.ts")], { env, stdio: "ignore" });
-    try {
-      const real = (url: string, payload?: object) => fetch(`http://127.0.0.1:${port}${url}`, payload && { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify(payload) });
-      vi.unstubAllGlobals(); // the test's own fetch knows the two servers only
-      await vi.waitFor(async () => expect((await real("/readyz")).status).toBe(200), { timeout: 60_000, interval: 200 });
-      real("/internal/v2/relay-runs", { ...goal, relay }).catch(() => {});
-      await vi.waitFor(() => expect(two.relay).toHaveLength(1), 60_000);
-      expect((await real("/internal/v2/relay-runs", { ...goal, run_id: "second", relay })).status).toBe(429);
-
-      const pid = childOf(worker.pid!);
-      const cpu = () => execFileSync("ps", ["-o", "cputime=", "-p", String(pid)]).toString();
-      const before = cpu();
-      await vi.waitFor(() => expect(cpu()).not.toBe(before), { timeout: 30_000, interval: 500 }); // it is busy
-      worker.kill("SIGKILL");
-      await vi.waitFor(() => expect(isThere(pid)).toBe(false), { timeout: 20_000, interval: 100 });
-    } finally {
-      worker.kill("SIGKILL");
-    }
-  }, 180_000);
+    const named = (name: string) => ({ text: answerOf([{ tool: "submit_understanding", args: JSON.stringify({ candidate_json: JSON.stringify({ ...understanding, cast: [{ ...figure, name }, ...cast] }) }) }]) });
+    two.answers.relay = (_got, all) => named(all.length === 1 ? `${figure.name}+` : figure.name);
+    const own = (await server().post("relay-runs", { ...goal, relay })).json();
+    expect(own).toMatchObject({ state: "SUCCEEDED", trace: { tool_calls: [{ note: "errors=1 NAME_SIGNS" }, {}] } });
+    expect(two.relay[1]!.text).toContain("has one of the signs + * ? { |");
+  }, 60_000);
 
   it("fails with a code of the list and no word of the provider", async () => {
     two.answers.relay = () => relayError(401, "authentication_error", "WORDS of a stranger");
