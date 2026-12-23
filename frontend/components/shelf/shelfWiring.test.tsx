@@ -334,6 +334,37 @@ describe("the two rows of a shelf", () => {
     expect(await seen(me({ user: null, canMake: false }), [])).toBeNull();
   });
 
+  it("a server that does not answer: the first run only on a browser that saw nothing on their shelf, neither made nor saved", async () => {
+    const kept: Record<string, string> = {};
+    const localStorage = { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => void (kept[k] = v), removeItem: (k: string) => void delete kept[k] };
+    vi.stubGlobal("window", emptyPage({ window: { localStorage } }).window);
+    const away = async () => {
+      Object.assign(server, { books: new ApiError("no", 0), saved: new ApiError("no", 0) });
+      return words((await open(me({ status: "offline", user: null, canMake: false }))).html());
+    };
+    const FIRST = "Your first volume goes here";
+    expect(await away()).toContain(FIRST);
+    for (const [books, saves] of [[[DONE], []], [[], [JUST]], [new ApiError("no", 500), [JUST]]] as [Answer, Answer][]) {
+      Object.assign(server, { books, saved: saves });
+      await open(me());
+      expect(await away()).not.toContain(FIRST);
+      // everything is gone from both: a first run again
+      Object.assign(server, { books: [], saved: [] });
+      await open(me());
+      expect(await away()).toContain(FIRST);
+    }
+    // one row that is empty says nothing about the other, and a guest's public manga are not on their shelf
+    Object.assign(server, { books: [], saved: [JUST] });
+    await open(me());
+    Object.assign(server, { books: [], saved: new ApiError("no", 500) });
+    await open(me());
+    expect(await away()).not.toContain(FIRST);
+    delete kept["ps.shelf-had-books"];
+    server.books = [{ ...DONE, ...OTHERS, saved: false }];
+    await open(me({ user: null, canMake: false }));
+    expect(await away()).toContain(FIRST);
+  });
+
   describe("off the shelf again", () => {
     const picked = async () => {
       Object.assign(server, { books: [DONE], saved: [JUST, saved("jataka", "Thirteen Jataka Tales")] });

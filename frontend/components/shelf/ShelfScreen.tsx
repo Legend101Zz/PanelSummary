@@ -20,7 +20,7 @@ import stand from "./stand.module.css";
 import styles from "./shelf.module.css";
 
 const HAD_BOOKS_KEY = "ps.shelf-had-books";
-/** Per-viewer convenience only: did this browser ever see books on the shelf? Without it, an unreachable server shows the first run. */
+/** Per-viewer convenience only: did this browser ever see books on the person's own shelf, made or saved? Without it, an unreachable server shows the first run. */
 function readHadBooks(): boolean {
   try {
     return window.localStorage.getItem(HAD_BOOKS_KEY) === "1";
@@ -59,9 +59,11 @@ export function ShelfScreen() {
   const onShelf = books || saved.books ? [...(books ?? []), ...(saved.books ?? [])] : null;
   const { pickedId, pick, dialog, said } = usePickUp(onShelf, { onResumed: load, onVisibility: load, onUnsaved: saved.drop });
 
+  // on their own shelf, made or saved; none is known only when both rows have answered
+  const had = !signedIn ? null : books?.length || saved.books?.length ? true : books && saved.books ? false : null;
   useEffect(() => {
-    if (books && scope === "mine") writeHadBooks(books.length > 0);
-  }, [books, scope]);
+    if (had !== null) writeHadBooks(had);
+  }, [had]);
 
   const askSaved = isBusy(saved.books) || !!saved.error;
   // keep polling while the server cannot be reached: the band goes by itself when the next request works
