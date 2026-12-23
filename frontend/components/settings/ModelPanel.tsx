@@ -15,7 +15,8 @@ export function ModelPanel() {
   const me = useMe();
   const member = isMember(me);
   const { state } = useFree(member, false);
-  return <ModelPanelView state={state} member={member} person={mayUseOwnKey(me) ? (me.user?.id ?? null) : null} />;
+  // the choice is read again when another account is here: signing out has set it back
+  return <ModelPanelView key={me.user?.id} state={state} member={member} person={mayUseOwnKey(me) ? (me.user?.id ?? null) : null} />;
 }
 
 /**

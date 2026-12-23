@@ -1158,8 +1158,8 @@ export const WHO_DRAWS = {
   own: { title: "My own key", text: "Your provider bills you. The key stays in this browser." },
 } as const;
 
-/** What a test of the key came to, and the times when there is no answer: while it runs, and in a browser that keeps nothing. */
-export type KeySaid = "testing" | "works" | "wrong" | "no-credit" | "limit" | "unreachable" | "no-storage";
+/** What a test of the key came to, and the times when there is no answer: while it runs, in a browser that keeps nothing, and when our own server does not say who is signed in ("not-sent": before the test, "not-saved": after it). */
+export type KeySaid = "testing" | "works" | "wrong" | "no-credit" | "limit" | "unreachable" | "no-storage" | "not-sent" | "not-saved";
 
 export const ownKeyWords = (provider: string) =>
   ({
@@ -1181,6 +1181,8 @@ export const ownKeyWords = (provider: string) =>
       limit: [`${provider} says this key reached its limit.`, "Try again later."],
       unreachable: [`${provider} did not answer.`, "Check your connection, then test again."],
       "no-storage": ["This browser can't keep a key.", "Private windows often can't. Use a normal window."],
+      "not-sent": ["PanelSummary did not answer.", "Your key was not sent. Check your connection, then test again."],
+      "not-saved": ["The key works, but it is not saved.", "PanelSummary did not answer. Check your connection, then test again."],
     } satisfies Record<KeySaid, [title: string, next: string]>,
     lives: {
       title: "Where your key lives",

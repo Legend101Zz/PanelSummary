@@ -7,8 +7,8 @@
 // NEXT_PUBLIC_API_URL the web server was started with), LOOK_OUT (the folder that holds the default screenshot folder). settings-check.mjs runs it too.
 //
 // At 390x844 and 1440x900, light and dark, a fresh browser for each: every state of the chapter, with its words, a picture, no sideways scroll,
-// targets of 44 px, texts of 16 px (sentences) and 14 px (labels), at most one orange control. Then (`signout`, `delete`, `tabs`, `leave`) what
-// happens to a saved key when the person signs out, deletes the account, removes the key in another tab, or goes away during the test of a key.
+// targets of 44 px, texts of 16 px (sentences) and 14 px (labels), at most one orange control. Then (`stranger`, `signout`, `delete`, `tabs`, `leave`) what
+// happens to a key when somebody else is signed in meanwhile, and to a saved key when the person signs out, deletes the account, removes the key in another tab, or goes away during the test of a key.
 //
 // THE KEY IS MADE UP, AND NOTHING LEAVES THIS MACHINE. The script answers for MiniMax (api.minimax.io) and for our own API in the browser. A request it
 // has no answer for is a FAIL and is aborted, and this Chrome finds no address but localhost, so one that slipped past would reach nobody.
@@ -45,6 +45,8 @@ const W = {
   limit: "MiniMax says this key reached its limit. Try again later.",
   unreachable: "MiniMax did not answer. Check your connection, then test again.",
   noStorage: "This browser can't keep a key. Private windows often can't. Use a normal window.",
+  notSent: "PanelSummary did not answer. Your key was not sent. Check your connection, then test again.",
+  notSaved: "The key works, but it is not saved. PanelSummary did not answer. Check your connection, then test again.",
   where: "Your key stays in this browser. It is never sent to PanelSummary's server. When your manga draws, this page talks to MiniMax directly. You can check this in the browser's network tab.",
   only: "Saved in this browser only. On a new phone or computer, add it again. Signing out removes it.",
   saved: "A key is saved in this browser.",
@@ -55,6 +57,7 @@ const W = {
 const free = { limit: 10, used: 4, left: 6, goes_on_left: 3, resets_at: "2026-12-24T00:00:00Z" };
 const user = { id: "u-reader", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null };
 const MEMBER = { user, signup: "open", google: true, can_make: true, making: "open", free, own_key: true, can_delete: true };
+const SECOND_PERSON = { ...MEMBER, user: { ...user, id: "u-writer", name: "Sample Writer", handle: "writer", email: "writer@example.test" } };
 const OWNER = { ...MEMBER, user: { ...user, id: "u-owner", name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" }, free: null, can_delete: false };
 const GUEST = { ...MEMBER, user: null, can_make: false, free: null, own_key: false, can_delete: false };
 const LIMITS = { max_pdf_size_mb: 50, max_pdf_pages: 500, max_source_words: 100000, max_edition_pages: 60 };
@@ -64,8 +67,8 @@ const HELLO = [200, { type: "message", role: "assistant", content: [{ type: "tex
 const refusal = (status, type) => [status, { type: "error", error: { type, message: "no" } }];
 
 export const CASES = [
-  "off", "free", "empty", "typed", "shown", "testing", "works", "wrong", "no-credit", "limit", "no-answer", "no-storage", "saved", "another", "removed", "not-removed", "owner",
-  "signout", "delete", "tabs", "leave",
+  "off", "free", "empty", "typed", "shown", "testing", "works", "wrong", "no-credit", "limit", "no-answer", "no-storage", "not-sent", "not-saved", "saved", "another", "removed", "not-removed", "owner",
+  "stranger", "signout", "delete", "tabs", "leave",
 ];
 
 /** The keys in this browser's store: "account pair" and the key. Null: there is no store. */
@@ -122,7 +125,7 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       if (url.origin === webOrigin && req.method() === "GET") return route.continue().catch(() => undefined);
       if (url.origin === apiOrigin) {
         const what = `${req.method()} ${url.pathname}`;
-        if (what === "GET /auth/me") return answer(route, [200, world.me]);
+        if (what === "GET /auth/me") return world.me === "lost" ? route.abort().catch(() => undefined) : answer(route, [200, world.me]);
         if (what === "GET /status") return answer(route, [200, { api: "ok", limits: LIMITS, plan_review_default: false }]);
         if (what === "GET /books") return answer(route, [200, []]);
         if (what === "GET /samples" || what.startsWith("GET /samples/")) return answer(route, [404, { detail: "Not found" }]); // the shelf, in `leave`
@@ -348,6 +351,26 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       await s.press("Test key");
       await s.says(W.noStorage, "alert");
     },
+    "not-sent": async (s) => {
+      await s.own();
+      await s.type(KEY);
+      s.world.me = "lost";
+      await s.press("Test key");
+      await s.says(W.notSent, "alert");
+      s.said((await s.field.inputValue()) === KEY, "the key stays in the field to try again");
+    },
+    "not-saved": async (s) => {
+      s.world.minimax = new Promise((r) => (s.world.answer = r));
+      await s.own();
+      await s.type(KEY);
+      await s.press("Test key");
+      await s.says(W.testing, "status");
+      s.world.me = "lost";
+      s.world.answer(HELLO);
+      await s.says(W.notSaved, "alert");
+      s.said((await s.stored())?.length === 0, "nothing is saved");
+      return { requests: 1 };
+    },
     saved: async (s) => {
       await withSaved(s);
       await s.reload();
@@ -397,6 +420,35 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
     },
 
     // ---- where a saved key goes
+    stranger: async (s) => {
+      // somebody else signs in, in another tab, while a key is typed here; then again while MiniMax is asked
+      const isTheirs = async (when) => {
+        await s.page.locator("#account").getByText("writer@example.test").waitFor({ timeout: 8000 }).catch(() => undefined);
+        s.said((await s.page.locator("#account").innerText()).includes("writer@example.test"), `${when}: the page turns into theirs`);
+        s.said((await s.stored())?.length === 0, `${when}: nothing is saved`);
+      };
+      await s.own();
+      await s.type(KEY);
+      let field = await s.field.elementHandle();
+      s.world.me = SECOND_PERSON;
+      await s.press("Test key");
+      await isTheirs("before the test");
+      s.said(s.asked.length === 0, "the key did not go out");
+      s.said((await field.evaluate((e) => e.value + e._valueTracker?.getValue())) === "", "the field is empty");
+      s.world.me = MEMBER;
+      s.world.minimax = new Promise((r) => (s.world.answer = r));
+      await s.reload();
+      await s.own();
+      await s.type(KEY);
+      field = await s.field.elementHandle();
+      await s.press("Test key");
+      await s.says(W.testing, "status");
+      s.world.me = SECOND_PERSON;
+      s.world.answer(HELLO);
+      await isTheirs("during the test");
+      s.said((await field.evaluate((e) => e.value + e._valueTracker?.getValue())) === "", "the field is empty");
+      return { requests: 1, picture: false };
+    },
     signout: async (s) => {
       await withSaved(s);
       let then = null;
@@ -469,7 +521,7 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
   try {
     for (const name of CASES.filter((c) => only.includes(c))) {
       // the cases without a picture: once
-      for (const view of ["signout", "delete", "tabs", "leave"].includes(name) ? [VIEWS[2]] : VIEWS) {
+      for (const view of ["stranger", "signout", "delete", "tabs", "leave"].includes(name) ? [VIEWS[2]] : VIEWS) {
         try {
           const s = await open(view, name, name === "off" ? { me: { ...MEMBER, own_key: false } } : name === "owner" ? { me: OWNER } : {});
           await s.finish((await run[name](s)) ?? {});

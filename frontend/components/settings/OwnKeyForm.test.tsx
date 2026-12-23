@@ -4,6 +4,7 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetKeys } from "@/lib/forgetKey";
+import { MeContext } from "@/lib/me";
 import { emptyPage, stage } from "@/lib/testing/stage";
 import { Button, Notice } from "@/components/ui";
 import { KeyOfPair, OwnKeyForm } from "./OwnKeyForm";
@@ -54,6 +55,18 @@ vi.mock("@/lib/ownKey/keyStore", () => {
     },
   };
 });
+/** Our own server, asked who is signed in here: an account id, null for nobody, or "silent". `asked`: how often. */
+const site = vi.hoisted(() => ({ here: (): string | null => "u1", asked: 0, refresh: 0 }));
+vi.mock("@/lib/api", async (original) => ({
+  ...(await original<typeof import("@/lib/api")>()),
+  getMe: async (...given: unknown[]) => {
+    expect(given).toEqual([]);
+    site.asked++;
+    const id = site.here();
+    if (id === "silent") throw new Error("no answer");
+    return { user: id && { id } };
+  },
+}));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 
 const provider = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
@@ -66,6 +79,7 @@ const refuses = (status: number, type: string, message = "no") => answer(status,
 
 beforeEach(() => {
   Object.assign(store, { keys: new Map(), did: [], saving: "good", usable: true, removable: true, before: {} });
+  Object.assign(site, { here: () => ME, asked: 0, refresh: 0 });
   provider.mockReset().mockImplementation(HELLO);
   vi.stubGlobal("fetch", provider);
   vi.spyOn(Socket.prototype, "connect").mockImplementation(connect as never);
@@ -92,7 +106,7 @@ const words = (el: unknown): string => {
 /** The panel, with a field of its own that holds what a person typed. */
 async function open(person = ME) {
   const field = { value: "" };
-  const s = stage(KeyOfPair, { person, pair: "minimax-flash" }, [], (el) => (el.type === "input" ? field : null));
+  const s = stage(KeyOfPair, { person, pair: "minimax-flash" }, [[MeContext, { refresh: async () => void site.refresh++ }]], (el) => (el.type === "input" ? field : null));
   await s.settle();
   const button = (label: string) => s.all(Button).find((b) => words(b) === label);
   const press = (label: string) => {
@@ -235,6 +249,84 @@ describe("Test key says what MiniMax said", () => {
     expect(regions()).toHaveLength(1);
     await testTyped(p);
     expect(words(regions()[0])).toBe("Key works: MiniMax answered.");
+  });
+});
+
+describe("another tab has signed this person out, or signed somebody else in", () => {
+  /** The same answers, one after the other; the last one stays. */
+  const answers = (...ids: (string | null)[]) => (site.here = () => (ids.length > 1 ? ids.shift()! : ids[0]));
+
+  it.each([["nobody is here", null], ["another account is here", "u2"]])("%s: the typed key does not go out, is not saved, and leaves the field; the page asks who is here", async (_, id) => {
+    answers(id);
+    const p = await open();
+    await testTyped(p);
+    expect(provider).not.toHaveBeenCalled();
+    expect(store.keys.size).toBe(0);
+    expect(p.field.value).toBe("");
+    expect(p.box()).toBeNull();
+    expect(site.refresh).toBe(1);
+  });
+  it.each([["nobody", null], ["another account", "u2"]])("it happens while MiniMax is asked (then %s is here): the key works, and is saved under no account", async (_, id) => {
+    answers(ME, id);
+    const p = await open();
+    await testTyped(p);
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(store.did).not.toContain("save");
+    expect(p.field.value).toBe("");
+    expect(p.box()).toBeNull();
+    expect(site.refresh).toBe(1);
+  });
+  it("our server does not say who is here: the key does not go out, and stays in the field to try again", async () => {
+    answers("silent");
+    const p = await open();
+    await testTyped(p);
+    expect(p.box()).toEqual({ alert: true, tone: "needs", says: "PanelSummary did not answer. Your key was not sent. Check your connection, then test again." });
+    expect(provider).not.toHaveBeenCalled();
+    expect(p.field.value).toBe(KEY);
+    expect(site.refresh).toBe(0);
+    answers(ME);
+    p.press("Test key");
+    await p.settle();
+    expect(p.box()!.says).toBe("Key works: MiniMax answered.");
+  });
+  it("our server does not say it again before the save: the key is not saved, and the panel says so", async () => {
+    answers(ME, "silent");
+    const p = await open();
+    await testTyped(p);
+    expect(p.box()).toEqual({ alert: true, tone: "needs", says: "The key works, but it is not saved. PanelSummary did not answer. Check your connection, then test again." });
+    expect(store.did).not.toContain("save");
+    expect(p.field.value).toBe(KEY);
+    expect(p.says()).not.toContain("A key is saved");
+  });
+  it("a saved key does not go out either when somebody else is here, or when nobody says who is", async () => {
+    store.keys.set("u1 minimax-flash", { key: OTHER, tested: "2026-12-01T00:00:00.000Z" });
+    const p = await open();
+    answers("silent");
+    p.press("Test key");
+    await p.settle();
+    expect(p.box()!.says).toMatch(/^PanelSummary did not answer\./);
+    answers("u2");
+    p.press("Test key");
+    await p.settle();
+    expect(store.did).not.toContain("read");
+    expect(provider).not.toHaveBeenCalled();
+    expect(site.refresh).toBe(1);
+  });
+  it("a removal says that the key is gone to the person whose key it is. Without an answer it says so too: that is about this browser", async () => {
+    store.keys.set("u1 minimax-flash", { key: OTHER, tested: null });
+    const p = await open();
+    answers("u2");
+    p.press("Remove key from this browser");
+    await p.settle();
+    expect(store.keys.size).toBe(0);
+    expect(p.says()).not.toContain("The key is gone");
+    expect(site.refresh).toBe(1);
+    store.keys.set("u1 minimax-flash", { key: OTHER, tested: null });
+    const q = await open();
+    answers("silent");
+    q.press("Remove key from this browser");
+    await q.settle();
+    expect(q.says()).toContain("The key is gone from this browser.");
   });
 });
 
