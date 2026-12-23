@@ -152,9 +152,9 @@ async def _add_book(user: User, file: UploadFile) -> dict:
             pdf_path=str(pdf_path),
             owner_id=me,
             visibility=user.default_visibility,
-            hidden_at=await hiding.from_the_start(user, pdf_hash),
         )
         try:
+            existing.hidden_at = await hiding.from_the_start(user, pdf_hash)
             await existing.insert()
         except DuplicateKeyError:  # the same person sent the same file twice at once: answer with the book that won
             won = await LibraryBook.find_one(LibraryBook.owner_id == me, LibraryBook.pdf_hash == pdf_hash)
@@ -447,7 +447,7 @@ class VisibilityBody(BaseModel):
 @router.post("/books/{book_id}/visibility")
 async def set_visibility(book_id: str, body: VisibilityBody, user: Optional[User] = Depends(current_user)) -> dict:
     book = await access.book_for_write(book_id, user)
-    if body.visibility == "public" and not access.owns(book, user):  # the site owner may hide a member's book, not show it
+    if body.visibility == "public" and not access.owns(book, user):  # the site owner may only make a member's book private
         raise HTTPException(status_code=403, detail="Only the person who made this book can make it public.")
     try:
         await write_fields(book, visibility=body.visibility, updated_at=utcnow())

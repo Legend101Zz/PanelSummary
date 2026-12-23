@@ -20,6 +20,8 @@ from app.api.auth import router as auth_router
 from app.api.editions import router as editions_router
 from app.api.feed import router as feed_router
 from app.api.library import router as library_router
+from app.api.relay import RelayDoor
+from app.api.relay import router as relay_router
 from app.api.reports import router as reports_router
 from app.api.status import router as status_router
 from app.api.samples import router as samples_router
@@ -36,12 +38,16 @@ logger = logging.getLogger(__name__)
 # The database driver's own command log (DEBUG) quotes every query, with the emails, states and tokens in
 # them. Whatever level the root logger is given, that stays off.
 logging.getLogger("pymongo").setLevel(logging.WARNING)
+# The same for the server's own log: at DEBUG it quotes what goes over a WebSocket (app/api/relay.py).
+logging.getLogger("uvicorn.error").addFilter(lambda record: record.levelno > logging.DEBUG)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await init_db()
     get_settings().pdf_dir.mkdir(parents=True, exist_ok=True)
+    if (mode := get_settings().own_key) != "off":
+        logger.info("OWN_KEY is %s: the open tabs are in the memory of this API, so it must run as one process", mode)
     with stopped_with_the_service():
         yield
     close_db()
@@ -55,9 +61,10 @@ _docs = {} if get_settings().api_docs else {"docs_url": None, "redoc_url": None,
 app = FastAPI(title="PanelSummary API", version="3.0.0", lifespan=lifespan, **_docs)
 # The last middleware added is the outermost: CORS answers preflight requests and decorates every
 # response, then the Origin check refuses writes from other sites before any route runs, then the body limit
-# refuses a large body before FastAPI parses it.
+# refuses a large body before FastAPI parses it. The worker's calls for the relay go in at a door in front of the last two.
 app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(OriginCheckMiddleware)
+app.add_middleware(RelayDoor)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins_list,
@@ -94,6 +101,7 @@ async def too_many_pages(_request: Request, _error: PdfBusy) -> JSONResponse:
 app.include_router(library_router)
 app.include_router(editions_router)
 app.include_router(feed_router)
+app.include_router(relay_router)
 app.include_router(reports_router)
 app.include_router(status_router)
 app.include_router(samples_router)

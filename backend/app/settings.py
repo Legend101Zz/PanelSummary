@@ -57,6 +57,12 @@ class Settings(BaseSettings):
     free_runs_per_day: int = 1  # free runs a person may start in one UTC day
     free_goes_on_per_day: int = 5  # how often a person may resume or redraw with free pages in one UTC day
     free_daily_usd: float = 10.0  # what all free runs together may cost in one UTC day; 0 closes the free lane
+    # A person's own model key: who may draw with one (app/relay.py). "off": nobody; "owner": only the site owner; "open": every
+    # signed-in person. With anything but "off" the API must be one process: the open tabs are in its memory.
+    own_key: Literal["off", "owner", "open"] = "off"
+    relay_tab_wait_seconds: float = 8.0  # how long a call waits for a tab
+    relay_ack_seconds: float = 5.0  # how long a tab may take to say that it has a call
+    relay_silence_seconds: float = 300.0  # how long a tab may say nothing in the middle of one
     cookie_secure: bool = True  # the session cookie is Secure; local development turns it off
     api_docs: bool = False  # serve /docs and /openapi.json
 

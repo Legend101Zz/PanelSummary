@@ -25,7 +25,7 @@ from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
 from app.access import is_private, is_sample_book, is_site_owner
-from app.deletion import sweep_leftovers
+from app.deletion import remove_pdf_if_unused, sweep_leftovers
 from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, KeptBook, LibraryBook, User, utcnow
 from app.feed import enter_feed
 from app.pdf_pages import unnamed_disk_faults
@@ -261,21 +261,24 @@ async def _install(sample_id: str, owner: User) -> dict[str, str]:
     try:  # last, and also with no reading to name: this write finds out that the book was removed
         await write_fields(book, updated_at=utcnow(), **reading)
     except RowGone:
-        await _take_back(book_id, edition_id, list(job_ids.values()))
+        await _take_back(book, edition_id, list(job_ids.values()))
         raise
     return {"book_id": book_id, "edition_id": edition_id}
 
 
-async def _take_back(book_id: str, edition_id: str, job_ids: list[str]) -> None:
+async def _take_back(book: LibraryBook, edition_id: str, job_ids: list[str]) -> None:
     """The book was removed while the sample was being installed: the rows that the install wrote for it go too. When
     the book was kept (``deletion.keep_book``), its other editions and its source stay. When it has no other, it was kept
-    for the sample alone, and nothing of it stays."""
+    for the sample alone, and nothing of it stays. The PDF, which the install wrote again, stays only when a book or a kept
+    book holds it."""
+    book_id = str(book.id)
     await GenerationJob.get_motor_collection().delete_many({"_id": {"$in": [ObjectId(one) for one in job_ids]}})
     editions = Edition.get_motor_collection()
     await editions.delete_one({"_id": ObjectId(edition_id)})
     if not await editions.count_documents({"book_id": book_id}, limit=1):
         await KeptBook.get_motor_collection().delete_one({"_id": ObjectId(book_id)})  # before the sweep, which spares a kept book
     await sweep_leftovers(GenerationJob(kind="generate", book_id=book_id, edition_id=edition_id))
+    await remove_pdf_if_unused(book)
 
 
 # --- the read-only preview (U1) ---

@@ -563,7 +563,7 @@ def test_a_save_and_a_deletion_in_every_order(monkeypatch, tmp_path, what):
                     seen["saved"] += save.exception() is None
                     assert "d" in order or len(sure) == 1, order
                     assert not end.done() or not rows, order  # with nobody cut off, nothing waits to go by itself either
-                seen["began again"] += order.count("d") > 3
+                seen["began again"] += order.count("d") > (3 if what == "the person goes" else 4)
                 if all(there):
                     seen["repeated"] += 1
                     await goes()
