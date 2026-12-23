@@ -295,7 +295,21 @@ describe("an invented answer", () => {
 
   const start = (usage: object) => frame("message_start", { message: { id: "WORDS", usage } });
   const good = answerOf([{ tool: "submit", args: '{"candidate_json":"{}"}' }]);
+  const text = (index: unknown) => frame("content_block_start", { index, content_block: { type: "text", text: "" } });
+  const says = (index: unknown) => frame("content_block_delta", { index, delta: { type: "text_delta", text: "x" } });
+  const closes = (index: unknown) => frame("content_block_stop", { index });
+  /** Pieces that fit nowhere, before a good answer (its only block has the number 0). They could hide something in the tab's sight. */
+  const with9 = (...frames: string[]) => () => ({ text: good.replace("event: content_block_start", () => `${frames.join("")}event: content_block_start`) });
   const unusable: [string, () => Reply][] = [
+    ["a block whose number is a text", with9(text("9"))],
+    ["a block without a number", with9(text(undefined))],
+    ["a block whose number is not whole", with9(text(9.5))],
+    ["a piece whose number is a text", with9(text(9), says("9"))],
+    ["an end whose number is a text", with9(text(9), closes("9"))],
+    ["a block that starts again while it is open", with9(text(9), text(9))],
+    ["a block that starts again after its end", with9(text(9), closes(9), text(9))],
+    ["a block of an unknown type that starts again", with9(frame("content_block_start", { index: 9, content_block: { type: "new" } }), text(9))],
+    ["a piece of a block that never started", with9(says(9))],
     ["negative output", () => submits("{}", { output: -5_000_000_000 })],
     ["more output than was asked for", () => submits("{}", { output: 17_601 })],
     ["endless output", () => submits("{}", { output: 1e300 })],
@@ -332,6 +346,20 @@ describe("an invented answer", () => {
     const { trace } = await failed(relayed());
     expect(trace).toMatchObject({ provider_error: { code: "OWN_KEY_UNAVAILABLE", type: "stream_ended_early" }, tokens: { input: 30 } });
     expect(two.relay).toHaveLength(3);
+  });
+
+  it("may hold blocks, pieces and events that we don't know: they are left out", async () => {
+    const news = [
+      frame("news", { index: "9" }),
+      frame("content_block_start", { index: 9, content_block: { type: "new" } }),
+      frame("content_block_delta", { index: 9, delta: { type: "new_delta", new: "x" } }),
+      closes(9),
+      text(8),
+      frame("content_block_delta", { index: 8, delta: { type: "new_delta", new: "x" } }),
+      closes(8),
+    ];
+    two.answers.relay = with9(...news);
+    expect((await runGoal(relayed())).accepted).toEqual({});
   });
 
   it("may break off in the middle of a letter", async () => {

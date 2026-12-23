@@ -181,7 +181,8 @@ async function read(body: ReadableStream<Uint8Array>, answer: Answer, most: { in
       answer.usage[field] = tokens;
     }
   };
-  const open = new Map<unknown, Block>();
+  /** Each block that has started. Undefined: it has ended, or it is of a type that we don't know. */
+  const blocks = new Map<unknown, Block | undefined>();
   for await (const data of framesOf(body, signal)) {
     switch (data.type) {
       case "message_start":
@@ -189,22 +190,26 @@ async function read(body: ReadableStream<Uint8Array>, answer: Answer, most: { in
         break;
       case "content_block_start": {
         const { type, id, name, data: hidden } = data.content_block;
+        if (!Number.isInteger(data.index) || blocks.has(data.index)) throw new Refused("unusable_answer");
+        blocks.set(data.index, undefined);
         const block: Block = { start: { type }, deltas: {} };
         if (type === "tool_use") Object.assign(block.start, { id: text(id), name: text(name) });
         else if (type === "redacted_thinking") block.start.data = text(hidden);
         else if (type !== "text" && type !== "thinking") break;
         if (answer.blocks.push(block) > MAX_BLOCKS) throw new Refused("unusable_answer");
-        open.set(data.index, block);
+        blocks.set(data.index, block);
         break;
       }
       case "content_block_delta": {
         const type = data.delta.type as keyof typeof DELTAS;
-        const block = open.get(data.index);
+        if (!blocks.has(data.index)) throw new Refused("unusable_answer");
+        const block = blocks.get(data.index);
         if (block && Object.hasOwn(DELTAS, type)) block.deltas[type] = (block.deltas[type] ?? "") + text(data.delta[DELTAS[type]]);
         break;
       }
       case "content_block_stop":
-        open.delete(data.index);
+        if (!Number.isInteger(data.index)) throw new Refused("unusable_answer");
+        if (blocks.has(data.index)) blocks.set(data.index, undefined);
         break;
       case "message_delta":
         count(data.usage);
