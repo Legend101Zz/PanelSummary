@@ -432,7 +432,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
   // with it: put focus back on the first action, so it never falls to <body>. Never onto Resume drawing (it spends money):
   // when that is now first, focus goes to the dialog itself, and a screen reader reads the title and the new line again. Run
   // before the paint, so no press lands between the change and the move. The resume clock starts (or restarts, when the
-  // edition behind Resume drawing changes) here too, and a press begun before the change no longer counts.
+  // edition behind Resume drawing changes, or who pays for it) here too, and a press begun before the change no longer counts.
   const target = resumeTarget(book, relay.key);
   const actionsSig = actions.map((a) => `${a.label}:${a.href ?? (a.action ? `${a.action}@${target ?? ""}` : "")}`).join("|");
   const actionsSigRef = useRef(actionsSig);
