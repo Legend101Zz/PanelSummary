@@ -62,7 +62,8 @@ const W = {
   deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted. If you are asked to choose a handle, it was deleted, and this is a new account.",
   deleted: "Your account was deleted.",
   saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
-  public: "Public, anyone can find it on this site and read it",
+  public: "Public, anyone can read it. Public manga show in the feed with your handle.",
+  publicMembers: "Public, anyone can find it on this site and read it",
   privateOwner: "Private, only you see it",
   privateMembers: "Private, only the person who made it and you can see it. Only they can make it public again.",
   notYou: "You are signed out, or signed in with another account. Sign in again and look at your shelf.",
@@ -586,7 +587,7 @@ const cases = {
     const sw = page.getByRole("switch", { name: "Keep private" });
     const height = () => page.evaluate(() => [document.querySelector("[data-keep-private]").getBoundingClientRect().height, document.documentElement.scrollHeight].map(Math.round).join("/"));
     await go(page, `/books/${HAPPY}`);
-    check((await sw.count()) === 1 && !(await sw.isChecked()) && (await text(keep.locator("p"))) === W.public, t("public: the switch is there, off"));
+    check((await sw.count()) === 1 && !(await sw.isChecked()) && (await text(keep.locator("p"))) === W.publicMembers, t("public: the switch is there, off, and the line has no word about a handle of ours"));
     const before = await height();
     await sw.focus();
     await page.keyboard.press("Space");

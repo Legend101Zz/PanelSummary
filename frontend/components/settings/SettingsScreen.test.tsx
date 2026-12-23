@@ -208,7 +208,7 @@ describe("Privacy chapter", () => {
     const on = privacy(html(FEATURES, { ...GUEST, user: person }));
     expect(on).toContain("New manga are public");
     expect(on).toMatch(/role="switch"[^>]*checked=""|checked=""[^>]*role="switch"/);
-    expect(on).toContain("Each manga also has its own Keep private switch.");
+    expect(on).toContain("Public manga show in the feed with your handle. Each manga also has its own Keep private switch.");
     const off = privacy(html(FEATURES, { ...GUEST, user: { ...person, default_visibility: "private" } }));
     expect(off).not.toMatch(/checked=""/);
   });

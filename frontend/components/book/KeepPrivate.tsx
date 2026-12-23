@@ -146,6 +146,8 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
 
   // on their own book the site owner alone may be told that nobody else sees it
   const onLine = !book.mine ? KEEP_PRIVATE.onMembersBook : isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwner : KEEP_PRIVATE.on;
+  const drawnLine = book.mine ? KEEP_PRIVATE.off : KEEP_PRIVATE.offMembersBook;
+  const undrawnLine = book.mine ? KEEP_PRIVATE.offUndrawn : KEEP_PRIVATE.offUndrawnMembersBook;
 
   return (
     <KeepPrivateBody
@@ -153,8 +155,8 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
       visibility={visibility}
       error={error}
       onLine={onLine}
-      offLine={book.undrawn ? KEEP_PRIVATE.offUndrawn : KEEP_PRIVATE.off}
-      offReserve={cameUndrawn || book.undrawn ? KEEP_PRIVATE.offUndrawn : KEEP_PRIVATE.off}
+      offLine={book.undrawn ? undrawnLine : drawnLine}
+      offReserve={cameUndrawn || book.undrawn ? undrawnLine : drawnLine}
       locked={locked}
       held={hadSwitch}
       lineRef={line}

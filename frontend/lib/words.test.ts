@@ -454,8 +454,10 @@ describe("words for people who cannot make manga", () => {
     const { KEEP_PRIVATE } = await import("./words");
     expect(KEEP_PRIVATE.on).toBe("Private, only you and the site owner can see it");
     expect(KEEP_PRIVATE.onSiteOwner).toBe("Private, only you see it");
-    expect(KEEP_PRIVATE.off).toBe("Public, anyone can find it on this site and read it");
-    expect(KEEP_PRIVATE.offUndrawn).toBe("Public once its first page is drawn: then anyone can find it on this site and read it");
+    expect(KEEP_PRIVATE.off).toBe("Public, anyone can read it. Public manga show in the feed with your handle.");
+    expect(KEEP_PRIVATE.offMembersBook).toBe("Public, anyone can find it on this site and read it");
+    expect(KEEP_PRIVATE.offUndrawn).toBe("Public once its first page is drawn. Public manga show in the feed with your handle.");
+    expect(KEEP_PRIVATE.offUndrawnMembersBook).toBe("Public once its first page is drawn: then anyone can find it on this site and read it");
   });
 });
 

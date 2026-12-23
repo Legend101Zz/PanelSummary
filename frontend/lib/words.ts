@@ -1115,6 +1115,9 @@ export function signInWords(making: "owner" | "open" | null, f: Pick<Features, "
   };
 }
 
+/** Beside the switches that make a manga public: where it shows, and what it shows of the person. */
+const SHOWS_IN_FEED = "Public manga show in the feed with your handle.";
+
 /** The handle dialog, the Account and Privacy chapters of Settings, and signing out. */
 export const ACCOUNT = {
   /** The two sentences the server uses for a handle (backend/app/accounts.py); a test keeps them the same. */
@@ -1132,7 +1135,7 @@ export const ACCOUNT = {
   signOutFailed: "Sign-out did not work. Try again.",
   privacyTitle: "Privacy",
   privacySwitch: "New manga are public",
-  privacyHint: "Each manga also has its own Keep private switch.",
+  privacyHint: `${SHOWS_IN_FEED} Each manga also has its own Keep private switch.`,
   accountTitle: "Account",
   displayName: "Display name",
   handle: "Handle",
@@ -1257,9 +1260,12 @@ export function kickerParts(author: string | null | undefined, handle: string | 
 /** The Keep private switch of a book: its label, and the line under it for each state. The switch itself says On or Off. */
 export const KEEP_PRIVATE = {
   label: "Keep private",
-  off: "Public, anyone can find it on this site and read it",
+  off: `Public, anyone can read it. ${SHOWS_IN_FEED}`,
   /** `off`, while no first page was ever drawn: nobody else sees the book yet (`undrawn`, backend/app/access.py). */
-  offUndrawn: "Public once its first page is drawn: then anyone can find it on this site and read it",
+  offUndrawn: `Public once its first page is drawn. ${SHOWS_IN_FEED}`,
+  /** The same two when the site owner looks at a member's book: the handle is not theirs. */
+  offMembersBook: "Public, anyone can find it on this site and read it",
+  offUndrawnMembersBook: "Public once its first page is drawn: then anyone can find it on this site and read it",
   on: "Private, only you and the site owner can see it",
   /** `on`, when the person looking is the site owner. */
   onSiteOwner: "Private, only you see it",
