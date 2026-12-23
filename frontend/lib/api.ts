@@ -535,7 +535,7 @@ export function uploadPdf(file: File, onProgress?: (fraction: number) => void, s
       if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response as UploadResult);
       else {
         const detail = (xhr.response as { detail?: unknown } | null)?.detail;
-        reject(new ApiError(typeof detail === "string" ? detail : `The server answered ${xhr.status}`, xhr.status));
+        reject(new ApiError((typeof detail === "string" && detail.trim()) || `The server answered ${xhr.status}`, xhr.status));
       }
     };
     xhr.onerror = () => reject(new ApiError(OFFLINE_MESSAGE, 0));

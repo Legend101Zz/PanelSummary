@@ -72,7 +72,7 @@ export interface ModalProps {
    * takes no click, key or submit, and a screen reader skips it. Turning it false again makes the same dialog the live one.
    */
   closing?: boolean;
-  /** Something is being taken away and cannot be stopped: Escape and the scrim do nothing and the Close button is off. */
+  /** Something is being taken away and cannot be stopped: Escape and the scrim do nothing and the Close button is off (it keeps its focus, as Button does). */
   busy?: boolean;
   children: ReactNode;
 }
@@ -154,7 +154,7 @@ export function Modal({ label, describedBy, onClose, returnFocusTo = null, closi
         onKeyDown={onKeyDown}
       >
         <span aria-hidden="true" className={styles.handle} />
-        <IconButton label="Close" icon={<CloseIcon size={20} strokeWidth={2.4} />} className={styles.close} disabled={busy} onClick={close} />
+        <IconButton label="Close" icon={<CloseIcon size={20} strokeWidth={2.4} />} className={styles.close} aria-disabled={busy || undefined} onClick={close} />
         <div className={styles.body}>{children}</div>
       </section>
     </div>

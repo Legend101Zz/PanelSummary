@@ -356,6 +356,17 @@ describe("Settings while we ask who this is", () => {
   });
 });
 
+describe("Privacy: the place of the line under the switch", () => {
+  it("is held by an invisible copy of the longest line it can say, so a failed save moves nothing", () => {
+    const h = html(FEATURES, { ...GUEST, user: person });
+    const box = h.slice(h.indexOf('<section id="privacy"'), h.indexOf('<section id="account"'));
+    const copy = box.match(/<span [^>]*data-reserve="privacy-line"[^>]*>([\s\S]*?)<\/span>/);
+    expect(copy?.[0]).toContain('aria-hidden="true"');
+    expect(copy?.[1]).toBe("We could not tell whether this was saved. Load this page again to see.");
+    expect(box).not.toContain('role="alert"');
+  });
+});
+
 describe("Sign out row: the place of the problem", () => {
   const row = (error: string | null, busy = false) => renderToStaticMarkup(createElement(SignOutRow, { busy, error, onSignOut: () => undefined }));
   const slot = (h: string) => h.match(/<p [^>]*data-slot="sign-out-problem"[^>]*>[\s\S]*?<\/p>/)?.[0] ?? "";
@@ -407,6 +418,17 @@ describe("About links the Privacy page (the phone's way to it: the rail foot is 
     const a = about(html(FEATURES, GUEST));
     expect(a.indexOf('href="/privacy"')).toBeGreaterThan(a.indexOf("github.com/Legend101Zz/PanelSummary"));
     expect(a.indexOf('href="/privacy"')).toBeLessThan(a.indexOf(">About PanelSummary<"));
+  });
+});
+
+describe("Account when nobody can say who is signed in (GET /auth/me failed)", () => {
+  const h = html(FEATURES, OFFLINE);
+  const account = h.slice(h.indexOf('<section id="account"'), h.indexOf("</section>", h.indexOf('<section id="account"')));
+  it("shows the offline line and Try again, not an empty chapter, and nothing of a person or of signing in", () => {
+    expect(account).toContain("Can't reach PanelSummary. Try again in a minute.");
+    expect(account.match(/<button[^>]*>(?:(?!<\/button>).)*Try again/g)).toHaveLength(1);
+    expect(account).not.toMatch(/<input|Sign out|auth\/google/);
+    expect(account).not.toMatch(/<button[^>]*primary/);
   });
 });
 

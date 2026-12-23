@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { BookDetail, EditionDetail, EditionStatus, PageStatus } from "@/lib/api";
-import { PARTS_WAIT_MS, bookGate, bookPageState, bookReady, partsReady, stateBadge, EDITIONS_STALL_MS, type BookPageState } from "./pageState";
+import { ApiError, type BookDetail, type EditionDetail, type EditionStatus, type PageStatus } from "@/lib/api";
+import { PARTS_WAIT_MS, afterFailedLoad, bookGate, bookPageState, bookReady, partsReady, stateBadge, EDITIONS_STALL_MS, type BookPageState } from "./pageState";
 
 type Ed = Pick<EditionDetail, "status" | "pages" | "page_total" | "provider_stop" | "lane" | "queue">;
 
@@ -195,5 +195,19 @@ describe("partsReady: the parts of the book arrive with the page, but a request 
     expect(partsReady({ hasEdition: true, answered: false, waitedOut: true })).toBe(true);
     expect(PARTS_WAIT_MS).toBeGreaterThanOrEqual(2000);
     expect(PARTS_WAIT_MS).toBeLessThan(EDITIONS_STALL_MS);
+  });
+});
+
+describe("afterFailedLoad: what a failed read of the book means for the page", () => {
+  const GONE = { kind: "notfound", offline: false } as const;
+  it("a 404 is a book that is not there, also after it was loaded before (removed in another tab)", () => {
+    for (const before of [null, { kind: "error", offline: true } as const, GONE]) expect(afterFailedLoad(before, new ApiError("Book not found", 404))).toEqual(GONE);
+  });
+  it("anything else is a load that failed, and says whether the server was reached", () => {
+    expect(afterFailedLoad(null, new ApiError("Can't reach PanelSummary.", 0))).toEqual({ kind: "error", offline: true });
+    for (const e of [new ApiError("The server answered 500", 500), new ApiError("no", 403), new SyntaxError("<")]) expect(afterFailedLoad(null, e)).toEqual({ kind: "error", offline: false });
+  });
+  it("a book that is gone does not come back because a later read failed", () => {
+    for (const e of [new ApiError("Can't reach PanelSummary.", 0), new ApiError("The server answered 500", 500)]) expect(afterFailedLoad(GONE, e)).toEqual(GONE);
   });
 });

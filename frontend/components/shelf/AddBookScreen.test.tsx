@@ -248,3 +248,46 @@ describe("the book that is already on the shelf", () => {
     expect(text(null)).toContain("Your book");
   });
 });
+
+describe("Add a book, when nobody can say whether the PDF was added, or it is not theirs to add", () => {
+  const f = file("a-test.pdf", 2);
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+  const orange = (html: string) => html.match(/data-main-action/g)?.length;
+
+  it("a lost answer: the offline band says that the PDF may have been added, the zone is ready for another try", () => {
+    const html = view(error(f, "Can't reach PanelSummary. Try again in a minute.", null, { offline: true, retry: true, about: "unsure" }), true);
+    const band = html.match(/<div[^>]*role="alert"[^>]*>[\s\S]*?<\/div>/)?.[0].replace(/<[^>]+>/g, "");
+    expect(band).toBe("Can't reach PanelSummary. Try again in a minute. It may have been added: look at your shelf.");
+    expect(inputs(html)).toHaveLength(1);
+    // the server that could not be reached with nothing on its way says only that
+    expect(view({ kind: "idle" }, true)).not.toContain("may have been added");
+  });
+  it("a 5xx: the error in the zone says so, and no sentence says that it was not added", () => {
+    const html = view(error(f, "The server answered 500.", "Try again in a moment.", { retry: true, about: "unsure" }));
+    expect(html).toContain("The server answered 500. It may have been added: look at your shelf.");
+    expect(html).not.toContain("couldn’t add");
+    expect(buttons(html)).toEqual(["Try again"]);
+    expect(orange(html)).toBe(1);
+  });
+  it("a 401: Sign in first, with the Sign in button as the main action", () => {
+    const html = view(error(f, "Sign in first.", null, { about: "signed-out" }));
+    expect(html).toContain("Sign in first.");
+    expect(buttons(html)).toEqual(["Sign in"]);
+    expect(orange(html)).toBe(1);
+    expect(inputs(html)).toHaveLength(1);
+  });
+  it("the book was removed while it was read: that, and another PDF", () => {
+    const html = view(error(f, "", null, { about: "gone" }));
+    expect(html).toMatch(/<h2[^>]*>This book was removed\.<\/h2>/);
+    expect(html).not.toMatch(/<p[^>]*><\/p><p|errText"><\/p>/); // no empty line under it
+    expect(buttons(html)).toEqual([]);
+    expect(html).toContain("Choose another PDF");
+  });
+  it("another person is signed in now: nothing is said about the book, and there is a way back in", () => {
+    const html = view(error(f, "", null, { about: "stranger" }));
+    expect(html).toContain("You are signed out, or signed in with another account.");
+    expect(html).toContain("Sign in again and look at your shelf.");
+    expect(html).not.toContain("removed");
+    expect(buttons(html)).toEqual(["Sign in"]);
+  });
+});

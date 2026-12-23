@@ -1,6 +1,6 @@
 // Pure logic of the book page: which of the design's states to show, and the badge words of each.
 // No React, no DOM. The words come from the design notes (book-page.md section 6).
-import { isActive, type BookDetail, type EditionDetail, type EditionStatus } from "../../lib/api";
+import { ApiError, isActive, type BookDetail, type EditionDetail, type EditionStatus } from "../../lib/api";
 
 export type BookPageState = "before" | "choose" | "ink" | "review" | "queued" | "drawing" | "ready1" | "stopped" | "partial" | "finished" | "unreadable" | "run-failed";
 
@@ -76,6 +76,19 @@ export const EDITIONS_STALL_MS = 15000;
 export function bookGate(book: BookDetail | null, editionsLoaded: boolean, stalled: boolean, failed = false): "waiting" | "ready" | "stalled" {
   if (bookReady(book, editionsLoaded)) return "ready";
   return book !== null && (stalled || failed) ? "stalled" : "waiting";
+}
+
+/** Why the book is not on the page: it is not there (or not for this person), or it could not be loaded (`offline`: the server was not reached). */
+export type LoadError = { kind: "notfound" | "error"; offline: boolean } | null;
+
+/**
+ * A read of the book failed. A 404 is a book that is not there, also when the page had it before: it was removed in another tab. A later
+ * read that fails in another way does not bring it back.
+ */
+export function afterFailedLoad(before: LoadError, e: unknown): LoadError {
+  if (e instanceof ApiError && e.status === 404) return { kind: "notfound", offline: false };
+  if (before?.kind === "notfound") return before;
+  return { kind: "error", offline: e instanceof ApiError && e.status === 0 };
 }
 
 /** How long the page waits for the parts of the book (the list of its parts and Continue) before it draws without them. */
