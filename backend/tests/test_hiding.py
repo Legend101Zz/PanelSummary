@@ -324,7 +324,7 @@ def test_a_removal_that_stops_before_any_write_undoes_no_hiding(monkeypatch, tmp
 
 # --- every order of events ---
 
-_OF_A_REMOVAL = {"library_books.find_one", "library_books.delete_one", "library_books.update_one", "users.update_one"}
+_OF_A_REMOVAL = {"library_books.find_one_and_update", "library_books.delete_one", "library_books.update_one", "users.update_one"}
 
 
 async def _presses_and_removals(in_order: _InOrder, hidden_before: bool, presses: str, removals: int) -> Counter:
@@ -424,7 +424,8 @@ def test_an_upload_and_a_removal_in_every_order(monkeypatch, tmp_path):
         from app.documents import LibraryBook, User
 
         that_matter = {
-            "library_books.find_one", "library_books.insert_one", "library_books.delete_one", "users.update_one", "users.count_documents",
+            "library_books.find_one", "library_books.find_one_and_update", "library_books.insert_one", "library_books.delete_one",
+            "users.update_one", "users.count_documents",
         }  # fmt: skip
         in_order, seen = _InOrder(monkeypatch, that_matter), Counter()
         orders = [""]

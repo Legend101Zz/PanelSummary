@@ -349,7 +349,7 @@ def test_the_pdf_image_is_never_publicly_cached(monkeypatch, tmp_path):
 
 @needs_mongo
 def test_only_the_person_who_has_a_book_makes_it_public(monkeypatch, tmp_path):
-    """The site owner may hide a member's book, and cannot show one."""
+    """The site owner may make a member's book private, and cannot make one public."""
 
     async def scenario():
         from app.documents import LibraryBook

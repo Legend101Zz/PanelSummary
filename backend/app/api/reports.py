@@ -127,7 +127,7 @@ class HiddenBody(BaseModel):
 
 
 async def _hidden_body(request: Request) -> HiddenBody:
-    """Refused as FastAPI refuses the body of any other route."""
+    """The 422 is like that of FastAPI for any other route. But this reads the body as JSON whatever its content type says."""
     try:
         return HiddenBody.model_validate_json(await request.body())
     except ValidationError as error:
