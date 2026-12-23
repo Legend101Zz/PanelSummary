@@ -24,7 +24,8 @@
 //   still    nothing moves when a page comes, when the next manga come, and when we learn who this is (layout shift 0)
 //   states   gone (404), not loaded, the next ones not loaded, five answers with nothing in them, empty, the end: the words and the way on
 //   place    the address follows the card and the page; Read, then Back, comes to the same card and page; "Previous manga" on a card that
-//            was opened by its address goes to the top of the feed; the tab Feed on a later card goes there too, however soon the answer comes
+//            was opened by its address goes to the top of the feed; the tab Feed on a later card goes there too, however soon the answer comes;
+//            Read says that it is at work while the reader does not come
 //   reach    Tab never enters a card that is not on the screen; focus is never lost when the card changes; the keys rest while a dialog is open
 //   save     Save beside Read, "SAVED!" and the words of a save that did not work: at every size, light and dark, inside the card and off the page,
 //            and nothing moves; a guest saves the second card on page 3, signs in, and is back there with it saved, once; nothing is saved after
@@ -942,6 +943,24 @@ await part("place", async () => {
     }
     check(!blank.length, `place, ${size.join("x")}: the tab Feed on a later card leads to the first manga, also when the answer comes at once (${blank.join("; ") || "5 of 5"})`);
     await s.end(`place, the tab Feed, ${size.join("x")}`);
+  }
+  {
+    // the reader takes its time: the button says so, in its place and size
+    const s = await open(PHONE, { items: [REAL], slow: /\/read\?/ });
+    const { page } = s;
+    await drawn(page);
+    await sleep(500);
+    const read = page.getByRole("link", { name: "Read from page 1", exact: true });
+    const icon = () => read.evaluate((e) => ({ svg: e.querySelector("svg").innerHTML, box: JSON.stringify(e.getBoundingClientRect()) }));
+    const before = await icon();
+    await read.click();
+    await sleep(400);
+    const during = await icon();
+    check((await place(page)).startsWith("/feed") && during.svg !== before.svg && during.box === before.box, `place: Read shows that it is at work while the reader is on its way, and nothing moves (${during.svg === before.svg ? "it looks as before" : "three dots"})`);
+    await page.screenshot({ path: `${OUT}read-waits-390x844.png` });
+    const there = await page.waitForURL(/\/read/, { timeout: 12000 }).then(() => true, () => false);
+    check(there, "place: and then the reader is there");
+    await s.end("place, a slow reader");
   }
 });
 

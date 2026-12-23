@@ -4,12 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type FeedItem } from "@/lib/api";
 import { emptyPage, stage } from "@/lib/testing/stage";
 import { SvgPage } from "@/components/SvgPage";
-import { Button, IconButton } from "@/components/ui";
+import { Button, DotsIcon, IconButton } from "@/components/ui";
 import { FeedCard, type FeedCardProps } from "./FeedCard";
 import { PageTicks } from "./PageTicks";
 
+const line = vi.hoisted(() => ({ slow: false }));
 const server = vi.hoisted(() => ({ asked: [] as string[], cached: null as { svg: string } | null, answer: (async () => ({ svg: "<svg/>" })) as () => Promise<unknown> }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
+vi.mock("next/link", async (original) => ({ ...(await original<typeof import("next/link")>()), useLinkStatus: () => ({ pending: line.slow }) }));
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), loadPage: (edition: string, page: number) => (server.asked.push(`${edition}:${page}`), server.answer()), loadedPage: () => server.cached }));
 
 const ITEM: FeedItem = { book_id: "b1", edition_id: "e1", title: "Four Tales", author: "Hans Christian Andersen", owner_handle: "sample", pages: Array.from({ length: 18 }, (_, i) => i + 1), drawing: false, mine: false, saved: false };
@@ -40,6 +42,16 @@ describe("FeedCard", () => {
   it("reads on from this page", () => {
     const read = control(html, "Read from page 3");
     expect(read).toContain('href="/books/b1/read?edition=e1&amp;page=3"');
+  });
+
+  it("Read shows the three dots while the reader is on its way, and keeps its name", () => {
+    const dots = renderToStaticMarkup(createElement(DotsIcon, { size: 22 }));
+    const read = () => /<a[^>]*aria-label="Read from page 3"[^]*?<\/a>/.exec(card())![0];
+    expect(read()).not.toContain(dots);
+    line.slow = true;
+    expect(read()).toContain(dots);
+    expect(read().match(/<svg/g)).toHaveLength(1);
+    line.slow = false;
   });
 
   it("turns with two buttons that are off at the ends", () => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { useLinkStatus } from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { loadPage, type FeedItem } from "@/lib/api";
 import { useMedia, useReducedMotion } from "@/lib/hooks";
@@ -7,7 +8,7 @@ import { FEED } from "@/lib/words";
 import { FLIP_EASING } from "@/components/book/flip";
 import { SvgPage } from "@/components/SvgPage";
 import { authorLine, spineColour } from "@/components/shelf/spine";
-import { BookIcon, Burst, Button, ChevronLeftIcon, ChevronRightIcon, IconButton, RetryIcon, Skeleton, SwipeIcon } from "@/components/ui";
+import { BookIcon, Burst, Button, ChevronLeftIcon, ChevronRightIcon, DotsIcon, IconButton, RetryIcon, Skeleton, SwipeIcon } from "@/components/ui";
 import { turned } from "./feedLogic";
 import { PageTicks } from "./PageTicks";
 import { PageThumb, usePageArt } from "./pageArt";
@@ -31,6 +32,11 @@ export interface FeedCardProps {
   onNext?: () => void;
   /** The server says that this manga is not there (any more). */
   onGone?: () => void;
+}
+
+/** In the link: the book, or the dots of a button at work while the reader is on its way. It is not fetched ahead, so on a slow line that takes a while. */
+function ReadIcon() {
+  return useLinkStatus().pending ? <DotsIcon size={22} /> : <BookIcon size={22} />;
 }
 
 /** One manga of the feed: its page, to turn in place, and what it is. On a phone the words stand under the page, on a desktop beside it. */
@@ -143,7 +149,7 @@ export function FeedCard({ item, current, page, onPage, save, menu, next, onNext
           </p>
           <div className={styles.actions}>
             {/* not fetched ahead: that would tell the server which manga is on the screen */}
-            <Button variant="primary" size="lg" href={`/books/${item.book_id}/read?edition=${item.edition_id}&page=${page}`} prefetch={false} accessibleName={`Read from page ${page}`} iconStart={<BookIcon size={22} />} className={styles.read}>
+            <Button variant="primary" size="lg" href={`/books/${item.book_id}/read?edition=${item.edition_id}&page=${page}`} prefetch={false} accessibleName={`Read from page ${page}`} iconStart={<ReadIcon />} className={styles.read}>
               Read<span className={styles.fromPage}> from page {page}</span>
             </Button>
             {save || menu ? (
