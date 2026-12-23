@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getPreflight, type BookParts, type FreeStart, type Preflight } from "@/lib/api";
-import { usePoll } from "@/lib/hooks";
+import { useComeBack, usePoll } from "@/lib/hooks";
 import {
   CONTINUE_CHOOSE,
   CONTINUE_CHOOSE_DONE,
@@ -10,6 +10,7 @@ import {
   CONTINUE_ESTIMATE_HOLD,
   CONTINUE_LEAD,
   CONTINUE_TITLE,
+  FREE_CHECKING,
   FREE_COSTS_NOTHING,
   PAID_AGAIN,
   PARTS_NOTE,
@@ -64,10 +65,10 @@ export function PartsList({ bookId, parts }: { bookId: string; parts: BookParts 
   );
 }
 
+const CHECKING_ID = "continue-checking";
+
 /** What the card knows of a member's free pages. */
 export interface FreeNext extends FreeView {
-  /** What the server said of a new manga before this card asked. */
-  last?: FreeStart | null;
   /** A press it refused. */
   refused?: FreeRefusal | null;
   /** The reason that the run panel over this card says already. */
@@ -135,7 +136,7 @@ export function ContinueNext({
   }, [bookId, key]);
 
   // A member: the last answer of the server stands while the next choice is asked about, so a new choice does not turn the button off and on.
-  const [last, setLast] = useState<FreeStart | null | undefined>(free?.last);
+  const [last, setLast] = useState<FreeStart | null | undefined>(undefined);
   const onStart = useRef(free?.onStart);
   onStart.current = free?.onStart;
   useEffect(() => {
@@ -152,10 +153,17 @@ export function ContinueNext({
     if (p && keyNow.current === key) setEstimate(p);
   };
   usePoll(askAgain, FREE_ASK_MS, !!free && selected.length > 0 && mayEnd(block, free.now));
+  useComeBack(askAgain, !!free && selected.length > 0 && !pending && !held);
 
   const lines = estimate ? preflightLines(estimate) : null;
+  const checking = door === "wait" && estimate === undefined && selected.length > 0;
   const off = door === "wait" || selected.length === 0 || pending || held || estimate?.within_limits === false;
   const why = pending ? undefined : selected.length === 0 ? "Choose at least one section." : estimate?.within_limits === false ? estimate.blocking_reasons.join(" ") : undefined;
+  const heldLine = (
+    <p className={`${styles.estimate} ${styles.estimateHold}`} aria-hidden="true" data-reserve="continue-estimate">
+      {free ? `${freeUses(10, null)} ${FREE_COSTS_NOTHING}` : CONTINUE_ESTIMATE_HOLD}
+    </p>
+  );
   if (!from) return null;
   // the panel over this card says the same reason already
   if (block && free?.shown?.code === block.code) return null;
@@ -208,9 +216,17 @@ export function ContinueNext({
       {estimate?.within_limits === false ? <p className={styles.estimate}>{estimate.blocking_reasons.join(" ")}</p> : null}
       {estimate === undefined && selected.length > 0 ? (
         // the estimate is on its way: its line is held (same words as a typical one, not drawn), so the button below does not move
-        <p className={`${styles.estimate} ${styles.estimateHold}`} aria-hidden="true" data-reserve="continue-estimate">
-          {free ? `${freeUses(10, null)} ${FREE_COSTS_NOTHING}` : CONTINUE_ESTIMATE_HOLD}
-        </p>
+        // A member's button is off until the first answer: that stands in the held line's place.
+        checking ? (
+          <div className={styles.estimateSlot}>
+            {heldLine}
+            <p id={CHECKING_ID} className={styles.estimate}>
+              {FREE_CHECKING}
+            </p>
+          </div>
+        ) : (
+          heldLine
+        )
       ) : null}
       <div className={styles.actions}>
         {block ? null : (
@@ -223,7 +239,7 @@ export function ContinueNext({
             accessibleName={pending ? "Continue: starting" : undefined}
             disabled={off}
             why={off && !pending ? why : undefined}
-            aria-describedby={held && note ? START_NOTE_ID : undefined}
+            aria-describedby={held && note ? START_NOTE_ID : checking ? CHECKING_ID : undefined}
             onClick={() => onContinue(from, selected)}
           >
             {pending ? "Starting" : continueLabel(titles)}

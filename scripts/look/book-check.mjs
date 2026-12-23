@@ -1988,11 +1988,11 @@ const MEMBER = {
   before: { expect: ["before", "choose"], left: 6, says: [/Draw with\s+Free pages, 6 of 10 left/i, /go to MiniMax, an AI service/] },
   "one-a-day": { expect: ["before"], left: 6, start: cannot("FREE_RUN_TODAY", "You can start one free manga a day, and you started one today.", DAY_ENDS), says: [/You started a free manga today\./] },
   "ink-pages": { expect: ["ink"], left: 0, start: cannot("FREE_PAGES_OUT", "You used your 10 free pages."), says: [/You used your 10 free pages\./], ink: true },
-  "ink-day": { expect: ["ink"], left: 6, start: cannot("FREE_DAY_BUDGET", "Free pages are used up for today.", DAY_ENDS), says: [/Free pages are used up for today\. They come back/], ink: true },
+  "ink-day": { expect: ["ink"], left: 6, start: cannot("FREE_DAY_BUDGET", "Free pages are used up for today.", DAY_ENDS), says: [/Free pages are used up for (today|now)\. They come back/], ink: true },
   line: { expect: ["queued"], left: 6, run: { status: "drawing", queue: { ahead: 2, closed: false } }, says: [/In line: 2 books ahead of yours\./] },
   "line-closed": { expect: ["queued"], left: 6, run: { status: "drawing", queue: { ahead: 0, closed: true } }, says: [/Making new manga is closed right now\./] },
   "ran-out": { expect: ["stopped"], left: 0, run: { status: "failed", stop: "FREE_PAGES_OUT", go_on: cannot("FREE_PAGES_OUT", "You used your 10 free pages.") }, says: [/Your free pages ran out after page \d+\./] },
-  "day-cap": { expect: ["stopped"], left: 6, run: { status: "failed", stop: "FREE_DAY_CAP", go_on: cannot("FREE_DAY_BUDGET", "Free pages are used up for today.", DAY_ENDS) }, says: [/Free pages are used up for today\. They come back/], ink: true },
+  "day-cap": { expect: ["stopped"], left: 6, run: { status: "failed", stop: "FREE_DAY_CAP", go_on: cannot("FREE_DAY_BUDGET", "Free pages are used up for today.", DAY_ENDS) }, says: [/Free pages are used up for (today|now)\. They come back/], ink: true },
 };
 const memberIs = memberState === undefined ? null : MEMBER[memberState];
 if (memberState !== undefined && (!memberIs || !memberIs.expect.includes(expect) || transition || guard || arrive)) {

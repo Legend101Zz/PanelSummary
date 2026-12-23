@@ -751,6 +751,8 @@ export const withOwnKey = (r: Range): string => `With your own key it gets about
 /** The time counts from the start of the drawing: a free manga may wait in line first. */
 export const freeFirstPage = (time: string): string => `Page 1 in ${time} once the drawing starts.`;
 export const FREE_COSTS_NOTHING = "Free pages cost you nothing.";
+/** Continue is off until the server has said whether a new manga may start. */
+export const FREE_CHECKING = "Checking your free pages.";
 /** What one more drawing of a page uses. */
 export const FREE_REDRAW = "Uses 1 of your free pages.";
 /** Beside Retry failed pages: what it uses, and how far the pages go (`left` null: not known). */
@@ -795,7 +797,10 @@ export interface FreeWords {
   soft: string[];
 }
 
-/** Why a free manga cannot start or go on, in words. CLOSED: making was closed while the page was open. */
+/**
+ * Why a free manga cannot start or go on, in words. CLOSED: making was closed while the page was open. `when` is what backAt says ("today at 4:00 pm").
+ * A code that this page does not know (a later server, and a tab from before it) has the server's own sentence.
+ */
 export function freeBlockWords(
   b: { code: FreeCode | "CLOSED"; message: string | null; times: number | null },
   o: { left?: number | null; limit?: number | null; when?: string | null; drawn?: number; ownKey?: boolean } = {},
@@ -807,7 +812,8 @@ export function freeBlockWords(
       return words(o.limit ? `You used your ${plural(o.limit, "free page")}.` : "You used all your free pages.", [o.ownKey && "Add your own key to keep drawing."]);
     case "FREE_DAY_BUDGET":
       return words(
-        "Free pages are used up for today.",
+        // the day is the server's: for some readers it ends on their own today, and then the pages are not used up for today
+        `Free pages are used up for ${o.when?.startsWith("today") ? "now" : "today"}.`,
         [o.when && `They come back ${o.when}.`],
         [`${o.left ? `You still have ${plural(o.left, "free page")}. ` : ""}We share a daily limit across everyone, and today's is gone.`],
       );
@@ -820,6 +826,8 @@ export function freeBlockWords(
       return words(b.message ?? "You already have a manga being drawn.");
     case "CLOSED":
       return words(MAKING_CLOSED);
+    default:
+      return words(b.message?.trim() || "This manga can't be drawn right now.");
   }
 }
 

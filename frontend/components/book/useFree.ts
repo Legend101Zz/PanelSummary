@@ -8,7 +8,8 @@ import { useMe } from "@/lib/me";
  * The numbers of a member's free pages on the book page. The app asks who is signed in once, when it opens; a run uses pages up after that. So
  * this page asks again when it was opened from another page of the app, when a run on it ends, and when `ask` is called (a refused press, a reason
  * that ended). Until an answer is here the numbers are not known (null) and no sentence has one: an old number is never shown. A question that
- * fails leaves them unknown and says nothing about being offline. Nobody but a member asks: `member` is false for the site owner.
+ * fails leaves them unknown and says nothing about being offline. Nobody but a member who may draw this book asks: `member` is false for the
+ * site owner, and for the reader of a book of somebody else.
  */
 export function useFree(member: boolean, active: boolean): { state: FreeState | null; ask: () => void } {
   const me = useMe();

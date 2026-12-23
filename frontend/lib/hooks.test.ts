@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createPoll } from "./hooks";
+import { COME_BACK_MS, createComeBack, createPoll } from "./hooks";
 
 /** A clock the test turns by hand: one timer list, and whether the tab is shown. */
 function handClock() {
@@ -118,5 +118,51 @@ describe("createPoll: one run at a time", () => {
     poll.onVisible();
     fire();
     expect(state.calls).toBe(1);
+  });
+});
+
+describe("createComeBack: the person comes back to the tab", () => {
+  const made = () => {
+    const at = { now: 1000, shown: true };
+    const seen = { calls: 0 };
+    return { at, seen, back: createComeBack(() => void seen.calls++, { now: () => at.now, visible: () => at.shown }) };
+  };
+  it("asks once for one return: the tab is shown, and the window gets the focus", () => {
+    const { seen, back } = made();
+    expect(seen.calls).toBe(0);
+    back();
+    back();
+    expect(seen.calls).toBe(1);
+  });
+  it("not more than once every few seconds, however often the tab changes", () => {
+    const { at, seen, back } = made();
+    for (let t = 0; t < COME_BACK_MS; t += 100) {
+      at.now = 1000 + t;
+      back();
+    }
+    expect(seen.calls).toBe(1);
+    at.now = 1000 + COME_BACK_MS;
+    back();
+    expect(seen.calls).toBe(2);
+    expect(COME_BACK_MS).toBeGreaterThanOrEqual(2000);
+    expect(COME_BACK_MS).toBeLessThanOrEqual(10_000);
+  });
+  it("a tab that is being hidden asks nothing, and does not use up the return", () => {
+    const { at, seen, back } = made();
+    at.shown = false;
+    back();
+    expect(seen.calls).toBe(0);
+    at.shown = true;
+    back();
+    expect(seen.calls).toBe(1);
+  });
+  it("a question that fails is over: the next return asks again", () => {
+    const at = { now: 0 };
+    let calls = 0;
+    const back = createComeBack(() => (calls++, Promise.reject(new Error("down"))), { now: () => at.now, visible: () => true });
+    back();
+    at.now = COME_BACK_MS;
+    back();
+    expect(calls).toBe(2);
   });
 });
