@@ -98,10 +98,18 @@ async def from_a_browser(*, of: Optional[str] = None, after: Optional[str] = Non
     """Whether a request for this manga would hold something that a person's own browser has answered: notes, a plan or a
     page of the edition ``of``, or the notes of the part that it comes ``after``. Such a request never goes out on the
     site's key for a member: whoever writes the answers writes what the site would pay for. A call that failed on an own
-    key has left nothing."""
-    theirs = {"receipt.lane": "own_key"}
-    notes = [{"edition_id": of}, {"edition_id": after, "kind": "understanding"}]
-    if await EditionArtifact.get_motor_collection().find_one({**theirs, "$or": notes}, {"_id": 1}):
+    key has left nothing.
+
+    The notes of the part before count as the browser's unless their receipt says that the site paid: also when they are
+    gone, or name no lane."""
+    notes = EditionArtifact.get_motor_collection()
+    if after is not None:
+        before = await notes.find_one({"edition_id": after, "kind": "understanding"}, {"receipt.lane": 1})
+        if ((before or {}).get("receipt") or {}).get("lane") not in ("free", "owner"):
+            return True
+    if of is None:
+        return False
+    if await notes.find_one({"edition_id": of, "receipt.lane": "own_key"}, {"_id": 1}):
         return True
     page = {"edition_id": of, "receipts": {"$elemMatch": {"lane": "own_key", "state": "SUCCEEDED"}}}
     return await EditionPage.get_motor_collection().find_one(page, {"_id": 1}) is not None

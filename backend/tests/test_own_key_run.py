@@ -778,6 +778,59 @@ def test_the_part_after_notes_of_ours_may_be_a_free_one(tmp_path, monkeypatch):
     _run(tmp_path, monkeypatch, scenario, FREE_RUNS_PER_DAY="9")
 
 
+@pytest.mark.parametrize("what", ["no notes any more", "notes without a lane", "notes with a lane nobody knows"])
+def test_a_part_before_that_does_not_say_who_paid_for_it_counts_as_the_browsers(tmp_path, monkeypatch, what):
+    async def scenario(api, worker, book_id, user):
+        from app.documents import EditionArtifact
+        from app.jobs.own_key_run import from_a_browser
+
+        part = await _first_part(worker, api, book_id, by={"lane": "free"})
+        assert await from_a_browser(after=part) is False
+        notes, of_the_part = EditionArtifact.get_motor_collection(), {"edition_id": part, "kind": "understanding"}
+        if what == "no notes any more":
+            await notes.delete_one(of_the_part)
+        else:
+            await notes.update_one(of_the_part, {"$unset": {"receipt.lane": ""}} if what == "notes without a lane" else {"$set": {"receipt.lane": "other"}})
+        assert await from_a_browser(after=part) is True
+        sent = len(worker.on_our_key)
+        answer = await api.post(f"/books/{book_id}/editions", json={"lane": "free", "section_ids": ["s2"], "continue_from": part})
+        assert answer.status_code in (409, 422) and len(worker.on_our_key) == sent, answer.text
+
+    _run(tmp_path, monkeypatch, scenario, FREE_RUNS_PER_DAY="9")
+
+
+def test_a_manga_with_no_part_before_it_asks_about_none(tmp_path, monkeypatch):
+    async def scenario(api, worker, book_id, user):
+        from app.jobs.own_key_run import from_a_browser
+
+        part = await _first_part(worker, api, book_id, by={"lane": "free"})
+        assert await from_a_browser(of=part, after=None) is False
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_the_site_owner_goes_on_from_a_part_from_before_the_lanes(tmp_path, monkeypatch):
+    """The receipts of the owner's older manga name no lane."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.documents import EditionArtifact, EditionPage
+        from app.main import app
+
+        owner = await _the_owner()
+        await _give(book_id, owner)
+        async with api_client(app, token=await sign_in(owner)) as owners:
+            part = await _first_part(worker, owners, book_id, by={})
+            await EditionArtifact.get_motor_collection().update_many({"edition_id": part}, {"$unset": {"receipt.lane": ""}})
+            await EditionPage.get_motor_collection().update_many({"edition_id": part}, {"$unset": {"receipts.$[].lane": ""}})
+            assert await _offer(owners, book_id) == (True, part, False)
+            assert (await _view(owners, part))["go_on_lanes"][0] == "owner"
+            second = await free._press(owners, book_id, section_ids=["s2"], continue_from=part)
+            await _work()
+            assert (await _edition(second)).status == "complete" and worker.relayed == []
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
 def test_the_site_owner_may_go_on_from_a_part_on_their_own_key(tmp_path, monkeypatch):
     async def scenario(api, worker, book_id, user):
         from app.main import app
