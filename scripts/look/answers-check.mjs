@@ -32,7 +32,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { signInAs } from "./session.mjs";
-import { HAPPY, errorBlock, launchChrome, lookChecks } from "./kit.mjs";
+import { HAPPY, errorBlock, launchChrome, lookChecks, untilClosed } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const option = (name) => (argv.indexOf(name) >= 0 ? argv[argv.indexOf(name) + 1] : undefined);
@@ -94,7 +94,7 @@ const cors = { "access-control-allow-origin": WEB, "access-control-allow-credent
 async function open(who, [w, h, theme], answers) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: "reduce", deviceScaleFactor: 1, serviceWorkers: "block" });
   const seen = [];
-  await ctx.route("**/*", async (route) => {
+  await ctx.route("**/*", untilClosed(async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     const what = `${req.method()} ${url.origin === new URL(API).origin ? url.pathname : url.href}`;
@@ -114,7 +114,7 @@ async function open(who, [w, h, theme], answers) {
     if (isRead) return route.continue();
     results.push(`FAIL a write no case expects (aborted): ${what}`);
     return route.abort();
-  });
+  }));
   await signInAs(ctx, who);
   await ctx.addInitScript((t) => {
     try {
@@ -681,11 +681,11 @@ const cases = {
       const held = new Promise((r) => (send = r));
       const o = await open("member", view, {});
       let asked = 0;
-      await o.ctx.route(`${API}/auth/me`, async (route) => {
+      await o.ctx.route(`${API}/auth/me`, untilClosed(async (route) => {
         const res = await route.fetch();
         if (++asked > 1) await held;
         return route.fulfill({ response: res, json: memberMe(0)(await res.json()) }).catch(() => undefined);
-      });
+      }));
       await go(o.page, "/upload", "input[type=file]");
       const at = () => o.page.evaluate(() => [...document.querySelectorAll("main h1, main [data-zone], main section, main a[href='/privacy']")].map((e) => Math.round(e.getBoundingClientRect().top)).join(","));
       const [before, saidBefore] = [await at(), (await text(o.page.locator("main"))) ?? ""];

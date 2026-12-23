@@ -72,7 +72,7 @@ import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { webkit } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { shelfChecks, launchChrome } from "./kit.mjs";
+import { shelfChecks, launchChrome, untilClosed } from "./kit.mjs";
 
 const WEB = (process.env.LOOK_URL ?? "http://localhost:3100").replace(/\/+$/, "");
 const DEFAULT_WIDTHS = [360, 390, 820, 821, 900, 1024, 1180, 1280, 1281, 1366, 1440, 1920];
@@ -570,13 +570,13 @@ for (const who of MIDDLE_WHO) {
 for (const keySet of WHO.includes("owner") ? [true, false] : []) {
   for (const theme of THEME) {
     const ctx = await openContext(MIDDLE[0][0], { theme, who: "owner" });
-    await ctx.route((url) => url.pathname === "/books" || url.pathname === "/status", async (route) => {
+    await ctx.route((url) => url.pathname === "/books" || url.pathname === "/status", untilClosed(async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
       const res = await route.fetch();
       const body = await res.json();
       // the fixture's worker says it replays, in a longer line than a real one: answer as a real server does
       return route.fulfill({ response: res, json: Array.isArray(body) ? [] : { ...body, worker: { reachable: true, key_set: keySet, replay: false } } });
-    });
+    }));
     const page = await ctx.newPage();
     for (const [w, h] of MIDDLE) {
       const tag = `${BROWSER} middle first-run${keySet ? "" : " no key"} ${theme} ${w}x${h}`;
@@ -602,11 +602,11 @@ for (const theme of WHO.includes("guest") ? THEME : []) {
   for (const h of [900, 1100]) {
     for (const count of [1, BOOKS.guest]) {
       const ctx = await openContext(1440, { theme, who: "guest" });
-      await ctx.route((url) => url.pathname === "/books", async (route) => {
+      await ctx.route((url) => url.pathname === "/books", untilClosed(async (route) => {
         if (route.request().method() !== "GET") return route.fallback();
         const res = await route.fetch();
         return route.fulfill({ response: res, json: (await res.json()).slice(0, count) });
-      });
+      }));
       const page = await ctx.newPage();
       await page.setViewportSize({ width: 1440, height: h });
       const at = `${BROWSER} tag guest ${theme} 1440x${h} ${count} book(s)`;
@@ -655,7 +655,7 @@ for (const theme of WHO.includes("guest") ? THEME : []) {
 async function arrive(tag, who, theme, [w, h], books) {
   const ctx = await openContext(w, { theme, who });
   try {
-    await ctx.route((url) => url.pathname === "/auth/me" || url.pathname === "/books", async (route) => {
+    await ctx.route((url) => url.pathname === "/auth/me" || url.pathname === "/books", untilClosed(async (route) => {
       const req = route.request();
       if (req.method() !== "GET") return route.fallback();
       if (new URL(req.url()).pathname === "/auth/me") {
@@ -665,7 +665,7 @@ async function arrive(tag, who, theme, [w, h], books) {
       const res = await route.fetch();
       if (books === "fail") return route.fulfill({ response: res, status: 500, json: { detail: "made to fail by shelf-check" } });
       return route.fulfill({ response: res, json: books(await res.json()) });
-    });
+    }));
     const page = await ctx.newPage();
     await page.setViewportSize({ width: w, height: h });
     const read = () =>

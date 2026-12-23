@@ -25,8 +25,10 @@ from app.pdf_pages import (
     count_pages,
     draw_page,
     heavy_marker,
+    is_whole,
     kept_picture,
     picture_name,
+    render_pdf_page,
     tried_before,
     unless_tried,
     unnamed_disk_faults,
@@ -114,6 +116,19 @@ async def _being_added(book: LibraryBook) -> bool:
     return not await GenerationJob.get_motor_collection().count_documents({"_id": ObjectId(job_id)}, limit=1)
 
 
+async def _repair(book: LibraryBook, file: UploadFile, pdf_path: Path) -> None:
+    """The person of this book has sent its PDF again, and the stored one is broken or gone: they are who sees that."""
+    uploads.require_room()
+    await uploads.store(file, pdf_path)
+    # what came of the broken file: marks of pages that were too heavy, pictures that an earlier release kept, a count
+    await asyncio.to_thread(shutil.rmtree, _cache_folder(book), ignore_errors=True)
+    there = await LibraryBook.get_motor_collection().update_one({"_id": book.id}, {"$set": {"counted_pages": None}})
+    # After the file, as with a new book. A deletion that is still under way looks at the file again at its end.
+    if not there.matched_count:
+        await deletion.remove_pdf_if_unused(book)  # not when another book or a kept one has it
+        raise HTTPException(status_code=404, detail="Book not found")
+
+
 async def _add_book(user: User, file: UploadFile) -> dict:
     me = str(user.id)
     settings = get_settings()
@@ -129,13 +144,15 @@ async def _add_book(user: User, file: UploadFile) -> dict:
     if existing is not None and existing.status in ("parsing", "uploaded") and not await _being_added(existing):
         await end_reading(str(existing.id), existing.parse_job_id)  # a job that is over, or gone, may have left it there
         existing = await LibraryBook.get(existing.id)
+    pdf_path = settings.pdf_dir / f"{pdf_hash}.pdf"
     if existing is not None and existing.status in ("parsed", "parsing", "uploaded"):
+        if not await asyncio.to_thread(is_whole, pdf_path):
+            await _repair(existing, file, pdf_path)
         return _cached(existing, user)
 
     uploads.require_room()
     taken_at = utcnow()
     await uploads.take_upload(user, taken_at)  # given back when another send of the same file got there first
-    pdf_path = settings.pdf_dir / f"{pdf_hash}.pdf"
     await uploads.store(file, pdf_path)
 
     if existing is None:
@@ -417,7 +434,11 @@ async def pdf_page(book_id: str, page_num: int, request: Request, user: Optional
             png = await asyncio.to_thread(kept_picture, cache)  # a request before this one may have drawn it
             if png is None:
                 pdf, keep_free = _pdf_path(book), uploads.keep_free_of_pictures()
-                png = await _from_the_pdf(book, marker, draw_page, pdf, cache, page_num, keep_free)
+                if await asyncio.to_thread(is_whole, pdf):
+                    png = await _from_the_pdf(book, marker, draw_page, pdf, cache, page_num, keep_free)
+                else:  # a page can be blank then: kept nowhere, so that it is right once the PDF is repaired
+                    png = await _from_the_pdf(book, marker, render_pdf_page, pdf, page_num)
+                    headers = {"Cache-Control": "no-store"}
     if png is None:
         raise HTTPException(status_code=404, detail="Page out of range")
     # Plain bytes, not FileResponse: it takes a long time over a long Range header, from anyone who may see the page.

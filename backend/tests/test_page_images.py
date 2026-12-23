@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import hashlib
 import logging
 import os
 import pathlib
@@ -21,6 +22,7 @@ import time
 import fitz
 import pytest
 
+from app.pdf_pages import render_pdf_page
 from app.pdf_process import PdfBusy, in_pdf_process
 from helpers import api_client, heavy_pdf, make_user, owner_client, run_scenario, sign_in, untitled_pdf
 from test_ownership import _insert_book, _pdf
@@ -68,6 +70,54 @@ def test_a_range_header_gets_the_whole_image(monkeypatch, tmp_path, wanted):
             assert answer.headers["cache-control"] == "private, no-cache"
             assert "Cookie" in answer.headers["vary"]
             assert "content-range" not in answer.headers and "accept-ranges" not in answer.headers
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+def _long_pdf(pages: int) -> bytes:
+    """Cut after three tenths it still opens, and its last pages are blank."""
+    with fitz.open() as doc:
+        for number in range(pages):
+            page = doc.new_page()
+            for line in range(40):
+                page.insert_text((72, 60 + 17 * line), f"page {number} line {line} " + hashlib.sha256(b"%d %d" % (number, line)).hexdigest()[:40])
+        return doc.tobytes(deflate=False)
+
+
+@needs_mongo
+def test_a_page_of_a_cut_pdf_is_shown_right_once_the_pdf_is_repaired(monkeypatch, tmp_path):
+    """What was drawn from the cut file is kept neither here nor in the browser. What the release before kept goes."""
+
+    async def scenario():
+        from app.documents import LibraryBook, User
+        from app.main import app
+        from app.settings import get_settings
+
+        pdf = _long_pdf(12)
+        async with await owner_client(app) as api:
+            owner = await User.find_one(User.role == "owner")
+            book = await _insert_book(owner, pdf_hash=hashlib.sha256(pdf).hexdigest(), with_pdf=True)
+            rows, path, cache = LibraryBook.get_motor_collection(), pathlib.Path(book.pdf_path), get_settings().cache_dir / str(book.id)
+            await rows.update_one({"_id": book.id}, {"$set": {"page_count": 0, "counted_pages": 5}})  # counted in the cut file
+            path.write_bytes(pdf[: len(pdf) * 3 // 10])
+            page = f"/books/{book.id}/pdf/page/5"
+            blank = await api.get(page)
+            assert blank.status_code == 200 and blank.headers["cache-control"] == "no-store" and "etag" not in blank.headers
+            assert not list(tmp_path.rglob("page-*.png"))
+            cache.mkdir(parents=True, exist_ok=True)
+            (cache / "page-5-2.0.png").write_bytes(b"blank")
+            (cache / "page-6-2.0.heavy").touch()
+
+            answer = await api.post("/upload", files={"file": ("book.pdf", pdf, "application/pdf")})
+            assert answer.json()["cached"] and path.read_bytes() == pdf and not cache.exists()
+            assert (await api.get(f"/books/{book.id}/pdf/info")).json()["total_pages"] == 12
+            whole = tmp_path / "whole.pdf"
+            whole.write_bytes(pdf)
+            for number in (5, 6, 12):
+                right = await api.get(f"/books/{book.id}/pdf/page/{number}")
+                assert right.content == render_pdf_page(whole, number) != blank.content
+                assert right.headers["cache-control"] == "private, no-cache" and right.headers["etag"]
+                assert (cache / f"page-{number}-2.0.png").read_bytes() == right.content
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -190,6 +240,14 @@ def _no_pdf_is_opened(monkeypatch):
 
     for module in (library, samples):
         monkeypatch.setattr(module, "in_pdf_process", refuse)
+
+
+async def _give(book, pdf: bytes) -> None:
+    """The book holds this PDF, stored under its own hash as an upload does it."""
+    pdf_hash = hashlib.sha256(pdf).hexdigest()
+    path = pathlib.Path(book.pdf_path).with_name(f"{pdf_hash}.pdf")
+    path.write_bytes(pdf)
+    await book.set({"pdf_hash": pdf_hash, "pdf_path": str(path)})
 
 
 async def _book(**fields):
@@ -372,7 +430,7 @@ async def _heavy_book(monkeypatch):
 
     monkeypatch.setattr(library, "PAGE_LIMIT_S", 0.5)
     book = await _book()
-    pathlib.Path(book.pdf_path).write_bytes(heavy_pdf())
+    await _give(book, heavy_pdf())
     return book
 
 
@@ -402,7 +460,7 @@ def test_a_page_that_is_too_heavy_is_tried_once(monkeypatch, tmp_path):
                     again = await api.get(f"{url}?scale=1.0")  # an old address: there is one scale
                     assert (again.status_code, again.json()) == TOO_HEAVY
             _made_before(marker, 24.1 * 3600)
-            pathlib.Path(book.pdf_path).write_bytes(_pdf())
+            await _give(book, _pdf())
             assert (await api.get(url)).status_code == 200
 
     _run(monkeypatch, tmp_path, scenario)
@@ -425,7 +483,7 @@ def test_after_three_heavy_pages_the_whole_book_is_too_heavy(monkeypatch, tmp_pa
         async with await owner_client(app) as api:
             book = await _book()
             await book.set({"page_count": 9})
-            pathlib.Path(book.pdf_path).write_bytes(_pages(9))
+            await _give(book, _pages(9))
             url, folder = f"/books/{book.id}/pdf/page", _cache_of(book)
             assert (await api.get(f"{url}/1")).status_code == 200
             for page, before in ((2, 0), (3, 0), (4, 25 * 3600)):
@@ -590,7 +648,7 @@ def test_a_page_does_not_pay_for_the_memory_of_the_pages_before_it(monkeypatch, 
         async with await owner_client(app) as api:
             book = await _book()
             await book.set({"page_count": 9})
-            pathlib.Path(book.pdf_path).write_bytes(_pages(9))
+            await _give(book, _pages(9))
             tries = pathlib.Path(book.pdf_path).with_suffix(".tries")
             monkeypatch.setattr(library, "draw_page", draw_and_keep)
             for page in (1, 2):
@@ -672,10 +730,10 @@ def test_a_picture_is_shown_and_not_kept_when_the_disk_is_nearly_full(monkeypatc
 
 
 @needs_mongo
-@pytest.mark.parametrize("which", ["book", "sample"])
-@pytest.mark.parametrize("floor, kept", [(0.6, 0), (0.4, 1)], ids=["under twice the floor", "over it"])
+@pytest.mark.parametrize("which, floor, kept", [("book", 0.6, 0), ("book", 0.4, 1), ("sample", 0.6, 1)])
 def test_pictures_stop_being_kept_long_before_uploads_are_refused(monkeypatch, tmp_path, which, floor, kept):
-    """Else the pictures of one account could take the last room, and nobody could add a book."""
+    """Else the pictures of one account could take the last room, and nobody could add a book. Those of the sample are
+    few, and the landing page shows them: they are kept as long as a book can be added. ``floor`` is a part of the disk."""
 
     async def scenario():
         from app.main import app
@@ -860,7 +918,7 @@ def test_a_large_page_of_a_book_and_of_a_sample_come_back_smaller(monkeypatch, t
         large = _page_of(tmp_path, 5_000, 4_000)
         async with await owner_client(app) as api:
             book = await _book()
-            shutil.copy(large, book.pdf_path)
+            await _give(book, large.read_bytes())
             answers = [await api.get(f"/books/{book.id}/pdf/page/1")]
             # Only now: the hashes of the samples are looked up once, for a book, and kept.
             info = samples.SampleInfo("large", "Large", "hash", large.name, "hash", tmp_path)

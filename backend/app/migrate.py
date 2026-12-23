@@ -1,4 +1,5 @@
-"""One-off migrations. ``python -m app.migrate step2 [--apply]`` and ``python -m app.migrate step3 [--apply]``
+"""One-off migrations. ``python -m app.migrate step2 [--apply]`` and ``python -m app.migrate step3 [--apply]``, and a
+look at what is left over: ``python -m app.migrate leftovers``
 
 step2 gives the books that exist before accounts to the owner (the person whose address is OWNER_EMAIL):
 
@@ -21,6 +22,10 @@ start, because they build the indexes first; neither can step2, so step3 comes b
 It names each of them in the log (ids only) and writes nothing, with ``--apply`` too: which edition to stop is for a
 person to decide.
 
+leftovers lists the files of the PDF folder that no book and no kept book names, and the books whose owner's row is
+gone. It only reads, and deletes nothing: the file of an upload that is under way is in the list too. A file that a
+stopped removal set aside, and that a book needs because its own is missing or broken, is listed apart.
+
 Run it only against the database you mean to change: the settings (``MONGODB_URL``, ``DB_NAME``) decide which.
 Logs carry the owner's user id only.
 """
@@ -30,7 +35,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import re
 import sys
+from datetime import date
+from pathlib import Path
 from typing import Optional
 
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -39,6 +47,7 @@ from pymongo.errors import DuplicateKeyError, OperationFailure
 from app.accounts import free_handle
 from app.db import close_db, init_db
 from app.documents import LIVE_RUN, OPEN_EDITION, Edition, GenerationJob, LibraryBook, User
+from app.pdf_pages import is_whole
 from app.samples import sample_hashes
 from app.settings import get_settings
 
@@ -47,6 +56,7 @@ log = logging.getLogger(__name__)
 LOCK_ID = "step2"
 OLD_INDEX = "pdf_hash_1"
 _INDEX_NOT_FOUND = 27
+_SET_ASIDE = re.compile(r"(.+)\.[0-9a-f]{32}\.gone")  # how ``deletion.remove_pdf_if_unused`` names one
 
 
 class Refused(Exception):
@@ -143,7 +153,9 @@ async def step3() -> dict:
     client = AsyncIOMotorClient(settings.mongodb_url)
 
     async def more_than_one(model, which: dict, by: dict) -> list[dict]:
-        groups = [{"$match": which}, {"$group": {"_id": by, "ids": {"$push": {"$toString": "$_id"}}}}, {"$match": {"ids.1": {"$exists": True}}}]
+        oldest_first = {"$sort": {"_id": 1}}
+        ids = {"$push": {"$toString": "$_id"}}
+        groups = [{"$match": which}, oldest_first, {"$group": {"_id": by, "ids": ids}}, {"$match": {"ids.1": {"$exists": True}}}]
         return await client[settings.db_name][model.Settings.name].aggregate(groups).to_list(None)
 
     try:
@@ -157,6 +169,40 @@ async def step3() -> dict:
     for one in people:
         log.warning("runs of one person: user=%s lane=%s jobs=%s", one["_id"]["user"], one["_id"]["lane"], " ".join(one["ids"]))
     return {"books_with_two_open_editions": len(books), "people_with_two_open_runs": len(people)}
+
+
+async def leftovers() -> dict:
+    """Reads only; ``init_db`` would build indexes. The log names a file by its hash and a book by its id, no title."""
+    settings = get_settings()
+    if not settings.pdf_dir.is_dir():
+        raise Refused(f"There is no folder {settings.pdf_dir}. STORAGE_DIR must be the one the service uses.")
+    # Before the rows: an upload stores its file first and makes its row after that.
+    files = {file.name: file.stat() for file in sorted(settings.pdf_dir.iterdir()) if file.is_file()}
+    client = AsyncIOMotorClient(settings.mongodb_url)
+    try:
+        database = client[settings.db_name]
+        books = await database["library_books"].find({}, {"pdf_hash": 1, "pdf_path": 1, "owner_id": 1, "visibility": 1}).to_list(None)
+        kept = await database["kept_books"].find({}, {"pdf_hash": 1, "pdf_path": 1}).to_list(None)
+        people = {str(row["_id"]) async for row in database["users"].find({}, {"_id": 1})}
+    finally:
+        client.close()
+    named = {name for row in [*books, *kept] for name in (f"{row['pdf_hash']}.pdf", Path(row["pdf_path"]).name)}
+    needed = [name for name in files if (aside := _SET_ASIDE.fullmatch(name)) and aside[1] in named and not is_whole(settings.pdf_dir / aside[1])]
+    unnamed = [name for name in files if name not in named and name not in needed]
+    ownerless = [book for book in books if book.get("owner_id") is not None and book["owner_id"] not in people]
+    for what, names in (("set aside, but a book still needs it", needed), ("no row names this file", unnamed)):
+        for name in names:
+            size, written = files[name].st_size / 1e6, date.fromtimestamp(files[name].st_mtime)
+            log.warning("%s: %s %.1f MB, written %s", what, name, size, written)
+    for book in ownerless:
+        log.warning("the owner of this book is gone: %s %s", book["_id"], book.get("visibility", "public"))
+    return {
+        "pdf_files": len(files),
+        "pdf_files_that_no_row_names": len(unnamed),
+        "pdf_files_set_aside_that_a_book_needs": len(needed),
+        "books": len(books),
+        "books_whose_owner_is_gone": len(ownerless),
+    }
 
 
 async def _run(apply: bool) -> dict:
@@ -174,9 +220,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     step.add_argument("--apply", action="store_true", help="write the changes (without it nothing is written)")
     step = commands.add_parser("step3", help="count what stands in the way of the new unique indexes; run it before step2")
     step.add_argument("--apply", action="store_true", help="there is nothing to write yet: it only counts")
+    commands.add_parser("leftovers", help="list the PDF files that no row names and the books whose owner is gone; it only reads")
     args = parser.parse_args(argv)
     try:
-        if args.command == "step3":
+        if args.command == "leftovers":
+            counts = asyncio.run(leftovers())
+        elif args.command == "step3":
             counts = asyncio.run(step3())
         else:
             _owner_email()  # refuse before any connection is made
