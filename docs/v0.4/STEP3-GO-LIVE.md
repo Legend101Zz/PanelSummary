@@ -769,6 +769,15 @@ So keep this order:
 The owner's own public books whose first page was never drawn are on the public shelf again, as they were before step 8. The feed, the saves and the
 reports are gone from the screens. They stay in the database.
 
+**Once a week, as long as the release before runs,** delete the saves and the reports of the accounts and the books that are gone. The release before
+does not know them, so it leaves them behind, and the Privacy page of the new release has promised that they go too. In mongosh:
+
+```js
+const people = db.users.distinct("_id").map(String), books = db.library_books.distinct("_id").map(String)
+db.saves.deleteMany({ $or: [{ user_id: { $nin: people } }, { book_id: { $nin: books } }] })
+db.book_reports.deleteMany({ book_id: { $nin: books } })
+```
+
 The new indexes stay in the database. In the release before, one press then fails with an error (500): the owner's "Resume drawing", while another
 manga of the same book waits or is being drawn. Nothing is lost: wait until that one is done, or stop it.
 
@@ -845,14 +854,7 @@ The free pages that people have used since the backup are forgotten: they get th
 **To go forward again later**, start at step 5, with three differences:
 
 - **Step 6: skip item 4.** Members own books now. What "If not" says about it could give their books to the owner.
-- Right before item 2 of step 8, take away the saves and the reports that the release before has left behind: it does not know them, so it did not
-  delete them with an account or a book. The Privacy page says that they are deleted. In mongosh, **while the new release does not run**:
-
-  ```js
-  const people = db.users.distinct("_id").map(String), books = db.library_books.distinct("_id").map(String)
-  db.saves.deleteMany({ $or: [{ user_id: { $nin: people } }, { book_id: { $nin: books } }] })
-  db.book_reports.deleteMany({ book_id: { $nin: books } })
-  ```
+- Right before item 2 of step 8, run the three lines of "Once a week" above a last time, **while the new release does not run**.
 
 - After step 8, when the new release runs, make the books of item 6 above public again. In mongosh:
 
