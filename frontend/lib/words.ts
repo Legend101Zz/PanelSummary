@@ -1378,6 +1378,8 @@ export const ownKeyDrawing = (provider: string, label: string) => {
     keep: KEEP,
     keepOwn: "Keep drawing with my key",
     retryOwn: "Retry with my key",
+    tryAgainOwn: "Try again with my key",
+    redrawOwn: "Draw again with my key",
     drawOwn: "Draw with my own key",
     /** Beside Draw this page again, and Retry failed pages. */
     redraw: "Your provider bills you about $0.02.",

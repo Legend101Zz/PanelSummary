@@ -365,7 +365,7 @@ async function stops() {
   await until("the end", 120, async () => !["drawing", "planning"].includes((await edition(book)).status)).catch(() => {});
   const end = await edition(book);
   check(!end.provider_stop && end.pages.some((p) => p.status === "failed"), `pages refused with a 400 are pages that could not be drawn, not a stop (${end.status}, ${end.pages.filter((p) => p.status === "failed").length} failed)`);
-  await saysNow(page, "Retry failed pages");
+  await saysNow(page, "Retry with my key");
   await picture(page, "13-pages-refused");
   says = undefined;
   return [ctx];

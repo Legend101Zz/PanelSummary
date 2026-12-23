@@ -124,7 +124,8 @@ export function BeatRow({
   /** On whose key one more drawing goes, or the sentence that says why there is none (goOn.ts, oneWay). */
   on?: string;
 }) {
-  const noRedraw = on === "own" ? null : on !== "ours" ? on : blockRow(free?.block ?? null, free?.state?.limit, free?.now);
+  const own = on === "own";
+  const noRedraw = own ? null : on !== "ours" ? on : blockRow(free?.block ?? null, free?.state?.limit, free?.now);
   const { ref, svg } = usePageSvg(editionId, page);
   const n = page.page_number;
   const drawn = page.status === "accepted";
@@ -164,10 +165,11 @@ export function BeatRow({
             <PaidLineSlot>
               {(line) => (
                 <>
-                  <PaidButton again={PAID_AGAIN.redraw} variant="secondary" size="sm" onClick={() => onRedraw(n)} loading={redrawing} disabled={held} accessibleName={`Draw page ${n} again`}>
-                    {redrawing ? "Drawing again" : "Draw this page again"}
+                  {/* the note says who pays, and that line covers it: so the button says it too, and another payer is a new button with a new guard */}
+                  <PaidButton key={own ? "own" : "ours"} again={PAID_AGAIN.redraw} variant="secondary" size="sm" onClick={() => onRedraw(n)} loading={redrawing} disabled={held} accessibleName={`Draw page ${n} again${own ? " with my key" : ""}`}>
+                    {redrawing ? "Drawing again" : own ? OWN_KEY.redrawOwn : "Draw this page again"}
                   </PaidButton>
-                  {line ? <PaidLineText>{line}</PaidLineText> : <span className={styles.redrawNote}>{on === "own" ? OWN_KEY.redraw : free ? FREE_REDRAW : "About $0.02 (estimate)"}</span>}
+                  {line ? <PaidLineText>{line}</PaidLineText> : <span className={styles.redrawNote}>{own ? OWN_KEY.redraw : free ? FREE_REDRAW : "About $0.02 (estimate)"}</span>}
                 </>
               )}
             </PaidLineSlot>

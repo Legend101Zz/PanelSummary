@@ -61,6 +61,8 @@ export function PlanReview({
   const scope = scopeLabel(e.scope, book.sections.length);
   const own = ways.first === "own" ? ways.own : null;
   const block = own ? (own.does === "wait" ? own.why : null) : (free?.block ?? null);
+  // the free pages can't draw it, so the own key would: the reason comes before what that costs
+  const ranOut = own && !block && e.lane !== "own_key" ? (free?.block ?? null) : null;
   // of a plan with more pages than are left, only the first ones are drawn
   const uses = free?.state ? Math.min(free.state.left, total) : total;
   const rows = [{ label: "Spent so far", value: `about ${formatUsd(spent)}` }];
@@ -74,6 +76,7 @@ export function PlanReview({
         <StepList className={styles.steps} steps={["Reading the book", "Planning the pages", "Checking the plan", "Drawing the pages"].map((label) => ({ label }))} current={2} />
         <p className={styles.reviewLead}>Nothing is drawn yet. Look at the plan{block ? "." : ", then draw the pages."}</p>
       </div>
+      {ranOut ? <FreeReason block={ranOut} view={{ state: null, now: 0, said: false, ...free, block: ranOut }} /> : null}
       {own ? <OwnEstimate tab="Estimate to draw" money={draw ?? null} spent={e.own_key_cost_usd ?? 0} /> : null}
       {block ? (
         <FreeReason block={block} view={{ state: null, now: 0, ...free, block, said: own?.does === "wait" ? !!own.said : !!free?.said }} />
@@ -105,8 +108,9 @@ export function PlanReview({
       <div className={styles.actions}>
         {own?.does === "add" || own?.does === "check" ? <AddKeyButton check={own.does === "check"} /> : null}
         {narrow || block || (own && own.does !== "draw") ? null : (
-          <PaidButton again={PAID_AGAIN.draw} variant="primary" size="lg" iconStart={<PencilIcon size={22} />} onClick={() => onApprove(own ? "own" : "ours")} loading={busy} disabled={pending === "cancel" || held}>
-            {busy ? "Starting" : "Draw the pages"}
+          // another payer is a new button, with other words and a new guard
+          <PaidButton key={own ? "own" : "ours"} again={PAID_AGAIN.draw} variant="primary" size="lg" iconStart={<PencilIcon size={22} />} onClick={() => onApprove(own ? "own" : "ours")} loading={busy} disabled={pending === "cancel" || held}>
+            {busy ? "Starting" : own ? OWN_KEY.drawOwn : "Draw the pages"}
           </PaidButton>
         )}
         {own && own.does !== "draw" && ways.ours && !free?.block ? (
@@ -191,12 +195,12 @@ export function PlanReview({
 }
 
 /** The one primary action of the review on a phone, for the bottom bar. */
-export function PlanReviewBarButton({ pending, onApprove, held = false }: { pending: Pending; onApprove: () => void; held?: boolean }) {
+export function PlanReviewBarButton({ pending, onApprove, held = false, own = false }: { pending: Pending; onApprove: () => void; held?: boolean; own?: boolean }) {
   const busy = pending === "approve";
   return (
     // sm (44 px), as the run bar's buttons: the bar keeps one height from the plan to the drawing, so it covers one band
     <PaidButton again={PAID_AGAIN.draw} variant="primary" size="sm" fullWidth onClick={onApprove} loading={busy} disabled={pending === "cancel" || held}>
-      {busy ? "Starting" : "Draw the pages"}
+      {busy ? "Starting" : own ? OWN_KEY.drawOwn : "Draw the pages"}
     </PaidButton>
   );
 }

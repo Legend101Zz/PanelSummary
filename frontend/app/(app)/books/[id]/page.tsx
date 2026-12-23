@@ -881,7 +881,7 @@ export default function BookPage() {
 
   const generateButton = (
     <PaidButton
-      key="gen"
+      key={byOwn ? "gen:own" : "gen"} // in the phone bar nothing else changes with the payer: a new button has a new guard
       again={PAID_AGAIN.generate}
       variant="primary"
       size="lg"

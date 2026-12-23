@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type BookDetail, type MeUser } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
 import { elementsWith, emptyPage, stage } from "@/lib/testing/stage";
+import { PaidButton } from "@/components/ui";
 import { RelayContext, type Ready, type Relay } from "@/components/relay/RelayProvider";
 import BookPage from "@/app/(app)/books/[id]/page";
 import { EstimateCard } from "./EstimateCard";
@@ -140,6 +141,14 @@ describe("Generate manga", () => {
     expect(s.props(EstimateCard)!.own).toBeNull();
     await generate(s);
     expect(server.sent).toEqual([["generate", "b1", { lane: "free" }]]);
+  });
+  it("in the bar of a phone too, another payer is another button: its guard starts anew", async () => {
+    const keys = [];
+    for (const choice of ["own", "ours"] as const) {
+      server.choice = choice;
+      keys.push(((await open()).props(EstimateCard)!.button as ReactElement).key);
+    }
+    expect(new Set(keys).size).toBe(2);
   });
   it("no key here and no free page left: there is nothing to go back to", async () => {
     server.free = { ...FREE, used: 10, left: 0 };
@@ -305,6 +314,10 @@ describe("the next part", () => {
     });
     it("not chosen, or not possible for this person: as before", async () => {
       for (const o of [{ own: null }, { estimate: { ...ESTIMATE, own_key: null } }]) expect((await card(o)).before).toBeUndefined();
+    });
+    it("another payer is another button: its guard starts anew, and the line over it says whose key it is", async () => {
+      const button = async (own: null | undefined) => (await card({ own })).s.all(PaidButton)[0];
+      expect((await button(undefined)).key).not.toBe((await button(null)).key);
     });
     it("no estimate came: the press still names the key that the card names", async () => {
       server.estimate = null;

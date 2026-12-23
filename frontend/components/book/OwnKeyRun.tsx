@@ -110,7 +110,7 @@ export type GoOnKind = "resume" | "tryAgain" | "retry";
 export interface GoOnProps {
   ways: Ways;
   kind: GoOnKind;
-  /** The newest run was on the own key, or no other way is open: then the button need not say whose key it is. */
+  /** The newest run was on the own key, or no other way is open: Keep drawing, which is said of no other key, need not say whose it is. */
   plain: boolean;
   /** The person's lane on PanelSummary's key. */
   oursIs: "free" | "owner";
@@ -126,20 +126,21 @@ export interface GoOnProps {
   children?: ReactNode;
 }
 
+// no words stand on both lists: the button of a retry says whose money it spends, also where the other way is not open
 const OURS = { resume: "Resume drawing", tryAgain: "Try again", retry: "Retry failed pages" } as const;
-const OWN = { resume: OWN_KEY.keep, tryAgain: "Try again", retry: "Retry failed pages" } as const;
+const OWN = { resume: OWN_KEY.keep, tryAgain: OWN_KEY.tryAgainOwn, retry: OWN_KEY.retryOwn } as const;
 const AGAIN = { resume: PAID_AGAIN.resume, tryAgain: PAID_AGAIN.tryAgain, retry: PAID_AGAIN.retry } as const;
 
 /** The buttons that go on with a manga that rests, the main one first and alone in orange (retry: none, the read button is the main one). */
 export function GoOnButtons({ ways, kind, plain, oursIs, oursBlocked, view, busy, held, onGo, before = null, children = null }: GoOnProps) {
   const main = (on: "own" | "ours") => ways.first === on && kind !== "retry";
   const press = (on: "own" | "ours", label: string, again: string) => (
-    <PaidButton key={on} again={again} variant={main(on) ? "primary" : "secondary"} size="lg" iconStart={<RetryIcon size={22} />} onClick={() => onGo(on)} loading={busy === on} disabled={held} accessibleName={busy === on && kind === "retry" ? "Retry failed pages: retrying" : undefined}>
+    <PaidButton key={on} again={again} variant={main(on) ? "primary" : "secondary"} size="lg" iconStart={<RetryIcon size={22} />} onClick={() => onGo(on)} loading={busy === on} disabled={held} accessibleName={busy === on && kind === "retry" ? `${label}: retrying` : undefined}>
       {busy === on ? (kind === "retry" ? "Retrying" : "Resuming") : label}
     </PaidButton>
   );
   const ours = !ways.ours || oursBlocked ? null : press("ours", ways.first === "ours" ? OURS[kind] : WITH_OURS[oursIs][kind === "retry" ? "retry" : "keep"], AGAIN[kind]);
-  const ownLabel = plain ? OWN[kind] : kind === "retry" ? OWN_KEY.retryOwn : OWN_KEY.keepOwn;
+  const ownLabel = kind === "resume" && !plain ? OWN_KEY.keepOwn : OWN[kind];
   const own = ways.own ? <OwnControl key="own" way={ways.own} main={main("own")} button={press("own", ownLabel, kind === "resume" ? PAID_AGAIN.keep : AGAIN[kind])} /> : null;
   const wait = ways.own?.does === "wait" ? <FreeReason block={ways.own.why} view={{ ...view, said: !!ways.own.said }} /> : null;
   if (!ours && (!own || wait) && !before && !children) return wait;

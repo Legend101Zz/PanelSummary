@@ -197,6 +197,7 @@ export function ContinueNext({
   );
   const button = (
     <PaidButton
+      key={byOwn ? "own" : "ours"} // another payer is a new button with a new guard; WhoDraws over it says who that is
       again={PAID_AGAIN.continueNext}
       variant="secondary"
       size="md"

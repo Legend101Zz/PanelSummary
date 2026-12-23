@@ -5,9 +5,10 @@ import { emptyPage, stage } from "@/lib/testing/stage";
 import { FREE_ASK_MS, REFUSAL_STANDS_MS } from "@/components/book/freeLogic";
 import { RelayContext, type Relay } from "@/components/relay/RelayProvider";
 import { Answer, PageState, Reader } from "./Reader";
+import { ReaderPaidButton } from "./ReaderPaidButton";
 
 // The reader on a stage: what it gives to the sheet of a page that is not drawn (PageState), and what it asks. The sheet has tests of its own.
-const server = vi.hoisted(() => ({ book: {} as unknown, edition: {} as unknown, free: {} as unknown, resume: async (..._: unknown[]): Promise<unknown> => ({}), asked: [] as string[] }));
+const server = vi.hoisted(() => ({ book: {} as unknown, edition: {} as unknown, free: {} as unknown, resume: async (..._: unknown[]): Promise<unknown> => ({}), page: "pending", asked: [] as string[] }));
 const polls = vi.hoisted(() => ({ list: [] as { task: () => unknown; ms: number; active: boolean }[] }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("edition=e1&page=2") }));
@@ -19,7 +20,7 @@ vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   getBook: async () => server.book,
   getEdition: async () => (server.asked.push("edition"), server.edition),
-  loadPage: async (_: string, n: number) => ({ page_number: n, status: "pending", error: null }),
+  loadPage: async (_: string, n: number) => ({ page_number: n, status: server.page, error: null }),
   getMe: async () => (server.asked.push("me"), { free: server.free }),
   resumeEdition: (...args: unknown[]) => server.resume(...args),
 }));
@@ -49,7 +50,7 @@ const refuse = (code: string, message = `The server's sentence about ${code}.`, 
 };
 
 beforeEach(() => {
-  Object.assign(server, { book: book(), edition: edition(), free: FREE, resume: async () => ({}), asked: [] });
+  Object.assign(server, { book: book(), edition: edition(), free: FREE, resume: async () => ({}), page: "pending", asked: [] });
   const page = emptyPage();
   vi.stubGlobal("window", page.window);
   vi.stubGlobal("document", page.document);
@@ -240,6 +241,34 @@ describe("a manga that may go on with the person's own key", () => {
     expect((await press({ go_on_lanes: ["free", "own_key"] })).sent).toEqual([["e1", { lane: "free" }]]);
     server.free = { ...FREE, used: 10, left: 0 };
     expect((await press({ go_on_lanes: ["free", "own_key"], go_on: no("FREE_PAGES_OUT") })).sent).toEqual([["e1", OWN]]);
+  });
+  it.each([
+    ["retry", "failed", "Retry failed pages", "Retry with my key"],
+    ["resume", "pending", "Resume drawing", "Keep drawing with my key"],
+  ] as const)("%s, refused on the free pages: the key pays for the next press, and that is another button with other words", async (kind, status, before, after) => {
+    server.edition = edition({ status: "completed_with_failures", go_on_lanes: ["free", "own_key"], pages: [{ page_number: 1, status: "accepted" }, { page_number: 2, status }] });
+    server.page = status;
+    const sent: unknown[] = [];
+    server.resume = async (_, who) => {
+      sent.push(who);
+      throw new ApiError("No free page is left.", 409, { code: "FREE_PAGES_OUT" });
+    };
+    const relay = { state: "off", calls: 0, run: null, key: { saved: true, tested_at: "2026-12-20T10:00:00Z" }, ready: async () => "open", start: () => undefined } as Relay;
+    const s = await open([...who("member"), [RelayContext, relay]]);
+    const button = () => {
+      const found = stage(PageState, s.sheet()).all(ReaderPaidButton)[0];
+      return { key: found.key, words: found.props.children, press: found.props.onPress as () => void };
+    };
+    const first = button();
+    first.press();
+    await s.settle();
+    const second = button();
+    second.press();
+    await s.settle();
+    expect(sent).toEqual([{ lane: "free" }, OWN]);
+    expect([first.words, second.words]).toEqual([before, after]);
+    expect(second.key).not.toBe(first.key);
+    expect(kind).toBe(first.key!.split(":")[0]);
   });
   it("what the server says about the own key is not said about the free pages", async () => {
     const { sheet } = await press({ lane: "own_key", go_on_lanes: ["own_key", "free"], go_on: no("OWN_KEY_TODAY", "2099-01-01T00:00:00Z") });
