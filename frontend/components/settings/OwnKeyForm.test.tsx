@@ -68,6 +68,17 @@ vi.mock("@/lib/api", async (original) => ({
     return { user: id && { id } };
   },
 }));
+/** Everybody who listens for a key that goes, so that a test can play the message of another tab. */
+const going = vi.hoisted(() => ({ stops: new Set<() => void>() }));
+vi.mock("@/lib/forgetKey", async (original) => {
+  const real = await original<typeof import("@/lib/forgetKey")>();
+  const onKeyGoing = (stop: () => void) => {
+    going.stops.add(stop);
+    const end = real.onKeyGoing(stop);
+    return () => (going.stops.delete(stop), end());
+  };
+  return { ...real, onKeyGoing };
+});
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 
 const provider = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
@@ -546,6 +557,64 @@ describe("a key that goes while it is being tested is not saved after it", () =>
     expect(store.did.filter((d) => d === "remove")).toHaveLength(2);
     expect(store.keys.size).toBe(0);
     expect(p.says()).not.toContain("A key is saved");
+  });
+  it("it goes while the test is being noted, after the save: it is taken out again too", async () => {
+    const p = await open();
+    // another tab removed the keys, and its message comes only now: this tab saved after that removal
+    store.before.mark = () => {
+      store.before.mark = undefined;
+      for (const stop of going.stops) stop();
+    };
+    await testTyped(p);
+    expect(store.keys.size).toBe(0);
+    expect(p.says()).not.toContain("A key is saved");
+  });
+  it("and when it can't be taken out again, the panel says so and keeps the button", async () => {
+    const p = await open();
+    store.before.mark = () => {
+      store.before.mark = undefined;
+      store.removable = false;
+      for (const stop of going.stops) stop();
+    };
+    await testTyped(p);
+    expect(store.keys.size).toBe(1);
+    expect(p.box()!.says).toMatch(/^The key could not be removed\./);
+    expect(p.button("Remove key from this browser")).toBeDefined();
+  });
+  it("the message comes when all is done, or the removal it spoke of failed: the panel looks again, and offers the button", async () => {
+    const waits: (() => void)[] = [];
+    Object.assign(window, { setTimeout: (run: () => void) => waits.push(run) });
+    const p = await open();
+    await testTyped(p);
+    for (const stop of going.stops) stop();
+    await p.settle();
+    expect(p.says()).not.toContain("A key is saved");
+    p.type("mmfake-somethingElse123"); // what the person types meanwhile stays where it is
+    waits.forEach((run) => run());
+    await p.settle();
+    expect(p.says()).toContain("A key is saved in this browser.");
+    expect(p.button("Remove key from this browser")).toBeDefined();
+    expect(p.input()).toBeDefined();
+    expect(p.field.value).toBe("mmfake-somethingElse123");
+    // it did go: nothing changes
+    store.keys.clear();
+    for (const stop of going.stops) stop();
+    waits.pop()!();
+    await p.settle();
+    expect(p.says()).not.toContain("A key is saved");
+  });
+  it("a saved key that is only tested again: a key that another tab saved meanwhile stays", async () => {
+    store.keys.set("u1 minimax-flash", { key: OTHER, tested: null });
+    const p = await open();
+    store.before.mark = () => {
+      store.before.mark = undefined;
+      for (const stop of going.stops) stop();
+      store.keys.set("u1 minimax-flash", { key: KEY, tested: null });
+    };
+    p.press("Test key");
+    await p.settle();
+    expect(store.keys.get("u1 minimax-flash")!.key).toBe(KEY);
+    expect(store.did).not.toContain("remove");
   });
   it("the person has left the panel: nobody sees the answer, so nothing is saved", async () => {
     const { p, done } = await testing();

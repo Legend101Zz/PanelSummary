@@ -70,6 +70,9 @@ interface View {
 }
 const START: View = { looked: false, saved: null, tested: false, another: false, typed: false, shown: false, said: null, removal: null };
 
+/** How long after "the key goes" the panel looks whether it went: the message comes just before the removal starts, and a look after that waits for its end. */
+const LOOK_AGAIN = 1000;
+
 /** Saves a key that works. A save that was told too late may be done all the same: then the key is there. An older key in its place does not count. */
 async function keep(person: string, pair: PairId, key: string): Promise<void> {
   try {
@@ -101,13 +104,21 @@ export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
       (s) => onPage.current && change({ looked: true, saved: s.saved, tested: s.tested_at !== null }),
       () => onPage.current && change({ looked: true, said: "no-storage" }),
     );
-    // Somebody signs out, or removes the key, here or in another tab: nothing of it stays in this panel either.
+    // Somebody signs out, or removes the key, here or in another tab: nothing of it stays in this panel either. A moment later it looks again:
+    // the removal can have failed, and the message can have come late, when this tab had saved a key after it. Then there is one to remove.
+    let later = 0;
     const end = onKeyGoing(() => {
       empty();
       change({ saved: false, another: false, typed: false, shown: false, said: null });
+      window.clearTimeout(later);
+      later = window.setTimeout(() => {
+        const left = (s: { saved: boolean; tested_at: string | null }) => s.saved && onPage.current && setView((v) => ({ ...v, saved: true, tested: s.tested_at !== null, another: v.another || v.typed }));
+        keyState(person, pair).then(left, () => undefined);
+      }, LOOK_AGAIN);
     });
     return () => {
       onPage.current = false;
+      window.clearTimeout(later);
       end();
     };
   }, [person, pair]);
@@ -128,9 +139,13 @@ export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
     let said: KeySaid | "somebody else" | null = "no-storage";
     try {
       said = await run(typed, over, () => (job.saving = true));
-      if (job.going && job.saving) await removeKeys(); // it was removed while it was being saved
     } catch {}
     end();
+    if (job.going && job.saving) {
+      // it was to go while it was being saved or noted, so it is taken out again; if that fails, there is still something to remove
+      await removeKeys().catch(() => onPage.current && change({ saved: null, removal: "failed" }));
+      return;
+    }
     if (over()) return;
     if (said === "somebody else") await notHere();
     else if (said === null) change({ said, saved: false });
