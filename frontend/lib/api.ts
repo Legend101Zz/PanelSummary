@@ -4,6 +4,7 @@
  * only uploads, asks for generation, and reads.
  */
 
+import { dropSave } from "@/lib/pendingSave";
 import { forgetView } from "@/lib/view";
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
@@ -85,6 +86,10 @@ export interface BookSection {
 export interface BookDetail extends Book, BookAccess {
   /** The person who asks may remove the book. Told on the book's own answer, to those who may edit it. */
   can_remove?: boolean;
+  /** It is on the shelf of the person who asks, who did not make it. */
+  saved?: boolean;
+  /** Its first page is not drawn, so nobody else sees it yet, whatever `visibility` says. Told only to its maker and the site owner. */
+  undrawn?: boolean;
   sections: BookSection[];
   /** Words per PDF page, index = PDF page - 1. A page with no body text is 0. Empty before the PDF is parsed. */
   page_words?: number[];
@@ -494,11 +499,13 @@ export const updateMe = (patch: { name?: string; handle?: string; default_visibi
   post<MeUser>("/auth/me", patch);
 /** Delete the signed-in person's account (processed books are kept with no owner). `handle` is typed to confirm. The server answers 409 for the owner account and 422 for a handle that does not match. */
 export const deleteAccount = async (handle: string): Promise<void> => {
+  dropSave();
   // longer than other writes: there can be many books to go through
   await post<{ ok: boolean }>("/auth/delete", { handle }, 120_000);
   forgetView();
 };
 export const signOut = async (): Promise<void> => {
+  dropSave();
   await post<{ ok: boolean }>("/auth/signout");
   forgetView();
 };
@@ -540,6 +547,8 @@ export const getFeed = (opts: { cursor?: string; start?: string } = {}) => {
 };
 /** Keep a book private, or make it public again. Only its owner may. */
 export const setVisibility = (bookId: string, visibility: "public" | "private") => post<LibraryBook>(`/books/${bookId}/visibility`, { visibility });
+/** Keep somebody else's public manga on your shelf, or take it off. 401 for a guest, 404 when it can't be read (any more), 409 for your own. Taking off always works. */
+export const saveBook = (bookId: string, saved: boolean) => post<{ saved: boolean }>(`/books/${bookId}/save`, { saved });
 /** Take a book off your shelf (a processed book is kept with no owner). 409 for the installed sample, 404 when it is gone already. */
 export const removeBook = async (bookId: string): Promise<void> => {
   await post<{ ok: boolean }>(`/books/${bookId}/remove`);

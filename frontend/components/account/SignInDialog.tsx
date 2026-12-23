@@ -12,6 +12,10 @@ import styles from "./Modal.module.css";
 export interface SignInDialogProps {
   /** The page to come back to after Google (a path on this site, without any `signin` piece). */
   next: string;
+  /** What the person pressed, when it was Save: the words name it. */
+  reason?: "save";
+  /** The person goes on to Google. */
+  onLeave?: () => void;
   onClose: () => void;
   /** Where focus goes when the dialog closes: the control that opened it. */
   returnFocusTo?: HTMLElement | null;
@@ -20,8 +24,8 @@ export interface SignInDialogProps {
 }
 
 /** The sign-in dialog (frames B4SignIn and B4SignInPhone): the shared Modal with the title, one line, the Google button, the small print and the way to the Privacy page. */
-export function SignInDialog({ next, onClose, returnFocusTo = null, closing = false }: SignInDialogProps) {
-  const words = signInWords(makingKnown(useMe()), FEATURES);
+export function SignInDialog({ next, reason, onLeave, onClose, returnFocusTo = null, closing = false }: SignInDialogProps) {
+  const words = signInWords(makingKnown(useMe()), FEATURES, reason);
   return (
     <Modal label="Sign in" onClose={onClose} returnFocusTo={returnFocusTo} closing={closing}>
       <div className={styles.head}>
@@ -37,7 +41,7 @@ export function SignInDialog({ next, onClose, returnFocusTo = null, closing = fa
           </>
         ) : null}
       </p>
-      <GoogleButton href={signInUrl(next)} />
+      <GoogleButton href={signInUrl(next)} onClick={onLeave} />
       <div className={styles.smallPrint}>
         <p className={styles.small}>{SIGN_IN.smallPrint}</p>
         {/* a move to another page closes the dialog (SignInProvider); on the Privacy page itself the link closes it */}

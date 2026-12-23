@@ -26,6 +26,13 @@ describe("the words of sign-in follow what the server says about making", () => 
     expect(signInWords("open", { ...FEATURES, feed: true, share: true }).body).toBe("Sign in to save manga to your shelf, share them and make your own.");
     expect(signInWords("open", { ...FEATURES, feed: false, share: true }).body).toBe("Sign in to keep your own shelf, share your manga and make your own.");
   });
+  it("a sign-in that began with Save says so, and names making and the free pages only when making is open", () => {
+    const on = { ...FEATURES, feed: true, share: false };
+    for (const making of ["owner", null] as const) expect(signInWords(making, on, "save")).toEqual({ title: "Sign in to save", body: "Sign in to save manga to your shelf.", free: null });
+    for (const feed of [true, false]) {
+      expect(signInWords("open", { ...on, feed }, "save")).toEqual({ title: "Sign in to save", body: "Sign in to save manga to your shelf and make your own.", free: "You get 10 free manga pages." });
+    }
+  });
   it("the number for a guest is the server's own setting", () => {
     const settings = readFileSync(new URL("../../backend/app/settings.py", import.meta.url), "utf8");
     expect(Number(/free_pages_per_account: int = (\d+)/.exec(settings)?.[1])).toBe(GUEST_FREE_PAGES);

@@ -957,6 +957,23 @@ export const FEED = {
   next: "Next manga",
 } as const;
 
+/** The Save button of the feed and of the reader's end. */
+export const SAVE = {
+  save: "Save",
+  saved: "Saved",
+  burst: "SAVED!",
+  /** In its place on the person's own manga. */
+  bookPage: "Book page",
+  /** What is said when it is done; the first two only to a screen reader, which can't see the button change. */
+  told: {
+    saved: "Saved to your shelf.",
+    removed: "Removed from your shelf.",
+    refused: "Saving did not work. Try again.",
+    /** The answer was lost, and the server could not be asked afterwards either. */
+    unclear: "We could not tell if this worked. Try again.",
+  },
+} as const;
+
 /**
  * The reader's dead ends. `load`: the manga could not be loaded; `missing`: no such edition (or one that is another book's, or
  * private: a private one answers like a missing one); `empty`: the book has no edition. The maker's words say what to do next;
@@ -979,6 +996,9 @@ export const SIGN_IN = {
   burst: "HI!",
   title: "Sign in to keep your shelf",
   body: "Sign in to keep your own shelf of manga.",
+  /** The sign-in that began with Save. */
+  saveTitle: "Sign in to save",
+  saveBody: "Sign in to save manga to your shelf.",
   button: "Continue with Google",
   smallPrint: "We keep your Google name, email address, photo address and account id. We never post to your Google account.",
   railGuest: "Read as a guest. Sign in to keep your own shelf.",
@@ -995,15 +1015,17 @@ export const GUEST_FREE_PAGES = 10;
 
 /**
  * The title and the sentence of the sign-in dialog and of Settings, Account for a guest. `making` is what the server said (makingKnown), null while
- * nobody has: only a server that says "open" promises free pages and making. `f`: Save and Share are named only when they are on.
+ * nobody has: only a server that says "open" promises free pages and making. `f`: Save and Share are named only when they are on. `reason`: what the
+ * person pressed; "save" is named then, whatever the flags say.
  */
-export function signInWords(making: "owner" | "open" | null, f: Pick<Features, "feed" | "share">): { title: string; body: string; free: string | null } {
-  if (making !== "open") return { title: SIGN_IN.title, body: SIGN_IN.body, free: null };
-  const keep = f.feed ? "save manga to your shelf" : "keep your own shelf";
-  const share = f.feed ? "share them" : "share your manga";
-  const make = f.feed || f.share ? "make your own" : "make your own manga";
+export function signInWords(making: "owner" | "open" | null, f: Pick<Features, "feed" | "share">, reason?: "save"): { title: string; body: string; free: string | null } {
+  if (making !== "open") return { title: reason ? SIGN_IN.saveTitle : SIGN_IN.title, body: reason ? SIGN_IN.saveBody : SIGN_IN.body, free: null };
+  const saves = f.feed || !!reason;
+  const keep = saves ? "save manga to your shelf" : "keep your own shelf";
+  const share = saves ? "share them" : "share your manga";
+  const make = saves || f.share ? "make your own" : "make your own manga";
   return {
-    title: "Sign in to make your own manga",
+    title: reason ? SIGN_IN.saveTitle : "Sign in to make your own manga",
     body: `Sign in to ${f.share ? `${keep}, ${share}` : keep} and ${make}.`,
     free: `You get ${plural(GUEST_FREE_PAGES, "free manga page")}.`,
   };

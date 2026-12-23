@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, deleteAccount, getFeed, getMe, getPreflight, listBooks, loadPage, loadedPage, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
+import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, deleteAccount, getFeed, getMe, getPreflight, listBooks, loadPage, loadedPage, saveBook, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -102,6 +102,26 @@ describe("signInUrl", () => {
     expect(signInUrl("/books/a?x=1")).toBe(`${API_URL}/auth/google/start?next=%2Fbooks%2Fa%3Fx%3D1`);
     expect(signInUrl("/")).toBe(`${API_URL}/auth/google/start?next=%2F`);
     expect(signInUrl("/books/a?x=1").startsWith(`${API_URL}/auth/google/start?next=`)).toBe(true);
+  });
+});
+
+describe("saveBook", () => {
+  it.each([true, false])("tells the server what is wanted (%s) and gives what it says", async (saved) => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => answer({ saved }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(saveBook("b1", saved)).resolves.toEqual({ saved });
+    expect(fetchMock.mock.calls[0][0]).toBe(`${API_URL}/books/b1/save`);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST", body: JSON.stringify({ saved }) });
+  });
+});
+
+describe("leaving takes a save that waits with it", () => {
+  it.each([["signOut", () => signOut()], ["deleteAccount", () => deleteAccount("sample")]])("%s, also when its answer is lost", async (_name, leave) => {
+    const data: Record<string, string> = { "ps:pending-save": "x" };
+    vi.stubGlobal("sessionStorage", { removeItem: (k: string) => void delete data[k] });
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("no network"))));
+    await expect(leave()).rejects.toBeTruthy();
+    expect(data).toEqual({});
   });
 });
 
