@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type LibraryBook, type MeUser } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
-import { elementsWith, emptyPage, stage } from "@/lib/testing/stage";
+import { emptyPage, stage } from "@/lib/testing/stage";
 import { Button, Notice } from "@/components/ui";
 import { PickedVolume } from "./PickedVolume";
 import { SavedRow } from "./SavedRow";
@@ -477,8 +477,8 @@ describe("the room of the line under Resume drawing", () => {
   const rooms = (first: LibraryBook, ...then: LibraryBook[]) => {
     const props = { spineEl, onClose: () => undefined };
     const s = stage(PickedVolume, { ...props, book: first as ShelfBook }, [[MeContext, me()]]);
-    const room = () => elementsWith(s.tree(), "data-status-box").map((e) => e.props["data-room"] !== undefined);
-    return [room(), ...then.map((b) => (s.again({ ...props, book: b as ShelfBook }), room()))].flat();
+    const room = () => renderToStaticMarkup(createElement(MeContext.Provider, { value: me() }, s.tree())).includes('data-room="Press again to resume drawing."');
+    return [room(), ...then.map((b) => (s.again({ ...props, book: b as ShelfBook }), room()))];
   };
 
   // on a phone the sheet stands on its lower edge: room that comes or goes under the buttons moves them away from the finger
