@@ -34,11 +34,15 @@
 }
 .link:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; border-radius: var(--app-radius); }
 .about { overflow-wrap: anywhere; }
-.reasons b { display: inline-block; min-width: 1.4em; font-family: var(--app-font-num); font-weight: 400; font-size: 20px; line-height: 1.2; }
+.reasons { display: flex; flex-direction: column; gap: 4px; }
+.reasons > li { display: flex; align-items: baseline; gap: 10px; }
+.reasons b { min-width: 1em; font-family: var(--app-font-num); font-weight: 400; font-size: 20px; line-height: 1.2; }
 .notes { display: flex; flex-direction: column; gap: 8px; }
 /* A stranger's text: it stays inside its box, whatever is in it. */
 .notes > li { padding-left: 12px; border-left: 4px solid var(--app-ink2); overflow: clip; overflow-wrap: anywhere; unicode-bidi: isolate; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+/* with a phone's largest text the words go onto a second line, not out of the card */
+.actions > button { max-width: 100%; white-space: normal; }
 .problem { font-weight: 700; color: var(--app-ink); }
 
 /* The dialog that asks before a manga is hidden; its title is Modal.module.css. */

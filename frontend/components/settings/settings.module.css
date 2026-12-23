@@ -54,7 +54,7 @@
 .tocNum { font-family: var(--app-font-num); font-weight: 400; font-size: 20px; line-height: 1; letter-spacing: 0.02em; }
 
 /* How many reports are open: at the end of its row, or beside the word in the strip. */
-.tocCount { min-width: 24px; height: 24px; margin-left: auto; padding: 0 6px; box-sizing: border-box; border-radius: 12px; background: var(--app-ink); color: var(--app-paper); font-size: 14px; line-height: 24px; text-align: center; }
+.tocCount { min-width: 24px; margin-left: auto; padding: 5px 6px; box-sizing: border-box; border-radius: 12px; background: var(--app-ink); color: var(--app-paper); font-size: 14px; line-height: 1; text-align: center; }
 .tocCountOff { visibility: hidden; }
 
 .chapters { grid-column: 2; display: flex; flex-direction: column; gap: 24px; }
@@ -72,7 +72,8 @@
   box-shadow: 5px 5px 0 var(--app-shadow);
   overflow: hidden;
 }
-.label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px 12px 0 0; margin-left: -3px; }
+.label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 0; padding: 14px 12px 0 0; margin-left: -3px; }
+.label > :not(:first-child) { margin-left: 12px; }
 .body { display: flex; flex-direction: column; gap: 14px; padding: 0 22px; min-width: 0; font-size: 16px; line-height: 1.5; }
 .body p { margin: 0; }
 .sub { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
@@ -251,4 +252,7 @@
   :global(html[data-view="maker"]) .skelLede { height: 46.4px; }
   .skelCard { padding: 14px 18px 0; }
   .skelLook { height: 406px; }
+}
+@media (max-width: 374px) {
+  :global(html[data-view="maker"]) .skelStrip { height: 149px; } /* three rows */
 }

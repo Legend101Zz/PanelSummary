@@ -28,11 +28,11 @@ export function ReportsPanel({ reports, load, handle }: ReportsPanelProps) {
   const [work, setWork] = useState<{ id: string; what: ReportPress } | null>(null);
   const underWay = useRef(false);
   const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
-  // the button that was pressed goes with its card, so what was done takes the focus. An object: the same words twice are said twice
+  // the button that was pressed goes with its card, so what was done takes the focus, and comes into view. An object: the same words twice are said twice
   const [said, setSaid] = useState<{ text: string } | null>(null);
   const saidRef = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
-    if (said) saidRef.current?.focus({ preventScroll: true });
+    if (said) saidRef.current?.focus();
   }, [said]);
 
   const [ask, setAsk] = useState<{ report: ReportedBook; from: HTMLElement; open: boolean; nth: number } | null>(null);
