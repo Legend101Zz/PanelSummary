@@ -55,6 +55,8 @@ const W = {
   only: "Saved in this browser only. On a new phone or computer, add it again. Signing out removes it.",
   saved: "A key is saved in this browser.",
   removed: "The key is gone from this browser.",
+  stayed: "If you saved a key in this browser, it could not be removed.",
+  stayedNext: "To be sure, delete the key at MiniMax.",
   left: "Own keys are switched off right now. Your key is still in this browser.",
   notRemoved: "The key could not be removed. Try again. To be sure, delete the key at MiniMax.",
 };
@@ -72,7 +74,7 @@ const HELLO = [200, { type: "message", role: "assistant", content: [{ type: "tex
 const refusal = (status, type) => [status, { type: "error", error: { type, message: "no" } }];
 
 export const CASES = [
-  "off", "free", "empty", "typed", "shown", "testing", "works", "wrong", "no-credit", "limit", "no-answer", "no-storage", "not-sent", "not-saved", "saved", "another", "removed", "not-removed", "owner", "left", "left-closed",
+  "off", "free", "empty", "typed", "shown", "testing", "works", "wrong", "no-credit", "limit", "no-answer", "no-storage", "not-sent", "not-saved", "saved", "another", "removed", "not-removed", "owner", "left", "left-closed", "stayed",
   "password", "stranger", "signout", "delete", "tabs", "leave",
 ];
 
@@ -215,17 +217,17 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       ...first, ctx, world, asked, tab, said, theme, w,
       stored: () => stored(first.page),
       /** The look of the chapter, its picture, and the search for the key. */
-      async finish({ picture = true, requests = 0, keys = [KEY] } = {}) {
+      async finish({ picture = true, scope = "#model", requests = 0, keys = [KEY] } = {}) {
         const { page, chapter } = first;
         if (picture) {
-          await page.evaluate(() => {
+          if (scope === "#model") await page.evaluate(() => {
             // the bars that stay on the screen would lie over the picture of a chapter that is higher than the screen
             for (const e of document.querySelectorAll("body *")) if (/fixed|sticky/.test(getComputedStyle(e).position)) e.style.visibility = "hidden";
           });
-          for (const [passed, message] of await lookChecks(page, "#model", tag)) check(passed, message);
+          for (const [passed, message] of await lookChecks(page, scope, tag)) check(passed, message);
           const orange = await chapter.locator("button, a").evaluateAll((els) => els.filter((e) => getComputedStyle(e).backgroundColor === "rgb(242, 107, 29)").length);
           said(orange <= 1, `${orange} orange controls, at most one`);
-          await page.screenshot({ path: join(out, `${name}-${w}-${theme}.png`), fullPage: true, clip: await clipOf(page, w) });
+          await page.screenshot({ path: join(out, `${name}-${w}-${theme}.png`), ...(scope === "#model" ? { fullPage: true, clip: await clipOf(page, w) } : {}) });
         }
         said(asked.length === requests, `${requests} requests to MiniMax (${asked.length})`);
         for (const { method, url, headers, body } of asked) {
@@ -456,6 +458,50 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       await s.focusOn(W.removed);
       s.said((await s.stored())?.length === 0, "and then it is gone");
       return { requests: 1 };
+    },
+
+    stayed: async (s) => {
+      // the browser does not remove the key: the person is signed out all the same, and the next page says it, once
+      const leaves = async (go) => {
+        await withSaved(s);
+        await s.page.evaluate(() => {
+          IDBObjectStore.prototype.clear = () => {
+            throw new DOMException("no", "UnknownError");
+          };
+        });
+        await go();
+        const notice = s.page.locator("[data-key-stayed] [role=alert]");
+        await notice.waitFor({ timeout: 15000 }).catch(() => undefined);
+        await s.page.waitForTimeout(1500); // after a reload Chrome goes back to where the person was, and that comes after the notice
+        const text = ((await notice.count()) ? await notice.innerText() : "").replace(/\s+/g, " ");
+        s.said(text === `${W.stayed} ${W.stayedNext}`, `the next page says it (${JSON.stringify(text)})`);
+        const at = await notice.boundingBox();
+        s.said(!!at && at.y >= 0 && at.y + at.height <= s.page.viewportSize().height, `and it is on the screen (from ${Math.round(at?.y ?? -1)} px)`);
+        s.said(await notice.evaluate((e) => document.activeElement === e), "and it has the focus");
+        s.said((await s.page.evaluate(() => JSON.stringify({ ...sessionStorage }))).includes("ps-key-stayed") === false, "the mark is taken away");
+      };
+      s.world.writes["POST /auth/delete"] = s.world.writes["POST /auth/signout"] = async () => ((s.world.me = GUEST), [200, { ok: true }]);
+      await leaves(async () => {
+        await s.page.locator("#account").getByRole("button", { name: "Delete account…" }).click();
+        const dialog = s.page.getByRole("dialog", { name: "Delete your account?" });
+        await dialog.getByRole("textbox").fill("sample");
+        await dialog.getByRole("button", { name: "Delete my account" }).click();
+        await s.page.waitForURL((u) => u.pathname === "/", { timeout: 15000 });
+      });
+      s.said((await s.page.locator("body").innerText()).includes("Your account was deleted."), "beside the word that the account was deleted");
+      s.world.me = MEMBER;
+      await s.reload();
+      s.said((await s.page.locator("[data-key-stayed]").count()) === 0, "a reload does not say it again");
+      await s.own(); // the choice was set back to the free pages
+      await s.press("Remove key from this browser");
+      await s.says(W.removed);
+      await leaves(async () => {
+        // the address names a chapter further down, and the page is there
+        await s.page.locator('a[href="#account"]').first().click();
+        await s.page.locator("#account").getByRole("button", { name: "Sign out" }).click();
+      });
+      await s.page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
+      return { requests: 2, scope: "[data-key-stayed]" };
     },
 
     // ---- where a saved key goes

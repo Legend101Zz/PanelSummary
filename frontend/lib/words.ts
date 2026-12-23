@@ -1161,6 +1161,12 @@ export const WHO_DRAWS = {
 /** What a test of the key came to, and the times when there is no answer: while it runs, in a browser that keeps nothing, and when our own server does not say who is signed in ("not-sent": before the test, "not-saved": after it). */
 export type KeySaid = "testing" | "works" | "wrong" | "no-credit" | "limit" | "unreachable" | "no-storage" | "not-sent" | "not-saved";
 
+/** After a sign-out or a deleted account whose key could not be removed. "If": a browser that does not open its store does not say whether there is one. */
+export const KEY_STAYED = {
+  title: "If you saved a key in this browser, it could not be removed.",
+  next: (provider: string): string => `To be sure, delete the key at ${provider}.`,
+} as const;
+
 /** Settings, for a person who may not use a key of their own now (own keys are off, or making is closed) and still has one in this browser. */
 export const OWN_KEYS_OFF = "Own keys are switched off right now. Your key is still in this browser.";
 
