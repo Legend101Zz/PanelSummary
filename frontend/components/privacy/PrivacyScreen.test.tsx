@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Page, { metadata } from "@/app/(app)/privacy/page";
 import { metadata as rootMetadata } from "@/app/layout";
-import { GITHUB_URL, GOOGLE_USER_DATA_POLICY_URL, ISSUES_URL, NEW_MANGA_PUBLIC, PRIVACY_SECTIONS, UPLOAD_TOLD } from "@/lib/words";
+import { GITHUB_URL, GOOGLE_USER_DATA_POLICY_URL, ISSUES_URL, NEW_MANGA_PUBLIC, ownKeyWords, PRIVACY_SECTIONS, UPLOAD_TOLD } from "@/lib/words";
 import { PrivacyScreen } from "./PrivacyScreen";
 
 const source = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -24,7 +24,7 @@ describe("the Privacy page", () => {
   it("has one h1, Privacy, then the date it was last changed", () => {
     expect(headings(1)).toEqual(["Privacy"]);
     expect(html).toMatch(/<main id="main"/);
-    expect(html.indexOf("Last updated 23 December 2026.")).toBeGreaterThan(html.indexOf("</h1>"));
+    expect(html.indexOf("Last updated 24 December 2026.")).toBeGreaterThan(html.indexOf("</h1>"));
   });
 
   it("renders every section heading, in order, each labelling its section", () => {
@@ -34,6 +34,7 @@ describe("the Privacy page", () => {
       "What we keep about you",
       "Cookies and your browser",
       "Who else sees data",
+      "Your own model key",
       "Server logs and backups",
       "Deleting your account",
       "Questions",
@@ -82,10 +83,10 @@ const section = (id: string) =>
 describe("the Privacy page says what stays after an account is deleted", () => {
   it("the whole of Deleting your account", () => {
     expect(section("delete")).toEqual([
-      'In Settings, under Account, press "Delete account…" and type your handle to confirm. This deletes at once your account, the list of manga you saved and all your sessions (you are signed out everywhere). Books that MiniMax has made no reading notes for are deleted too, with their PDF file, unless another book we hold uses the very same file. All your books leave the lists of the people who saved them, and reports about them are deleted. Reports that you sent stay: they do not say who sent them.',
+      'In Settings, under Account, press "Delete account…" and type your handle to confirm. If you added a model key of your own, it is removed from this browser first. Then this deletes at once your account, the list of manga you saved and all your sessions (you are signed out everywhere). Books that MiniMax has made no reading notes for are deleted too, with their PDF file, unless another book we hold uses the very same file. All your books leave the lists of the people who saved them, and reports about them are deleted. Reports that you sent stay: they do not say who sent them.',
       "Books that MiniMax has read and made reading notes for stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. With each of these books we also note the date it was taken off your account. We keep them because reading and drawing a book costs money, and we may use that work again if someone adds the same PDF. The site does not do that yet.",
       "You can also remove one book, from its page. The same happens to it: if MiniMax has read it and made reading notes for it, it stays with no owner; if not, it is deleted.",
-      "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id. The record of a day on which you started a free manga stays for up to two days, and what each free manga cost us stays in the list of its day. Both are described above.",
+      "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id. The record of a day on which you started a manga stays for up to two days, and what each free manga cost us stays in the list of its day. Both are described above.",
       "Backups made before that still hold all of it: a nightly one for up to 7 days, one made by hand before a large change of the site until about two weeks after that change. Server logs stay for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
     ]);
   });
@@ -96,7 +97,7 @@ describe("the Privacy page says what stays after an account is deleted", () => {
 
   it("does not say the Google id is only used to sign in and to know whose books are whose: the codes of the free pages and of a day's starts are made from it", () => {
     expect(section("google")[1]).toContain(
-      "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and to count your free pages and free manga, so that deleting an account does not bring them back.",
+      "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and to count your free pages and the manga you start in a day, so that deleting an account does not start these counts again.",
     );
   });
 
@@ -104,12 +105,12 @@ describe("the Privacy page says what stays after an account is deleted", () => {
     expect(section("keep")).toEqual([
       "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; how many free pages you used, the last day you added books and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
       "Your sessions, one for each time you sign in. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself. While you sign in, we also keep a short record of that sign-in, for about 10 minutes.",
-      "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each reading and each drawing: who started it and when, and for a drawing also whether it used free pages, which model was used and what it cost. We also store pictures of your PDF's pages with the book, and they go with it.",
+      "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each reading and each drawing: who started it and when, and for a drawing also whether it used free pages or a key of your own, which model was used and what it cost. We also store pictures of your PDF's pages with the book, and they go with it.",
       "The manga you saved, and when. Nobody else sees that list. When someone else's manga becomes private or hidden, your list does not show it until it is public again. When it is removed, or you take it off your list, we delete that you saved it.",
       "Public manga can be read by anyone and show in the feed with your handle. Private ones only by their maker and the site owner. A book that you add is public, unless you chose in Settings that new manga start private, but other people see it only once its first page is drawn. Until then only you and the site owner see it. You can make it private on its page. The PDF itself can be opened only by you and the site owner. Only the PDF of the site's own sample is open to everyone.",
       "If someone reports a manga we keep the reason and the note, and when the first and the last report of it came, not who sent it. Only the site owner sees that. It is deleted when the manga is removed.",
       "The site owner can hide a manga. Then only its maker and the site owner see it. If you remove a manga of yours while it is hidden, your account keeps a fingerprint of its PDF, a code made from the file, so that the same PDF starts hidden when you add it again. The site owner can end that. The fingerprint is deleted with your account.",
-      "On a day you start a free manga, go on with one or have a page of one drawn again, we also keep a one-way code made from your Google account id, with that date and how often you did so. A start that was refused can leave this record too. It stays when you delete your account, so that a new account does not get more that day. It is deleted after two days at the most.",
+      "On a day you start a manga on free pages or on a key of your own, go on with one or have a page of one drawn again, we also keep a one-way code made from your Google account id, with that date and how often you did so. A start that was refused can leave this record too. It stays when you delete your account, so that a new account does not get more that day. It is deleted after two days at the most.",
       "For each day we also keep how much we set aside for each free manga and how much it cost us, by the manga's number, not by your name. This list stays when the manga or the account is deleted.",
     ]);
   });
@@ -120,12 +121,12 @@ describe("the Privacy page says what stays after an account is deleted", () => {
 
   it("says what MiniMax gets, and when: nothing from the Google account, but what is written in the PDF, around a part that is drawn, and the notes from the part before", () => {
     expect(section("others")[1]).toBe(
-      "MiniMax, the AI model service that reads a book and plans its manga pages. Nothing goes to MiniMax until you press Generate. When you make a manga, PanelSummary sends the text of your book and pictures of its drawn pages to MiniMax. We never send it your name, email address or anything else from your Google account. But it gets what is written in the PDF, with the title and author: if your name is in there, MiniMax gets it. When you draw only a part, it gets that part, and sometimes some text just before and after it. When you continue a book, it also gets its notes from the part before. We can't delete what MiniMax has already received.",
+      "MiniMax, the AI model service that reads a book and plans its manga pages. Nothing of a book goes to MiniMax until you press Generate. When you make a manga, MiniMax gets the text of your book and pictures of its drawn pages. Our server sends them, or your own browser when the manga draws with a key of your own (see \"Your own model key\" below). We never send it your name, email address or anything else from your Google account. But it gets what is written in the PDF, with the title and author: if your name is in there, MiniMax gets it. When you draw only a part, it gets that part, and sometimes some text just before and after it. When you continue a book, it also gets its notes from the part before. We can't delete what MiniMax has already received.",
     );
   });
 
   it("and the upload page says the same facts: nothing before Generate, then the text and pictures of the drawn pages; public once the first page is drawn", () => {
-    expect(UPLOAD_TOLD.sent).toBe("Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.");
+    expect(UPLOAD_TOLD.sent).toBe("Nothing of your PDF goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.");
     expect(NEW_MANGA_PUBLIC).toMatch(/^New manga are public: once the first page is drawn, anyone can find them on this site\./);
   });
 
@@ -141,7 +142,7 @@ describe("the Privacy page says what stays after an account is deleted", () => {
 
   it("names everything the browser keeps, what of it goes to the server, and what of it outlives the account", () => {
     expect(section("cookies")[2]).toBe(
-      "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga, and what kind of shelf and book page you saw last (both so that the page does not jump while it loads), whether this browser has seen books on your shelf before, and whether you want to review the plan before drawing, once you chose that in Settings. The last of them goes to the server when a drawing starts. When you read on in a manga, the number of that page is part of the address your browser asks for. The others stay on your device. When you sign out or delete your account, your browser forgets whether you were signed in and what kind of shelf and book page you saw last. All the rest stays there, until you clear this site's data in your browser.",
+      "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga, and what kind of shelf and book page you saw last (both so that the page does not jump while it loads), whether this browser has seen books on your shelf before, whether you want to review the plan before drawing, and whose key draws your manga, ours or your own, once you chose these in Settings. The last two go to the server when a drawing starts. When you read on in a manga, the number of that page is part of the address your browser asks for. The others stay on your device. When you sign out or delete your account, your browser forgets whether you were signed in and what kind of shelf and book page you saw last, and goes back to our key for drawing. All the rest stays there, until you clear this site's data in your browser.",
     );
   });
 
@@ -149,7 +150,34 @@ describe("the Privacy page says what stays after an account is deleted", () => {
     expect(section("cookies")[3]).toBe(
       "If you press Save and then sign in, your browser remembers that one manga, so that it can be saved when you come back. That works for 10 minutes. Your browser forgets the manga when you are back on this site, or else when you close the tab.",
     );
-    expect(section("cookies")).toHaveLength(4);
+    expect(section("cookies")).toHaveLength(5);
+  });
+
+  it("names the model key among what the browser keeps, and the mark of a key that could not be removed", () => {
+    expect(section("cookies")[4]).toBe(
+      "If you add a model key of your own, your browser keeps that too, in a store of its own (IndexedDB). It is not one of the things that stay when you sign out or delete your account: see \"Your own model key\" below. If it can't be removed then, this tab notes that until the next page has told you.",
+    );
+  });
+
+  it("the whole of Your own model key: each sentence is a promise that the code must keep", () => {
+    expect(section("own-key")).toEqual([
+      "When the site lets you draw with a MiniMax key of your own, you add it in Settings. The key is kept only in this browser, for your account. It is never sent to our server, so it is not in our database, logs or backups. Our server learns that an open tab has a key, for which model and, while a manga draws with it, what MiniMax answers.",
+      "When you press Test key, your browser sends MiniMax the key and one short question, \"Say hello.\", and nothing of a book. When a manga draws with your key, our server sends the text and pictures of each step to your open tab, and your browser sends them to MiniMax with your key. The answers come back to our server the same way. Your browser talks to MiniMax directly only for these two. MiniMax sees them as calls from your own account. It also sees your IP address, the name of your browser and that the call comes from this site.",
+      "Of a manga that draws with your key we keep the same as of any other: the reading notes, the plan, the pages and the record of its drawing. That record says for each step which model was used, how many requests it took, how much went out and came back (in tokens), what that cost you at the least and, when a step failed, the end of the answer. It never has the key.",
+      "The key is removed from this browser when you press \"Remove key from this browser\" in Settings, when you sign out in it, and when you delete your account in it. Each of these removes every model key that this site keeps in the browser. When your sign-in runs out by itself, the key stays. If a key can't be removed, the site tells you. The browser may keep old data in files of its own for a while: to end a key for certain, delete it at MiniMax.",
+      "No script from another address runs on our pages. But a browser extension that can read pages can read what you type into them, and so a key too.",
+    ]);
+  });
+
+  it("never says that nothing can leave the browser, or that a key is safe", () => {
+    expect(text).not.toMatch(/nothing (can|will) (ever )?leave|(completely|always|perfectly) safe|secure/i);
+  });
+
+  it("repeats what Settings says of the key: where it is, and the button that removes it", () => {
+    const { test, lives } = ownKeyWords("MiniMax");
+    expect(section("own-key")[1]).toContain(`When you press ${test},`);
+    expect(section("own-key")[3]).toContain(`"${lives.remove}"`);
+    expect(section("own-key")[1]).toContain(`"${/content: "([^"]*)"/.exec(source("lib/ownKey/testKey.ts"))![1]}"`);
   });
 
   it("tells of the backup that is made by hand, and that the logs can show where a report came from", () => {

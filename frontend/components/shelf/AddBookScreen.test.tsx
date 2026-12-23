@@ -305,7 +305,7 @@ describe("Add a book for a member with free pages", () => {
   const FREE: FreeState = { limit: 10, used: 4, left: 6, goes_on_left: 5, resets_at: "2026-12-23T00:00:00Z" };
   const page = (over: { member?: boolean; free?: FreeState | null; startsPublic?: boolean }, phase: UploadPhase = { kind: "idle" }) =>
     unescape(renderToStaticMarkup(createElement(AddBookView, { flow: flowOf(phase), limits: FALLBACK_LIMITS, offline: false, onRetry: () => undefined, ...over })));
-  const SENT = "Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.";
+  const SENT = "Nothing of your PDF goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.";
   const KEPT = "If you remove a book after MiniMax has made reading notes from it, we keep it without your account on it. Nobody can open it on the site.";
   const OUT = "You used your 10 free pages, so a new book can't be drawn.";
 

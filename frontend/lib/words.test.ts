@@ -467,14 +467,13 @@ describe("removing one book", () => {
     const { REMOVE_BOOK } = await import("./words");
     expect(REMOVE_BOOK).toMatchObject({ button: "Remove this book…", title: "Remove this book?", confirm: "Remove it", cancel: "Cancel", busy: "Removing" });
   });
-  it("is told on the Privacy page, in the part about deleting, without changing its date", async () => {
-    const { PRIVACY_SECTIONS, PRIVACY_UPDATED } = await import("./words");
+  it("is told on the Privacy page, in the part about deleting", async () => {
+    const { PRIVACY_SECTIONS } = await import("./words");
     const section = PRIVACY_SECTIONS.find((s) => s.id === "delete")!;
     const text = section.paragraphs.map((p) => p.join(""));
     const read = text.findIndex((p) => p.startsWith("Books that MiniMax has read and made reading notes for stay"));
     expect(text[read + 1]).toBe("You can also remove one book, from its page. The same happens to it: if MiniMax has read it and made reading notes for it, it stays with no owner; if not, it is deleted.");
     expect(text[text.length - 1].startsWith("Backups made before that")).toBe(true);
-    expect(PRIVACY_UPDATED).toBe("Last updated 23 December 2026.");
   });
 });
 

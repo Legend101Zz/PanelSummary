@@ -188,7 +188,7 @@ async function walk(w) {
     // a PDF
     await go(page, "/upload");
     const upload = await reads(page);
-    for (const says of ["New manga are public: once the first page is drawn, anyone can find them on this site.", "Nothing goes to MiniMax, an AI service, until you press Generate."]) check(upload.includes(says), t(`before a PDF is chosen: ${says}`));
+    for (const says of ["New manga are public: once the first page is drawn, anyone can find them on this site.", "Nothing of your PDF goes to MiniMax, an AI service, until you press Generate."]) check(upload.includes(says), t(`before a PDF is chosen: ${says}`));
     await step("upload", "Add a PDF");
     const mine = await addPdf(writer, TALES);
     await until("the estimate", 60, async () => /Uses up to 10 of your free pages/.test(await reads(page)));

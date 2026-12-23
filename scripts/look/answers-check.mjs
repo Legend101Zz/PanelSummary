@@ -77,7 +77,7 @@ const W = {
   dayLimit: "You can add 5 books a day. Try again tomorrow.",
   ownerMakes: "Making manga is only open to the site owner right now.",
   signInOpen: ["Sign in to make your own manga", "Sign in to save manga to your shelf and make your own. You get 10 free manga pages."],
-  sent: "Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.",
+  sent: "Nothing of your PDF goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.",
   newPublic: 'New manga are public: once the first page is drawn, anyone can find them on this site. "Keep private" changes that.',
   signInToMake: "Sign in to make your own manga.",
   unsure: "We could not confirm that the drawing resumed. Open the book to see.",
