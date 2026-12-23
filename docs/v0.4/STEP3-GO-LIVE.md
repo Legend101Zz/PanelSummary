@@ -94,6 +94,7 @@ These steps fit the release that runs now as well. You can do them days before.
 ```sh
 systemctl show <api service> <runner service> -p Id -p OOMPolicy -p KillMode -p MemoryMax -p SystemCallFilter -p TimeoutStopUSec
 pgrep -af "app.main:app|app.runner"
+pgrep -af multiprocessing.spawn
 df -h <storage folder>
 findmnt -T /tmp -o TARGET,FSTYPE
 sudo nginx -T 2>/dev/null | grep -nE "client_body_temp_path|proxy_request_buffering|proxy_cache"
@@ -104,20 +105,23 @@ And in mongosh: `db.version()`
 
 **Check** and **If not**
 
+The first command prints a line for every word, also when nobody has set it. Then it shows what the system does by itself.
+
 | What | Must be | If not |
 |---|---|---|
 | `db.version()` | `6.0` or higher | **Stop.** The new release does not start on an older one. Upgrade MongoDB first, on another day, with a backup. |
-| `pgrep` | One line for the API and one for the runner | Two or more lines for the API: look for `--workers` in its `ExecStart=` line and for `WEB_CONCURRENCY` in its settings, and take them out. The API must be one process: it keeps the uploads' turns in its memory. Two runners: stop one for good. |
-| `KillMode` | `control-group` or `mixed` | Step 2 below. |
-| `OOMPolicy` | `continue` | Step 2 below. |
-| `MemoryMax` | `infinity` | A number: step 2 below. |
-| `SystemCallFilter` | Empty | Step 2 below. |
-| `TimeoutStopUSec` | `1min 30s` or more | Step 2 below. A stop of the API can take 60 seconds, when a browser has gone silent in the middle of an upload. |
+| The first `pgrep` | One line for the API and one for the runner | Two runners: stop one for good. Two lines for the API: see the next row. No line for one of them: it does not run, or it is started under another name (its `ExecStart=` line). |
+| The second `pgrep` | Prints nothing | Each line can be one more process of the API. `systemctl status <api service>` lists the API's own processes; a line that is not there belongs to another program. If it is there: take `--workers` out of the `ExecStart=` line, and `WEB_CONCURRENCY` out of the settings. The API must be one process: it keeps the uploads' turns in its memory. |
+| `KillMode` | `control-group` (also when nobody has set it) or `mixed` | Step 2 below. |
+| `OOMPolicy` | `continue` | Step 2 below. `stop` is what it says when nobody has set it. |
+| `MemoryMax` | `infinity` (also when nobody has set it) | A number: step 2 below. |
+| `SystemCallFilter` | Empty, or only `~`. Both mean that there is no filter. | Names of system calls, with or without a `~` before them: step 2 below. |
+| `TimeoutStopUSec` | `1min 30s` or more, or `infinity`. Most systems say `1min 30s` when nobody has set it, some say `45s`. | Step 2 below. A stop of the API can take 60 seconds, when a browser has gone silent in the middle of an upload. |
 | `df` | More than 15 GB available | Make room first, or give the storage a larger disk. |
 | `findmnt` | Any word but `tmpfs` | `tmpfs` means that `/tmp` is in memory. A large upload would fill the memory. Step 2 below. |
 | nginx: `proxy_request_buffering` | Not in the output, or `on` | Take the line with `off` out in step 3. |
-| nginx: `proxy_cache` | Not in the output for `/api/` | Take it out in step 3. |
-| nginx: the temporary folder (`client_body_temp_path`; without that line, the last command shows it) | On a disk with a few GB free: `df -h <that folder>`, and not `tmpfs` | Set `client_body_temp_path` to a folder on such a disk in step 3. |
+| nginx: `proxy_cache` | Not in the output for `/api/`, or `off` | Take it out in step 3. |
+| nginx: the temporary folder (`client_body_temp_path`; without that line, the last command shows it; if that prints nothing either, it is `client_body_temp` in the folder that `nginx -V` names after `--prefix=`) | On a disk with a few GB free: `df -h <that folder>`, and not `tmpfs` | Set `client_body_temp_path` to a folder on such a disk in step 3. |
 
 **Undo** Nothing has changed.
 
@@ -140,7 +144,7 @@ Add another line under them **only if step 1 showed that this service needs it**
 | Step 1 showed | Add this line |
 |---|---|
 | `MemoryMax` was a number | `MemoryMax=` and that number plus 1572864000 |
-| `SystemCallFilter` was **not** empty | `SystemCallFilter=@resources` (where it was empty, this line would break the service) |
+| `SystemCallFilter` showed names of system calls | `SystemCallFilter=@resources`. **Never add this line where it was empty or only `~`**: it would forbid nearly everything, and the service would not start. |
 | `KillMode` was another word | `KillMode=control-group` |
 | `TimeoutStopUSec` was under 1min 30s | `TimeoutStopSec=90` |
 | `/tmp` was `tmpfs` (only for the API) | `Environment=TMPDIR=` and a folder on the disk. Make the folder first. It must belong to `<service user>`. |
@@ -160,8 +164,9 @@ no manga of the owner is being drawn.
 
 ## Step 3: The proxy
 
-Four things: a limit for every address that writes, a limit on requests that are open at once, the size of a request, and a
-lasting connection to the API. (Without the last one, 2 of 100 early refusals of an upload reached the browser as a broken 502.)
+Four things: a limit for every address that writes, a limit on requests that are open at once, the size of a request, and two
+lines that ask the API not to hang up right after its answer (`proxy_http_version` and `Connection`). Without those two, 2 of 100
+early refusals of an upload reached the browser as a broken 502: the API had hung up while nginx was still sending.
 
 **LOOK first: whose address does nginx see?** Run `sudo tail -n 50 <the access log of the site>`. The first word of each line is an
 address. Different visitors must have different ones. If all lines have the same address, or only addresses of a service in
@@ -182,6 +187,7 @@ be set up first (nginx's `real_ip_header` and `set_real_ip_from`).
    }
    limit_req_zone  $who_writes         zone=writes:10m rate=30r/m;
    limit_conn_zone $binary_remote_addr zone=open_requests:10m;
+   limit_conn_zone $binary_remote_addr zone=open_uploads:10m;
    ```
 
 3. In the `/api/` block, add these lines. Its other lines stay as they are:
@@ -205,7 +211,7 @@ be set up first (nginx's `real_ip_header` and `set_real_ip_from`).
    ```nginx
    location = /api/upload {
        client_max_body_size 62m;
-       limit_conn open_requests 4;
+       limit_conn open_uploads 4;               # not open_requests: pages that are loading would count too
        limit_conn_status 429;
        limit_req zone=writes burst=20 nodelay;
        limit_req_status 429;
@@ -219,7 +225,8 @@ be set up first (nginx's `real_ip_header` and `set_real_ip_from`).
 5. Test the file: `sudo nginx -t`. Only if it says `test is successful`: `sudo systemctl reload nginx`
 
 What the numbers mean: one address may write 20 times at once, and then once every 2 seconds. Uploading, saving, starting a
-manga and reporting are writes. No person comes near that. Reading is not counted. 62 MB is just above the largest upload that the API
+manga and reporting are writes. No person comes near that. Reading is not counted. One address may have 4 uploads open at once and,
+counted apart, 100 other requests. 62 MB is just above the largest upload that the API
 takes (a PDF of 60 MB and 1 MB for the form). Every other request may have 64 KB; the API itself refuses more.
 
 **Check**
@@ -320,7 +327,8 @@ So count **before** the new release starts.
    `<new backend folder>`. The `<service python>` of the running release is good enough for the commands of this step.
 2. Look whether the program sees the live site: run the command with the word `leftovers`. It only reads.
 3. Count: run the command with the word `step3`. It only reads.
-4. Look whether every book belongs to the owner. In mongosh:
+4. **Only the first time. After a going back, skip this item and its line under "Check"**: members own books by then, and that is
+   right. Look whether every book belongs to the owner. In mongosh:
 
    ```js
    db.users.find({ role: "owner" }, { _id: 1 })
@@ -330,7 +338,8 @@ So count **before** the new release starts.
 
 **Check**
 
-- `leftovers` prints four numbers. `books` is the number of books on the site, not 0. (Keep the output for step 9.)
+- `leftovers` prints five numbers. `books` is the number of books on the site, not 0. `pdf_files` is not 0 either. (Keep the output for
+  step 9. Item 5 there says what the lines above the numbers mean.)
 - `step3` prints:
 
   ```
@@ -338,12 +347,13 @@ So count **before** the new release starts.
   people_with_two_open_runs: 0
   ```
 
-- In mongosh: the first line shows one person. The second shows one value, with the same 24 characters. The third is `0`.
+- In mongosh (only the first time): the first line shows one person. The second shows one value, with the same 24 characters. The third
+  is `0`.
 
 **If not**
 
 - `books: 0`: it is the wrong database, and the two zeros of `step3` mean nothing. Look at the `<env file>` in the command.
-- `There is no folder ...`: `STORAGE_DIR` is not in the `<env file>`. The default is the folder `storage` beside `backend`, so a release
+- `There is no folder ...`, or `pdf_files: 0`: `STORAGE_DIR` is not in the `<env file>`, or names another folder. The default is the folder `storage` beside `backend`, so a release
   in a new folder would not find its PDFs. Write the full path of the live `<storage folder>` into the file, for the API **and** the
   runner. Then run it again.
 - A count of `step3` is not 0. The lines above the counts name the books, the editions (one edition is one manga) and the jobs. Then:
@@ -352,14 +362,15 @@ So count **before** the new release starts.
 
      ```js
      db.editions.updateOne({ _id: ObjectId("<the edition's id>") }, { $set: { status: "cancelled" } })
-     db.generation_jobs.updateOne({ _id: ObjectId("<the job's id>") }, { $set: { status: "cancelled" } })
+     db.generation_jobs.updateOne({ _id: ObjectId("<the job's id>") }, { $set: { status: "cancelled", cancel_requested: true } })
      ```
 
      `modifiedCount: 1` is right.
   3. Run `step3` again, until both are 0.
 
-- Item 4 shows something else: the owner's address was changed after step 2, and the books did not move. Do "Changing a setting later" in
-  `STEP2-GO-LIVE.md` first.
+- Item 4 shows something else, **and members could never add books on this site before**: the owner's address was changed after step 2, and
+  the books did not move. Do "Changing a setting later" in `STEP2-GO-LIVE.md` first. **Never do that after a going back**: it could give
+  members' books to the owner.
 
 **Undo** Nothing to undo. A manga that was stopped keeps its pages.
 
@@ -398,8 +409,8 @@ If a deploy script writes this file, change the script too.
 2. Deploy the way the site is always deployed. This is the order that matters:
    1. Stop the runner, then the API. The API can take 60 seconds to stop.
    2. Put the new code in place. Install the Python packages again (`backend/requirements.txt` has changed). Build the screens.
-   3. Start the agent worker, then the API. Wait until `/api/health` says ok.
-   4. Start the runner. Start the screens.
+   3. Restart the agent worker (it still runs), then start the API. Wait until `/api/health` says ok.
+   4. Start the runner. Restart the screens (they still run, too).
 
 **Check**
 
@@ -415,6 +426,12 @@ If a deploy script writes this file, change the script too.
   done
   ```
 
+- **The worker makes at most 4 calls at once.** This prints nothing (then it is the default, 4) or `AGENT_MAX_CONCURRENCY=4`:
+
+  ```sh
+  sudo cat /proc/$(systemctl show -p MainPID --value <worker service>)/environ | tr '\0' '\n' | grep '^AGENT_MAX_CONCURRENCY='
+  ```
+
 - The owner is signed in and opens `/api/status`. It says `"running":true` for the runner, `"key_set":true` for the worker, and
   `"cap_usd":10.0` in `free_today`.
 
@@ -424,7 +441,11 @@ If a deploy script writes this file, change the script too.
   step 6: run `step3`, and do what "If not" says there, by hand.
 - The log says `No module named 'python_multipart'`: the Python packages were not installed again (item 2 of the order above).
 - The log says `validation error for Settings`: the line under it names the setting with the wrong value.
-- A service prints no `MAKING` line: it reads another file than you think (`systemctl cat`).
+- A service prints no `MAKING` line: it reads another file than you think (`systemctl cat`). A file `.env` in its folder counts for the
+  service, but does not show here: move the two lines into the `<env file>`.
+- `/proc/0/environ: No such file or directory`: that service does not run.
+- The worker prints another number than 4: take the line out of its settings file, and restart it. A higher number costs more in a day than
+  this page says.
 - The site stays down and you do not find out why in 15 minutes: "Going back to the release before", below.
 
 **Undo** "Going back to the release before", below. As long as making is closed, nothing is lost by it.
@@ -466,6 +487,14 @@ If a deploy script writes this file, change the script too.
 5. **What is left over.** Run the command with the word `leftovers` again (or read the output of step 6). It deletes nothing. It lists:
    - `no row names this file`: a PDF that no book uses. A file of today may be an upload that is under way.
    - `the owner of this book is gone`: a book that nobody can open any more, because its person is gone.
+   - `set aside, but a book still needs it`: a removal was stopped in the middle, and this may be the book's **only** copy. **Never delete
+     it.** Give the file its name back: the same name without the last two parts (the 32 characters and `.gone`).
+
+     ```sh
+     sudo mv -n <storage folder>/pdfs/<name>.pdf.<32 characters>.gone <storage folder>/pdfs/<name>.pdf
+     ```
+
+     Run `leftovers` again. If the line is still there, a broken file has the short name. Tell the person who knows the code.
 
    **Delete nothing today.** Give the list to the person who knows the code. If `pdf_files_that_no_row_names` is nearly as high as `pdf_files`, the
    program looks at the wrong database or the wrong folder.
@@ -512,13 +541,15 @@ If a deploy script writes this file, change the script too.
 Why this test: a free manga has 10 pages at most. Nobody has seen yet how the real model puts a long book into 10 pages. It may fail.
 
 There is no way to open making for one person only. During the test **every signed-in person can make manga**. So choose a quiet hour, and
-make the day's limit small.
+make the day's limit small. **Do not start within an hour before 00:00 UTC** (05:30 in India): a new day begins then with a new limit, and the
+test could cost up to about $8.60.
 
 Only when step 3 (the proxy), step 4 (the disk alert), step 9 item 1 (PDFs have their limit) and step 10 (the new key) are done.
 
 **Do** Stay at it until item 6 is done. If you have to leave earlier, do item 6 first.
 
-1. In the `<env file>` of the API **and** of the runner: `MAKING=open` and `FREE_DAILY_USD=1`
+1. In the `<env file>` of the API **and** of the runner: `MAKING=open` and `FREE_DAILY_USD=1`. If a deploy script writes these files, change
+   the script too, here and in item 6.
 2. `sudo systemctl restart <runner service>`, then `sudo systemctl restart <api service>`
 3. Run the loop with `/proc` of step 8. Both services must say `MAKING=open` and `FREE_DAILY_USD=1`.
 4. Sign in with the second Google account, **not** the owner's: the owner's manga are not free ones and would test nothing. Add a long
@@ -560,7 +591,8 @@ Only when all of these are true:
 
 **Do**
 
-1. In the `<env file>` of the API **and** of the runner: `MAKING=open` and `FREE_DAILY_USD=10`
+1. In the `<env file>` of the API **and** of the runner: `MAKING=open` and `FREE_DAILY_USD=10`. If a deploy script writes these files, change
+   the script too: else the next deploy closes making again.
 2. `sudo systemctl restart <runner service>`, then `sudo systemctl restart <api service>`
 
 **Check**
@@ -581,23 +613,37 @@ Only when all of these are true:
 
 **The full stop.** Use this one when something is wrong.
 
-1. In the `<env file>` of the API **and** of the runner: `MAKING=owner`
+1. In the `<env file>` of the API **and** of the runner: `MAKING=owner`. If a deploy script writes these files, change the script too, right after
+   item 3: **else the next deploy opens making again.**
 2. **The runner first**, because it spends: `sudo systemctl restart <runner service>`. Then `sudo systemctl restart <api service>`
 3. Check with the loop of step 8: `MAKING=owner` twice. The owner's `/api/status`: `spent_usd` does not grow any more.
 
 What happens: nobody but the owner can add a book or start a manga. A free manga that was being drawn stops and keeps its pages. It
 waits, and goes on by itself when making opens again. Up to 4 calls that were already on their way may still be paid.
 
-**The small stop.** `FREE_DAILY_USD=0` in both files, and a restart in the same order. People can still add books, but nobody gets a free
+**The small stop.** `FREE_DAILY_USD=0` in both files (and in the deploy script), and a restart in the same order. People can still add books, but nobody gets a free
 page: the site says "Free pages are used up for today." A free manga that was being drawn ends with that sentence and keeps its pages. It
 does not go on by itself: when the number is above 0 again, its person must press the button to go on.
 
-If you cannot reach the settings file: `sudo systemctl stop <runner service>`. Nothing is drawn any more, for the owner either.
+If you cannot change the settings file, stop the runner. The second line keeps it stopped when the server starts again:
+
+```sh
+sudo systemctl stop <runner service>
+sudo systemctl disable <runner service>
+```
+
+Nothing is drawn any more, for the owner either. A deploy would start the runner again, so do not deploy. Later, **first** write
+`MAKING=owner` into both files. Then:
+
+```sh
+sudo systemctl enable <runner service>
+sudo systemctl start <runner service>
+```
 
 # Going back to the release before
 
 The release before knows no free pages and no daily limit. **Its runner would draw every free manga that waits or was at work, with no limit
-on the money.** It also shows titles that were made from file names, and it does not know the books that are kept when a person removes them or deletes
+on the money.** It also shows everybody the titles that were made from file names (they can hold a person's name), and it does not know the books that are kept when a person removes them or deletes
 the account: it may delete a PDF file that such a book still needs. So keep this order:
 
 1. **Close making** (the full stop, above).
@@ -617,18 +663,43 @@ the account: it may delete a PDF file that such a book still needs. So keep this
    db.generation_jobs.countDocuments({ lane: { $in: ["free", "own_key"] }, status: { $in: ["queued", "running"] } })
    ```
 
-6. Deploy the release before, with its own Python packages, the server and the screens together. Start the API, then the runner.
+6. Still before the old release starts: make the public books private whose title was made from a file name. In mongosh:
+
+   ```js
+   db.library_books.updateMany({ title_from_file: true, visibility: { $ne: "private" } }, [{ $set: { visibility: "private", hidden_for_going_back: "$$NOW" } }])
+   db.library_books.countDocuments({ title_from_file: true, visibility: { $ne: "private" } })
+   ```
+
+   The second line must say `0`. `hidden_for_going_back` is a note in each of these books, so that you find them again. Both releases leave it
+   alone. A person still sees their own books of these, and the site owner sees them all. Nobody else does.
+7. Deploy the release before, with its own Python packages, the server and the screens together. Start the API, then the runner.
    The settings, the proxy and the service lines of steps 2, 3 and 7 may stay.
-7. Check `/api/health`, the public shelf, and one manga.
+8. Check `/api/health`, the public shelf (it holds fewer books now, because of item 6), and one manga.
 
 > **[PLACE FOR 3c, THE FEED. To be filled in with that part.]** The release before does not know hidden manga and would show them again. Make
 > them private before item 3.
 
 You do not need to restore the database: the release before starts on it as it is. **Restoring the backup of step 5 CAN'T BE UNDONE:** it throws
-away every book, page and account since then. Do it only if the database itself is broken, with both services stopped, and only after item 2:
+away every book, page and account since then. Do it only if the database itself is broken, with both services stopped, and only after item 2.
+The PDF files first, then the database, both from the same backup:
 
 ```sh
+sudo tar -C <storage folder> -xf <backup folder>/pdfs.tar --skip-old-files
 mongorestore --config <backup folder>/db.yaml --nsInclude '<DB_NAME>.*' --drop <backup folder>/mongo
 ```
 
-To go forward again later, start at step 5. A manga that was ended in item 4 keeps its pages, and its person can go on with it.
+The first line puts back only the PDF files that are missing. It changes none that is there, and it prints nothing when all goes well.
+
+**To go forward again later**, start at step 5, with two differences:
+
+- **Step 6: skip item 4.** Members own books now. What "If not" says about it could give their books to the owner.
+- After step 8, when the new release runs, make the books of item 6 above public again. In mongosh:
+
+  ```js
+  db.library_books.updateMany({ hidden_for_going_back: { $exists: true }, $expr: { $lt: ["$updated_at", "$hidden_for_going_back"] } }, { $set: { visibility: "public" } })
+  db.library_books.updateMany({ hidden_for_going_back: { $exists: true } }, { $unset: { hidden_for_going_back: "" } })
+  ```
+
+  A book that its person has changed meanwhile stays as that person left it.
+
+A manga that was ended in item 4 keeps its pages, and its person can go on with it.
