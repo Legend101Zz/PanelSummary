@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
+import { forgetKeys } from "@/lib/forgetKey";
 import { ACCOUNT } from "@/lib/words";
 import { BinIcon, Button, Notice } from "@/components/ui";
 import { confirmsDelete, deleteError, submitDelete } from "./deleteAccount";
@@ -43,7 +44,7 @@ export function DeleteAccountField({ id, value, busy, errorId, onChange }: { id:
 /**
  * "Delete your account?": what goes and what stays, a field to type the handle in, Cancel and the danger button, off until the handle matches.
  * The server deletes the account and clears the session (what it keeps: app/deletion.py); then the page is loaded again at `/` (nothing of the
- * person stays in memory). A refusal shows as a plain line here. It is never opened over another dialog (see anotherModalOpen).
+ * person stays in memory). The person's own model key leaves this browser before that. A refusal shows as a plain line here. It is never opened over another dialog (see anotherModalOpen).
  */
 export function DeleteAccountDialog({ handle, refresh, onClose, returnFocusTo = null, closing = false }: DeleteAccountDialogProps) {
   const [typed, setTyped] = useState("");
@@ -62,6 +63,8 @@ export function DeleteAccountDialog({ handle, refresh, onClose, returnFocusTo = 
     if (busy || closing || !ready) return;
     setBusy(true);
     setError(null);
+    // the person's own model key goes out of this browser first; what goes wrong with it does not keep the account
+    await forgetKeys().catch(() => undefined);
     try {
       await submitDelete(typed, handle); // what was typed: the server checks it too
       landAfterDelete();

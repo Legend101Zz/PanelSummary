@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { READER_MODE_PREF, readReviewPlan, writeReviewPlan } from "@/lib/prefs";
+import { signOut } from "@/lib/api";
+import { READER_MODE_PREF, drawWith, readReviewPlan, setDrawWith, writeReviewPlan } from "@/lib/prefs";
 import { THEME_KEY } from "@/lib/theme";
 import { readPreference, savePreference } from "@/lib/position";
 
@@ -34,6 +35,36 @@ describe("the keys Settings writes", () => {
     writeReviewPlan(false);
     expect(data.get("ps-review-plan")).toBe("0");
     expect(readReviewPlan()).toBe(false);
+  });
+
+  it("whose key draws is stored as ps-draw-with: ours or own, and nothing else. Anything else in it counts as ours", () => {
+    const data = fakeStorage();
+    expect(drawWith()).toBe("ours");
+    setDrawWith("own");
+    expect([...data]).toEqual([["ps-draw-with", "own"]]);
+    expect(drawWith()).toBe("own");
+    setDrawWith("ours");
+    expect([...data]).toEqual([["ps-draw-with", "ours"]]);
+    data.set("ps-draw-with", "yours");
+    expect(drawWith()).toBe("ours");
+  });
+
+  it("whose key draws lasts for the page only where storage is blocked, and says ours", () => {
+    vi.stubGlobal("window", { get localStorage() { throw new Error("blocked"); } });
+    expect(() => setDrawWith("own")).not.toThrow();
+    expect(drawWith()).toBe("ours");
+  });
+
+  it("the next person in this browser starts with ours: signing out takes the choice back, once the server has said yes", async () => {
+    const data = fakeStorage();
+    Object.assign(window, { setTimeout, clearTimeout });
+    setDrawWith("own");
+    vi.stubGlobal("fetch", async () => new Response("{}", { status: 500 }));
+    await expect(signOut()).rejects.toBeTruthy();
+    expect(drawWith()).toBe("own");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } }));
+    await signOut();
+    expect(data.get("ps-draw-with")).toBe("ours");
   });
 
   it("the theme is stored as ps-theme", () => {

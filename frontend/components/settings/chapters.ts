@@ -3,8 +3,8 @@ import type { MeUser } from "@/lib/api";
 import { isSiteOwner } from "@/lib/me";
 import { ACCOUNT, MODEL_KEY } from "@/lib/words";
 
-/** What the chapters need to know about the visitor: who is signed in, and whether that person can make manga (the Drawing chapter is theirs). */
-export type ChaptersFor = { user: MeUser | null; canMake: boolean };
+/** What the chapters need to know about the visitor: who is signed in, whether that person can make manga (the Drawing chapter is theirs), and whether they may use a model key of their own. */
+export type ChaptersFor = { user: MeUser | null; canMake: boolean; ownKey?: boolean };
 
 export type SettingsChapterId = "reading" | "look" | "privacy" | "drawing" | "model" | "account" | "about";
 
@@ -21,7 +21,7 @@ export interface SettingsChapter {
  * (it is the default for the manga that person makes). Drawing is for the person who can make manga: with accounts on, nobody else
  * is offered it (a control a person cannot use is not shown).
  * "Model and key" (/settings#model) is for a member who can make manga: their free pages and whose key draws. The site owner has no free pages,
- * and their own models are under Drawing. The screen draws a panel only for a chapter that has content today.
+ * and their own models are under Drawing: they have the chapter only when they may use a key of their own (`mayUseOwnKey`). The screen draws a panel only for a chapter that has content today.
  */
 export function settingsChapters(f: Features, me: ChaptersFor): SettingsChapter[] {
   const list: { id: SettingsChapterId; title: string }[] = [
@@ -29,7 +29,7 @@ export function settingsChapters(f: Features, me: ChaptersFor): SettingsChapter[
     { id: "look", title: "Look" },
     ...(f.accounts && me.user ? [{ id: "privacy" as const, title: ACCOUNT.privacyTitle }] : []),
     ...(!f.accounts || me.canMake ? [{ id: "drawing" as const, title: "Drawing" }] : []),
-    ...(f.accounts && me.user && me.canMake && !isSiteOwner(me) ? [{ id: "model" as const, title: MODEL_KEY.title }] : []),
+    ...(f.accounts && me.user && me.canMake && (!isSiteOwner(me) || me.ownKey) ? [{ id: "model" as const, title: MODEL_KEY.title }] : []),
     ...(f.accounts ? [{ id: "account" as const, title: ACCOUNT.accountTitle }] : []),
     { id: "about", title: "About" },
   ];

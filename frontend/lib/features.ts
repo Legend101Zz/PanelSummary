@@ -1,7 +1,7 @@
 /**
  * What is switched on. Later steps turn these on; until then their parts stay out of the page.
  * accounts: sign-in, the avatar and handle in the rail foot. feed: the Feed in the rail and on the tab bar. share: sharing a volume.
- * ownKey: drawing with your own model key (the link to Settings beside "Draw with", and the words that offer a key).
+ * ownKey: drawing with your own model key. Built, but shown only to a person whom the server lets use one: ask `mayUseOwnKey` (lib/me.tsx), not this.
  */
-export const FEATURES = { accounts: true, feed: false, share: false, ownKey: false } as const;
+export const FEATURES = { accounts: true, feed: false, share: false, ownKey: true } as const;
 export type Features = { readonly [K in keyof typeof FEATURES]: boolean };

@@ -1,0 +1,267 @@
+"use client";
+
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { forgetKeys, onKeyGoing } from "@/lib/forgetKey";
+import { keyState, markTested, readKey, removeKeys, saveKey } from "@/lib/ownKey/keyStore";
+import { PAIRS, type PairId } from "@/lib/ownKey/pairs";
+import { testKey } from "@/lib/ownKey/testKey";
+import { ownKeyWords, type KeySaid } from "@/lib/words";
+import { useTakesFocus } from "@/components/book/FreePages";
+import { BinIcon, BoltIcon, Button, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CoinsIcon, EyeIcon, LockIcon, Notice, ProblemIcon, cx } from "@/components/ui";
+import settings from "./settings.module.css";
+import styles from "./OwnKeyForm.module.css";
+
+/** The person's own model key: which model, and its key. `person` is the account id that the page was loaded for. The list of models is in pairs.ts. */
+export function OwnKeyForm({ person }: { person: string }) {
+  const pairs = Object.keys(PAIRS) as PairId[];
+  const [pair, setPair] = useState(pairs[0]);
+  const id = useId();
+  return (
+    <div className={styles.root}>
+      <div className={settings.field}>
+        <label htmlFor={id} className={settings.fieldLabel}>
+          {ownKeyWords(PAIRS[pair].provider).model}
+        </label>
+        <div className={styles.model}>
+          <select id={id} className={settings.inp} value={pair} onChange={(e) => setPair(e.target.value as PairId)}>
+            {pairs.map((p) => (
+              <option key={p} value={p}>
+                {PAIRS[p].label}
+              </option>
+            ))}
+          </select>
+          <ChevronDownIcon size={18} />
+        </div>
+      </div>
+      <KeyOfPair key={`${person} ${pair}`} person={person} pair={pair} />
+    </div>
+  );
+}
+
+const LOOK: Record<KeySaid, { tone: "needs" | "wait" | "info"; icon: ReactNode }> = {
+  testing: { tone: "wait", icon: <ClockIcon /> },
+  works: { tone: "info", icon: <CheckIcon strokeWidth={2.6} /> },
+  wrong: { tone: "needs", icon: <CloseIcon strokeWidth={2.6} /> },
+  "no-credit": { tone: "needs", icon: <CoinsIcon /> },
+  limit: { tone: "needs", icon: <ClockIcon /> },
+  unreachable: { tone: "needs", icon: <ProblemIcon /> },
+  "no-storage": { tone: "needs", icon: <ProblemIcon /> },
+};
+
+/** What the panel shows. The key is not in it: what is typed is in the field alone, so that React keeps no copy of it. */
+interface View {
+  /** The key store has answered, or has failed to. */
+  looked: boolean;
+  /** This person has a key in this browser. Null: the browser does not say. */
+  saved: boolean | null;
+  /** The saved key was seen to work. */
+  tested: boolean;
+  /** "Use another key": the field is there beside a saved key. */
+  another: boolean;
+  /** There is something in the field. */
+  typed: boolean;
+  shown: boolean;
+  said: KeySaid | null;
+  removal: "running" | "gone" | "failed" | null;
+}
+const START: View = { looked: false, saved: null, tested: false, another: false, typed: false, shown: false, said: null, removal: null };
+
+/** Saves a key that works. A save that was told too late may be done all the same: then the key is there. An older key in its place does not count. */
+async function keep(person: string, pair: PairId, key: string): Promise<void> {
+  try {
+    await saveKey(person, pair, key);
+  } catch (e) {
+    if ((await readKey(person, pair)) !== key) throw e;
+  }
+}
+
+/**
+ * The key of one pair. What is typed goes from the field into the test, and when MiniMax answers it, into this browser's key store; then the
+ * field is emptied. A saved key is never put back into the field.
+ */
+export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
+  const w = ownKeyWords(PAIRS[pair].provider);
+  const id = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const onPage = useRef(true);
+  const [view, setView] = useState(START);
+  const change = (part: Partial<View>) => setView((v) => ({ ...v, ...part }));
+  const empty = () => {
+    if (field.current) field.current.value = "";
+  };
+
+  useEffect(() => {
+    onPage.current = true;
+    keyState(person, pair).then(
+      (s) => onPage.current && change({ looked: true, saved: s.saved, tested: s.tested_at !== null }),
+      () => onPage.current && change({ looked: true, said: "no-storage" }),
+    );
+    // Somebody signs out, or removes the key, here or in another tab: nothing of it stays in this panel either.
+    const end = onKeyGoing(() => {
+      empty();
+      change({ saved: false, another: false, typed: false, shown: false, said: null });
+    });
+    return () => {
+      onPage.current = false;
+      end();
+    };
+  }, [person, pair]);
+
+  useLayoutEffect(() => empty, []); // the person leaves with a key in the field: it does not stay behind in an element that is off the page
+
+  const hasField = view.saved !== true || view.another;
+  const testing = view.said === "testing";
+
+  /** Tests what is in the field, or else the saved key. A typed key that works is saved, but not when nobody would see that it was. */
+  async function test() {
+    const typed = hasField ? (field.current?.value.trim() ?? "") : null;
+    if (testing || typed === "") return;
+    let going = false;
+    const end = onKeyGoing(() => void (going = true));
+    change({ said: "testing", removal: null });
+    let said: KeySaid | null = "no-storage";
+    try {
+      if (typed) await keyState(person, pair); // the browser must be able to keep a key, else this one goes out for nothing
+      const key = typed ?? (await readKey(person, pair));
+      said = key ? await testKey(pair, key) : null; // none: it was removed meanwhile
+      if (said === "works" && key && !going && onPage.current) {
+        if (typed) await keep(person, pair, typed);
+        if (going) await removeKeys(); // it was removed while it was being saved
+        else await markTested(person, pair, new Date().toISOString()).catch(() => undefined); // then the panel asks for another test after a reload
+      }
+    } catch {
+      said = "no-storage";
+    }
+    end();
+    if (going || !onPage.current) return;
+    if (said === null) change({ said, saved: false });
+    else if (said !== "works") change({ said });
+    else {
+      empty();
+      change({ said, saved: true, tested: true, another: false, typed: false, shown: false });
+    }
+  }
+
+  async function remove() {
+    if (view.removal === "running") return;
+    change({ removal: "running", said: null });
+    const gone = await forgetKeys().then(
+      () => true,
+      () => keyState(person, pair).then((s) => !s.saved, () => null), // it may be done, and only told too late
+    );
+    if (onPage.current) change(gone ? { removal: "gone" } : { removal: "failed", saved: gone === null ? null : true });
+  }
+
+  const hint = view.said ? null : hasField ? (view.typed ? w.untested : w.empty) : view.tested ? null : w.untested;
+  const [title, next] = view.said ? w.said[view.said] : ["", ""];
+  const alert = view.said !== null && LOOK[view.said].tone === "needs";
+  // the field and its button go when the key is saved, and the button when the key is removed: the words that say so take the focus they had
+  const box = useTakesFocus(view.said === "works");
+  const goneLine = useTakesFocus<HTMLParagraphElement>(view.removal === "gone");
+  const answer = view.said ? (
+    <Notice boxRef={box} tone={LOOK[view.said].tone} icon={LOOK[view.said].icon} role={alert ? "alert" : undefined} className={styles.box}>
+      <b>{title}</b>
+      {next ? ` ${next}` : null}
+    </Notice>
+  ) : null;
+  return (
+    <>
+      <div className={cx(settings.field, !view.looked && styles.held)} aria-hidden={!view.looked || undefined} data-own-key="">
+        {view.saved ? (
+          <div className={styles.saved}>
+            <p className={styles.savedLine}>
+              <CheckIcon size={20} strokeWidth={2.6} />
+              {w.saved}
+            </p>
+            <div className={styles.row}>
+              {view.another ? null : (
+                <Button size="sm" iconStart={<BoltIcon size={20} />} disabled={testing} onClick={() => void test()}>
+                  {w.test}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                aria-expanded={view.another}
+                disabled={testing}
+                onClick={() => {
+                  empty();
+                  change({ another: !view.another, typed: false, shown: false, said: null });
+                }}
+              >
+                {w.another}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        {hasField ? (
+          <>
+            <label htmlFor={id} className={settings.fieldLabel}>
+              {w.field}
+            </label>
+            <div className={styles.row}>
+              {/* No `value`: React would copy it into its state and into the page's markup. No `name` and no form: nothing here can be posted. */}
+              <input
+                ref={field}
+                id={id}
+                className={cx(settings.inp, styles.key)}
+                type={view.shown ? "text" : "password"}
+                placeholder={w.paste}
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                readOnly={testing}
+                aria-invalid={view.said === "wrong" || undefined}
+                aria-describedby={hint ? `${id}-hint` : undefined}
+                onChange={(e) => change({ typed: e.target.value.trim() !== "", said: null, removal: null })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.repeat) void test();
+                }}
+              />
+              <Button size="sm" className={styles.show} iconStart={<EyeIcon size={20} />} aria-controls={id} onClick={() => change({ shown: !view.shown })}>
+                {view.shown ? w.hide : w.show}
+              </Button>
+              <Button variant="primary" className={styles.test} iconStart={<BoltIcon size={20} />} disabled={testing || !view.typed} onClick={() => void test()}>
+                {w.test}
+              </Button>
+            </div>
+          </>
+        ) : null}
+        {hint ? (
+          <p id={`${id}-hint`} className={settings.hint}>
+            {hint}
+          </p>
+        ) : null}
+        <div role="status">{alert ? null : answer}</div>
+        {alert ? answer : null}
+      </div>
+
+      <section aria-labelledby={`${id}-lives`} className={styles.lives}>
+        <h3 id={`${id}-lives`} className={styles.livesTitle}>
+          <LockIcon size={24} />
+          {w.lives.title}
+        </h3>
+        <p>{w.lives.where}</p>
+        <p>
+          <b>{w.lives.only}</b> {w.lives.again}
+        </p>
+        {view.removal === "gone" ? (
+          <p ref={goneLine} tabIndex={-1} role="status" className={styles.savedLine}>
+            <CheckIcon size={20} strokeWidth={2.6} />
+            {w.lives.removed}
+          </p>
+        ) : null}
+        {view.removal === "failed" ? (
+          <Notice tone="needs" role="alert" className={styles.box}>
+            <b>{w.lives.notRemoved[0]}</b> {w.lives.notRemoved[1]}
+          </Notice>
+        ) : null}
+        {view.looked && (view.saved !== false || view.removal === "running") ? (
+          <Button variant="quiet" className={styles.remove} iconStart={<BinIcon size={20} />} disabled={view.removal === "running"} onClick={() => void remove()}>
+            {w.lives.remove}
+          </Button>
+        ) : null}
+      </section>
+    </>
+  );
+}

@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import type { FormEvent, ReactNode } from "react";
 import { signInUrl, signOut } from "@/lib/api";
 import { FEATURES } from "@/lib/features";
+import { forgetKeys } from "@/lib/forgetKey";
 import { isSiteOwner, makingKnown, type MeState } from "@/lib/me";
 import { usePoll } from "@/lib/hooks";
 import { useOperatorHints } from "@/lib/operator";
@@ -326,6 +327,8 @@ function SignedIn({ user, canDelete, refresh }: { user: MeUser; canDelete: boole
     if (busy) return;
     setBusy(true);
     setError(null);
+    // the person's own model key goes first; what goes wrong with it does not keep anybody signed in
+    await forgetKeys().catch(() => undefined);
     try {
       await signOut();
       // Load the page again so nothing of the person stays in memory.

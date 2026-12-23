@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MeUser } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
-import { emptyPage, stage } from "@/lib/testing/stage";
+import { elementsWith, emptyPage, stage } from "@/lib/testing/stage";
+import { drawWith } from "@/lib/prefs";
+import { ChoiceCard } from "@/components/ui";
 import { ModelPanel, ModelPanelView } from "./ModelPanel";
+import { OwnKeyForm } from "./OwnKeyForm";
 import { SettingsScreen } from "./SettingsScreen";
 
 // Settings on a stage: the chapter an address opens at, and the meter of the free pages.
@@ -95,5 +98,48 @@ describe("Model and key: the meter", () => {
       expect(s.props(ModelPanelView)!.state).toBeNull();
     }
     expect(server.asked).toBe(0);
+  });
+});
+
+describe("Model and key: whose key draws", () => {
+  const saved = new Map<string, string>();
+  beforeEach(() => {
+    saved.clear();
+    Object.assign(window, { localStorage: { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v) } });
+  });
+  const panel = (who: MeState) => {
+    const outer = stage(ModelPanel, {}, [[MeContext, who]]);
+    return stage(ModelPanelView, outer.props(ModelPanelView)!);
+  };
+  const cards = (s: ReturnType<typeof panel>) => s.all(ChoiceCard).map((c) => `${c.props.title}${c.props.checked ? "*" : ""}`);
+
+  it("nothing about own keys while the server does not say that this person may use one", () => {
+    saved.set("ps-draw-with", "own");
+    for (const ownKey of [false, undefined]) {
+      const s = panel(me("member", { ownKey }));
+      expect(cards(s)).toEqual([]);
+      expect(s.props(OwnKeyForm)).toBeUndefined();
+    }
+  });
+  it("Free pages is chosen first; the own key's part is there when that card is chosen, for the account of this page, and the choice is kept", () => {
+    const s = panel(me("member", { ownKey: true }));
+    expect(cards(s)).toEqual(["Free pages*", "My own key"]);
+    expect(s.props(OwnKeyForm)).toBeUndefined();
+    (s.all(ChoiceCard)[1].props.onChange as () => void)();
+    s.draw();
+    expect(cards(s)).toEqual(["Free pages", "My own key*"]);
+    expect(s.props(OwnKeyForm)).toEqual({ person: "u1" });
+    expect(drawWith()).toBe("own");
+    expect(cards(panel(me("member", { ownKey: true })))).toEqual(["Free pages", "My own key*"]);
+    (s.all(ChoiceCard)[0].props.onChange as () => void)();
+    s.draw();
+    expect(s.props(OwnKeyForm)).toBeUndefined();
+    expect(drawWith()).toBe("ours");
+  });
+  it("the site owner has the chapter when they may use a key of their own, and then only", () => {
+    const has = (over: Partial<MeState>) => elementsWith(stage(SettingsScreen, {}, [[MeContext, me("owner", over)]]).tree(), "id").some((e) => e.type === "section" && e.props.id === "model");
+    expect(has({ ownKey: true })).toBe(true);
+    expect(has({ ownKey: false })).toBe(false);
+    expect(cards(panel(me("owner", { ownKey: true })))).toEqual(["PanelSummary's key*", "My own key"]);
   });
 });
