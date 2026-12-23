@@ -221,8 +221,8 @@ const PING = 'event: ping\ndata: {"type":"ping"}\n\n';
  * A key can come in pieces, a few letters in each frame, with other text between them. So every text of a frame is put behind three others:
  * all the texts before it, those in the same field of the same block, and those in the same position of their frame. The key is looked for in
  * each of these runs, and in the frame as a whole. This is against a provider that repeats the key carelessly. One that sets out to hide it
- * can still do it: with a "-" after every letter, for example. Not found either: a gateway that puts the frames of another service into the
- * text, so that words stand between the pieces, and single letters that are sent twice.
+ * can still do it: with a "-" after every letter, for example. Not found either: any letters or digits between the pieces in the same text
+ * (a "<br>", line numbers, the frames of another service), and single letters that are sent twice.
  *
  * Each frame of the provider makes one message, whatever it says: a ping of our own while the first ones wait, then the oldest frame. If
  * that depended on the text, a server could learn about the key from it.
@@ -353,7 +353,9 @@ export function connectRelay({
       quietly(() => onCall?.({ calls }));
       const res = await ask(target, key, request, stop.signal, fetchImpl);
       if (!res.ok) return fail(...refusal(await readText(res), res.status));
-      if (!res.body || !/^text\/event-stream\b/i.test(res.headers.get("content-type") ?? "")) {
+      const isStream = /^text\/event-stream\b/i.test(res.headers.get("content-type") ?? "");
+      forget(); // a header can quote the key too
+      if (!res.body || !isStream) {
         const text = await readText(res);
         return parse(text)?.error ? fail(...refusal(text)) : fail(502, "not_a_stream");
       }

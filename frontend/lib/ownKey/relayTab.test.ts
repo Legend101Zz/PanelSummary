@@ -967,6 +967,7 @@ describe("a key in pieces, with something else between them", () => {
     ["a key that ends in =", "mmfake7Xc9Kq2vBz1R==", (key: string) => [block(0, { text: `the key ${key} is wrong` })]],
     ["the last 8 of it", "mmfake7Xc9Kq2vBz1R==", (key: string) => [block(0, { text: `it ends in ${key.slice(-8)}` })]],
     ["a key with many signs, in quoted pieces", "mm/fake~a~~b/~c~~~~d~~/~~e~~~~/f~x+.-", (key: string) => key.match(/.{1,5}/g)!.map((x) => block(0, { text: JSON.stringify(x) }))],
+    ["a key with a - in every part, in quoted pieces", "mmfake-7Xc9-Kq2v-Bz1R-w8sL-d3hT-g5jM-n4pQ", (key: string) => key.match(/.{1,5}/g)!.map((x) => block(0, { text: JSON.stringify(x) }))],
   ])("is found: %s", async (_name, key, way) => {
     const t = tab(() => stream([START, ...way(key), STOP]), { getKey: async () => key });
     t.call("1");
@@ -1098,6 +1099,7 @@ describe("the browser keeps the last text that a regular expression matched", ()
     ["an unknown event, in one chunk with others", () => stream([`event: x\ndata: ${KEY}\n\n${START}event: y\ndata: ${KEY}\n\n`], "hang")],
     ["a frame that is not whole", () => stream([`${START}event: x\ndata: ${KEY}`], "hang")],
     ["a frame that breaks off", () => stream([START, `event: x\ndata: ${KEY}\n`])],
+    ["a content type that quotes it, and then nothing", () => stream([], "hang", { "content-type": `text/event-stream; note=${KEY}` })],
   ])("nothing of the key in it after %s", async (_name, answer) => {
     const t = tab(answer);
     t.call("1");
