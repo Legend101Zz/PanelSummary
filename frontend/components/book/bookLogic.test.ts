@@ -140,6 +140,9 @@ describe("action errors", () => {
     expect(actionErrorText("generate", "Can't reach the PanelSummary server.", 0)).toBe("Generate did not start. Check that the server is running, then try again.");
     expect(actionErrorText("generate", "A run is not finished.", 409)).toContain("Nothing was started and nothing was spent.");
     expect(actionErrorText("redraw", "Nope", 409, 4)).toBe("Page 4 could not be drawn again. Nope. Try again in a moment.");
+    // trying again does not help a person who signed out, or who may not do this
+    expect(actionErrorText("resume", "Sign in first.", 401)).toBe("Drawing could not be resumed. Sign in first.");
+    expect(actionErrorText("cancel", "This manga belongs to someone else.", 403)).toBe("Drawing could not be stopped. This manga belongs to someone else.");
   });
 });
 

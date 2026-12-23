@@ -289,8 +289,8 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
   // the line of a stopped volume can name a time of day ("They come back today at 5:30 am")
   const line = volumeLine(book, useNow(30_000, state === "stopped"));
   const actions = actionsFor(book, savedPage);
-  // Keep private is for the book's owner, on a finished volume only
-  const keepPrivate = state === "finished" && bookView(book) !== "visitor";
+  // Keep private is for the book's owner, in every state of the volume
+  const keepPrivate = bookView(book) !== "visitor";
   const author = authorLine(book.author ?? "");
 
   // what a press said is about the volume that rests: once the shelf shows it drawing, "could not confirm" is over (also when the shelf knew first)

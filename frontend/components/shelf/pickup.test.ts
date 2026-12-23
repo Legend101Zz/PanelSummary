@@ -344,9 +344,10 @@ describe("resumeAndOpen (Resume drawing; the paid call is mocked here)", () => {
   });
 
   it("a real refusal keeps the server's sentence", async () => {
-    for (const status of [400, 403, 404, 409, 422]) {
+    for (const status of [400, 401, 403, 404, 409, 422]) {
       const said = await resumeAndOpen(CANCELLED, { resume: vi.fn().mockRejectedValue(new ApiError("Edition not found", status)), go: vi.fn() });
-      expect(said).toBe("Drawing could not be resumed. Edition not found. Try again in a moment.");
+      // signed out, or not allowed: trying again does not help
+      expect(said).toBe(`Drawing could not be resumed. Edition not found.${status === 401 || status === 403 ? "" : " Try again in a moment."}`);
     }
   });
 
