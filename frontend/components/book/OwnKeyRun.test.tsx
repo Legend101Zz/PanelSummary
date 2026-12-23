@@ -102,6 +102,12 @@ describe("while a manga is drawn on the person's own key", () => {
     expect(said(html)).toContain("Keep this tab open.");
     expect(said(html)).not.toContain("You can close this page");
   });
+  it("no number of pages at the same time: the server's is for its own key, and a call here can wait for a place", () => {
+    const at = (e: EditionDetail) => said(draw(createElement(RunPanel, { ...panelProps("drawing", e, { at: "here" }), pageConcurrency: 4 })));
+    expect(at(drawing)).toContain("This page updates itself, so you can leave it open.");
+    expect(at(drawing)).not.toMatch(/at the same time/);
+    expect(at(edition("drawing", [A, D, P], { lane: "free" }))).toContain("Four pages are drawn at the same time.");
+  });
   it("a manga on free pages has none of these words", () => {
     expect(said(panel("drawing", edition("drawing", [A, D, P], { lane: "free" })))).not.toMatch(/your key|MiniMax|your cost/i);
   });

@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import PositiveInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     relay_tab_wait_seconds: float = 8.0  # how long a call waits for a tab
     relay_ack_seconds: float = 5.0  # how long a tab may take to say that it has a call
     relay_silence_seconds: float = 300.0  # how long a tab may say nothing in the middle of one
+    relay_max_concurrency: PositiveInt = 4  # how many calls the worker takes at once on own keys: the number it is given itself
     cookie_secure: bool = True  # the session cookie is Secure; local development turns it off
     api_docs: bool = False  # serve /docs and /openapi.json
 

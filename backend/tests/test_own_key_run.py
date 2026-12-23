@@ -33,6 +33,7 @@ REPO = Path(__file__).resolve().parents[2]
 PAIR = "minimax-flash"
 OWN = {"lane": "own_key", "pair": PAIR}
 NOT_USABLE = "The answer could not be used."
+NOT_TAKEN = "The model did not take this request."
 NONE_USABLE = "The answers from MiniMax could not be used. Try again later."
 ONLY_OWN = "This manga is drawn with your own key, so it goes on with your own key."
 PART_BEFORE = "The part before was drawn with your own key, so this one needs your own key too."
@@ -550,7 +551,7 @@ def test_an_ordinary_failure_is_tried_again_and_told_plainly(tmp_path, monkeypat
     _run(tmp_path, monkeypatch, scenario)
 
 
-@pytest.mark.parametrize("code, words", [("OWN_KEY_BAD_ANSWER", NOT_USABLE), ("OWN_KEY_BAD_REQUEST", "Something went wrong on our side.")])
+@pytest.mark.parametrize("code, words", [("OWN_KEY_BAD_ANSWER", NOT_USABLE), ("OWN_KEY_BAD_REQUEST", NOT_TAKEN)])
 def test_what_the_worker_or_the_provider_turns_down_is_a_failed_try(tmp_path, monkeypatch, code, words):
     """The two codes of the worker for an own key that do not end the run: another try can go well."""
 
@@ -562,6 +563,29 @@ def test_what_the_worker_or_the_provider_turns_down_is_a_failed_try(tmp_path, mo
         assert (page.status, page.attempts, (await _edition(edition_id)).status) == ("accepted", 2, "complete")
         assert page.receipts[0]["error"] == {"code": code, "message": words}
         assert "what the browser said" not in await _everything_stored()
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("call, words", [((PAGE, 2), NOT_TAKEN), ((READING, None), f"{NOT_TAKEN} Try again later."), ((PLAN, None), f"{NOT_TAKEN} Try again later.")])
+def test_a_request_that_is_refused_twice_is_not_called_our_fault(tmp_path, monkeypatch, call, words):
+    """The provider says no with a 400, for the content of a book perhaps. Nobody knows here whose fault that is."""
+
+    async def scenario(api, worker, book_id, user):
+        def refused(answer):
+            return answer | {"state": "FAILED", "result": None, "error": {"code": "OWN_KEY_BAD_REQUEST", "message": "invalid params"}}
+
+        def first(answer):
+            worker.changes = {call: refused}
+            return refused(answer)
+
+        worker.changes = {call: first}
+        edition_id = await _press(api, book_id)
+        await _work()
+        view = await _view(api, edition_id)
+        told = view["pages"][1]["error"] if call[0] == PAGE else view["error"]
+        assert (told, view["provider_stop"], worker.asked.count(call)) == (words, None, 2)
+        assert "our side" not in await _everything_stored()
 
     _run(tmp_path, monkeypatch, scenario)
 
@@ -2001,3 +2025,55 @@ def test_the_site_s_day_knows_nothing_of_own_keys(tmp_path, monkeypatch):
         assert before["spent_usd"] == before["held_usd"] == before["runs"] == 0
 
     _run_views(tmp_path, monkeypatch, scenario)
+
+
+def test_a_manga_on_an_own_key_in_the_feed(tmp_path, monkeypatch):
+    """It comes with its page 1 and goes while it is private or hidden. When the account is deleted while it is drawn, it is kept
+    with no person, and shown to nobody."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.documents import GenerationJob, KeptBook, LibraryBook
+        from app.jobs.runner import execute
+        from app.main import app
+
+        async with api_client(app) as guest, api_client(app, token=await sign_in(await _the_owner())) as owner:
+
+            async def seen() -> tuple[bool, int]:
+                shown = [item["book_id"] for item in (await guest.get("/feed")).json()["items"]]
+                return book_id in shown, (await guest.get(f"/editions/{edition_id}/pages/1")).status_code
+
+            worker.waits = {(PAGE, 1), (PAGE, 2)}
+            edition_id = await _press(api, book_id)
+            task = asyncio.create_task(execute(await claim_next()))
+            for _ in range(1000):
+                if (PAGE, 1) in worker.asked:
+                    break
+                await asyncio.sleep(0.01)
+            assert await seen() == (False, 404)
+            worker.waits = {(PAGE, 2)}
+            for _ in range(1000):
+                if await _states(edition_id) == ["accepted", "drawing", "pending"] and (await seen())[0]:
+                    break
+                await asyncio.sleep(0.01)
+            assert await seen() == (True, 200)
+
+            for path, by, gone, back in (
+                (f"/books/{book_id}/visibility", api, {"visibility": "private"}, {"visibility": "public"}),
+                (f"/books/{book_id}/hidden", owner, {"hidden": True}, {"hidden": False}),
+            ):
+                assert (await by.post(path, json=gone)).status_code == 200
+                assert await seen() == (False, 404), path
+                assert (await by.post(path, json=back)).status_code == 200
+                assert await seen() == (True, 200), path
+
+            assert await _states(edition_id) == ["accepted", "drawing", "pending"]  # it was at work all the time
+            assert (await api.post("/auth/delete", json={"handle": user.handle})).status_code == 200
+            await asyncio.wait_for(task, 30)
+            edition = await _edition(edition_id)
+            assert (edition.started_by, edition.status, edition.pages_accepted) == (None, "cancelled", 1)
+            assert await LibraryBook.get(ObjectId(book_id)) is None and await KeptBook.find_all().count() == 1
+            assert await GenerationJob.find(GenerationJob.edition_id == edition_id).count() == 0
+            assert str(user.id) not in await _everything_stored()
+            assert await seen() == (False, 404)
+
+    _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1", JOB_LEASE_SECONDS="15")

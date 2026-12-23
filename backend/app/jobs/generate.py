@@ -19,7 +19,7 @@ import hashlib
 import json
 import logging
 import random
-from typing import Any, Callable, Optional
+from typing import Any, AsyncIterator, Callable, Optional
 
 from bson import ObjectId
 from pymongo.errors import PyMongoError
@@ -41,7 +41,7 @@ from app.documents import (
 from app.feed import enter_feed
 from app.free_pages import not_now
 from app.jobs.free_run import FreeRun, Ticket, Tickets, settle_run, words_of
-from app.jobs.own_key_run import OWN_KEY_STOPS, PAGES_AT_ONCE, UNUSABLE, OwnKeyRun
+from app.jobs.own_key_run import NOT_TAKEN, OWN_KEY_STOPS, PAGES_AT_ONCE, REFUSED, UNUSABLE, OwnKeyRun, places
 from app.jobs.runner import BookGone, JobCancelled, JobContext, ProviderStop, taken_by_another
 from app.scope import resolve_scope, scope_of
 from app.settings import get_settings
@@ -83,6 +83,8 @@ def failure_text(ctx: JobContext, error: Optional[dict[str, Any]]) -> str:
     """Why an attempt failed, for the events and the errors that its person reads. The provider's words can be about our
     account with it, so a member never gets them: they are in the receipts."""
     error = error or {}
+    if ctx.own is not None and error.get("code") == REFUSED:
+        return NOT_TAKEN
     if ctx.for_a_member and error.get("code") not in _ABOUT_THE_WORK:
         return _TOO_LONG if error.get("code") == "TIMEOUT" else "Something went wrong on our side."
     return error.get("message", "failed")
@@ -322,6 +324,34 @@ async def _wait_for_a_place(ctx: JobContext) -> None:
             pass
 
 
+async def _say_it_waits(ctx: JobContext, stage: str, run_id: str) -> None:
+    if not ctx.said_waiting:  # once for the job, however many of its calls wait and how long
+        ctx.said_waiting = True
+        logger.info("the worker is full; %s waits", run_id)
+        await ctx.event(stage, WAITING_FOR_A_PLACE)
+
+
+@contextlib.asynccontextmanager
+async def _a_place(ctx: JobContext, stage: str, page: Optional[int], run_id: str, halted: Callable[[], bool]) -> AsyncIterator[None]:
+    """For a call on a person's own key: its place at the worker, from before it goes out until it is over. The wait has no
+    limit, as the calls before it have theirs, and it looks for all that a call looks for before it is sent."""
+    if ctx.own is None:
+        yield
+        return
+    line, who = places(), ctx.own.user_id
+    turn = line.ask(who)
+    try:
+        while not turn.done():
+            await _may_send(ctx, stage, page)
+            if halted():
+                raise _NoMoreCalls()
+            await _say_it_waits(ctx, stage, run_id)
+            await asyncio.wait({turn}, timeout=BUSY_LOOK_SECONDS)
+        yield
+    finally:
+        line.give_back(who, turn)
+
+
 async def _call(
     ctx: JobContext,
     goal_type: str,
@@ -355,53 +385,51 @@ async def _call(
         return call.result() if ctx.own is None else ctx.own.checked(goal_type, call.result())
 
     try:
-        while True:
-            await _may_send(ctx, stage, page)
-            if halted():
-                raise _NoMoreCalls()
-            key = _way_to_the_key(ctx)
-            call = asyncio.create_task(run_goal(goal_type, run_id, payload, model=model, thinking=thinking, vision=vision, **key))
-            cancel_wait = asyncio.create_task(ctx.cancelled.wait())
-            done, _ = await asyncio.wait({call, cancel_wait}, return_when=asyncio.FIRST_COMPLETED)
-            if cancel_wait in done and call not in done:
-                await cancel_run(run_id)
-                # The worker answers a cancelled run with its trace (tokens already spent):
-                # return it so the caller records the receipt before stopping.
-                finished, _ = await asyncio.wait({call}, timeout=CANCEL_TRACE_WAIT_SECONDS)
-                if call in finished and call.exception() is None:
+        async with _a_place(ctx, stage, page, run_id, halted):
+            while True:
+                await _may_send(ctx, stage, page)
+                if halted():
+                    raise _NoMoreCalls()
+                key = _way_to_the_key(ctx)
+                call = asyncio.create_task(run_goal(goal_type, run_id, payload, model=model, thinking=thinking, vision=vision, **key))
+                cancel_wait = asyncio.create_task(ctx.cancelled.wait())
+                done, _ = await asyncio.wait({call, cancel_wait}, return_when=asyncio.FIRST_COMPLETED)
+                if cancel_wait in done and call not in done:
+                    await cancel_run(run_id)
+                    # The worker answers a cancelled run with its trace (tokens already spent):
+                    # return it so the caller records the receipt before stopping.
+                    finished, _ = await asyncio.wait({call}, timeout=CANCEL_TRACE_WAIT_SECONDS)
+                    if call in finished and call.exception() is None:
+                        return answer(call)
+                    call.cancel()
+                    if not (call in finished and isinstance(call.exception(), WorkerNotSent)):
+                        await lost()
+                    raise JobCancelled()
+                cancel_wait.cancel()
+                if not isinstance(call.exception(), WorkerNotSent):
+                    ctx.full_since = None  # it had a place
+                try:
                     return answer(call)
-                call.cancel()
-                if not (call in finished and isinstance(call.exception(), WorkerNotSent)):
+                except NoRelayRuns as error:
+                    logger.error("a run on a person's own key was not sent: %s", error)
+                    raise ctx.own.stop("OWN_KEY_CLOSED", stage, page) from None
+                except WorkerBusy:
+                    ctx.full_since = loop.time() if ctx.full_since is None else ctx.full_since
+                    if loop.time() - ctx.full_since >= BUSY_WAIT_LIMIT_SECONDS:
+                        raise
+                    await _say_it_waits(ctx, stage, run_id)
+                    await _wait_for_a_place(ctx)
+                except WorkerUnavailable as error:
+                    if not isinstance(error, WorkerNotSent):
+                        await lost()
+                    if not delays:
+                        raise
+                    delay = delays.pop(0)
+                    logger.warning("worker unavailable for %s (%s); retrying in %ss", run_id, error, delay)
+                    await asyncio.sleep(delay)
+                except Exception:  # an answer that cannot be read is none
                     await lost()
-                raise JobCancelled()
-            cancel_wait.cancel()
-            if not isinstance(call.exception(), WorkerNotSent):
-                ctx.full_since = None  # it had a place
-            try:
-                return answer(call)
-            except NoRelayRuns as error:
-                logger.error("a run on a person's own key was not sent: %s", error)
-                raise ctx.own.stop("OWN_KEY_CLOSED", stage, page) from None
-            except WorkerBusy:
-                ctx.full_since = loop.time() if ctx.full_since is None else ctx.full_since
-                if loop.time() - ctx.full_since >= BUSY_WAIT_LIMIT_SECONDS:
                     raise
-                if not ctx.said_waiting:  # once for the job, however many of its calls wait and how long
-                    ctx.said_waiting = True
-                    logger.info("the worker is full; %s waits", run_id)
-                    await ctx.event(stage, WAITING_FOR_A_PLACE)
-                await _wait_for_a_place(ctx)
-            except WorkerUnavailable as error:
-                if not isinstance(error, WorkerNotSent):
-                    await lost()
-                if not delays:
-                    raise
-                delay = delays.pop(0)
-                logger.warning("worker unavailable for %s (%s); retrying in %ss", run_id, error, delay)
-                await asyncio.sleep(delay)
-            except Exception:  # an answer that cannot be read is none
-                await lost()
-                raise
     except (JobCancelled, _NoMoreCalls, ProviderStop) as stopped:
         stopped.sent = sent
         raise
@@ -551,7 +579,10 @@ async def _artifact_stage(
     code = (outcome.error or {}).get("code")
     if ctx.own is not None and code in _ABOUT_THE_WORK:  # the person has paid for both, and it was no fault of ours
         raise await _the_end_of(ctx, ctx.own.stop(UNUSABLE, kind))
-    raise RuntimeError(f"{kind} failed after 2 attempts: {code if ctx.for_a_member else last_error}")
+    failed = RuntimeError(f"{kind} failed after 2 attempts: {code if ctx.for_a_member else last_error}")
+    if ctx.own is not None and code == REFUSED:
+        failed.told = f"{NOT_TAKEN} Try again later."  # and not that it was our fault
+    raise failed
 
 
 async def _record_policy(edition: Edition, settings: Any) -> dict[str, Any]:
@@ -803,6 +834,10 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                 breaker["gave_up"] = breaker["gave_up"] or isinstance(stopped, WorkerUnavailable)
                 await _give_back(ctx, page, sent=getattr(stopped, "sent", False), limit=settings.page_attempts)
                 raise
+            refused = _refused(ctx, outcome, last=page.attempts >= settings.page_attempts, stage="drawing", page=number)
+            first_refusal = refused is not None and breaker["stop"] is None
+            if first_refusal:  # before anything is awaited: another page may have the place of this call already
+                breaker["stop"] = refused
             page.receipts.append(await _count_call(ctx, edition, "MANGA_PAGE", run_id, outcome))
             if outcome.state == "SUCCEEDED" and outcome.result:
                 render = outcome.result["render"]
@@ -839,7 +874,6 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                 page.attempts = max(0, min(page.attempts, settings.page_attempts - 1))  # no answer about the page
                 await store()
                 raise JobCancelled()
-            refused = _refused(ctx, outcome, last=page.attempts >= settings.page_attempts, stage="drawing", page=number)
             if refused is not None:
                 # The provider refused, not the model: this is no model failure. The receipt is kept (D12),
                 # the page goes back to pending with its attempt given back, and the job stops.
@@ -848,8 +882,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                 page.error = None
                 page.updated_at = utcnow()
                 await store()
-                if breaker["stop"] is None:
-                    breaker["stop"] = refused
+                if first_refusal:
                     await ctx.event("drawing", f"Page {number}: {refused}")
                 return
             page.error = outcome.error or {"message": "failed"}

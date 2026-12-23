@@ -208,6 +208,36 @@ describe("what ends it", () => {
     expect([made.length, relay(s).state]).toEqual([1, "off"]);
   });
 
+  it.each([["own keys too", true], ["no own keys", false]])("the first one is back in another tab: this one asks when it is seen again, and knows their key again (the other has %s)", async (_, ownKey) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const s = await opened();
+    const now = async (over: Partial<MeState>) => {
+      s.again({ children: null }, [[MeContext, me(over)]]);
+      await s.settle();
+    };
+    await now({ user: { ...PERSON, id: "u2" }, ownKey });
+    vi.mocked(keyState).mockClear();
+    try {
+      path.now = "/settings"; // the other one goes to another screen, and comes back to the tab: neither looks into the key store
+      s.draw();
+      await s.settle();
+      ring("focus");
+      await s.settle();
+      expect([refresh.mock.calls.length, vi.mocked(keyState).mock.calls.length, relay(s).key.saved]).toEqual([1, 0, null]);
+      await now({ ownKeyRun: RUN });
+      expect(relay(s)).toMatchObject({ someoneElse: false, key: { saved: true } });
+      expect(vi.mocked(keyState).mock.calls.every(([id]) => id === "u1")).toBe(true);
+      expect(made).toHaveLength(2); // and their run goes on here
+      vi.setSystemTime(Date.now() + 60_000);
+      vi.mocked(keyState).mockClear();
+      ring("focus");
+      await s.settle();
+      expect([refresh.mock.calls.length, vi.mocked(keyState).mock.calls.length]).toEqual([1, 1]); // as before: a look, and no question
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("not an answer that did not come", async () => {
     const s = await opened();
     s.again({ children: null }, [[MeContext, me({ status: "offline", user: null, ownKeyRun: undefined })]]);

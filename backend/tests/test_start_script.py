@@ -101,5 +101,13 @@ def test_the_real_worker_gets_the_number_of_runs_on_own_keys():
     text = START.read_text(encoding="utf-8")
     start = text.index('start_service worker "agent-worker/src/index.ts"')
     command = text[start : text.index("\nfi", start)]
-    assert 'RELAY_MAX_CONCURRENCY="${RELAY_MAX_CONCURRENCY:-4}"' in command
-    assert text.count("RELAY_MAX_CONCURRENCY=") == 1  # the replay has no such runs
+    same = 'RELAY_MAX_CONCURRENCY="${RELAY_MAX_CONCURRENCY:-4}"'
+    assert same in command
+    # and the runner the same number, which shares the places out; the replay has no such runs
+    assert text.count("RELAY_MAX_CONCURRENCY=") == text.count(same) == 2
+
+
+@needs_zsh
+@pytest.mark.parametrize("given, passed", [({}, "4"), ({"RELAY_MAX_CONCURRENCY": ""}, "4"), ({"RELAY_MAX_CONCURRENCY": "2"}, "2")])
+def test_the_runner_gets_the_number_of_runs_on_own_keys_too(given, passed):
+    assert f"RELAY_MAX_CONCURRENCY={passed}" in _api_env(**given)["both"]

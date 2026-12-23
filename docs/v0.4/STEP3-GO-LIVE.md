@@ -26,8 +26,12 @@ Find these before you start and write them down for yourself. Not in this file.
 |---|---|---|
 | `<api service>`, `<runner service>`, `<worker service>` | The three background services: the API, the job runner, the agent worker | `systemctl list-units --type=service` |
 | `<env file>` | The settings file of a service. **The API and the runner may have two different files.** | `systemctl cat <api service>`, then the same for the runner: the line `EnvironmentFile=` |
+| `<screens service>` | What runs the screens (`next start`) | the same list. LOOK: it can be another program, such as pm2 |
 | `<service user>`, `<service python>` | As in step 2 | the lines `User=` and `ExecStart=` in the same output |
-| `<new backend folder>` | The folder `backend` of the new release on the server | step 6, item 1 |
+| `<old release folder>` | The folder with the code that runs now | the line `WorkingDirectory=` of the API names its folder `backend` |
+| `<new release folder>` | A folder that does not exist yet, beside the old one | you make it in step 6, item 1 |
+| `<new backend folder>` | The folder `backend` in it | |
+| `<new python>` | `<new backend folder>/.venv/bin/python` | step 6, item 1 makes it |
 | `<storage folder>` | The value of `STORAGE_DIR`. It holds `pdfs` and `cache` | in the `<env file>`. If it is not there: the folder `storage` beside the `backend` that runs now |
 | `<backup folder>` | A new folder on a disk with room, that only you can read (`chmod 700`) | you make it |
 | `<nightly backups>` | The folder that the nightly backups go to | the script that makes them: `systemctl list-timers`, or `sudo crontab -l` |
@@ -43,7 +47,7 @@ does not, and own keys stay closed. Everything else works. Tell the person who k
 ```sh
 sudo systemd-run --pipe --wait --collect \
   -p EnvironmentFile=<env file> -p User=<service user> -p WorkingDirectory=<new backend folder> \
-  <service python> -m app.migrate <one word>
+  <new python> -m app.migrate <one word>
 ```
 
 Use the API's `<env file>`. Without it, the program may read another database.
@@ -53,9 +57,9 @@ answer with the service's `DB_NAME`. Any other name is the wrong database.
 
 ## The settings
 
-All but `RELAY_URL` have a default in the code. Write `MAKING`, `FREE_DAILY_USD` and `OWN_KEY` into the files of the API and the
-runner, `RELAY_URL` and `RELAY_MAX_CONCURRENCY` into the one of the worker (step 7), and another one only if you want another
-number. A setting is read once, when a service starts. After a change, restart the services in the third column.
+All but `RELAY_URL` have a default in the code. Write `MAKING`, `FREE_DAILY_USD`, `OWN_KEY` and `RELAY_MAX_CONCURRENCY` into the files
+of the API and the runner, `RELAY_URL` and `RELAY_MAX_CONCURRENCY` into the one of the worker (step 7), and another one only if you
+want another number. A setting is read once, when a service starts. After a change, restart the services in the third column.
 
 | Setting | Default | Who reads it | What it does |
 |---|---|---|---|
@@ -70,10 +74,13 @@ number. A setting is read once, when a service starts. After a change, restart t
 | `OWN_KEY` | `off` | **API and runner** | Who may draw with a model key of their own. `off`: nobody. `owner`: the owner of the site. `open`: every signed-in person, as long as `MAKING` is `open` too. |
 | `OWN_KEY_STARTS_PER_DAY` | `10` | API | How often a person may start or go on with a manga on their own key in a day. The owner has no limit. |
 | `RELAY_URL` | none | **agent worker only** | Where the worker sends the calls for a person's own key: the API's own address on this server, **never through nginx**. Without it the worker takes no such work. |
-| `RELAY_MAX_CONCURRENCY` | `4` | **agent worker only** | How many of these calls run at once, beside the 4 above. Each needs memory (step 1). **Begin with 2.** |
+| `RELAY_MAX_CONCURRENCY` | `4` | **runner and agent worker** | How many of these calls run at once, beside the 4 above. Each needs memory (step 1). **Begin with 2.** |
 
 **`MAKING`, `FREE_DAILY_USD`, `FREE_PAGES_PER_ACCOUNT` and `OWN_KEY` must be the same in the API and in the runner.** If only the
 API is open, people start manga that nobody draws. If only the runner is open, it goes on spending while the site says "closed".
+
+**`RELAY_MAX_CONCURRENCY` must be the same in the runner and in the worker.** The runner shares the places out in turn when two manga on own
+keys are drawn at once. With a higher number in the runner, one of the two could get none and stop after half an hour. With a lower one, places stay empty.
 
 The runner has fixed places: 2 for the owner's manga, 2 for reading PDFs, 2 for manga on a person's own key, 1 for free manga. A
 free manga starts only when the owner has none waiting or at work. The places are counted in one runner, so run **one** runner.
@@ -153,7 +160,7 @@ The first command prints a line for every word, also when nobody has set it. The
 **Memory.** Each call on a person's own key is a process of its own. The worker takes about 0.6 GB, and 0.5 to 0.6 GB for each of
 these: 1.6 to 1.8 GB with `RELAY_MAX_CONCURRENCY=2`, 2.6 to 3 GB with 4. A process that takes more than about 1 GB is ended; when
 somebody tries to fill the memory on purpose, it can be 4.5 GB with 4 for a moment. (Measured on a Mac, not on Linux.) Is less
-than 3 GB available? Then write `RELAY_MAX_CONCURRENCY=1` in step 7, or leave own keys closed.
+than 3 GB available? Then write `RELAY_MAX_CONCURRENCY=1` in step 7, in each file, or leave own keys closed.
 
 **Undo** Nothing has changed.
 
@@ -366,10 +373,12 @@ Good to know: the folder `<storage folder>/cache` holds only page pictures. It m
 # Part 2: The release
 
 Steps 5 to 9 belong to one sitting. Plan two to three hours. From step 5 to the end of step 8 nobody adds a book or starts a manga (only
-the owner could).
+the owner could). The site is away once, for about 5 minutes, in item 3 of step 8. All that takes long is done before that, while the old
+release runs.
 
 **Before you begin:** look at the date of the Privacy page in the new release. It is `PRIVACY_UPDATED` in `frontend/lib/words.ts`. It must be
-today. If it is not, have it changed first: the screens are built with it.
+today. If it is not, have it changed first, there and in `frontend/components/privacy/PrivacyScreen.test.tsx`, which checks it: the screens
+are built with it.
 
 ## Step 5: Back up the database and the PDF files
 
@@ -409,16 +418,50 @@ The database first, then the files. The other way round, a book could be in the 
 **Undo** Nothing has changed. Keep the backup until two weeks after step 8, also when step 13 comes later: the Privacy page names that time. Then
 delete it: it holds secrets and people's data.
 
-## Step 6: Count what stands in the way
+## Step 6: Make the new release ready, and count what stands in the way
 
-The new release allows one open manga for each book. If the database holds two, neither the API nor the runner starts.
-So count **before** the new release starts.
+The new release is built in a folder of its own while the old one runs. Nobody notices it, and the old folder stays whole for going back.
+
+It allows one open manga for each book. If the database holds two, neither the API nor the runner starts. So count **before** it starts.
 
 **Do**
 
-1. Put the code of the new release on the server **in a folder of its own, beside the one that runs**. Do not copy it over the running
-   one: if a service restarted by itself, it would start the new code too early. Start nothing from it. Its folder `backend` is the
-   `<new backend folder>`. The `<service python>` of the running release is good enough for the commands of this step.
+1. Make the new release ready. Work as the user that the old folder belongs to (`ls -ld <old release folder>`), so that the services can read the
+   new one too. It takes about 1 GB of disk, and the build up to 2 GB of memory for about a minute.
+   1. Put its code into the `<new release folder>`. **The folder must be new and empty before that, or a fresh `git clone`.** Never copy the code
+      over the folder that runs, or over any older one. A service that restarts by itself would start the new code too early, and files that the new
+      release does not have any more would stay: the build then ends with "You cannot have two parallel pages that resolve to the same path".
+   2. LOOK: what do the services and nginx take from the old folder?
+
+      ```sh
+      systemctl cat <api service> <runner service> <worker service> <screens service> | grep -n "<old release folder>"
+      sudo nginx -T 2>/dev/null | grep -n "<old release folder>"
+      sudo find <old release folder> -maxdepth 2 -name ".env*"
+      ```
+
+      Keep the output: step 8 needs it.
+      - A file `.env` in the old `backend`: the services read it today, and in the new folder they would not. Write its lines into the `<env file>` now, for the
+        API and for the runner, but none whose name is there already, and never `MINIMAX_API_KEY`: only the worker has that. The release that runs does not mind.
+      - The `<storage folder>` lies in the old folder: then the old folder must never be deleted.
+   3. Install its packages and build its screens. The Python packages go into an environment of their own, **never into the one of the running release**.
+      `<the address of the API>` is the value that the site is always built with: `/api`, or `https://<the live site>/api`.
+
+      ```sh
+      cd <new release folder> && pnpm install --frozen-lockfile; echo "ended with $?"
+      <service python> -m venv <new backend folder>/.venv; echo "ended with $?"
+      <new python> -m pip install -r <new backend folder>/requirements.txt; echo "ended with $?"
+      cd <new release folder>/frontend && npm ci && NEXT_PUBLIC_API_URL=<the address of the API> npm run build; echo "ended with $?"
+      ```
+
+      Go on only when each of the four says `ended with 0`.
+   4. Try the screens on a port that nothing uses:
+
+      ```sh
+      cd <new release folder>/frontend && npx next start -p 3999 -H 127.0.0.1
+      ```
+
+      In a second window, `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3999/feed` says `200`. Then end the first one with Ctrl-C. Start no
+      service from the new folder yet.
 2. Look whether the program sees the live site: run the command with the word `leftovers`. It only reads.
 3. Count: run the command with the word `step3`. Without a second word it only reads.
 4. **Only the first time. After a going back, skip this item and its line under "Check"**: members own books by then, and that is
@@ -460,9 +503,12 @@ So count **before** the new release starts.
 
 **If not**
 
+- `ensurepip is not available`: install the system's package for it (on Debian and Ubuntu `python3.12-venv`, with the number that
+  `<service python> --version` says), and make the environment again.
+- The screens answer `500` on the spare port: they were built with a wrong `<the address of the API>`. The build does not notice that. Build them again.
 - `books: 0`: it is the wrong database, and the zeros of `step3` mean nothing. Look at the `<env file>` in the command.
 - `There is no folder ...`, or `pdf_files: 0`: `STORAGE_DIR` is not in the `<env file>`, or names another folder. The default is the folder `storage` beside `backend`, so a release
-  in a new folder would not find its PDFs. Write the full path of the live `<storage folder>` into the file, for the API **and** the
+  in a new folder would not find its PDFs. Write the full path of the live `<storage folder>` into the `<env file>`, for the API **and** the
   runner. Then run it again.
 - One of the first two counts of `step3` is not 0. The lines above the counts name the books, the editions (one edition is one manga) and the jobs. Then:
   1. In the site as it runs now, the owner opens each named book and stops the manga that is not wanted. One may stay.
@@ -483,19 +529,20 @@ So count **before** the new release starts.
   the books did not move. Do "Changing a setting later" in `STEP2-GO-LIVE.md` first. **Never do that after a going back**: it could give
   members' books to the owner.
 
-**Undo** Nothing to undo. A manga that was stopped keeps its pages.
+**Undo** Delete the `<new release folder>`, if you do not go on. A manga that was stopped keeps its pages.
 
 ## Step 7: Write the settings, with making and own keys closed
 
 **Do**
 
-1. Write these three lines into the `<env file>` of the API **and** into the one of the runner. If both read the same file, write them
+1. Write these four lines into the `<env file>` of the API **and** into the one of the runner. If both read the same file, write them
    once.
 
    ```
    MAKING=owner
    FREE_DAILY_USD=10
    OWN_KEY=off
+   RELAY_MAX_CONCURRENCY=2
    ```
 
 2. Write these two lines into the settings file of the agent worker (`systemctl cat <worker service>` names it):
@@ -505,13 +552,14 @@ So count **before** the new release starts.
    RELAY_MAX_CONCURRENCY=2
    ```
 
-   It is the API's own address on this server, with its port, and never the site's address: nginx answers 404 there.
+   The first is the API's own address on this server, with its port, and never the site's address: nginx answers 404 there. The second is the
+   same number as in item 1.
 
 If a deploy script writes these files, change the script too.
 
 **Check**
 
-- For the files of the API and the runner: `sudo grep -cE '^(MAKING|FREE_DAILY_USD|OWN_KEY)=' <env file>` says `3`.
+- For the files of the API and the runner: `sudo grep -cE '^(MAKING|FREE_DAILY_USD|OWN_KEY|RELAY_MAX_CONCURRENCY)=' <env file>` says `4`.
 - For the file of the worker: `sudo grep -cE '^(RELAY_URL|RELAY_MAX_CONCURRENCY)=' <the worker's file>` says `2`.
 
 **If not** A higher number: a line is there twice. Take one out.
@@ -530,26 +578,47 @@ below. Without it guests find none of the old manga until the new runner has sta
 1. In mongosh, `db.generation_jobs.countDocuments({ status: { $in: ["queued", "running"] } })` says `0`. If not, wait until the manga is done.
 2. Put the old manga in the feed, **while the old release still runs**: the command of step 6, with two words at the end: `step3 --apply`. It
    prints the five numbers of step 6 again. The old release does not know the feed, so nothing changes for anybody yet.
-3. Deploy the way the site is always deployed. This is the order that matters:
+3. Switch over to the new folder. **The site is away from the stop of the API until it answers again.** Count on about 5 minutes: the stop can take 60
+   seconds, the start takes a few, and the rest is your typing. So have the lines of the second and the third point below ready in a text file. If a script
+   deploys the site, do not use it today: it would build or copy in the folder that runs. This is the order:
    1. Stop the runner, then the API. The API can take 60 seconds to stop.
-   2. Put the new code in place. Install the Python packages again (`backend/requirements.txt` has changed). Build the screens.
-   3. **The start command of the API is a new one.** `sudo systemctl edit <api service>`, and add these two lines under the ones of step 2. The first
-      one takes the old command away:
+   2. **Point the services at the new folder.** `sudo systemctl edit <runner service>`, and add these lines under the ones of step 2. The first `ExecStart=`
+      takes the old command away:
 
       ```ini
+      WorkingDirectory=<new backend folder>
       ExecStart=
-      ExecStart=<service python> -m app.serve --host 127.0.0.1 --port <port of the API>
+      ExecStart=<new python> -m app.runner
       ```
 
-      The folder (`WorkingDirectory=`), the user and the settings stay. The new command knows `--host`, `--port` and `--log-level`, nothing else. Leave out
+      The same for `<worker service>` and `<screens service>`: keep the command that each has now, and put the new folder in the place of the old one, in every line that
+      step 6 showed. The screens have no lines of step 2: begin there with `[Service]`. An `EnvironmentFile=` stays as it is. If the services name a link, such as
+      `current`, that points at the old folder, set the link to the new one instead. If nginx showed a line, change that too, `sudo nginx -t`, and reload.
+   3. **The start command of the API is a new one.** `sudo systemctl edit <api service>`, and add these lines under the ones of step 2:
+
+      ```ini
+      WorkingDirectory=<new backend folder>
+      ExecStart=
+      ExecStart=<new python> -m app.serve --host 127.0.0.1 --port <port of the API>
+      ```
+
+      The user and the settings stay. The new command knows `--host`, `--port` and `--log-level`, nothing else. Leave out
       `--workers` and everything with `--ws-`. If the old command had `--forwarded-allow-ips`, write its value as `FORWARDED_ALLOW_IPS=` into the
       `<env file>` of the API. The variables `UVICORN_...` are not read any more. With any other option, ask the person who knows the code first.
-   4. Restart the agent worker (it still runs), then start the API. Wait until `/api/health` says ok. The first time
+   4. Look before you start anything. Each `WorkingDirectory=` lies in the new folder (or names the link), and the old folder is nowhere:
+
+      ```sh
+      systemctl show <api service> <runner service> <worker service> <screens service> -p Id -p WorkingDirectory -p ExecStart
+      ```
+
+   5. Restart the agent worker (it still runs), then start the API. Wait until `/api/health` says ok. The first time
       it takes 1 or 2 seconds longer: the API builds two new indexes (`feed_order` and `drawn_pages`) before it answers.
-   5. Start the runner. Restart the screens (they still run, too).
-   6. If step 1 found a line with `content-security-policy` in nginx: take it out now, `sudo nginx -t`, and reload.
+   6. Start the runner. Restart the screens (they still run, too). The site is back.
+   7. If step 1 found a line with `content-security-policy` in nginx: take it out now, `sudo nginx -t`, and reload.
 4. The same command once more, with `step3 --apply`: for a manga that the old release drew after item 2. (The new runner does the same
    at each start. So this is only to be sure.)
+
+Leave the old folder as it is: going back needs it whole. If a script deploys the site, change it to the new folder before its next run.
 
 **Check**
 
@@ -558,6 +627,14 @@ below. Without it guests find none of the old manga until the new runner has sta
 
   ```sh
   curl -s -o /dev/null -w '%{http_code}\n' https://<the live site>/feed
+  ```
+
+- **All four run in the new folder.** Each line ends in a path in the `<new release folder>`:
+
+  ```sh
+  for s in <api service> <runner service> <worker service> <screens service>; do
+    echo "$s $(sudo readlink /proc/$(systemctl show -p MainPID --value $s)/cwd)"
+  done
   ```
 
 - **The API runs with the new command.** The line holds `-m app.serve`:
@@ -570,16 +647,17 @@ below. Without it guests find none of the old manga until the new runner has sta
   the old release drew something meanwhile.
 - In a private window, `/api/auth/me` holds `"making":"owner"`.
 - The log of the runner (`sudo journalctl -u <runner service> -n 50`) has a line `job runner ... started`.
-- **Both services have the settings.** This prints three lines for each service, `MAKING=owner`, `FREE_DAILY_USD=10` and `OWN_KEY=off`:
+- **Both services have the settings.** This prints four lines for each service, `MAKING=owner`, `FREE_DAILY_USD=10`, `OWN_KEY=off` and
+  `RELAY_MAX_CONCURRENCY=2`:
 
   ```sh
   for s in <api service> <runner service>; do
     echo "$s"
-    sudo cat /proc/$(systemctl show -p MainPID --value $s)/environ | tr '\0' '\n' | grep -E '^(MAKING|FREE_DAILY_USD|OWN_KEY)='
+    sudo cat /proc/$(systemctl show -p MainPID --value $s)/environ | tr '\0' '\n' | grep -E '^(MAKING|FREE_DAILY_USD|OWN_KEY|RELAY_MAX_CONCURRENCY)='
   done
   ```
 
-- **The worker has its settings.** This prints the two lines of step 7. If it prints `AGENT_MAX_CONCURRENCY` too, that must be 4: so many calls run at
+- **The worker has its settings.** This prints the two lines of step 7, with the same `RELAY_MAX_CONCURRENCY` as the runner's. If it prints `AGENT_MAX_CONCURRENCY` too, that must be 4: so many calls run at
   once on the site's key. (Without the line it is 4 as well.) Up to 2 more run on people's own keys, and cost the site nothing.
 
   ```sh
@@ -597,11 +675,11 @@ below. Without it guests find none of the old manga until the new runner has sta
 - The API or the runner does not start, and its log says `The database holds rows that a new unique index does not allow`: go back to
   step 6: run `step3`, and do what "If not" says there, by hand.
 - The command says `Nothing was written. Both of these must be 0 first`: step 6 again, "If not". Do not deploy before it is right.
-- The log says `No module named 'python_multipart'`: the Python packages were not installed again (item 2 of the order above).
-- `/api/health` says ok, but every page answers `500`: the screens were built with a wrong `NEXT_PUBLIC_API_URL`. The build does not notice that. Put the
-  value right and build the screens again.
+- The log says `No module named 'python_multipart'`: the service runs with the old Python, not with `<new python>` (items 2 and 3 of the order above).
+- `/api/health` says ok, but every page answers `500`: the screens were built with a wrong `NEXT_PUBLIC_API_URL`, and the try of step 6 was left out. Put the
+  value right, build the screens again in the new folder, and restart them.
 - The log of the API says `unrecognized arguments`: an option of the old command is still in the new one (item 3 of the order above).
-- The line of the start command holds `uvicorn` or `app.main:app` and no `app.serve`: the two lines of item 3 are not used. The site works like that,
+- The line of the start command holds `uvicorn` or `app.main:app` and no `app.serve`: the lines of item 3 of the order are not used. The site works like that,
   but own keys stay closed.
 - The log of the worker says `RELAY_URL is not set to an address on this machine`: the line is missing, or its address does not begin with
   `http://127.0.0.1:`.
@@ -903,8 +981,15 @@ Only when all of these are true:
 - The second Google account can open `/upload` and add a PDF there. In its Settings, "Model and key", it can choose between the free pages and "My own key".
 - In the evening, and each day of the first week, the owner looks at `/api/status`: `free_today` shows what was spent, what is set aside, the limit
   and how many manga there were. Compare it with MiniMax once a week. Manga on own keys are not in it.
-- In the first week, look once a day at the worker's memory: `systemctl status <worker service>` has a line `Memory:`. If there is room and people wait
-  ("Waiting for a free place to draw."), `RELAY_MAX_CONCURRENCY=4` in the worker's file gives them more places. For the memory see step 1.
+- In the first week, look once a day at the worker's memory: `systemctl status <worker service>` has a line `Memory:`. This counts the manga on own
+  keys that had to wait for a place, because another one was drawn at the same time:
+
+  ```sh
+  sudo journalctl -u <runner service> --since "1 day ago" | grep "the worker is full" | grep -c minimax
+  ```
+
+  If there are many, and there is room (step 1, "Memory"): `RELAY_MAX_CONCURRENCY=4` in the files of the runner **and** of the worker. Then stop the runner, restart the
+  worker, and start the runner, best when nothing is being drawn ("Close at once" says why).
 
 **If not** Close at once (next chapter), then look for the cause.
 
@@ -931,9 +1016,22 @@ open again, its person presses "Keep drawing". The key stays in their browser un
 **Own keys only.** `OWN_KEY=off` in both files (and in the deploy script), and a restart in the same order. Free manga go on. `MAKING=owner` alone does **not** do this: nobody could
 start a manga on their own key any more, but those that wait or are at work would be drawn to their end.
 
+**If a person's key may have got out** (somebody sees calls at MiniMax that they did not make, or you find a key where none may be): first `OWN_KEY=off`, as above. **This
+takes no key out of a browser, and it does not end a key. Only its person can end it: tell everybody who has drawn with a key of their own to delete it at MiniMax**, and
+to make a new one there. Their addresses, in mongosh:
+
+```js
+db.users.find({ _id: { $in: db.generation_jobs.distinct("started_by", { lane: "own_key" }).filter(Boolean).map(id => ObjectId(id)) } }, { email: 1 }).toArray()
+```
+
+Somebody who has removed their book since is not in this list: when in doubt, write to everybody. Tell the person who knows the code, too. Own keys stay closed until
+they have found out how it happened.
+
 **When you restart a service while people draw with their own keys** (a deploy, a change of a setting), it is they who pay for what is cut off. The API: their tabs come
 back after 1 to 8 seconds; if the restart takes longer, their manga pause and "Keep drawing" goes on. The runner: a page that was being drawn is asked for
-again, and its person can pay for it twice. The worker: it lets the calls at work end first, for up to 15 minutes (step 2).
+again, and its person can pay for it twice. The worker: it lets the calls at work end first, for up to 15 minutes (step 2). Meanwhile it takes no new
+ones, and after two minutes without it the other manga at work fail, the free ones too. **So restart the worker when nothing is being drawn. Or stop the runner,
+restart the worker, start the runner.**
 
 **The small stop.** `FREE_DAILY_USD=0` in both files (and in the deploy script), and a restart in the same order. People can still add books, but nobody gets a free
 page: the site says "Free pages are used up for today." A free manga that was being drawn ends with that sentence and keeps its pages. It
@@ -945,6 +1043,15 @@ If you cannot change the settings file, stop the runner. The second line keeps i
 sudo systemctl stop <runner service>
 sudo systemctl disable <runner service>
 ```
+
+Then **at once**, in mongosh:
+
+```js
+db.generation_jobs.updateMany({ lane: "own_key", status: { $in: ["queued", "running"] } }, { $set: { cancel_requested: true } })
+```
+
+Without this line, what is under way on a person's own key (a page, the plan, the reading of the book) goes on without the runner for up to 12 minutes, on that
+person's money. With it, the calls under way are cut off within 5 seconds, and no new one goes out.
 
 Nothing is drawn any more, for the owner either. A deploy would start the runner again, so do not deploy. Later, **first** write
 `MAKING=owner` and `OWN_KEY=off` into both files. Then:
@@ -1001,13 +1108,32 @@ So keep this order:
    The last line must say `0`. **What this cannot do:** the maker of a hidden manga can make it public again in the release before, or remove it and
    add the PDF again. Look at the public shelf once a day, with your list. `hidden_for_going_back` is a note in each of these books, so that you find them again. Both releases leave it
    alone. A person still sees their own books of these, and the site owner sees them all. Nobody else does.
-7. Deploy the release before, with its own Python packages, the server and the screens together. **Put the old start command back first**: `sudo systemctl edit <api service>`,
-   and take out the two `ExecStart` lines of step 8. The release before does not know `app.serve` and would not start. Restart the worker, start the API, then the runner.
-   The settings, the proxy and the service lines of steps 2, 3 and 7 may stay.
-8. Check `/api/health`, the public shelf (none of the books of item 6 is on it), and one manga.
+7. **Take people's keys out of their browsers.** Skip this if own keys were never open. The release before has no button that removes a key, and there a key stays in the
+   browser when its person signs out: on a shared computer, too. Our Privacy page has promised otherwise. So nginx tells each browser to clear what this site keeps in
+   it. In the site file, in the block for the pages (`location /`):
+
+   ```nginx
+       add_header Clear-Site-Data '"storage"' always;
+   ```
+
+   **One `add_header` line in a block switches off all that come from outside it.** If this block had none of its own, copy those of the `server { }` block (if that has
+   none either, those of `http { }` in nginx's main file) into it as well. `sudo nginx -t`, and reload.
+   - The key is gone at the person's next visit. So is all else that the site keeps in the browser: the choice of light or dark, the place in each manga, how the
+     reader opens. As long as the line is there, they are forgotten again at every page. People stay signed in. (Tried with nginx and Chrome. A very old browser does not know the line.)
+   - It does not reach a browser that does not come back. So tell the people who have drawn with a key of their own to delete it at MiniMax, if they don't use it
+     for anything else ("Close at once" has the line for their addresses).
+   - The line must go out again when the new release comes back: with it, no browser could keep a key.
+8. The release before is still in the `<old release folder>`, with its Python packages and its screens: nothing has to be built or installed. **Point all four services
+   back at it**: `sudo systemctl edit` for each, and take out the lines of step 8 (`WorkingDirectory=` and both `ExecStart=`), or set the link back. The release before does not
+   know `app.serve` and would not start with it. In `systemctl show` (item 4 of the order in step 8) each `WorkingDirectory=` lies in the old folder again, and the new one is nowhere. Then restart the worker, start
+   the API, then the runner, and restart the screens. The settings, the proxy and the service lines of steps 2, 3 and 7 may stay. If you took a line with
+   `content-security-policy` out of nginx in step 8, put it back: these pages bring none.
+9. Check `/api/health`, the public shelf (none of the books of item 6 is on it), and one manga. After item 7, `curl -sI https://<the live site>/shelf` shows
+   `Clear-Site-Data: "storage"`, and every other header that it showed before.
 
 The owner's own public books whose first page was never drawn are on the public shelf again, as they were before step 8. The feed, the saves and the
-reports are gone from the screens. They stay in the database.
+reports are gone from the screens. They stay in the database. What was set aside for a free manga that was cut off (about $0.40) stays set aside, too, until
+its person goes on with it or stops it in the new release.
 
 **Once a week, as long as the release before runs,** delete the saves and the reports of the accounts and the books that are gone. The release before
 does not know them, so it leaves them behind, and the Privacy page of the new release has promised that they go too. In mongosh:
@@ -1060,7 +1186,7 @@ sudo journalctl -u <api service> --since "<day of the backup>" | grep -E 'accoun
 ```sh
 sudo systemd-run --pipe --wait --collect \
   -p EnvironmentFile=<env file> -p User=<service user> -p WorkingDirectory=<new backend folder> \
-  <service python> - <id> <id> <<'EOF'
+  <new python> - <id> <id> <<'EOF'
 import asyncio, sys
 from app import deletion
 from app.db import init_db
@@ -1091,11 +1217,13 @@ db.library_books.updateOne({ _id: ObjectId("<its id>") }, { $set: { visibility: 
 
 The free pages that people have used since the backup are forgotten: they get them once more.
 
-**To go forward again later**, start at step 5 (own keys begin with `off` again, and step 12 comes before they open), with three differences:
+**To go forward again later**, start at step 5 (own keys begin with `off` again, and step 12 comes before they open), with five differences:
 
+- **Step 6, item 1:** for the same release the `<new release folder>` is still ready. For a newer one, make another new folder.
 - **Step 6: skip item 4.** Members own books now. What "If not" says about it could give their books to the owner.
 - Right before item 2 of step 8, run the three lines of "Once a week" above a last time, **while the new release does not run**.
-
+- **In item 3 of step 8, before you restart the screens:** take the line with `Clear-Site-Data` out of nginx, with the ones that you copied beside it, `sudo nginx -t`, and reload. Then
+  the `curl` line of item 9 above shows no `Clear-Site-Data`.
 - After step 8, when the new release runs, make the books of item 6 above public again. In mongosh:
 
   ```js

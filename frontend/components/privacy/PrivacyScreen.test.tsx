@@ -97,7 +97,7 @@ describe("the Privacy page says what stays after an account is deleted", () => {
 
   it("does not say the Google id is only used to sign in and to know whose books are whose: the codes of the free pages and of a day's starts are made from it", () => {
     expect(section("google")[1]).toContain(
-      "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and to count your free pages and the manga you start in a day, so that deleting an account does not start these counts again.",
+      "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and to count your free pages and the manga you start in a day, so that deleting an account does not start these counts again. We may also write to your email address if your account, your books or a model key of yours could be in danger, and for nothing else.",
     );
   });
 
@@ -163,7 +163,7 @@ describe("the Privacy page says what stays after an account is deleted", () => {
     expect(section("own-key")).toEqual([
       "When the site lets you draw with a MiniMax key of your own, you add it in Settings. The key is kept only in this browser, for your account. It is never sent to our server, so it is not in our database, logs or backups. Our server learns that an open tab has a key, for which model and, while a manga draws with it, what MiniMax answers.",
       "When you press Test key, your browser sends MiniMax the key and one short question, \"Say hello.\", and nothing of a book. When a manga draws with your key, our server sends the text and pictures of each step to your open tab, and your browser sends them to MiniMax with your key. The answers come back to our server the same way. Your browser talks to MiniMax directly only for these two. MiniMax sees them as calls from your own account. It also sees your IP address, the name of your browser and that the call comes from this site.",
-      "Of a manga that draws with your key we keep the same as of any other: the reading notes, the plan, the pages and the record of its drawing. That record says for each step which model was used, how many requests it took, how much went out and came back (in tokens), what that cost you at the least and, when a step failed, the end of the answer. It never has the key.",
+      "Of a manga that draws with your key we keep the same as of any other: the reading notes, the plan, the pages and the record of its drawing. That record says for each step which model was used, how many requests it took, how much went out and came back (in tokens) and what that cost you at the least. It never has the key.",
       "The key is removed from this browser when you press \"Remove key from this browser\" in Settings, when you sign out in it, and when you delete your account in it. Each of these removes every model key that this site keeps in the browser. When your sign-in runs out by itself, the key stays. If a key can't be removed, the site tells you. The browser may keep old data in files of its own for a while: to end a key for certain, delete it at MiniMax.",
       "No script from another address runs on our pages. But a browser extension that can read pages can read what you type into them, and so a key too.",
     ]);

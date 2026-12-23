@@ -315,7 +315,7 @@ async def _execute(job: GenerationJob) -> None:
             text = f": {error}" if isinstance(error, (RuntimeError, PyMongoError)) else ""
             where = "".join(traceback.format_tb(error.__traceback__))
             logger.error("job %s failed: %s%s\n%s", job.id, type(error).__name__, text[:2000], where)
-            told = our_fault(await any_page_drawn(job.edition_id))
+            told = getattr(error, "told", None) or our_fault(await any_page_drawn(job.edition_id))
             outcome = ("failed", "Failed", told)
             await mark_failed(job, told)
         elif job.kind == "generate":
