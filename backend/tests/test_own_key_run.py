@@ -2025,3 +2025,55 @@ def test_the_site_s_day_knows_nothing_of_own_keys(tmp_path, monkeypatch):
         assert before["spent_usd"] == before["held_usd"] == before["runs"] == 0
 
     _run_views(tmp_path, monkeypatch, scenario)
+
+
+def test_a_manga_on_an_own_key_in_the_feed(tmp_path, monkeypatch):
+    """It comes with its page 1 and goes while it is private or hidden. When the account is deleted while it is drawn, it is kept
+    with no person, and shown to nobody."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.documents import GenerationJob, KeptBook, LibraryBook
+        from app.jobs.runner import execute
+        from app.main import app
+
+        async with api_client(app) as guest, api_client(app, token=await sign_in(await _the_owner())) as owner:
+
+            async def seen() -> tuple[bool, int]:
+                shown = [item["book_id"] for item in (await guest.get("/feed")).json()["items"]]
+                return book_id in shown, (await guest.get(f"/editions/{edition_id}/pages/1")).status_code
+
+            worker.waits = {(PAGE, 1), (PAGE, 2)}
+            edition_id = await _press(api, book_id)
+            task = asyncio.create_task(execute(await claim_next()))
+            for _ in range(1000):
+                if (PAGE, 1) in worker.asked:
+                    break
+                await asyncio.sleep(0.01)
+            assert await seen() == (False, 404)
+            worker.waits = {(PAGE, 2)}
+            for _ in range(1000):
+                if await _states(edition_id) == ["accepted", "drawing", "pending"] and (await seen())[0]:
+                    break
+                await asyncio.sleep(0.01)
+            assert await seen() == (True, 200)
+
+            for path, by, gone, back in (
+                (f"/books/{book_id}/visibility", api, {"visibility": "private"}, {"visibility": "public"}),
+                (f"/books/{book_id}/hidden", owner, {"hidden": True}, {"hidden": False}),
+            ):
+                assert (await by.post(path, json=gone)).status_code == 200
+                assert await seen() == (False, 404), path
+                assert (await by.post(path, json=back)).status_code == 200
+                assert await seen() == (True, 200), path
+
+            assert await _states(edition_id) == ["accepted", "drawing", "pending"]  # it was at work all the time
+            assert (await api.post("/auth/delete", json={"handle": user.handle})).status_code == 200
+            await asyncio.wait_for(task, 30)
+            edition = await _edition(edition_id)
+            assert (edition.started_by, edition.status, edition.pages_accepted) == (None, "cancelled", 1)
+            assert await LibraryBook.get(ObjectId(book_id)) is None and await KeptBook.find_all().count() == 1
+            assert await GenerationJob.find(GenerationJob.edition_id == edition_id).count() == 0
+            assert str(user.id) not in await _everything_stored()
+            assert await seen() == (False, 404)
+
+    _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1", JOB_LEASE_SECONDS="15")
