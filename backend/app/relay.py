@@ -206,7 +206,7 @@ class Tab:
         self.outbox: asyncio.Queue[Union[str, int]] = asyncio.Queue()  # messages, or the code to close with after them
         self.left: asyncio.Future[Optional[int]] = asyncio.get_running_loop().create_future()
         self.on_the_way: dict[str, int] = {}  # the bytes of each body that the tab may not have yet, by call
-        self.missed: Optional[str] = None  # the call that it did not acknowledge in time
+        self.missed: set[str] = set()  # the calls that it did not acknowledge in time, until it does
         self.strays = 0
         self.run: Optional[dict[str, str]] = _UNTOLD
 
@@ -242,8 +242,13 @@ class Tab:
         """Nobody waits for this call any more. The tab is told, unless it ended the call itself."""
         self.calls.pop(call.id, None)
         call.state = "over"
-        if not call.ended_by_the_tab:
+        if not call.ended_by_the_tab and call.id not in self.missed:
             self._say("abort", id=call.id)
+
+    def miss(self, call: Call) -> None:
+        """It gave no ack in time: it may be asleep. It is not told, since a tab says nothing more after an abort, and nobody would
+        ever know that it is awake again. It says its ack or fail then, and only an ack needs the abort."""
+        self.missed.add(call.id)
 
     def tell(self, run: Optional[dict[str, str]]) -> None:
         """The run as it was just looked up. When the one that the tab was told of is over, the socket ends."""
@@ -272,13 +277,18 @@ class Tab:
 
     def _understood(self, message: dict[str, Any]) -> bool:
         kind, id_ = message.get("t"), message.get("id")
+        if kind == "hello" and self.pairs is None and message.get("person") != self.user_id:
+            self.leave(NO_SESSION)  # the page was loaded for somebody else, whose key it has: the cookie of this browser changed
+            return True
         if kind == "hello" and self.pairs is None and isinstance(message.get("pairs"), list):
             self.pairs = frozenset(pair for pair in message["pairs"][:20] if isinstance(pair, str) and re.fullmatch(_PAIR, pair))
             return True
         if not isinstance(id_, str):
             return False
-        if kind == "ack" and id_ == self.missed:
-            self.missed = None  # it was slow, and it is there
+        if kind in ("ack", "fail") and id_ in self.missed:
+            self.missed.discard(id_)  # it was slow or asleep, and it is there
+            if kind == "ack":
+                self._say("abort", id=id_)
             return True
         call = self.calls.get(id_)
         if call is None or call.state == "over":
@@ -370,9 +380,9 @@ class Tabs:
                 call.end("end" if call.whole else "lost", by_the_tab=True)
 
     def pick(self, user_id: str, pair: str) -> Optional[Tab]:
-        """The newest tab of this person that has a key for the pair and gave its last ack."""
+        """The newest tab of this person that has a key for the pair and owes no ack."""
         for tab in reversed(self._tabs.get(user_id, [])):
-            if tab.pairs and pair in tab.pairs and tab.missed is None:
+            if tab.pairs and pair in tab.pairs and not tab.missed and not tab.left.done():
                 return tab
         return None
 
@@ -396,7 +406,7 @@ class Tabs:
             try:
                 said = await call.next(within)
                 if said is None:
-                    tab.missed = call.id  # another tab is asked, if there is one
+                    tab.miss(call)  # another tab is asked, if there is one
                     continue
                 if said == "lost":
                     alone_since = now()  # nothing was asked of the provider yet: the next tab gets the call

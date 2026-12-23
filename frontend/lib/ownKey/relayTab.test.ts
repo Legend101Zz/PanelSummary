@@ -7,6 +7,7 @@ import type { RelayState } from "./relayTab";
 const KEY = "mmfake-Q7xK2vN9bT4mW8zR1cY6hD3pL5gJ0sF7uE2aZ9kXw3";
 const TAIL = KEY.slice(-8);
 const PAIR = "minimax-flash";
+const PERSON = "a1b2c3d4e5f6a1b2c3d4e5f6";
 const URL_MM = "https://api.minimax.io/anthropic/v1/messages";
 const MODEL = "MiniMax-M3.1-Flash-Preview";
 
@@ -171,6 +172,7 @@ function tab(answer: (init: RequestInit, n: number) => Response | Promise<Respon
   /^/.test(""); // what the test itself matched before does not count
   const made = connectRelay({
     url: "wss://panel.test/api/relay",
+    person: PERSON,
     getKey: async (pair) => {
       t.asked.push(pair);
       return KEY;
@@ -319,7 +321,7 @@ describe("the one request that carries the key", () => {
     expect(last(await t.finished("1"))).toEqual(fail("1", 400, "invalid_request_error"));
     await t.finished("2");
     expect(t.requests.map((r) => r.url)).toEqual(["http://127.0.0.1:1/v1/messages"]);
-    expect(t.socket.messages().filter((m) => m.t === "hello")).toEqual([{ t: "hello", pairs: ["other"] }]);
+    expect(t.socket.messages().filter((m) => m.t === "hello")).toEqual([{ t: "hello", person: PERSON, pairs: ["other"] }]);
   });
 });
 
@@ -1175,7 +1177,7 @@ describe("abort and close", () => {
     next.open();
     go(stream([START, STOP]));
     await settle();
-    expect(next.messages()).toEqual([{ t: "hello", pairs: [PAIR] }]);
+    expect(next.messages()).toEqual([{ t: "hello", person: PERSON, pairs: [PAIR] }]);
     t.close();
   });
 
@@ -1279,6 +1281,20 @@ describe("the limits of one tab", () => {
     b.close();
   });
 
+  it("a tab that was asleep says its acks late, and the aborts that answer them give all places back", async () => {
+    const t = tab(() => stream([START, STOP]));
+    const ids = ["1", "2", "3", "4", "5", "6"];
+    ids.forEach((id) => t.head(id)); // no body comes: our server has given these calls up
+    await settle();
+    expect(t.socket.messages().filter((m) => m.t === "ack").map((m) => m.id)).toEqual(ids);
+    ids.forEach((id) => t.socket.say({ t: "abort", id }));
+    await settle();
+    ids.forEach((id) => t.call(`${id}-again`));
+    for (const id of ids) expect(last(await t.finished(`${id}-again`))).toEqual({ t: "end", id: `${id}-again` });
+    expect(t.requests).toHaveLength(6);
+    expect(ids.flatMap((id) => t.socket.messages(id))).toHaveLength(6); // one ack each, and nothing after the abort
+  });
+
   it("1,500 calls in 24 hours", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-23T08:00:00Z") });
     const t = tab(() => json(500, ""));
@@ -1306,10 +1322,10 @@ describe("the socket", () => {
     const two = { [PAIR]: PAIRS[PAIR], second: PAIRS[PAIR] };
     const t = tab(() => stream([START, STOP]), { pairs: two, getKey: async (p: string) => (p === "second" ? KEY : null) });
     await settle();
-    expect(t.socket.sent).toEqual([JSON.stringify({ t: "hello", pairs: ["second"] })]);
+    expect(t.socket.sent).toEqual([JSON.stringify({ t: "hello", person: PERSON, pairs: ["second"] })]);
     const none = tab(() => stream([START, STOP]), { getKey: async () => Promise.reject(new Error("no store")) });
     await settle();
-    expect(none.socket.sent).toEqual([JSON.stringify({ t: "hello", pairs: [] })]);
+    expect(none.socket.sent).toEqual([JSON.stringify({ t: "hello", person: PERSON, pairs: [] })]);
   });
 
   it("a socket that does not open within 10 seconds is given up, and tried again", async () => {

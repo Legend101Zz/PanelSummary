@@ -9,13 +9,16 @@
  *   {t:"call", id, pair}         the worker wants an answer of the model   says ack or fail, within 4 seconds: is the pair known, is a place free,
  *                                                                          is there a key
  *   {t:"body", id, body}         after the ack, within 2 minutes           checks the body, reads the key, calls the provider
- *   {t:"abort", id}              any time after the call                   stops, and says nothing more about this id
+ *   {t:"abort", id}              any time after the call; also in answer   stops, and says nothing more about this id
+ *                                to an ack that came too late
  *   {t:"run", run}               a run begins or ends                      tells the page; run is null or {edition_id, book_id}, each 24 hex letters.
  *                                                                          Any other run is ignored
  *
  *   from the tab                 when
- *   {t:"hello", pairs}           once for each socket, when it is open: the pairs that have a key in this browser
- *   {t:"ack", id}                the call can be made: send the body now
+ *   {t:"hello", person, pairs}   once for each socket, when it is open: the id of the account that this page was loaded for, and the pairs that
+ *                                have a key in this browser. No call comes before it
+ *   {t:"ack", id}                the call can be made: send the body now. The server waits 5 seconds or a little more for it. After that it asks
+ *                                another tab, and sends no abort, so that a tab that was asleep still says ack or fail: until then it gets no call
  *   {t:"data", id, b}            at each frame of the provider: b is a whole SSE frame, the one that came 100 frames ago or, until then, a ping.
  *                                When the answer is whole, the last 100 follow at once
  *   {t:"end", id}                the answer is whole
@@ -34,7 +37,8 @@
  *                                too long or not JSON, or an unknown error)
  *
  * The server ends the socket for good with the code 4401 or 4403, once it has accepted it: a refusal before that reaches a browser as 1006. After
- * any other code the tab comes back in 1 to 8 seconds.
+ * any other code the tab comes back in 1 to 8 seconds. 4401 is also the answer to a hello that names another person than the socket's cookie does:
+ * somebody else signed in in this browser meanwhile, and their calls must not go out with this page's key.
  *
  * This file and pairs.ts also run in Node as they are, so that a test can put them against real servers: they import nothing from outside this folder.
  */
@@ -275,6 +279,7 @@ interface Call {
 
 export function connectRelay({
   url,
+  person,
   getKey,
   onState,
   onCall,
@@ -284,6 +289,8 @@ export function connectRelay({
   WebSocketImpl = WebSocket,
 }: {
   url: string;
+  /** The id of the account that this page was loaded for: from the page itself, and never asked for again when the socket opens. */
+  person: string;
   /** Asked whether there is a key when the socket opens and when a call comes, and for the key itself when the request is made. */
   getKey: (pair: PairId) => Promise<string | null>;
   onState: (s: RelayState) => void;
@@ -419,7 +426,7 @@ export function connectRelay({
       tell("open");
       const ready: string[] = [];
       for (const pair of Object.keys(pairs)) if (await readKey(pair)) ready.push(pair);
-      say({ t: "hello", pairs: ready });
+      say({ t: "hello", person, pairs: ready });
     };
     ws.onmessage = ({ data }) => {
       // The longest message that can hold a body of MAX_BODY: a letter of 2 bytes can be written as an escape of 6.

@@ -17,6 +17,8 @@ import os
 import random
 import re
 import secrets
+import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -236,14 +238,14 @@ def test_refusals_come_from_the_fixed_list():
         assert known_refusal(status, kind) == (502, "api_error"), (status, kind)
 
 
-def _hello(*pairs) -> str:
-    return json.dumps({"t": "hello", "pairs": list(pairs)})
+def _hello(*pairs, person: str = USER) -> str:
+    return json.dumps({"t": "hello", "person": person, "pairs": list(pairs)})
 
 
 def _open(tabs: Tabs, user_id: str = USER, *pairs) -> Tab:
     tab = Tab(user_id, "a session")
     tabs.add(tab)
-    tab.hear(_hello(*(pairs or [PAIR])))
+    tab.hear(_hello(*(pairs or [PAIR]), person=user_id))
     return tab
 
 
@@ -272,21 +274,69 @@ def _next(tab: Tab) -> dict:
     return json.loads(tab.outbox.get_nowait())
 
 
+def _heard(tab: Tab, kind: str, id_: str, **more) -> None:
+    tab.hear(json.dumps({"t": kind, "id": id_, **more}))
+
+
 def test_a_tab_that_missed_its_ack_is_left_out_until_it_gives_it(monkeypatch):
+    """It was asleep and says its ack when it wakes up. An abort before that would keep it silent for good (relayTab.ts)."""
     _times(monkeypatch, RELAY_ACK_SECONDS="0.1", RELAY_TAB_WAIT_SECONDS="0.1")
 
     async def scenario():
         tabs = Tabs()
         tab = _open(tabs)
-        said = [piece async for piece in tabs.call(Ticket(USER, EDITION, PAIR), "{}")]
-        assert _error_in(b"".join(said).decode()) == (599, "relay_tab_gone")
-        call = _next(tab)
-        assert _next(tab) == {"t": "abort", "id": call["id"]}
+        for late in ("ack", "fail"):
+            said = [piece async for piece in tabs.call(Ticket(USER, EDITION, PAIR), "{}")]
+            assert _error_in(b"".join(said).decode()) == (599, "relay_tab_gone")
+            call = _next(tab)
+            assert call["t"] == "call" and tab.outbox.empty() and not tab.calls
+            assert tabs.pick(USER, PAIR) is None
+            _heard(tab, "ack", "of another call")
+            assert tabs.pick(USER, PAIR) is None
+            _heard(tab, late, call["id"], status=429, type="tab_limit")
+            assert tabs.pick(USER, PAIR) is tab
+            if late == "ack":  # it would wait for the body, and one of its six places with it
+                assert _next(tab) == {"t": "abort", "id": call["id"]}
+            assert tab.outbox.empty()
+
+    _run(scenario())
+
+
+def test_all_calls_that_a_sleeping_tab_missed_are_cleared_when_it_wakes_up(monkeypatch):
+    _times(monkeypatch, RELAY_ACK_SECONDS="0.1", RELAY_TAB_WAIT_SECONDS="0.1")
+
+    async def scenario():
+        async def one() -> str:
+            return b"".join([piece async for piece in tabs.call(Ticket(USER, EDITION, PAIR), "{}")]).decode()
+
+        tabs = Tabs()
+        tab = _open(tabs)
+        for answer in await asyncio.gather(*(one() for _ in range(4))):
+            assert _error_in(answer) == (599, "relay_tab_gone")
+        ids = [_next(tab)["id"] for _ in range(4)]
+        for id_ in ids:
+            assert tabs.pick(USER, PAIR) is None
+            _heard(tab, "ack", id_)
+            assert _next(tab) == {"t": "abort", "id": id_}
+        assert tabs.pick(USER, PAIR) is tab and not tab.missed
+        _heard(tab, "ack", ids[0])  # a second time it is a word about no call
+        assert tab.outbox.empty() and tab.strays == 1
+
+    _run(scenario())
+
+
+@pytest.mark.parametrize("said", [{}, {"person": OTHER}, {"person": None}, {"person": [USER]}, {"person": USER.upper()}, {"person": ""}])
+def test_a_page_that_was_loaded_for_another_person_gets_no_call(said):
+    """Two people use one browser: the page of the first holds their key, and its new socket carries the cookie of the second."""
+
+    async def scenario():
+        tabs = Tabs()
+        tab = Tab(USER, "a session")
+        tabs.add(tab)
+        tab.hear(json.dumps({"t": "hello", "pairs": [PAIR], **said}))
+        assert tab.left.result() == 4401 and tabs.pick(USER, PAIR) is None
+        tab.hear(_hello(PAIR))  # and nothing changes that any more
         assert tabs.pick(USER, PAIR) is None
-        tab.hear(json.dumps({"t": "ack", "id": "of another call"}))
-        assert tabs.pick(USER, PAIR) is None
-        tab.hear(json.dumps({"t": "ack", "id": call["id"]}))  # late: it was busy, not gone
-        assert tabs.pick(USER, PAIR) is tab
 
     _run(scenario())
 
@@ -453,9 +503,9 @@ def test_an_odd_hello_is_none():
             tabs = Tabs()
             tab = Tab(USER, "a session")
             tabs.add(tab)
-            tab.hear(json.dumps({"t": "hello", "pairs": pairs}))
+            tab.hear(json.dumps({"t": "hello", "person": USER, "pairs": pairs}))
             assert tab.pairs is None and tabs.pick(USER, PAIR) is None
-        tab.hear(json.dumps({"t": "hello", "pairs": [7, None, "A Pair", ["x"], "x" * 500, PAIR, *(f"pair-{n}" for n in range(1000))]}))
+        tab.hear(json.dumps({"t": "hello", "person": USER, "pairs": [7, None, "A Pair", ["x"], "x" * 500, PAIR, *(f"pair-{n}" for n in range(1000))]}))
         assert PAIR in tab.pairs and len(tab.pairs) <= 20 and all(re.fullmatch("[a-z0-9-]{1,40}", pair) for pair in tab.pairs)
         tab.hear(_hello("another-pair"))  # once for each socket
         assert PAIR in tab.pairs and "another-pair" not in tab.pairs
@@ -823,14 +873,16 @@ class OpenTab:
 
 
 @contextlib.asynccontextmanager
-async def tab_of(api: Api, session: Optional[str], *, origin: Optional[str] = ORIGIN, pairs: Optional[tuple] = (PAIR,)):
+async def tab_of(api: Api, who: Person | str | None, *, origin: Optional[str] = ORIGIN, pairs: Optional[tuple] = (PAIR,), loaded_for: str = ""):
+    """A socket with this person's cookie (or this session's). Its page was loaded for them, or for `loaded_for`."""
+    session = who.session if isinstance(who, Person) else who
     cookie = {"Cookie": f"ps_session={session}"} if session is not None else {}
     async with connect(
         f"ws://127.0.0.1:{api.port}/relay", origin=origin, additional_headers=cookie, max_size=None, compression=None, proxy=None, close_timeout=2
     ) as ws:
         tab = OpenTab(ws)
         if pairs is not None:
-            await tab.say("hello", pairs=list(pairs))
+            await tab.say("hello", person=loaded_for or who.id, pairs=list(pairs))
             await asyncio.sleep(0.1)  # the hello is there before the next thing that the test does over another connection
         yield tab
 
@@ -863,7 +915,7 @@ def test_a_call_goes_to_the_tab_and_its_answer_comes_back(serve):
         person = await a_person()
         body = json.dumps({"model": "m", "stream": True, "messages": ["漫画 \" \\ \n é 😀"]}, ensure_ascii=False)
         frames = [text_frame(f"piece {n} 漫画 \u2028") for n in range(300)]
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             call = asyncio.create_task(ask(api, person.ticket(), body))
             id_, got = await tab.take()
             assert got == body and re.fullmatch(r"[\w-]{1,64}", id_)
@@ -923,7 +975,7 @@ def test_the_socket_ends_when_the_session_ends(serve):
         from app.sessions import end_all_sessions, end_session
 
         signed_out, deleted, other = await a_person(), await a_person(), await a_person()
-        async with tab_of(api, signed_out.session) as one, tab_of(api, deleted.session) as two, tab_of(api, other.session) as three:
+        async with tab_of(api, signed_out) as one, tab_of(api, deleted) as two, tab_of(api, other) as three:
             call = asyncio.create_task(ask(api, signed_out.ticket()))
             await one.take()
             await asyncio.sleep(1)
@@ -942,7 +994,7 @@ def test_the_tab_is_told_of_the_run_and_the_socket_ends_with_it(serve):
 
     async def scenario():
         person, waiting = await a_person(), await a_person(at_work=False)
-        async with tab_of(api, person.session) as tab, tab_of(api, waiting.session) as early:
+        async with tab_of(api, person) as tab, tab_of(api, waiting) as early:
             assert await tab.next("run", 4) == {"run": {"edition_id": person.edition, "book_id": person.book}}
             assert await early.next("run", 4) == {"run": None}  # the page opens the socket before it sends the start
             await waiting.run("queued")
@@ -987,7 +1039,7 @@ def test_without_a_good_ticket_the_route_is_not_there(serve):
             "of a person with no run": idle.ticket(),
             "for another purpose": _signed(good.rpartition("|")[0].replace("relay-v1", "relay-v2")),
         }
-        async with tab_of(api, person.session) as tab, tab_of(api, idle.session) as idle_tab:
+        async with tab_of(api, person) as tab, tab_of(api, idle) as idle_tab:
             answers = {name: await ask(api, ticket) for name, ticket in refused.items()}
             assert {name: _same(answer) for name, answer in answers.items()} == {name: _same(answers["none"]) for name in refused}
             assert (answers["none"].status_code, answers["none"].json()) == (404, {"detail": "Not Found"})
@@ -1056,7 +1108,7 @@ def test_the_sizes_that_go_through_and_those_that_do_not(serve):
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             for size in (2_000_000, relay.MAX_BODY):
                 body = secrets.token_hex(500_000)
                 body = (body * (size // len(body) + 1))[:size]
@@ -1104,7 +1156,7 @@ def test_twenty_people_at_once_with_reconnects_get_their_own_answers(serve):
         async def tabs_of(person: Person, number: int, until: asyncio.Event) -> None:
             """A tab that answers. Half of the people load it again twice, each time in the middle of an answer."""
             for cuts in range(2 if number % 2 else 0, -1, -1):
-                async with tab_of(api, person.session) as tab:
+                async with tab_of(api, person) as tab:
                     if cuts:
                         id_, _ = await tab.take()
                         await tab.say("data", id_, b=START)
@@ -1154,7 +1206,7 @@ def test_a_tab_that_uses_the_ids_of_others_reaches_nobody(serve):
 
     async def scenario():
         victim, thief = await a_person(), await a_person()
-        async with tab_of(api, victim.session) as good, tab_of(api, thief.session) as bad:
+        async with tab_of(api, victim) as good, tab_of(api, thief) as bad:
             call = asyncio.create_task(ask(api, victim.ticket(), "the victim's body"))
             waiting = await good.next("call")
             for kind in ("ack", "data", "end"):
@@ -1188,7 +1240,7 @@ def test_of_two_tabs_the_newest_gets_the_call_and_the_other_when_it_is_silent(se
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session) as older, tab_of(api, person.session) as newer, tab_of(api, person.session, pairs=()) as without:
+        async with tab_of(api, person) as older, tab_of(api, person) as newer, tab_of(api, person, pairs=()) as without:
             call = asyncio.create_task(ask(api, person.ticket(), "first"))
             id_, _ = await newer.take()
             await newer.answer(id_)
@@ -1198,6 +1250,8 @@ def test_of_two_tabs_the_newest_gets_the_call_and_the_other_when_it_is_silent(se
             unanswered = await newer.next("call")
             id_, body = await older.take()  # the newer one says nothing
             assert body == "second" and id_ != unanswered["id"]
+            assert newer.got["abort"].empty()  # that would keep it silent for good
+            await newer.say("ack", unanswered["id"])
             assert await newer.next("abort") == {"id": unanswered["id"]}
             await newer.say("ack", unanswered["id"])  # too late for this call: the body goes to one tab only
             await older.answer(id_)
@@ -1222,25 +1276,25 @@ def test_the_three_statuses_with_their_times(serve):
 
         async def comes_back() -> None:
             await asyncio.sleep(7)
-            async with tab_of(api, late.session) as tab:
+            async with tab_of(api, late) as tab:
                 await tab.answer((await tab.take())[0])
 
         async def goes_in_the_call() -> None:
-            async with tab_of(api, lost.session) as tab:
+            async with tab_of(api, lost) as tab:
                 id_, _ = await tab.take()
                 await tab.say("data", id_, b=START)
                 await asyncio.sleep(1)
 
         async def goes_before_the_ack() -> None:
             """Loaded again just when the call came: the call waits for the next tab, and nothing was asked of the provider."""
-            async with tab_of(api, before.session) as tab:
+            async with tab_of(api, before) as tab:
                 await tab.next("call")
             await asyncio.sleep(1)
-            async with tab_of(api, before.session) as tab:
+            async with tab_of(api, before) as tab:
                 await tab.answer((await tab.take())[0])
 
-        async with tab_of(api, silent.session) as dead:
-            await dead.say("hello", pairs=[PAIR])
+        async with tab_of(api, silent) as dead:
+            await dead.say("hello", person=silent.id, pairs=[PAIR])
             sides = asyncio.gather(comes_back(), goes_in_the_call(), goes_before_the_ack())
             answers = await asyncio.gather(*(timed(person) for person in (nobody, late, silent, lost, before)))
             await sides
@@ -1258,7 +1312,7 @@ def test_a_tab_that_says_nothing_more_is_given_up(serve):
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             started = time.monotonic()
             call = asyncio.create_task(ask(api, person.ticket()))
             id_, _ = await tab.take()
@@ -1285,7 +1339,7 @@ def test_the_tab_is_told_when_the_worker_goes_away(serve):
                 await asyncio.wait_for(ask(api, person.ticket()), seconds)
 
         await gone_after(0.3)  # while no tab is there: a tab that comes gets no call of a worker that has left
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             await asyncio.sleep(0.5)
             assert tab.got["call"].empty()
             worker = asyncio.create_task(gone_after(1))
@@ -1307,7 +1361,7 @@ def test_what_a_tab_refuses_reaches_the_worker_in_our_words(serve):
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             for status, kind, wanted in (
                 (429, "rate_limit_error", (429, "rate_limit_error")),
                 (402, "billing_error", (402, "billing_error")),
@@ -1336,7 +1390,7 @@ def test_a_seventh_call_at_once_is_refused(serve):
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             calls = [asyncio.create_task(ask(api, person.ticket(), str(n))) for n in range(6)]
             taken = [await tab.next("call") for _ in calls]
             for call in taken:
@@ -1359,19 +1413,19 @@ def test_a_person_has_ten_sockets_and_all_others_keep_theirs(serve):
         async with contextlib.AsyncExitStack() as stack:
             async def one() -> Optional[int]:
                 try:
-                    await stack.enter_async_context(tab_of(api, greedy.session))
+                    await stack.enter_async_context(tab_of(api, greedy))
                 except websockets.InvalidStatus as refused:
                     return refused.response.status_code  # before the socket is there: the tab tries again by itself
                 return None
 
             outcomes = collections.Counter(await asyncio.gather(*(one() for _ in range(200))))
             assert outcomes == {None: relay.SOCKETS_PER_PERSON, 403: 200 - relay.SOCKETS_PER_PERSON}
-            async with tab_of(api, other.session) as tab:
+            async with tab_of(api, other) as tab:
                 call = asyncio.create_task(ask(api, other.ticket()))
                 await tab.answer((await tab.take())[0])
                 assert (await call).text == START + STOP
         await asyncio.sleep(0.3)
-        async with tab_of(api, greedy.session) as tab:  # the places are free again
+        async with tab_of(api, greedy) as tab:  # the places are free again
             assert await tab.next("run", 6)
 
     play(api, scenario)
@@ -1396,10 +1450,10 @@ def test_a_socket_that_says_no_hello_is_closed(serve):
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session, pairs=None) as mute, tab_of(api, person.session, pairs=None) as odd, tab_of(api, person.session) as good:
+        async with tab_of(api, person, pairs=None) as mute, tab_of(api, person, pairs=None) as odd, tab_of(api, person) as good:
             started = time.monotonic()
             await odd.say("hi")
-            await odd.say("hello", pairs="all of them")
+            await odd.say("hello", person=person.id, pairs="all of them")
             assert await asyncio.gather(mute.ended(18), odd.ended(18)) == [1008, 1008]
             assert time.monotonic() - started > 9
             assert good.ws.close_code is None
@@ -1414,7 +1468,7 @@ def test_messages_that_are_no_text_end_the_socket(serve):
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             await tab.ws.send(b'{"t":"hello","pairs":[]}')
             assert await tab.ended() == 1003
 
@@ -1440,7 +1494,7 @@ async def _raw_socket(api: Api, person: Person) -> tuple[asyncio.StreamReader, a
         f"Sec-WebSocket-Key: MDEyMzQ1Njc4OTAxMjM0NQ==\r\nOrigin: {ORIGIN}\r\nCookie: ps_session={person.session}\r\n\r\n".encode()
     )
     assert (await reader.readuntil(b"\r\n\r\n")).startswith(b"HTTP/1.1 101")
-    writer.write(_masked(_hello(PAIR)))
+    writer.write(_masked(_hello(PAIR, person=person.id)))
     await asyncio.sleep(0.2)
     return reader, writer
 
@@ -1518,7 +1572,7 @@ def test_bad_tabs_slow_nobody_down(serve):
                 writer.transport.abort()
 
         async def answers_for_ever() -> None:
-            async with tab_of(api, endless.session) as tab:
+            async with tab_of(api, endless) as tab:
                 call = asyncio.create_task(ask(api, endless.ticket()))
                 id_, _ = await tab.take()
                 many = json.dumps({"t": "data", "id": id_, "b": PING})
@@ -1533,7 +1587,7 @@ def test_bad_tabs_slow_nobody_down(serve):
         async def is_served() -> int:
             nonlocal slowest
             served = 0
-            async with tab_of(api, good.session) as tab, httpx.AsyncClient(base_url=api.url, trust_env=False) as visitor:
+            async with tab_of(api, good) as tab, httpx.AsyncClient(base_url=api.url, trust_env=False) as visitor:
                 while time.monotonic() < until:
                     started = time.monotonic()
                     call = asyncio.create_task(ask(api, good.ticket(), "x" * 100_000))
@@ -1548,6 +1602,115 @@ def test_bad_tabs_slow_nobody_down(serve):
         big = _masked(json.dumps({"t": "data", "id": "x", "b": "y" * 900_000}))
         served, *_ = await asyncio.gather(is_served(), never_reads(), floods(small, junk), floods(large, big), answers_for_ever())
         assert slowest < 3 and served > 5, (slowest, served)
+
+    play(api, scenario)
+
+
+# --- the site's own tab module against the real API ---
+
+
+class Browser:
+    """A browser with the site's own relayTab.ts in it (real_tab.mjs)."""
+
+    def __init__(self, process: asyncio.subprocess.Process) -> None:
+        self.process = process
+        self.events: dict[tuple, asyncio.Queue] = collections.defaultdict(asyncio.Queue)
+        self.requests: list[tuple[str, str]] = []  # each one to the provider: the page and the key
+        self.reader = asyncio.create_task(self._read())
+
+    async def _read(self) -> None:
+        while line := await self.process.stdout.readline():
+            event = json.loads(line)
+            if event["event"] == "request":
+                self.requests.append((event["page"], event["key"]))
+            self.events[event.get("page"), event["event"]].put_nowait(event)
+
+    async def until(self, page: Optional[str], event: str, within: float = 15) -> dict:
+        return await asyncio.wait_for(self.events[page, event].get(), within)
+
+    def do(self, thing: str, **more) -> None:
+        self.process.stdin.write(json.dumps({"thing": thing, **more}).encode() + b"\n")
+
+
+def _node() -> str:
+    """Node that runs TypeScript as it is. Where the checks of every change run it has to be there; elsewhere these tests are left out."""
+    node = shutil.which("node")
+    version = subprocess.run([node, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout if node else "v0.0"
+    if tuple(int(part) for part in version.strip("v\n").split(".")[:2]) < (22, 18):
+        (pytest.fail if os.environ.get("CI") else pytest.skip)(f"needs Node 22.18 or newer, found {version.strip()}")
+    return node
+
+
+@contextlib.asynccontextmanager
+async def a_browser(api: Api):
+    command = [_node(), "--no-warnings", str(BACKEND / "tests/real_tab.mjs"), str(TAB_MODULE), f"ws://127.0.0.1:{api.port}/relay", ORIGIN]
+    process = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+    browser = Browser(process)
+    try:
+        await browser.until(None, "ready")
+        yield browser
+    finally:
+        process.kill()  # this one process, also when it is halted
+        await process.wait()
+        await browser.reader
+
+
+def _drawn(text: str) -> dict:
+    """What the made-up provider of real_tab.mjs said in this answer."""
+    data = next(line for line in text.splitlines() if line.startswith("data: ") and "drawn_by" in line)
+    return json.loads(json.loads(data.removeprefix("data: "))["delta"]["text"])
+
+
+def _request(words: str) -> str:
+    return json.dumps({"model": "MiniMax-M3.1-Flash-Preview", "stream": True, "system": words, "messages": []})
+
+
+@needs_mongo
+def test_two_people_in_one_browser_never_use_each_others_key(serve):
+    api = serve(**FAST)
+
+    async def scenario():
+        first, second = await a_person(), await a_person()
+        async with a_browser(api) as browser:
+            browser.do("cookie", session=first.session)
+            browser.do("open", page="of the first", person=first.id, key="first-key-of-this-test-0123456789")
+            await browser.until("of the first", "run")
+            assert _drawn((await ask(api, first.ticket(), _request("one"))).text) == {"drawn_by": "of the first", "for": "one"}
+
+            browser.do("cookie", session=second.session)  # the second signs in. The first never signed out, and their page is still open
+            browser.do("lose", page="of the first")
+            await browser.until("of the first", "refused")
+            assert _error_in((await ask(api, second.ticket(), _request("two"))).text) == (599, "relay_tab_gone")
+
+            browser.do("open", page="of the second", person=second.id, key="second-key-of-this-test-987654321")
+            await browser.until("of the second", "run")
+            assert _drawn((await ask(api, second.ticket(), _request("three"))).text) == {"drawn_by": "of the second", "for": "three"}
+            assert _error_in((await ask(api, first.ticket(), _request("four"))).text) == (599, "relay_tab_gone")
+            assert browser.requests == [("of the first", "first-key-of-this-test-0123456789"), ("of the second", "second-key-of-this-test-987654321")]
+
+    play(api, scenario)
+
+
+@needs_mongo
+def test_a_laptop_that_slept_through_some_calls_takes_the_next_ones(serve):
+    api = serve(**FAST)
+
+    async def scenario():
+        person = await a_person()
+        async with a_browser(api) as browser:
+            browser.do("cookie", session=person.session)
+            browser.do("open", page="p", person=person.id, key="the-key-of-this-test-0123456789")
+            await browser.until("p", "run")
+            for sleep in range(2):
+                browser.process.send_signal(signal.SIGSTOP)
+                answers = await asyncio.gather(*(ask(api, person.ticket(), _request("asleep")) for _ in range(4)))
+                assert [_error_in(answer.text) for answer in answers] == [(599, "relay_tab_gone")] * 4
+                browser.process.send_signal(signal.SIGCONT)
+                await asyncio.sleep(1)
+                # All six at once: none of the tab's places is still held by a call that was missed.
+                answers = await asyncio.gather(*(ask(api, person.ticket(), _request(f"awake {n}")) for n in range(6)))
+                assert [_drawn(answer.text)["for"] for answer in answers] == [f"awake {n}" for n in range(6)], sleep
+            assert len(browser.requests) == 12  # nothing was asked of the provider for the calls that were missed
 
     play(api, scenario)
 
@@ -1570,7 +1733,7 @@ def test_the_log_holds_no_ticket_no_body_no_frame_and_no_word_of_a_tab(tmp_path,
             for ticket in tickets[1:]:
                 assert (await ask(api, ticket, "words-of-the-body")).status_code == 404
             assert _error_in((await ask(api, tickets[0], "words-of-the-body")).text) == (599, "relay_tab_gone")
-            async with tab_of(api, person.session) as tab:
+            async with tab_of(api, person) as tab:
                 call = asyncio.create_task(ask(api, tickets[0], "words-of-the-body"))
                 await tab.answer((await tab.take())[0], text_frame("words-of-a-frame"))
                 assert "words-of-a-frame" in (await call).text
@@ -1587,7 +1750,7 @@ def test_the_log_holds_no_ticket_no_body_no_frame_and_no_word_of_a_tab(tmp_path,
                     await tab.ws.send(odd)
                 await tab.ws.send(b"words-of-the-tab")
                 assert await tab.ended() == 1003
-            async with tab_of(api, person.session, pairs=("words-of-the-tab",)) as tab:
+            async with tab_of(api, person, pairs=("words-of-the-tab",)) as tab:
                 await tab.ws.close(4000, "words-of-the-tab")
 
         play(api, scenario)
@@ -1615,7 +1778,7 @@ def test_the_api_stops_while_calls_and_tabs_are_open(tmp_path):
 
         async def scenario():
             person, nobody = await a_person(), await a_person()
-            async with tab_of(api, person.session) as tab:
+            async with tab_of(api, person) as tab:
                 calls = [asyncio.create_task(ask(api, who.ticket())) for who in (person, nobody)]
                 await tab.take()
                 await asyncio.sleep(0.5)
