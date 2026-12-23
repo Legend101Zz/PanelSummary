@@ -53,6 +53,7 @@ class Worker(Places):
         self.stopped_runs: set[str] = set()
         self.refusal_cost = 0.0
         self.http: dict = {}  # call -> (status, body) of its first answer
+        self.turned_away: dict = {}  # goal -> (status, body) of every answer: no run starts
 
     async def cancel(self, run_id: str):
         self.stopped_runs.add(run_id)
@@ -64,6 +65,9 @@ class Worker(Places):
         if call[0] in self.full_for or self.active >= self.places:
             return await super().runs(request)
         self.asked.append(call)
+        if call[0] in self.turned_away:
+            status, answer = self.turned_away[call[0]]
+            return JSONResponse(answer, status_code=status)
         while run_id in self.at_work:
             await asyncio.sleep(0.01)
         if run_id in self.kept:
@@ -1718,3 +1722,46 @@ def test_the_owners_run_is_not_checked_counted_or_cut(tmp_path, monkeypatch):
         assert await SpendDay.find_all().count() == await FreePagesRecord.find_all().count() == 0
 
     _run(tmp_path, monkeypatch, scenario, FREE_DAILY_USD="0")
+
+
+@pytest.mark.parametrize("goal", [READING, PLAN, PAGE])
+def test_a_worker_that_does_not_know_us_costs_nothing(tmp_path, monkeypatch, goal):
+    """A wrong token on our server: every try is turned away, and none of it is on the day."""
+
+    async def scenario(api, worker, book_id, user):
+        worker.turned_away = {goal: (401, {"error": {"code": "UNAUTHORIZED", "message": "service token required"}})}
+        edition_id = await _press(api, book_id)
+        await _work()
+        edition, before = await _edition(edition_id), {READING: 0, PLAN: 1, PAGE: 2}[goal]
+        assert (edition.status, edition.error) == ("failed", OUR_FAULT)
+        assert len([call for call in worker.asked if call[0] == goal]) > 1 and len(worker.paid) == before
+        assert (round(await _spent(), 4), await _used(user), await _open_holds()) == (0.01 * before, 0, [])
+        assert goal != PAGE or [(p.status, p.attempts) for p in await _pages(edition_id)] == [("pending", 0)] * 3
+        worker.turned_away = {}
+        await _go_on(api, edition_id)
+        assert ((await _edition(edition_id)).status, await _used(user)) == ("complete", 3)
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("stopped", [False, True], ids=["it waits", "it was stopped"])
+def test_a_run_with_a_key_of_its_persons_own_never_calls_with_ours(tmp_path, monkeypatch, stopped):
+    """Nobody can start one yet. Until that lane is built, its job ends before anything is sent."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.documents import Edition, GenerationJob
+
+        edition_id = await _press(api, book_id)
+        await GenerationJob.get_motor_collection().update_many({"kind": "generate"}, {"$set": {"lane": "own_key", "cancel_requested": stopped}})
+        await Edition.get_motor_collection().update_many({}, {"$set": {"lane": "own_key"}})
+        await _work()
+        edition, job = await _edition(edition_id), await _job(edition_id)
+        assert (worker.asked, await _spent(), await _used(user)) == ([], 0, 0)
+        if stopped:
+            assert (edition.status, job.status) == ("cancelled", "cancelled")
+        else:
+            assert (edition.status, edition.error) == ("failed", "This is not open yet.")
+            assert (job.status, job.error) == ("failed", "This is not open yet.")
+        assert await claim_next() is None
+
+    _run(tmp_path, monkeypatch, scenario)

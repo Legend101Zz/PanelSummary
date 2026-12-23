@@ -38,7 +38,7 @@ from app.documents import (
     utcnow,
 )
 from app.jobs.free_run import NOT_NOW, FreeRun, Ticket, Tickets, settle_run
-from app.jobs.runner import BookGone, JobCancelled, JobContext, ProviderStop, taken_by_another
+from app.jobs.runner import BookGone, JobCancelled, JobContext, NotOpenYet, ProviderStop, taken_by_another
 from app.scope import resolve_scope, scope_of
 from app.settings import get_settings
 from app.worker_client import WorkerBusy, WorkerNotSent, WorkerOutcome, WorkerUnavailable, cancel_run, run_goal
@@ -510,6 +510,8 @@ async def _record_policy(edition: Edition, settings: Any) -> dict[str, Any]:
 async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     settings = get_settings()
     job = ctx.job
+    if job.lane == "own_key":  # it must never call with the site's key, and there is no other one yet (plan 3d)
+        raise NotOpenYet("This is not open yet.")
     edition = await Edition.get(job.edition_id)
     book = await LibraryBook.get(job.book_id)
     if edition is None or book is None:

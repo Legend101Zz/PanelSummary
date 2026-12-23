@@ -10,6 +10,7 @@ import asyncio
 import threading
 
 import fitz
+import httpx
 import pytest
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -405,6 +406,74 @@ def test_only_our_workers_own_429_is_a_full_worker(tmp_path, monkeypatch):
     finally:
         server.should_exit = True
         get_settings.cache_clear()
+
+
+NOT_FOUND = {"message": "Route POST:/internal/v2/runs not found", "error": "Not Found", "statusCode": 404}
+CLOSING = {"error": "Service Unavailable", "message": "Service Unavailable", "statusCode": 503}
+
+
+def _fastify(status: int, code: str) -> tuple:
+    return status, {"statusCode": status, "code": code, "error": "Bad Request", "message": "no"}
+
+
+@pytest.mark.parametrize(
+    "status, body, proven",
+    [
+        # as the real worker answers: apps/agent-worker/test/server.test.ts holds it to these
+        (401, {"error": {"code": "UNAUTHORIZED", "message": "service token required"}}, True),
+        (400, {"error": {"code": "BAD_REQUEST", "message": "run_id and a known goal_type are required"}}, True),
+        (*_fastify(400, "FST_ERR_CTP_INVALID_JSON_BODY"), True),
+        (*_fastify(413, "FST_ERR_CTP_BODY_TOO_LARGE"), True),
+        (*_fastify(415, "FST_ERR_CTP_INVALID_MEDIA_TYPE"), True),
+        (404, NOT_FOUND, True),
+        (503, CLOSING, True),
+        # the same numbers from somebody else, or with another word, prove nothing
+        (401, {"error": {"code": "authentication_error"}}, False),
+        (401, "<html>", False),
+        (400, {"error": {"code": "invalid_request_error"}}, False),
+        (400, {"error": "UNAUTHORIZED"}, False),
+        (*_fastify(400, "FST_ERR_VALIDATION"), False),
+        (404, {"error": {"code": "NOT_FOUND", "message": "unknown run"}}, False),
+        (404, "not here", False),
+        (429, {"error": {"code": "rate_limit_error"}}, False),
+        (500, {"error": {"code": "BAD_REQUEST"}}, False),
+        (*_fastify(500, "FST_ERR_CTP_BODY_TOO_LARGE"), False),
+        (502, {}, False),
+        (503, {**CLOSING, "message": "the upstream is away"}, False),
+        (503, ["no"], False),
+        (504, "", False),
+    ],
+)
+def test_only_an_answer_that_proves_it_says_that_no_run_started(monkeypatch, status, body, proven):
+    """Everything else may have been paid for."""
+    from app import worker_client
+    from app.settings import get_settings
+
+    class Client:
+        def __init__(self, **_):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def post(self, *_, **__):
+            return httpx.Response(status, json=body) if not isinstance(body, str) else httpx.Response(status, text=body)
+
+    monkeypatch.setattr(worker_client.httpx, "AsyncClient", Client)
+    monkeypatch.setenv("AGENT_WORKER_TOKEN", journey.TOKEN)
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(worker_client.WorkerUnavailable) as caught:
+            asyncio.run(worker_client.run_goal("MANGA_PAGE", "r1", {}, model="m", thinking="low"))
+    finally:
+        get_settings.cache_clear()
+    assert isinstance(caught.value, worker_client.WorkerNotSent) is proven
+    assert not isinstance(caught.value, worker_client.WorkerBusy)
+    word = f"agent worker busy ({status})" if status in (429, 502, 503) else f"agent worker HTTP {status}: "
+    assert str(caught.value).startswith(word)  # the site owner reads what he read before
 
 
 # --- the last try of a page ---

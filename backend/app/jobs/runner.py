@@ -52,6 +52,10 @@ class BookGone(Exception):
     """The book or the edition of the job was deleted. The job ends quietly: nothing is written for it."""
 
 
+class NotOpenYet(Exception):
+    """The job is of a kind that cannot run yet. ``str(error)`` is what its person reads."""
+
+
 class ProviderStop(Exception):
     """The model provider refused the work (limit, auth, or unavailable after retries), or a free run has used up its
     pages or the day's budget (``free_run.FREE_STOPS``).
@@ -96,8 +100,17 @@ class JobContext:
             raise JobCancelled()
 
 
+async def _people_with_a_reading() -> list[str | None]:
+    """Whose PDFs are being read now. Readings that name nobody are one person's (None)."""
+    held = [{"status": "running", "lease_expires_at": {"$gte": utcnow()}}, {"_id": {"$in": list(_at_work)}}]
+    readings = GenerationJob.get_motor_collection().find({**lane_filter("parse"), "$or": held}, {"started_by": 1})
+    return list({row.get("started_by") async for row in readings})
+
+
 async def claim_job(lane: str) -> GenerationJob | None:
-    """The oldest job of a lane that this runner may work on: queued, or left running by a runner that died.
+    """The oldest job of a lane that this runner may work on: queued, or left running by a runner that died. People
+    read their PDFs in turn: a reading of somebody who has none at work goes first.
+
     While the lane has to wait (``lanes.claimable``), only a job that a dead runner left behind and that its person
     has stopped: ``execute`` ends it before any call to the worker."""
     waits = not await claimable(lane, RUNNER_ID)
@@ -105,24 +118,32 @@ async def claim_job(lane: str) -> GenerationJob | None:
     now = utcnow()
     left_behind = {"status": "running", "lease_expires_at": {"$not": {"$gte": now}}}  # ran out, or there is none
     which = {**left_behind, "cancel_requested": True} if waits else {"$or": [{"status": "queued"}, left_behind]}
-    raw = await GenerationJob.get_motor_collection().find_one_and_update(
-        {
-            **lane_filter(lane),
-            **which,
-            "_id": {"$nin": list(_at_work)},  # never one this process still works on, whatever its lease says
-        },
-        {
-            "$set": {
-                "status": "running",
-                "lease_owner": RUNNER_ID,
-                "lease_expires_at": now + timedelta(seconds=settings.job_lease_seconds),
-                "started_at": now,
+
+    async def oldest(**more) -> dict | None:
+        return await GenerationJob.get_motor_collection().find_one_and_update(
+            {
+                **lane_filter(lane),
+                **which,
+                "_id": {"$nin": list(_at_work)},  # never one this process still works on, whatever its lease says
+                **more,
             },
-            "$inc": {"attempts": 1},
-        },
-        sort=[("created_at", 1)],
-        return_document=ReturnDocument.AFTER,
-    )
+            {
+                "$set": {
+                    "status": "running",
+                    "lease_owner": RUNNER_ID,
+                    "lease_expires_at": now + timedelta(seconds=settings.job_lease_seconds),
+                    "started_at": now,
+                },
+                "$inc": {"attempts": 1},
+            },
+            sort=[("created_at", 1)],
+            return_document=ReturnDocument.AFTER,
+        )
+
+    raw = None
+    if lane == "parse" and (busy := await _people_with_a_reading()):
+        raw = await oldest(started_by={"$nin": busy})  # None in the list also matches a row without the field
+    raw = raw or await oldest()
     return GenerationJob.model_validate(raw) if raw else None
 
 
@@ -271,6 +292,9 @@ async def _execute(job: GenerationJob) -> None:
         outcome = ("failed", message, str(refused))
         if job.kind == "generate":
             await mark_failed(job, str(refused), refused.detail | {"code": refused.code})
+    except NotOpenYet as error:
+        outcome = ("failed", "Failed", str(error))
+        await mark_failed(job, str(error))
     except Exception as error:  # noqa: BLE001 — a job failure must be recorded, not lost
         detail = f"{error.__class__.__name__}: {error}"[:2000]
         if job.kind == "generate" and job.lane == "free":  # its person reads one sentence, the log has the rest
