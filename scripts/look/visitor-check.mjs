@@ -474,7 +474,7 @@ for (const [w, h] of SIZES) {
 // ===================================================================== the owner: "Remove this book…" and its dialog
 const REMOVE_WORDS = [
   "It leaves your shelf and the site. You can't undo this.",
-  "If you pressed Generate for this book, MiniMax, the AI service that reads it, may have read it. Then we keep the PDF, its text, the reading notes, the plans and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
+  "If you pressed Generate for this book, MiniMax, the AI service that reads it, may have read it and made reading notes. If there are reading notes, we keep them with the PDF, its text, the plans and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
 ];
 const UNCLEAR = "We could not tell whether the book was removed. Load this page again to see.";
 const SAMPLE_STAYS = "The sample book can't be removed.";

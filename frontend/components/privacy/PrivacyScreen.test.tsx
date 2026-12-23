@@ -82,9 +82,9 @@ const section = (id: string) =>
 describe("the Privacy page says what stays after an account is deleted", () => {
   it("the whole of Deleting your account", () => {
     expect(section("delete")).toEqual([
-      'In Settings, under Account, press "Delete account…" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has not read yet are deleted too, with their PDF file, unless another book we hold uses the very same file.',
-      "Books that MiniMax has already read stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. With each of these books we also note the date it was taken off your account. We keep them because reading and drawing a book costs money, and we may use that work again if someone adds the same PDF. The site does not do that yet.",
-      "You can also remove one book, from its page. The same happens to it: if MiniMax has already read it, it stays with no owner; if not, it is deleted.",
+      'In Settings, under Account, press "Delete account…" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has made no reading notes for are deleted too, with their PDF file, unless another book we hold uses the very same file.',
+      "Books that MiniMax has read and made reading notes for stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. With each of these books we also note the date it was taken off your account. We keep them because reading and drawing a book costs money, and we may use that work again if someone adds the same PDF. The site does not do that yet.",
+      "You can also remove one book, from its page. The same happens to it: if MiniMax has read it and made reading notes for it, it stays with no owner; if not, it is deleted.",
       "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id.",
       "Backups made before that still hold all of it for up to 7 days, and server logs for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
     ]);
@@ -106,9 +106,9 @@ describe("the Privacy page says what stays after an account is deleted", () => {
     );
   });
 
-  it("says what MiniMax gets: nothing from the Google account, but everything written in the PDF", () => {
+  it("says what MiniMax gets: nothing from the Google account, but what is written in the PDF, and around a part that is drawn", () => {
     expect(section("others")[1]).toBe(
-      "MiniMax, the AI model service that reads a book and plans its manga pages. When manga is made from a book, MiniMax receives the book's text and can look at pictures of the pages it plans. We never send it your name, email address or anything else from your Google account. But it gets everything written in the PDF, with its title and author, so if your name is in there, MiniMax gets it. We can't delete what MiniMax has already received. Today only the site owner can make manga.",
+      "MiniMax, the AI model service that reads a book and plans its manga pages. When manga is made from a book, MiniMax receives the book's text and can look at pictures of the pages it plans. We never send it your name, email address or anything else from your Google account. But it gets what is written in the PDF, with the title and author. When you draw only a part, it gets that part, and sometimes some text just before and after it. So if your name is in there, MiniMax gets it. We can't delete what MiniMax has already received. Today only the site owner can make manga.",
     );
   });
 

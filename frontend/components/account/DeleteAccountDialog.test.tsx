@@ -97,7 +97,7 @@ describe("deleteError", () => {
     }
   });
   it("signed out (401): the first press may have worked, or the session ended; signing in again is what tells", () => {
-    expect(deleteError(new ApiError("Sign in first.", 401))).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your account opens, it was not deleted.");
+    expect(deleteError(new ApiError("Sign in first.", 401))).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.");
   });
   it("is one plain sentence for anything else", () => {
     for (const e of [new ApiError("The server answered 409", 409), new ApiError("Not Found", 404), new ApiError("Too many requests", 429)]) {
