@@ -13,16 +13,15 @@ import "./local-only.mjs"; // first: this process does not leave the machine eit
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { startProvider } from "./fake-provider.mjs";
-import { search } from "./scan.mjs";
+import { clearUp, freePorts, inFolder, interrupt, interrupted, openFolder, plantRuns, problems, runTool, setLastTask, start, stop, until } from "./processes.mjs";
+import { look, NAMES, places, PLANTS, printHits, printTable, readGuards } from "./report.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
@@ -30,12 +29,6 @@ const REPLAY = path.join(ROOT, "scripts/fixtures/replays/happy-prince-two-tales"
 const BOOK = path.join(ROOT, "scripts/acceptance/books/happy-prince-two-tales.pdf");
 const PAGES = JSON.parse(readFileSync(path.join(REPLAY, "plan.json"), "utf8")).pages.length;
 const TIME_LIMIT_S = 240;
-const SERVERS = ["api", "runner", "worker"];
-// The collections that one manga of one person fills. The others are searched too, and may be empty.
-const FILLED = ["book_sources", "book_understandings", "edition_artifacts", "edition_pages", "editions", "generation_jobs", "library_books", "runner_heartbeat", "sessions", "users"];
-/** Where each plant puts the user's key: the name of the place in the report. */
-const PLANTS = { request: "API: all it received", log: "worker: log", database: "database: editions", trace: "worker: outcome of every run" };
-
 const CAUGHT = "The planted key was found where it was put";
 
 const { values: options } = parseArgs({
@@ -48,167 +41,17 @@ const { values: options } = parseArgs({
   },
 });
 
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 /** Random letters and digits, new in every run: no scrubber knows the form, and no file can hold it by chance. */
 const randomText = (bytes) => randomBytes(bytes).toString("base64url").replace(/[-_]/g, "x");
-
-// ---------------------------------------------------------------- processes and the folder
 
 const word = randomText(18); // the harmless word that must be found everywhere
 const siteKey = randomText(36);
 const userKey = randomText(36);
-const problems = [];
-const children = new Map();
-let folder;
-let reaper;
-let databaseToDrop;
-
-const tellReaper = (line) => reaper.stdin.writable && reaper.stdin.write(`${JSON.stringify(line)}\n`);
-const inFolder = (...names) => path.join(folder, ...names);
-
-function openFolder() {
-  folder = realpathSync(mkdtempSync(path.join(tmpdir(), `own-key-proof-${word}-`)));
-  reaper = spawn(process.execPath, [path.join(HERE, "reaper.mjs")], { detached: true, stdio: ["pipe", "ignore", "inherit"], env: {} });
-  tellReaper({ folder });
-  for (const name of ["cwd", "home", "tmp", "storage", "logs", "mongo"]) mkdirSync(inFolder(name));
-}
-
-/** What every process gets, and nothing else of this shell's environment: no key can come in with it. */
-function cleanEnvironment() {
-  const env = { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: inFolder("home"), TMPDIR: inFolder("tmp"), LANG: "C.UTF-8" };
-  if (process.env.LD_LIBRARY_PATH) env.LD_LIBRARY_PATH = process.env.LD_LIBRARY_PATH; // where CI's Python has its library
-  return env;
-}
-
-/** Starts one process in a group of its own, in an empty folder (so no .env file is near), with its output in a log. */
-function start(name, command, args, env = {}) {
-  if (over && name !== "database-drop") throw new Error("the run is over");
-  const log = openSync(inFolder("logs", `${name}.log`), "a");
-  const all = { ...cleanEnvironment(), ...env };
-  if (SERVERS.includes(name)) writeFileSync(inFolder(`environment-${name}.json`), JSON.stringify({ command: [command, ...args], environment: all }, null, 1));
-  const child = spawn(command, args, { cwd: inFolder("cwd"), env: all, detached: true, stdio: ["ignore", log, log] });
-  closeSync(log);
-  const entry = { name, child, stopping: false };
-  entry.ended = new Promise((done) => {
-    child.once("error", (error) => done(`could not start: ${error.message}`));
-    child.once("exit", (code, signal) => done(signal ?? code));
-  }).then((how) => {
-    entry.how = how;
-    if (!child.pid) return how;
-    signalGroup(child.pid, "SIGKILL"); // what it started and left behind. Afterwards its number is never used again:
-    tellReaper({ ended: child.pid }); // the system may give it to somebody else's process
-    return how;
-  });
-  if (child.pid) tellReaper({ started: child.pid });
-  children.set(name, entry);
-  return entry;
-}
-
-const lastLines = (name) => readFileSync(inFolder("logs", `${name}.log`), "utf8").trim().split("\n").slice(-15).join("\n");
-
-/** A tool that has to end well by itself. Answers its output. */
-async function runTool(name, args, env) {
-  const entry = start(name, options.python, args, { ...pythonEnvironment(name), ...env });
-  entry.stopping = true;
-  const how = await entry.ended;
-  if (how !== 0) throw new Error(`${name} ended with ${how}:\n${lastLines(name)}`);
-  return lastLines(name);
-}
-
-async function stop(...names) {
-  await Promise.all(
-    names.map(async (name) => {
-      const entry = children.get(name);
-      if (!entry || entry.how !== undefined) return;
-      entry.stopping = true;
-      entry.child.kill("SIGTERM");
-      const late = setTimeout(() => {
-        problems.push(`${name} did not stop within 15 s and was killed`);
-        signalGroup(entry.child.pid, "SIGKILL");
-      }, 15_000);
-      await entry.ended;
-      clearTimeout(late);
-    }),
-  );
-}
-
-let over;
-/** The one way out, for every end of a run: nothing this run started stays, and its database and folder go. */
-function clearUp() {
-  over ??= (async () => {
-    if (!reaper) return;
-    const all = children.size;
-    const running = [...children.values()].filter(({ child, how }) => child.pid && how === undefined);
-    for (const { child } of running) signalGroup(child.pid, "SIGKILL"); // before the database goes: they would make it again
-    await Promise.race([Promise.all(running.map(({ ended }) => ended)), sleep(5000)]);
-    if (databaseToDrop) {
-      const { url, db } = databaseToDrop;
-      databaseToDrop = undefined;
-      await runTool("database-drop", [path.join(HERE, "database.py"), "drop", "--url", url, "--db", db]).catch((error) => console.error(String(error)));
-    }
-    if (options.keep) {
-      tellReaper({ folder: null });
-      console.log(`Kept: ${folder}`);
-    }
-    const gone = new Promise((done) => reaper.once("exit", done));
-    reaper.stdin.end();
-    await gone;
-    const left = running.filter(({ how }) => how === undefined).map(({ name, child }) => `${name} (${child.pid})`);
-    if (left.length > 0) throw new Error(`still running: ${left.join(", ")}`);
-    if (!options.keep && existsSync(folder)) throw new Error(`the folder of this run is still there: ${folder}`);
-    console.log(`Cleared up: none of the ${all} processes of this run is left${options.keep ? "" : ", and its folder is gone"}.`);
-  })();
-  return over;
-}
-
-/** Signals a process that this run started, and the processes that it started itself. False when none is left. */
-function signalGroup(pid, signal) {
-  try {
-    return process.kill(-pid, signal);
-  } catch {
-    return false;
-  }
-}
-
-const plantRuns = new Map(); // with --plant all: the runs at work
-let interrupted = false;
-async function interrupt(why) {
-  interrupted = true;
-  for (const run of plantRuns.keys()) run.kill("SIGTERM"); // each clears up its own
-  await Promise.all(plantRuns.values());
-  await clearUp().catch((error) => console.log(`PROBLEM: ${error.message}`));
-  console.log(`Stopped by ${why}.\nFAIL`);
-  process.exit(1);
-}
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => interrupt(signal));
-
 const started = Date.now();
-/** Asks until the answer is truthy. A server that ended meanwhile, or too long a wait, is an error. */
-async function until(what, seconds, ask) {
-  const end = Date.now() + seconds * 1000;
-  for (;;) {
-    const dead = [...children.values()].find((entry) => entry.how !== undefined && !entry.stopping);
-    if (dead) throw new Error(`${dead.name} ended by itself (${dead.how}):\n${lastLines(dead.name)}`);
-    const answer = await ask();
-    if (answer) return answer;
-    if (Date.now() > end) throw new Error(`${what}: not in ${seconds} s`);
-    await sleep(100);
-  }
-}
-
-/** Ports that nobody uses now, all different. The system gives them; they are far above the ports of our app stacks. */
-async function freePorts(count) {
-  const holders = await Promise.all(
-    Array.from({ length: count }, () => new Promise((ready, failed) => { const holder = createServer().once("error", failed).listen(0, "127.0.0.1", () => ready(holder)); })),
-  );
-  const ports = holders.map((holder) => holder.address().port);
-  await Promise.all(holders.map((holder) => new Promise((done) => holder.close(done))));
-  return ports;
-}
 
 // ---------------------------------------------------------------- the servers
 
-const guard = (name, mayReach) => ({ PROOF_FOLDER: folder, PROOF_MAY_REACH: mayReach.join(","), PROOF_GUARD_LOG: inFolder(`guard-${name}.json`), PROOF_WORD: word });
+const guard = (name, mayReach) => ({ PROOF_FOLDER: inFolder(), PROOF_MAY_REACH: mayReach.join(","), PROOF_GUARD_LOG: inFolder(`guard-${name}.json`), PROOF_WORD: word });
 let mongo; // { url, db, port }
 
 function pythonEnvironment(name, mayReach = []) {
@@ -225,6 +68,8 @@ function pythonEnvironment(name, mayReach = []) {
   };
 }
 
+const runPython = (name, args, env) => runTool(name, options.python, args, { ...pythonEnvironment(name), ...env });
+
 async function startDatabase(port) {
   const db = `ps_own_key_proof_${randomBytes(6).toString("hex")}`;
   const given = options["mongo-url"];
@@ -232,7 +77,7 @@ async function startDatabase(port) {
     const address = /^mongodb:\/\/(?:127\.0\.0\.1|localhost):(\d+)$/.exec(given);
     if (!address) throw new Error("--mongo-url must be a plain address on this machine, such as mongodb://127.0.0.1:27017");
     mongo = { url: given, db, port: Number(address[1]) };
-    databaseToDrop = mongo;
+    setLastTask("database-drop", () => runPython("database-drop", [path.join(HERE, "database.py"), "drop", "--url", given, "--db", db]));
     return;
   }
   mongo = { url: `mongodb://127.0.0.1:${port}`, db, port };
@@ -255,7 +100,7 @@ async function startServers(provider) {
   // As start.sh starts them. Added: the guards, the recorder, and that Node itself refuses the worker any file outside our folder.
   const worker = path.join(ROOT, "apps/agent-worker");
   const tsx = createRequire(path.join(worker, "package.json")).resolve("tsx");
-  const permission = ["--permission", "--allow-fs-read=*", `--allow-fs-write=${folder}`, "--allow-addons", "--allow-worker", "--allow-child-process"];
+  const permission = ["--permission", "--allow-fs-read=*", `--allow-fs-write=${inFolder()}`, "--allow-addons", "--allow-worker", "--allow-child-process"];
   const loadedFirst = ["--import", pathToFileURL(path.join(HERE, "local-only.mjs")).href, "--import", pathToFileURL(tsx).href];
   start("worker", process.execPath, [...permission, ...loadedFirst, path.join(worker, "src/index.ts")], {
     ...guard("worker", [provider.port]),
@@ -306,7 +151,7 @@ function sayTheWordOnASocket(servers) {
 
 async function drawOneManga(servers) {
   const sessionFile = inFolder("session.json");
-  await runTool("session", ["-m", "app.dev_session", "owner", "--out", sessionFile], { DEV_SESSIONS: "1" });
+  await runPython("session", ["-m", "app.dev_session", "owner", "--out", sessionFile], { DEV_SESSIONS: "1" });
   const session = JSON.parse(readFileSync(sessionFile, "utf8"));
   const send = (address, init = {}) =>
     fetch(servers.api + address, { ...init, headers: { cookie: `${session.cookie}=${session.token}`, origin: servers.web, "x-proof": `${word}-header`, ...init.headers } });
@@ -360,113 +205,10 @@ async function readOutcomes(servers, receipts) {
   if (runs !== ids.length) problems.push(`the worker did ${runs} runs, but only ${ids.length} outcomes were read`);
 }
 
-// ---------------------------------------------------------------- the search and the report
-
-const lines = (file) => readFileSync(file, "utf8").split("\n").filter((line) => line.trim()).length;
-const requests = (file) => readFileSync(file, "latin1").split("\n>>> ").length - 1; // in a recording
-const walk = (dir) =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
-
-/**
- * Every place that is searched. `shows` is a text that only the real work of the server writes there (the harmless word
- * alone could come from the guard). `expected` are the keys that this place must have: everywhere else none may be.
- */
-function places(rowsInDatabase) {
-  const place = (name, file, shows, more) => ({ name, files: [inFolder(file)], count: lines, shows, expected: [], ...more });
-  const list = [
-    place("API: all it received", "api-received.txt", "%PDF-", { count: requests }),
-    place("API: log", "logs/api.log", "POST /upload"),
-    place("API: sent to the database", "commands-api.json", '"insert": "library_books"'),
-    place("runner: log", "logs/runner.log", "MiniMax is working on the plan"),
-    place("runner: sent to the database", "commands-runner.json", '"update": "edition_pages"'),
-    place("worker: log", "logs/worker.log", '"url":"/internal/v2/runs"'),
-    place("worker: outcome of every run", "outcomes.json", '"stop_reason":"accepted"'),
-    place("receipts, as exported", "receipts.json", '"cost_basis"'),
-    ...Object.entries(rowsInDatabase).map(([name, rows]) =>
-      place(`database: ${name}`, `dump/${name}.json`, undefined, { count: () => rows, mayBeEmpty: !FILLED.includes(name) }),
-    ),
-    place("API: its environment", "environment-api.json", "AGENT_WORKER_TOKEN"),
-    place("runner: its environment", "environment-runner.json", "AGENT_WORKER_TOKEN"),
-    place("worker: its environment", "environment-worker.json", "AGENT_WORKER_TOKEN", { expected: ["site"] }),
-  ];
-  if (children.has("mongo")) list.push(place("database: log", "logs/mongo.log", "Connection accepted"));
-  const outside = place("OUTSIDE: all the provider received", "provider-received.txt", "/anthropic/v1/messages", { count: requests, expected: ["site"], noWord: true });
-  const known = new Set([...list, outside].flatMap((one) => one.files));
-  // Not the database's own files: they are compressed. Its rows are searched above, as text.
-  const others = walk(folder).filter((file) => !known.has(file) && !file.startsWith(inFolder("mongo") + path.sep));
-  list.push({ name: "every other file they wrote", files: others, count: () => others.length, shows: "%PDF-", expected: [] });
-  return [...list, outside];
-}
-
-const NAMES = { user: "user's key", site: "site's key" };
-
-function look(place) {
-  const present = place.files.filter((file) => existsSync(file));
-  const bytes = present.reduce((sum, file) => sum + statSync(file).size, 0);
-  const result = { ...place, bytes, rows: 0, hits: { word: [], user: [], site: [] }, wrong: [] };
-  if (present.length < place.files.length || bytes === 0) return { ...result, notSearched: true, wrong: [bytes ? "A FILE IS MISSING" : "NOTHING HERE"] };
-  result.rows = place.count(place.files[0]);
-  for (const [name, text] of Object.entries({ word, user: userKey, site: siteKey })) result.hits[name] = search(place.files, text);
-  if (result.rows === 0 && !place.mayBeEmpty) result.wrong.push("NO ROWS");
-  if (result.hits.word.length === 0 && !place.noWord) result.wrong.push("BLIND");
-  if (place.shows && !place.files.some((file) => readFileSync(file).includes(place.shows))) result.wrong.push(`NOT THE REAL THING, no ${place.shows}`);
-  for (const key of ["user", "site"]) if (result.hits[key].length > 0 !== place.expected.includes(key)) result.wrong.push(NAMES[key]);
-  return result;
-}
-
-function printTable(results) {
-  const key = (result, name) => {
-    if (result.notSearched) return "not searched";
-    const [found, expected] = [result.hits[name].length, result.expected.includes(name)];
-    return `${found ? `found ${found}x` : "no"}${found > 0 === expected ? "" : expected ? " (EXPECTED)" : " (NOT EXPECTED)"}`;
-  };
-  const rows = [
-    ["place", "bytes", "rows", "known word", NAMES.user, NAMES.site, ""],
-    ...results.map((result) => {
-      const seen = result.noWord ? "-" : result.hits.word.length ? "found" : "NOT FOUND";
-      return [result.name, result.bytes.toLocaleString("en"), String(result.rows), seen, key(result, "user"), key(result, "site"), result.wrong.length ? `WRONG: ${result.wrong.join(", ")}` : "ok"];
-    }),
-  ];
-  const width = rows[0].map((_, i) => Math.max(...rows.map((row) => row[i].length)));
-  const print = (row) => console.log(row.map((cell, i) => (i === 1 || i === 2 ? cell.padStart(width[i]) : cell.padEnd(width[i]))).join("  ").trimEnd());
-  print(rows[0]);
-  print(width.map((n) => "-".repeat(n)));
-  rows.slice(1).forEach(print);
-}
-
-/** Where an unexpected key is: the file, how it is written there, and the text before it. */
-function printHits(results) {
-  for (const result of results) {
-    for (const key of ["user", "site"].filter((name) => !result.expected.includes(name))) {
-      for (const { file, form, at } of result.hits[key].slice(0, 3)) {
-        const before = readFileSync(file).subarray(Math.max(0, at - 70), at).toString("latin1").replace(/[^ -~]+/g, " ");
-        console.log(`  ${NAMES[key]} in ${path.relative(folder, file)} at byte ${at}, ${form}, after: ...${before}`);
-      }
-    }
-  }
-}
-
-/** Each server's guard has tested itself, refused nothing since, and saw no file written that is not searched. */
-function readGuards() {
-  const files = readdirSync(folder).filter((name) => name.startsWith("guard-"));
-  for (const name of [...SERVERS, "pdf"]) if (!files.includes(`guard-${name}.json`)) problems.push(`the ${name} had no guard`);
-  let refused = 0;
-  for (const file of files) {
-    const notes = readFileSync(inFolder(file), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    if (notes[0].guard !== "tested itself") problems.push(`${file}: the guard did not test itself first`);
-    if (file === "guard-api.json" && notes[1]?.guard !== "tested the event loop") problems.push("the API's event loop had no guard");
-    for (const note of notes.filter((one) => !one.guard)) {
-      if (note.refused) refused += 1;
-      problems.push(note.refused ? `${file}: REFUSED ${note.refused}` : `${file}: a file that nobody searches was written: ${note.wrote_outside}`);
-    }
-  }
-  return refused;
-}
-
 // ---------------------------------------------------------------- the run
 
 async function prove() {
-  openFolder();
+  openFolder(word, { keep: options.keep });
   const refuseOnce = options.plant === "trace" ? { page: 5, message: `invalid request: ${userKey} cannot be used here` } : undefined;
   const provider = await startProvider({ replay: REPLAY, record: inFolder("provider-received.txt"), refuseOnce });
   const servers = await startServers(provider);
@@ -475,9 +217,8 @@ async function prove() {
   await stop("runner", "worker", "api");
   await provider.close();
   const plant = options.plant === "database" ? [`--plant=${userKey}`] : [];
-  const dumped = await runTool("database-dump", [path.join(HERE, "database.py"), "dump", "--url", mongo.url, "--db", mongo.db, "--out", inFolder("dump"), "--word", word, ...plant]);
+  const dumped = await runPython("database-dump", [path.join(HERE, "database.py"), "dump", "--url", mongo.url, "--db", mongo.db, "--out", inFolder("dump"), "--word", word, ...plant]);
   const rowsInDatabase = JSON.parse(dumped.split("\n").at(-1));
-  for (const name of FILLED) if (!(name in rowsInDatabase)) problems.push(`the database has no collection ${name}`);
   await stop("mongo");
 
   const recording = readFileSync(inFolder("api-received.txt"));
@@ -486,7 +227,8 @@ async function prove() {
   if (strangers) problems.push(`${strangers} calls came to the provider without the site's key`);
   const refused = readGuards();
 
-  const results = places(rowsInDatabase).map(look);
+  const texts = { word, user: userKey, site: siteKey };
+  const results = places({ rowsInDatabase, ownDatabase: !options["mongo-url"] }).map((place) => look(place, texts));
   printTable(results);
   printHits(results);
   console.log(`\nThe manga: ${manga.status}, ${manga.pages_accepted} of ${PAGES} pages, ${provider.calls.length} calls to the fake provider.`);
@@ -552,6 +294,6 @@ await clearUp().catch((error) => {
   passed = false;
   console.log(`PROBLEM: ${error.message}`);
 });
-if (reaper || options.plant === "all") console.log(`Time: ${Math.round((Date.now() - started) / 1000)} s`);
+console.log(`Time: ${Math.round((Date.now() - started) / 1000)} s`);
 console.log(passed ? "PASS" : "FAIL");
 process.exit(passed ? 0 : 1);
