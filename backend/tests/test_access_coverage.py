@@ -29,6 +29,9 @@ OPEN_ROUTES = {
     "/samples/{sample_id}/preview",
     "/samples/{sample_id}/pdf/page/{page_num}",
 }
+# Open to everyone, and it reads books, but the same ones whoever asks: it asks the database for what everybody may read
+# and gives nobody more (test_feed.py asks as a guest, a member, the maker and the site owner).
+SAME_BOOKS_FOR_EVERYONE = {"/feed"}
 # With the slash: a future route such as /authors is not a sign-in route and must not be hidden.
 SIGN_IN_PREFIXES = ("/auth/", "/api/auth/")
 
@@ -40,7 +43,7 @@ def test_every_handler_calls_the_access_module():
 
     missing = []
     for route in app.routes:
-        if not isinstance(route, APIRoute) or route.path in OPEN_ROUTES or route.path.startswith(SIGN_IN_PREFIXES):
+        if not isinstance(route, APIRoute) or route.path in OPEN_ROUTES | SAME_BOOKS_FOR_EVERYONE or route.path.startswith(SIGN_IN_PREFIXES):
             continue
         if not any(call in inspect.getsource(route.endpoint) for call in ACCESS_CALLS):
             missing.append(f"{sorted(route.methods)} {route.path}")
@@ -52,7 +55,7 @@ def test_the_open_routes_are_real_routes():
     from app.main import app
 
     paths = {route.path for route in app.routes if isinstance(route, APIRoute)}
-    assert OPEN_ROUTES <= paths
+    assert OPEN_ROUTES | SAME_BOOKS_FOR_EVERYONE <= paths
 
 
 _LOAD_BY_ID = re.compile(

@@ -1,4 +1,4 @@
-"""Which manga are in the feed, and since when.
+"""Which manga are in the feed, and since when; a place in it as text; and how the makers are mixed.
 
 A book is in the feed with one edition, the newest one whose page 1 was accepted: ``LibraryBook.feed_edition_id`` and
 ``feed_at`` say which and since when. They say nothing about who may see the book there (``access.is_private``).
@@ -6,15 +6,68 @@ A book is in the feed with one edition, the newest one whose page 1 was accepted
 The two are written when page 1 of an edition is accepted (``enter_feed``) and, because that write can get lost, once
 more before the job of the run is over (``make_sure_of_the_feed``). ``python -m app.migrate step3 --apply`` writes them
 for the books from before.
+
+``GET /feed`` (``app/api/feed.py``) reads them.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+import base64
+import struct
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
 
 from bson import ObjectId
 
-from app.documents import EditionPage, GenerationJob, LibraryBook
+from app.documents import EditionPage, GenerationJob, LibraryBook, as_utc
+
+PAGE_SIZE = 8  # manga in one answer of the feed
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_PLACE = struct.Struct(">q12s")  # microseconds since then, and the id of a book
+
+
+def write_cursor(at: datetime, id: ObjectId) -> str:
+    """A place in the feed, as text for an address. The time is a whole number, so that nothing of it is rounded."""
+    micros = (as_utc(at) - _EPOCH) // timedelta(microseconds=1)
+    return base64.urlsafe_b64encode(_PLACE.pack(micros, id.binary)).decode().rstrip("=")
+
+
+def read_cursor(text: str) -> tuple[datetime, ObjectId]:
+    """The place that ``write_cursor`` wrote as this text. ValueError for any other text."""
+    try:
+        micros, id = _PLACE.unpack(base64.urlsafe_b64decode(text + "="))
+        place = _EPOCH + timedelta(microseconds=micros), ObjectId(id)
+    except (struct.error, OverflowError) as error:
+        raise ValueError("not a place in the feed") from error
+    if write_cursor(*place) != text:  # the decoder passes over letters that it does not know
+        raise ValueError("not a place in the feed")
+    return place
+
+
+def mix(items: list, maker: Callable[[Any], Any], before: Any = None) -> list:
+    """The items in their order, but no two of one maker next to each other when that is possible. ``before`` is the
+    maker of the item that stands before them.
+
+    An item goes down when the one before it is by the same maker and there is one by another. It also goes down when
+    the others could not be kept apart after it: of B A A the B, for A B A. When no order keeps all of them apart, only
+    the first of the two is done."""
+    left, out = list(items), []
+    while left:
+        makers = [maker(item) for item in left]
+        others = [n for n, one in enumerate(makers) if one != before] or [0]
+        n = next((n for n in others if _can_be_apart(makers[:n] + makers[n + 1 :], makers[n])), others[0])
+        out.append(left.pop(n))
+        before = makers[n]
+    return out
+
+
+def _can_be_apart(makers: list, before: Any) -> bool:
+    """Whether some order of these has no neighbours of one maker, also not the first one and ``before``: then nobody
+    has more than every second place."""
+    places = len(makers)
+    return all(count <= (places + (maker != before)) // 2 for maker, count in Counter(makers).items())
 
 
 def entry(book_id: str, edition_id: str, at: datetime) -> tuple[dict, dict]:

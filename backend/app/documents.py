@@ -242,7 +242,11 @@ class EditionPage(Document):
 
     class Settings:
         name = "edition_pages"
-        indexes = [pymongo.IndexModel([("edition_id", 1), ("page_number", 1)], unique=True)]
+        indexes = [
+            pymongo.IndexModel([("edition_id", 1), ("page_number", 1)], unique=True),
+            # For the feed: which pages are drawn, without reading the rows, which hold the art.
+            pymongo.IndexModel([("edition_id", 1), ("status", 1), ("page_number", 1)], name="drawn_pages"),
+        ]
 
 
 class JobEvent(BaseModel):

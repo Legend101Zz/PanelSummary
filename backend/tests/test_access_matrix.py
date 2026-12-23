@@ -45,6 +45,7 @@ ROWS = [
     ("GET", "/samples/{sample_id}/pdf/page/{page_num}", "open"),
     ("POST", "/samples/{sample_id}", "install"),
     ("POST", "/upload", "upload"),
+    ("GET", "/feed", "open"),
     ("GET", "/books", "open"),
     ("GET", "/books/{book_id}", "read"),
     ("GET", "/books/{book_id}/preflight", "source"),
