@@ -164,6 +164,7 @@ The states, for the Happy Prince book:
 - `empty`: no books at all.
 - `feed`: `done`, and beside Happy Prince eleven more public manga by four people, each with another saved page as its first: a feed to scroll through.
   Sample Reader made two of them and saved three others; one has one page only. Sample Writer also has a private manga and one that the site owner hid.
+  For looking by hand: `book-check` and `edge-check` press and reseed only where they know every book, so they refuse to run on it. Seed `done` first.
 
 And five states of a member with free pages, for Sample Writer (the other books are there too, as in the state in brackets). For each of them the
 stack must run with `MAKING=open`, or the pages say that making is closed:
