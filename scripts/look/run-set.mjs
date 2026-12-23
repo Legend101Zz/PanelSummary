@@ -36,8 +36,8 @@ const C = "fa51abc2f62e287bf07874c3"; // Civil Disobedience
 const READING = "bdb96b664a9ad530bf66e4fb";
 const MIN = 60_000; // milliseconds
 
-/** The seeds a check can need: the plain `done` state, and `done` with the two visitor books. */
-const SEEDS = { done: ["--state", "done"], visitor: ["--state", "done", "--with-visitor-books"] };
+/** The seeds a check can need: the plain `done` state, `done` with something saved from the feed, and that with the two visitor books. */
+const SEEDS = { done: ["--state", "done"], saves: ["--state", "done", "--with-saves"], visitor: ["--state", "done", "--with-visitor-books", "--with-saves"] };
 
 /**
  * Every check, in the order they run. { name, args (after `node scripts/look/`; "{out}" is this check's picture folder), seed, exclusive, limit,
@@ -77,6 +77,8 @@ export const CHECKS = [
   // reads the page frame by frame: frames lost on a busy machine fail it falsely, so nothing runs beside it (it reseeds nothing)
   { name: "slide-choose", args: ["book-check.mjs", "slide-choose", C, "--expect", "choose", "--choose", "--slide"], seed: "done", exclusive: true, limit: 15 * MIN },
   { name: "pickup", args: ["pickup-check.mjs", "pickup", `${H},${C}`], seed: "done", exclusive: false, limit: 15 * MIN },
+  // the volume a member saved from the feed, on the shelf's second row
+  { name: "pickup-saved", args: ["pickup-check.mjs", "pickup-saved", H, "--as", "member", "--saved"], seed: "saves", exclusive: false, limit: 15 * MIN },
   // runs alone: beside other checks its Enter on "Choose a PDF" did not open the file chooser (both PR B full runs), and it passed alone each time
   { name: "upload", args: ["upload-check.mjs", "upload"], seed: "done", exclusive: true, limit: 15 * MIN },
   { name: "reader", args: ["reader-check.mjs", "reader", H], seed: "done", exclusive: false, limit: 15 * MIN },
@@ -87,7 +89,7 @@ export const CHECKS = [
   { name: "errors", args: ["errors-check.mjs", "errors"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "visitor", args: ["visitor-check.mjs", "--out", "{out}"], seed: "visitor", exclusive: false, limit: 20 * MIN },
   // the shelf in Chrome (WebKit is run by hand: it needs the browser download, see README.md)
-  { name: "shelf", args: ["shelf-check.mjs", "--require-lamp", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
+  { name: "shelf", args: ["shelf-check.mjs", "--require-lamp", "--out", "{out}"], seed: "saves", exclusive: false, limit: 40 * MIN },
   // runs alone: it measures swipes and motion
   { name: "feed", args: ["feed-check.mjs", "--out", "{out}"], seed: "done", exclusive: true, limit: 20 * MIN },
   // fakes every API answer in the browser: it needs only the web server, no database state (seed "none": nothing is seeded for it)
@@ -189,7 +191,7 @@ let signalCode = 0;
 
 async function seedState(state) {
   touched = true;
-  const label = state === "done" ? "done" : "done --with-visitor-books";
+  const label = SEEDS[state].slice(1).join(" ");
   const seconds = await seedFixture(ROOT, SEEDS[state], { label });
   seedNow = state;
   note(`seeded ${label} (${Math.round(seconds)} s)`);

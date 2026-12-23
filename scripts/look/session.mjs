@@ -40,3 +40,19 @@ export async function signInAs(context, who) {
   if (!value || !sessions.cookie) throw new Error(`The fixture sessions file has no ${who} session: run the fixture seed again (frontend/scripts/seed-fixture.ts).`);
   await context.addCookies([{ name: sessions.cookie, value, domain: "localhost", path: "/", httpOnly: true, sameSite: "Lax", secure: false }]);
 }
+
+/**
+ * The books of the stack, for a script that reads what is there before it does anything: the site owner's own list, and what a guest sees of the
+ * others'. The public list alone leaves out a book with no page drawn yet. GET only; null when a list did not come.
+ */
+export async function fixtureBooks(api) {
+  const { cookie, owner } = readSessions();
+  const found = new Map();
+  for (const headers of [{ cookie: `${cookie}=${owner}` }, {}]) {
+    const r = await fetch(`${api}/books`, { headers: { accept: "application/json", ...headers } });
+    const list = r.ok ? await r.json() : null;
+    if (!Array.isArray(list)) return null;
+    for (const b of list) if (!found.has(b?.id)) found.set(b?.id, b);
+  }
+  return [...found.values()];
+}

@@ -363,7 +363,7 @@ async function runFor(w, h, theme) {
         check(m.fin.text.includes(`· ${drawn} ${drawn === 1 ? "page" : "pages"} · made by you`), `${tag}: the line counts the ${drawn} drawn pages and says "made by you"`);
         check(!/could not be drawn/.test(m.fin.text), `${tag}: FIN does not use the words of a failed page`);
         check(m.orange.length === 1 && m.orange[0].text === "Book page" && m.orange[0].href === `/books/${bookId}`, `${tag}: exactly one orange control, "Book page" to /books/{id} (${JSON.stringify(m.orange)})`);
-        check(m.fin.links.some((l) => l.text === "My shelf" && l.href === "/"), `${tag}: a "My shelf" link to /`);
+        check(m.fin.links.some((l) => l.text === "My shelf" && l.href === "/shelf"), `${tag}: a "My shelf" link to /shelf`);
         check(!/\b(Share|Save|Next manga)\b/.test(m.text), `${tag}: no Share, Save or Next manga anywhere`);
         check(m.fin.buttons === 0, `${tag}: FIN holds no button`);
         check(m.retryCopies <= 1 && m.resumeCopies <= 1, `${tag}: still at most one copy of each paid control under FIN`);

@@ -8,7 +8,8 @@ export const SHIFT_PAGES = ["shelf", "welcome", "book", "reader", "upload", "set
 /**
  * The book page's own height in one row of shift-check, from the row's two measured loads ({ gap, gen } each: gap is null when the load
  * found no .top, gen is null when it never drew "Generate manga"). Each load must have what the row measures: a row fails when EITHER load
- * lacks it, not only when both do. Only the private book's rows for a guest and a member (the not-found screen) may have no .top; only the
+ * lacks it, not only when both do. Only the private and the
+ * not-drawn book's rows for a guest and a member (the not-found screen) may have no .top; only the
  * owner's not-drawn row and the writer's free-ready one need "Generate manga". The worse load counts. Returns { gap, genMove, gapMissing, genMissing, gapBad, genBad }.
  */
 export function bookHeightVerdict(loads, { state, who, gapMax, genMax }) {
@@ -17,7 +18,7 @@ export function bookHeightVerdict(loads, { state, who, gapMax, genMax }) {
   const moves = loads.map((l) => l.gen?.move).filter(known);
   const gap = gaps.length ? Math.max(...gaps) : null;
   const genMove = moves.length ? Math.max(...moves) : null;
-  const gapMissing = !(state === "private" && who !== "owner") && gaps.length < loads.length;
+  const gapMissing = !((state === "private" || state === "not-drawn") && who !== "owner") && gaps.length < loads.length;
   const genMissing = ((state === "not-drawn" && who === "owner") || state === "free-ready") && moves.length < loads.length;
   return { gap, genMove, gapMissing, genMissing, gapBad: gapMissing || (gap !== null && gap > gapMax), genBad: genMissing || (genMove !== null && genMove > genMax) };
 }

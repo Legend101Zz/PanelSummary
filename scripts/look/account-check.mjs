@@ -18,7 +18,7 @@
 //   step; the owner has both of those and the line that the owner account can't be deleted here. The danger button is never pressed.)
 //   the member     the same screens; the handle dialog (GET /auth/me answered with welcomed false) with Close, Esc, the scrim, Keep it
 //                  and Save; and the handle's 30-day wait (handle_can_change_on in the answer)
-//   the Back button (the notice's router contract): a full load of /?signin=closed or ?signin=failed, a client move to the book page, then
+//   the Back button (the notice's router contract): a full load of /shelf?signin=closed or ?signin=failed, a client move to the book page, then
 //                  Back must show the shelf at its clean address with no notice; the same for the reader and the PDF viewer (the owner's)
 // Per screen: no sideways scroll, every link, button and field at least 44 px, sentences at least 16 px and labels at least 14 px, and
 // in a dialog: focus goes in, Tab and Shift+Tab stay in, Esc closes, the page behind is live again and focus goes back to the
@@ -54,7 +54,7 @@ const check = (cond, msg) => (cond ? ok(msg) : fail(msg));
 
 // ---------------------------------------------------------------------------- the words of the screens (frontend/lib/words.ts)
 const W = {
-  railGuest: "Read as a guest. Sign in to keep your own shelf.",
+  railGuest: "Read as a guest. Sign in to save manga.",
   signInTitle: "Sign in to keep your shelf",
   signInBody: "Sign in to keep your own shelf of manga.",
   google: "Continue with Google",
@@ -355,7 +355,7 @@ for (const [w, h] of SIZES) {
       const t = (what) => tag("guest", what);
 
       // ---- the shelf: the rail foot (1440) or the tab bar (390)
-      await go(page, "/");
+      await go(page, "/shelf");
       if (big) {
         const foot = await page.locator("aside").innerText();
         check(foot.includes(W.railGuest) && (await page.locator("aside").getByRole("button", { name: "Sign in" }).count()) === 1, t(`the rail foot says "${W.railGuest}" and has one Sign in button`));
@@ -455,11 +455,13 @@ for (const [w, h] of SIZES) {
         const notice = page.locator("#app-content > [role=status]");
         const said = (await notice.innerText()).replace(/\s+/g, " ");
         check(said.includes(kind === "closed" ? W.closed : W.failed), t(`?signin=${kind}: the notice says "${kind === "closed" ? W.closed : W.failed}"`));
-        check(!page.url().includes("signin"), t(`?signin=${kind}: the address is clean afterwards (${page.url().replace(WEB, "")})`));
+        // the front door keeps the word on the way to the feed, where a guest starts
+        check(new URL(page.url()).pathname === "/feed", t(`/?signin=${kind}: it is the feed, at its clean address (${page.url().replace(WEB, "")})`));
         await checkLook(page, "#app-content > [role=status]", t(`?signin=${kind} notice`));
         const nb = await notice.locator("> div").boundingBox();
         if (big) {
-          const rb = await page.locator("aside").boundingBox();
+          // the rail: the feed has an aside of its own, for the manga's facts
+          const rb = await page.locator("aside").first().boundingBox();
           check(!!nb && !!rb && nb.x >= rb.x + rb.width - 1, t(`?signin=${kind}: the notice is right of the rail`));
         } else {
           check(!!nb && nb.x >= 0 && nb.x + nb.width <= w, t(`?signin=${kind}: the notice is inside the screen`));
@@ -481,7 +483,7 @@ for (const [w, h] of SIZES) {
       const slug = expect.link ? "owner-only" : "no-google";
       const { ctx, page, errors } = await openContext(w, h, theme, "guest", edit);
       const t = (what) => tag(`guest (${name})`, what);
-      await go(page, "/");
+      await go(page, "/shelf");
       if (big) {
         check(!(await page.locator("aside").innerText()).includes(W.railGuest) && (await page.locator("aside").getByRole("button", { name: "Sign in" }).count()) === 0, t("the rail foot has no sentence and no Sign in button"));
         await checkLook(page, RAIL_FOOT, t("rail foot"));
@@ -572,7 +574,7 @@ for (const [w, h] of SIZES) {
     {
       const { ctx, page, errors } = await openContext(w, h, theme, "owner");
       const t = (what) => tag("owner", what);
-      await go(page, "/");
+      await go(page, "/shelf");
       if (big) {
         const foot = await page.locator("aside").innerText();
         check(foot.includes("Sample Owner") && foot.includes("@sample_owner") && !/Sign in/.test(foot), t("the rail foot shows Sample Owner and @sample_owner, no Sign in"));
@@ -634,7 +636,7 @@ for (const [w, h] of SIZES) {
     {
       const { ctx, page, errors } = await openContext(w, h, theme, "member");
       const t = (what) => tag("member", what);
-      await go(page, "/");
+      await go(page, "/shelf");
       if (big) {
         const foot = await page.locator("aside").innerText();
         check(foot.includes("Sample Reader") && foot.includes("@sample") && !/Sign in/.test(foot), t("the rail foot shows Sample Reader and @sample, no Sign in"));
@@ -757,7 +759,7 @@ for (const [w, h] of SIZES) {
       const t = (what) => tag("member (first sign-in)", what);
       const dlg = page.getByRole("dialog", { name: W.handleTitle });
       const open = async () => {
-        await go(page, "/");
+        await go(page, "/shelf");
         await dlg.waitFor({ timeout: 10000 });
         await page.waitForTimeout(350);
       };
@@ -998,7 +1000,7 @@ for (const theme of THEMES) {
     await checkLeaves(page, tg("opened again during its exit, then Esc"), opener);
     // a client move while it is open: the dialog belongs to the page it was opened on, so it leaves, and the first frame that shows it
     // leaving already has the page back (not inert, scrolling again)
-    await go(page, "/");
+    await go(page, "/shelf");
     await page.evaluate(() => window.next.router.push("/welcome"));
     await page.waitForURL("**/welcome");
     await page.locator("main").getByRole("button", { name: "Sign in" }).waitFor();
@@ -1023,7 +1025,7 @@ for (const theme of THEMES) {
     await page.locator("main").getByRole("button", { name: "Sign in" }).waitFor();
     await openIt();
     await page.keyboard.press("Escape");
-    await page.evaluate(() => window.next.router.push("/"));
+    await page.evaluate(() => window.next.router.push("/shelf"));
     await page.locator("[role=dialog]").waitFor({ state: "detached", timeout: 300 });
     await page.waitForTimeout(400);
     await checkPageLive(page, tg("a client move during the exit"));
@@ -1035,7 +1037,7 @@ for (const theme of THEMES) {
   for (const theme of THEMES) {
     const tg = (what) => `exit with motion 1440x900 ${theme}: ${what}`;
     const { ctx, page, errors } = await openContext(1440, 900, theme, "guest", null, true);
-    await go(page, "/");
+    await go(page, "/shelf");
     const opener = page.locator("aside").getByRole("button", { name: "Sign in" });
     const dlg = page.getByRole("dialog", { name: "Sign in" });
     const openIt = async () => {
@@ -1108,7 +1110,7 @@ for (const theme of THEMES) {
       const notWelcomed = (b) => ({ ...b, user: b.user && { ...b.user, welcomed: false } });
       const m = await openContext(1440, 900, theme, "member", notWelcomed, true);
       const hd = m.page.getByRole("dialog", { name: W.handleTitle });
-      await go(m.page, "/");
+      await go(m.page, "/shelf");
       await hd.waitFor({ timeout: 10000 });
       await m.page.waitForTimeout(350);
       await expectWrites(m.page, tm("Esc"), ["POST /auth/me"], async () => {
@@ -1137,7 +1139,8 @@ for (const theme of THEMES) {
 {
   const HAPPY = "1299c0bd0f84fc7722eeb820";
   const EDITION = "8bd807c518ebcbba9dc61bee";
-  const STATUS = "#app-content > [role=status]";
+  // the notice's own line comes first; the shelf has another one, for a volume that was taken off
+  const STATUS = "#app-content > [role=status]:first-child";
   for (const [w, h] of SIZES) {
     for (const kind of ["closed", "failed"]) {
       const tg = (what) => `Back ${w}x${h} ?signin=${kind}: ${what}`;
@@ -1145,7 +1148,7 @@ for (const theme of THEMES) {
         const { ctx, page, errors } = await openContext(w, h, "light", "guest");
         const rsc = [];
         page.on("request", (r) => r.url().includes("_rsc") && rsc.push(r.url()));
-        await go(page, `/?signin=${kind}`);
+        await go(page, `/shelf?signin=${kind}`);
         const before = rsc.length;
         await page.waitForTimeout(800);
         check(rsc.length === before, tg(`the clean-up fetched nothing (RSC requests ${before} -> ${rsc.length})`));
@@ -1161,7 +1164,7 @@ for (const theme of THEMES) {
         check((await page.locator(`[data-vol="${HAPPY}"]`).count()) === 0, tg("the book page is shown"));
         await page.goBack();
         await page.waitForTimeout(1200);
-        check(page.url() === `${WEB}/`, tg(`Back goes to the clean shelf address (${page.url().replace(WEB, "")})`));
+        check(page.url() === `${WEB}/shelf`, tg(`Back goes to the clean shelf address (${page.url().replace(WEB, "")})`));
         check((await page.locator(`[data-vol="${HAPPY}"]`).count()) === 1, tg("after Back the SHELF is shown, not the book page"));
         check((await page.locator(STATUS).innerText()) === "", tg("no notice after Back"));
         // away to Settings and Back once more
@@ -1169,7 +1172,7 @@ for (const theme of THEMES) {
         await page.waitForURL("**/settings");
         await page.goBack();
         await page.waitForTimeout(800);
-        check(page.url() === `${WEB}/` && (await page.locator(`[data-vol="${HAPPY}"]`).count()) === 1, tg(`a second Back: the clean address and the shelf (${page.url().replace(WEB, "")})`));
+        check(page.url() === `${WEB}/shelf` && (await page.locator(`[data-vol="${HAPPY}"]`).count()) === 1, tg(`a second Back: the clean address and the shelf (${page.url().replace(WEB, "")})`));
         await page.reload({ waitUntil: "load" });
         await page.waitForTimeout(800);
         check((await page.locator(STATUS).innerText()) === "" && !page.url().includes("signin"), tg("a reload does not repeat the notice"));
@@ -1228,7 +1231,7 @@ for (const theme of THEMES) {
           check(!(await page.locator("main").innerText()).includes(W.signInToMake), tg(`/welcome does not say "${W.signInToMake}" while making is closed`));
           check((await page.getByRole("button", { name: /read (a|the) sample/i }).count()) === 0 && (await page.getByRole("link", { name: /^read a sample$/i }).count()) === 0, tg('/welcome has no "Read a sample" control when no public copy is installed'));
           await expectWrites(page, tg("clicking around /welcome (nothing to press)"), [], async () => {});
-          await go(page, "/");
+          await go(page, "/shelf");
           check((await page.getByRole("button", { name: /read the sample/i }).count()) === 0 && (await page.getByRole("link", { name: /read the sample/i }).count()) === 0, tg("the shelf has no sample card"));
           check(errors.length === 0, tg(`no console errors${errorBlock(errors)}`));
           await ctx.close();
@@ -1258,10 +1261,10 @@ for (const theme of THEMES) {
           await ctx.close();
         }
       }
-      // ---- the member's line on the shelf stays on a phone (it was hidden at 820 px and below)
+      // ---- the member's line on the shelf (where the limits of a PDF would be) stays on a phone
       {
         const { ctx, page } = await openContext(w, h, theme, "member");
-        await go(page, "/");
+        await go(page, "/shelf");
         const line = page.getByText(W.soon, { exact: true });
         check((await line.count()) === 1 && (await line.first().isVisible()), `member ${w}x${h} ${theme}: the shelf says "${W.soon}" and it is visible`);
         const fs = (await line.count()) ? await line.first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize)) : 0;

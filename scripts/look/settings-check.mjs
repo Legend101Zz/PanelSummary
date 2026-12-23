@@ -29,7 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { errorBlock, launchChrome } from "./kit.mjs";
-import { signInAs } from "./session.mjs";
+import { fixtureBooks, signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
 const label = args[0] ?? "settings";
@@ -467,7 +467,7 @@ for (const theme of ["light", "dark"]) {
         }
         await page.getByLabel(label, { exact: true }).check();
         await page.waitForTimeout(150);
-        for (const [path, how] of [["/", "link"], ["/upload", "router"], ["/settings", "router"]]) {
+        for (const [path, how] of [["/shelf", "link"], ["/upload", "router"], ["/settings", "router"]]) {
           if (how === "link") await page.locator(`a[href="${path}"]`).first().click();
           else await page.evaluate((p) => window.next.router.push(p), path);
           await page.waitForFunction((p) => location.pathname === p, path, { timeout: 20000 }).catch(() => {});
@@ -501,7 +501,7 @@ for (const theme of ["light", "dark"]) {
     check((await page.locator("#reading [role=status]").textContent()).trim() === "Saved: Panel by panel, scrolling.", `${tag}: the reading change is confirmed in words`);
 
     // the reader reads that value: open the first drawn book in a new page of the same context
-    const books = await (await fetch(`${API}/books`)).json().catch(() => []);
+    const books = (await fixtureBooks(API).catch(() => null)) ?? [];
     const withEdition = books.find((b) => b.latest_edition && (b.latest_edition.page_total || b.latest_edition.pages_accepted));
     if (withEdition) {
       const reader = await ctx.newPage();

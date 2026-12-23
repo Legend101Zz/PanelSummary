@@ -1580,7 +1580,7 @@ const CLOSED_LINE = "Making new manga is closed right now.";
 /** Each state: the world, the page's state, its words, what must not be there, the paid buttons that are on the page, and the orange controls (1440 / 390 px). */
 const FREE_STATES = {
   "before": { spec: memberSpec(), state: "before", paid: ["Generate manga"], orange: 1,
-    has: ["Uses up to 6 of your free pages. This is a short manga of the whole book.", "Free pages cost you nothing.", /Draw with Free pages, 6 of 10 left/i, "The text of the book and pictures of its drawn pages go to MiniMax, an AI service.", 'New manga are public: anyone can find them on this site. "Keep private" changes that.'], not: ["Change in Settings", "own key"] },
+    has: ["Uses up to 6 of your free pages. This is a short manga of the whole book.", "Free pages cost you nothing.", /Draw with Free pages, 6 of 10 left/i, "The text of the book and pictures of its drawn pages go to MiniMax, an AI service.", 'New manga are public: once the first page is drawn, anyone can find them on this site. "Keep private" changes that.'], not: ["Change in Settings", "own key"] },
   "before-last-page": { spec: memberSpec({ left: 1 }), state: "before", paid: ["Generate manga"], orange: 1, has: ["Uses your last free page.", /Free pages, 1 of 10 left/], not: [] },
   "before-private": { spec: memberSpec({ book: { visibility: "private" } }), state: "before", paid: ["Generate manga"], orange: 1, has: ["go to MiniMax, an AI service."], not: ["New manga are public"] },
   "before-short-book": { spec: memberSpec({ wants: { low: 3, high: 5 }, start: () => ({ pages: 5, ...yes }) }), state: "before", paid: ["Generate manga"], orange: 1, has: ["Uses up to 5 of your free pages."], not: ["short manga"] },
