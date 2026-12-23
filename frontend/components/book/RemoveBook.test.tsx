@@ -1,13 +1,18 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Button } from "@/components/ui";
 import { API_URL, ApiError, removeBook } from "@/lib/api";
+import { emptyPage, stage } from "@/lib/testing/stage";
 import { REMOVE_BOOK } from "@/lib/words";
 import { NotSent, NotYou, RemoveBook, RemoveBookDialog, removeError, submitRemove, whoHasIt, type Person } from "./RemoveBook";
 
+vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
+vi.mock("react-dom", async (original) => ({ ...(await original<object>()), createPortal: (node: unknown) => node }));
+
 const unescape = (s: string) => s.replace(/&#x27;/g, "'");
 const button = (book: { can_remove?: boolean }) => unescape(renderToStaticMarkup(createElement(RemoveBook, { book: { id: "b1", ...book } })));
-const dialog = (more: { closing?: boolean } = {}) =>
+const dialog = (more: { closing?: boolean; pagesAtWork?: boolean } = {}) =>
   unescape(renderToStaticMarkup(createElement(RemoveBookDialog, { bookId: "b1", person: { id: "u1", handle: "sample" }, editions: new Set<string>(), refresh: async () => {}, onClose: () => undefined, ...more })));
 
 const FIRST = "It leaves your shelf and the site. You can't undo this.";
@@ -27,6 +32,7 @@ describe("RemoveBook: who sees the button", () => {
 });
 
 describe("RemoveBookDialog", () => {
+  afterEach(() => vi.unstubAllGlobals());
   it("asks the question and says, letter for letter, what goes and what stays", () => {
     const h = dialog();
     expect(h).toMatch(/role="dialog"/);
@@ -47,6 +53,24 @@ describe("RemoveBookDialog", () => {
     const note = h.match(/<div class="[^"]*_note_[^"]*"[^>]*>[\s\S]*?<\/div><\/div><\/div>/)?.[0] ?? "";
     expect(note).toContain(SECOND);
     expect(note).not.toContain(FIRST);
+  });
+  it("says that the pages at work count, only for a book that is being drawn with free pages", () => {
+    expect(dialog()).not.toContain("still count");
+    expect(dialog({ pagesAtWork: true })).toContain(`<p>${FIRST} The pages that are being drawn right now still count as free pages you used.</p>`);
+  });
+  it("keeps the words it opened with: a page that is done meanwhile changes none of them, the next opening does", () => {
+    vi.stubGlobal("document", emptyPage().document);
+    const props = { book: { id: "b1", can_remove: true }, pagesAtWork: true };
+    const s = stage(RemoveBook, props);
+    const press = () => void (s.props(Button)!.onClick as unknown as (e: object) => void)({ currentTarget: null });
+    press();
+    s.again(props);
+    expect(s.props(RemoveBookDialog)!.pagesAtWork).toBe(true);
+    s.again({ ...props, pagesAtWork: false });
+    expect(s.props(RemoveBookDialog)!.pagesAtWork).toBe(true);
+    press();
+    s.draw();
+    expect(s.props(RemoveBookDialog)!.pagesAtWork).toBe(false);
   });
   it("is one press: no field, Cancel and Remove it, neither off, nothing orange", () => {
     const h = dialog();

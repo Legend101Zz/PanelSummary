@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 import type { BookDetail, EditionDetail } from "@/lib/api";
 import { stageLine } from "@/lib/words";
-import { PaidLineCover, PaidLineSlot, PaidLineText } from "@/components/ui";
+import { PaidLineCover, PaidLineSlot, PaidLineText, cx } from "@/components/ui";
 import type { Choice } from "./bookLogic";
 import { ChoiceTotals } from "./ChooseSections";
+import type { FreeView } from "./FreePages";
+import { blockRow } from "./freeLogic";
 import { PlanReviewBarButton } from "./PlanReview";
 import type { PhoneBarKind } from "./phoneBar";
 import { RunBar, type Pending, type RunState } from "./RunPanel";
@@ -32,6 +34,17 @@ export interface PhoneBarContentProps {
   readLabel: string;
   stopping: boolean;
   onStop: () => void;
+  /** A member's free pages; null for the site owner. */
+  free?: FreeView | null;
+}
+
+/** The short reason in the place of the bar's paid button, in a box of the button's height. The whole reason is in the page. */
+export function BarReason({ size, children }: { size: "sm" | "lg"; children: ReactNode }) {
+  return (
+    <p className={cx(styles.barReason, size === "lg" && styles.barReasonLg)} aria-hidden="true">
+      {children}
+    </p>
+  );
 }
 
 /**
@@ -65,11 +78,11 @@ export function PhoneBarContent(p: PhoneBarContentProps) {
             <p className={styles.barStatus} aria-hidden="true">
               {line ? <PaidLineText>{line}</PaidLineText> : p.heldLine ? p.heldLine : stageLine("awaiting_plan_review", edition.pages, edition.page_total || edition.pages.length)}
             </p>
-            <PlanReviewBarButton pending={p.pending} onApprove={p.onApprove} held={p.held} />
+            {p.free?.block ? <BarReason size="sm">{blockRow(p.free.block, p.free.state?.limit, p.free.now)}</BarReason> : <PlanReviewBarButton pending={p.pending} onApprove={p.onApprove} held={p.held} />}
           </>
         )}
       </PaidLineSlot>
     );
   }
-  return <RunBar kind={p.kind} edition={p.edition} state={p.runState ?? "drawing"} readHref={p.readHref} readLabel={p.readLabel} stopping={p.stopping} pending={p.pending} onStop={p.onStop} />;
+  return <RunBar kind={p.kind} edition={p.edition} state={p.runState ?? "drawing"} readHref={p.readHref} readLabel={p.readLabel} stopping={p.stopping} pending={p.pending} onStop={p.onStop} free={p.free} />;
 }

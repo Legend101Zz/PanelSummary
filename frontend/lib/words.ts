@@ -1,7 +1,7 @@
 /** Plain-language wording for statuses, shared by the shelf, book page and reader. */
 import type { Features } from "./features";
 import type { ResolvedTheme } from "./theme";
-import type { Book, EditionScope, EditionPageSummary, EditionStatus, Fidelity, Preflight, ProviderStop, Range, TextKind } from "./api";
+import type { Book, EditionScope, EditionPageSummary, EditionStatus, Fidelity, FreeCode, FreeState, Preflight, ProviderStop, Range, RunQueue, TextKind } from "./api";
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -136,18 +136,23 @@ export interface ProviderStopLines {
  */
 export const BAR_PROVIDER_STOP = "MiniMax stopped the drawing.";
 
+/** The title of a free run that stopped because PanelSummary cannot draw now, whatever the reason on our side. */
+const FREE_NOT_WORKING_TITLE = "PanelSummary can't draw right now";
+
 /** What a person who runs the site is told when the key is refused. Anyone else is not asked to fix a key. */
 export const PROVIDER_AUTH_OPERATOR_NEXT = "Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.";
 export const PROVIDER_AUTH_PLAIN_NEXT = "The drawing stopped on our side. Try again later.";
 
 /**
- * Plain words for an edition that stopped because MiniMax refused the work (D11). `operator` is for the person who runs
- * the site (showOperatorHints): only that person is told where the key lives.
+ * Plain words for an edition that stopped because MiniMax refused the work (D11), or because a free run may not go on. `operator` is
+ * for the person who runs the site (showOperatorHints): only that person is told where the key lives. A FREE_ code, also one this
+ * page does not know yet, never names MiniMax: it is our own rule, and a member has no word with MiniMax.
  */
 export function providerStopLines(stop: ProviderStop, pendingPages = 0, operator = false): ProviderStopLines {
   const kept = pendingPages > 0 ? ` The pages already drawn stay as they are, and ${plural(pendingPages, "page")} ${pendingPages === 1 ? "was" : "were"} not tried yet.` : " The pages already drawn stay as they are.";
   const detail = stop.message ? `${stop.type ? `${stop.type}: ` : ""}${stop.message}` : null;
   const lines = (title: string, what: string, next: string): ProviderStopLines => ({ title, plain: what + kept, what, next, detail });
+  const free = (title: string, what: string, next: string): ProviderStopLines => ({ title, plain: what + kept, what, next, detail: null });
   switch (stop.code) {
     case "PROVIDER_LIMIT":
       return lines(
@@ -161,7 +166,12 @@ export function providerStopLines(stop: ProviderStop, pendingPages = 0, operator
         "MiniMax refused the request, so the drawing stopped. Nothing more was sent.",
         operator ? PROVIDER_AUTH_OPERATOR_NEXT : PROVIDER_AUTH_PLAIN_NEXT,
       );
+    case "FREE_PAGES_OUT":
+      return free("Your free pages ran out", "Your free pages ran out, so the drawing stopped.", "The pages that are drawn stay.");
+    case "FREE_DAY_CAP":
+      return free("Free pages were used up for the day", "Free pages were used up for the day, so the drawing stopped.", "The pages that are drawn stay. The page of the book says when free pages come back.");
     default:
+      if (stop.code.startsWith("FREE_")) return free(FREE_NOT_WORKING_TITLE, "PanelSummary could not go on, so the drawing stopped.", "The pages that are drawn stay. Try again later.");
       return lines(
         "MiniMax was not answering",
         "MiniMax did not answer after several tries, so the drawing stopped. Nothing more was sent.",
@@ -480,12 +490,31 @@ export function whatWorks(limits: LimitValues = FALLBACK_LIMITS): { icon: WorksI
   ];
 }
 
-/** "What happens next" (desktop only). */
-export const WHAT_HAPPENS_NEXT: { bold: string; soft: string }[] = [
-  { bold: "We read your PDF", soft: "Takes a few seconds. The book page opens by itself." },
-  { bold: "You check the estimate", soft: "Pages, time and cost, before anything is drawn." },
-  { bold: "We draw it", soft: "You can read page 1 while the rest is drawn." },
-];
+/** "What happens next" (desktop only). A member pays nothing, so their estimate has no cost; with no free page left nothing is estimated or drawn. */
+export function whatHappensNext(member: boolean, usedUp: boolean): { bold: string; soft: string }[] {
+  const read = { bold: "We read your PDF", soft: "Takes a few seconds. The book page opens by itself." };
+  if (usedUp) return [read];
+  return [
+    read,
+    { bold: "You check the estimate", soft: member ? "Pages and time, before anything is drawn." : "Pages, time and cost, before anything is drawn." },
+    { bold: "We draw it", soft: "You can read page 1 while the rest is drawn." },
+  ];
+}
+
+/** Before a member chooses a PDF: what is sent and when, and what is kept. The Privacy page says the same at length; both must stay true. */
+export const UPLOAD_TOLD = {
+  sent: "Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.",
+  kept: "If you remove a book after MiniMax has made reading notes from it, we keep it without your account on it. Nobody can open it on the site.",
+} as const;
+/** For a member with no free page left, in place of the promise to draw a PDF: the lede of /upload, the title of the zone on /welcome. `limit` is the server's number. */
+export const usedUpLine = (limit: number): string => `You used your ${plural(limit, "free page")}, so a new book can't be drawn.`;
+
+/** Settings, "Model and key": whose key draws. `own` only while people can add a key of their own. */
+export const MODEL_KEY = {
+  title: "Model and key",
+  ours: "Free pages are drawn with our key.",
+  own: "When they run out, add your own key to keep drawing.",
+} as const;
 
 /** Reading your PDF: the steps after "Uploaded". */
 export const READING_STEP_NOW = "Finding the text…";
@@ -509,7 +538,7 @@ export function uploadSentText(bytes: number, fraction: number): string {
  */
 export type UploadAbout = "unsure" | "signed-out" | "gone" | "stranger";
 /** Added to every upload error after which the PDF may be there all the same. */
-export const UPLOAD_MAY_BE_THERE = "It may have been added: look at your shelf.";
+export const UPLOAD_MAY_BE_THERE = "Your PDF may have been added: look at your shelf.";
 
 export type UploadProblemKind = "too-large" | "no-text" | "not-pdf" | "other" | UploadAbout;
 export interface UploadProblem {
@@ -721,6 +750,132 @@ export const PAID_AGAIN = {
   redraw: "Press again to draw this page again.",
 } as const;
 
+// ---------------------------------------------------------------------------
+// Free pages (step 3b): a member's manga, drawn with PanelSummary's key. No word here speaks of money, of a bill or of our MiniMax account.
+// Every number comes from the server; when it is not known the sentence has none. `when` is lib/localTime.ts, by the reader's clock.
+// ---------------------------------------------------------------------------
+
+/** The lettering of the burst (decoration), and the same for a screen reader. */
+export const OUT_OF_INK = "OUT OF\nINK!";
+export const OUT_OF_INK_SAID = "Out of ink.";
+/** The plain way on when there is nothing to press. */
+export const SEE_MY_SHELF = "See my shelf";
+
+/** Row 1 of a member's estimate. `left`: the pages of the account that are left, null when not known. */
+export const freeUses = (pages: number, left: number | null): string => (left === 1 ? "Uses your last free page." : `Uses up to ${pages.toLocaleString()} of your free pages.`);
+/** The book (or the chosen part) would get more pages than the free ones. */
+export const FREE_SHORT = "This is a short manga of the whole book.";
+export const FREE_SHORT_PART = "This is a short manga of the part you chose.";
+export const withOwnKey = (r: Range): string => `With your own key it gets about ${pagesRange(r)}.`;
+/** The time counts from the start of the drawing: a free manga may wait in line first. */
+export const freeFirstPage = (time: string): string => `Page 1 in ${time} once the drawing starts.`;
+export const FREE_COSTS_NOTHING = "Free pages cost you nothing.";
+/** Continue is off until the server has said whether a new manga may start. */
+export const FREE_CHECKING = "Checking your free pages.";
+/** What one more drawing of a page uses. */
+export const FREE_REDRAW = "Uses 1 of your free pages.";
+/** Beside Retry failed pages: what it uses, and how far the pages go (`left` null: not known). */
+export const freeRetryNote = (missing: number, left: number | null): string =>
+  `Each page it draws uses one of your free pages.${left !== null && left < missing ? ` You have ${plural(left, "free page")} left, so it can draw ${left.toLocaleString()} of the ${missing.toLocaleString()}.` : ""}`;
+
+/** Before Generate, for a member. */
+export const SENT_TO_AI = "The text of the book and pictures of its drawn pages go to MiniMax, an AI service.";
+export const NEW_MANGA_PUBLIC = 'New manga are public: anyone can find them on this site. "Keep private" changes that.';
+export const DRAW_WITH = "Draw with";
+export const freePagesLeft = (s: Pick<FreeState, "left" | "limit"> | null): string => (s ? `Free pages, ${s.left.toLocaleString()} of ${s.limit.toLocaleString()} left` : "Free pages");
+export const CHANGE_IN_SETTINGS = "Change in Settings";
+
+/** The line of a free manga that waits for its turn. */
+export const MAKING_CLOSED = "Making new manga is closed right now.";
+/** `mine`: the person reading made the manga. The site owner reads the same line on a member's book, where nothing is "yours". */
+export const queueKept = (mine = true): string => (mine ? "You can close this page. Your place is kept." : "Its place is kept.");
+export function queueLine(q: RunQueue, mine = true): string {
+  if (q.closed) return MAKING_CLOSED;
+  if (q.ahead <= 0) return mine ? "In line. Yours is next." : "In line. This one is next.";
+  return `In line: ${plural(q.ahead, "book")} ahead of ${mine ? "yours" : "it"}.`;
+}
+/** A manga that waits, in two words: its spine on the shelf. */
+export const IN_LINE = "In line";
+
+/** What stays of a manga that cannot go on: nothing to say when no page is drawn. `counted` says how many. */
+export function pagesStay(drawn: number, counted = false): string {
+  if (drawn <= 0) return "";
+  if (drawn === 1) return "The page drawn so far stays.";
+  return counted ? `The ${drawn.toLocaleString()} pages drawn so far stay.` : "The pages drawn so far stay.";
+}
+/** The pages of a plan that nobody tried yet. */
+export const pagesWait = (waiting: number): string => (waiting <= 0 ? "" : waiting === 1 ? "The other page waits." : `The other ${waiting.toLocaleString()} wait.`);
+export const ranOutAfter = (page: number): string => (page > 0 ? `Your free pages ran out after page ${page.toLocaleString()}.` : "Your free pages ran out.");
+export const FREE_NOT_WORKING = { title: `${FREE_NOT_WORKING_TITLE}.`, next: "Try again later." } as const;
+/** The day whose budget stopped a run has ended: the run may go on. */
+export const FREE_DAY_ENDED = "Free pages were used up for the day.";
+
+export interface FreeWords {
+  /** The bold first sentence. */
+  title: string;
+  /** The sentences after it. */
+  more: string[];
+  /** A second, softer paragraph. */
+  soft: string[];
+}
+
+/**
+ * Why a free manga cannot start or go on, in words. CLOSED: making was closed while the page was open. `when` is what backAt says ("today at 4:00 pm").
+ * A code that this page does not know (a later server, and a tab from before it) has the server's own sentence.
+ */
+export function freeBlockWords(
+  b: { code: FreeCode | "CLOSED"; message: string | null; times: number | null },
+  o: { left?: number | null; limit?: number | null; when?: string | null; drawn?: number; ownKey?: boolean } = {},
+): FreeWords {
+  const stay = pagesStay(o.drawn ?? 0);
+  const soon = !!o.when?.startsWith("today");
+  const words = (title: string, more: (string | false | null | undefined)[] = [], soft: string[] = []): FreeWords => ({ title, more: more.filter((x): x is string => !!x), soft });
+  switch (b.code) {
+    case "FREE_PAGES_OUT":
+      return words(o.limit ? `You used your ${plural(o.limit, "free page")}.` : "You used all your free pages.", [o.ownKey && "Add your own key to keep drawing."]);
+    case "FREE_DAY_BUDGET":
+      return words(
+        // the day is the server's: for some readers it ends on their own today, and then the pages are not used up for today
+        `Free pages are used up for ${soon ? "now" : "today"}.`,
+        [o.when && `They come back ${o.when}.`],
+        [`${o.left ? `You still have ${plural(o.left, "free page")}. ` : ""}We share a daily limit across everyone, and ${soon ? "it is used up for now" : "today's is gone"}.`],
+      );
+    case "FREE_RUN_TODAY":
+      return words("You started a free manga today.", [o.when && `You can start the next one ${o.when}.`]);
+    case "FREE_AGAIN_TODAY":
+      // how many turns there were is only in the server's sentence
+      return words(b.times ? `You continued a free manga ${b.times === 1 ? "once" : `${b.times} times`} today.` : "You can't continue a free manga again today.", [o.when && `You can continue ${o.when}.`, stay]);
+    case "ONE_RUN":
+      return words(b.message ?? "You already have a manga being drawn.");
+    case "CLOSED":
+      return words(MAKING_CLOSED);
+    default:
+      return words(b.message?.trim() || "This manga can't be drawn right now.");
+  }
+}
+
+/** A stopped free manga and its Resume drawing: no more pages than are left (`left` null: not known). */
+export function freeStoppedNote(drawn: number, total: number, left: number | null, canGoOn: boolean): string {
+  const rest = Math.max(0, total - drawn);
+  const stay = pagesStay(drawn);
+  if (!canGoOn) return stay;
+  if (drawn <= 0 || rest <= 0) return "Resume drawing starts the drawing again.";
+  const others = rest === 1 ? "the other page" : `the other ${rest.toLocaleString()}`;
+  if (left === null) return `${stay} Resume drawing goes on with ${others}.`;
+  if (left < rest) return `${stay} You have ${plural(left, "free page")} left, so Resume drawing draws ${left.toLocaleString()} of ${others}.`;
+  return stoppedNote(drawn, total);
+}
+
+/** A word of MiniMax or of our account with it. The server takes them out of a free run; this page would rather say less than show one. */
+const OUR_ACCOUNT = /minimax|usage limit|credits|token plan|insufficient_quota|\(2056\)|\bapi.?key\b|quota/i;
+const bare = (t: string) => t.trim().replace(/[.!]+$/, "").toLowerCase();
+/** plainReason for a member. There is no "Technical detail" when it would say nothing more than the sentence over it. */
+export function memberReason(raw: string | null | undefined, unknown = "This page could not be drawn."): { plain: string; detail: string | null } {
+  if (OUR_ACCOUNT.test(raw ?? "")) return { plain: unknown, detail: null };
+  const r = plainReason(raw, unknown);
+  return r.detail !== null && bare(r.detail) === bare(r.plain) ? { ...r, detail: null } : r;
+}
+
 /**
  * A paid request that was sent: what the page says while it finds out whether a drawing started. None of these says "did not start"
  * or "nothing was spent" unless the server refused the request (the words of a refusal stay as they were).
@@ -762,7 +917,7 @@ export function partStatusWord(status: string, failed: number): string | null {
  * The sentence under the 404 title: only what is true today. With accounts on, a manga can be made private or removed, and a
  * private one answers 404 to everyone else; without accounts nothing can be, so the old link or a typo is all there is.
  */
-export function notFoundLine(f: Features): string {
+export function notFoundLine(f: Pick<Features, "accounts"> & Partial<Features>): string {
   return f.accounts ? "The link may be old, or the manga was made private or removed." : "The link may be old, or the address may be mistyped.";
 }
 
@@ -817,6 +972,26 @@ export const SIGN_IN = {
   failed: "Sign-in did not work. Try again.",
 } as const;
 
+/** The free pages a new account gets, for a guest: nobody has a number of their own before they sign in. The server's setting is `free_pages_per_account`
+ * (backend/app/settings.py); a test keeps the two the same. A signed-in person's number is always the server's. */
+export const GUEST_FREE_PAGES = 10;
+
+/**
+ * The title and the sentence of the sign-in dialog and of Settings, Account for a guest. `making` is what the server said (makingKnown), null while
+ * nobody has: only a server that says "open" promises free pages and making. `f`: Save and Share are named only when they are on.
+ */
+export function signInWords(making: "owner" | "open" | null, f: Pick<Features, "feed" | "share">): { title: string; body: string; free: string | null } {
+  if (making !== "open") return { title: SIGN_IN.title, body: SIGN_IN.body, free: null };
+  const keep = f.feed ? "save manga to your shelf" : "keep your own shelf";
+  const share = f.feed ? "share them" : "share your manga";
+  const make = f.feed || f.share ? "make your own" : "make your own manga";
+  return {
+    title: "Sign in to make your own manga",
+    body: `Sign in to ${f.share ? `${keep}, ${share}` : keep} and ${make}.`,
+    free: `You get ${plural(GUEST_FREE_PAGES, "free manga page")}.`,
+  };
+}
+
 /** The handle dialog, the Account and Privacy chapters of Settings, and signing out. */
 export const ACCOUNT = {
   /** The two sentences the server uses for a handle (backend/app/accounts.py); a test keeps them the same. */
@@ -865,7 +1040,7 @@ export const ACCOUNT = {
   /** The account may be deleted: no answer, an error of 500 or more or an answer that could not be read. The server deletes the books first, one by one. */
   deleteUnclear: "We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.",
   /** A 401: the session is gone, with the account (an earlier press that worked) or without it (signed out in another tab). */
-  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.",
+  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted. If you are asked to choose a handle, it was deleted, and this is a new account.",
   /** Said once on the page that opens after the deletion. */
   deleted: "Your account was deleted.",
   ownerOnly: "For now only the owner of this site can sign in.",
@@ -883,6 +1058,8 @@ export const REMOVE_BOOK = {
     "It leaves your shelf and the site. You can't undo this.",
     "If you pressed Generate for this book, MiniMax, the AI service that reads it, may have read it and made reading notes. If there are reading notes, we keep them with the PDF, its text, the plans and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
   ],
+  /** After the first sentence, only while pages of the book are being drawn with free pages: their calls are on their way and are paid. */
+  pagesAtWork: "The pages that are being drawn right now still count as free pages you used.",
   cancel: "Cancel",
   confirm: "Remove it",
   busy: "Removing",
@@ -916,6 +1093,10 @@ export const VISITOR = {
   /** The reading line for a book that has no page to read yet. */
   nothingToRead: "No pages to read yet.",
 } as const;
+
+/** What a person who cannot make manga reads where the making would be. `making` is what the server said, null while nobody has: closed only when it says so. */
+export const makeLater = (making: "owner" | "open" | null): { title: string; line: string } =>
+  making === "owner" ? { title: MAKING_CLOSED, line: "Until it opens, read the public manga." } : { title: VISITOR.soon, line: VISITOR.soonLine };
 
 /** Why a PDF could not be read: the server's own reason (`book.error`). It tells only those who may edit the book, and an old row may have none. */
 export const failedReason = (error: string | null | undefined): string => error?.trim() || "This PDF could not be read.";
@@ -1003,7 +1184,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "We ask Google only for your basic profile and email address: not your contacts, not your Drive, not your Gmail. From Google's answer we keep four things: your name, email address, profile photo address and Google account id.",
       ],
       [
-        "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and so that deleting an account does not bring back free pages. Other people see only your handle, next to the manga you make. A public manga also shows the title and the author that are written in the PDF. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
+        "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and to count your free pages and free manga, so that deleting an account does not bring them back. Other people see only your handle, next to your public books. A public book also shows the title and the author that are written in the PDF, its length and the names of its sections. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
       ],
       [
         "PanelSummary's use of information received from Google APIs adheres to the ",
@@ -1017,13 +1198,22 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "What we keep about you",
     paragraphs: [
       [
-        "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; a count of the free pages you used, which is zero for everyone for now; the day you last added a book and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
+        "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; how many free pages you used, the last day you added books and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
       ],
       [
         "Your sessions, one for each time you sign in. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself. While you sign in, we also keep a short record of that sign-in, for about 10 minutes.",
       ],
       [
-        "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each run: who started it, when, which model was used and what it cost. We also store pictures of your PDF's pages with the book, and they go with it. Today only the site owner can add books and make manga. Public manga can be read by anyone. Private ones only by their maker and the site owner.",
+        "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each reading and each drawing: who started it and when, and for a drawing also whether it used free pages, which model was used and what it cost. We also store pictures of your PDF's pages with the book, and they go with it.",
+      ],
+      [
+        "Public manga can be read by anyone. Private ones only by their maker and the site owner. A book is public as soon as you add it, before any page is drawn, unless you chose in Settings that new manga start private. You can make it private on its page. The PDF itself can be opened only by you and the site owner. Only the PDF of the site's own sample is open to everyone.",
+      ],
+      [
+        "On a day you start a free manga, go on with one or have a page of one drawn again, we also keep a one-way code made from your Google account id, with that date and how often you did so. A start that was refused can leave this record too. It stays when you delete your account, so that a new account does not get more that day. It is deleted after two days at the most.",
+      ],
+      [
+        "For each day we also keep how much we set aside for each free manga and how much it cost us, by the manga's number, not by your name. This list stays when the manga or the account is deleted.",
       ],
     ],
   },
@@ -1036,7 +1226,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
       ],
       ["There are no tracking or analytics cookies, and no analytics or ads scripts."],
       [
-        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here as a guest, a member or the site owner (so the page does not jump while it loads), and whether this browser has seen books on the shelf before. These stay on your device. The last page you read in each manga stays there after your account is deleted too, until you clear this site's data in your browser. The site owner's choice to review the plan before drawing is kept there too, and goes to the server when a drawing starts.",
+        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga (so the page does not jump while it loads), whether this browser has seen books on your shelf before, and whether you want to review the plan before drawing, once you chose that in Settings. The last of them goes to the server when a drawing starts. When you read on in a manga, the number of that page is part of the address your browser asks for. The others stay on your device. After your account is deleted, your browser forgets whether you were signed in. All the rest stays there, until you clear this site's data in your browser.",
       ],
     ],
   },
@@ -1046,7 +1236,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     paragraphs: [
       ["Google, when you sign in: your browser goes to Google's sign-in page, and our server then asks Google who you are."],
       [
-        "MiniMax, the AI model service that reads a book and plans its manga pages. When manga is made from a book, MiniMax receives the book's text and can look at pictures of the pages it plans. We never send it your name, email address or anything else from your Google account. But it gets what is written in the PDF, with the title and author. When you draw only a part, it gets that part, and sometimes some text just before and after it. So if your name is in there, MiniMax gets it. We can't delete what MiniMax has already received. Today only the site owner can make manga.",
+        "MiniMax, the AI model service that reads a book and plans its manga pages. Nothing goes to MiniMax until you press Generate. When you make a manga, PanelSummary sends the text of your book and pictures of its drawn pages to MiniMax. We never send it your name, email address or anything else from your Google account. But it gets what is written in the PDF, with the title and author: if your name is in there, MiniMax gets it. When you draw only a part, it gets that part, and sometimes some text just before and after it. When you continue a book, it also gets its notes from the part before. We can't delete what MiniMax has already received.",
       ],
       ["No other outside service is part of the app. Its fonts and pictures come from this site, and it loads no scripts from anywhere else."],
     ],
@@ -1056,7 +1246,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Server logs and backups",
     paragraphs: [
       [
-        "The web server's log and the app's own log hold IP addresses and the pages asked for. The web server's log also holds the browser name, and the app's log notes each sign-in and each account deletion by account id. Both are kept for 14 days. Nightly backups of the database and the stored files are kept for 7 days, on the same server. They are not sent anywhere else.",
+        "The web server's log and the app's own log hold IP addresses and the pages asked for. The web server's log also holds the browser name, and the app's log notes each sign-in and each account deletion by account id, and the steps of each reading and each drawing by its number. Both are kept for 14 days. Nightly backups of the database and the stored files are kept for 7 days, on the same server. Before a large change of the site we also make a backup by hand, and keep it until about two weeks after that change. Logs and backups are not sent anywhere else.",
       ],
     ],
   },
@@ -1074,10 +1264,10 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "You can also remove one book, from its page. The same happens to it: if MiniMax has read it and made reading notes for it, it stays with no owner; if not, it is deleted.",
       ],
       [
-        "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id.",
+        "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id. The record of a day on which you started a free manga stays for up to two days, and what each free manga cost us stays in the list of its day. Both are described above.",
       ],
       [
-        "Backups made before that still hold all of it for up to 7 days, and server logs for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
+        "Backups made before that still hold all of it: a nightly one for up to 7 days, one made by hand before a large change of the site until about two weeks after that change. Server logs stay for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
       ],
     ],
   },

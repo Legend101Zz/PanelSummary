@@ -1,3 +1,4 @@
+import type { MeUser } from "@/lib/api";
 import { describe, expect, it } from "vitest";
 import { FEATURES } from "@/lib/features";
 import { currentNav, makeSlot, railItems, tabItems } from "./nav";
@@ -41,11 +42,23 @@ describe("tabItems", () => {
 });
 
 describe("Make", () => {
-  it("is shown for the person who can make, kept empty while we do not know who this is, and gone for everyone else", () => {
-    expect(makeSlot({ status: "ready", canMake: true })).toBe("shown");
-    expect(makeSlot({ status: "ready", canMake: false })).toBe("none");
-    expect(makeSlot({ status: "loading", canMake: false })).toBe("empty");
-    expect(makeSlot({ status: "offline", canMake: true })).toBe("empty");
+  it("is shown for the person who can make, kept empty while we do not know who this is, and gone for a member who cannot", () => {
+    const user = { id: "u1" } as unknown as MeUser;
+    const me = { status: "ready" as const, canMake: true, user, signup: "open" as const, google: true, making: "open" as const };
+    expect(makeSlot(me)).toBe("shown");
+    expect(makeSlot({ ...me, canMake: false })).toBe("none");
+    expect(makeSlot({ ...me, status: "loading", canMake: false })).toBe("empty");
+    expect(makeSlot({ ...me, status: "offline" })).toBe("empty");
+  });
+  it("a guest has it too where anyone may sign in and making is open: it opens /upload, which asks to sign in", () => {
+    const guest = { status: "ready" as const, canMake: false, user: null, signup: "open" as const, google: true, making: "open" as const };
+    expect(makeSlot(guest)).toBe("shown");
+    expect(tabItems(FEATURES, makeSlot(guest), false).find((t) => t.id === "make")?.href).toBe("/upload");
+  });
+  it("a guest who could not make anything after signing in is not offered it; the place on the tab bar stays, so nothing jumps when the answer comes", () => {
+    const guest = { status: "ready" as const, canMake: false, user: null, signup: "open" as const, google: true, making: "open" as const };
+    for (const over of [{ making: "owner" as const }, { signup: "owner" as const }, { google: false }]) expect(makeSlot({ ...guest, ...over })).toBe("empty");
+    expect(makeSlot({ ...guest, status: "loading" })).toBe("empty");
   });
   it("the tab bar keeps its three columns while it waits, and has two without Make", () => {
     expect(labels(tabItems(FEATURES, "none", true))).toEqual(["My shelf", "You"]);

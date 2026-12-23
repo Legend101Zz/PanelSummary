@@ -71,7 +71,7 @@ Board: DS-components (TextLink), `4-round-2a/Shell`.
 
 ### Notice
 Board: DS-components (Notice).
-- Props: `tone` (`needs`, `note`, `info`, `wait`), `title` (bold first line), `children` (what to do), `detail` (shown behind a "Technical detail" disclosure), `inCard`, `role`.
+- Props: `tone` (`needs`, `note`, `info`, `wait`), `title` (bold first line), `children` (what to do), `detail` (shown behind a "Technical detail" disclosure), `icon` (in place of the tone's own), `inCard`, `role`.
 - A 3 px ink box. `needs`: warning tint with the problem icon; use it for every error. `note`: the inverse ink note with a sky shadow. `info`: sky tint. `wait`: card with a clock. The icon and the bold first sentence carry the meaning.
 - Inside a card, use `inCard`: the notice runs edge to edge with square corners.
 
@@ -95,6 +95,9 @@ Board: Comp-Parts (Theme setting).
 Board: DS-components (StepList, Meter, ResultLine).
 - Props: `label`, `valueText` (always shown), `value` and `limit` (a limit meter), or `fraction` (a progress bar), `note`, `bare` (only the bar: the screen sets the label and the value itself; `valueText` is read as the bar's value text).
 - A 3 px ink outline; the fill is sky with ink stripes and an ink edge. Over a limit the bar turns peach (`--app-warn-bg`), the ink edge marks the limit and the excess is hatched. Say the value and the excess in words. A progress value is in Anton.
+
+### TickMeter
+- Props: `left`, `limit`. The free pages of an account: "Free pages: 6 of 10 left" over ten ticks, the pages left in ink and the used ones clear and dashed. One `role="img"` named "6 of 10 free pages left"; the words over it are hidden from assistive technology.
 
 ### Tooltip
 - Props: `text`, `children` (one control). Shows on hover and on keyboard focus. Escape hides it. The control gets `aria-describedby`. A tip badge: card, 2 px line, 3 px shadow, no arrow.

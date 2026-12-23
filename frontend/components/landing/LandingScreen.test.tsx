@@ -19,6 +19,12 @@ type Sample = ReturnType<typeof useSample>;
 const sample = (mode: SampleMode, href: string | null = null): Sample => ({ live: true, mode, opening: false, error: null, open: () => undefined, hrefFor: () => href }) as unknown as Sample;
 const button = (s: Sample) => unescape(renderToStaticMarkup(createElement(SampleButton, { sample: s })));
 
+it("the limits say what a longer book needs, and name no old version of the site", () => {
+  const html = page(OWNER);
+  expect(html).toContain("If a book is longer, choose the sections to draw.");
+  expect(html).not.toMatch(/version 0\.\d/i);
+});
+
 describe("/welcome: the drop zone belongs to the person who can make manga", () => {
   it("the maker has the working drop zone", () => {
     const html = page(OWNER);
@@ -28,20 +34,29 @@ describe("/welcome: the drop zone belongs to the person who can make manga", () 
   });
 
   it("a guest where anyone may sign in gets the line and a Sign in button, and no upload control", () => {
-    const html = page(ME({ signup: "open" }));
+    const html = page(ME({ signup: "open", making: "open" }));
     expect(fileInputs(html)).toHaveLength(0);
     expect(html).not.toContain("Choose a PDF");
     expect(html).toContain(VISITOR.signInToMake);
     expect(html).toContain(SIGN_IN.railButton);
   });
 
-  it("a member, and a guest where only the owner may sign in, get the line that making opens soon, and no upload control", () => {
+  it("a member, and a guest where only the owner may sign in, get the line that making is closed, and no upload control", () => {
     for (const me of [ME({ user: MEMBER }), ME({ signup: "owner" })]) {
       const html = page(me);
       expect(fileInputs(html)).toHaveLength(0);
       expect(html).not.toContain("Choose a PDF");
-      expect(html).toContain(VISITOR.soon);
+      expect(html).toContain("Making new manga is closed right now.");
+      expect(html).not.toContain(VISITOR.soon);
     }
+    expect(page(ME({ signup: "owner", making: "open" }))).toContain(VISITOR.soon);
+  });
+
+  it("while making is closed a guest reads the same line as a member, and is not asked to sign in for it", () => {
+    const html = page(ME({ signup: "open", making: "owner" }));
+    expect(html).toContain("Making new manga is closed right now.");
+    expect(html).not.toContain(VISITOR.signInToMake);
+    expect(html).not.toContain(SIGN_IN.railButton);
   });
 
   it("while we do not know who this is (loading, or the server did not answer) the place is kept with no control and no line", () => {
@@ -51,6 +66,7 @@ describe("/welcome: the drop zone belongs to the person who can make manga", () 
       expect(html).not.toContain("Choose a PDF");
       expect(html).not.toContain(VISITOR.signInToMake);
       expect(html).not.toContain(VISITOR.soon);
+      expect(html).not.toContain("Making new manga is closed");
     }
   });
 });
@@ -150,5 +166,16 @@ describe("Read a sample on /welcome", () => {
 
   it("the page of a guest or a member has no Read a sample button (the copy is not known on the first render)", () => {
     for (const me of [ME({ signup: "open" }), ME({ user: MEMBER })]) expect(page(me)).not.toMatch(/<button\b[^>]*>(?:(?!<\/button>).)*Read a sample/);
+  });
+});
+
+describe("/welcome: the facts are true for everyone who may make manga", () => {
+  it("promises an estimate of pages and time (a member sees no cost), and says when the text leaves for the AI service", () => {
+    for (const me of [OWNER, ME({ signup: "open", making: "open" }), ME({ user: MEMBER, canMake: true, making: "open" }), ME({ status: "loading" })]) {
+      const html = page(me);
+      expect(html).toContain("You see the estimated pages and time before you start.");
+      expect(html).not.toContain("estimated cost");
+      expect(html).toContain("Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.");
+    }
   });
 });

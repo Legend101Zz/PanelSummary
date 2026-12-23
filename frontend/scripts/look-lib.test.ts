@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error a plain .mjs module, not typed
-import { SHIFT_PAGES, bookHeightVerdict, endGroup, finalOf, firstFailLine, nextStep, orderedPool, parseJobs, readResult, rerunPassLines, seedTargetProblem, selectChecks, skeletonVerdict, stateAfter, summarize, summaryLine } from "../../scripts/look/lib.mjs";
+import { SHIFT_PAGES, bookHeightVerdict, endGroup, finalOf, firstFailLine, nextStep, orderedPool, parseJobs, readResult, rerunPassLines, seedTargetProblem, selectChecks, skeletonVerdict, stateAfter, summarize, summaryLine, workerProblem } from "../../scripts/look/lib.mjs";
 
 const check = (name: string, seed = "done", exclusive = false) => ({ name, seed, exclusive });
 
@@ -45,6 +45,27 @@ describe("seedTargetProblem", () => {
   });
 });
 
+describe("workerProblem (journey-check: Generate is pressed only when the replay worker would draw)", () => {
+  const status = (worker: unknown) => ({ api: "ok", worker });
+  it("is null only when the server says that its worker replays", () => {
+    expect(workerProblem(status({ reachable: true, key_set: false, replay: true }))).toBeNull();
+  });
+  it("is a line for a real worker, one that is away, an answer with less in it, and no answer", () => {
+    for (const said of [
+      status({ reachable: true, key_set: true, replay: false }),
+      status({ reachable: true, key_set: true, replay: true }), // a worker with a key is never the replay worker
+      status({ reachable: false, key_set: false, replay: false }),
+      status({ reachable: true, key_set: false, replay: "true" }),
+      { api: "ok", reduced: true }, // what everybody but the site owner gets
+      status(null),
+      {},
+      null,
+      undefined,
+      "ok",
+    ]) expect(workerProblem(said), JSON.stringify(said)).toMatch(/^the replay worker does not answer/);
+  });
+});
+
 describe("bookHeightVerdict (shift-check: a row's two loads must each have what the row measures)", () => {
   const load = (gap: number | null, move?: number) => ({ gap, gen: move === undefined ? null : { first: 120, move } });
   const row = { gapMax: 24, genMax: 8 };
@@ -71,6 +92,10 @@ describe("bookHeightVerdict (shift-check: a row's two loads must each have what 
     }
     expect(bookHeightVerdict([load(4, 0), load(4, 2)], { ...row, state: "not-drawn", who: "owner" })).toMatchObject({ genMove: 2, genBad: false });
     expect(bookHeightVerdict([load(4), load(4)], { ...row, state: "not-drawn", who: "guest" }).genBad).toBe(false);
+    // a member's own book that can be drawn with free pages has the button too; in the other states with free pages it is not there
+    expect(bookHeightVerdict([load(4), load(4, 0)], { ...row, state: "free-ready", who: "writer" }).genBad).toBe(true);
+    expect(bookHeightVerdict([load(4, 0), load(4, 0)], { ...row, state: "free-ready", who: "writer" }).genBad).toBe(false);
+    expect(bookHeightVerdict([load(4), load(4)], { ...row, state: "free-out", who: "writer" }).genBad).toBe(false);
   });
   it("judges the worse of the two loads", () => {
     expect(bookHeightVerdict([load(4), load(30)], { ...row, state: "partial", who: "owner" })).toMatchObject({ gap: 30, gapBad: true });

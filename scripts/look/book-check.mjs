@@ -83,6 +83,11 @@
 // --no-limits (with --choose --line): the GETs of the book's preflight and of the server status answer 503, so the page has
 // no limits: no estimate, no live total, and on a phone the bar holds Generate manga alone. The line checks then prove the
 // bar keeps its box when Generate's line shows there too.
+// --member <state> (the plain checks, on the seed state done): a member's page with free pages. The GETs of who is signed in, the book, its
+// estimate and its edition are rewritten to a member's (MEMBER below), the rest is the fixture's own: its titles and its drawn pages. States:
+// before, one-a-day, ink-pages, ink-day (a book that is not drawn yet; before also with --choose), line, line-closed, ran-out, day-cap
+// (the fixture's drawn book). It adds: the words of the state, no "$", and at most one orange control as everywhere; in OUT OF INK! there is none.
+// The states' words and what a refused press shows are proved, case by case, by press-check.mjs --only free.
 // --slide (with --choose, the plain checks, light and dark, every size; it stops with one line without --choose or with --reduced): the chooser's slide starts from where
 // the block is. A section is ticked and its estimate arrives, "How the estimate is made" is opened (it grows the estimate and
 // moves what is under it with no render of the page), then a second section is ticked. Every frame from the tick on, the place
@@ -103,7 +108,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { signInAs } from "./session.mjs";
-import { errorBlock, seedFixture, launchChrome } from "./kit.mjs";
+import { errorBlock, seedFixture, launchChrome, untilClosed } from "./kit.mjs";
 import { seedTargetProblem } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -136,6 +141,8 @@ const longChooser = args.includes("--long-chooser");
 // --no-limits (the plain checks, with --choose): the preflight and the server status GETs fail, so the page has no limits
 // and the chooser no live total (see the head)
 const noLimits = args.includes("--no-limits");
+// --member <state>: see the head
+const memberState = opt("member");
 // --slide (with --choose): see the head
 const slideMode = args.includes("--slide");
 // the slide is the chooser's, and reduced motion has none: anywhere else --slide would check nothing, so it stops instead of passing
@@ -147,7 +154,7 @@ const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
 const API = process.env.LOOK_API ?? "http://localhost:8000";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
-if (!/^[0-9a-f]{24}$/.test(bookId)) throw new Error("usage: book-check.mjs <label> <bookId> --expect <state> [--choose] [--arrive] [--reduced] [--line] [--no-limits] | --guard <seed state> [--beats] [--cost] [--continue] [--steady] [--scroll [--long-chooser]]");
+if (!/^[0-9a-f]{24}$/.test(bookId)) throw new Error("usage: book-check.mjs <label> <bookId> --expect <state> [--choose] [--arrive] [--reduced] [--line] [--no-limits] [--member <state>] | --guard <seed state> [--beats] [--cost] [--continue] [--steady] [--scroll [--long-chooser]]");
 if (!expect) throw new Error("--expect <state> is required");
 // --arrive, --transition and --guard reseed the fixture; the seed parses three PDFs from SEED_BOOKS_DIR (frontend/scripts/seed-fixture.ts)
 const reseeds = arrive || !!guard || (!!transition && !(transition.split(":")[0] === "-" && transition.split(":")[1] === "choose"));
@@ -1338,7 +1345,7 @@ if (guard) {
   if (continueMode) {
     // the fixture cannot reach "Continue with the next section" (its edition has no part after it): the parts GET says there is one
     rewrites = async (ctx) => {
-      await ctx.route(`${API}/books/${bookId}/parts`, async (route) => {
+      await ctx.route(`${API}/books/${bookId}/parts`, untilClosed(async (route) => {
         if (route.request().method() !== "GET") return route.fallback();
         const resp = await route.fetch();
         const body = await resp.json();
@@ -1346,13 +1353,13 @@ if (guard) {
         body.can_continue = true;
         body.continue_from = editionId;
         return route.fulfill({ response: resp, json: body });
-      });
+      }));
     };
   }
   if (costMode) {
     // 140 drawn pages (the fixture's six, again and again), so "Show page beats" puts 140 paid buttons on the page
     rewrites = async (ctx) => {
-      await ctx.route(new RegExp(`^${API.replace(/[.]/g, "\\.")}/editions/${editionId}(\\?.*)?$`), async (route) => {
+      await ctx.route(new RegExp(`^${API.replace(/[.]/g, "\\.")}/editions/${editionId}(\\?.*)?$`), untilClosed(async (route) => {
         if (route.request().method() !== "GET") return route.fallback();
         const resp = await route.fetch();
         const e = await resp.json();
@@ -1363,7 +1370,7 @@ if (guard) {
         e.pages_failed = 0;
         e.status = "complete";
         return route.fulfill({ response: resp, json: e });
-      });
+      }));
       await ctx.route(new RegExp(`^${API.replace(/[.]/g, "\\.")}/editions/${editionId}/pages/(\\d+)$`), (route) => {
         if (route.request().method() !== "GET") return route.fallback();
         const n = Number(new URL(route.request().url()).pathname.split("/").pop());
@@ -1374,14 +1381,14 @@ if (guard) {
   if (longChooser) {
     // 24 more sections in the book GET: the chooser's list grows past its right column, so that column (sticky) sticks
     rewrites = async (ctx) => {
-      await ctx.route(new RegExp(`^${API.replace(/[.]/g, "\\.")}/books/${bookId}(\\?.*)?$`), async (route) => {
+      await ctx.route(new RegExp(`^${API.replace(/[.]/g, "\\.")}/books/${bookId}(\\?.*)?$`), untilClosed(async (route) => {
         if (route.request().method() !== "GET") return route.fallback();
         const resp = await route.fetch();
         const b = await resp.json();
         const last = b.sections[b.sections.length - 1];
         for (let i = 1; i <= 24; i++) b.sections.push({ id: `look-extra-${i}`, title: `Extra section ${i}`, page_start: last.page_end, page_end: last.page_end, word_count: 100 });
         return route.fulfill({ response: resp, json: b });
-      });
+      }));
     };
   }
   const targets = costMode ? [] : guardTargets(editionId);
@@ -1973,6 +1980,57 @@ async function slideCheck(page, tag) {
 
 if (lineMode) await assertFixture();
 
+/** The end of the day of the free pages: the next 00:00 UTC. */
+const DAY_ENDS = new Date((Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000).toISOString();
+const cannot = (code, message, resets_at = null) => ({ can_start: false, code, message, resets_at });
+/** What a member's answers are in each --member state: `left` pages, `start` (a new manga), `run` (laid over the newest edition), and the words. */
+const MEMBER = {
+  before: { expect: ["before", "choose"], left: 6, says: [/Draw with\s+Free pages, 6 of 10 left/i, /go to MiniMax, an AI service/] },
+  "one-a-day": { expect: ["before"], left: 6, start: cannot("FREE_RUN_TODAY", "You can start one free manga a day, and you started one today.", DAY_ENDS), says: [/You started a free manga today\./] },
+  "ink-pages": { expect: ["ink"], left: 0, start: cannot("FREE_PAGES_OUT", "You used your 10 free pages."), says: [/You used your 10 free pages\./], ink: true },
+  "ink-day": { expect: ["ink"], left: 6, start: cannot("FREE_DAY_BUDGET", "Free pages are used up for today.", DAY_ENDS), says: [/Free pages are used up for (today|now)\. They come back/], ink: true },
+  line: { expect: ["queued"], left: 6, run: { status: "drawing", queue: { ahead: 2, closed: false } }, says: [/In line: 2 books ahead of yours\./] },
+  "line-closed": { expect: ["queued"], left: 6, run: { status: "drawing", queue: { ahead: 0, closed: true } }, says: [/Making new manga is closed right now\./] },
+  "ran-out": { expect: ["stopped"], left: 0, run: { status: "failed", stop: "FREE_PAGES_OUT", go_on: cannot("FREE_PAGES_OUT", "You used your 10 free pages.") }, says: [/Your free pages ran out after page \d+\./] },
+  "day-cap": { expect: ["stopped"], left: 6, run: { status: "failed", stop: "FREE_DAY_CAP", go_on: cannot("FREE_DAY_BUDGET", "Free pages are used up for today.", DAY_ENDS) }, says: [/Free pages are used up for (today|now)\. They come back/], ink: true },
+};
+const memberIs = memberState === undefined ? null : MEMBER[memberState];
+if (memberState !== undefined && (!memberIs || !memberIs.expect.includes(expect) || transition || guard || arrive)) {
+  console.error(`book-check: --member knows ${Object.keys(MEMBER).join(", ")}, each with its own --expect${memberIs ? ` (${memberState}: ${memberIs.expect.join(" or ")})` : ""}, and runs with the plain checks only.`);
+  process.exit(2);
+}
+if (memberIs) {
+  const api = API.replace(/[.]/g, "\\.");
+  /** Rewrites the JSON of one GET, and nothing else. */
+  const over = (ctx, path, change) =>
+    ctx.route(new RegExp(`^${api}${path}(\\?.*)?$`), untilClosed(async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const resp = await route.fetch();
+      return route.fulfill({ response: resp, json: change(await resp.json()) });
+    }));
+  const { left, start, run } = memberIs;
+  const asRun = (e) => {
+    if (!run) return e;
+    // the last two pages of the fixture's drawn book were not drawn yet when this run stopped, or waits
+    const pages = e.pages?.map((p, i, all) => ({ ...p, status: i < all.length - 2 ? "accepted" : "pending", error: null }));
+    const accepted = (pages?.length ?? e.page_total) - 2;
+    const stop = run.stop ? { code: run.stop, at: e.created_at, stage: "drawing", page: accepted + 1, resets_at: run.go_on.resets_at } : null;
+    return { ...e, status: run.status, lane: "free", queue: run.queue ?? null, go_on: run.go_on ?? null, provider_stop: stop, failed_stage: stop ? "drawing" : null, error: null, finished_at: null, pages_accepted: accepted, pages_failed: 0, ...(pages ? { pages } : {}) };
+  };
+  rewrites = async (ctx) => {
+    await over(ctx, "/auth/me", (me) => ({
+      ...me, can_make: true, making: "open", signup: "open", can_delete: true, user: { ...me.user, name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" },
+      free: { limit: 10, used: 10 - left, left, goes_on_left: 5, resets_at: DAY_ENDS },
+    }));
+    await over(ctx, `/books/${bookId}`, (b) => ({ ...b, owner_handle: "sample", mine: true, can_edit: true, can_make: true, visibility: "public" }));
+    await over(ctx, `/books/${bookId}/preflight`, (p) => ({ ...p, free: { pages: Math.min(left, Math.round(p.estimated_manga_pages.high)), ...(start ?? { can_start: true, code: null, message: null, resets_at: null }) } }));
+    await over(ctx, `/books/${bookId}/editions`, (list) => list.map((e, i) => (i === 0 ? asRun(e) : e)));
+    await over(ctx, "/editions/[0-9a-f]{24}", asRun);
+  };
+}
+/** The Generate manga of this run: a member who cannot start has none. */
+const wantsGenerate = HAS_GENERATE.has(expect) && !memberIs?.start;
+
 if (noLimits) {
   // the GETs that give the page its limits answer 503 (getPreflight and getStatus give null): no live total, no estimate
   const api = API.replace(/[.]/g, "\\.");
@@ -2019,16 +2077,32 @@ for (const theme of transition || guard ? [] : ["light", "dark"]) {
     const m = await measure(page);
     check(m.state === expect, `${tag}: the page shows "${expect}" (main[data-state]="${m.state}")`);
     check(m.scrollW <= m.vw, `${tag}: no sideways scroll (scrollWidth ${m.scrollW}, viewport ${m.vw})`);
-    if (HAS_GENERATE.has(expect)) {
+    if (wantsGenerate) {
       check(m.genDom === 1 && m.genVisible === 1, `${tag}: exactly one Generate manga button (in the DOM ${m.genDom}, visible ${m.genVisible})`);
     } else {
       check(m.genDom === 0, `${tag}: no Generate manga button (${m.genDom})`);
     }
     check(m.orange.length <= 1, `${tag}: at most one orange control (${m.orange.join(" | ") || "none"})`);
+    if (memberIs) {
+      for (const words of memberIs.says) check(words.test(m.text), `${tag}: a member reads ${words}`);
+      check(!/\$\s?\d|not a bill/.test(m.text), `${tag}: no price on a member's page`);
+      if (memberIs.ink) {
+        check(m.orange.length === 0, `${tag}: OUT OF INK! has nothing to press, so nothing is orange (${m.orange.join(" | ") || "none"})`);
+        const burst = await page.evaluate(() => {
+          const el = Array.from(document.querySelectorAll('main [aria-hidden="true"]')).find((x) => /OUT OF\s*INK!/.test(x.textContent ?? "") && x.getClientRects().length);
+          const r = el?.getBoundingClientRect();
+          return r ? { x: r.left, r: r.right } : null;
+        });
+        check(!!burst && burst.x >= 0 && burst.r <= m.vw, `${tag}: the OUT OF INK! burst is whole on the screen (${burst ? `x${Math.round(burst.x)}-${Math.round(burst.r)} of ${m.vw}` : "not there"})`);
+      }
+      // the estimate's own words stay in its frame (it has no list of labels and values)
+      const past = await page.evaluate(() => Array.from(document.querySelectorAll("[data-free-estimate]")).filter((x) => !x.closest("[data-reserve]") && (x.scrollWidth > x.clientWidth || x.scrollHeight > x.clientHeight)).length);
+      check(past === 0, `${tag}: nothing of the estimate is outside its frame`);
+    }
     // the Pages section is for drawn pages: drawing, ready1, stopped, partial, finished; not the plan review or a run that
     // failed before any page (the fixture's failed run has no pages)
     if (["review", "run-failed"].includes(expect)) check(!m.pagesSection, `${tag}: no Pages section in ${expect}`);
-    if (["drawing", "ready1", "stopped", "partial", "finished"].includes(expect)) check(m.pagesSection, `${tag}: the Pages section is shown in ${expect}`);
+    if (["queued", "drawing", "ready1", "stopped", "partial", "finished"].includes(expect)) check(m.pagesSection, `${tag}: the Pages section is shown in ${expect}`);
     // one polite live region speaks at a time (the page's own; in choose, the live total of the choice)
     const saying = m.live.filter((t) => t !== "");
     check(saying.length <= 1, `${tag}: at most one polite live region says something (${m.live.length} regions; saying: ${saying.map((t) => `"${t}"`).join(", ") || "none"})`);
@@ -2053,7 +2127,7 @@ for (const theme of transition || guard ? [] : ["light", "dark"]) {
     }
     if (w <= 820) {
       // the run states: the bar is there (the fixture's runs all have pages to read) and never holds a paid button
-      if (["drawing", "ready1", "stopped", "partial", "finished"].includes(expect)) {
+      if (["queued", "drawing", "ready1", "stopped", "partial", "finished"].includes(expect)) {
         check(!!m.bar, `${tag}: the bottom bar is there in ${expect}`);
         const paidInBar = m.barCtl.filter((t) => PAID.test(t));
         check(paidInBar.length === 0, `${tag}: the bar holds no paid button (${m.barCtl.join(" | ") || "nothing"})`);
@@ -2067,7 +2141,9 @@ for (const theme of transition || guard ? [] : ["light", "dark"]) {
         // the bar's line is whole (one line, not cut with "...")
         check(!!m.barLine && m.barLine.sw <= m.barLine.cw, `${tag}: the bar's line is not cut ("${m.barLine?.text}": scrollWidth ${m.barLine?.sw} <= clientWidth ${m.barLine?.cw})`);
         // at 390 by 844 the main Resume drawing button is fully above the phone bar on first view (the page at scroll 0)
-        if (w === 390 && h === 844) check(!!m.resume && !!m.bar && m.resume.b <= m.bar.y + 0.5, `${tag}: Resume drawing is fully above the phone bar (button bottom ${m.resume && Math.round(m.resume.b)}, bar top ${m.bar && Math.round(m.bar.y)})`);
+        // (a free manga that cannot go on has no Resume drawing: the reason is in its place)
+        if (memberIs) check(m.resume === null, `${tag}: no Resume drawing while it would be refused`);
+        else if (w === 390 && h === 844) check(!!m.resume && !!m.bar && m.resume.b <= m.bar.y + 0.5, `${tag}: Resume drawing is fully above the phone bar (button bottom ${m.resume && Math.round(m.resume.b)}, bar top ${m.bar && Math.round(m.bar.y)})`);
       }
       if (expect === "run-failed") check(!m.bar, `${tag}: no bar when there is nothing to read (run failed before any page)`);
     }

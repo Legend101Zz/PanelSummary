@@ -8,7 +8,7 @@ database. No script here draws a page or calls a model.
 
 Every script that opens the app sets a rule on the browser before any page opens. The rule aborts every
 request that is not a GET or a HEAD, to any host, and counts it. So no request that writes ever reaches the
-server. There are four exceptions to read about, and all are on purpose:
+server. The exceptions to read about, all on purpose:
 
 - `upload-check.mjs --upload` lets the upload POST through, and nothing else. It uploads twice: the PDF as it
   is, and a copy with a few bytes added. An upload is free: the book is parsed on this computer and no model
@@ -16,6 +16,10 @@ server. There are four exceptions to read about, and all are on purpose:
   the API lists only the fixture's three books and the books this script uploaded on earlier runs (it keeps
   their ids in `.dev/look-upload-ids.json`), with Civil Disobedience among them. Without `--upload`, the script answers that POST itself in some states
   (the answer comes from the script, not from the server), and aborts every other request that writes.
+- `journey-check.mjs` lets the writes of a new member's way through, and nothing else, each as often as the walk needs it: the handle
+  dialog's `POST /auth/me` (once), three uploads, and two presses of Generate manga (`POST /books/<id>/editions`). **Before each press of Generate it asks
+  `GET /status` as the site owner, and stops the run unless the server says that its worker replays saved answers** (`workerProblem` in `lib.mjs`:
+  reachable, no key, `replay: true`): so no press can cost money. Any other write is aborted and fails the run.
 - `account-check.mjs` presses the handle dialog's Close, Keep it and Save and the Account chapter's Sign out on purpose, to see
   what each does on screen. The browser aborts those requests, so none reaches the API. The run expects exactly the attempts each
   case lists (method and path), and it fails on any other. It reads the Google link's address and never follows it. One pass clicks the
@@ -90,8 +94,9 @@ fixture database with the seed script (`edge-check.mjs`, and `book-check.mjs` wi
 `--guard`). That is not a browser request. Some scripts change or answer GET responses, never a request
 that writes: `reader-check.mjs` (to make a long manga), `edge-check.mjs`, `errors-check.mjs`,
 `upload-check.mjs`, and `book-check.mjs` with `--cost` (140 drawn pages), `--continue` (a next section, which
-the fixture cannot reach by itself), `--long-chooser` (24 more sections in the book GET) or `--no-limits` (the
-preflight and server status GETs answer 503, so the chooser has no live total).
+the fixture cannot reach by itself), `--long-chooser` (24 more sections in the book GET), `--no-limits` (the
+preflight and server status GETs answer 503, so the chooser has no live total) or `--member <state>` (a member's answers laid over the
+fixture's: free pages, a run in line, a run that stopped for them).
 
 No other script presses a paid button (`press-check.mjs` does, against fakes: it is the one that tests what the page SAYS after a press). The paid buttons are: "Generate manga", "Draw the pages", "Resume
 drawing", "Try again" (on the book page), "Retry failed pages", "Continue with the next section" and "Draw
@@ -120,11 +125,16 @@ be free. Never use port 3000.
 
 ```zsh
 PANELSUMMARY_DB_NAME=ps_frontend_fixture PANELSUMMARY_REPLAY_WORKER=scripts/fixtures/replays/happy-prince-two-tales \
-  GOOGLE_CLIENT_ID=test-client GOOGLE_CLIENT_SECRET=test-secret OWNER_EMAIL=owner@example.test ./start.sh
+  GOOGLE_CLIENT_ID=test-client GOOGLE_CLIENT_SECRET=test-secret OWNER_EMAIL=owner@example.test MAKING=owner ./start.sh
 ```
 
 The Google values are test values: they only make the sign-in link appear (nothing here ever reaches Google), and the stack starts
 with sign-up open to everyone, which is what `account-check.mjs` expects.
+
+`MAKING=owner` closes the making of manga for members. `account-check.mjs`, `answers-check.mjs` and `visitor-check.mjs` read what people see
+while it is closed (`account-check.mjs` stops with one line on any other stack). Two things need `MAKING=open`, which is what `./start.sh` takes
+when nothing is said: `journey-check.mjs`, and the rows of `shift-check.mjs` in which a member can make manga (on a closed stack it leaves those
+rows out and says so). For them, stop the stack and start it again with `MAKING=open`.
 
 Seed one state. Each run wipes the fixture database's books and writes one state. The three sample people and their sessions stay (the same
 tokens in `.dev/fixture-sessions.json`), so a browser that is signed in stays signed in while a script reseeds; any other user or session is removed. Set `SEED_BOOKS_DIR` to the folder
@@ -147,6 +157,17 @@ The states, for the Happy Prince book:
 - `provider-stop`: the model service stopped the run (a used-up plan).
 - `failed`: the run failed with an error.
 - `empty`: no books at all.
+
+And five states of a member with free pages, for Sample Writer (the other books are there too, as in the state in brackets). For each of them the
+stack must run with `MAKING=open`, or the pages say that making is closed:
+
+- `free-ready` (`done`): a book of the writer that is not drawn yet, with 10 of 10 free pages left.
+- `free-queued` (`drawing`): the writer's manga waits in line behind the site owner's, which is being drawn.
+- `free-out` (`complete`): the writer has a finished manga, 0 of 10 free pages left, and another book that is not drawn: OUT OF INK.
+- `free-out-mid` (`done`): the writer's manga stopped in the middle, because the free pages ran out.
+- `free-day` (`done`): the free pages of the day are used up for everybody.
+
+`--new-writer` makes Sample Writer a person who is here for the first time: the next page they open shows the handle dialog.
 
 `--with-visitor-books` adds the two books `visitor-check.mjs` needs, each a copy of the Happy Prince run with its own source, jobs, edition
 and pages (so it shows the same state as the Happy Prince book): **Private Fixture Tales**, a private book that has an edition and a job
@@ -190,12 +211,13 @@ indented lines under the FAIL line, so a hydration error keeps the name of the a
 | `upload-check.mjs` | `/upload` in every state: targets, text size, focus, the live regions. Without `--upload` nothing is uploaded. | `node scripts/look/upload-check.mjs [label]` |
 | `reader-check.mjs` | The reader: bars, Sources, the Page and Panels switch, FIN, the phone touch path, and a long manga (60, 22 and 16 pages, made by rewriting GET responses): the page strip shows only when it fits. | `node scripts/look/reader-check.mjs <label> <bookId>` |
 | `account-check.mjs` | The account screens, as a guest, the owner and a member, at 1440 and 390 px, light and dark: the rail foot and tab bar, the sign-in dialog and sheet, Settings (Account, Privacy), the handle dialog, the two sign-in notices, and the Back button after a notice (a full load of `?signin=closed` or `?signin=failed`, a client move, then Back shows the shelf, or the reader, at its clean address; run it again at every Next.js upgrade). No sideways scroll, targets, text sizes, focus inside a dialog and back, the Google link points at the API's `/auth/google/start`, and exactly the writes each case expects were attempted (all aborted). It never clicks "Continue with Google" while the dialog is live (one pass clicks it while the phone sheet leaves, with `/auth/google/**` aborted and counted). | `node scripts/look/account-check.mjs [--out <dir>]` (state `done` or `complete`; the stack as started with sign-up open) |
-| `answers-check.mjs` | What a screen says when the server's answer is lost, late, a 5xx or not the one it hoped for. `delete`: Delete account answered 401 or done. `switch`: Keep private and "New manga are public" after a lost answer or a 504 (the server is asked again and the switch shows its answer; nothing moves, but "We could not tell whether this was saved..." may add one line under Keep private). `account`: the name and the handle in the same way. `remove`: the Remove dialog opened twice after another account signed in, and when `/auth/me` had failed. `gone`: a book removed in another tab, on its page and on `/upload`. `upload`: a lost answer, a 500, a 503, the two 429s and a 401, on `/upload` and `/welcome`. `offline`: `/auth/me` keeps failing, on the shelf and in Settings. `members`: the site owner on a member's book. At 390 px light and 1440 px dark. The script answers every write itself, or drops it. | `node scripts/look/answers-check.mjs [--only delete,switch,account,remove,gone,upload,offline,members] [--out <dir>]` (state `done`) |
+| `answers-check.mjs` | What a screen says when the server's answer is lost, late, a 5xx or not the one it hoped for. `delete`: Delete account answered 401 or done. `switch`: Keep private and "New manga are public" after a lost answer or a 504 (the server is asked again and the switch shows its answer; nothing moves, but "We could not tell whether this was saved..." may add one line under Keep private). `account`: the name and the handle in the same way. `remove`: the Remove dialog opened twice after another account signed in, and when `/auth/me` had failed. `gone`: a book removed in another tab, on its page and on `/upload`. `upload`: a lost answer, a 500, a 503, the two 429s, a 403 and a 401, on `/upload` and `/welcome` (a refusal that is not about the PDF asks for no other one). `offline`: `/auth/me` keeps failing, on the shelf and in Settings. `members`: the site owner on a member's book, with "Stop drawing" while it waits or is drawn, and what stands in its place after the Stop (announced, with the focus). `making`: making is open, by a member's or a guest's answers laid over the fixture's (its stack runs with `MAKING=owner`): the guest's Make button and sign-in, `/upload` before a PDF is chosen (with free pages and without), Settings, Model and key, the shelf and the reader with a manga in line, stopped (also until when the day's free pages are used up), refused, and with no clear answer; and making closed, for a member and a guest. At 390 px light and 1440 px dark. The script answers every write itself, or drops it. | `node scripts/look/answers-check.mjs [--only delete,switch,account,remove,gone,upload,offline,members,making] [--out <dir>]` (state `done`) |
 | `visitor-check.mjs` | What a person who did not make a book sees. As a guest and as a member (Sample Reader), at 1440 and 390 px, light and dark: the shelf's "Public manga" stand, the finished and the stopped volume picked up, a public book page and the stopped book's page, the reader (a drawn page with the Sources drawer open, the stopped book's pages, FIN), a private book's address (the book page, the reader and the source viewer are the same "not here" screen as an address that is not there, and say nothing of the book) and `/upload`. It fails on any of these texts, in any letter case: Generate manga, Draw the pages, Resume drawing, Retry failed pages, Draw this page again, Continue with the next section, PDF page, MiniMax, "plan ran out", "Drawing stopped with an error.", "Check that the backend is running", MINIMAX_API_KEY, ./start.sh; and on a file input, a Keep private switch or a paid button. At the network, the private book's book, edition, page, PDF and job addresses answer 404 for both (200 for the owner). As the owner: the book page with Keep private in both positions, the private book's own page, the picked-up finished volume. The shelf's spine titles are whole or end in "…" and no "Room for more" shows (`shelfChecks` in `kit.mjs`, also run by `shots.mjs`), and the maker's @handle on a picked-up cover is one line. Same size, overflow and focus checks as `account-check.mjs`. | `node scripts/look/visitor-check.mjs [--out <dir>]` (seed `done` or `complete` **with `--with-visitor-books`**; the stack as started with sign-up open) |
 | `shelf-check.mjs` | The shelf at `/`, as a guest, a member and the owner, light and dark, at twelve widths from 360 to 1920, in Chrome and in WebKit: the lamp and the plate do not overlap, the wall fills the window (at most 48 px of plain background under the stand from 821 px up), the key hints end inside the window from 1281 px up, the spine titles and "Room for more" hold, and (Chrome, dark) the light under the bulb is at least 3 times (2.5 on a phone) the far wall. From the night lamp on it also checks the lamp button (see "The shelf check"). | `node scripts/look/shelf-check.mjs [--browser chrome\|webkit] [--who guest,member,owner] [--theme light,dark] [--widths ...] [--measure] [--cpu <n>] [--out <dir>]` (state `done`) |
 | `settings-check.mjs` | `/settings`: chapters, contents links, the theme choice (also each choice followed by client moves: no page error, the browser-bar colour right in a light and a dark browser), the saved choices. | `node scripts/look/settings-check.mjs [label]` |
 | `errors-check.mjs` | The 404 (read once the app knows who this is: its button is the person's), the not-found book, the crash page and the loading views (no control in a skeleton; the loading shelf's one control is the night lamp, which must be the same element, focus kept, once the shelf has loaded). | `node scripts/look/errors-check.mjs [label]` |
-| `shift-check.mjs` | How far a page jumps while it loads (layout shift): for every page, person (guest, member, owner), width (390 and 1440; `--w` takes any whole width from 320 to 2000, for example to read the book page's `.top` at 1000) and API speed (fast, and every API GET held 800 ms), and for every state of the book page (finished, partial, stopped, private, not drawn, drawing). A row fails above 0.1. A book-page row also fails when the empty space between the bottom of the last visible child of the hero's `.top` and the bottom of `.top` is more than 24 px (the page keeps its own height, no floor), and, in the not-drawn state, when "Generate manga" moves more than 8 px after it was first drawn (the estimate card holds its own height; the row prints how far it moved). A row where either of its two loads finds no `.top` (or, for the owner's not-drawn book, no Generate manga) fails, and an empty box does not count as content. The skeletons are checked as well: the request that ends a skeleton is held, the skeleton is read, then the request goes through and the settled page is read in the same load, and the two must be within 24 px. `book:skeleton <who> <w>` (always at 390, 1000 and 1440): the hero's `.top` against the finished book's. `shelf:skeleton` (`/auth/me` held; always at 390 and 1440): how far under the top of `<main>` the first plank is. `upload:skeleton` (`/auth/me` held; always at 390 and 1440): the height of `<main>`. `book:skeleton-not-drawn` is printed as `info`, not judged: one skeleton stands for every book before it has answered, and the not-drawn book's top is not the finished one's (for the owner it is about 200 px taller: the estimate card and Generate manga). Its safety part comes first: as a guest with a remembered maker view and `/auth/me` held for 3 s, no file input, no visible link to `/upload` and none of the words "Make your own manga", "Generate manga" or "Keep private". | `SEED_BOOKS_DIR=<the folder with the three PDFs> node scripts/look/shift-check.mjs [--who ...] [--w ...] [--delay ...] [--pages ...] [--states ...] [--max 0.1] [--jobs 4] [--json <file>] [--no-reseed]` (it seeds the states itself and ends with `done`; see "Layout shift") |
+| `shift-check.mjs` | How far a page jumps while it loads (layout shift): for every page, person (guest, member, owner; with making open also Sample Writer in the free pages' states), width (390 and 1440; `--w` takes any whole width from 320 to 2000, for example to read the book page's `.top` at 1000) and API speed (fast, and every API GET held 800 ms), and for every state of the book page (finished, partial, stopped, private, not drawn, drawing). A row fails above 0.1. A book-page row also fails when the empty space between the bottom of the last visible child of the hero's `.top` and the bottom of `.top` is more than 24 px (the page keeps its own height, no floor), and, in the not-drawn state, when "Generate manga" moves more than 8 px after it was first drawn (the estimate card holds its own height; the row prints how far it moved). A row where either of its two loads finds no `.top` (or, for the owner's not-drawn book, no Generate manga) fails, and an empty box does not count as content. The skeletons are checked as well: the request that ends a skeleton is held, the skeleton is read, then the request goes through and the settled page is read in the same load, and the two must be within 24 px. `book:skeleton <who> <w>` (always at 390, 1000 and 1440): the hero's `.top` against the finished book's. `shelf:skeleton` (`/auth/me` held; always at 390 and 1440): how far under the top of `<main>` the first plank is. `upload:skeleton` (`/auth/me` held; always at 390 and 1440): the height of `<main>`. `book:skeleton-not-drawn` is printed as `info`, not judged: one skeleton stands for every book before it has answered, and the not-drawn book's top is not the finished one's (for the owner it is about 200 px taller: the estimate card and Generate manga). Its safety part comes first: as a guest with a remembered maker view and `/auth/me` held for 3 s, no file input, no visible link to `/upload` and none of the words "Make your own manga", "Generate manga" or "Keep private". | `SEED_BOOKS_DIR=<the folder with the three PDFs> node scripts/look/shift-check.mjs [--who ...] [--w ...] [--delay ...] [--pages ...] [--states ...] [--max 0.1] [--jobs 4] [--json <file>] [--no-reseed]` (it seeds the states itself and ends with `done`; see "Layout shift") |
+| `journey-check.mjs` | A new member's whole way, on the real server and the replay worker, at 390 and 1440 px: the handle, the shelf, a PDF, the estimate, in line behind the site owner's manga, page 1 while the rest is drawn, 10 pages, 0 of 10 left, another PDF, OUT OF INK. Every answer is the server's. Light and dark pictures of each step, and one sheet for each size. It seeds by itself. | `node scripts/look/journey-check.mjs [--w 390,1440] [--out <dir>]` (a stack with `MAKING=open`) |
 
 The Happy Prince book id is `1299c0bd0f84fc7722eeb820`, and its edition is `8bd807c518ebcbba9dc61bee`. The Civil
 Disobedience book id is `fa51abc2f62e287bf07874c3`. They stay the same after a reseed.
@@ -252,15 +274,16 @@ a lifted spine's tag stays clear of the lamp (a guest at 1440 by 900 and 1440 by
 key caused, from the page's first paint to `2500 + 2 x delay` ms after the network went idle). Google calls 0.1 "needs work" and 0.25 "poor";
 the check fails a row above `--max` (0.1). It runs on the dev server, so at the start of each seed group it loads every page path once for
 every person (a warm-up, not measured, so the dev server's compile time stays out of the number; the warm-ups run side by side). Each row
-then measures two loads, each in a new context with nothing cached, and keeps the worse. The measured loads store the person's own view in `localStorage["ps-view"]` (`maker` for the owner,
-else `member` or `guest`), as the app remembers it from the last visit. `--delay` holds every API GET that long (`0` is a fast API, `800`
+then measures two loads, each in a new context with nothing cached, and keeps the worse. The measured loads store the person's own view in `localStorage["ps-view"]` (`maker` for the owner, and
+for a member while making is open; else `member` or `guest`), as the app remembers it from the last visit. `--delay` holds every API GET that long (`0` is a fast API, `800`
 a slow one). `--json <file>` keeps every row with its value, the three largest moving parts (selector and how far each moved) and, on a
 book row, the height of the hero's `.top`.
 
 The book page has six states, and they come from three seeds that the script runs itself: `done --with-visitor-books` (partial, not
 drawn, private, stopped, and every page that needs no state), `complete` (finished) and `drawing`. `SEED_BOOKS_DIR` must be set (or pass
 `--no-reseed`, which measures what is seeded now: only the rows of the `done --with-visitor-books` seed, with one `skipped ...` line for every
-row it does not measure). It ends by seeding plain `done`.
+row it does not measure). It ends by seeding plain `done`. On a stack with `MAKING=open` it also seeds the five `free-` states and measures the
+book page of Sample Writer in each (20 more rows, and the skeleton of their own finished book); on a stack with `MAKING=owner` it prints one `skipped ...` line for each of those rows.
 The script gives the seed a clean environment: `SEED_BOOKS_DIR`, `SEED_MONGODB_URL` (only when it is set), `PATH`, `HOME`, `TMPDIR` (only
 when it is set) and `_ZO_DOCTOR`. It never passes `SEED_DB_NAME` (the seed's own name for the database stays), and the stack's own
 `PANELSUMMARY_*`, `DB_NAME` and `MONGODB_URL` have no business in it. However the run ends (a failed seed, an interrupt with SIGINT or SIGTERM), it seeds plain `done` last. The 800 ms rows are the real test: with a fast API the answer may land before the first paint, so a row at 0 ms can pass today and still jump on another run. `--jobs N` (1 to 8, default 4) measures up to N rows at the same time, each in its own browser contexts (at most N pages open at once).
@@ -290,13 +313,14 @@ node scripts/look/run-set.mjs --only list
 It runs the gate's checks by name, each with the command line the gate was run with: `shift` (`shift-check.mjs --pages book`, the book page in
 its six states), `shift-pages` (`shift-check.mjs --pages shelf,welcome,reader,upload,settings,404`, every other page), the twelve
 press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped`, `guard-partial`, `guard-failed`, `guard-continue`,
-`guard-reading`, `guard-cost`, `scroll-review`, `scroll-choose`), `edge`, `shots`, `bc-partial`, `bc-before`, `bc-choose`, `line-choose`,
+`guard-reading`, `guard-cost`, `scroll-review`, `scroll-choose`), `edge`, `shots`, `bc-partial`, `bc-before`, `bc-choose`, `bc-member-<state>` (eight: a member's page with free pages), `line-choose`,
 `line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `answers`, `settings`, `errors`, `visitor`, `shelf` and `press`. (`line-choose` is the twelfth guard run. `upload-send` is
-`upload-check.mjs --upload`, which lets the upload through; it runs only when named with `--only`, and needs `LOOK_PDF`. `shelf` is
+`upload-check.mjs --upload`, which lets the upload through; it runs only when named with `--only`, and needs `LOOK_PDF`. `journey` is
+`journey-check.mjs`; it too runs only when named, and needs a stack with `MAKING=open`. `shelf` is
 `shelf-check.mjs --require-lamp` in Chrome.) They run in that order. In `--only`, `book` stands for
 every check that runs `book-check.mjs` (the guard and scroll runs, the `bc-*` and `line-*` checks and `slide-choose`), also mixed with other names.
 
-- **What runs together.** A check that reseeds (`shift`, `shift-pages`, the guard runs, `edge`), lets a write through (`upload-send`), reads the page frame
+- **What runs together.** A check that reseeds (`shift`, `shift-pages`, the guard runs, `edge`, `journey`), lets a write through (`upload-send`, `journey`), reads the page frame
   by frame (`slide-choose`: it can fail falsely when frames are lost on a busy machine) or opens the file chooser (`upload`: beside other checks its
   Enter on "Choose a PDF" did not open the chooser, in both full runs of PR B, and it passed alone each time) always runs alone: nothing else runs
   while it does. `--only list` prints "(alone)" after each of them.
@@ -337,7 +361,7 @@ for. A write is never continued; a request that no fake answers is a FAIL that n
 
 ```zsh
 cd frontend && NEXT_PUBLIC_API_URL=http://localhost:3139 npx next dev -p 3130        # any web server of this worktree; nothing listens on 3139
-LOOK_URL=http://localhost:3130 LOOK_API=http://localhost:3139 node scripts/look/press-check.mjs [--only press,stop,...] [--widths 390,1440] [--out <dir>] [--jobs 3]
+LOOK_URL=http://localhost:3130 LOOK_API=http://localhost:3139 node scripts/look/press-check.mjs [--only press,stop,...] [--widths 390,1440] [--out <dir>] [--jobs 3] [--shots <dir>]
 ```
 
 `LOOK_API` is the origin the page asks (the `NEXT_PUBLIC_API_URL` the web server was started with; default `http://localhost:8000`, so it also runs
@@ -377,6 +401,17 @@ The cases, each with its promises (a case prints one `ok` / `FAIL` line for each
   plan review the state comes from the answer), accepted late (held 9 s); then the next run: a Stop that met Approve half way and a Stop answered while another
   tab started the run again leave no "Stopping" on a run nobody stopped (the wave's item 18, both ways); and a Stop that failed leaves no old message once
   Retry, Resume, Draw this page again, Continue or Draw the pages starts the next run (`stop then ...`).
+- `free`: a member's page with free pages, the line and OUT OF INK! (step 3b). `free state/<state>` opens each state (before, the last page, a private book, one a day,
+  another manga at work, making closed, choosing, out of pages, the day's budget, in line, a run whose runner died, cut when making closed, the stops in the middle, partial, the
+  plan, finished) and checks its words (written out in the script), the paid buttons that are there, the number of orange controls (none in OUT OF INK!), and that there is no price
+  and no word of our MiniMax account. `free refused/<button>-<reason>` presses a button the page offers and refuses it with that code: the answer of the press is on the page and
+  read out, the button is gone, the edition is read again and the estimate only after Generate, and the answer stands while the forecast says something else. `free line-moves`: only the words
+  of the line change. `free day-ends`: the reason ends with the day, without a reload. `free code-unknown/*`: a code of a later server
+  never breaks the page: it shows the server's sentence. `free late-answer`: the answer about section 1 comes after section 2 was chosen. `free nobody-knows-who`: `/auth/me` and the estimate
+  fail, and a refused press still shows its reason; `/slow-estimate`: Generate does not flash up. `free held-place`: the held place is as tall as the button. `free estimate-never-answers`.
+  `free old-tab*`: the numbers and the reasons are asked again when the person comes back to the tab, once in a few seconds. `free closed-is-quiet*`: nothing is asked while making is closed
+  and nobody comes back. `free continue-checks`: Continue says what it waits for. `free book-of-another`: no question about the free pages of a reader. `free site-owner`: none of it. With `--shots <dir>` every state is
+  a picture, light and dark, named `<state>-<width>-<theme>.png`.
 - `editions`: the editions request fails (abort, a 500) or never answers: no Generate is offered and Try again is, Try again while the server is still down
   changes nothing, and Try again with the server back shows the page (or the manga, with no Generate when the book has one). When it never answers there
   is no paid button at any tick, and the page gives up 15 s (`EDITIONS_STALL_MS`, read from `pageState.ts`) after it armed its wait, not before and at
@@ -421,7 +456,7 @@ only when it says `data-paid="ready"`.
 **Not covered** (known, left as they are): the script's own short waits for an answer to be drawn use the real clock, so beside another heavy check (the
 run-set runs it with one) they take longer, not shorter; a 408 is not faked (the page treats it as no answer, as a proxy's); the run watch that the page starts
 when it finds an edition it cannot load (`lookForRun`, START_FOUND) is driven only through the cases above; a press made the instant a button appears is covered
-only by `book-check.mjs --guard`; Stop's own 409 (the plan was approved at the same moment, `editions.py` `cancel`) is not faked.
+only by `book-check.mjs --guard`; Stop's own 409 (it was started at the same moment, `editions.py` `cancel`) is not faked.
 
 ## A second stack
 
@@ -431,7 +466,7 @@ Two stacks can run on one Mac, each from its own worktree. The second one uses p
 ```zsh
 PANELSUMMARY_WEB_PORT=3110 PANELSUMMARY_API_PORT=8010 PANELSUMMARY_WORKER_PORT=8798 PANELSUMMARY_MONGO_PORT=27019 \
   PANELSUMMARY_DB_NAME=ps_frontend_fixture PANELSUMMARY_REPLAY_WORKER=scripts/fixtures/replays/happy-prince-two-tales \
-  GOOGLE_CLIENT_ID=test-client GOOGLE_CLIENT_SECRET=test-secret OWNER_EMAIL=owner@example.test ./start.sh
+  GOOGLE_CLIENT_ID=test-client GOOGLE_CLIENT_SECRET=test-secret OWNER_EMAIL=owner@example.test MAKING=owner ./start.sh
 export LOOK_URL=http://localhost:3110 LOOK_API=http://localhost:8010 SEED_MONGODB_URL=mongodb://127.0.0.1:27019
 ```
 
@@ -440,7 +475,7 @@ The seed writes the database named by `SEED_MONGODB_URL` (default `mongodb://127
 `mongodb://127.0.0.1:27019` (and a private `launch_t5*` database on another local port); anything else is refused before it connects.
 **Seeding without `SEED_MONGODB_URL` writes the first stack's data.** So when `LOOK_API` is not `http://localhost:8000` and `SEED_MONGODB_URL`
 is not set, a script that would seed (`shift-check.mjs` without `--no-reseed`, `book-check.mjs` with `--arrive`, `--transition` or `--guard`,
-`edge-check.mjs`, `run-set.mjs`) stops with one line, before any database is touched. It stops the same way when `LOOK_API` is one stack's
+`edge-check.mjs`, `journey-check.mjs`, `run-set.mjs`) stops with one line, before any database is touched. It stops the same way when `LOOK_API` is one stack's
 and `SEED_MONGODB_URL` the other's (for example a `SEED_MONGODB_URL` left set in the shell of the first stack): the seed would write under
 the other stack. Stop the second stack with its own `./stop.sh`, and check
 that 3110, 8010, 8798 and 27019 are free.

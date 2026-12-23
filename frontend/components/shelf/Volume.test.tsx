@@ -351,3 +351,15 @@ describe("the empty shelf's height above the stand: no width between two ranges"
     expect(at("--row-tall", width)).toBe(row);
   });
 });
+
+describe("a member's manga in line", () => {
+  const waiting = book({ id: "wait" }, { ...edition("queued", 0, 0), lane: "free", queue: { ahead: 2, closed: false } } as EditionSummary);
+  it('its tip says "In line", and no FWOOSH says that it is being drawn', () => {
+    const html = render(waiting);
+    expect(html).toContain(">In line<");
+    expect(html).toContain("In line. Press Enter to pick up.");
+    expect(html).not.toContain("FWOOSH");
+    // the site owner's own waiting run is as it was
+    expect(render(book({ id: "own" }, edition("queued", 0, 0)))).toContain("FWOOSH");
+  });
+});

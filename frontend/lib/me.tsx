@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { getMe, type MeUser } from "@/lib/api";
+import { getMe, type FreeState, type MeUser } from "@/lib/api";
 import { rememberView } from "@/lib/view";
 
 /** What the browser knows about who is signed in. `offline`: the server did not answer; then nobody is shown as signed in. */
@@ -16,6 +16,8 @@ export type MeData = {
   making: "owner" | "open";
   /** The person may delete their own account here: a signed-in member, never the owner account. */
   canDelete: boolean;
+  /** The free pages of a member as they were when this was asked (a run uses them up: the book page asks again). Not set for anyone else. */
+  free?: FreeState;
 };
 export type MeState = MeData & { refresh: () => Promise<void> };
 
@@ -25,7 +27,7 @@ const LOADING: MeData = { status: "loading", user: null, signup: "owner", google
 export async function loadMe(): Promise<MeData> {
   try {
     const me = await getMe();
-    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make, making: me.making ?? "owner", canDelete: me.can_delete === true };
+    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make, making: me.making ?? "owner", canDelete: me.can_delete === true, free: me.free ?? undefined };
   } catch {
     return { ...LOADING, status: "offline" };
   }
@@ -84,6 +86,12 @@ export const useMe = (): MeState => useContext(MeContext);
 
 /** Whether this person runs the site: the server's status, the operator's notices and installing the sample are theirs alone. */
 export const isSiteOwner = (me: Pick<MeData, "user">): boolean => me.user?.role === "owner";
+
+/** A signed-in person who does not run the site. Whether they may make manga is `canMake`. */
+export const isMember = (me: Pick<MeData, "status" | "user">): boolean => me.status === "ready" && !!me.user && !isSiteOwner(me);
+
+/** Who may make manga here, as the server said it. null while nobody has: `making` is "owner" then, and that is not an answer. */
+export const makingKnown = (me: Pick<MeData, "status" | "making">): "owner" | "open" | null => (me.status === "ready" ? me.making : null);
 
 /** Whether this person may make manga. False until the server has answered: no word and no control comes from anything stored in the browser. */
 export const useCanMake = (): boolean => {

@@ -30,6 +30,9 @@
 //                reload that fails, a refusal, and a double click; and the stray tap after a page turn (the press guard of the reader's Retry
 //                failed pages and Resume drawing): a tap in the right third of page 2 turns to page 3, whose button is pressed at once (refused,
 //                nothing sent, the "Press again to ..." line), then again once it has been still for 400 ms (one request)
+//   free         a member's page (free pages, step 3b): every state with its words, at most one orange control, no price and no word of our MiniMax
+//                account; what a refused press shows for each code; the reasons that end while the page is open; and what the page does NOT ask.
+//                With --shots <dir> each state is also a picture, light and dark
 //
 // The words are the ones of frontend/lib/words.ts, read from the file when the script starts (a constant it cannot find stops the run).
 // Last line: PASSED|FAILED: N ok, M failed. Screenshots: <dir>
@@ -47,7 +50,7 @@ const die = (line) => {
   console.log("FAILED: 0 ok, 1 failed. " + line);
   process.exit(2);
 };
-const OPTIONS = new Set(["--only", "--widths", "--out", "--jobs"]);
+const OPTIONS = new Set(["--only", "--widths", "--out", "--jobs", "--shots"]);
 const argv = process.argv.slice(2);
 const opt = {};
 for (let i = 0; i < argv.length; i++) {
@@ -55,7 +58,7 @@ for (let i = 0; i < argv.length; i++) {
   if (argv[i + 1] === undefined || argv[i + 1].startsWith("--")) die(`press-check: ${argv[i]} needs a value.`);
   opt[argv[i].slice(2)] = argv[++i];
 }
-const CASES = ["press", "once", "refusal", "stop", "editions", "second-tab", "phone", "estimate", "late-read", "reader"];
+const CASES = ["press", "once", "refusal", "stop", "editions", "second-tab", "phone", "estimate", "late-read", "reader", "free"];
 // --only press,stop; for a single case of one: --only press:generate/no-answer (the name of a case, a colon, a part of its label)
 const picks = (opt.only ? opt.only.split(",").map((x) => x.trim()).filter(Boolean) : CASES).map((x) => x.split(":"));
 const only = picks.map(([n]) => n);
@@ -71,6 +74,8 @@ const WEB_ORIGIN = new URL(WEB).origin;
 const API_ORIGIN = new URL(API).origin;
 const OUT = join(opt.out ?? process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), "press") + "/";
 mkdirSync(OUT, { recursive: true });
+const SHOTS = opt.shots ?? null;
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
 // ---------------------------------------------------------------------------- the words (frontend/lib/words.ts)
 const WORDS_TS = readFileSync(new URL("../../frontend/lib/words.ts", import.meta.url), "utf8");
@@ -167,7 +172,7 @@ const listView = ({ job: _job, has_plan: _plan, plan_omitted: _omitted, book: _b
  */
 function makeWorld(spec) {
   const w = {
-    eds: spec.eds ?? [],
+    eds: [...(spec.eds ?? [])], // a copy: a case changes its world, and the same spec serves the next width
     canContinue: spec.canContinue ?? false,
     words: spec.words ?? 900,
     limits: spec.limits ?? { max_pdf_pages: 100, max_source_words: 50000 },
@@ -184,6 +189,13 @@ function makeWorld(spec) {
     offsite: 0,
     inflight: 0,
     estimates: [],
+    // a member's world: `me` and `book` are laid over the owner's answers; `start` is the estimate's `free`, (scope) => FreeStart | null
+    me: spec.me ?? {},
+    book: spec.book ?? {},
+    start: spec.start ?? (() => null),
+    wants: spec.wants ?? { low: 4, high: 6 },
+    meDown: spec.meDown ?? false, // GET /auth/me answers 503
+    estimateAnswer: spec.estimateAnswer ?? (() => null), // (scope) => null: the estimate; 503; "hang"; or a promise: the estimate of that moment, sent when it resolves
   };
   /** The paid requests: every write that is not a Stop. */
   w.paid = () => w.posts.filter((p) => !p.path.endsWith("/cancel"));
@@ -223,7 +235,7 @@ function makeWorld(spec) {
     const within = words <= w.limits.max_source_words;
     const two = ids?.includes("s2");
     return {
-      book_id: B, scope: null, pdf_pages: 12, source_words: words, sections: 3, estimated_manga_pages: { low: 4, high: 6 },
+      book_id: B, scope: null, pdf_pages: 12, source_words: words, sections: 3, estimated_manga_pages: w.wants, free: w.start(scope),
       estimated_cost_usd: { low: two ? 0.8 : 0.1, high: two ? 1.2 : 0.2, basis: "x", basis_short: "x" },
       estimated_minutes: { first_page: { low: 1, high: 2 }, total: { low: two ? 20 : 4, high: two ? 30 : 6 } },
       limits: w.limits, within_limits: within, blocking_reasons: within ? [] : [`${words - w.limits.max_source_words} words over the limit.`],
@@ -235,7 +247,7 @@ function makeWorld(spec) {
 function bookOf(w) {
   return {
     id: B, title: "Sample book", author: "A", status: "parsed", error: null, page_count: 12, word_count: w.words, section_count: 3, parser: "x", parse_job_id: null,
-    created_at: T0, owner_handle: "sample_owner", visibility: "public", mine: true, can_edit: true, can_make: true, can_see_source: true, sections: SECTIONS, page_words: Array(12).fill(75), latest_edition: null,
+    created_at: T0, owner_handle: "sample_owner", visibility: "public", mine: true, can_edit: true, can_make: true, can_see_source: true, sections: SECTIONS, page_words: Array(12).fill(75), latest_edition: null, ...w.book,
   };
 }
 const ME = { user: { id: "u", name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner", default_visibility: "public", welcomed: true, handle_can_change_on: null }, signup: "owner", google: true, can_make: true, can_delete: false };
@@ -257,7 +269,7 @@ async function runCase(label, spec, width, body) {
   const lines = [];
   const check = (cond, msg) => lines.push([!!cond, msg]);
   const w = makeWorld(spec);
-  const ctx = await browser.newContext({ viewport: sizeOf(width), serviceWorkers: "block", reducedMotion: "reduce" });
+  const ctx = await browser.newContext({ viewport: sizeOf(width), serviceWorkers: "block", reducedMotion: "reduce", ...(spec.tz ? { timezoneId: spec.tz } : {}) });
   const cors = { "access-control-allow-origin": WEB_ORIGIN, "access-control-allow-credentials": "true", "access-control-allow-headers": "content-type", "access-control-allow-methods": "GET, POST, OPTIONS", "content-type": "application/json" };
   await ctx.route("**/*", async (route) => {
     const req = route.request();
@@ -285,13 +297,22 @@ async function runCase(label, spec, width, body) {
     w.inflight++;
     try {
       const mm = /^\/editions\/([^/]+)$/.exec(p);
-      if (p === "/auth/me") return await json(200, ME);
+      if (p === "/auth/me") return await (w.meDown ? json(503, { detail: "Bad gateway" }) : json(200, { ...ME, ...w.me }));
       if (p === `/books/${B}`) return await json(200, bookOf(w));
       if (p === "/status") return await json(200, { api: "ok", limits: w.limits, plan_review_default: false });
       if (p === `/books/${B}/parts`) return await json(200, w.parts());
       if (p === `/books/${B}/preflight`) {
         w.estimates.push(url.search || "(whole)");
-        return await json(200, w.preflight(url.searchParams.get("section_ids")));
+        const scope = url.searchParams.get("section_ids");
+        const body = w.preflight(scope);
+        const a = w.estimateAnswer(scope);
+        if (typeof a === "number") return await json(a, { detail: "Bad gateway" });
+        if (a !== null) {
+          w.inflight--; // held, or never answered: the script does not wait for it
+          await (a === "hang" ? new Promise(() => {}) : a);
+          w.inflight++;
+        }
+        return await json(200, body);
       }
       if (p === `/books/${B}/editions`) {
         const a = w.listAnswer ? w.listAnswer() : w.eds;
@@ -1519,6 +1540,542 @@ async function strayCase(S, kind) {
   S.check(w.paid().length === 1, `2 s later still ONE request (${w.paid().length})`);
 }
 
+// ---------------------------------------------------------------------------- a member's page: free pages, the line, OUT OF INK
+// The words are the table of the plan (step 3b, Task 6), written out here on purpose: a rewording of the page must be made in both places.
+const DAY = 86_400_000;
+/** The end of the day of the free pages: the next 00:00 UTC. */
+const RESET = new Date((Math.floor(Date.now() / DAY) + 1) * DAY).toISOString().replace(".000", "");
+const BACK = "(today|tomorrow) at \\d{1,2}:\\d{2}( am| pm)?";
+/** The day ends on the reader's own today (00:00 UTC is an afternoon in Los Angeles): then nothing is "used up for today". */
+const endsToday = (tz) => {
+  const day = (t) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(t);
+  return day(new Date(RESET)) === day(new Date());
+};
+const budgetTitle = (tz) => `Free pages are used up for ${endsToday(tz) ? "now" : "today"}.`;
+const FREE_CODES = {
+  FREE_PAGES_OUT: { message: "You used your 10 free pages.", resets_at: null, title: "You used your 10 free pages." },
+  FREE_RUN_TODAY: { message: "You can start one free manga a day, and you started one today.", resets_at: RESET, title: "You started a free manga today.", more: `You can start the next one ${BACK}\\.` },
+  FREE_AGAIN_TODAY: { message: "You continued a free manga 5 times today. Try again tomorrow.", resets_at: RESET, title: "You continued a free manga 5 times today.", more: `You can continue ${BACK}\\.` },
+  FREE_DAY_BUDGET: { message: "Free pages are used up for today.", resets_at: RESET, title: budgetTitle(), more: `They come back ${BACK}\\.` },
+  ONE_RUN: { message: "You already have a manga being drawn. Wait until it is done, or stop it.", resets_at: null, title: "You already have a manga being drawn. Wait until it is done, or stop it." },
+};
+const no = (code) => ({ can_start: false, code, message: FREE_CODES[code].message, resets_at: FREE_CODES[code].resets_at });
+const yes = { can_start: true, code: null, message: null, resets_at: null };
+/** A reason that a later server gives and this page has no words for. */
+const LATER = { can_start: false, code: "FREE_LATER_RULE", message: "New free manga start again on Monday.", resets_at: null };
+/** A place where 00:00 UTC is 23:00 of the same day (all day but its last hour). */
+const NEAR = "Atlantic/Cape_Verde";
+const CLOSED_NOW = { can_start: false, code: null, message: null, resets_at: null };
+const refuse = (code) => ({ status: 409, body: { detail: { code, message: FREE_CODES[code].message, resets_at: FREE_CODES[code].resets_at } } });
+const USER = { id: "m", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null };
+const member = (left = 6, more = {}) => ({ user: USER, signup: "open", making: "open", can_make: true, can_delete: true, free: { limit: 10, used: 10 - left, left, goes_on_left: 5, resets_at: RESET }, ...more });
+/** A member's world. `start`: what the estimate says of a new manga. */
+const memberSpec = (o = {}) => ({ me: member(o.left ?? 6, o.me), book: { owner_handle: "sample", ...o.book }, wants: o.wants ?? { low: 12, high: 24 }, start: o.start ?? (() => ({ pages: Math.min(o.left ?? 6, 24), ...yes })), eds: o.eds ?? [], canContinue: o.canContinue ?? false, ...o.world });
+const A_ = "accepted", P_ = "pending", F_ = "failed", D_ = "drawing";
+const mine = (status, pages, more = {}) => detail(E1, status, "j1", pages, { lane: "free", queue: null, go_on: ["queued", "understanding", "planning", "drawing"].includes(status) ? null : yes, failed_stage: status === "failed" ? "drawing" : null, ...more });
+const halted = (code, resets_at = null) => ({ provider_stop: { code, at: T0, stage: "drawing", page: 5, resets_at }, failed_stage: "drawing" });
+const KEPT = "You can close this page. Your place is kept.";
+const CLOSED_LINE = "Making new manga is closed right now.";
+
+/** Each state: the world, the page's state, its words, what must not be there, the paid buttons that are on the page, and the orange controls (1440 / 390 px). */
+const FREE_STATES = {
+  "before": { spec: memberSpec(), state: "before", paid: ["Generate manga"], orange: 1,
+    has: ["Uses up to 6 of your free pages. This is a short manga of the whole book.", "Free pages cost you nothing.", /Draw with Free pages, 6 of 10 left/i, "The text of the book and pictures of its drawn pages go to MiniMax, an AI service.", 'New manga are public: anyone can find them on this site. "Keep private" changes that.'], not: ["Change in Settings", "own key"] },
+  "before-last-page": { spec: memberSpec({ left: 1 }), state: "before", paid: ["Generate manga"], orange: 1, has: ["Uses your last free page.", /Free pages, 1 of 10 left/], not: [] },
+  "before-private": { spec: memberSpec({ book: { visibility: "private" } }), state: "before", paid: ["Generate manga"], orange: 1, has: ["go to MiniMax, an AI service."], not: ["New manga are public"] },
+  "before-short-book": { spec: memberSpec({ wants: { low: 3, high: 5 }, start: () => ({ pages: 5, ...yes }) }), state: "before", paid: ["Generate manga"], orange: 1, has: ["Uses up to 5 of your free pages."], not: ["short manga"] },
+  "one-a-day": { spec: memberSpec({ start: () => ({ pages: 6, ...no("FREE_RUN_TODAY") }) }), state: "before", paid: [], orange: 0, has: ["You started a free manga today.", new RegExp(`You can start the next one ${BACK}\\.`)], not: ["go to MiniMax", "Draw only part"] },
+  "another-at-work": { spec: memberSpec({ start: () => ({ pages: 6, ...no("ONE_RUN") }) }), state: "before", paid: [], orange: 0, has: [FREE_CODES.ONE_RUN.message, "See my shelf"], not: ["go to MiniMax"] },
+  "closed-while-open": { spec: memberSpec({ start: () => null }), state: "before", paid: [], orange: 0, has: [CLOSED_LINE], not: ["free pages", "Draw with"] },
+  "choose": { spec: memberSpec(), state: "choose", choose: true, paid: ["Generate manga"], orange: 1, has: ["go to MiniMax, an AI service.", /Free pages, 6 of 10 left/], not: [] },
+  "choose-budget": { spec: memberSpec({ start: (scope) => ({ pages: 6, ...(scope ? no("FREE_DAY_BUDGET") : yes) }) }), state: "choose", choose: true, paid: [], orange: 0, has: [budgetTitle()], not: ["OUT OF"] },
+  "ink-pages": { spec: memberSpec({ left: 0, start: () => ({ pages: 0, ...no("FREE_PAGES_OUT") }) }), state: "ink", paid: [], orange: 0, ink: true, has: ["You used your 10 free pages.", "See my shelf"], not: ["own key", "Draw with"], meter: "0 of 10 free pages left" },
+  "ink-day": { spec: memberSpec({ start: () => ({ pages: 6, ...no("FREE_DAY_BUDGET") }) }), state: "ink", paid: [], orange: 0, ink: true, has: [new RegExp(`${escapeRe(budgetTitle())} They come back ${BACK}\\.`), `You still have 6 free pages. We share a daily limit across everyone, and ${endsToday() ? "it is used up for now" : "today's is gone"}.`], not: [] },
+  // the day ends at 23:00 for this reader, on their own today
+  "ink-day-ends-today": { spec: memberSpec({ start: () => ({ pages: 6, ...no("FREE_DAY_BUDGET") }), world: { tz: NEAR } }), state: "ink", paid: [], orange: 0, ink: true, has: [new RegExp(`${escapeRe(budgetTitle(NEAR))} They come back ${endsToday(NEAR) ? "today" : "tomorrow"} at `), endsToday(NEAR) ? "and it is used up for now." : "and today's is gone."], not: [endsToday(NEAR) ? "used up for today" : "used up for now"] },
+  // a code that this page does not know (a later server): its sentence, or a general one; never a page that breaks
+  "code-unknown": { spec: memberSpec({ start: () => ({ pages: 6, ...LATER }) }), state: "before", paid: [], orange: 0, has: [LATER.message], not: ["go to MiniMax"] },
+  "code-unknown-no-words": { spec: memberSpec({ start: () => ({ pages: 6, ...LATER, message: null }) }), state: "before", paid: [], orange: 0, has: ["This manga can't be drawn right now."], not: ["go to MiniMax"] },
+  "stopped-code-unknown": { spec: memberSpec({ eds: [mine("cancelled", [A_, A_, P_], { go_on: LATER })] }), state: "stopped", paid: [], orange: 0, has: [LATER.message], not: ["Resume"] },
+  "failed-no-page": { spec: memberSpec({ eds: [mine("failed", [], { has_plan: false, failed_stage: "plan", error: "Something went wrong on our side. The pages drawn so far stay. Try again later." })] }), state: "run-failed", paid: ["Try again"], orange: 1, has: ["No pages were drawn.", "omething went wrong on our side."], not: ["drawn so far stay"] },
+  "line-3": { spec: memberSpec({ eds: [mine("queued", [], { has_plan: false, queue: { ahead: 3, closed: false } })] }), state: "queued", paid: [], orange: 0, stop: true, has: [`In line: 3 books ahead of yours. ${KEPT}`], not: ["Waiting to start"] },
+  "line-1": { spec: memberSpec({ eds: [mine("queued", [], { has_plan: false, queue: { ahead: 1, closed: false } })] }), state: "queued", paid: [], orange: 0, stop: true, has: ["In line: 1 book ahead of yours."], not: [] },
+  "line-next": { spec: memberSpec({ eds: [mine("queued", [], { has_plan: false, queue: { ahead: 0, closed: false } })] }), state: "queued", paid: [], orange: 0, stop: true, has: ["In line. Yours is next."], not: [] },
+  "line-again-runner-died": { spec: memberSpec({ eds: [mine("drawing", [A_, A_, D_, P_], { queue: { ahead: 2, closed: false } })] }), state: "queued", paid: [], orange: 1, stop: true, has: ["In line: 2 books ahead of yours.", /Read the (2 )?drawn pages/], not: ["Drawing page", "Drawing now"] },
+  "line-closed": { spec: memberSpec({ eds: [mine("drawing", [A_, A_, P_, P_], { queue: { ahead: 0, closed: true } })] }), state: "queued", paid: [], orange: 1, stop: true, has: [`${CLOSED_LINE} ${KEPT}`], not: ["In line:"] },
+  "line-closed-own-book": { spec: memberSpec({ book: { can_make: false }, me: { can_make: false, making: "owner" }, eds: [mine("drawing", [A_, A_, P_, P_], { queue: { ahead: 0, closed: true } })] }), state: "queued", paid: [], orange: 1, stop: true, has: [`${CLOSED_LINE} ${KEPT}`], not: ["free pages"] },
+  "drawing": { spec: memberSpec({ eds: [mine("drawing", [A_, A_, D_, P_])] }), state: "drawing", paid: [], orange: 1, stop: true, has: ["Drawing"], not: ["In line"] },
+  "stopped-pages-out": { spec: memberSpec({ left: 0, eds: [mine("failed", [A_, A_, A_, A_, P_, P_], { ...halted("FREE_PAGES_OUT"), go_on: no("FREE_PAGES_OUT") })] }), state: "stopped", paid: [], orange: 0, has: ["Your free pages ran out after page 4. The 4 pages drawn so far stay. The other 2 wait."], not: ["Resume", "OUT OF"], meter: "0 of 10 free pages left" },
+  "stopped-pages-out-none-drawn": { spec: memberSpec({ left: 0, eds: [mine("failed", [P_, P_], { ...halted("FREE_PAGES_OUT"), go_on: no("FREE_PAGES_OUT") })] }), state: "stopped", paid: [], orange: 0, ink: true, has: ["You used your 10 free pages."], not: ["after page", "Resume"] },
+  "stopped-day": { spec: memberSpec({ eds: [mine("failed", [A_, A_, P_, P_], { ...halted("FREE_DAY_CAP", RESET), go_on: no("FREE_DAY_BUDGET") })] }), state: "stopped", paid: [], orange: 0, ink: true, has: [new RegExp(`${escapeRe(budgetTitle())} They come back ${BACK}\\.`), "You still have 6 free pages.", "The 2 pages drawn so far stay."], not: ["Resume"] },
+  "stopped-day-over": { spec: memberSpec({ eds: [mine("failed", [A_, A_, P_, P_], { ...halted("FREE_DAY_CAP", "2026-12-18T00:00:00Z"), go_on: yes })] }), state: "stopped", paid: ["Resume drawing"], orange: 1, has: ["Free pages were used up for the day. The 2 pages drawn so far stay."], not: ["for today", "OUT OF"] },
+  "stopped-not-working": { spec: memberSpec({ eds: [mine("failed", [A_, A_, P_, P_], halted("FREE_NOT_WORKING"))] }), state: "stopped", paid: ["Resume drawing"], orange: 1, has: ["PanelSummary can't draw right now. The pages drawn so far stay. Try again later."], not: ["MiniMax", "Technical detail"] },
+  "stopped-by-you": { spec: memberSpec({ left: 1, eds: [mine("cancelled", [A_, P_, P_, P_])] }), state: "stopped", paid: ["Resume drawing"], orange: 1, has: ["You have 1 free page left, so Resume drawing draws 1 of the other 3."], not: [] },
+  "stopped-five-times": { spec: memberSpec({ eds: [mine("cancelled", [A_, A_, P_], { go_on: no("FREE_AGAIN_TODAY") })] }), state: "stopped", paid: [], orange: 0, has: [new RegExp(`You continued a free manga 5 times today\\. You can continue ${BACK}\\. The pages drawn so far stay\\.`)], not: ["Resume"] },
+  "stopped-another-at-work": { spec: memberSpec({ eds: [mine("cancelled", [A_, A_, P_], { go_on: no("ONE_RUN") })] }), state: "stopped", paid: [], orange: 0, has: [FREE_CODES.ONE_RUN.message, "See my shelf"], not: ["Resume"] },
+  "stopped-closed": { spec: memberSpec({ eds: [mine("cancelled", [A_, A_, P_], { go_on: CLOSED_NOW })] }), state: "stopped", paid: [], orange: 0, has: [CLOSED_LINE], not: ["Resume"] },
+  "partial": { spec: memberSpec({ eds: [mine("completed_with_failures", [A_, A_, F_])] }), state: "partial", paid: ["Retry failed pages"], orange: 1, has: ["could not be drawn", "Each page it draws uses one of your free pages."], not: [] },
+  "partial-pages-out": { spec: memberSpec({ left: 0, eds: [mine("completed_with_failures", [A_, A_, F_], { go_on: no("FREE_PAGES_OUT") })] }), state: "partial", paid: [], orange: 1, has: ["could not be drawn", "You used your 10 free pages."], not: ["Retry failed pages"] },
+  "failed-before-a-page": { spec: memberSpec({ eds: [mine("failed", [], { has_plan: false, failed_stage: "plan", error: null })] }), state: "run-failed", paid: ["Try again"], orange: 1, has: ["The run failed while planning the pages."], not: ["MiniMax", "Technical detail"] },
+  "plan": { spec: memberSpec({ eds: [mine("awaiting_plan_review", [P_, P_, P_])] }), state: "review", paid: ["Draw the pages"], orange: 1, has: ["Uses up to 3 of your free pages. Free pages cost you nothing."], not: [] },
+  "plan-pages-out": { spec: memberSpec({ left: 0, eds: [mine("awaiting_plan_review", [P_, P_, P_], { go_on: no("FREE_PAGES_OUT") })] }), state: "review", paid: [], orange: 0, has: ["You used your 10 free pages."], not: ["Draw the pages"] },
+  "finished": { spec: memberSpec({ canContinue: true, eds: [mine("complete", [A_, A_, A_], { finished_at: "2026-12-18T01:00:00Z" })] }), state: "finished", beats: true, paid: ["Continue", "Draw this page again"], orange: 1, has: ["Free pages cost you nothing.", "Uses 1 of your free pages.", "Uses up to 6 of your free pages."], not: ["The estimate and the result"] },
+  "finished-one-a-day": { spec: memberSpec({ canContinue: true, start: () => ({ pages: 6, ...no("FREE_RUN_TODAY") }), eds: [mine("complete", [A_, A_, A_], { go_on: no("FREE_AGAIN_TODAY") })] }), state: "finished", beats: true, paid: [], orange: 1, has: ["You started a free manga today.", "You continued a free manga 5 times today."], not: ["Draw this page again"] },
+};
+/** No price, no bill and no word of our MiniMax account on a member's page (the one sentence that names MiniMax says where the text goes). */
+const NOT_A_MEMBERS = /\$\s?\d|\bbill\b|usage limit|credits|MiniMax (stopped|did not|was not)|the plan limit/i;
+const flat = (t) => t.replace(/[’‘]/g, "'").replace(/[“”]/g, '"');
+/** The controls in orange that can be pressed and are on the screen. */
+const orangeOn = (S) => S.page.evaluate(() => [...document.querySelectorAll('main a[class*="primary"], main button[class*="primary"]')].filter((e) => e.getAttribute("aria-disabled") !== "true" && !e.disabled && e.getClientRects().length > 0 && getComputedStyle(e).visibility === "visible").map((e) => e.innerText.trim()));
+async function freeShots(S, name) {
+  if (!SHOTS) return;
+  // the whole page in one screen, so the fixed bars of a phone are at its foot and cover nothing
+  const size = sizeOf(S.width);
+  await S.page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
+  await S.page.setViewportSize({ width: size.width, height: Math.max(size.height, await S.page.evaluate(() => document.documentElement.scrollHeight)) });
+  for (const theme of ["light", "dark"]) {
+    await S.page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+    await S.settle();
+    await S.page.screenshot({ path: join(SHOTS, `${name}-${S.width}-${theme}.png`) });
+  }
+  await S.page.setViewportSize(size);
+}
+async function freeStateCase(S, name, c) {
+  await S.load();
+  if (c.choose) {
+    await S.page.getByRole("button", { name: "Draw only part of the book" }).click();
+    await S.settle();
+    await S.page.getByRole("checkbox").first().evaluate((el) => el.click());
+    await S.tick(1000);
+  }
+  if (c.beats) await S.beats();
+  await S.tick(1000);
+  const t = flat(await S.text());
+  S.check((await S.state()) === c.state, `the page's state is ${c.state} (${await S.state()})`);
+  for (const x of c.has) S.check(x instanceof RegExp ? x.test(t) : t.includes(x), `it says ${x}`);
+  for (const x of c.not) S.check(!t.includes(x), `it does not say "${x}"`);
+  const wrong = NOT_A_MEMBERS.exec(t);
+  S.check(!wrong, `no price and no word of our account with MiniMax${wrong ? `: "${wrong[0]}"` : ""}`);
+  const paid = await S.paid();
+  const names = [...new Set(paid.map((b) => c.paid.find((x) => b.text.includes(x)) ?? b.text))];
+  S.check(names.length === c.paid.length && c.paid.every((x) => names.includes(x)), `the paid buttons on the page are [${c.paid.join(", ")}] (${names.join(", ") || "none"})`);
+  const generate = await S.page.locator("button", { hasText: "Generate manga" }).count();
+  S.check(generate === (c.paid.includes("Generate manga") ? 1 : 0), `${generate} button says Generate manga`);
+  const orange = await orangeOn(S);
+  S.check(orange.length === c.orange, `${c.orange} orange control${c.orange === 1 ? "" : "s"} (${orange.join(", ") || "none"})`);
+  if (c.stop) S.check((await S.page.getByRole("button", { name: "Stop drawing" }).count()) === 1, "Stop drawing is there");
+  if (c.ink) S.check((await S.page.evaluate(() => document.body.textContent.replace(/\s+/g, " "))).includes("OUT OF INK!"), "OUT OF INK! is drawn");
+  if (c.meter) S.check((await S.page.getByRole("img", { name: c.meter }).count()) === 1, `the meter says "${c.meter}"`);
+  const wide = await S.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  S.check(wide <= 0, `nothing is wider than the screen (${wide} px)`);
+  await freeShots(S, name);
+}
+
+/** The person comes back to this tab. */
+const comeBack = (S) => S.page.evaluate(() => (document.dispatchEvent(new Event("visibilitychange")), window.dispatchEvent(new Event("focus"))));
+const asksWho = (S) => S.w.gets.filter((g) => g === "/auth/me").length;
+/** What has the focus: "body" when it fell to the page, else the words of the element. */
+const focused = (S) => S.page.evaluate(() => (document.activeElement === document.body || !document.activeElement ? "body" : document.activeElement.textContent.replace(/\s+/g, " ").trim()));
+/** A promise and the function that ends it. */
+function gate() {
+  let open;
+  const shut = new Promise((r) => (open = r));
+  return { shut, open };
+}
+const topOf = async (locator) => (await locator.boundingBox())?.y ?? null;
+const estimates = (S) => S.w.estimates.length;
+const readsOf = (S) => S.w.gets.filter((g) => g === `/editions/${E1}`).length;
+/** A press that the server refuses with `code`, although what the page knew said yes. */
+const refusedFlow = (kind, code) => {
+  const starts = kind === "generate" || kind === "continue";
+  const status = { resume: ["cancelled", [A_, A_, P_]], retry: ["completed_with_failures", [A_, A_, F_]], approve: ["awaiting_plan_review", [P_, P_]], redraw: ["complete", [A_, A_]], continue: ["complete", [A_, A_]] }[kind];
+  return {
+    spec: memberSpec({ left: code === "FREE_PAGES_OUT" ? 1 : 6, canContinue: kind === "continue", eds: status ? [mine(...status)] : [] }),
+    body: async (S) => {
+      const { w } = S;
+      w.write = async () => refuse(code);
+      await S.load();
+      if (kind === "redraw") await S.beats();
+      await S.ready();
+      const label = KINDS[kind].label;
+      const asked = estimates(S);
+      const read = readsOf(S);
+      if (code === "FREE_PAGES_OUT") w.me = member(0);
+      await S.press(S.button(label));
+      const shown = await S.eventually(async () => flat(await S.text()).includes(FREE_CODES[code].title));
+      await S.sample("after the refusal");
+      const t = flat(await S.text());
+      S.check(shown, `the answer of the press is on the page: "${FREE_CODES[code].title}"`);
+      if (FREE_CODES[code].more) S.check(new RegExp(FREE_CODES[code].more).test(t), `and when it ends (${FREE_CODES[code].more})`);
+      S.check((await S.button(label).count()) === 0, `${label} is gone: the reason has its place`);
+      S.check((await S.alerts()).some((a) => flat(a).includes(FREE_CODES[code].title)), "it is read out (role=alert)");
+      S.check((await S.note()) === null, "no words of a check: the server said no");
+      S.check(w.paid().length === 1, `one paid request (${w.paid().length})`);
+      const at = flat(await focused(S));
+      S.check(at.includes(FREE_CODES[code].title), `the focus is on the reason, not on the page ("${at.slice(0, 60)}")`);
+      await S.tick(1000);
+      if (starts) S.check(kind === "generate" ? estimates(S) > asked : true, `the estimate is read again after a refused Generate (${asked} -> ${estimates(S)})`);
+      else {
+        S.check(readsOf(S) > read, `the edition is read again (${read} -> ${readsOf(S)})`);
+        S.check(estimates(S) === asked, `the estimate is not asked: it is about a new manga (${asked} -> ${estimates(S)})`);
+      }
+      await freeShots(S, `refused-${kind}-${code.toLowerCase().replaceAll("_", "-")}`);
+      await S.tick(20000, 1000);
+      const back = (await S.button(label).count()) > 0;
+      if (code === "ONE_RUN" && kind !== "approve") S.check(back, "20 s later the server no longer gives the reason: the button is back");
+      else if (code !== "ONE_RUN") S.check(!back, "20 s later the forecast still differs, and the answer of the press stands");
+      S.check(w.paid().length === 1, `still one paid request (${w.paid().length})`);
+    },
+  };
+};
+const FREE_FLOWS = {
+  "refused/generate-one-a-day": refusedFlow("generate", "FREE_RUN_TODAY"),
+  "refused/generate-pages-out": refusedFlow("generate", "FREE_PAGES_OUT"),
+  "refused/generate-budget": refusedFlow("generate", "FREE_DAY_BUDGET"),
+  "refused/generate-one-run": refusedFlow("generate", "ONE_RUN"),
+  "refused/continue-one-a-day": refusedFlow("continue", "FREE_RUN_TODAY"),
+  "refused/resume-budget": refusedFlow("resume", "FREE_DAY_BUDGET"),
+  "refused/resume-five-times": refusedFlow("resume", "FREE_AGAIN_TODAY"),
+  "refused/resume-one-run": refusedFlow("resume", "ONE_RUN"),
+  "refused/retry-pages-out": refusedFlow("retry", "FREE_PAGES_OUT"),
+  "refused/approve-budget": refusedFlow("approve", "FREE_DAY_BUDGET"),
+  "refused/redraw-five-times": refusedFlow("redraw", "FREE_AGAIN_TODAY"),
+  // the 409's own answer, and an edition that cannot be read right after it: the refusal is still an answer
+  "refused/resume-read-down": {
+    spec: memberSpec({ eds: [mine("cancelled", [A_, A_, P_])] }),
+    body: async (S) => {
+      S.w.write = async () => refuse("FREE_DAY_BUDGET");
+      await S.load();
+      await S.ready();
+      S.w.down.add(E1);
+      await S.press(S.button("Resume drawing"));
+      S.check(await S.eventually(async () => flat(await S.text()).includes(budgetTitle())), "the refusal is shown though the edition did not answer");
+      S.check((await S.note()) === null, "and no check begins");
+    },
+  },
+  // another reason than the forecast's: the press's own is on the page
+  "refused/generate-differs": {
+    spec: memberSpec({}),
+    body: async (S) => {
+      S.w.write = async () => refuse("FREE_DAY_BUDGET");
+      await S.load();
+      await S.ready();
+      S.w.start = () => ({ pages: 6, ...no("FREE_RUN_TODAY") });
+      await S.press(S.button("Generate manga"));
+      await S.tick(1500);
+      const t = flat(await S.text());
+      S.check(t.includes(budgetTitle()), "the 409's own answer is on the page");
+      S.check(!t.includes("You started a free manga today."), "not the estimate's");
+    },
+  },
+  // the line moves on: only its words change
+  "line-moves": {
+    spec: memberSpec({ eds: [mine("queued", [], { has_plan: false, queue: { ahead: 12, closed: false } })] }),
+    body: async (S) => {
+      await S.load();
+      await S.tick(1000);
+      const stop = S.page.getByRole("button", { name: "Stop drawing" });
+      const at = async () => JSON.stringify([await stop.boundingBox(), await S.page.getByText(KEPT).boundingBox()]);
+      const first = await at();
+      for (const [q, words] of [[{ ahead: 2, closed: false }, "In line: 2 books ahead of yours."], [{ ahead: 1, closed: false }, "In line: 1 book ahead of yours."], [{ ahead: 0, closed: false }, "In line. Yours is next."], [{ ahead: 0, closed: true }, CLOSED_LINE]]) {
+        S.w.put(mine("queued", [], { has_plan: false, queue: q }));
+        await S.tick(2500);
+        S.check(flat(await S.text()).includes(words), `the page says "${words}" by itself`);
+        S.check((await at()) === first, "nothing under the line moved");
+        const live = await S.page.evaluate(() => [...document.querySelectorAll('[role="status"]')].map((e) => e.textContent).join(" "));
+        S.check(live.includes(words), "and it is said once in the live region");
+      }
+      S.w.put(mine("drawing", [D_, P_]));
+      await S.tick(2500);
+      S.check((await S.state()) === "drawing", "its turn: the page draws");
+    },
+  },
+  // the day ends while the page is open: the edition is asked again, and Resume comes back
+  "day-ends": {
+    spec: memberSpec({ eds: [mine("failed", [A_, A_, P_], { ...halted("FREE_DAY_CAP", RESET), go_on: no("FREE_DAY_BUDGET") })] }),
+    body: async (S) => {
+      const soon = new Date(Date.now() + 120_000).toISOString();
+      const e = S.w.eds[0];
+      S.w.put({ ...e, provider_stop: { ...e.provider_stop, resets_at: soon }, go_on: { ...e.go_on, resets_at: soon } });
+      await S.load();
+      await S.tick(5000);
+      const read = readsOf(S);
+      await S.tick(20000, 1000);
+      S.check((await S.button("Resume drawing").count()) === 0, "before the day ends there is no Resume drawing");
+      S.check(readsOf(S) === read, `and nothing is asked again and again (${read} -> ${readsOf(S)})`);
+      S.w.put({ ...S.w.eds[0], go_on: yes });
+      await S.tick(180000, 1000);
+      S.check((await S.button("Resume drawing").count()) === 1, "the day has ended: Resume drawing is back");
+      S.check(!/are used up for/.test(flat(await S.text())), "and nothing says any more that they are used up");
+      S.check(estimates(S) === 0, `the estimate was never asked (${estimates(S)})`);
+    },
+  },
+  // ---- a code this page does not know, on an open page: the next answer has it
+  "code-unknown/open-tab": {
+    spec: memberSpec({ eds: [mine("cancelled", [A_, A_, P_])] }),
+    body: async (S) => {
+      await S.load();
+      await S.tick(6000);
+      S.check((await S.button("Resume drawing").count()) === 1, "Resume drawing is there");
+      S.w.put({ ...S.w.eds[0], go_on: LATER });
+      await comeBack(S);
+      await S.tick(1000);
+      S.check((await S.state()) === "stopped", `the page stands (${await S.state()})`);
+      S.check(flat(await S.text()).includes(LATER.message), "and says the server's sentence");
+      S.check((await S.button("Resume drawing").count()) === 0, "in the place of Resume drawing");
+    },
+  },
+  "code-unknown/active-run": {
+    spec: memberSpec({ eds: [mine("drawing", [A_, D_, P_])] }),
+    body: async (S) => {
+      await S.load();
+      S.w.put(mine("failed", [A_, P_, P_], { ...halted("FREE_LATER_STOP"), go_on: LATER }));
+      await S.tick(2500);
+      S.check((await S.state()) === "stopped", `the next poll brings a stop and a reason that are new: the page stands (${await S.state()})`);
+      S.check(flat(await S.text()).includes(LATER.message), "and says the server's sentence");
+    },
+  },
+  "code-unknown/refused": {
+    spec: memberSpec(),
+    body: async (S) => {
+      S.w.write = async () => ({ status: 409, body: { detail: LATER } });
+      await S.load();
+      await S.ready();
+      await S.press(S.button("Generate manga"));
+      S.falseWordsAllowed = true; // the server refused: nothing was started
+      await S.tick(1000);
+      S.check((await S.state()) === "before" && flat(await S.text()).includes(LATER.message), "a refused press with it: the page stands and says the server's sentence");
+    },
+  },
+  // ---- the answer about section 1 comes after section 2 was chosen: it says nothing about section 2
+  "late-answer": {
+    spec: memberSpec(),
+    body: async (S) => {
+      const { w } = S;
+      const late = gate();
+      let hold = false;
+      w.start = (scope) => ({ pages: 6, ...(scope === "s1" && w.paid().length ? no("FREE_DAY_BUDGET") : yes) });
+      w.estimateAnswer = (scope) => (hold && scope === "s1" ? late.shut : null);
+      w.write = async () => ((hold = true), refuse("FREE_DAY_BUDGET"));
+      await S.load();
+      await S.page.getByRole("button", { name: "Draw only part of the book" }).click();
+      await S.settle();
+      const box = (i) => S.page.getByRole("checkbox").nth(i).evaluate((el) => el.click());
+      await box(0);
+      await S.tick(1000);
+      await S.press(S.button("Generate manga"));
+      await S.tick(500);
+      S.check(flat(await S.text()).includes(budgetTitle()), "section 1: refused, and the reason is in the button's place");
+      await box(0);
+      await box(1);
+      await S.tick(1000);
+      S.check((await S.button("Generate manga").count()) === 1, "section 2: Generate manga is there");
+      late.open();
+      await S.tick(2000);
+      const t = flat(await S.text());
+      S.check((await S.button("Generate manga").count()) === 1, "the late answer about section 1 takes nothing away");
+      S.check(!t.includes(budgetTitle()), "and its reason is not on the page");
+      S.check(t.includes("Uses up to 6 of your free pages."), "the estimate of section 2 stays");
+    },
+  },
+  // ---- nobody says who this is, and the estimate fails: the refusal says it
+  "nobody-knows-who": {
+    spec: memberSpec({ world: { meDown: true, estimateAnswer: () => 503 } }),
+    body: async (S) => {
+      S.w.write = async () => refuse("FREE_RUN_TODAY");
+      await S.load();
+      await S.tick(1000);
+      await S.ready();
+      await S.press(S.button("Generate manga"));
+      await S.tick(1000);
+      S.check(flat(await S.text()).includes(FREE_CODES.FREE_RUN_TODAY.title), "the reason of the refusal is on the page");
+      S.check((await S.button("Generate manga").count()) === 0, "in the place of Generate manga");
+      await S.tick(20000, 1000);
+      S.check((await S.button("Generate manga").count()) === 0, "20 s later it still stands");
+    },
+  },
+  "nobody-knows-who/slow-estimate": {
+    spec: memberSpec({ start: () => ({ pages: 6, ...no("FREE_RUN_TODAY") }), world: { meDown: true } }),
+    body: async (S) => {
+      const slow = gate();
+      S.w.estimateAnswer = () => slow.shut;
+      await S.load();
+      for (let i = 0; i < 6; i++) {
+        S.check((await S.button("Generate manga").count()) === 0, `${i / 2} s: no Generate manga while it is not known whose page this is`);
+        await S.tick(500);
+      }
+      slow.open();
+      await S.tick(500);
+      S.check(flat(await S.text()).includes(FREE_CODES.FREE_RUN_TODAY.title), "the estimate says it: the reason is there");
+    },
+  },
+  // the site owner, before the first answers: the held place is as tall as the button that takes it
+  "held-place": {
+    spec: {},
+    body: async (S) => {
+      const slow = gate();
+      S.w.meDown = true;
+      S.w.estimateAnswer = () => slow.shut;
+      await S.load();
+      const keep = S.page.getByText("Keep private", { exact: true }).first();
+      await S.tick(500);
+      const held = await S.page.evaluate(() => document.querySelector('main span[data-reserve="generate"]')?.getBoundingClientRect().height ?? null);
+      const before = await topOf(keep);
+      slow.open();
+      await S.tick(500);
+      const button = await S.button("Generate manga").boundingBox();
+      S.check(held !== null && button && Math.abs(held - button.height) < 0.5, `the place (${held} px) is as tall as the button (${button?.height} px)`);
+      S.check(before !== null && Math.abs((await topOf(keep)) - before) < 1.5, `Keep private under it stays where it is, but for 1 px of the estimate box over it (${before} -> ${await topOf(keep)})`);
+    },
+  },
+  // ---- an estimate that never answers ends as one that failed
+  "estimate-never-answers": {
+    spec: memberSpec({ world: { estimateAnswer: () => "hang" } }),
+    body: async (S) => {
+      await S.load();
+      await S.tick(21000, 1000);
+      const t = flat(await S.text());
+      S.check(t.includes("Uses up to 6 of your free pages.") && t.includes("Free pages cost you nothing."), "after the 20 s of a read the page says what it knows");
+      S.check((await S.button("Generate manga").count()) === 1, "and Generate manga is there: the server decides at the press");
+    },
+  },
+  // ---- an old tab: the pages were used up in another one
+  "old-tab": {
+    spec: memberSpec(),
+    body: async (S) => {
+      await S.load();
+      await S.tick(6000);
+      const [who, asked] = [asksWho(S), estimates(S)];
+      await S.tick(20000, 1000);
+      S.check(asksWho(S) === who && estimates(S) === asked, "a page that is left alone asks nothing");
+      S.w.me = member(0);
+      S.w.start = () => ({ pages: 0, ...no("FREE_PAGES_OUT") });
+      for (let i = 0; i < 4; i++) {
+        await comeBack(S);
+        await S.tick(250, 250);
+      }
+      S.check(asksWho(S) === who + 1 && estimates(S) === asked + 1, `back on the tab, four times in a second: one question for the numbers and one for the estimate (${asksWho(S) - who}, ${estimates(S) - asked})`);
+      S.check((await S.state()) === "ink" && flat(await S.text()).includes("You used your 10 free pages."), "and the page says that no page is left");
+      await S.tick(6000);
+      await comeBack(S);
+      await S.settle();
+      S.check(asksWho(S) === who + 2, "some seconds later it asks again");
+    },
+  },
+  // a part is chosen, and the other tab started a manga: the whole book's old yes does not come back with the choice either
+  "old-tab/part": {
+    spec: memberSpec(),
+    body: async (S) => {
+      await S.load();
+      await S.page.getByRole("button", { name: "Draw only part of the book" }).click();
+      await S.settle();
+      await S.page.getByRole("checkbox").nth(0).evaluate((el) => el.click());
+      await S.tick(6000);
+      S.check((await S.button("Generate manga").count()) === 1, "a section is chosen: Generate manga is there");
+      S.w.start = () => ({ pages: 6, ...no("FREE_RUN_TODAY") });
+      await comeBack(S);
+      await S.tick(1000);
+      S.check((await S.button("Generate manga").count()) === 0 && flat(await S.text()).includes(FREE_CODES.FREE_RUN_TODAY.title), "back on the tab: the reason is there");
+      await S.page.getByRole("radio", { name: "The whole book" }).evaluate((el) => el.click());
+      await S.tick(1000);
+      S.check((await S.button("Generate manga").count()) === 0 && flat(await S.text()).includes(FREE_CODES.FREE_RUN_TODAY.title), "and for the whole book too");
+    },
+  },
+  "old-tab/finished": {
+    spec: memberSpec({ canContinue: true, eds: [mine("complete", [A_, A_], { finished_at: "2026-12-18T01:00:00Z" })] }),
+    body: async (S) => {
+      await S.load();
+      await S.beats();
+      await S.tick(6000);
+      S.check((await S.button("Continue with").count()) === 1, "Continue is there");
+      S.w.me = member(0);
+      S.w.start = () => ({ pages: 0, ...no("FREE_PAGES_OUT") });
+      S.w.put({ ...S.w.eds[0], go_on: no("FREE_PAGES_OUT") });
+      await comeBack(S);
+      await S.tick(1000);
+      S.check((await S.paid()).length === 0, `back on the tab: no paid button is left (${(await S.paid()).map((b) => b.text).join(", ") || "none"})`);
+      S.check(flat(await S.text()).includes("You used your 10 free pages."), "and the page says why");
+    },
+  },
+  // ---- making is closed: nothing is asked while nobody comes back
+  "closed-is-quiet": {
+    spec: memberSpec({ canContinue: true, start: () => null, eds: [mine("complete", [A_, A_], { go_on: CLOSED_NOW, finished_at: "2026-12-18T01:00:00Z" })] }),
+    body: async (S) => {
+      await S.load();
+      await S.beats();
+      await S.tick(6000);
+      const [read, asked] = [readsOf(S), estimates(S)];
+      await S.tick(60000, 1000);
+      S.check(readsOf(S) === read && estimates(S) === asked, `a finished manga, 60 s: no question (edition ${readsOf(S) - read}, estimate ${estimates(S) - asked})`);
+      S.w.start = () => ({ pages: 6, ...yes });
+      S.w.put({ ...S.w.eds[0], go_on: yes });
+      await comeBack(S);
+      await S.tick(1000);
+      S.check((await S.button("Draw this page again").count()) === 1 && (await S.button("Continue with").count()) === 1, "making is open again and the person comes back: the buttons are back");
+    },
+  },
+  "closed-is-quiet/before": {
+    spec: memberSpec({ start: () => null }),
+    body: async (S) => {
+      await S.load();
+      await S.tick(6000);
+      const asked = estimates(S);
+      await S.tick(60000, 1000);
+      S.check(estimates(S) === asked, `before a drawing, 60 s: no question (${estimates(S) - asked})`);
+      S.w.start = () => ({ pages: 6, ...yes });
+      await comeBack(S);
+      await S.tick(1000);
+      S.check((await S.button("Generate manga").count()) === 1, "the person comes back: Generate manga is there");
+    },
+  },
+  // ---- Continue, while its estimate is on its way: off, and it says why
+  "continue-checks": {
+    spec: memberSpec({ canContinue: true, eds: [mine("complete", [A_, A_], { finished_at: "2026-12-18T01:00:00Z" })] }),
+    body: async (S) => {
+      const slow = gate();
+      S.w.estimateAnswer = () => slow.shut;
+      await S.load();
+      await S.tick(1000);
+      const b = S.button("Continue with");
+      const at = await topOf(b);
+      S.check((await b.getAttribute("aria-disabled")) === "true", "Continue is off");
+      S.check(flat(await S.text()).includes("Checking your free pages."), "and the card says what it waits for");
+      slow.open();
+      await S.tick(1000);
+      S.check((await b.getAttribute("aria-disabled")) !== "true" && !flat(await S.text()).includes("Checking your free pages."), "the estimate is here: Continue is on");
+      S.check(Math.abs((await topOf(b)) - at) < 0.5, `and it did not move (${at} -> ${await topOf(b)})`);
+    },
+  },
+  // ---- a member on the book of somebody else: no question about their free pages
+  "book-of-another": {
+    spec: memberSpec({ book: { owner_handle: "other", mine: false, can_edit: false, can_make: false, can_see_source: false }, eds: [{ ...mine("complete", [A_, A_], { finished_at: "2026-12-18T01:00:00Z" }), lane: undefined }] }),
+    body: async (S) => {
+      await S.load("/privacy", "main");
+      await S.page.waitForFunction(() => !!window.next?.router);
+      await S.settle();
+      const who = asksWho(S);
+      await S.page.evaluate((to) => window.next.router.push(to), `/books/${B}`);
+      S.check(await S.eventually(async () => (await S.tick(250, 250), (await S.page.locator('main[data-page="visitor"]').count()) === 1), 60000), "the page of a book of somebody else is there");
+      await S.tick(3000);
+      await comeBack(S);
+      await S.tick(1000);
+      S.check(asksWho(S) === who, `opened from the app: who is signed in is not asked again (${asksWho(S) - who} more)`);
+    },
+  },
+  // the site owner: none of it, and one question about who is signed in
+  "site-owner": {
+    spec: { eds: [detail(E1, "cancelled", "j1", ["accepted", "accepted", "pending"], { lane: "owner", go_on: null, queue: null })] },
+    body: async (S) => {
+      await S.load();
+      await S.tick(3000);
+      const t = flat(await S.text());
+      S.check(!/free (page|manga)|OUT OF|Draw with|In line/i.test(t), "no word of free pages");
+      S.check((await S.button("Resume drawing").count()) === 1, "Resume drawing is there");
+      S.check(S.w.gets.filter((g) => g === "/auth/me").length <= 2, `the page does not ask for free pages (${S.w.gets.filter((g) => g === "/auth/me").length} questions; two in a development build)`);
+    },
+  },
+};
+
 // ---------------------------------------------------------------------------- the list of cases to run
 const jobs = [];
 const add = (label, spec, width, body) => wanted(label.split(" ")[0] === "estimate" ? "estimate" : label.split(" ")[0], label) && jobs.push({ label: `${label} @${width}`, spec, width, body });
@@ -1536,6 +2093,10 @@ for (const width of WIDTHS) {
     if (name === "phone" && width <= 820) for (const which of ["generate", "generate-limit", "review"]) add(`phone ${which}`, {}, width, (S) => phoneBarCase(S, which));
     if (name === "estimate") add("estimate after Continue", {}, width, (S) => estimateCase(S));
     if (name === "late-read") for (const which of ["after-resume", "poll-before-stop"]) add(`late-read ${which}`, {}, width, (S) => lateReadCase(S, which));
+    if (name === "free") {
+      for (const [state, c] of Object.entries(FREE_STATES)) add(`free state/${state}`, c.spec, width, (S) => freeStateCase(S, state, c));
+      for (const [flow, c] of Object.entries(FREE_FLOWS)) add(`free ${flow}`, c.spec, width, c.body);
+    }
     if (name === "reader") {
       for (const a of ["no-answer", "500", "409", "accepted-reload-fails", "refusal", "double-click"]) add(`reader retry/${a}`, readerSpec(), width, (S) => readerCase(S, a));
       for (const kind of ["retry", "resume"]) add(`reader stray-tap/${kind}`, straySpec(kind), width, (S) => strayCase(S, kind));

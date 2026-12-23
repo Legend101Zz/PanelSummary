@@ -4,10 +4,11 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FormEvent, ReactNode } from "react";
 import { signInUrl, signOut } from "@/lib/api";
-import { isSiteOwner, type MeState } from "@/lib/me";
+import { FEATURES } from "@/lib/features";
+import { isSiteOwner, makingKnown, type MeState } from "@/lib/me";
 import { usePoll } from "@/lib/hooks";
 import { useOperatorHints } from "@/lib/operator";
-import { ACCOUNT, SIGN_IN, handleChangeAgain, offlineSentence } from "@/lib/words";
+import { ACCOUNT, handleChangeAgain, offlineSentence, signInWords } from "@/lib/words";
 import { BinIcon, Button, RetryIcon, SignOutIcon, cx } from "@/components/ui";
 import { DeleteAccountDialog } from "@/components/account/DeleteAccountDialog";
 import { anotherModalOpen } from "@/components/account/deleteAccount";
@@ -43,9 +44,22 @@ function GuestAccount({ me }: { me: MeState }) {
   const [next, setNext] = useState("/settings");
   useEffect(() => setNext(nextForSignIn(window.location.pathname, window.location.search)), []);
   if (!me.google) return <p>{ACCOUNT.notSetUp}</p>;
+  const words = signInWords(makingKnown(me), FEATURES);
   return (
     <>
-      <p>{me.signup === "owner" ? ACCOUNT.ownerOnly : SIGN_IN.body}</p>
+      {me.signup === "owner" ? (
+        <p>{ACCOUNT.ownerOnly}</p>
+      ) : (
+        <p>
+          {words.body}
+          {words.free ? (
+            <>
+              {" "}
+              <b>{words.free}</b>
+            </>
+          ) : null}
+        </p>
+      )}
       <GoogleButton href={signInUrl(next)} />
     </>
   );

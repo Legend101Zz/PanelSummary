@@ -65,11 +65,7 @@ _LOAD_BY_ID = re.compile(
 # nothing checked is a new line here, seen in review. (file, the line as written) -> why it is safe.
 ALLOWED_RELOADS = {
     ("editions.py", "fresh = await Edition.find_one(Edition.id == edition.id)"): "the edition of a checked id, after a raw update",
-    ("editions.py", "job = await GenerationJob.find_one(GenerationJob.id == ObjectId(job_id))"): "job_view: the id of a checked edition's job",
-    (
-        "editions.py",
-        "job = await GenerationJob.find_one(GenerationJob.id == ObjectId(edition.job_id))",
-    ): "cancel: the job of an edition already loaded for writing",
+    ("editions.py", "job = await GenerationJob.find_one(GenerationJob.id == ObjectId(job_id))"): "_job_of: the id of a checked edition's job",
     ("library.py", "existing = await LibraryBook.get(existing.id)"): "upload: the uploader's own book, read again after its job ended",
     ("library.py", "row = await LibraryBook.get(existing.id)"): "upload: the uploader's own book, when another send wrote it first",
 }

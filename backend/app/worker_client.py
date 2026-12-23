@@ -17,6 +17,17 @@ from app.settings import get_settings
 class WorkerUnavailable(RuntimeError):
     """The worker could not be reached or refused the call (retryable)."""
 
+    sent = False  # set by the caller of a run: whether a try of it may have reached the model
+
+
+class WorkerNotSent(WorkerUnavailable):
+    """The call never started at the worker: nothing was sent to the model and nothing was paid."""
+
+
+class WorkerBusy(WorkerNotSent):
+    """Every place of our own worker is taken. A limit of the model provider is not this: it comes back as the
+    outcome of a run (``PROVIDER_LIMIT``)."""
+
 
 @dataclass
 class WorkerOutcome:
@@ -29,7 +40,7 @@ class WorkerOutcome:
 def _headers() -> dict[str, str]:
     token = get_settings().agent_worker_token
     if len(token) < 32:
-        raise WorkerUnavailable("AGENT_WORKER_TOKEN is not configured for the backend")
+        raise WorkerNotSent("AGENT_WORKER_TOKEN is not configured for the backend")
     return {"authorization": f"Bearer {token}"}
 
 
@@ -54,12 +65,17 @@ async def run_goal(
     try:
         async with httpx.AsyncClient(timeout=settings.agent_call_timeout_seconds) as client:
             response = await client.post(f"{settings.agent_worker_url}/internal/v2/runs", json=body, headers=_headers())
+    except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+        raise WorkerNotSent(f"agent worker unreachable: {error.__class__.__name__}") from error
     except httpx.HTTPError as error:
         raise WorkerUnavailable(f"agent worker unreachable: {error.__class__.__name__}") from error
-    if response.status_code in (429, 502, 503):
-        raise WorkerUnavailable(f"agent worker busy ({response.status_code})")
+    if response.status_code == 429 and _error_code(response) == "AT_CAPACITY":
+        raise WorkerBusy("agent worker busy (429)")
     if response.status_code != 200:
-        raise WorkerUnavailable(f"agent worker HTTP {response.status_code}: {response.text[:300]}")
+        kind = WorkerNotSent if _never_started(response) else WorkerUnavailable
+        if response.status_code in (429, 502, 503):
+            raise kind(f"agent worker busy ({response.status_code})")
+        raise kind(f"agent worker HTTP {response.status_code}: {response.text[:300]}")
     data = response.json()
     return WorkerOutcome(
         state=data.get("state", "FAILED"),
@@ -67,6 +83,34 @@ async def run_goal(
         error=data.get("error"),
         trace=data.get("trace"),
     )
+
+
+def _error_code(response: httpx.Response) -> Optional[str]:
+    try:
+        return response.json()["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _never_started(response: httpx.Response) -> bool:
+    """Whether the answer proves that our worker turned the call away before a run of it began. These are its own
+    answers and those of its web server, Fastify (apps/agent-worker/test/server.test.ts holds it to them): a wrong
+    token, a bad request, a body it did not read, an unknown address, and a worker that is shutting down. Any other
+    answer may come from in between, or from after the model was asked: that call may have been paid for."""
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    if not isinstance(body, dict):
+        return False
+    status, code = response.status_code, str(body.get("code"))
+    if (status, _error_code(response)) in ((401, "UNAUTHORIZED"), (400, "BAD_REQUEST")):
+        return True
+    if status in (400, 413, 415):
+        return code.startswith("FST_ERR_CTP_")
+    if status == 404:
+        return str(body.get("message")).startswith("Route POST:")
+    return status == 503 and body == {"error": "Service Unavailable", "message": "Service Unavailable", "statusCode": 503}
 
 
 async def cancel_run(run_id: str) -> None:

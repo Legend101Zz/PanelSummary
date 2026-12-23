@@ -15,7 +15,7 @@ from app.pdf_process import PAGE_LIMIT_S, in_pdf_process
 from app.settings import get_settings
 from app.sources.pdf_source import MAX_PAGES
 from app.turns import own_turn
-from app.uploads import keep_free_of_pictures
+from app.uploads import keep_free
 
 router = APIRouter()
 
@@ -63,7 +63,8 @@ async def sample_pdf_page(sample_id: str, page_num: int, request: Request) -> Re
         if png is None:
             pdf = info.directory / info.pdf
             async with own_turn(None, request):  # whoever asks: the route is open, and does not look
-                png = await in_pdf_process(draw_page, pdf, cache, page_num, keep_free_of_pictures(), limit_s=PAGE_LIMIT_S)
+                # The floor of the uploads, not that of the other pictures: these are few, and everybody asks for them.
+                png = await in_pdf_process(draw_page, pdf, cache, page_num, keep_free(), limit_s=PAGE_LIMIT_S)
     if png is None:
         raise HTTPException(status_code=404, detail="No such sample page")
     return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})

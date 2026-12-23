@@ -42,6 +42,7 @@ import {
   thinkingSent,
 } from "@/lib/words";
 import { AccountPanel } from "./AccountPanel";
+import { ModelPanel } from "./ModelPanel";
 import { PrivacyPanel } from "./PrivacyPanel";
 import { SettingsSkeleton } from "./SettingsSkeleton";
 import { Saved } from "./Saved";
@@ -62,7 +63,7 @@ const READING_OPTIONS: { value: ReaderMode; label: string }[] = [
 ];
 
 /** The chapters that have something in them today. Privacy and Account show only when accounts are on (and Privacy only for a signed-in person). */
-const BUILT: readonly SettingsChapterId[] = ["reading", "look", "privacy", "drawing", "account", "about"];
+const BUILT: readonly SettingsChapterId[] = ["reading", "look", "privacy", "drawing", "model", "account", "about"];
 
 /** One choice out of a few: real radio inputs in a fieldset, so the arrow keys move between them. */
 function RadioList<V extends string>({ legend, name, options, value, onChange }: { legend: string; name: string; options: { value: V; label: string }[]; value: V | null; onChange: (v: V) => void }) {
@@ -179,6 +180,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
     ),
     privacy: user ? <PrivacyPanel key={user.id} user={user} refresh={me.refresh} /> : null,
     account: <AccountPanel me={me} />,
+    model: <ModelPanel />,
     drawing: (
       <>
         <Switch
@@ -292,7 +294,15 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
 
   // With accounts on, the chapters depend on who this is: wait for the answer, then draw the right ones at once (no chapter arrives late and
   // pushes the rest down). Offline is an answer: the guest's chapters, with the band. With accounts off nobody is asked.
-  if (features.accounts && me.status === "loading") return <SettingsSkeleton />;
+  const waiting = features.accounts && me.status === "loading";
+  // An address with a chapter in it (/settings#model) opens there: the browser looked for the chapter before it was drawn. Not for a person who
+  // has scrolled already, or whose place the browser kept.
+  useEffect(() => {
+    if (waiting || window.scrollY > 0) return;
+    const id = window.location.hash.slice(1);
+    if ((BUILT as readonly string[]).includes(id)) document.getElementById(id)?.scrollIntoView();
+  }, [waiting]);
+  if (waiting) return <SettingsSkeleton />;
 
   return (
     <main id="main" className={styles.main}>

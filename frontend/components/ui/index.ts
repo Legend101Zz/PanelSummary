@@ -19,6 +19,8 @@ export { SegmentedControl } from "./SegmentedControl";
 export type { SegmentedOption } from "./SegmentedControl";
 export { NumberField } from "./NumberField";
 export { Meter } from "./Meter";
+export { TickMeter } from "./TickMeter";
+export type { TickMeterProps } from "./TickMeter";
 export { Tooltip } from "./Tooltip";
 export { Skeleton } from "./Skeleton";
 export { PageFrame } from "./PageFrame";

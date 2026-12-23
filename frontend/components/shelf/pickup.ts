@@ -2,10 +2,11 @@
  * Picking a volume up off the shelf (design notes shell-and-shelf.md B7, B9, B10): the timings, the flight path of the cover,
  * what the picked-up volume offers and the line that says where it stands. Pure: no DOM, no React.
  */
-import { actionErrorText } from "@/components/book/bookLogic";
+import { actionErrorText, resumeRefusedText } from "@/components/book/bookLogic";
 import { classifyFailure } from "@/components/book/startCheck";
-import { RESUME_UNSURE, VISITOR, failedReason, readButton, stageLine, withNextStep } from "@/lib/words";
-import { finishedShort, gettingReady, spineColour, spineState, type ShelfBook, type SpineColour } from "./spine";
+import { blockEnds, dayOver, freeRefusal, goOnBlock, type FreeBlock } from "@/components/book/freeLogic";
+import { FREE_DAY_ENDED, FREE_NOT_WORKING, IN_LINE, RESUME_UNSURE, VISITOR, failedReason, freeBlockWords, queueLine, ranOutAfter, readButton, stageLine, withNextStep } from "@/lib/words";
+import { finishedShort, gettingReady, spineColour, spineState, waitsInLine, type ShelfBook, type SpineColour } from "./spine";
 import { bookView } from "./views";
 
 export interface PickupTimings {
@@ -214,11 +215,19 @@ export function volumeActions(book: ShelfBook, savedPage?: number | null): Volum
       ];
     }
     case "drawing":
+      if (waitsInLine(book) && !pageOneReady(book)) return [{ label: "Book page", kind: "primary", href: page }];
       return [
         { label: "See progress", kind: "primary", href: page },
         ...(pageOneReady(book) ? [{ label: "Read page 1", kind: "secondary" as const, href: readHref(book, 1) }] : []),
       ];
     case "stopped":
+      // the server would refuse it: no Resume. The book page says why, and has the drawn pages
+      if (book.latest_edition?.go_on?.can_start === false) {
+        return [
+          { label: "Book page", kind: "primary", href: page },
+          ...(drawn(book) > 0 && pageOneReady(book) ? [{ label: "Read the drawn pages", kind: "secondary" as const, href: readHref(book, 1) }] : []),
+        ];
+      }
       return [
         { label: "Resume drawing", kind: "primary", action: "resume" },
         ...(drawn(book) > 0 ? [{ label: "Read the drawn pages", kind: "secondary" as const, href: pageOneReady(book) ? readHref(book, 1) : page }] : []),
@@ -258,9 +267,10 @@ const countLine = (a: number, t: number) => (t > 0 ? `${a} of ${t} pages drawn.`
 
 /**
  * Why a provider stopped the drawing, as a sentence: the frame's words for a used-up plan, and a refused key. Any other code
- * gets the neutral words: the cause may not be MiniMax.
+ * gets the neutral words: the cause may not be MiniMax. A free manga stopped for a reason of the free pages: nothing about our account.
  */
 function providerSentence(code: string | null | undefined): string {
+  if (code?.startsWith("FREE_")) return code === "FREE_PAGES_OUT" ? ranOutAfter(0) : code === "FREE_DAY_CAP" ? FREE_DAY_ENDED : FREE_NOT_WORKING.title;
   switch (code) {
     case "PROVIDER_LIMIT":
       return "The MiniMax plan ran out.";
@@ -271,15 +281,36 @@ function providerSentence(code: string | null | undefined): string {
   }
 }
 
+/** Why a free manga may not go on, in the book page's words and in one line, with the time it ends. */
+function blockLine(b: FreeBlock, now: number, limit: number | null = null): string {
+  const words = freeBlockWords(b, { limit, when: blockEnds(b, now) });
+  return [words.title, ...words.more].join(" ");
+}
+
+/**
+ * Why a volume stopped, and for a free manga that waits for the day's shared pages when they come back. That is said only until then: the shelf's
+ * answer may be from before the day ended.
+ */
+function stoppedWhy(e: NonNullable<ShelfBook["latest_edition"]>, now: number): string {
+  const block = goOnBlock({ kind: "again", goOn: e.go_on, refused: null });
+  const day = block?.code === "FREE_DAY_BUDGET" && !dayOver(block.resetsAt, now) ? blockLine(block, now) : null;
+  const why = e.status === "cancelled" ? "You stopped drawing." : e.provider_stop ? providerSentence(e.provider_stop.code) : "Drawing stopped with an error.";
+  if (!day) return why;
+  // the same day's budget stopped it: one sentence says both
+  return e.status !== "cancelled" && e.provider_stop?.code === "FREE_DAY_CAP" ? day : `${why} ${day}`;
+}
+
 /**
  * The line under the title of the picked-up volume (B7). Empty for a finished volume with every page drawn. A reader of someone
  * else's book gets what can be read, never a stop reason, a plan or a provider: its stopped and not-drawn lines are theirs. Why a PDF
- * could not be read is in the line for whoever the server tells (`failedReason`).
+ * could not be read is in the line for whoever the server tells (`failedReason`). `now`: for the time of day that a line can name.
  */
-export function volumeLine(book: ShelfBook): string {
+export function volumeLine(book: ShelfBook, now: number = Date.now()): string {
   const e = book.latest_edition;
   const a = e?.pages_accepted ?? 0;
   const t = e?.page_total ?? 0;
+  // in line: where it stands (also while making is closed, for the person whose manga it is), then the count only if there is one
+  if (waitsInLine(book)) return `${e?.queue ? queueLine(e.queue) : `${IN_LINE}.`}${t > 0 ? ` ${countLine(a, t)}` : ""}`;
   if (bookView(book) !== "maker") {
     switch (spineState(book)) {
       case "stopped":
@@ -298,10 +329,8 @@ export function volumeLine(book: ShelfBook): string {
         return t > 0 ? `${stage}. ${countLine(a, t)}` : `${stage}.`;
       }
       return pageOneReady(book) ? `${a} of ${t} pages drawn. Page 1 is ready.` : `${a} of ${t} pages drawn.`;
-    case "stopped": {
-      const why = e?.status === "cancelled" ? "You stopped drawing." : e?.provider_stop ? providerSentence(e.provider_stop.code) : "Drawing stopped with an error.";
-      return `${why} ${countLine(a, t)}`;
-    }
+    case "stopped":
+      return `${stoppedWhy(e!, now)} ${countLine(a, t)}`;
     case "unreadable":
       // the server's reason, and for a PDF with no text the next step
       return withNextStep(failedReason(book.error));
@@ -333,20 +362,24 @@ export function coverColour(book: ShelfBook): SpineColour | "blank" {
 
 /**
  * Resume drawing: resumeEdition, then the book page. Returns null when it went, or the words for a Notice when it did not
- * (the dialog stays): a refusal keeps the server's sentence; no clear answer (no server, a time-out, a server error) may still have
+ * (the dialog stays): a refusal keeps the server's sentence (one about the free pages in the book page's words, with the time it ends;
+ * `limit` is the account's free pages, when known); no clear answer (no server, a time-out, a server error) may still have
  * resumed the run, so it says only that we could not confirm it. It starts a paid run: never press it while checking.
  */
 export async function resumeAndOpen(
   book: ShelfBook,
-  deps: { resume: (editionId: string) => Promise<unknown>; go: (href: string) => void },
+  deps: { resume: (editionId: string) => Promise<unknown>; go: (href: string) => void; limit?: number | null; now?: number },
 ): Promise<string | null> {
   const editionId = book.latest_edition?.id;
   if (!editionId) return actionErrorText("resume", "", null);
   try {
     await deps.resume(editionId);
   } catch (e) {
+    const now = deps.now ?? Date.now();
+    const free = freeRefusal(e, "resume", "", now);
+    if (free) return blockLine(free.block, now, deps.limit);
     const failure = classifyFailure(e);
-    return failure.kind === "refused" ? actionErrorText("resume", failure.reason, failure.status) : RESUME_UNSURE;
+    return failure.kind === "refused" ? resumeRefusedText(failure, e) : RESUME_UNSURE;
   }
   deps.go(`/books/${book.id}`);
   return null;

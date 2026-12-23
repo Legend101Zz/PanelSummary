@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     storage_dir: str = str(REPO_ROOT / "storage")
     max_pdf_size_mb: int = 60
     uploads_per_day: int = 5  # books a person may add in one UTC day; the site owner has no limit
-    # With less free room than this no upload is taken, and with less than twice this no page picture is kept.
+    # With less free room than this no upload is taken, and with less than twice this no page picture of a book is kept.
     min_free_disk_gb: float = 5.0
 
     # --- v0.1 size limits (D19). Generate refuses a book above either limit; upload stays open.
@@ -50,8 +50,13 @@ class Settings(BaseSettings):
     owner_email: str = ""  # the one address that signs in as the owner (case-insensitive); empty = nobody
     signup_mode: Literal["owner", "open"] = "owner"  # "owner": only the owner may sign up; "open": anyone
     # Who may make manga: "owner": only the site owner; "open": every signed-in person, on their own manga. A member's
-    # run is made in the free lane, which the job runner does not take.
+    # run is made in the free lane. The job runner claims a free run only while this is "open".
     making: Literal["owner", "open"] = "owner"
+    # Free pages: a member's runs on the site's own key. The site owner has none of these limits.
+    free_pages_per_account: int = 10  # accepted pages, for life
+    free_runs_per_day: int = 1  # free runs a person may start in one UTC day
+    free_goes_on_per_day: int = 5  # how often a person may resume or redraw with free pages in one UTC day
+    free_daily_usd: float = 10.0  # what all free runs together may cost in one UTC day; 0 closes the free lane
     cookie_secure: bool = True  # the session cookie is Secure; local development turns it off
     api_docs: bool = False  # serve /docs and /openapi.json
 

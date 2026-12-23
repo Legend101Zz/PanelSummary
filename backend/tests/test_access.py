@@ -265,6 +265,7 @@ def test_a_members_run_is_never_in_the_owner_lane(monkeypatch, tmp_path):
                 ("approve", f"/editions/{edition.id}/approve-plan", "awaiting_plan_review"),
                 ("redraw", f"/editions/{edition.id}/pages/1/redraw", "complete"),
             ):
+                await GenerationJob.find_all().update({"$set": {"status": "failed"}})  # the run before has ended
                 # an edition that was in the owner's lane (a book that changed hands) does not keep it
                 await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$set": {"status": status, "lane": "owner"}})
                 answer = await api.post(url)
@@ -275,33 +276,6 @@ def test_a_members_run_is_never_in_the_owner_lane(monkeypatch, tmp_path):
         assert await GenerationJob.find(GenerationJob.lane != "free").count() == 0
 
     run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test", MAKING="open")
-
-
-@needs_mongo
-def test_the_runner_leaves_a_free_job_alone(monkeypatch, tmp_path):
-    async def scenario():
-        from app.documents import GenerationJob, utcnow
-        from app.jobs.runner import claim_job
-
-        def job(lane, **fields):
-            return GenerationJob(kind="generate", book_id="0" * 24, lane=lane, **fields)
-
-        now = utcnow()
-        waiting = job("free", created_at=now - timedelta(minutes=5))
-        left_running = job("free", status="running", lease_expires_at=now - timedelta(minutes=1), created_at=now - timedelta(minutes=4))
-        await waiting.insert()
-        await left_running.insert()
-        assert await claim_job() is None
-        # the owner's lane, and a job from before lanes existed, are taken, though the free ones are older
-        owners, old = job("owner", created_at=now - timedelta(minutes=2)), job(None, created_at=now - timedelta(minutes=1))
-        await owners.insert()
-        await old.insert()
-        assert [(await claim_job()).id for _ in range(2)] == [owners.id, old.id]
-        assert await claim_job() is None
-        assert [(await GenerationJob.get(j.id)).status for j in (waiting, left_running)] == ["queued", "running"]
-        assert (await GenerationJob.get(waiting.id)).attempts == 0
-
-    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access")
 
 
 @needs_mongo

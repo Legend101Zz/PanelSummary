@@ -27,6 +27,7 @@ PARSER_NAME = "pymupdf-sections.v2"
 UNIT_TARGET_WORDS = 450
 UNIT_MAX_WORDS = 700
 UNIT_MIN_WORDS = 120
+LETTERS_OF_A_WORD = 12  # at the most, spaces too: see _counted
 MAX_PAGES = 3000
 MAX_SECTIONS = 1000
 MAX_NAME = 300  # letters in the title and in the author
@@ -116,6 +117,12 @@ def _at_most(limit: int, text: str) -> str:
 
 def _words(text: str) -> int:
     return len(text.split())
+
+
+def _counted(text: str) -> int:
+    """The words that a limit, a price and a person count: at least one for each 12 letters. A text can have few spaces, as
+    Chinese and Japanese do, and the model is paid by the letter. English has 5 to 6 letters for each word."""
+    return max(_words(text), len(text) // LETTERS_OF_A_WORD)
 
 
 def _page_lines(page: fitz.Page) -> list[tuple[str, float, bool]]:
@@ -222,11 +229,12 @@ def parse_pdf(path: str | Path) -> ParsedSource:
                 title=_at_most(MAX_SECTION_TITLE, current_title),
                 page_start=current_paras[0].page,
                 page_end=current_paras[-1].page,
-                word_count=words,
+                word_count=0,
             )
             for unit in _split_units(sec_id, current_paras):
                 units.append(unit)
                 section.unit_ids.append(unit.id)
+                section.word_count += unit.word_count
             sections.append(section)
             current_paras = []
 
@@ -302,7 +310,7 @@ def _split_units(section_id: str, paras: list[Paragraph]) -> list[SourceUnit]:
                 section_id=section_id,
                 page_start=buf[0].page,
                 page_end=buf[-1].page,
-                word_count=_words(text),
+                word_count=_counted(text),
                 text=text,
             )
         )
@@ -326,7 +334,7 @@ def _split_units(section_id: str, paras: list[Paragraph]) -> list[SourceUnit]:
                 section_id=section_id,
                 page_start=last.page_start,
                 page_end=buf[-1].page,
-                word_count=last.word_count + _words(tail),
+                word_count=last.word_count + _counted(tail),
                 text=f"{last.text}\n\n{tail}",
             )
         )

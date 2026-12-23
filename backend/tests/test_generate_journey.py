@@ -33,7 +33,7 @@ import httpx
 import pytest
 import uvicorn
 from fastapi import FastAPI, Request
-from helpers import owner_client
+from helpers import claim_next, owner_client
 
 MONGO_URL = os.environ.get("TEST_MONGODB_URL", "mongodb://127.0.0.1:27018")
 TOKEN = "t" * 40
@@ -182,7 +182,7 @@ def test_generate_goes_through_the_harness_and_failures_stay_visible(tmp_path, m
     async def scenario():
         from app.db import init_db
         from app.documents import EditionPage, GenerationJob
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
         from app.main import app
 
         client_db = await init_db()
@@ -192,7 +192,7 @@ def test_generate_goes_through_the_harness_and_failures_stay_visible(tmp_path, m
             async with await owner_client(app) as api:
                 up = (await api.post("/upload", files={"file": ("book.pdf", pdf.read_bytes(), "application/pdf")})).json()
                 book_id = up["book"]["id"]
-                job = await claim_job()
+                job = await claim_next()
                 assert job is not None and job.kind == "parse"
                 await execute(job)
                 book = (await api.get(f"/books/{book_id}")).json()
@@ -204,7 +204,7 @@ def test_generate_goes_through_the_harness_and_failures_stay_visible(tmp_path, m
                 # No body: the whole book, no plan review (the v0.1 behaviour).
                 assert started["edition"]["scope"] is None and started["edition"]["policy"]["review_plan"] is False
                 assert started["edition"]["draw_estimate_usd"] is None and started["job"]["cancel_requested"] is False
-                job = await claim_job()
+                job = await claim_next()
                 assert job is not None and job.kind == "generate"
                 await execute(job)
 
@@ -268,7 +268,7 @@ def test_generate_goes_through_the_harness_and_failures_stay_visible(tmp_path, m
                 worker.fail_pages.clear()
                 before = len(worker.calls)
                 await api.post(f"/editions/{edition_id}/resume")
-                job = await claim_job()
+                job = await claim_next()
                 await execute(job)
                 new_calls = worker.calls[before:]
                 assert [(c["goal_type"], c["page"]) for c in new_calls] == [("MANGA_PAGE", 2)]
@@ -364,11 +364,17 @@ def test_a_cancelled_call_keeps_its_receipt(monkeypatch):
     get_settings.cache_clear()
 
     async def scenario():
-        from app.documents import GenerationJob
+        from types import SimpleNamespace
+
+        from app.jobs import generate
         from app.jobs.generate import _call
         from app.jobs.runner import JobContext
 
-        ctx = JobContext(GenerationJob(kind="generate", book_id="b1"))
+        async def nobody_stopped_it(_ctx):  # there is no database in this test
+            return True
+
+        monkeypatch.setattr(generate, "_look", nobody_stopped_it)
+        ctx = JobContext(SimpleNamespace(id="j1", kind="generate"))
         task = asyncio.create_task(_call(ctx, "BOOK_UNDERSTANDING", "e1-understanding-a1", {}, model="MiniMax-M3", thinking="low"))
         assert await asyncio.to_thread(received.wait, 10)
         ctx.cancelled.set()
@@ -421,7 +427,7 @@ def _run(tmp_path, monkeypatch, scenario, *, fail_pages=frozenset(), **env):
 
     async def main():
         from app.db import init_db
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
         from app.main import app
 
         client_db = await init_db()
@@ -430,7 +436,7 @@ def _run(tmp_path, monkeypatch, scenario, *, fail_pages=frozenset(), **env):
             _make_three_chapter_pdf(pdf)
             async with await owner_client(app) as api:
                 up = (await api.post("/upload", files={"file": ("book.pdf", pdf.read_bytes(), "application/pdf")})).json()
-                await execute(await claim_job())
+                await execute(await claim_next())
                 book = (await api.get(f"/books/{up['book']['id']}")).json()
                 assert book["status"] == "parsed" and [s["id"] for s in book["sections"]] == ["s1", "s2", "s3"]
                 await scenario(api, worker, book)
@@ -448,10 +454,10 @@ def _run(tmp_path, monkeypatch, scenario, *, fail_pages=frozenset(), **env):
 
 async def _drive(api, book_id, body=None):
     """Press Generate and run the job it queued. Returns the edition id."""
-    from app.jobs.runner import claim_job, execute
+    from app.jobs.runner import execute
 
     started = (await api.post(f"/books/{book_id}/editions", **({"json": body} if body is not None else {}))).json()
-    await execute(await claim_job())
+    await execute(await claim_next())
     return started["edition"]["id"]
 
 
@@ -525,13 +531,13 @@ def test_a_scope_over_the_limit_is_refused_on_the_scope(tmp_path, monkeypatch):
 
 def test_plan_review_stops_before_drawing_and_approve_completes_it(tmp_path, monkeypatch):
     async def scenario(api, worker, book):
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         bid = book["id"]
         started = (await api.post(f"/books/{bid}/editions", json={"review_plan": True})).json()
         eid = started["edition"]["id"]
         assert started["edition"]["policy"]["review_plan"] is True
-        await execute(await claim_job())
+        await execute(await claim_next())
 
         waiting = (await api.get(f"/editions/{eid}")).json()
         assert waiting["status"] == "awaiting_plan_review"
@@ -556,7 +562,7 @@ def test_plan_review_stops_before_drawing_and_approve_completes_it(tmp_path, mon
         assert approved["edition"]["draw_estimate_usd"] is None
         assert (await api.post(f"/editions/{eid}/approve-plan")).status_code == 409  # no longer waiting
         before = len(worker.calls)
-        await execute(await claim_job())
+        await execute(await claim_next())
         done = (await api.get(f"/editions/{eid}")).json()
         assert done["status"] == "complete" and done["pages_accepted"] == 3 and done["plan_omitted"] is None
         # The understanding and the plan were reused: only the three pages were paid for.
@@ -571,7 +577,7 @@ def test_two_concurrent_approvals_and_a_racing_cancel_make_one_drawing_job(tmp_p
     async def scenario(api, worker, book):
         import asyncio
 
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
         from app.documents import GenerationJob
 
         bid = book["id"]
@@ -585,7 +591,7 @@ def test_two_concurrent_approvals_and_a_racing_cancel_make_one_drawing_job(tmp_p
         assert (await api.get(f"/editions/{eid}")).json()["status"] == "queued"
 
         # Cancel racing with approve: exactly one of them wins the status change.
-        await execute(await claim_job())
+        await execute(await claim_next())
         assert (await api.get(f"/editions/{eid}")).json()["status"] == "complete"
         eid2 = await _drive(api, bid, {"review_plan": True})
         assert (await api.get(f"/editions/{eid2}")).json()["status"] == "awaiting_plan_review"
@@ -604,7 +610,7 @@ def test_two_concurrent_approvals_and_a_racing_cancel_make_one_drawing_job(tmp_p
 
 def test_plan_review_can_be_cancelled_and_a_run_without_it_is_unchanged(tmp_path, monkeypatch):
     async def scenario(api, worker, book):
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         bid = book["id"]
         eid = await _drive(api, bid, {"section_ids": ["s1", "s2"], "review_plan": True})
@@ -616,7 +622,7 @@ def test_plan_review_can_be_cancelled_and_a_run_without_it_is_unchanged(tmp_path
         # The book is free again: a new edition may start, and with no body it draws without review.
         fresh = (await api.post(f"/books/{bid}/editions")).json()
         assert fresh["already_running"] is False and fresh["edition"]["id"] != eid
-        await execute(await claim_job())
+        await execute(await claim_next())
         edition = (await api.get(f"/editions/{fresh['edition']['id']}")).json()
         assert edition["status"] == "complete" and edition["policy"]["review_plan"] is False
         assert (await api.post(f"/editions/{fresh['edition']['id']}/approve-plan")).status_code == 409

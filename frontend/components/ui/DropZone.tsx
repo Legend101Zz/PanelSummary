@@ -20,6 +20,8 @@ export interface DropZoneProps {
   /** The line under the title: "or" on a desktop, `phoneSubtitle` on a phone. */
   subtitle?: string;
   phoneSubtitle?: string;
+  /** A sentence in place of both titles, for a zone whose title would promise too much. The line under it is then `phoneSubtitle` at every width. */
+  sentence?: string;
   buttonLabel?: string;
   /** Buttons that come before the chooser in the error state (the orange "Try again"). The chooser then turns secondary. */
   errorActions?: ReactNode;
@@ -42,6 +44,7 @@ export function DropZone({
   phoneTitle = "Add a PDF",
   subtitle = "or",
   phoneSubtitle = "From your files. You can also drop one here.",
+  sentence,
   buttonLabel = "Choose a PDF",
   accept = "application/pdf,.pdf",
   className,
@@ -140,12 +143,16 @@ export function DropZone({
             <span className={styles.tile} aria-hidden="true">
               <FileIcon size={48} strokeWidth={2} className={styles.tileIcon} />
             </span>
-            <p className={styles.title}>
-              <span className={styles.wide}>{title}</span>
-              <span className={styles.narrow}>{phoneTitle}</span>
-            </p>
+            {sentence ? (
+              <p className={styles.sentence}>{sentence}</p>
+            ) : (
+              <p className={styles.title}>
+                <span className={styles.wide}>{title}</span>
+                <span className={styles.narrow}>{phoneTitle}</span>
+              </p>
+            )}
             <p className={styles.sub}>
-              <span className={styles.wide}>{subtitle}</span>
+              <span className={styles.wide}>{sentence ? phoneSubtitle : subtitle}</span>
               <span className={styles.narrow}>{phoneSubtitle}</span>
             </p>
             {chooser}

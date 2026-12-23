@@ -13,6 +13,7 @@ import {
   Burst,
   Button,
   CheckIcon,
+  ClockIcon,
   CloseIcon,
   NotDrawnIcon,
   Notice,
@@ -24,6 +25,8 @@ import {
 } from "@/components/ui";
 import { KeepPrivate } from "@/components/book/KeepPrivate";
 import { resumeEdition } from "@/lib/api";
+import { useNow } from "@/lib/hooks";
+import { useMe } from "@/lib/me";
 import { readPosition } from "@/lib/position";
 import {
   EASE_BACK,
@@ -44,7 +47,7 @@ import {
   type Rect,
   type VolumeAction,
 } from "./pickup";
-import { gettingReady, pageOneKey, pageOneWanted, spineState, spineWord, type ShelfBook } from "./spine";
+import { gettingReady, pageOneKey, pageOneWanted, spineState, spineWord, waitsInLine, type ShelfBook } from "./spine";
 import { SpineMark, authorLine, surname } from "./Volume";
 import { bookView } from "./views";
 import shelf from "./shelf.module.css";
@@ -136,6 +139,8 @@ function StateBadge({ book, className }: { book: ShelfBook; className?: string }
     case "finished":
       return <Badge tone="ink" icon={<CheckIcon size={16} />} className={className}>Finished</Badge>;
     case "drawing":
+      // it waits for its turn: nothing is drawn now (the book page's badge)
+      if (waitsInLine(book)) return <Badge shape="dashed" icon={<ClockIcon size={16} />} className={className}>{spineWord(book)}</Badge>;
       // no page count yet: the same words as the spine's tip
       return (
         <Badge tone="sky" icon={<PencilIcon size={16} />} className={className}>
@@ -160,7 +165,7 @@ function ProgressGrid({ book }: { book: ShelfBook }) {
   const total = e?.page_total ?? 0;
   if (!e || !(total > 0)) return null;
   const done = Math.min(total, Math.max(0, e.pages_accepted));
-  const now = spineState(book) === "drawing" && done < total ? 1 : 0;
+  const now = spineState(book) === "drawing" && !waitsInLine(book) && done < total ? 1 : 0;
   return (
     <div role="img" aria-label={`${done} of ${total} pages drawn`} className={cx(styles.grid, spineState(book) === "stopped" && styles.small)}>
       {Array.from({ length: total }, (_, i) => (
@@ -217,7 +222,7 @@ export interface PickedVolumeProps {
   spineEl: HTMLElement;
   /** The volume is back on the shelf: unmount the dialog. */
   onClose: () => void;
-  /** A resume went through after the volume was put back (no book page to open): refresh the shelf. */
+  /** A resume went through after the volume was put back (no book page to open), or it did not go through: refresh the shelf. */
   onResumed?: () => void;
   /** Keep private was switched: refresh the shelf, so the spine shows its padlock. */
   onVisibility?: () => void;
@@ -231,6 +236,7 @@ export interface PickedVolumeProps {
  */
 export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }: PickedVolumeProps) {
   const router = useRouter();
+  const freeLimit = useMe().free?.limit ?? null;
   const titleId = useId();
   const authorId = useId();
   const lineId = useId();
@@ -280,11 +286,17 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
     setSavedPage(editionId ? readPosition(editionId) : null);
   }, [editionId]);
 
-  const line = volumeLine(book);
+  // the line of a stopped volume can name a time of day ("They come back today at 5:30 am")
+  const line = volumeLine(book, useNow(30_000, state === "stopped"));
   const actions = actionsFor(book, savedPage);
-  // Keep private is for the book's owner, on a finished volume only
-  const keepPrivate = state === "finished" && bookView(book) !== "visitor";
+  // Keep private is for the book's owner, in every state of the volume
+  const keepPrivate = bookView(book) !== "visitor";
   const author = authorLine(book.author ?? "");
+
+  // what a press said is about the volume that rests: once the shelf shows it drawing, "could not confirm" is over (also when the shelf knew first)
+  useClientLayoutEffect(() => {
+    if (state !== "stopped") setError(null);
+  }, [state, error]);
 
   const putBack = useCallback(() => {
     if (closingRef.current) return;
@@ -489,8 +501,11 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
         if (mountedRef.current) router.push(href);
         else onResumed?.();
       },
+      limit: freeLimit,
     });
     if (!failed) return;
+    // whether it may go on is the server's to say: after a refusal the shelf asks again, and Resume drawing goes when it would be refused
+    onResumed?.();
     busyRef.current = false;
     if (mountedRef.current) {
       setBusy(false);

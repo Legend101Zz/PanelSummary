@@ -38,7 +38,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { signInAs } from "./session.mjs";
-import { audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount, launchChrome } from "./kit.mjs";
+import { audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount, launchChrome, untilClosed } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -62,12 +62,14 @@ const W = {
   failed: "Sign-in did not work. Try again.",
   ownerOnly: "For now only the owner of this site can sign in.",
   notSetUp: "Sign-in is not set up on this server.",
-  saveFailed: "Saving did not work. Try again.",
+  // the save got no answer, and the server, asked again, has the old value: a slow one can still save it
+  saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
   signOutFailed: "Sign-out did not work. Try again.",
   handleLength: "A handle has 3 to 20 characters: letters a to z, numbers and _.",
   handleTitle: "This is your handle",
   signInToMake: "Sign in to make your own manga.",
-  soon: "Making your own manga opens soon.",
+  // what a person who cannot make manga reads while the server says making is the site owner's (MAKING=owner, the fixture's stack)
+  soon: "Making new manga is closed right now.",
   deleteButton: "Delete account…",
   ownerCantDelete: "The owner account can't be deleted here.",
   deleteTitle: "Delete your account?",
@@ -106,6 +108,7 @@ async function readStack(browser) {
 function stackProblem(seen) {
   const g = seen.guest;
   if (!g || g.user !== null || g.signup !== "open" || g.google !== true) return "the guest does not see sign-up open and Google set up (GET /auth/me says " + JSON.stringify(g) + ")";
+  if (g.making !== "owner") return "making is open, and this check reads what people see while it is closed: start the stack with MAKING=owner";
   if (seen.owner?.user?.handle === "sample_owner" && seen.owner.user.role !== "owner") return "the owner's session is Sample Owner but not the owner: the stack was probably started without OWNER_EMAIL=owner@example.test (see the start line in the README), so restart it with that";
   if (seen.owner?.user?.role !== "owner" || seen.owner.user.handle !== "sample_owner") return "the owner's session is not Sample Owner: seed the fixture again";
   if (seen.member?.user?.role !== "member" || seen.member.user.handle !== "sample") return "the member's session is not Sample Reader: seed the fixture again";
@@ -177,11 +180,11 @@ async function openContext(w, h, theme, who, edit = null, motion = false) {
   await signInAs(ctx, who);
   if (edit) {
     // The same answer as the server's, with the fields `edit` changes. A write to /auth/me falls through to the abort rule above.
-    await ctx.route(`${API}/auth/me`, async (route) => {
+    await ctx.route(`${API}/auth/me`, untilClosed(async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
       const res = await route.fetch();
       return route.fulfill({ response: res, json: edit(await res.json()) });
-    });
+    }));
   }
   await ctx.addInitScript((t) => {
     try {
@@ -599,7 +602,7 @@ for (const [w, h] of SIZES) {
       await expectWrites(page, t("the privacy switch"), ["POST /auth/me"], async () => {
         await sw.click({ force: true });
       });
-      check((await page.locator("#privacy [role=alert]").innerText()).trim() === W.saveFailed && (await sw.isChecked()), t(`Privacy: the switch goes back and says "${W.saveFailed}"`));
+      check((await page.locator("#privacy [role=alert]").innerText()).trim() === W.saveUnclear && (await sw.isChecked()), t(`Privacy: the switch goes back and says "${W.saveUnclear}"`));
       await page.locator("#privacy").screenshot({ path: `${OUT}privacy-failed-${sz}.png` });
 
       await go(page, "/settings");
@@ -615,7 +618,7 @@ for (const [w, h] of SIZES) {
       await expectWrites(page, t("Save handle with a good handle"), ["POST /auth/me"], async () => {
         await saveHandle.click();
       });
-      check((await page.locator("#account [role=alert]").innerText()).trim() === W.saveFailed, t(`Account: the failed save says "${W.saveFailed}"`));
+      check((await page.locator("#account [role=alert]").innerText()).trim() === W.saveUnclear, t(`Account: the failed save says "${W.saveUnclear}"`));
 
       await go(page, "/settings");
       await expectWrites(page, t("Sign out"), ["POST /auth/signout"], async () => {
@@ -779,7 +782,7 @@ for (const [w, h] of SIZES) {
       await expectWrites(page, t("Save with a good handle"), ["POST /auth/me"], async () => {
         await dlg.getByRole("button", { name: "Save", exact: true }).click();
       });
-      check((await dlg.locator("[role=alert]").innerText()).trim() === W.saveFailed && (await dlg.count()) === 1, t(`the failed save leaves the dialog open and says "${W.saveFailed}"`));
+      check((await dlg.locator("[role=alert]").innerText()).trim() === W.saveUnclear && (await dlg.count()) === 1, t(`the failed save leaves the dialog open and says "${W.saveUnclear}"`));
       await checkLook(page, "[role=dialog]", t("dialog with the failed save"));
       await shot(page, `handle-dialog-failed-${sz}`);
 
@@ -788,7 +791,7 @@ for (const [w, h] of SIZES) {
       await expectWrites(page, t("Keep it"), ["POST /auth/me"], async () => {
         await dlg.getByRole("button", { name: "Keep it" }).click();
       });
-      check((await dlg.locator("[role=alert]").innerText()).trim() === W.saveFailed, t(`the failed Keep it says "${W.saveFailed}"`));
+      check((await dlg.locator("[role=alert]").innerText()).trim() === W.saveUnclear, t(`the failed Keep it says "${W.saveUnclear}"`));
 
       // Close, Esc and the scrim: the dialog goes at once, one POST goes out in the background (aborted)
       for (const [how, press] of [
@@ -916,7 +919,8 @@ for (const theme of THEMES) {
   /** The phone sheet, at 390 with motion on, opened from the Sign in button of /welcome (the phone has no rail). */
   async function sheetWithMotion(theme) {
     const tg = (what) => `exit with motion 390x844 ${theme}: ${what}`;
-    const { ctx, page, errors } = await openContext(390, 844, theme, "guest", null, true);
+    // with making open: while it is closed (the fixture) /welcome has no Sign in button of its own
+    const { ctx, page, errors } = await openContext(390, 844, theme, "guest", (b) => ({ ...b, making: "open" }), true);
     const hits = [];
     page.on("request", (r) => {
       if (/\/auth\/google/.test(r.url())) hits.push(r.url());
@@ -1219,8 +1223,9 @@ for (const theme of THEMES) {
           await page.waitForTimeout(500);
           check((await page.locator('main input[type="file"]').count()) === 0, tg("/welcome has no file input (no drop zone)"));
           check(!(await pageText(page)).includes("Choose a PDF"), tg('/welcome has no "Choose a PDF"'));
-          const line = who === "guest" ? W.signInToMake : W.soon;
-          check((await page.locator("main", { hasText: line }).count()) >= 1, tg(`/welcome says "${line}" where the drop zone was`));
+          // the fixture's stack is closed: a guest is not asked to sign in for what they could not do then
+          check((await page.locator("main", { hasText: W.soon }).count()) >= 1, tg(`/welcome says "${W.soon}" where the drop zone was`));
+          check(!(await page.locator("main").innerText()).includes(W.signInToMake), tg(`/welcome does not say "${W.signInToMake}" while making is closed`));
           check((await page.getByRole("button", { name: /read (a|the) sample/i }).count()) === 0 && (await page.getByRole("link", { name: /^read a sample$/i }).count()) === 0, tg('/welcome has no "Read a sample" control when no public copy is installed'));
           await expectWrites(page, tg("clicking around /welcome (nothing to press)"), [], async () => {});
           await go(page, "/");
@@ -1231,12 +1236,12 @@ for (const theme of THEMES) {
         // ---- a public copy is installed: "Read a sample" is a link to its reader, never a button, and a click sends no write
         {
           const { ctx, page, errors } = await openContext(w, h, theme, who);
-          await ctx.route(`${API}/samples`, async (route) => {
+          await ctx.route(`${API}/samples`, untilClosed(async (route) => {
             if (route.request().method() !== "GET") return route.fallback();
             const res = await route.fetch();
             const list = await res.json();
             return route.fulfill({ response: res, json: list.map((x) => (x.id === "andersen" ? { ...x, installed: true, book_id: HAPPY, edition_id: EDITION } : x)) });
-          });
+          }));
           await go(page, "/welcome");
           await page.waitForTimeout(800);
           const link = page.getByRole("link", { name: /^read a sample$/i });

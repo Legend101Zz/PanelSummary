@@ -10,7 +10,7 @@ import logging
 
 import pytest
 
-from helpers import api_client, make_user, run_scenario, sign_in
+from helpers import api_client, claim_next, make_user, run_scenario, sign_in
 from test_ownership import _insert_book, _pdf
 from test_preflight import needs_mongo
 
@@ -249,12 +249,12 @@ def test_a_running_job_of_a_kept_book_stops_and_sweeps_nothing(monkeypatch, tmp_
     async def scenario():
         from app.deletion import delete_account, sweep_leftovers
         from app.documents import GenerationJob
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         me = await _leaver()
         book, edition, unread, job = await _processed_book(me)
         await GenerationJob.get_motor_collection().update_one({"_id": job.id}, {"$set": {"status": "queued"}})
-        claimed = await claim_job()
+        claimed = await claim_next()
         assert claimed.id == job.id
         await delete_account(me)
         assert await GenerationJob.get(job.id) is None
@@ -313,7 +313,7 @@ def test_writes_that_were_on_their_way_are_cleaned_after_the_book_row_is_gone(mo
                     {"_id": edition.id}, {"$set": {"status": "planning", "started_by": str(me.id), "job_id": "late"}}
                 )
                 await GenerationJob(kind="generate", book_id=str(book.id), edition_id=str(edition.id), started_by=str(me.id)).insert()
-                await Edition(book_id=str(book.id), started_by=str(me.id)).insert()
+                await Edition(book_id=str(book.id), status="failed", started_by=str(me.id)).insert()
                 await EditionArtifact(edition_id=str(unread.id), kind="plan", schema_id="s", content={}, content_hash="l", receipt={}).insert()
             return removed
 
@@ -705,7 +705,7 @@ def test_removing_a_book_while_it_is_drawn_makes_no_further_call(monkeypatch, tm
     async def scenario(api, worker, book):
         from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, KeptBook, LibraryBook
         from app.jobs import generate
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         real_run_goal = generate.run_goal
         calls_at_removal = []
@@ -719,7 +719,7 @@ def test_removing_a_book_while_it_is_drawn_makes_no_further_call(monkeypatch, tm
 
         monkeypatch.setattr(generate, "run_goal", run_goal_then_remove)
         assert (await api.post(f"/books/{book['id']}/editions")).status_code == 200
-        await execute(await claim_job())  # no exception
+        await execute(await claim_next())  # no exception
         assert calls_at_removal
         after = [call["goal_type"] for call in worker.calls[calls_at_removal[0] :]]
         assert after == [], after

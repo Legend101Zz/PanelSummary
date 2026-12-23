@@ -16,7 +16,7 @@ const user = (role: "owner" | "member"): MeUser => ({
 const me = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {}, ...over });
 
 const GUEST = me({});
-const GUEST_OPEN = me({ signup: "open" });
+const GUEST_OPEN = me({ signup: "open", making: "open" });
 const MEMBER = me({ user: user("member") });
 const OWNER = me({ user: user("owner"), canMake: true });
 const book = { id: "b1" } as LibraryBook;
@@ -49,8 +49,10 @@ describe("makeView", () => {
   it("is the maker's for the person who can make", () => {
     expect(makeView(OWNER)).toBe("maker");
   });
-  it("asks a guest to sign in only where anyone may sign in", () => {
+  it("asks a guest to sign in only where anyone may sign in and anyone may make", () => {
     expect(makeView(GUEST_OPEN)).toBe("sign-in");
+    expect(makeView(me({ signup: "open", making: "owner" }))).toBe("soon");
+    expect(makeView(me({ signup: "owner", making: "open" }))).toBe("soon");
     expect(makeView(GUEST)).toBe("soon");
   });
   it("says making opens soon to a member, in either sign-up mode", () => {

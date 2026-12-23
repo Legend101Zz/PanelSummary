@@ -93,7 +93,7 @@ def test_record_policy_fills_old_editions_and_keeps_recorded_values(tmp_path, mo
         try:
             settings = get_settings()
             # An edition made before the per-goal settings: all M3 and one retry level.
-            old = Edition(book_id="b", policy={
+            old = Edition(book_id="a", policy={
                 "understanding_model": "MiniMax-M3", "understanding_thinking": "low", "plan_model": "MiniMax-M3",
                 "plan_thinking": "off", "page_model": "MiniMax-M3", "page_thinking": "off", "retry_thinking": "low",
             })

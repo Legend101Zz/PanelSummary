@@ -69,6 +69,52 @@ export function usePoll(task: () => Promise<unknown> | unknown, ms: number, acti
   }, [ms, active]);
 }
 
+/** Coming back to a tab asks at most once in this time. */
+export const COME_BACK_MS = 5000;
+
+/** The rule of `useComeBack`, without React or the page: `task` runs when the tab is shown, and then not again for COME_BACK_MS. */
+export function createComeBack(task: () => Promise<unknown> | unknown, at: { now: () => number; visible: () => boolean }): () => void {
+  let last = Number.NEGATIVE_INFINITY;
+  return () => {
+    if (!at.visible() || at.now() - last < COME_BACK_MS) return;
+    last = at.now();
+    void Promise.resolve(task()).catch(() => undefined); // the caller shows its own error state
+  };
+}
+
+/** Run `task` when the person comes back to this tab or window while `active`: what the page knows may have changed in another one. */
+export function useComeBack(task: () => Promise<unknown> | unknown, active: boolean) {
+  const taskRef = useRef(task);
+  taskRef.current = task;
+  useEffect(() => {
+    if (!active) return;
+    const back = createComeBack(() => taskRef.current(), { now: Date.now, visible: () => document.visibilityState === "visible" });
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+    };
+  }, [active]);
+}
+
+/**
+ * Answers to one question that is asked again and again, and that can overtake each other. Call it when the question goes out; what it gives is called when
+ * the answer is here, and is false when the answer to a later question was taken already: an old answer never takes the place of a newer one.
+ */
+export function createInOrder(): () => () => boolean {
+  let asked = 0;
+  let taken = 0;
+  return () => {
+    const mine = ++asked;
+    return () => {
+      if (mine < taken) return false;
+      taken = mine;
+      return true;
+    };
+  };
+}
+
 /** matchMedia as state; `initial` is used for the first (server) render. */
 export function useMedia(query: string, initial = false): boolean {
   const [matches, setMatches] = useState(initial);

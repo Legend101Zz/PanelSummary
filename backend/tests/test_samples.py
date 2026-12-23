@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from test_preflight import _env, needs_mongo
-from helpers import api_client, make_user, owner_client, sign_in
+from helpers import api_client, claim_next, make_user, owner_client, sign_in
 
 SAMPLE_DIR = Path(__file__).resolve().parents[1] / "samples" / "andersen"
 SECRET_PATTERNS = [
@@ -122,7 +122,7 @@ def test_install_is_idempotent_and_the_sample_behaves_like_a_book(tmp_path, monk
         # the shelf and the book view
         shelf = (await api.get("/books")).json()
         assert len(shelf) == 1 and shelf[0]["is_sample"] is True
-        assert shelf[0]["latest_edition"] == {"id": ids["edition_id"], "status": "complete", "page_total": 18, "pages_accepted": 18, "pages_failed": 0, "provider_stop": None}
+        assert shelf[0]["latest_edition"] == {"id": ids["edition_id"], "status": "complete", "page_total": 18, "pages_accepted": 18, "pages_failed": 0, "provider_stop": None, "go_on": None}
         book = (await api.get(f"/books/{ids['book_id']}")).json()
         assert book["is_sample"] is True and book["status"] == "parsed"
         assert (book["page_count"], book["word_count"], book["section_count"]) == (22, 4775, 4)
@@ -513,13 +513,12 @@ def test_seeder_makes_every_state_and_leaves_no_job_for_the_runner(tmp_path, mon
 
     async def scenario():
         from app.db import init_db
-        from app.jobs.runner import claim_job
         from app.main import app
 
         client_db = await init_db()
         try:
             # the runner finds nothing to claim: every active job holds a lease that never ends
-            assert await claim_job() is None
+            assert await claim_next() is None
             # the seeder wrote Sample Owner (a fixed id, the site owner here) and gave every book to that person
             from app.access import is_site_owner
             from app.documents import User

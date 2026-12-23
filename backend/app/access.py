@@ -50,7 +50,7 @@ def can_make(user: Optional[User]) -> bool:
 
 
 def lane_for(user: User) -> Literal["owner", "free"]:
-    """The lane a run of this person is made in. The job runner takes the owner's lane only."""
+    """The lane a run of this person is made in (app/lanes.py)."""
     return "owner" if is_site_owner(user) else "free"
 
 

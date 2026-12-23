@@ -106,7 +106,7 @@ function ErrorAction({ flow }: { flow: UploadFlow }) {
 }
 
 /** The zone while nothing runs (idle, and an error). While a file goes up or is read, it is the busy zone; a book that is already there has its own. */
-export function UploadPanel({ flow, limits, limitsLine = true, className, title }: { flow: UploadFlow; limits?: LimitValues; /** The limits in one sentence under the zone. Add a book has its own "What works" panel and turns it off. */ limitsLine?: boolean; title?: string; className?: string }) {
+export function UploadPanel({ flow, limits, limitsLine = true, className, sentence }: { flow: UploadFlow; limits?: LimitValues; /** The limits in one sentence under the zone. Add a book has its own "What works" panel and turns it off. */ limitsLine?: boolean; /** In place of the zone's title (DropZone). */ sentence?: string; className?: string }) {
   const { phase } = flow;
   const box = useRef<HTMLDivElement>(null);
   useKeepFocus(box, phase.kind + (phase.kind === "error" ? `${phase.about ?? ""}${phase.message}` : ""));
@@ -123,8 +123,9 @@ export function UploadPanel({ flow, limits, limitsLine = true, className, title 
         <>
           <DropZone
             className={className}
-            title={title}
-            buttonLabel={problem ? "Choose another PDF" : undefined}
+            sentence={sentence}
+            // a refusal that is not about this PDF asks for no other one: the chooser keeps its own words
+            buttonLabel={problem && !(phase.kind === "error" && phase.notThisPdf) ? "Choose another PDF" : undefined}
             onFile={(file) => flow.start(file)}
             // the offline sentence is shown once, by the OfflineGate banner of the screen
             error={problem ? <DropZoneError title={problem.title} what={problem.what} todo={problem.todo} /> : undefined}

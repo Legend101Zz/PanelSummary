@@ -3,7 +3,7 @@ import { STAND_INS_NOTE, STAND_INS_TITLE, aboutHeading, kickerParts, madeByLine,
 import { detailText } from "./api";
 import { CONTINUE_CHOOSE, CONTINUE_CHOOSE_DONE, CONTINUE_CHOOSE_LEGEND, CONTINUE_LEAD, CONTINUE_TITLE, PARTS_NOTE, PARTS_TITLE, continueLabel, partLabel, partStatusWord } from "./words";
 import { DRAWING_AGAIN, DRAWING_STARTING, UNKNOWN_PAGE_REASON, stoppedLine, stoppedNote, bookFacts, failedStageLine, moneyRange, plainReason, readableReason, providerStopLines, scopeLabel, stageLine, readButton } from "./words";
-import { FALLBACK_LIMITS, limitItems, limitsSentence, limitsSettingsLine, notPdfText, readSummary, sampleLandingSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
+import { FALLBACK_LIMITS, freeBlockWords, limitItems, limitsSentence, limitsSettingsLine, notPdfText, readSummary, sampleLandingSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
 
 describe("words", () => {
   it("maps a token limit to a plain sentence", () => {
@@ -305,9 +305,9 @@ describe("Add a book in the B look", () => {
   it("the upload errors that do not say whether the PDF was added, or that are about the person or a book that went", async () => {
     const w = await import("./words");
     const of = (about: "unsure" | "signed-out" | "gone" | "stranger", message = "", next: string | null = null) => w.uploadProblem({ fileName: "a.pdf", message, next, failed: null, about });
-    expect(w.UPLOAD_MAY_BE_THERE).toBe("It may have been added: look at your shelf.");
-    expect(of("unsure", "The server answered 502.", w.TRY_AGAIN_NEXT)).toEqual({ kind: "unsure", title: "We can’t tell if this PDF was added", what: "The server answered 502. It may have been added: look at your shelf.", todo: "Try again in a moment." });
-    expect(of("unsure").what).toBe("It may have been added: look at your shelf.");
+    expect(w.UPLOAD_MAY_BE_THERE).toBe("Your PDF may have been added: look at your shelf.");
+    expect(of("unsure", "The server answered 502.", w.TRY_AGAIN_NEXT)).toEqual({ kind: "unsure", title: "We can’t tell if this PDF was added", what: "The server answered 502. Your PDF may have been added: look at your shelf.", todo: "Try again in a moment." });
+    expect(of("unsure").what).toBe("Your PDF may have been added: look at your shelf.");
     expect(of("signed-out", "Sign in first.")).toEqual({ kind: "signed-out", title: "We couldn’t add this PDF", what: "Sign in first.", todo: null });
     expect(of("gone")).toEqual({ kind: "gone", title: "This book was removed.", what: null, todo: null });
     const stranger = of("stranger");
@@ -380,7 +380,7 @@ describe("words for a hosted site", () => {
       "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
     ]);
     expect(ACCOUNT.deleteUnclear).toBe("We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.");
-    expect(ACCOUNT.deleteSignedOut).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.");
+    expect(ACCOUNT.deleteSignedOut).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted. If you are asked to choose a handle, it was deleted, and this is a new account.");
     expect(ACCOUNT.deleted).toBe("Your account was deleted.");
     expect(ACCOUNT.deleteField("sample")).toBe("Type @sample to confirm");
     expect(ACCOUNT.deleteCancel).toBe("Cancel");
@@ -471,5 +471,42 @@ describe("removing one book", () => {
     expect(text[read + 1]).toBe("You can also remove one book, from its page. The same happens to it: if MiniMax has read it and made reading notes for it, it stays with no owner; if not, it is deleted.");
     expect(text[text.length - 1].startsWith("Backups made before that")).toBe(true);
     expect(PRIVACY_UPDATED).toBe("Last updated 23 December 2026.");
+  });
+});
+
+describe("the stop of a free run never reads as a stop of MiniMax", () => {
+  const all = (code: string) => {
+    const l = providerStopLines({ code }, 3);
+    return [l.title, l.plain, l.what, l.next, l.detail].join(" ");
+  };
+  it.each([
+    ["FREE_PAGES_OUT", "Your free pages ran out"],
+    ["FREE_DAY_CAP", "Free pages were used up for the day"],
+    ["FREE_NOT_WORKING", "PanelSummary can't draw right now"],
+  ])("%s: %s", (code, title) => {
+    expect(providerStopLines({ code }).title).toBe(title);
+    expect(all(code)).not.toMatch(/MiniMax|key|credits|plan\b|spent/i);
+  });
+  it("a refusal of ours that the page does not know yet is not blamed on MiniMax either", () => {
+    expect(all("FREE_SOMETHING_NEW")).not.toMatch(/MiniMax/);
+  });
+});
+
+describe("freeBlockWords", () => {
+  const b = (code: string, message: string | null = null) => ({ code, message, times: null }) as Parameters<typeof freeBlockWords>[0];
+  it("the day's budget: `for now` when the pages come back on the reader's own today, else `for today`", () => {
+    expect(freeBlockWords(b("FREE_DAY_BUDGET"), { when: "today at 4:00 pm" })).toMatchObject({ title: "Free pages are used up for now.", more: ["They come back today at 4:00 pm."] });
+    expect(freeBlockWords(b("FREE_DAY_BUDGET"), { when: "tomorrow at 5:30 am" }).title).toBe("Free pages are used up for today.");
+    expect(freeBlockWords(b("FREE_DAY_BUDGET")).title).toBe("Free pages are used up for today.");
+  });
+  it("the limit that everyone shares: today's is not gone when it comes back on the reader's own today", () => {
+    const soft = (when: string | null, left: number | null = null) => freeBlockWords(b("FREE_DAY_BUDGET"), { when, left }).soft;
+    expect(soft("today at 4:00 pm")).toEqual(["We share a daily limit across everyone, and it is used up for now."]);
+    expect(soft("today at 4:00 pm", 6)).toEqual(["You still have 6 free pages. We share a daily limit across everyone, and it is used up for now."]);
+    for (const when of ["tomorrow at 5:30 am", null]) expect(soft(when)).toEqual(["We share a daily limit across everyone, and today's is gone."]);
+  });
+  it("a code that the page does not know has the server's sentence, or a general one", () => {
+    expect(freeBlockWords(b("FREE_LATER_RULE", "New free manga start again on Monday."))).toEqual({ title: "New free manga start again on Monday.", more: [], soft: [] });
+    for (const none of [null, "", "  "]) expect(freeBlockWords(b("FREE_LATER_RULE", none)).title).toBe("This manga can't be drawn right now.");
   });
 });

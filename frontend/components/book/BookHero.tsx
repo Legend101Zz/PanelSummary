@@ -34,7 +34,7 @@ function heroBadge(state: HeroState, edition: EditionDetail | null) {
   switch (tone) {
     case "plain":
       return (
-        <Badge shape="dashed" icon={<NotDrawnIcon />}>
+        <Badge shape="dashed" icon={state === "queued" ? <ClockIcon /> : <NotDrawnIcon />}>
           {text}
         </Badge>
       );

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import api_client, make_user, owner_client, run_scenario, sign_in
+from helpers import api_client, claim_next, make_user, owner_client, run_scenario, sign_in
 from test_ownership import _file, _insert_book, _pdf
 from test_preflight import needs_mongo
 
@@ -175,12 +175,12 @@ def test_a_book_deleted_while_its_pdf_is_read_gets_no_source(monkeypatch, tmp_pa
     async def scenario():
         from app.documents import BookSource, GenerationJob, LibraryBook
         from app.jobs import parse
-        from app.jobs.runner import BookGone, JobContext, claim_job
+        from app.jobs.runner import BookGone, JobContext
 
         book = await _insert_book(None, with_pdf=True)
         await LibraryBook.get_motor_collection().update_one({"_id": book.id}, {"$set": {"status": "uploaded"}})
         await GenerationJob(kind="parse", book_id=str(book.id)).insert()
-        ctx = JobContext(await claim_job())
+        ctx = JobContext(await claim_next())
         real_event = ctx.event
 
         async def event_then_delete(*args, **kwargs):  # the row goes just before the PDF is read
@@ -267,7 +267,7 @@ def test_a_start_that_races_a_book_deletion_leaves_nothing(monkeypatch, tmp_path
     [
         ("cancel", "deleted", 404, "Edition not found"),
         ("approve-plan", "deleted", 404, "Edition not found"),
-        ("cancel", "queued", 409, "The plan was approved at the same moment. Stop the edition again."),
+        ("cancel", "queued", 409, "It was started at the same moment. Press Stop again if you still want to stop it."),
         ("approve-plan", "queued", 409, "This edition is not waiting for a plan review"),
         ("cancel", "cancelled", 200, None),  # another press stopped it: that is what was asked
         ("approve-plan", "cancelled", 409, "This edition is not waiting for a plan review"),

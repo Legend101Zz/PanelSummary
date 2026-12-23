@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from app.pdf_process import PdfBusy, in_pdf_process
-from helpers import api_client, heavy_pdf, make_user, owner_client, pdf_that_says, run_scenario, sign_in, untitled_pdf
+from helpers import api_client, claim_next, heavy_pdf, make_user, owner_client, pdf_that_says, run_scenario, sign_in, untitled_pdf
 from test_ownership import _file, _insert_book
 from test_pdf_process import a_fault_in_the_reader, a_source_of, gone, new_line
 from test_preflight import needs_mongo
@@ -37,13 +37,12 @@ def _run(monkeypatch, tmp_path, scenario):
 async def _uploaded(pdf: bytes, owner=None):
     """A book whose PDF waits to be read, and its job as the runner has claimed it."""
     from app.documents import GenerationJob
-    from app.jobs.runner import claim_job
 
     book = await _insert_book(owner, title="A title of its own", with_pdf=True, original_filename="a-name-of-its-own.pdf")
     Path(book.pdf_path).write_bytes(pdf)
     await book.set({"status": "uploaded", "page_count": 0})
     await GenerationJob(kind="parse", book_id=str(book.id), message="Waiting to read the PDF").insert()
-    return book, await claim_job()
+    return book, await claim_next()
 
 
 @needs_mongo
@@ -177,7 +176,7 @@ def test_after_a_fault_of_the_disk_the_same_pdf_can_be_uploaded_again(monkeypatc
 
     async def scenario(api, me):
         from app.documents import LibraryBook
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         first = await _member_uploads(api)
         [pdf] = (tmp_path / "storage" / "pdfs").iterdir()
@@ -185,16 +184,16 @@ def test_after_a_fault_of_the_disk_the_same_pdf_can_be_uploaded_again(monkeypatc
             pdf.unlink()
         else:
             pdf.chmod(0)
-        await execute(await claim_job())
+        await execute(await claim_next())
         seen = (await api.get(f"/books/{first['book']['id']}")).json()
         assert (seen["status"], seen["error"]) == ("failed", NOT_NOW)
-        assert await claim_job() is None  # nothing tries again by itself
+        assert await claim_next() is None  # nothing tries again by itself
 
         if trouble != "the file is gone":  # an upload does not write over a file that is there: the disk must work again
             pdf.chmod(0o600)
         second = await _member_uploads(api)
         assert second["cached"] is False and second["book"]["id"] == first["book"]["id"]
-        await execute(await claim_job())
+        await execute(await claim_next())
         book = await LibraryBook.get(first["book"]["id"])
         assert (book.status, book.error) == ("parsed", None) and pdf.read_bytes() == untitled_pdf()
 
@@ -206,11 +205,11 @@ def test_after_a_fault_of_the_disk_the_same_pdf_can_be_uploaded_again(monkeypatc
 def test_a_pdf_with_half_an_emoji_is_read(monkeypatch, tmp_path, where):
     async def scenario(api, me):
         from app.documents import BookSource, LibraryBook
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         answer = await api.post("/upload", files=_file(pdf_that_says(where, "0041D83D")))
         assert answer.status_code == 200, answer.text
-        await execute(await claim_job())
+        await execute(await claim_next())
         book, source = await LibraryBook.find_one({}), await BookSource.find_one({})
         assert (book.status, book.error) == ("parsed", None)
         told = {"Title": book.title, "Author": book.author, "toc": source.sections[0]["title"]}[where]
@@ -286,7 +285,7 @@ def test_a_pdf_process_that_does_not_start_ends_the_book_but_not_as_damaged(monk
 def test_a_damaged_pdf_uploaded_again_is_read_again(monkeypatch, tmp_path):
     async def scenario():
         from app.documents import GenerationJob
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
         from app.main import app
 
         async with await owner_client(app) as api:
@@ -295,7 +294,7 @@ def test_a_damaged_pdf_uploaded_again_is_read_again(monkeypatch, tmp_path):
                 answer = (await api.post("/upload", files=_file(b"%PDF-1.7 torn"))).json()
                 assert answer["cached"] is False and answer["book"]["status"] == "uploaded"
                 assert answer["book"]["error"] is None
-                await execute(await claim_job())
+                await execute(await claim_next())
                 book = (await api.get(f"/books/{answer['book']['id']}")).json()
                 assert (book["status"], book["error"]) == ("failed", DAMAGED)
                 answers.append(answer)
@@ -347,12 +346,12 @@ def test_a_runner_that_is_stopped_ends_the_child_at_once(monkeypatch, tmp_path):
 def test_a_pdf_without_a_title_keeps_the_name_of_its_file_for_its_owner(monkeypatch, tmp_path):
     async def scenario():
         from app.documents import BookSource, LibraryBook
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
         from app.main import app
 
         async with await owner_client(app) as api:
             answer = (await api.post("/upload", files=_file(untitled_pdf(), "Jane_Example-diary.pdf"))).json()
-            await execute(await claim_job())  # the real parser
+            await execute(await claim_next())  # the real parser
             book = (await api.get(f"/books/{answer['book']['id']}")).json()
         assert (book["status"], book["title"]) == ("parsed", "Jane Example diary")
         row = await LibraryBook.get(answer["book"]["id"])
@@ -411,7 +410,7 @@ def test_a_book_never_stays_on_parsing_when_its_job_is_over(monkeypatch, tmp_pat
     async def scenario(api, me):
         from app.documents import BookSource, GenerationJob, LibraryBook, utcnow
         from app.jobs import parse
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         first = await _member_uploads(api)
         with monkeypatch.context() as patched:
@@ -454,7 +453,7 @@ def test_a_book_never_stays_on_parsing_when_its_job_is_over(monkeypatch, tmp_pat
 
                 patched.setattr(parse, "_read", never)
             caplog.set_level(logging.INFO)
-            await execute(await claim_job())
+            await execute(await claim_next())
 
         book = await LibraryBook.get(first["book"]["id"])
         assert (book.status, book.error) == ("failed", NOT_NOW)
@@ -465,7 +464,7 @@ def test_a_book_never_stays_on_parsing_when_its_job_is_over(monkeypatch, tmp_pat
 
         second = await _member_uploads(api)
         assert second["cached"] is False and second["job_id"] != first["job_id"]
-        await execute(await claim_job())
+        await execute(await claim_next())
         assert (await LibraryBook.get(book.id)).status == "parsed"
 
     _as_member(monkeypatch, tmp_path, scenario)
@@ -475,13 +474,13 @@ def test_a_book_never_stays_on_parsing_when_its_job_is_over(monkeypatch, tmp_pat
 def test_a_reading_is_done_after_three_restarts(monkeypatch, tmp_path):
     async def scenario(api, me):
         from app.documents import GenerationJob, LibraryBook, utcnow
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         first = await _member_uploads(api)
         await GenerationJob.get_motor_collection().update_many(
             {}, {"$set": {"status": "running", "attempts": 3, "lease_expires_at": utcnow() - timedelta(seconds=1)}}
         )
-        await execute(await claim_job())
+        await execute(await claim_next())
         assert (await LibraryBook.get(first["book"]["id"])).status == "parsed"
 
     _as_member(monkeypatch, tmp_path, scenario)
@@ -492,14 +491,14 @@ def test_a_drawing_job_is_taken_up_as_often_as_it_needs(monkeypatch, tmp_path):
     async def scenario():
         from app.documents import GenerationJob
         from app.jobs import generate
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         async def draws(ctx):
             return "succeeded", "Drawn"
 
         monkeypatch.setattr(generate, "run_generate_job", draws)
         await GenerationJob(kind="generate", book_id="0" * 24, attempts=9).insert()
-        job = await claim_job()
+        job = await claim_next()
         await execute(job)
         assert (await GenerationJob.get(job.id)).message == "Drawn"
 
@@ -584,11 +583,11 @@ def _at_the_insert(monkeypatch, meanwhile) -> None:
 def test_a_reading_that_ends_at_once_is_not_written_over(monkeypatch, tmp_path):
     async def scenario(api, me):
         from app.documents import LibraryBook
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         async def runner_is_quicker(insert):
             await insert()
-            await execute(await claim_job())
+            await execute(await claim_next())
 
         _at_the_insert(monkeypatch, runner_is_quicker)
         answer = await _member_uploads(api)
@@ -722,10 +721,10 @@ def test_two_sends_at_the_same_moment_are_read_once_and_counted_once(monkeypatch
 def test_an_old_job_that_ends_after_the_book_is_uploaded_again_leaves_it(monkeypatch, tmp_path):
     async def scenario(api, me):
         from app.documents import GenerationJob, LibraryBook
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         first = await _member_uploads(api)
-        old = await claim_job()
+        old = await claim_next()
         # the old job has written its answer and has not ended yet
         await LibraryBook.get_motor_collection().update_many({}, {"$set": {"status": "failed", "error": DAMAGED}})
 
@@ -783,10 +782,10 @@ def test_a_runner_that_lost_its_lease_does_not_end_a_drawing_job(monkeypatch, tm
     async def scenario():
         from app.documents import GenerationJob
         from app.jobs import generate
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         await GenerationJob(kind="generate", book_id="0" * 24).insert()
-        job = await claim_job()
+        job = await claim_next()
 
         async def draws(ctx):
             await _another_runner_takes(job)

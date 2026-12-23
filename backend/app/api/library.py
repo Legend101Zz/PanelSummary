@@ -17,21 +17,24 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 from pymongo.errors import DuplicateKeyError
 
-from app import access, deletion, samples, uploads
+from app import access, deletion, free_pages, samples, starts, uploads
 from app.access import current_user
+from app.api.editions import go_on_view, standing_of, told_stop_code
 from app.pdf_pages import (
     TriedBefore,
     count_pages,
     draw_page,
     heavy_marker,
+    is_whole,
     kept_picture,
     picture_name,
+    render_pdf_page,
     tried_before,
     unless_tried,
     unnamed_disk_faults,
 )
 from app.pdf_process import PAGE_LIMIT_S, PdfProcessDied, PdfTooHeavy, in_pdf_process
-from app.preflight import build_preflight
+from app.preflight import build_preflight, most_pages
 from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, as_utc, utcnow
 from app.jobs.parse import end_reading
 from app.scope import ScopeError, page_words, resolve_scope
@@ -113,6 +116,19 @@ async def _being_added(book: LibraryBook) -> bool:
     return not await GenerationJob.get_motor_collection().count_documents({"_id": ObjectId(job_id)}, limit=1)
 
 
+async def _repair(book: LibraryBook, file: UploadFile, pdf_path: Path) -> None:
+    """The person of this book has sent its PDF again, and the stored one is broken or gone: they are who sees that."""
+    uploads.require_room()
+    await uploads.store(file, pdf_path)
+    # what came of the broken file: marks of pages that were too heavy, pictures that an earlier release kept, a count
+    await asyncio.to_thread(shutil.rmtree, _cache_folder(book), ignore_errors=True)
+    there = await LibraryBook.get_motor_collection().update_one({"_id": book.id}, {"$set": {"counted_pages": None}})
+    # After the file, as with a new book. A deletion that is still under way looks at the file again at its end.
+    if not there.matched_count:
+        await deletion.remove_pdf_if_unused(book)  # not when another book or a kept one has it
+        raise HTTPException(status_code=404, detail="Book not found")
+
+
 async def _add_book(user: User, file: UploadFile) -> dict:
     me = str(user.id)
     settings = get_settings()
@@ -128,13 +144,15 @@ async def _add_book(user: User, file: UploadFile) -> dict:
     if existing is not None and existing.status in ("parsing", "uploaded") and not await _being_added(existing):
         await end_reading(str(existing.id), existing.parse_job_id)  # a job that is over, or gone, may have left it there
         existing = await LibraryBook.get(existing.id)
+    pdf_path = settings.pdf_dir / f"{pdf_hash}.pdf"
     if existing is not None and existing.status in ("parsed", "parsing", "uploaded"):
+        if not await asyncio.to_thread(is_whole, pdf_path):
+            await _repair(existing, file, pdf_path)
         return _cached(existing, user)
 
     uploads.require_room()
     taken_at = utcnow()
     await uploads.take_upload(user, taken_at)  # given back when another send of the same file got there first
-    pdf_path = settings.pdf_dir / f"{pdf_hash}.pdf"
     await uploads.store(file, pdf_path)
 
     if existing is None:
@@ -202,6 +220,7 @@ async def list_books(
 ) -> list[dict]:
     books = await access.books_for(user, scope)
     owners = await owners_of(books)
+    standing = standing_of(user) if user is not None else None
     out = []
     for book in books:
         if book.owner_id and book.owner_id not in owners:  # the owner's row is gone (see access.owner_missing)
@@ -217,8 +236,12 @@ async def list_books(
                 "pages_failed": latest.pages_failed,
                 # Only the code: the shelf band says why the drawing stopped (D11). Only for the people who may edit
                 # the book: the reader views carry no provider text, and neither does the shelf.
-                "provider_stop": {"code": latest.provider_stop.get("code")}
+                "provider_stop": {"code": told_stop_code(latest, site_owner=access.is_site_owner(user))}
                 if latest.provider_stop and access.can_edit(book, user)
+                else None,
+                # A complete manga has no press on its card: what "Draw this page again" would be told is on its edition.
+                "go_on": await go_on_view(latest, book, user, standing)
+                if user is not None and latest.status != "complete"
                 else None,
             }
             if latest
@@ -274,7 +297,8 @@ async def preflight(
     if book.status != "parsed":
         raise HTTPException(status_code=409, detail="The book is not parsed yet, so it cannot be measured")
     if section_ids is None and page_from is None and page_to is None:
-        return build_preflight(str(book.id), book.page_count, book.word_count, book.section_count, get_settings())
+        estimate = build_preflight(str(book.id), book.page_count, book.word_count, book.section_count, get_settings())
+        return estimate | {"free": await _free_start(book, user, estimate)}
     source = await BookSource.find_one(BookSource.book_id == str(book.id))
     if source is None:
         raise HTTPException(status_code=409, detail="The book has no parsed text, so it cannot be measured")
@@ -283,9 +307,27 @@ async def preflight(
         resolved = resolve_scope(source.sections, source.units, book.page_count, section_ids=ids, page_from=page_from, page_to=page_to)
     except ScopeError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
-    return build_preflight(
+    estimate = build_preflight(
         str(book.id), resolved.pdf_pages, resolved.words, len(resolved.sections), get_settings(), scope=resolved.scope
     )
+    return estimate | {"free": await _free_start(book, user, estimate)}
+
+
+async def _free_start(book: LibraryBook, user: Optional[User], estimate: dict) -> Optional[dict]:
+    """Whether a free run of this text could start now, and how many pages it would draw at most. None for the site
+    owner and for a person who cannot make this manga. It decides nothing: ``app/starts.py`` asks again at the press."""
+    if user is None or access.is_site_owner(user) or not access.can_start_run(book, user):
+        return None
+    text = (estimate["source_words"], estimate["sections"], free_pages.pages_left(user))
+    usd = starts.cost_of_all(*text)  # the door's own
+    no = await free_pages.why_not(user, str(book.id), usd, utcnow())
+    return {
+        "pages": most_pages(*text),
+        "can_start": no is None,
+        "code": no.code if no else None,
+        "message": no.message if no else None,
+        "resets_at": no.resets_at.isoformat() if no and no.resets_at else None,
+    }
 
 
 # The page image depends on who asks (the source is for the maker, or everyone for a sample): never a shared cache, and
@@ -392,7 +434,11 @@ async def pdf_page(book_id: str, page_num: int, request: Request, user: Optional
             png = await asyncio.to_thread(kept_picture, cache)  # a request before this one may have drawn it
             if png is None:
                 pdf, keep_free = _pdf_path(book), uploads.keep_free_of_pictures()
-                png = await _from_the_pdf(book, marker, draw_page, pdf, cache, page_num, keep_free)
+                if await asyncio.to_thread(is_whole, pdf):
+                    png = await _from_the_pdf(book, marker, draw_page, pdf, cache, page_num, keep_free)
+                else:  # a page can be blank then: kept nowhere, so that it is right once the PDF is repaired
+                    png = await _from_the_pdf(book, marker, render_pdf_page, pdf, page_num)
+                    headers = {"Cache-Control": "no-store"}
     if png is None:
         raise HTTPException(status_code=404, detail="Page out of range")
     # Plain bytes, not FileResponse: it takes a long time over a long Range header, from anyone who may see the page.

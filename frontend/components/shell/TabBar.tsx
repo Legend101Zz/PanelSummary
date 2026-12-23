@@ -13,8 +13,9 @@ const ICONS: Partial<Record<NavId, typeof ShelfIcon>> = { feed: FeedIcon, shelf:
 
 /**
  * The phone bottom tab bar (820 px and below): fixed at the bottom, one column per tab.
- * "Make" is the raised round button. It is named "Make your own manga" for a screen reader. Only the person who can make
- * has it. While we do not know who this is its place is an empty slot that the stylesheet sizes (a column or none); the slot holds
+ * "Make" is the raised round button. It is named "Make your own manga" for a screen reader. The person who can
+ * make has it, and a guest who could after signing in (makeSlot). While we do not know who this is, and for a guest who is not offered it,
+ * its place is an empty slot that the stylesheet sizes (a column or none); the slot holds
  * no control and no word, and the columns follow the number of tabs (grid-auto-flow), so nothing is counted here.
  */
 export function TabBar({ features }: { features: Features }) {

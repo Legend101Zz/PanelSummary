@@ -336,6 +336,11 @@
   line-height: 1.2;
   color: var(--app-fixed-ink);
 }
+.why {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .reason {
   color: var(--app-fixed-ink);
   font-weight: 700;

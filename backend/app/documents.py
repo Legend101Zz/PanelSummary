@@ -14,6 +14,8 @@ Collections (new names, so an older database's v1 documents never collide):
 - auth_flows         — one sign-in in progress (state, PKCE verifier, nonce); expires after 10 minutes
 - kept_books         — a processed book of a deleted account: no owner, shown to nobody
 - free_pages_records — free pages a deleted account had used, under a one-way code of its Google id
+- free_spend_days    — one row per UTC day: what each free run may spend and has spent
+- free_starts        — free runs a person started, and went on with, on a UTC day, under the same one-way code; expires
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ def as_utc(moment: datetime) -> datetime:
 
 
 BookStatus = Literal["uploaded", "parsing", "parsed", "failed"]
+Lane = Literal["owner", "free", "own_key"]  # who a run is for; each has its own slots (app/lanes.py)
 EditionStatus = Literal[
     "queued",
     "understanding",
@@ -49,6 +52,13 @@ EditionStatus = Literal[
 ]
 # An edition in one of these has a job at work on it, or waiting to be.
 ACTIVE_EDITION_STATUSES = ("queued", "understanding", "planning", "drawing")
+# A book has one edition at a time that is at work or waits for the review of its plan, and a person has one run at a
+# time in each of the lanes below. Each of the two filters is that of a unique index (``$in`` in one needs MongoDB 6):
+# the indexes are what holds when several requests come at once (app/starts.py).
+ONE_OPEN_EDITION, ONE_RUN = "one_open_edition_per_book", "one_run_per_person_and_lane"  # the names of the two
+OPEN_EDITION_STATUSES = (*ACTIVE_EDITION_STATUSES, "awaiting_plan_review")
+OPEN_EDITION = {"status": {"$in": list(OPEN_EDITION_STATUSES)}}
+LIVE_RUN = {"status": {"$in": ["queued", "running"]}, "lane": {"$in": ["free", "own_key"]}}
 PageStatus = Literal["pending", "drawing", "accepted", "failed"]
 JobStatus = Literal["queued", "running", "succeeded", "completed_with_failures", "failed", "cancelled"]
 
@@ -149,7 +159,7 @@ class Edition(Document):
     # the pause between a stop and a resume does not count. 0 = not recorded (older editions).
     active_seconds: float = 0.0
     # Which lane the run was made in, and the user id of the person who started it (None = before accounts).
-    lane: Optional[str] = None
+    lane: Optional[Lane] = None
     started_by: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
@@ -157,7 +167,12 @@ class Edition(Document):
 
     class Settings:
         name = "editions"
-        indexes = [pymongo.IndexModel([("book_id", 1), ("created_at", -1)])]
+        indexes = [
+            pymongo.IndexModel([("book_id", 1), ("created_at", -1)]),
+            pymongo.IndexModel(
+                [("book_id", 1)], name=ONE_OPEN_EDITION, unique=True, partialFilterExpression=OPEN_EDITION
+            ),
+        ]
 
 
 class EditionArtifact(Document):
@@ -239,7 +254,7 @@ class GenerationJob(Document):
     message: str = "Queued"
     error: Optional[str] = None
     cancel_requested: bool = False
-    lane: Optional[str] = None
+    lane: Optional[Lane] = None
     started_by: Optional[str] = None
     lease_owner: Optional[str] = None
     lease_expires_at: Optional[datetime] = None
@@ -253,7 +268,11 @@ class GenerationJob(Document):
         name = "generation_jobs"
         indexes = [
             pymongo.IndexModel([("status", 1), ("created_at", 1)]),
+            pymongo.IndexModel([("lane", 1), ("status", 1), ("created_at", 1)]),
             pymongo.IndexModel([("edition_id", 1)]),
+            pymongo.IndexModel(
+                [("started_by", 1), ("lane", 1)], name=ONE_RUN, unique=True, partialFilterExpression=LIVE_RUN
+            ),
         ]
 
 
@@ -349,6 +368,38 @@ class FreePagesRecord(Document):
         name = "free_pages_records"
 
 
+class RunSpend(BaseModel):
+    """One free run on one day, in US dollars. A run that only went on into the day has no estimate there."""
+
+    estimate: float = 0.0
+    spent: float = 0.0
+    open: bool = False
+
+
+class SpendDay(Document):
+    """The money of all free runs on one UTC day (``app/free_pages.py``). It names no person and no book."""
+
+    id: str  # type: ignore[assignment]  # the UTC day, YYYY-MM-DD
+    runs: dict[str, RunSpend] = Field(default_factory=dict)  # by edition id
+
+    class Settings:
+        name = "free_spend_days"
+
+
+class FreeStart(Document):
+    """The free runs a person started, and went on with, on one UTC day. Not on the user row, and left alone by a
+    deletion: a new account of the same Google id gets no second start that day."""
+
+    id: str  # type: ignore[assignment]  # accounts.google_id_code (or the user id, with no Google id), ":" and the day
+    starts: int = Field(alias="count")  # "count" in the database; as an attribute it would hide Document.count
+    again: int = 0  # how often a stopped or finished run was gone on with
+    expires_at: datetime  # two days after the day began
+
+    class Settings:
+        name = "free_starts"
+        indexes = [pymongo.IndexModel([("expires_at", 1)], expireAfterSeconds=0)]
+
+
 DOCUMENTS = [
     LibraryBook,
     BookSource,
@@ -363,4 +414,6 @@ DOCUMENTS = [
     AuthFlow,
     KeptBook,
     FreePagesRecord,
+    SpendDay,
+    FreeStart,
 ]

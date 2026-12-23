@@ -5,9 +5,9 @@ import type { UploadPhase } from "./useUploadFlow";
 export type UploadError = Extract<UploadPhase, { kind: "error" }>;
 
 /** One error phase from a text. The next step is split off so the screen can show it on its own line. */
-export function errorPhase(file: File | undefined, text: string, extra: { offline?: boolean; failed?: FailedLimit | null; retry?: boolean; next?: string; about?: UploadAbout } = {}): UploadError {
+export function errorPhase(file: File | undefined, text: string, extra: { offline?: boolean; failed?: FailedLimit | null; retry?: boolean; next?: string; about?: UploadAbout; notThisPdf?: boolean } = {}): UploadError {
   const parts = splitNextStep(text);
-  return { kind: "error", file, message: parts.title, next: extra.next ?? parts.next, offline: extra.offline ?? false, failed: extra.failed ?? null, retry: extra.retry ?? false, about: extra.about };
+  return { kind: "error", file, message: parts.title, next: extra.next ?? parts.next, offline: extra.offline ?? false, failed: extra.failed ?? null, retry: extra.retry ?? false, about: extra.about, notThisPdf: extra.notThisPdf };
 }
 
 const mb = (bytes: number) => Math.ceil(bytes / 1048576);
@@ -26,11 +26,13 @@ export function uploadFailure(file: File, e: unknown, { maxMb, hints }: { maxMb:
   if (e.status >= 500) {
     return /^The server answered \d+$/.test(e.message)
       ? errorPhase(file, serverAnsweredText(e.status), { next: TRY_AGAIN_NEXT, retry: true, about: "unsure" })
-      : errorPhase(file, e.message, { next: TRY_AGAIN_NEXT, retry: true });
+      : errorPhase(file, e.message, { retry: true, notThisPdf: true });
   }
   // A 429 is the day's limit, or their other PDF that is still being added. Only the first says "tomorrow" (backend/app/uploads.py); the answer has nothing else to
   // tell them apart. The second passes by itself: the same file can be sent again.
-  if (e.status === 429) return errorPhase(file, e.message, { retry: !/\btomorrow\b/i.test(e.message) });
+  if (e.status === 429) return errorPhase(file, e.message, { retry: !/\btomorrow\b/i.test(e.message), notThisPdf: true });
+  // making was closed (or never open) for this person: no other PDF would be taken either
+  if (e.status === 403) return errorPhase(file, e.message, { notThisPdf: true });
   const text = withNextStep(e.message);
   return errorPhase(file, text, { failed: /selectable text/i.test(text) ? { limit: "scan" } : null });
 }

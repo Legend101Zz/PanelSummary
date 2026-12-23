@@ -14,14 +14,14 @@ describe("saveError", () => {
   it("says the server's sentence for a refused value (422)", () => {
     expect(saveError(new ApiError("This handle is taken.", 422))).toBe("This handle is taken.");
   });
-  it("says that saving did not work only where nothing can have been saved: a refusal, or a second look that found the old value", () => {
+  it("says that saving did not work only where nothing can have been saved: a refusal", () => {
     expect(ACCOUNT.saveFailed).toBe("Saving did not work. Try again.");
-    for (const e of [new ApiError("The server answered 422", 422), new ApiError("Not Found", 404), new ApiError("Too many requests", 429), new ApiError("Sign in first.", 401), new NotSaved({})]) {
+    for (const e of [new ApiError("The server answered 422", 422), new ApiError("Not Found", 404), new ApiError("Too many requests", 429), new ApiError("Sign in first.", 401)]) {
       expect(saveError(e), String(e)).toBe(ACCOUNT.saveFailed);
     }
   });
-  it("says we could not tell when the answer was lost, late or a failure of the server, or could not be read", () => {
-    for (const e of [new ApiError("Can't reach PanelSummary. Try again in a minute.", 0), new ApiError("The server answered 500", 500), new ApiError("The server answered 504", 504), new SyntaxError("Unexpected token <"), "nope"]) {
+  it("says we could not tell when the answer was lost, late or a failure of the server, or could not be read; also when the second look found the old value: a slow save can still come after it", () => {
+    for (const e of [new NotSaved({}), new ApiError("Can't reach PanelSummary. Try again in a minute.", 0), new ApiError("The server answered 500", 500), new ApiError("The server answered 504", 504), new SyntaxError("Unexpected token <"), "nope"]) {
       expect(saveError(e), String(e)).toBe("We could not tell whether this was saved. Load this page again to see.");
     }
   });
@@ -45,11 +45,11 @@ describe("saveOrRead (a save nobody can vouch for: look again instead of guessin
   it("a lost, late or failed answer: what the server has now is the answer", async () => {
     for (const e of LOST()) await expect(saveOrRead(async () => Promise.reject(e), async () => "now", (now) => now === "now"), String(e)).resolves.toBe("now");
   });
-  it("the server still has something else: not saved, and the error carries what it has", async () => {
+  it("the server still has something else: not saved so far, and the error carries what it has", async () => {
     const error = await saveOrRead(async () => Promise.reject(LOST()[0]), async () => "old", (now) => now === "new").catch((e) => e);
     expect(error).toBeInstanceOf(NotSaved);
     expect(error.now).toBe("old");
-    expect(saveError(error)).toBe(ACCOUNT.saveFailed);
+    expect(saveError(error)).toBe(ACCOUNT.saveUnclear);
   });
   it("the second look fails too: we cannot tell; one that says signed out or gone is told as that", async () => {
     for (const e of LOST()) {

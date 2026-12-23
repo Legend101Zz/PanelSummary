@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import type { EditionDetail, EditionPage } from "@/lib/api";
 import { START_NOTE_ID } from "@/components/book/startCheck";
 import { PAID_AGAIN, START_LOADING, START_UNSURE } from "@/lib/words";
+import type { FreeView } from "@/components/book/FreePages";
+import type { FreeBlock } from "@/components/book/freeLogic";
 import { PageState, wrongBook } from "./Reader";
 
 function edition(status: string): EditionDetail {
@@ -107,6 +109,11 @@ describe("PageState: Retry says nothing false about a paid run", () => {
     expect(html).not.toContain("Could not start again");
   });
 
+  it("a refusal can take the focus: the button it was pressed on is gone, or was off meanwhile", () => {
+    const html = render(true, edition("completed_with_failures"), page("failed"), { refusal: "This edition has no failed pages." });
+    expect(html).toMatch(/<[a-z]+ (?=[^>]*role="alert")(?=[^>]*tabindex="-1")[^>]*>(?:<p[^>]*>)?This edition has no failed pages\./);
+  });
+
   it("a refusal shows the server's sentence as given, as an alert, and never the old 'Could not start again. <raw error>'", () => {
     const html = render(true, edition("completed_with_failures"), page("failed"), { refusal: "Drawing could not be resumed. This edition has no failed pages. Try again in a moment." });
     expect(html).toContain("This edition has no failed pages.");
@@ -145,5 +152,97 @@ describe("PageState: Retry and Resume take the book page's 400 ms guard, with th
   it("held, it is still off and still points at the note", () => {
     const html = render(true, edition("completed_with_failures"), page("failed"), { held: true, note: START_UNSURE });
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-describedby="start-note"|<button[^>]*aria-describedby="start-note"[^>]*disabled=""/);
+  });
+});
+
+describe("PageState: a member's free manga has the book page's words", () => {
+  const RESET = "2026-12-23T00:00:00Z";
+  const NOW = Date.parse("2026-12-22T18:00:00Z");
+  const block = (code: FreeBlock["code"], over: Partial<FreeBlock> = {}): FreeBlock => ({ code, message: null, resetsAt: code === "FREE_PAGES_OUT" || code === "ONE_RUN" || code === "CLOSED" ? null : RESET, times: null, ...over });
+  const view = (over: Partial<FreeView> = {}): FreeView => ({ state: { limit: 10, used: 4, left: 6, goes_on_left: 5, resets_at: RESET }, block: null, now: NOW, said: false, ...over });
+  const stopped = (code: string | null, over: Partial<EditionDetail> = {}): EditionDetail =>
+    ({
+      ...edition(code ? "failed" : "cancelled"), lane: "free", queue: null, page_total: 10,
+      pages: Array.from({ length: 10 }, (_, i) => ({ page_number: i + 1, section_id: "s1", status: i < 4 ? "accepted" : "pending", attempts: 1, beat: "", error: null })),
+      provider_stop: code ? { code, at: null, stage: "drawing", page: 5, resets_at: null } : null, ...over,
+    }) as unknown as EditionDetail;
+  const draw = (ed: EditionDetail, pg: EditionPage | null, free: FreeView | null, over: { mine?: boolean; canMake?: boolean } = {}) =>
+    renderToStaticMarkup(
+      createElement(PageState, { canMake: true, bookId: "b", pageNumber: 5, total: ed.page_total, edition: ed, page: pg, missing: pg === null, retrying: false, retryHeld: false, retryNote: null, retryError: null, onRetry: () => undefined, free, ...over }),
+    ).replace(/&#x27;/g, "'");
+  const undrawn = { page_number: 5, status: "pending", error: null } as unknown as EditionPage;
+
+  it("why it stopped, what stays, and Resume drawing while it may go on", () => {
+    const ran = draw(stopped("FREE_PAGES_OUT"), undrawn, view());
+    expect(ran).toContain("Your free pages ran out after page 4.");
+    expect(ran).toContain("The 4 pages drawn so far stay.");
+    expect(ran).toContain("Resume drawing");
+    const day = draw(stopped("FREE_DAY_CAP"), undrawn, view());
+    expect(day).toContain("Free pages were used up for the day.");
+    const off = draw(stopped("FREE_NOT_WORKING"), undrawn, view());
+    expect(off).toContain("PanelSummary can't draw right now.");
+    expect(off).toContain("Try again later.");
+    for (const html of [ran, day, off]) expect(html).not.toMatch(/MiniMax|Technical detail|\bkey\b/);
+  });
+  it("no Resume drawing while the server would refuse it: the reason is in its place, once", () => {
+    const out = draw(stopped("FREE_PAGES_OUT"), undrawn, view({ block: block("FREE_PAGES_OUT"), state: { limit: 10, used: 10, left: 0, goes_on_left: 5, resets_at: RESET } }));
+    expect(out).toContain("Your free pages ran out after page 4.");
+    expect(out).not.toContain("<button");
+    const again = draw(stopped(null), undrawn, view({ block: block("FREE_AGAIN_TODAY", { times: 5 }) }));
+    expect(again).toContain("Drawing stopped before this page.");
+    expect(again).toMatch(/You continued a free manga 5 times today\.<?/);
+    expect(again).toMatch(/You can continue (today|tomorrow) at /);
+    expect(again).not.toContain("<button");
+    const closed = draw(stopped(null), undrawn, view({ block: block("CLOSED") }));
+    expect(closed).toContain("Making new manga is closed right now.");
+    expect(closed).not.toContain("<button");
+  });
+  it("the day's shared pages are used up: that, and when they come back, once", () => {
+    const out = draw(stopped("FREE_DAY_CAP"), undrawn, view({ block: block("FREE_DAY_BUDGET") }));
+    expect(out).toMatch(/Free pages are used up for today\. They come back (today|tomorrow) at /);
+    expect(out.match(/used up for today/g)).toHaveLength(1);
+    expect(out).toContain("The 4 pages drawn so far stay.");
+    expect(out).not.toContain("<button");
+  });
+  it("a refusal of the press just now is read out", () => {
+    expect(draw(stopped(null), undrawn, view({ block: block("ONE_RUN", { message: "You already have a manga being drawn." }), said: true }))).toMatch(/role="alert"[^>]*>(?:(?!<\/div>)[\s\S])*You already have a manga being drawn\./);
+  });
+  it("a page that could not be drawn: a plain reason, what a retry uses, and no Retry while it would be refused", () => {
+    const bad = { page_number: 5, status: "failed", error: { message: "MiniMax usage limit reached (2056)" } } as unknown as EditionPage;
+    const ed = stopped(null, { status: "completed_with_failures", pages: [{ page_number: 5, status: "failed" }] as unknown as EditionDetail["pages"] });
+    const html = draw(ed, bad, view());
+    expect(html).toContain("could not be drawn");
+    expect(html).not.toMatch(/MiniMax|2056|usage limit/);
+    expect(html).toContain("Each page it draws uses one of your free pages.");
+    expect(html).toContain("Retry failed pages");
+    const no = draw(ed, bad, view({ block: block("FREE_PAGES_OUT") }));
+    expect(no).toContain("You used your 10 free pages.");
+    expect(no).not.toContain("Retry failed pages");
+  });
+  it("a member does not read the engine's own text about a failed page; the site owner does", () => {
+    const bad = { page_number: 5, status: "failed", error: { message: "panel 3 overlaps panel 4 by 12 units" } } as unknown as EditionPage;
+    const ed = stopped(null, { status: "completed_with_failures", pages: [{ page_number: 5, status: "failed" }] as unknown as EditionDetail["pages"] });
+    const member = draw(ed, bad, view());
+    expect(member).toContain("This page could not be drawn");
+    expect(member).not.toMatch(/Technical detail|overlaps/);
+    // without it the reason would only say the title again
+    expect(member.match(/This page could not be drawn/g)).toHaveLength(1);
+    expect(draw(ed, bad, null)).toContain("Technical detail: panel 3 overlaps panel 4 by 12 units");
+  });
+  it("in line: the page waits and says where the manga stands, never that it is being drawn", () => {
+    const line = stopped(null, { status: "queued", queue: { ahead: 2, closed: false } });
+    const html = draw(line, { ...undrawn, status: "drawing" } as EditionPage, view());
+    expect(html).toContain("Page 5 is waiting to be drawn");
+    expect(html).toContain("In line: 2 books ahead of yours.");
+    expect(html).not.toContain("is being drawn");
+    const none = draw({ ...line, page_total: 0, pages: [] }, null, view());
+    expect(none).toContain("In line: 2 books ahead of yours.");
+    expect(none).not.toContain("still being planned");
+    expect(draw(line, undrawn, null, { mine: false, canMake: false })).toContain("In line: 2 books ahead of it.");
+  });
+  it("the site owner's own page is as it was", () => {
+    const ed = stopped("PROVIDER_LIMIT", { lane: "owner" } as Partial<EditionDetail>);
+    expect(draw(ed, undrawn, null)).toContain("Nothing was sent for this page.");
+    expect(draw(ed, undrawn, null)).not.toContain("free page");
   });
 });

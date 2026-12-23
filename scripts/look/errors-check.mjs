@@ -39,7 +39,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-import { errorBlock, launchChrome } from "./kit.mjs";
+import { errorBlock, launchChrome, untilClosed } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -279,13 +279,13 @@ for (const theme of ["light", "dark"]) {
       const tag = `crash ${w}x${h} ${theme}`;
       const { ctx, page, errors } = await openContext(w, h, { scheme: theme });
       let bent = 0;
-      await ctx.route(new RegExp(`^${API.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/books/[0-9a-f]{24}$`), async (route) => {
+      await ctx.route(new RegExp(`^${API.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/books/[0-9a-f]{24}$`), untilClosed(async (route) => {
         if (route.request().method() !== "GET") return route.fallback();
         const real = await route.fetch();
         const body = await real.json();
         bent++;
         return route.fulfill({ response: real, json: { ...body, sections: 5 } });
-      });
+      }));
       await page.goto(`${WEB}/books/1299c0bd0f84fc7722eeb820`, { waitUntil: "load", timeout: 60000 });
       let reached = true;
       try {

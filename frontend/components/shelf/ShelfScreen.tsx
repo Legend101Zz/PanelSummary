@@ -4,14 +4,14 @@ import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, getEdition, isActive, listBooks, type LibraryBook } from "@/lib/api";
 import { usePoll } from "@/lib/hooks";
-import { useMe } from "@/lib/me";
+import { isMember, makingKnown, useMe } from "@/lib/me";
 import { Button, Notice, Skeleton, UploadIcon, cx } from "@/components/ui";
-import { SHELF_LOAD_ERROR, VISITOR, limitsSentence, shelfIntro, shelfLabel, type LimitValues } from "@/lib/words";
+import { SHELF_LOAD_ERROR, VISITOR, limitsSentence, makeLater, shelfIntro, shelfLabel, type LimitValues } from "@/lib/words";
 import { FirstRun } from "./FirstRun";
 import { OfflineGate } from "./OfflineGate";
 import { usePickUp } from "./PickedVolume";
 import { BareShelf, Plank, ShelfLabel, StandBooks, StandFrame, type PlateShows } from "./Stand";
-import type { ShelfBook } from "./spine";
+import { liveBook, type ShelfBook } from "./spine";
 import { useServerStatus } from "./useServerStatus";
 import { makeView, publicStand, shelfView, type LoadError } from "./views";
 import stand from "./stand.module.css";
@@ -35,25 +35,10 @@ function writeHadBooks(had: boolean) {
   }
 }
 
-/** Read page 1 of a running edition's own page list, so a spine inks up with the pages drawn so far (see `load`). */
-async function withLiveEditions(list: LibraryBook[]): Promise<ShelfBook[]> {
-  // an edition that still runs: read its own page statuses, so the spine inks up with the pages drawn so far
+/** The list with what each running edition says of itself now (liveBook): asked once per load, and a question that fails changes nothing. */
+async function withLiveEditions(list: LibraryBook[], member: boolean): Promise<ShelfBook[]> {
   const live = await Promise.all(list.map((b) => (b.latest_edition && isActive(b.latest_edition.status) ? getEdition(b.latest_edition.id).catch(() => null) : null)));
-  return list.map((b, i) => {
-    const detail = live[i];
-    if (!detail || !b.latest_edition) return b;
-    return {
-      ...b,
-      latest_edition: {
-        ...b.latest_edition,
-        status: detail.status,
-        page_total: detail.page_total || detail.pages.length,
-        pages_accepted: detail.pages.filter((p) => p.status === "accepted").length,
-        // four pages draw at once, so pages 2 to 4 often finish before page 1: say page 1 is ready only when it is
-        page_one_ready: detail.pages.some((p) => p.page_number === 1 && p.status === "accepted"),
-      },
-    };
-  });
+  return list.map((b, i) => liveBook(b, live[i], member));
 }
 
 /**
@@ -70,6 +55,7 @@ export function ShelfScreen() {
   const [publicError, setPublicError] = useState<LoadError | null>(null);
   const { status, refresh } = useServerStatus();
   const view = shelfView(me, books ?? []);
+  const member = isMember(me);
   // a guest has no shelf of their own: they get the public list. Nothing is asked before we know who this is.
   const scope: "mine" | "public" = me.status === "ready" && !me.user ? "public" : "mine";
   const asked = me.status !== "loading";
@@ -77,16 +63,16 @@ export function ShelfScreen() {
   const load = useCallback(async () => {
     if (!asked) return;
     try {
-      setBooks(await withLiveEditions(await listBooks(scope)));
+      setBooks(await withLiveEditions(await listBooks(scope), member));
       setError(null);
     } catch (e) {
       setError({ message: SHELF_LOAD_ERROR, offline: e instanceof ApiError && e.status === 0 });
     }
-  }, [asked, scope]);
+  }, [asked, scope, member]);
 
   const loadPublic = useCallback(async () => {
     try {
-      setPublicBooks(await withLiveEditions(await listBooks("public")));
+      setPublicBooks(await withLiveEditions(await listBooks("public"), false));
       setPublicError(null);
     } catch (e) {
       // not an empty list: that would say "No manga to read yet." about a site that has some
@@ -150,7 +136,7 @@ export function ShelfScreen() {
   } else if ((books === null && !error) || (view === "loading" && !error)) {
     frame = loadingFrame();
   } else {
-    frame = makerFrame({ books, error, limits: status?.limits, canAdd: view === "maker", onRetry: askAgain, onPick: pick, pickedId });
+    frame = makerFrame({ books, error, limits: status?.limits, canAdd: view === "maker", own: view !== "loading", onRetry: askAgain, onPick: pick, pickedId });
   }
 
   return (
@@ -228,6 +214,8 @@ export interface ShelfViewProps {
   pickedId?: string | null;
   /** The person can make manga: the shelf has the Add a book button and slot. Only then. */
   canAdd?: boolean;
+  /** These are the person's own books, so the page is "My shelf", also for a member who cannot make manga right now. As `canAdd` unless given. */
+  own?: boolean;
   /** The name on the bare stand (no books): "Made by you" unless given. */
   title?: string;
 }
@@ -237,11 +225,11 @@ export function ShelfView(props: ShelfViewProps) {
   return <ShelfFrame {...makerFrame(props)} />;
 }
 
-function makerFrame({ books, error, limits, onRetry, onPick, pickedId = null, canAdd = true, title }: ShelfViewProps): ShelfFrameProps {
+function makerFrame({ books, error, limits, onRetry, onPick, pickedId = null, canAdd = true, own = canAdd, title }: ShelfViewProps): ShelfFrameProps {
   return {
     error,
     onRetry,
-    head: <ShelfHead volumes={books ? books.length : null} limits={limits} canAdd={canAdd} />,
+    head: <ShelfHead volumes={books ? books.length : null} limits={limits} canAdd={canAdd} own={own} />,
     shelf: books ? <StandBooks books={books} onPick={onPick} outId={pickedId} addSlot={canAdd} /> : <BareShelf title={title} />,
     hint: !!books,
   };
@@ -251,7 +239,7 @@ export interface PublicShelfProps {
   /** The public manga; null when they could not be loaded (an error is set then). */
   books: ShelfBook[] | null;
   error: { message: string; offline: boolean } | null;
-  /** A signed-in person with no books of their own: the page is their shelf, and says that making opens soon. */
+  /** A signed-in person with no books of their own who cannot make manga: the page says so (closed right now, or it opens soon). */
   signedIn: boolean;
   onRetry: () => void;
   onPick: (book: ShelfBook, spineEl: HTMLElement) => void;
@@ -261,7 +249,7 @@ export interface PublicShelfProps {
 /**
  * The shelf of a person who cannot make manga: one stand titled "Public manga" (the h1; the plate shows only on a wide screen),
  * whose volumes open to Read and Book page. A member's page has the same heading as a guest's.
- * No Add a book, no limits, no keys to make. A signed-in member is told that making their own manga opens soon.
+ * No Add a book, no limits, no keys to make. A signed-in member is told why there is no making (makeLater).
  */
 export function PublicShelf(props: PublicShelfProps) {
   return <ShelfFrame {...publicFrame(props)} />;
@@ -293,12 +281,13 @@ function publicFrame({ books, error, signedIn, onRetry, onPick, pickedId = null 
   };
 }
 
-/** The public shelf's title column: "Public manga", the member's line that making opens soon, and the keys when there are books. */
+/** The public shelf's title column: "Public manga", the member's line that making is closed or opens soon, and the keys when there are books. */
 function PublicHead({ books, signedIn }: { books: ShelfBook[] | null; signedIn: boolean }) {
+  const making = makingKnown(useMe());
   return (
     <header className={cx(styles.head, styles.publicHead)}>
       <h1 className={cx(styles.h1, styles.publicH1)}>{VISITOR.publicTitle}</h1>
-      {signedIn ? <p className={styles.soonLine}>{VISITOR.soon}</p> : null}
+      {signedIn ? <p className={styles.soonLine}>{makeLater(making).title}</p> : null}
       {books && books.length > 0 ? (
         <div className={styles.keys}>
           <span className={styles.keyPair}>
@@ -327,7 +316,7 @@ function PublicHead({ books, signedIn }: { books: ShelfBook[] | null; signedIn: 
  * it is the 64 px header with the title and Add a book (B3ShelfPhone). It comes first in the page, so the h1 is read first.
  * volumes is null when the shelf could not be loaded: then only the title and the limits show (no count, no keys).
  */
-function ShelfHead({ volumes, limits, loading = false, canAdd = true }: { volumes: number | null; limits?: LimitValues; loading?: boolean; canAdd?: boolean }) {
+function ShelfHead({ volumes, limits, loading = false, canAdd = true, own = canAdd }: { volumes: number | null; limits?: LimitValues; loading?: boolean; canAdd?: boolean; own?: boolean }) {
   const known = !loading && volumes !== null;
   return (
     <header className={styles.head}>
@@ -337,7 +326,7 @@ function ShelfHead({ volumes, limits, loading = false, canAdd = true }: { volume
           {"\u00a0"}
         </span>
       ) : (
-        <h1 className={styles.h1}>{shelfLabel(canAdd)}</h1>
+        <h1 className={styles.h1}>{shelfLabel(own)}</h1>
       )}
       {loading ? (
         <>

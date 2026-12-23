@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -61,8 +62,30 @@ describe("AppShell", () => {
       const out = render("/", FEATURES, me);
       expect(out).not.toContain('href="/upload"');
       expect(out).not.toContain("Make your own manga");
-      expect(count(out, /data-slot="make"/g)).toBe(0); // Shelf and You: no empty column
     }
+    expect(count(render("/", FEATURES, MEMBER), /data-slot="make"/g)).toBe(0); // Shelf and You: no empty column
+  });
+
+  it("a guest has it when anyone may sign in and making is open: in the rail and on the tab bar, to /upload (which asks to sign in)", () => {
+    const out = render("/", FEATURES, ME({ signup: "open", making: "open" }));
+    expect(out).toMatch(/<a [^>]*href="\/upload"[^>]*>(?:(?!<\/a>).)*Make your own manga<\/span><\/a>/);
+    expect(out).toMatch(/<a [^>]*aria-label="Make your own manga"[^>]*href="\/upload"|<a [^>]*href="\/upload"[^>]*aria-label="Make your own manga"/);
+    expect(count(out, /href="\/upload"/g)).toBe(2);
+    expect(out).not.toContain("My shelf"); // still a guest: the words of the shelf stay
+    // one main action in the rail at most: Sign in is it, Make is the plain key
+    expect(out).not.toMatch(/data-main-action[^>]*href="\/upload"/);
+  });
+
+  it("a guest who would not get it keeps its column on the tab bar, empty: the answer of the server moves no tab", () => {
+    for (const me of [GUEST, ME({ signup: "open" }), ME({ signup: "open", making: "open", google: false })]) {
+      const out = render("/", FEATURES, me);
+      expect(out).not.toContain('href="/upload"');
+      const bar = /<nav [^>]*aria-label="Tabs"[\s\S]*?<\/nav>/.exec(out)![0];
+      expect(count(bar, /data-slot="make"/g)).toBe(1);
+      expect(bar).not.toContain("Make");
+    }
+    const css = readFileSync(new URL("./shell.module.css", import.meta.url), "utf8");
+    expect(css).toMatch(/:global\(html\[data-view="guest"\]\) \.makeSlot[^{]*\{ display: block; min-height: 72px; \}/);
   });
 
   it("keeps the place of Make empty while we do not know who this is (loading, or the server did not answer): nothing to press, nothing jumps", () => {

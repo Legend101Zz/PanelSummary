@@ -294,7 +294,30 @@ describe("Keep private on the picked-up volume", () => {
     expect(actions).not.toContain('role="switch"');
   });
 
-  it("is not offered while drawing, when stopped, when unreadable, or when not drawn", () => {
-    for (const key of ["drawing", "stopped", "unreadable", "notDrawn"]) expect(render(BOOKS[key])).not.toContain("Keep private");
+  it("is offered to the maker in every other state too, under the actions, and to no reader", () => {
+    for (const key of ["drawing", "stopped", "unreadable", "notDrawn"]) {
+      const html = unescape(render(BOOKS[key]));
+      expect(keepLine(html), key).toBe("Public, anyone can find it on this site and read it");
+      expect(html.indexOf("data-actions"), key).toBeLessThan(html.indexOf("data-keep-private"));
+      expect(render(asReader(BOOKS[key])), key).not.toContain("Keep private");
+    }
+  });
+});
+
+describe("PickedVolume: a member's free manga", () => {
+  it("in line: the badge and the line say it waits, and no page is marked as being drawn", () => {
+    const html = render(book({ id: "wait" }, edition("drawing", 10, 3, { lane: "free", queue: { ahead: 1, closed: false } })));
+    expect(html).toContain("In line: 1 book ahead of yours. 3 of 10 pages drawn.");
+    expect(html).toContain("In line</");
+    expect(html).not.toMatch(/Drawing now|Getting ready to draw/);
+    const cells = (h: string) => (h.match(/class="[^"]*_now_[^"]*"/g) ?? []).length;
+    expect(cells(html)).toBe(0);
+    expect(cells(render(book({ id: "run" }, edition("drawing", 10, 3, { lane: "free", queue: null }))))).toBe(1);
+  });
+  it("stopped, and the server would refuse to go on: Book page, no Resume drawing and no room for its line", () => {
+    const html = render(book({ id: "out" }, edition("failed", 10, 4, { provider_stop: { code: "FREE_PAGES_OUT" }, go_on: { can_start: false, code: "FREE_PAGES_OUT", message: "", resets_at: null } })));
+    expect(links(html)).toEqual([["/books/out", "Book page"]]);
+    expect(html).not.toContain("Resume drawing");
+    expect(html).toContain("Your free pages ran out. 4 of 10 pages drawn.");
   });
 });
