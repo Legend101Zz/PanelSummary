@@ -50,8 +50,8 @@ export function ShelfScreen() {
   // a guest has no shelf of their own: they get the public list. Nothing is asked before we know who this is.
   const scope: "mine" | "public" = me.status === "ready" && !me.user ? "public" : "mine";
   // an id, or how it stands with somebody who has none here: "ready" is a guest, "offline" is nobody knows who
-  const { books, error, load } = useList(scope, me.status === "loading" ? null : (me.user?.id ?? me.status), isMember(me));
-  const saved = useList("saved", signedIn?.id ?? null);
+  const { books, error, load } = useList(scope, me.status === "loading" ? null : (me.user?.id ?? me.status), isMember(me), signedIn ? me.refresh : undefined);
+  const saved = useList("saved", signedIn?.id ?? null, false, me.refresh);
 
   // picking a volume up, from either row (nobody can save their own, so none stands on both): the dialog (in a portal) follows
   // the live book from the poll; a resume that went through after the volume was put back refreshes the shelf, so the spine

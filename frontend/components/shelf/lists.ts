@@ -15,9 +15,10 @@ export const isBusy = (books: readonly ShelfBook[] | null): boolean => !!books?.
 
 /**
  * One row's list, asked for by itself, so neither row waits for the other. `who`: the one it is asked for, null while nothing is to be asked. A list
- * belongs to the one it was asked for: nobody else on this browser sees it, not for a moment.
+ * belongs to the one it was asked for: nobody else on this browser sees it, not for a moment. `signedOut`: the server's answer says that this person is
+ * not signed in here any more (they signed out in another tab): ask who this is.
  */
-export function useList(scope: "mine" | "public" | "saved", who: string | null, member = false) {
+export function useList(scope: "mine" | "public" | "saved", who: string | null, member = false, signedOut?: () => Promise<void>) {
   const [answer, setAnswer] = useState<{ who: string; books: ShelfBook[] | null; error: LoadError | null } | null>(null);
   // only the last question's answer counts: one from before a volume was taken off would bring it back, and one of the person before would hide this one's
   const turn = useRef(0);
@@ -27,14 +28,18 @@ export function useList(scope: "mine" | "public" | "saved", who: string | null, 
     let books: ShelfBook[] | null = null;
     let error: LoadError | null = null;
     try {
-      books = await withLiveEditions(await listBooks(scope), member);
+      const list = await listBooks(scope);
+      // a guest who asks for their own gets everybody's: the saved list says 401 there
+      if (signedOut && scope === "mine" && list.some((b) => !b.mine)) throw new ApiError("Sign in first.", 401);
+      books = await withLiveEditions(list, member);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 401) await signedOut?.();
       error = { message: SHELF_LOAD_ERROR, offline: e instanceof ApiError && e.status === 0 };
     }
     if (mine !== turn.current) return;
     // what is on the shelf already stays when a later question fails
     setAnswer((was) => ({ who, books: books ?? (was?.who === who ? was.books : null), error }));
-  }, [scope, who, member]);
+  }, [scope, who, member, signedOut]);
   useEffect(() => {
     void load();
   }, [load]);

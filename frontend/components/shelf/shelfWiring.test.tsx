@@ -251,6 +251,72 @@ describe("the two rows of a shelf", () => {
     expect(server.asked.sort()).toEqual(["mine", "saved"]);
   });
 
+  describe("signed out in another tab, while this one asks again", () => {
+    const THEIRS = { ...book("drawing", {}, { ...OTHERS, saved: false }), id: "theirs" };
+    const GUEST = me({ user: null, canMake: false });
+    const out = async () => {
+      const ticks: (() => void)[] = [];
+      vi.stubGlobal("window", emptyPage({ window: { setTimeout: (run: () => void) => ticks.push(run) } }).window);
+      Object.assign(server, { books: [book("drawing")], saved: [saved("jataka", "Thirteen Jataka Tales", { status: "drawing" })] });
+      let refreshed = () => {};
+      const refresh = vi.fn(() => new Promise<void>((r) => (refreshed = r)));
+      const { s, html } = await open(me({ refresh }));
+      // a guest who asks for their own gets everybody's, and no saves
+      Object.assign(server, { books: [THEIRS], saved: new ApiError("Sign in first.", 401), asked: [] });
+      ticks.splice(0).forEach((run) => run());
+      await s.settle();
+      return { s, html, refresh, refreshed: () => refreshed(), ticks };
+    };
+    it("it asks who this is, and until that is known nobody else's manga is theirs and nothing is said to have failed", async () => {
+      const { html, refresh } = await out();
+      expect(refresh).toHaveBeenCalled();
+      expect(html()).toContain('data-stop="prince"');
+      expect(html()).not.toContain('data-stop="theirs"');
+      expect(words(html())).toContain("1 volume made by you. 1 saved from the feed.");
+      expect(words(html())).not.toContain("could not be loaded");
+    });
+    it("then it is a guest's shelf, which asks for no saves any more", async () => {
+      const { s, refreshed, ticks } = await out();
+      server.asked = [];
+      s.again({}, [[MeContext, GUEST]]);
+      refreshed();
+      await s.settle();
+      const html = renderToStaticMarkup(createElement(MeContext.Provider, { value: GUEST }, s.tree()));
+      expect(html).toContain(">Public manga</h1>");
+      expect(html).toContain('data-stop="theirs"');
+      expect(words(html)).not.toMatch(/made by you|Saved from the feed|could not be loaded/);
+      ticks.splice(0).forEach((run) => run());
+      await s.settle();
+      expect(new Set(server.asked)).toEqual(new Set(["public"]));
+    });
+    it("each row finds it out alone: the other has nothing to ask again", async () => {
+      for (const answers of [{ books: [THEIRS], saved: [] }, { books: [DONE], saved: new ApiError("Sign in first.", 401) }]) {
+        Object.assign(server, answers);
+        const refresh = vi.fn(async () => {});
+        await open(me({ refresh }));
+        expect(refresh).toHaveBeenCalledTimes(1);
+      }
+    });
+    it("only that answer asks: another failure does not, nor the public list of a guest or of somebody nobody knows", async () => {
+      const refresh = vi.fn(async () => {});
+      Object.assign(server, { books: new ApiError("no", 500), saved: new ApiError("no", 403) });
+      await open(me({ refresh }));
+      Object.assign(server, { books: [THEIRS] });
+      await open(me({ refresh, user: null, canMake: false }));
+      const { html } = await open(me({ refresh, status: "offline", user: null, canMake: false }));
+      expect(refresh).not.toHaveBeenCalled();
+      expect(words(html())).toContain("Can't reach PanelSummary.");
+      expect(html()).not.toContain('data-stop="theirs"');
+    });
+    it("signed in again before the answer: the row says that it failed, and Try again is there", async () => {
+      Object.assign(server, { books: [THEIRS], saved: [] });
+      const { html } = await open(me());
+      expect(html()).not.toContain('data-stop="theirs"');
+      expect(words(html())).toContain("The shelf could not be loaded.");
+      expect(count(html(), />Try again</g)).toBe(1);
+    });
+  });
+
   it("what stands here sizes the next loading view: the first run, only what was saved, or the ordinary shelf again", async () => {
     const kept: Record<string, string> = {};
     vi.stubGlobal("localStorage", { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => void (kept[k] = v), removeItem: (k: string) => void delete kept[k] });
