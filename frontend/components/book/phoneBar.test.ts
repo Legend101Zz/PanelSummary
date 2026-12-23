@@ -15,10 +15,10 @@ import type { HeroState } from "./Volume";
 const PAID = ["Generate manga", "Draw the pages", "Resume drawing", "Try again", "Retry failed pages", "Continue with the next section", "Draw page"];
 const READ = /^(Read the|Read it now|Start reading|Continue from page)/;
 
-const STATES: HeroState[] = ["before", "choose", "review", "drawing", "ready1", "stopped", "partial", "finished", "unreadable", "run-failed", "reading", "loading"];
+const STATES: HeroState[] = ["before", "choose", "review", "drawing", "ready1", "stopped", "partial", "finished", "unreadable", "run-failed", "reading", "loading", "queued", "ink"];
 /** The states of a book with no edition (the page has none to show). */
-const NO_EDITION = new Set<HeroState>(["before", "choose", "unreadable", "reading", "loading"]);
-const RUN = new Set<HeroState>(["drawing", "ready1", "stopped", "partial", "finished", "run-failed"]);
+const NO_EDITION = new Set<HeroState>(["before", "choose", "unreadable", "reading", "loading", "ink"]);
+const RUN = new Set<HeroState>(["queued", "drawing", "ready1", "stopped", "partial", "finished", "run-failed"]);
 const GENERATE = new Set<HeroState>(["before", "choose", "reading"]);
 
 /** Every state x narrow/wide x canRead x active x awaiting the review (with or without an edition as the state has it). */

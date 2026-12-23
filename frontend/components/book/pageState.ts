@@ -1,22 +1,33 @@
-// Pure logic of the book page: which of the design's ten states to show, and the badge words of each.
+// Pure logic of the book page: which of the design's states to show, and the badge words of each.
 // No React, no DOM. The words come from the design notes (book-page.md section 6).
-import type { BookDetail, EditionDetail, EditionStatus } from "../../lib/api";
+import { isActive, type BookDetail, type EditionDetail, type EditionStatus } from "../../lib/api";
 
-export type BookPageState = "before" | "choose" | "review" | "drawing" | "ready1" | "stopped" | "partial" | "finished" | "unreadable" | "run-failed";
+export type BookPageState = "before" | "choose" | "ink" | "review" | "queued" | "drawing" | "ready1" | "stopped" | "partial" | "finished" | "unreadable" | "run-failed";
 
 export interface PageStateOpts {
   /** The owner is choosing sections (the book is longer than one manga). Only matters when there is no edition. */
   choosing: boolean;
   /** Page 1 was accepted during this visit: the "PAGE 1 IS READY!" moment. Only matters while the run is active: it is ignored in the review state and after the run ends (finished, partial, stopped, run-failed). */
   firstPageJustArrived: boolean;
+  /**
+   * There is nothing to draw this book with: the person has no free page left, or the day's shared budget is used. Only matters when there
+   * is no edition: a manga that has begun keeps its own state (its pages, its cover, its ribbon), and the panel says why it cannot go on.
+   */
+  ink?: boolean;
 }
 
-type EditionForState = Pick<EditionDetail, "status" | "pages" | "page_total" | "provider_stop">;
+type EditionForState = Pick<EditionDetail, "status" | "pages" | "page_total" | "provider_stop"> & Partial<Pick<EditionDetail, "lane" | "queue">>;
+
+/** A free manga that waits for its turn, or was cut when making closed and keeps its place. The site owner's own waits as it always did ("Waiting to start"). */
+export const inLine = (e: Pick<EditionDetail, "status"> & Partial<Pick<EditionDetail, "lane" | "queue">>): boolean => e.lane === "free" && !!e.queue && isActive(e.status);
+/** The edition of a run that waits, for the page to draw: a page that was at work when the run was cut waits like the others. */
+export const asWaiting = <T extends Pick<EditionDetail, "pages">>(e: T): T => ({ ...e, pages: e.pages.map((p) => (p.status === "drawing" ? { ...p, status: "pending" as const } : p)) });
 
 /** The one place that says what the page shows. Every edition status is handled; a new one must be added here (the `never` check). */
 export function bookPageState(book: Pick<BookDetail, "status">, edition: EditionForState | null, opts: PageStateOpts): BookPageState {
   if (book.status === "failed") return "unreadable";
-  if (!edition) return opts.choosing ? "choose" : "before";
+  if (!edition) return opts.ink ? "ink" : opts.choosing ? "choose" : "before";
+  if (inLine(edition)) return "queued";
   const status: EditionStatus = edition.status;
   switch (status) {
     case "awaiting_plan_review":
@@ -92,8 +103,11 @@ export function stateBadge(state: BookPageState, opts?: { missing?: number }): {
   switch (state) {
     case "before": // 2a: dashed badge "Not drawn yet"
     case "choose": // 2b: the same dashed badge
+    case "ink": // the frames of OUT OF INK keep the dashed badge
     case "review": // no frame and no badge in the notes: the plain words
       return { text: "Not drawn yet", tone: "plain" };
+    case "queued": // no frame: the first words of its line
+      return { text: "In line", tone: "plain" };
     case "drawing": // 2c: sky-soft badge "Drawing now"
       return { text: "Drawing now", tone: "sky" };
     case "ready1": // 2d: the badge is still sky-soft "Drawing now"; "PAGE 1 IS READY!" is a starburst, not a badge

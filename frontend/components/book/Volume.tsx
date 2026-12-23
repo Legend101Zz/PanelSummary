@@ -15,9 +15,9 @@ import styles from "./book-hero.module.css";
 export type HeroState = BookPageState | "reading" | "loading";
 
 /** States whose volume shows page 1 as its cover (when page 1 is drawn). */
-const PAGE_ONE: ReadonlySet<HeroState> = new Set(["drawing", "ready1", "stopped", "partial", "finished"]);
+const PAGE_ONE: ReadonlySet<HeroState> = new Set(["queued", "drawing", "ready1", "stopped", "partial", "finished"]);
 /** States with nothing drawn: the dashed "Not drawn yet" cover. */
-const NOT_DRAWN: ReadonlySet<HeroState> = new Set(["reading", "before", "choose", "review", "run-failed"]);
+const NOT_DRAWN: ReadonlySet<HeroState> = new Set(["reading", "before", "choose", "ink", "review", "run-failed"]);
 
 export interface VolumeProps {
   book: Pick<BookDetail, "id" | "title" | "author">;
@@ -42,7 +42,7 @@ export function softHyphens(title: string): string {
 
 /** The foot of the volume: the Anton count and the word under it, long on a desktop ("6 of 18", "pages drawn"), short on a phone ("6/18", "drawn"). */
 function footOf(state: HeroState, drawn: number, total: number): { wide: string; narrow: string; word: string; narrowWord: string } {
-  const counting = (state === "drawing" || state === "ready1" || state === "stopped" || state === "partial") && total > 0;
+  const counting = (state === "queued" || state === "drawing" || state === "ready1" || state === "stopped" || state === "partial") && total > 0;
   // a finished book with pages missing says how many are drawn, like its spine on the shelf
   if (counting && !(state === "partial" && drawn >= total)) {
     return { wide: `${drawn} of ${total}`, narrow: `${drawn}/${total}`, word: "pages drawn", narrowWord: "drawn" };

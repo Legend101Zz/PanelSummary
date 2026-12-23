@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { getMe, type MeUser } from "@/lib/api";
+import { getMe, type FreeState, type MeUser } from "@/lib/api";
 import { rememberView } from "@/lib/view";
 
 /** What the browser knows about who is signed in. `offline`: the server did not answer; then nobody is shown as signed in. */
@@ -16,6 +16,8 @@ export type MeData = {
   making: "owner" | "open";
   /** The person may delete their own account here: a signed-in member, never the owner account. */
   canDelete: boolean;
+  /** The free pages of a member as they were when this was asked (a run uses them up: the book page asks again). Not set for anyone else. */
+  free?: FreeState;
 };
 export type MeState = MeData & { refresh: () => Promise<void> };
 
@@ -25,7 +27,7 @@ const LOADING: MeData = { status: "loading", user: null, signup: "owner", google
 export async function loadMe(): Promise<MeData> {
   try {
     const me = await getMe();
-    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make, making: me.making ?? "owner", canDelete: me.can_delete === true };
+    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make, making: me.making ?? "owner", canDelete: me.can_delete === true, free: me.free ?? undefined };
   } catch {
     return { ...LOADING, status: "offline" };
   }

@@ -135,9 +135,48 @@ export interface Coverage {
   sections_without_claims?: string[];
 }
 
-/** Set when the model provider refused the work and the edition stopped (D11). */
+/** Whose pages a run draws: the site owner's, a member's free pages, or a person's own key. */
+export type Lane = "owner" | "free" | "own_key";
+
+/** Why a run stopped in the middle. PROVIDER_*: MiniMax refused the work (the site owner's view only). FREE_*: a member's free run. */
+export type StopCode = "PROVIDER_LIMIT" | "PROVIDER_UNAVAILABLE" | "PROVIDER_AUTH" | "FREE_PAGES_OUT" | "FREE_DAY_CAP" | "FREE_NOT_WORKING";
+
+/** Why the server does not start a free manga, or does not let one go on (a 409 with this code, and the estimate's forecast of it). */
+export type FreeCode = "FREE_PAGES_OUT" | "FREE_RUN_TODAY" | "FREE_AGAIN_TODAY" | "FREE_DAY_BUDGET" | "ONE_RUN";
+
+/** A member's free pages (GET /auth/me). Null for a guest and for the site owner. Given also while making is closed: look at `making`. */
+export interface FreeState {
+  /** The pages of an account, for good. */
+  limit: number;
+  used: number;
+  left: number;
+  /** How many more times a free manga may go on today (Resume, Retry, Draw this page again). */
+  goes_on_left: number;
+  /** The end of the day of the free pages (00:00 UTC), ISO. */
+  resets_at: string;
+}
+
+/** Whether a free manga of this book may start now (the estimate). A forecast: the press asks the server again. Null for who has no free pages. */
+export interface FreeStart {
+  /** The pages it would use: no more than the pages left, and no more than the book would get. */
+  pages: number;
+  can_start: boolean;
+  code: FreeCode | null;
+  message: string | null;
+  resets_at: string | null;
+}
+
+/**
+ * What the server would answer to a press on Resume or on "Draw this page again" of a free manga that is not at work. This, not the estimate,
+ * decides whether those buttons are there: the estimate only speaks of a new manga. `can_start` false without a code: making is closed.
+ */
+export type GoOn = Pick<FreeStart, "can_start" | "code" | "message" | "resets_at">;
+
+/** Set when the run stopped in the middle: the model provider refused the work (D11), or a free run may not go on. */
 export interface ProviderStop {
-  code: "PROVIDER_LIMIT" | "PROVIDER_UNAVAILABLE" | "PROVIDER_AUTH" | string;
+  code: StopCode | (string & {});
+  /** When a free run may go on again, ISO (FREE_DAY_CAP). */
+  resets_at?: string | null;
   /** The provider's error type, for example "rate_limit_error". */
   type?: string | null;
   http_status?: number | null;
@@ -173,7 +212,11 @@ export interface Edition {
   totals: Totals;
   policy: Record<string, unknown>;
   error: string | null;
-  /** Present (not null) when MiniMax refused the work: a limit, a bad key, or no service. */
+  /** Whose pages the newest run of this edition draws. Null for a reader; absent from an older server. */
+  lane?: Lane | null;
+  /** Where a failed run stopped, for those who may edit the book: null when it did not fail. Absent from an older server. */
+  failed_stage?: "understanding" | "plan" | "drawing" | null;
+  /** Present (not null) when the run stopped in the middle: MiniMax refused the work, or a free run may not go on. */
   provider_stop?: ProviderStop | null;
   job_id: string | null;
   created_at: string;
@@ -215,8 +258,18 @@ export interface EditionBook {
   claims?: { id: string; text: string; importance: string | null; section_id: string | null }[];
 }
 
+/** A run that waits, also one whose runner died: the books ahead of it, or `closed` when making is closed (the run keeps its place). */
+export interface RunQueue {
+  ahead: number;
+  closed: boolean;
+}
+
 export interface EditionDetail extends Edition {
   job: Job | null;
+  /** Set while the run waits for its turn, and for a run that was cut when making closed. */
+  queue?: RunQueue | null;
+  /** Null for a run at work, for the site owner and for a reader; absent from an older server. */
+  go_on?: GoOn | null;
   pages: EditionPageSummary[];
   book?: EditionBook;
   has_plan: boolean;
@@ -315,12 +368,19 @@ export interface GenerateResult {
 const OFFLINE_MESSAGE = "Can't reach PanelSummary. Try again in a minute.";
 
 export class ApiError extends Error {
+  /** The code of a refusal that has one (FreeCode). */
+  readonly code?: string;
+  /** When a refusal of the day ends, ISO. */
+  readonly resetsAt?: string;
   constructor(
     message: string,
     readonly status: number,
+    refusal: { code?: string; resetsAt?: string } = {},
   ) {
     super(message);
     this.name = "ApiError";
+    this.code = refusal.code;
+    this.resetsAt = refusal.resetsAt;
   }
 }
 
@@ -341,15 +401,18 @@ export function detailText(detail: unknown): string | null {
   return null;
 }
 
-async function readError(response: Response): Promise<string> {
+const asText = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+
+/** The error of an answer that says no: its words, and the code and the time of a refusal that has them. */
+async function readError(response: Response): Promise<ApiError> {
+  let detail: unknown;
   try {
-    const body = await response.json();
-    const text = detailText(body?.detail);
-    if (text) return text;
+    detail = (await response.json())?.detail;
   } catch {
     // not JSON
   }
-  return `The server answered ${response.status}`;
+  const refusal = (detail && typeof detail === "object" ? detail : {}) as { code?: unknown; resets_at?: unknown };
+  return new ApiError(detailText(detail) ?? `The server answered ${response.status}`, response.status, { code: asText(refusal.code), resetsAt: asText(refusal.resets_at) });
 }
 
 /** How long a request may take, the reading of its answer included. The upload has no limit (uploadPdf). */
@@ -367,7 +430,7 @@ async function request<T>(path: string, init?: RequestInit, limitMs = init?.meth
     } catch {
       throw new ApiError(OFFLINE_MESSAGE, 0);
     }
-    if (!response.ok) throw new ApiError(await readError(response), response.status);
+    if (!response.ok) throw await readError(response);
     try {
       return (await response.json()) as T;
     } catch (e) {
@@ -417,6 +480,8 @@ export interface Me {
   can_make: boolean;
   /** Who may make manga: only the owner, or anyone signed in. An older server does not say. */
   making?: "owner" | "open";
+  /** The free pages of a member; null for a guest and for the site owner. */
+  free?: FreeState | null;
   /** Whether the person may delete their own account here: not the owner account. */
   can_delete: boolean;
 }
@@ -504,6 +569,8 @@ export interface Preflight {
   limits: { max_pdf_pages: number; max_source_words: number };
   within_limits: boolean;
   blocking_reasons: string[];
+  /** Whether a NEW free manga may start (it says nothing about one that has begun: EditionDetail.go_on); null for who has no free pages (the site owner). Absent from an older server. */
+  free?: FreeStart | null;
 }
 
 /** Null when the backend has no such endpoint (404), or it fails: the panel is then hidden and Generate still works. */

@@ -1,7 +1,7 @@
 /** Plain-language wording for statuses, shared by the shelf, book page and reader. */
 import type { Features } from "./features";
 import type { ResolvedTheme } from "./theme";
-import type { Book, EditionScope, EditionPageSummary, EditionStatus, Fidelity, Preflight, ProviderStop, Range, TextKind } from "./api";
+import type { Book, EditionScope, EditionPageSummary, EditionStatus, Fidelity, FreeCode, FreeState, Preflight, ProviderStop, Range, RunQueue, TextKind } from "./api";
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -136,18 +136,23 @@ export interface ProviderStopLines {
  */
 export const BAR_PROVIDER_STOP = "MiniMax stopped the drawing.";
 
+/** The title of a free run that stopped because PanelSummary cannot draw now, whatever the reason on our side. */
+const FREE_NOT_WORKING_TITLE = "PanelSummary can't draw right now";
+
 /** What a person who runs the site is told when the key is refused. Anyone else is not asked to fix a key. */
 export const PROVIDER_AUTH_OPERATOR_NEXT = "Check the MiniMax key on the PanelSummary server (MINIMAX_API_KEY) and your MiniMax plan. Then press Resume drawing.";
 export const PROVIDER_AUTH_PLAIN_NEXT = "The drawing stopped on our side. Try again later.";
 
 /**
- * Plain words for an edition that stopped because MiniMax refused the work (D11). `operator` is for the person who runs
- * the site (showOperatorHints): only that person is told where the key lives.
+ * Plain words for an edition that stopped because MiniMax refused the work (D11), or because a free run may not go on. `operator` is
+ * for the person who runs the site (showOperatorHints): only that person is told where the key lives. A FREE_ code, also one this
+ * page does not know yet, never names MiniMax: it is our own rule, and a member has no word with MiniMax.
  */
 export function providerStopLines(stop: ProviderStop, pendingPages = 0, operator = false): ProviderStopLines {
   const kept = pendingPages > 0 ? ` The pages already drawn stay as they are, and ${plural(pendingPages, "page")} ${pendingPages === 1 ? "was" : "were"} not tried yet.` : " The pages already drawn stay as they are.";
   const detail = stop.message ? `${stop.type ? `${stop.type}: ` : ""}${stop.message}` : null;
   const lines = (title: string, what: string, next: string): ProviderStopLines => ({ title, plain: what + kept, what, next, detail });
+  const free = (title: string, what: string, next: string): ProviderStopLines => ({ title, plain: what + kept, what, next, detail: null });
   switch (stop.code) {
     case "PROVIDER_LIMIT":
       return lines(
@@ -161,7 +166,12 @@ export function providerStopLines(stop: ProviderStop, pendingPages = 0, operator
         "MiniMax refused the request, so the drawing stopped. Nothing more was sent.",
         operator ? PROVIDER_AUTH_OPERATOR_NEXT : PROVIDER_AUTH_PLAIN_NEXT,
       );
+    case "FREE_PAGES_OUT":
+      return free("Your free pages ran out", "Your free pages ran out, so the drawing stopped.", "The pages that are drawn stay.");
+    case "FREE_DAY_CAP":
+      return free("Free pages were used up for the day", "Free pages were used up for the day, so the drawing stopped.", "The pages that are drawn stay. The page of the book says when free pages come back.");
     default:
+      if (stop.code.startsWith("FREE_")) return free(FREE_NOT_WORKING_TITLE, "PanelSummary could not go on, so the drawing stopped.", "The pages that are drawn stay. Try again later.");
       return lines(
         "MiniMax was not answering",
         "MiniMax did not answer after several tries, so the drawing stopped. Nothing more was sent.",
@@ -705,6 +715,120 @@ export const PAID_AGAIN = {
   redraw: "Press again to draw this page again.",
 } as const;
 
+// ---------------------------------------------------------------------------
+// Free pages (step 3b): a member's manga, drawn with PanelSummary's key. No word here speaks of money, of a bill or of our MiniMax account.
+// Every number comes from the server; when it is not known the sentence has none. `when` is lib/localTime.ts, by the reader's clock.
+// ---------------------------------------------------------------------------
+
+/** The lettering of the burst (decoration), and the same for a screen reader. */
+export const OUT_OF_INK = "OUT OF\nINK!";
+export const OUT_OF_INK_SAID = "Out of ink.";
+/** The plain way on when there is nothing to press. */
+export const SEE_MY_SHELF = "See my shelf";
+
+/** Row 1 of a member's estimate. `left`: the pages of the account that are left, null when not known. */
+export const freeUses = (pages: number, left: number | null): string => (left === 1 ? "Uses your last free page." : `Uses up to ${pages.toLocaleString()} of your free pages.`);
+/** The book (or the chosen part) would get more pages than the free ones. */
+export const FREE_SHORT = "This is a short manga of the whole book.";
+export const FREE_SHORT_PART = "This is a short manga of the part you chose.";
+export const withOwnKey = (r: Range): string => `With your own key it gets about ${pagesRange(r)}.`;
+/** The time counts from the start of the drawing: a free manga may wait in line first. */
+export const freeFirstPage = (time: string): string => `Page 1 in ${time} once the drawing starts.`;
+export const FREE_COSTS_NOTHING = "Free pages cost you nothing.";
+/** What one more drawing of a page uses. */
+export const FREE_REDRAW = "Uses 1 of your free pages.";
+/** Beside Retry failed pages: what it uses, and how far the pages go (`left` null: not known). */
+export const freeRetryNote = (missing: number, left: number | null): string =>
+  `Each page it draws uses one of your free pages.${left !== null && left < missing ? ` You have ${plural(left, "free page")} left, so it can draw ${left.toLocaleString()} of the ${missing.toLocaleString()}.` : ""}`;
+
+/** Before Generate, for a member. */
+export const SENT_TO_AI = "The text of the book and pictures of its drawn pages go to MiniMax, an AI service.";
+export const NEW_MANGA_PUBLIC = 'New manga are public: anyone can find them on this site. "Keep private" changes that.';
+export const DRAW_WITH = "Draw with";
+export const freePagesLeft = (s: Pick<FreeState, "left" | "limit"> | null): string => (s ? `Free pages, ${s.left.toLocaleString()} of ${s.limit.toLocaleString()} left` : "Free pages");
+export const CHANGE_IN_SETTINGS = "Change in Settings";
+
+/** The line of a free manga that waits for its turn. */
+export const MAKING_CLOSED = "Making new manga is closed right now.";
+export const QUEUE_KEPT = "You can close this page. Your place is kept.";
+export function queueLine(q: RunQueue): string {
+  if (q.closed) return MAKING_CLOSED;
+  if (q.ahead <= 0) return "In line. Yours is next.";
+  return `In line: ${plural(q.ahead, "book")} ahead of yours.`;
+}
+
+/** What stays of a manga that cannot go on: nothing to say when no page is drawn. `counted` says how many. */
+export function pagesStay(drawn: number, counted = false): string {
+  if (drawn <= 0) return "";
+  if (drawn === 1) return "The page drawn so far stays.";
+  return counted ? `The ${drawn.toLocaleString()} pages drawn so far stay.` : "The pages drawn so far stay.";
+}
+/** The pages of a plan that nobody tried yet. */
+export const pagesWait = (waiting: number): string => (waiting <= 0 ? "" : waiting === 1 ? "The other page waits." : `The other ${waiting.toLocaleString()} wait.`);
+export const ranOutAfter = (page: number): string => (page > 0 ? `Your free pages ran out after page ${page.toLocaleString()}.` : "Your free pages ran out.");
+export const FREE_NOT_WORKING = { title: `${FREE_NOT_WORKING_TITLE}.`, next: "Try again later." } as const;
+/** The day whose budget stopped a run has ended: the run may go on. */
+export const FREE_DAY_ENDED = "Free pages were used up for the day.";
+
+export interface FreeWords {
+  /** The bold first sentence. */
+  title: string;
+  /** The sentences after it. */
+  more: string[];
+  /** A second, softer paragraph. */
+  soft: string[];
+}
+
+/** Why a free manga cannot start or go on, in words. CLOSED: making was closed while the page was open. */
+export function freeBlockWords(
+  b: { code: FreeCode | "CLOSED"; message: string | null; times: number | null },
+  o: { left?: number | null; limit?: number | null; when?: string | null; drawn?: number; ownKey?: boolean } = {},
+): FreeWords {
+  const stay = pagesStay(o.drawn ?? 0);
+  const words = (title: string, more: (string | false | null | undefined)[] = [], soft: string[] = []): FreeWords => ({ title, more: more.filter((x): x is string => !!x), soft });
+  switch (b.code) {
+    case "FREE_PAGES_OUT":
+      return words(o.limit ? `You used your ${plural(o.limit, "free page")}.` : "You used all your free pages.", [o.ownKey && "Add your own key to keep drawing."]);
+    case "FREE_DAY_BUDGET":
+      return words(
+        "Free pages are used up for today.",
+        [o.when && `They come back ${o.when}.`],
+        [`${o.left ? `You still have ${plural(o.left, "free page")}. ` : ""}We share a daily limit across everyone, and today's is gone.`],
+      );
+    case "FREE_RUN_TODAY":
+      return words("You started a free manga today.", [o.when && `You can start the next one ${o.when}.`]);
+    case "FREE_AGAIN_TODAY":
+      // how many turns there were is only in the server's sentence
+      return words(b.times ? `You continued a free manga ${b.times === 1 ? "once" : `${b.times} times`} today.` : "You can't continue a free manga again today.", [o.when && `You can continue ${o.when}.`, stay]);
+    case "ONE_RUN":
+      return words(b.message ?? "You already have a manga being drawn.");
+    case "CLOSED":
+      return words(MAKING_CLOSED);
+  }
+}
+
+/** A stopped free manga and its Resume drawing: no more pages than are left (`left` null: not known). */
+export function freeStoppedNote(drawn: number, total: number, left: number | null, canGoOn: boolean): string {
+  const rest = Math.max(0, total - drawn);
+  const stay = pagesStay(drawn);
+  if (!canGoOn) return stay;
+  if (drawn <= 0 || rest <= 0) return "Resume drawing starts the drawing again.";
+  const others = rest === 1 ? "the other page" : `the other ${rest.toLocaleString()}`;
+  if (left === null) return `${stay} Resume drawing goes on with ${others}.`;
+  if (left < rest) return `${stay} You have ${plural(left, "free page")} left, so Resume drawing draws ${left.toLocaleString()} of ${others}.`;
+  return stoppedNote(drawn, total);
+}
+
+/** A word of MiniMax or of our account with it. The server takes them out of a free run; this page would rather say less than show one. */
+const OUR_ACCOUNT = /minimax|usage limit|credits|token plan|insufficient_quota|\(2056\)|\bapi.?key\b|quota/i;
+const bare = (t: string) => t.trim().replace(/[.!]+$/, "").toLowerCase();
+/** plainReason for a member. There is no "Technical detail" when it would say nothing more than the sentence over it. */
+export function memberReason(raw: string | null | undefined, unknown = "This page could not be drawn."): { plain: string; detail: string | null } {
+  if (OUR_ACCOUNT.test(raw ?? "")) return { plain: unknown, detail: null };
+  const r = plainReason(raw, unknown);
+  return r.detail !== null && bare(r.detail) === bare(r.plain) ? { ...r, detail: null } : r;
+}
+
 /**
  * A paid request that was sent: what the page says while it finds out whether a drawing started. None of these says "did not start"
  * or "nothing was spent" unless the server refused the request (the words of a refusal stay as they were).
@@ -746,7 +870,7 @@ export function partStatusWord(status: string, failed: number): string | null {
  * The sentence under the 404 title: only what is true today. With accounts on, a manga can be made private or deleted, and a
  * private one answers 404 to everyone else; without accounts nothing can be, so the old link or a typo is all there is.
  */
-export function notFoundLine(f: Features): string {
+export function notFoundLine(f: Pick<Features, "accounts"> & Partial<Features>): string {
   return f.accounts ? "The link may be old, or the manga was made private or deleted." : "The link may be old, or the address may be mistyped.";
 }
 

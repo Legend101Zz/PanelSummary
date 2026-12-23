@@ -452,3 +452,21 @@ describe("removing one book", () => {
     expect(PRIVACY_UPDATED).toBe("Last updated 23 December 2026.");
   });
 });
+
+describe("the stop of a free run never reads as a stop of MiniMax", () => {
+  const all = (code: string) => {
+    const l = providerStopLines({ code }, 3);
+    return [l.title, l.plain, l.what, l.next, l.detail].join(" ");
+  };
+  it.each([
+    ["FREE_PAGES_OUT", "Your free pages ran out"],
+    ["FREE_DAY_CAP", "Free pages were used up for the day"],
+    ["FREE_NOT_WORKING", "PanelSummary can't draw right now"],
+  ])("%s: %s", (code, title) => {
+    expect(providerStopLines({ code }).title).toBe(title);
+    expect(all(code)).not.toMatch(/MiniMax|key|credits|plan\b|spent/i);
+  });
+  it("a refusal of ours that the page does not know yet is not blamed on MiniMax either", () => {
+    expect(all("FREE_SOMETHING_NEW")).not.toMatch(/MiniMax/);
+  });
+});

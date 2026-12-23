@@ -68,6 +68,10 @@ export const CHECKS = [
   { name: "bc-partial", args: ["book-check.mjs", "bc-partial", H, "--expect", "partial"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "bc-before", args: ["book-check.mjs", "bc-before", C, "--expect", "before"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "bc-choose", args: ["book-check.mjs", "bc-choose", C, "--expect", "choose", "--choose"], seed: "done", exclusive: false, limit: 15 * MIN },
+  // a member's page with free pages: the fixture's book under a member's answers (the words, case by case, are in press-check.mjs --only free)
+  ...[["before", C, "before"], ["one-a-day", C, "before"], ["ink-pages", C, "ink"], ["ink-day", C, "ink"], ["line", H, "queued"], ["line-closed", H, "queued"], ["ran-out", H, "stopped"], ["day-cap", H, "stopped"]].map(([state, book, expect]) => ({
+    name: `bc-member-${state}`, args: ["book-check.mjs", `bc-member-${state}`, book, "--member", state, "--expect", expect], seed: "done", exclusive: false, limit: 15 * MIN,
+  })),
   { name: "line-choose", args: ["book-check.mjs", "line-choose", C, "--expect", "choose", "--choose", "--line"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "line-nolimits", args: ["book-check.mjs", "line-nolimits", C, "--expect", "choose", "--choose", "--no-limits", "--line"], seed: "done", exclusive: false, limit: 15 * MIN },
   // reads the page frame by frame: frames lost on a busy machine fail it falsely, so nothing runs beside it (it reseeds nothing)

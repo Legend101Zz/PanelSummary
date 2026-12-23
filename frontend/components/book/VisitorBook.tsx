@@ -4,9 +4,10 @@ import type { ReactNode } from "react";
 import type { BookDetail, BookParts, EditionDetail } from "@/lib/api";
 import { isActive } from "@/lib/api";
 import { failedReason, readButton } from "@/lib/words";
-import { BookIcon, Button } from "@/components/ui";
+import { BookIcon, Button, Notice, StopIcon } from "@/components/ui";
 import { BookHero, type HeroState } from "./BookHero";
 import { Contents } from "./ContentsAbout";
+import { InLine } from "./FreePages";
 import { PagesGrid } from "./PagesGrid";
 import { bookPageState, type BookPageState } from "./pageState";
 import styles from "./Book.module.css";
@@ -16,9 +17,11 @@ import styles from "./Book.module.css";
  * is waiting for the maker's approval or failed before any page looks like a book that is not drawn yet, and nothing says why a
  * run stopped.
  */
-export function visitorState(book: Pick<BookDetail, "status">, edition: EditionDetail | null): HeroState {
+export function visitorState(book: Pick<BookDetail, "status"> & Partial<Pick<BookDetail, "mine">>, edition: EditionDetail | null): HeroState {
   if (book.status === "uploaded" || book.status === "parsing") return "reading";
   const state = bookPageState(book, edition, { choosing: false, firstPageJustArrived: false });
+  // that a run waits is for the person whose run it is
+  if (state === "queued" && !book.mine) return "drawing";
   return state === "review" || state === "run-failed" || state === "choose" ? "before" : state;
 }
 
@@ -35,6 +38,10 @@ export interface VisitorBookProps {
   keepPrivate?: ReactNode;
   /** Remove this book, the last control of the page. It draws itself only for the person who has the book. */
   removeBook?: ReactNode;
+  /** While making is closed a member's own book has this page, and a run of theirs keeps its place in the line: they may still stop it. */
+  onStop?: () => void;
+  stopping?: boolean;
+  stopError?: string | null;
 }
 
 /**
@@ -42,7 +49,7 @@ export interface VisitorBookProps {
  * read button, the pages and the contents. No paid button, no estimate, no cost, no page beats, no stop reason and no source
  * link (unless the person may see the source). Every number it shows is one of the reduced views the server gives.
  */
-export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, keepPrivate, removeBook }: VisitorBookProps) {
+export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, keepPrivate, removeBook, onStop, stopping = false, stopError = null }: VisitorBookProps) {
   const state = visitorState(book, edition);
   const acceptedCount = edition?.pages.filter((p) => p.status === "accepted").length ?? 0;
   const page1Accepted = edition?.pages.some((p) => p.page_number === 1 && p.status === "accepted") ?? false;
@@ -54,6 +61,25 @@ export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, 
   return (
     <main id="main" className={styles.main} data-state={state} data-page="visitor">
       <BookHero book={book} edition={edition} state={state} coverSvg={coverSvg} madeBy={{ handle: book.owner_handle }}>
+        {state === "queued" && edition?.queue ? (
+          <>
+            <div className={styles.panel}>
+              <InLine queue={edition.queue} stopping={stopping} />
+            </div>
+            {onStop ? (
+              <div className={styles.actions}>
+                <Button variant="secondary" size="sm" className={styles.keepSize} iconStart={<StopIcon size={18} />} onClick={onStop} disabled={stopping}>
+                  {stopping ? "Stopping" : "Stop drawing"}
+                </Button>
+              </div>
+            ) : null}
+            {stopError ? (
+              <Notice tone="needs" role="alert">
+                {stopError}
+              </Notice>
+            ) : null}
+          </>
+        ) : null}
         {canRead ? (
           <div className={styles.actions}>
             <Button variant="primary" size="lg" href={href} iconStart={<BookIcon size={22} />}>

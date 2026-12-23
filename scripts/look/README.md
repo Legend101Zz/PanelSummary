@@ -90,8 +90,9 @@ fixture database with the seed script (`edge-check.mjs`, and `book-check.mjs` wi
 `--guard`). That is not a browser request. Some scripts change or answer GET responses, never a request
 that writes: `reader-check.mjs` (to make a long manga), `edge-check.mjs`, `errors-check.mjs`,
 `upload-check.mjs`, and `book-check.mjs` with `--cost` (140 drawn pages), `--continue` (a next section, which
-the fixture cannot reach by itself), `--long-chooser` (24 more sections in the book GET) or `--no-limits` (the
-preflight and server status GETs answer 503, so the chooser has no live total).
+the fixture cannot reach by itself), `--long-chooser` (24 more sections in the book GET), `--no-limits` (the
+preflight and server status GETs answer 503, so the chooser has no live total) or `--member <state>` (a member's answers laid over the
+fixture's: free pages, a run in line, a run that stopped for them).
 
 No other script presses a paid button (`press-check.mjs` does, against fakes: it is the one that tests what the page SAYS after a press). The paid buttons are: "Generate manga", "Draw the pages", "Resume
 drawing", "Try again" (on the book page), "Retry failed pages", "Continue with the next section" and "Draw
@@ -289,7 +290,7 @@ node scripts/look/run-set.mjs --only list
 It runs the gate's checks by name, each with the command line the gate was run with: `shift` (`shift-check.mjs --pages book`, the book page in
 its six states), `shift-pages` (`shift-check.mjs --pages shelf,welcome,reader,upload,settings,404`, every other page), the twelve
 press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped`, `guard-partial`, `guard-failed`, `guard-continue`,
-`guard-reading`, `guard-cost`, `scroll-review`, `scroll-choose`), `edge`, `shots`, `bc-partial`, `bc-before`, `bc-choose`, `line-choose`,
+`guard-reading`, `guard-cost`, `scroll-review`, `scroll-choose`), `edge`, `shots`, `bc-partial`, `bc-before`, `bc-choose`, `bc-member-<state>` (eight: a member's page with free pages), `line-choose`,
 `line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `settings`, `errors`, `visitor`, `shelf` and `press`. (`line-choose` is the twelfth guard run. `upload-send` is
 `upload-check.mjs --upload`, which lets the upload through; it runs only when named with `--only`, and needs `LOOK_PDF`. `shelf` is
 `shelf-check.mjs --require-lamp` in Chrome.) They run in that order. In `--only`, `book` stands for
@@ -336,7 +337,7 @@ for. A write is never continued; a request that no fake answers is a FAIL that n
 
 ```zsh
 cd frontend && NEXT_PUBLIC_API_URL=http://localhost:3139 npx next dev -p 3130        # any web server of this worktree; nothing listens on 3139
-LOOK_URL=http://localhost:3130 LOOK_API=http://localhost:3139 node scripts/look/press-check.mjs [--only press,stop,...] [--widths 390,1440] [--out <dir>] [--jobs 3]
+LOOK_URL=http://localhost:3130 LOOK_API=http://localhost:3139 node scripts/look/press-check.mjs [--only press,stop,...] [--widths 390,1440] [--out <dir>] [--jobs 3] [--shots <dir>]
 ```
 
 `LOOK_API` is the origin the page asks (the `NEXT_PUBLIC_API_URL` the web server was started with; default `http://localhost:8000`, so it also runs
@@ -376,6 +377,13 @@ The cases, each with its promises (a case prints one `ok` / `FAIL` line for each
   plan review the state comes from the answer), accepted late (held 9 s); then the next run: a Stop that met Approve half way and a Stop answered while another
   tab started the run again leave no "Stopping" on a run nobody stopped (the wave's item 18, both ways); and a Stop that failed leaves no old message once
   Retry, Resume, Draw this page again, Continue or Draw the pages starts the next run (`stop then ...`).
+- `free`: a member's page with free pages, the line and OUT OF INK! (step 3b). `free state/<state>` opens each state (before, the last page, a private book, one a day,
+  another manga at work, making closed, choosing, out of pages, the day's budget, in line, a run whose runner died, cut when making closed, the stops in the middle, partial, the
+  plan, finished) and checks its words (written out in the script), the paid buttons that are there, the number of orange controls (none in OUT OF INK!), and that there is no price
+  and no word of our MiniMax account. `free refused/<button>-<reason>` presses a button the page offers and refuses it with that code: the answer of the press is on the page and
+  read out, the button is gone, the edition is read again and the estimate only after Generate, and the answer stands while the forecast says something else. `free line-moves`: only the words
+  of the line change. `free day-ends`: the reason ends with the day, without a reload. `free site-owner`: none of it. With `--shots <dir>` every state is
+  a picture, light and dark, named `<state>-<width>-<theme>.png`.
 - `editions`: the editions request fails (abort, a 500) or never answers: no Generate is offered and Try again is, Try again while the server is still down
   changes nothing, and Try again with the server back shows the page (or the manga, with no Generate when the book has one). When it never answers there
   is no paid button at any tick, and the page gives up 15 s (`EDITIONS_STALL_MS`, read from `pageState.ts`) after it armed its wait, not before and at

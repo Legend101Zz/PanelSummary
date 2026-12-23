@@ -27,17 +27,25 @@ export function queuedDrawKind(e: Pick<EditionDetail, "status" | "has_plan" | "p
   return drawingTried(e) ? "again" : "first";
 }
 
-/** Seconds a run has been going: the time of earlier jobs (a pause before a resume does not count) plus the current job. */
-export function runningSeconds(edition: Pick<EditionDetail, "created_at" | "active_seconds" | "job">, now: number): number | null {
+/**
+ * Seconds a run has been going: the time of earlier jobs (a pause before a resume does not count) plus the current job. A free manga may
+ * have waited in line, and that is no drawing: its time counts from the server's own mark of the first start, and after that it is not known.
+ */
+export function runningSeconds(edition: Pick<EditionDetail, "created_at" | "active_seconds" | "job" | "lane" | "timings">, now: number): number | null {
   const base = edition.active_seconds ?? 0;
+  if (edition.lane === "free") {
+    const began = base > 0 ? null : ms(edition.timings?.generate_started_at);
+    return began === null ? null : Math.max(0, (now - began) / 1000);
+  }
   const jobStart = ms(edition.job?.created_at) ?? ms(edition.created_at);
   if (jobStart === null) return null;
   return Math.max(0, base + (now - jobStart) / 1000);
 }
 
-/** "Took ...": active_seconds when the server recorded it, else finished_at - created_at (v0.1 editions). */
-export function tookSeconds(edition: Pick<EditionDetail, "created_at" | "finished_at" | "active_seconds" | "job">): number | null {
+/** "Took ...": active_seconds when the server recorded it, else finished_at - created_at (v0.1 editions; a free manga may have waited in between). */
+export function tookSeconds(edition: Pick<EditionDetail, "created_at" | "finished_at" | "active_seconds" | "job" | "lane">): number | null {
   if (edition.active_seconds) return edition.active_seconds;
+  if (edition.lane === "free") return null;
   const end = ms(edition.finished_at) ?? ms(edition.job?.finished_at);
   const start = ms(edition.created_at);
   return end !== null && start !== null ? Math.max(0, (end - start) / 1000) : null;
@@ -111,14 +119,14 @@ export const pdfRange = (a: number, b: number) => (a === b ? `${a}` : `${a}–${
 // Stop stage of a failed run
 // ---------------------------------------------------------------------------
 
-/** Which stage a failed run stopped in. The provider stop says it; else the error text; else what exists. */
-export function failedStage(e: Pick<EditionDetail, "error" | "has_plan" | "page_total" | "provider_stop" | "pages">): StopStage {
-  const stage = e.provider_stop?.stage;
+/** Which stage a failed run stopped in. The server's field says it, or the provider stop; an old answer without the field has it in its error text; else what exists. */
+export function failedStage(e: Pick<EditionDetail, "error" | "has_plan" | "page_total" | "provider_stop" | "pages" | "failed_stage">): StopStage {
+  const stage = e.failed_stage ?? e.provider_stop?.stage;
   if (stage === "understanding") return "reading";
   if (stage === "plan") return "planning";
   if (stage === "drawing") return "drawing";
   // a crash as the job runner records it starts with the exception name: "RuntimeError: plan failed after 2 attempts: ..."
-  const text = (e.error ?? "").replace(/^\w+(Error|Exception):\s*/, "");
+  const text = e.failed_stage === undefined ? (e.error ?? "").replace(/^\w+(Error|Exception):\s*/, "") : "";
   if (/^understanding/i.test(text)) return "reading";
   if (/^plan/i.test(text)) return "planning";
   if (/^draw|page \d+/i.test(text)) return "drawing";
