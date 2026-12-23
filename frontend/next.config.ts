@@ -11,6 +11,9 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   // The reader must stay free of chrome that is not ours, even in dev.
   devIndicators: { buildActivity: false, appIsrStatus: false },
+  // Every page is rendered per request (middleware.ts), and the router would ask the server for it again at each visit. What the server sends holds no
+  // data (the screens ask the API for that), so it keeps it for 5 minutes, as long as Next keeps a page from the build.
+  experimental: { staleTimes: { dynamic: 300 } },
   headers: async () =>
     ["/_next/static/:path+", "/fonts/:path+", "/favicon.ico", "/icon.svg"].map((source) => ({
       source,

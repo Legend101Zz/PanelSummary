@@ -23,7 +23,7 @@ const SignInContext = createContext<SignInControl>({ open: () => {} });
 
 /**
  * Holds the one sign-in dialog of the page. `open()` works out the page to come back to from the address at that moment
- * (no router hook: the root layout must stay static) and remembers the control that opened it, so focus can go back there.
+ * and remembers the control that opened it, so focus can go back there.
  */
 export function SignInProvider({ children }: { children?: ReactNode }) {
   // What the dialog shows is kept after it closes, so the dialog that is leaving still says what it said; `wanted` is whether it should be there.

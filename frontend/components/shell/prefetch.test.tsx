@@ -15,6 +15,7 @@ vi.mock("next/link", () => ({
 
 import { Button, TextLink } from "@/components/ui";
 import { fetchAhead } from "@/lib/fetchAhead";
+import nextConfig from "@/next.config";
 import { AppShell } from "./AppShell";
 
 const OWNER: MeState = {
@@ -49,5 +50,9 @@ describe("the pages of the rail and the tab bar are fetched ahead whole", () => 
   it("knows each page that has no book in its address", () => {
     for (const href of ["/", "/feed", "/settings", "/upload", "/privacy", "/welcome"]) expect(fetchAhead(href), href).toBe(true);
     for (const href of ["", "#main", "/books", "/settingsx", "//example.test/"]) expect(fetchAhead(href), href).toBeUndefined();
+  });
+
+  it("the way back does not ask the server either: the router keeps a page it has shown for 5 minutes", () => {
+    expect(nextConfig.experimental?.staleTimes).toEqual({ dynamic: 300 });
   });
 });
