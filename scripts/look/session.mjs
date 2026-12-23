@@ -41,7 +41,7 @@ export async function signInAs(context, who) {
   await context.addCookies([{ name: sessions.cookie, value, domain: "localhost", path: "/", httpOnly: true, sameSite: "Lax", secure: false }]);
 }
 
-/** For a request of the script itself, as the site owner. */
+/** The site owner's session as the headers of a request that a script sends itself, without a page. */
 export function ownerHeaders() {
   const { cookie, owner } = readSessions();
   return { cookie: `${cookie}=${owner}` };

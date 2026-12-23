@@ -297,6 +297,9 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
    */
   const lineRef = useRef<{ el: EventTarget; at: number } | null>(null);
   const [refused, setRefused] = useState(false);
+  /** A volume whose drawing may stop, or that stopped: it has the room of that line from the start and as long as it is out. On a phone the sheet stands
+   *  on its lower edge, so room that comes or goes under the buttons would move them away from the finger. */
+  const [holdsRoom] = useState(() => resumeTarget(book) !== null || (state === "drawing" && bookView(book) !== "visitor"));
   /**
    * The cover has landed: until then nothing on the stage takes a click and a click on the scrim is ignored (the second click
    * of a double click on a spine lands there).
@@ -649,10 +652,10 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
             ) : (
               <KeepPrivate book={book} onChanged={onVisibility} onGone={onVisibility} className={styles.keepPrivate} />
             )}
-            {/* The status line: always here (a live region must be in place before it speaks). While Resume drawing is offered
-                its room is kept (the line's words, hidden), so nothing moves when it shows and a second press lands where the
-                first did; otherwise it takes no room. */}
-            <div className={styles.statusBox} data-status-box="" data-room={target !== null ? againLine(actions) : undefined}>
+            {/* The status line: always here (a live region must be in place before it speaks). While Resume drawing is offered, or
+                may come (holdsRoom), its room is kept (the line's words, hidden), so nothing moves when it shows and a second press
+                lands where the first did; otherwise it takes no room. */}
+            <div className={styles.statusBox} data-status-box="" data-room={holdsRoom || target !== null ? againLine(actions) : undefined}>
               <p role="status" className={styles.status} data-status="">
                 {refused ? againLine(actions) : ""}
               </p>

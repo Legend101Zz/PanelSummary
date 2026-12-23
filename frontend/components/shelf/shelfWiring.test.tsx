@@ -505,6 +505,34 @@ describe("Remove from my shelf on a picked-up volume", () => {
   });
 });
 
+describe("the room of the line under Resume drawing", () => {
+  const spineEl = { isConnected: true, closest: () => null, querySelector: () => null } as unknown as HTMLElement;
+  const GO = { can_start: true, code: null, message: null, resets_at: null };
+  const STATES = { drawing: book("drawing"), stopped: book("failed", { provider_stop: { code: "FREE_NOT_WORKING" }, go_on: GO }), finished: book("complete") };
+  const THEIRS = { mine: false, can_edit: false, can_make: false };
+  const rooms = (first: LibraryBook, ...then: LibraryBook[]) => {
+    const props = { spineEl, onClose: () => undefined };
+    const s = stage(PickedVolume, { ...props, book: first as ShelfBook }, [[MeContext, me()]]);
+    const room = () => renderToStaticMarkup(createElement(MeContext.Provider, { value: me() }, s.tree())).includes('data-room="Press again to resume drawing."');
+    return [room(), ...then.map((b) => (s.again({ ...props, book: b as ShelfBook }), room()))];
+  };
+
+  // on a phone the sheet stands on its lower edge: room that comes or goes under the buttons moves them away from the finger
+  it.each([
+    ["it stops", STATES.stopped],
+    ["it is finished", STATES.finished],
+  ])("is there from the start on a volume that is being drawn, and stays when %s", (_, then) => {
+    expect(rooms(STATES.drawing, then)).toEqual([true, true]);
+  });
+  it("stays when the drawing goes on", () => {
+    expect(rooms(STATES.stopped, STATES.drawing)).toEqual([true, true]);
+  });
+  it("is not there on a finished volume, nor for a reader, who never has Resume drawing", () => {
+    expect(rooms(STATES.finished)).toEqual([false]);
+    expect(rooms({ ...STATES.drawing, ...THEIRS }, { ...STATES.stopped, ...THEIRS })).toEqual([false, false]);
+  });
+});
+
 describe("Resume drawing on a picked-up volume", () => {
   const stopped = book("failed", { provider_stop: { code: "FREE_NOT_WORKING" }, go_on: { can_start: true, code: null, message: null, resets_at: null } });
   const spineEl = { isConnected: true, closest: () => null, querySelector: () => null } as unknown as HTMLElement;

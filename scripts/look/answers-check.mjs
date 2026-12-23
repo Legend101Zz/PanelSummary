@@ -64,7 +64,7 @@ const W = {
   saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
   public: "Public, anyone can read it. Public manga show in the feed with your handle.",
   publicMembers: "Public, anyone can find it on this site and read it",
-  privateOwner: "Private, only you see it",
+  privateOwner: "Private, only you see it. It does not show in the feed.",
   privateMembers: "Private, only the person who made it and you can see it. Only they can make it public again.",
   notYou: "You are signed out, or signed in with another account. Sign in again and look at your shelf.",
   removeFailed: "Removing did not work. Try again.",
@@ -590,6 +590,7 @@ const cases = {
     check((await sw.count()) === 1 && !(await sw.isChecked()) && (await text(keep.locator("p"))) === W.publicMembers, t("public: the switch is there, off, and the line has no word about a handle of ours"));
     const before = await height();
     await sw.focus();
+    answers[get] = theirs("private"); // the page reads the book again once the choice is saved
     await page.keyboard.press("Space");
     await page.waitForTimeout(150);
     check((await sw.count()) === 1 && (await sw.isChecked()), t("the switch stays until the server has answered"));
@@ -599,7 +600,6 @@ const cases = {
     check(await page.evaluate(() => !!document.activeElement?.closest("[data-keep-private]")), t("focus went to the line, it is not lost"));
     await keep.scrollIntoViewIfNeeded();
     await look(page, t("a member's book made private just now"), `members-book-made-private-${w}-${theme}`);
-    answers[get] = theirs("private");
     await go(page, `/books/${HAPPY}`);
     check((await sw.count()) === 0 && (await text(keep)) === W.privateMembers, t(`private: no switch, only the line (${JSON.stringify(await text(keep))})`));
     await keep.scrollIntoViewIfNeeded();

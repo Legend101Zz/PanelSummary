@@ -1338,11 +1338,12 @@ if (guard) {
   await assertFixture();
   // the book's newest edition in this state (none before a run: Generate manga's endpoint needs none)
   seed(guard);
-  // the seed held this process up for seconds, and the API closed the connection meanwhile: Node must hear of that before it asks again
-  await new Promise((heard) => setTimeout(heard, 100));
-  // as the site owner: nobody else sees a book before its first page is drawn
-  const editions = await (await fetch(`${API}/books/${bookId}/editions`, { headers: ownerHeaders() })).json().catch(() => []);
-  const editionId = Array.isArray(editions) && editions.length ? editions[0].id : null;
+  // the seed held this process still for longer than the server keeps a connection: let it see that the old one is closed
+  await new Promise((r) => setTimeout(r, 100));
+  // as the site owner: for a guest a book is not there before its first page is drawn
+  const listed = await fetch(`${API}/books/${bookId}/editions`, { headers: ownerHeaders() });
+  if (!listed.ok) throw new Error(`the editions of ${bookId} did not come (${listed.status})`);
+  const editionId = (await listed.json())[0]?.id ?? null;
   if (continueMode) {
     // the fixture cannot reach "Continue with the next section" (its edition has no part after it): the parts GET says there is one
     rewrites = async (ctx) => {
