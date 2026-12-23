@@ -126,21 +126,25 @@ export function RelayProvider({ children }: { children?: ReactNode }) {
     if (me.status !== "ready") return; // no answer says nothing about who is here
     if (me.user) person.current ??= { id: me.user.id, now: "same" };
     if (!person.current) return;
+    const before = person.current.now;
     person.current.now = !me.user ? "nobody" : me.user.id === person.current.id ? "same" : "other";
     setSomeoneElse(person.current.now === "other" && (mayUseOwnKey(me) || !!me.ownKeyRun));
+    if (before === "other" && person.current.now === "same") void look(); // their key was not known here meanwhile
     if (person.current.now !== "same") {
       looks.current++;
       keeper.close();
       setKey(NOT_KNOWN);
     } else if (!me.ownKeyRun) keeper.noRun();
     else if (key.saved) keeper.open(me.ownKeyRun);
-  }, [me, key.saved, keeper]);
+  }, [me, key.saved, keeper, look]);
 
   const wanted = me.status === "ready" && !!me.user && (mayUseOwnKey(me) || !!me.ownKeyRun);
   useEffect(() => {
     if (wanted) void look();
   }, [wanted, path, look]); // the path: a key may have been added or tested in Settings
-  useComeBack(look, wanted); // or in another tab
+  // or in another tab. While somebody else is signed in, the first person can be back there: then it asks who is here, and looks for no key
+  const other = !!me.user && !!person.current && me.user.id !== person.current.id;
+  useComeBack(() => (person.current?.now === "other" ? refresh.current() : look()), wanted || other);
 
   useEffect(() => {
     const end = onKeyGoing(() => {
