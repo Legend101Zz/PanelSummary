@@ -340,13 +340,13 @@ settings (from its environment or `backend/.env`; never put a value in the repos
 | `CORS_ORIGINS` | The exact web origins the API accepts writes from. |
 | `OWNER_EMAIL` | The one Google address that signs in as the owner of the site. It must be exactly the address Google reports. |
 | `SIGNUP_MODE` | `owner` (the default: only the owner may sign up) or `open` (anyone). |
-| `MAKING` | `owner` (the default: only the owner of the site adds books and draws) or `open` (every signed-in person adds books and draws; members' runs are drawn one at a time, after the owner's). The API and the job runner both read it. |
+| `MAKING` | `owner` (the default: only the owner of the site adds books and draws) or `open` (every signed-in person adds books and draws; members' runs are drawn one at a time, after the owner's, and each member has 10 free pages, which the key of the site pays). The API and the job runner both read it, and both need the same value. |
 | `COOKIE_SECURE` | The session cookie is `Secure` unless this is `false`. Only a local stack on plain http turns it off. |
 | `API_DOCS` | `true` serves `/docs`. Off by default. |
 
 `./start.sh` takes the Google values and `OWNER_EMAIL` from the environment (or the macOS Keychain items it
-names in its header), starts with `SIGNUP_MODE=open`, `COOKIE_SECURE=false` and `API_DOCS=true`, and says in one
-line whether sign-in is set up. It never prints a value. Without Google values the stack still starts, with sign-in off.
+names in its header), starts with `SIGNUP_MODE=open`, `MAKING=open`, `COOKIE_SECURE=false` and `API_DOCS=true` (`MAKING=owner ./start.sh`
+gives you the closed site), and says in one line whether sign-in is set up. It never prints a value. Without Google values the stack still starts, with sign-in off.
 
 To look at the app signed in without going to Google, make a test session. Run it from `backend/`, with the
 same `MONGODB_URL` and `DB_NAME` as the API (a different database gives a token that the API reads as a guest):

@@ -16,7 +16,8 @@
 # panelsummary_google_client_secret and panelsummary_owner_email. They go only into the API's environment
 # and are never printed. When they are missing the stack still starts, without Google sign-in.
 # SIGNUP_MODE defaults to "open" here (SIGNUP_MODE=owner ./start.sh tries the owner-only fallback).
-# MAKING (who may make manga) is "owner" here, as in the backend; it goes to the API and the job runner.
+# MAKING (who may make manga) defaults to "open" here: every signed-in person, a member with their free pages
+# (MAKING=owner ./start.sh tries the closed site, which is the backend's own default). It goes to the API and the job runner.
 # The API runs on plain http here, so its session cookie is not Secure (COOKIE_SECURE=false), and its
 # docs page is on (API_DOCS=true). Open the app at http://localhost:3100: the cookie belongs to "localhost".
 #
@@ -160,8 +161,8 @@ keychain_value() { command -v security >/dev/null && security find-generic-passw
 [[ -n "$SIGNIN_SECRET" ]] || SIGNIN_SECRET="$(keychain_value panelsummary_google_client_secret)"
 [[ -n "$SIGNIN_OWNER" ]] || SIGNIN_OWNER="$(keychain_value panelsummary_owner_email)"
 SIGNUP_MODE="${SIGNUP_MODE:-open}"
-# Who may make manga: "owner" (only the site owner) unless MAKING=open ./start.sh asks for every signed-in person.
-MAKING="${MAKING:-owner}"
+# Who may make manga: every signed-in person, unless MAKING=owner ./start.sh asks for the site owner only.
+MAKING="${MAKING:-open}"
 
 BACKEND_ENV=(MONGODB_URL="$MONGO_URL" DB_NAME="$DB_NAME" AGENT_WORKER_URL="http://127.0.0.1:$WORKER_PORT"
   AGENT_WORKER_TOKEN="$AGENT_WORKER_TOKEN" CORS_ORIGINS="http://localhost:$WEB_PORT,http://127.0.0.1:$WEB_PORT" MAKING="$MAKING")
