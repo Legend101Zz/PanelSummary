@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { inspect } from "node:util";
 
 import { forms, search } from "./scan.mjs";
 
@@ -42,7 +43,18 @@ const WRITTEN = {
   hex: utf8.toString("hex"),
   "hex, capitals": utf8.toString("hex").toUpperCase(),
   "a printed Buffer": [...utf8].map((b) => b.toString(16).padStart(2, "0")).join(" "),
+  "hex with colons": [...utf8].map((b) => b.toString(16).padStart(2, "0")).join(":"),
+  "bytes in C": [...utf8].map((b) => `0x${b.toString(16).padStart(2, "0")}`).join(", "),
+  "bytes in Python": [...utf8].map((b) => `\\x${b.toString(16).padStart(2, "0")}`).join(""),
+  "characters of JSON": [...utf8].map((b) => `\\u${b.toString(16).padStart(4, "0")}`).join(""),
   "a Buffer in JSON": JSON.stringify(utf8),
+  "a list of numbers": JSON.stringify([...utf8]).replaceAll(",", ", "),
+  "a list of numbers in lines": JSON.stringify([...utf8], null, 2),
+  "a printed Uint8Array": inspect(new Uint8Array(utf8)),
+  "a printed Uint8Array in JSON": JSON.stringify(inspect(new Uint8Array(utf8))),
+  "a Uint8Array in JSON": JSON.stringify(new Uint8Array(utf8)),
+  "UTF-16, little end first": Buffer.from(KEY, "utf16le"),
+  "UTF-16, big end first": Buffer.from(KEY, "utf16le").swap16(),
   "percent-encoded": encodeURIComponent(KEY),
   "percent-encoded, every character": [...utf8].map((b) => `%${b.toString(16).toUpperCase()}`).join(""),
   "JSON-escaped": JSON.stringify({ key: KEY }),
@@ -90,6 +102,41 @@ test("a key cut over two log lines or two stream frames is found, wherever it is
     writeFileSync(file, [a, b].map((part) => Buffer.from(`log: ${part}`).toString("base64")).join("\n"));
     assert.ok(search([file], KEY).length > 0, `two lines in base64, cut at ${cut}`);
   }
+});
+
+test("each piece of 8 characters is found in each form, whatever is around it", () => {
+  const file = path.join(folder, "mask");
+  const pairs = (text, before, between = "") => [...Buffer.from(text)].map((b) => before + b.toString(16).padStart(2, "0")).join(between);
+  const ways = {
+    "as it is": (text) => text,
+    reversed: (text) => [...text].reverse().join(""),
+    base64: (text) => Buffer.from(text).toString("base64"),
+    base64url: (text) => Buffer.from(text).toString("base64url"),
+    hex: (text) => pairs(text, ""),
+    "a printed Buffer": (text) => pairs(text, "", " "),
+    "percent-encoded": (text) => pairs(text, "%"),
+    "bytes in Python": (text) => pairs(text, "\\x"),
+    "a printed Uint8Array": (text) => inspect(new Uint8Array(Buffer.from(text))),
+    "a Uint8Array in JSON": (text) => JSON.stringify(new Uint8Array(Buffer.from(text))),
+    "UTF-16": (text) => Buffer.from(text, "utf16le"),
+  };
+  const missed = [];
+  for (const [name, way] of Object.entries(ways)) {
+    for (let from = 0; from + 8 <= KEY.length; from += 1) {
+      for (const mask of ["", "*", "**", "***"]) {
+        writeFileSync(file, way(`${mask}${KEY.slice(from, from + 8)}****`));
+        if (search([file], KEY).length === 0) missed.push(`${name}, from ${from} behind ${mask.length}`);
+      }
+    }
+  }
+  assert.deepEqual(missed, []);
+});
+
+test("numbers of a drawing are no key", () => {
+  const file = path.join(folder, "drawing");
+  const number = () => String(Math.floor(Math.random() * 256));
+  writeFileSync(file, Array.from({ length: 700_000 }, () => number() + ["," , ", ", " ", "."][Math.floor(Math.random() * 4)]).join(""));
+  assert.deepEqual(search([file], KEY), []);
 });
 
 test("pieces shorter than 8 characters are not found: the README says so", () => {

@@ -72,19 +72,22 @@ export async function runTool(name, command, args, env) {
   return lastLines(name);
 }
 
+/** Asks these processes to end. One that has ended before, or that ends with an error now, is a problem. */
 export async function stop(...names) {
   await Promise.all(
     names.map(async (name) => {
       const entry = children.get(name);
-      if (!entry || entry.how !== undefined) return;
+      if (!entry) return;
+      if (entry.how !== undefined) return problems.push(`${name} ended by itself (${entry.how}) before it was asked to`);
       entry.stopping = true;
       entry.child.kill("SIGTERM");
       const late = setTimeout(() => {
         problems.push(`${name} did not stop within 15 s and was killed`);
         signalGroup(entry.child.pid, "SIGKILL");
       }, 15_000);
-      await entry.ended;
+      const how = await entry.ended;
       clearTimeout(late);
+      if (how !== 0 && how !== "SIGTERM") problems.push(`${name} ended with ${how} when it was asked to stop`);
     }),
   );
 }

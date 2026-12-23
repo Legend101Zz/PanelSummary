@@ -1,34 +1,52 @@
 /**
  * Node loads this before the program itself (node --import): the harness, and the real worker, whose code is not changed.
  *
- * 1. Nothing leaves this machine. A connection, a name lookup or a datagram to anywhere else throws. With PROOF_MAY_REACH
- *    ("8123,8124") only these ports of this machine are open, so no log and no copy can go to another local program.
+ * 1. Nothing leaves this machine through Node's own network. A connection, a name lookup or a datagram to anywhere else
+ *    throws. With PROOF_MAY_REACH ("8123,8124") only these ports of this machine are open, so no log and no copy can go
+ *    to another local program.
  * 2. With PROOF_PROVIDER, a request to MiniMax goes to that address instead, as it is. The worker has no setting for the
  *    provider's address, and must not get one: it could send the site's key to a wrong place.
- *
- * PROOF_GUARD_LOG gets one line for the guard's test of itself and one for every try that was refused afterwards.
+ * 3. With PROOF_GUARD_LOG, what this file refuses or cannot see into is noted there, one line of JSON each: a refused
+ *    connection, a file that Node's permission system refuses, a thread, another process, native code. report.mjs says
+ *    which notes are known; any other fails the run. Every path that the program gives to node:fs goes into a second file
+ *    (names-*.txt), so a name is searched too when its file is gone.
  */
+import childProcess from "node:child_process";
 import dgram from "node:dgram";
 import dns from "node:dns";
-import { appendFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import fs from "node:fs";
+import module, { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 import path from "node:path";
+import workerThreads from "node:worker_threads";
 
+const { appendFileSync } = fs; // as it is now, for the guard's own files
 const { PROOF_FOLDER, PROOF_MAY_REACH, PROOF_PROVIDER, PROOF_GUARD_LOG, PROOF_WORD } = process.env;
 const PROVIDER = "https://api.minimax.io";
 const LOCAL = new Set(["127.0.0.1", "localhost", "::1"]);
 const ports = PROOF_MAY_REACH?.split(",").map(Number);
 
-const note = (line) => PROOF_GUARD_LOG && appendFileSync(PROOF_GUARD_LOG, `${JSON.stringify(line)}\n`);
-let testing = false;
+/** Who asked: the first line of the stack that is neither Node's own nor of this file. */
+function caller() {
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 50;
+  const stack = String(new Error().stack).split("\n").slice(1);
+  Error.stackTraceLimit = limit;
+  return stack.find((line) => !/node:|local-only\.mjs/.test(line))?.trim().replace(/^at /, "");
+}
+
+let tested; // while the guard tests itself: the notes of the test
+function note(kind, what) {
+  if (tested) tested.push(kind);
+  else if (PROOF_GUARD_LOG) appendFileSync(PROOF_GUARD_LOG, `${JSON.stringify({ note: `${kind}: ${what}`, from: caller() })}\n`);
+}
 function refuse(what) {
-  if (!testing) {
-    note({ refused: what });
-    console.error(`own-key proof: REFUSED ${what}`);
-  }
+  note("refused", what);
+  if (!tested) console.error(`own-key proof: REFUSED ${what}`);
   throw Object.assign(new Error(`own-key proof: ${what} is not allowed here`), { code: "PROOF_REFUSED" });
 }
+
+// ---------------------------------------------------------------- 1. the network
 
 const connect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function (...args) {
@@ -48,8 +66,14 @@ for (const names of [dns, dns.promises]) {
     const original = names[name];
     names[name] = (host, ...rest) => (LOCAL.has(host) ? original.call(names, host, ...rest) : refuse(`a lookup of ${host}`));
   }
+  // A Resolver asks a name server of its own choice.
+  for (let methods = names.Resolver.prototype; methods !== Object.prototype; methods = Object.getPrototypeOf(methods)) {
+    for (const name of Object.getOwnPropertyNames(methods).filter((key) => /^(resolve|reverse)/.test(key))) methods[name] = (host) => refuse(`a lookup of ${host}`);
+  }
 }
 for (const name of ["send", "connect"]) dgram.Socket.prototype[name] = () => refuse("a datagram");
+
+// ---------------------------------------------------------------- 2. the provider
 
 const fetchAsItIs = globalThis.fetch;
 if (PROOF_PROVIDER) {
@@ -60,26 +84,137 @@ if (PROOF_PROVIDER) {
     return fetchAsItIs(input instanceof Request ? new Request(there, input) : there, init);
   };
 }
+
+// ---------------------------------------------------------------- 3. what is noted
+
+function noteThreadsAndProcesses() {
+  const { spawn } = childProcess.ChildProcess.prototype; // spawn, exec, execFile, fork and cluster all come here
+  childProcess.ChildProcess.prototype.spawn = function (options) {
+    note("process", [options.file, ...(options.args ?? []).slice(1)].join(" "));
+    return spawn.call(this, options);
+  };
+  for (const [owner, name] of [[childProcess, "spawnSync"], [childProcess, "execSync"], [childProcess, "execFileSync"], [process, "execve"]]) {
+    const original = owner[name];
+    if (!original) continue; // execve is not in every version
+    owner[name] = function (command, args, ...rest) {
+      note("process", [command, ...(Array.isArray(args) ? args : [])].join(" "));
+      return original.call(this, command, args, ...rest);
+    };
+  }
+  workerThreads.Worker = class Worker extends workerThreads.Worker {
+    constructor(program, options) {
+      note("thread", program);
+      super(program, options);
+    }
+  };
+  const { register } = module; // its hooks run in a thread
+  module.register = function (specifier, parent, ...rest) {
+    const from = parent?.parentURL ?? parent;
+    note("thread", typeof from === "string" ? new URL(specifier, from) : specifier);
+    return register.call(this, specifier, parent, ...rest);
+  };
+  const { dlopen } = process;
+  process.dlopen = function (target, file, ...rest) {
+    note("native code", file);
+    return dlopen.call(this, target, file, ...rest);
+  };
+}
+
+const namesFile = PROOF_GUARD_LOG?.replace(/guard-([^/]*)\.json$/, "names-$1.txt");
+const names = new Set();
+function addName(file) {
+  if (typeof file !== "string" && !(file instanceof URL) && !Buffer.isBuffer(file)) return; // the number of an open file
+  const name = String(file);
+  if (names.has(name)) return;
+  names.add(name);
+  appendFileSync(namesFile, `${name}\n`);
+}
+const noteRefusal = (what, error) => error?.code === "ERR_ACCESS_DENIED" && note("refused", error.resource ? `${what} of ${error.resource}` : what);
+
+/** A function of node:fs that does the same as before, and hands over the paths it gets and the refusals it meets. */
+function watched(name, original) {
+  const paths = /^(rename|link|symlink|copyFile|cp)(Sync)?$/.test(name) ? 2 : 1;
+  const watching = function (...args) {
+    args.slice(0, paths).forEach(addName);
+    const last = args.at(-1);
+    if (typeof last === "function") {
+      args[args.length - 1] = function (error, ...rest) {
+        noteRefusal(name, error);
+        return last.call(this, error, ...rest);
+      };
+    }
+    try {
+      const result = original.apply(this, args);
+      if (result instanceof Promise) result.catch((error) => noteRefusal(name, error));
+      return result;
+    } catch (error) {
+      noteRefusal(name, error);
+      throw error;
+    }
+  };
+  return Object.defineProperties(watching, Object.getOwnPropertyDescriptors(original));
+}
+
+function noteFiles() {
+  for (const functions of [fs, fs.promises]) {
+    for (const [name, value] of Object.entries(functions)) if (typeof value === "function" && /^[a-z]/.test(name)) functions[name] = watched(name, value);
+  }
+  const sqlite = process.getBuiltinModule("node:sqlite");
+  if (!sqlite) return;
+  sqlite.DatabaseSync = class DatabaseSync extends sqlite.DatabaseSync {
+    constructor(file, ...rest) {
+      addName(file);
+      try {
+        super(file, ...rest);
+      } catch (error) {
+        noteRefusal("sqlite", error);
+        throw error;
+      }
+    }
+  };
+}
+
+if (PROOF_GUARD_LOG) {
+  noteThreadsAndProcesses();
+  noteFiles();
+}
 syncBuiltinESMExports();
 
-// The guard tries itself before the program starts: each of these must be refused, or nothing starts. The addresses
-// belong to nobody (RFC 5737 and RFC 2606).
-testing = true;
-const isRefused = async (attempt) => {
-  try {
-    await attempt();
-  } catch (error) {
-    return [error, error.cause].some((reason) => reason?.code === "PROOF_REFUSED");
-  }
-  return false;
-};
+// The guard tries itself before the program starts: each of these must leave a note, or nothing starts. The addresses
+// belong to nobody (RFC 5737 and RFC 2606), and the programs and files do not exist.
 const tests = {
   connection: () => net.connect(443, "192.0.2.1"),
   lookup: () => dns.promises.lookup("example.invalid"),
+  "lookup by a resolver": () => new dns.Resolver().resolve4("example.invalid", () => {}),
+  "lookup by a resolver with promises": () => new dns.promises.Resolver().resolve4("example.invalid"),
   datagram: () => dgram.createSocket("udp4").unref().send("x", 53, "192.0.2.1"),
   fetch: () => fetchAsItIs("https://192.0.2.1/"),
+  ...(PROOF_GUARD_LOG && {
+    process: () => childProcess.spawn("/nonexistent/program").on("error", () => {}),
+    "process that is waited for": () => childProcess.execFileSync("/nonexistent/program"),
+    thread: () => new workerThreads.Worker(0),
+    file: () => fs.mkdirSync("/nonexistent/folder"),
+    "file with a callback": () => new Promise((done) => fs.writeFile("/nonexistent/file", "", done)),
+    "file with a promise": () => fs.promises.writeFile("/nonexistent/file", ""),
+    "file of a stream": () => new Promise((done) => fs.createWriteStream("/nonexistent/file").on("error", done)),
+  }),
 };
-for (const [name, attempt] of Object.entries(tests)) if (!(await isRefused(attempt))) throw new Error(`own-key proof: the guard let a ${name} through`);
-testing = false;
-note({ guard: "tested itself", refused: Object.keys(tests).length });
-if (PROOF_WORD) console.log(`own-key proof: nothing leaves this machine from here (${PROOF_WORD})`);
+tested = [];
+for (const [name, attempt] of Object.entries(tests)) {
+  const before = tested.length;
+  try {
+    await attempt();
+  } catch {
+    // what counts is the note
+  }
+  if (tested.length === before) throw new Error(`own-key proof: the guard did not see a ${name}`);
+}
+tested = undefined;
+if (PROOF_GUARD_LOG) {
+  // A file with the known word in its name, gone at once: the search must find the word in the names.
+  const file = path.join(PROOF_FOLDER, "tmp", `${PROOF_WORD}-name`);
+  fs.writeFileSync(file, "");
+  fs.unlinkSync(file);
+  appendFileSync(PROOF_GUARD_LOG, `${JSON.stringify({ guard: "tested itself", tests: Object.keys(tests).length })}\n`);
+  console.log(`own-key proof: the guard is in place (${PROOF_WORD})`);
+}

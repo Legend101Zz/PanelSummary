@@ -21,6 +21,7 @@ import { parseArgs } from "node:util";
 
 import { startProvider } from "./fake-provider.mjs";
 import { clearUp, freePorts, inFolder, interrupt, interrupted, openFolder, plantRuns, problems, runTool, setLastTask, start, stop, until } from "./processes.mjs";
+import { recordWire } from "./wire.mjs";
 import { look, NAMES, places, PLANTS, printHits, printTable, readGuards } from "./report.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -53,6 +54,7 @@ const started = Date.now();
 
 const guard = (name, mayReach) => ({ PROOF_FOLDER: inFolder(), PROOF_MAY_REACH: mayReach.join(","), PROOF_GUARD_LOG: inFolder(`guard-${name}.json`), PROOF_WORD: word });
 let mongo; // { url, db, port }
+let wire; // the recorder between the runner and the worker
 
 function pythonEnvironment(name, mayReach = []) {
   return {
@@ -111,9 +113,12 @@ async function startServers(provider) {
     AGENT_WORKER_HOST: "127.0.0.1",
     AGENT_MAX_CONCURRENCY: "4",
   });
-  const backend = { AGENT_WORKER_URL: servers.worker, AGENT_WORKER_TOKEN: token, STORAGE_DIR: inFolder("storage"), CORS_ORIGINS: servers.web, MAKING: "owner" };
+  // The API and the runner do not talk to the worker itself, but to the recorder of the wire.
+  wire = await recordWire({ to: workerPort, asked: inFolder("wire-asked.txt"), answered: inFolder("wire-answered.txt") });
+  servers.wire = `http://127.0.0.1:${wire.port}`;
+  const backend = { AGENT_WORKER_URL: servers.wire, AGENT_WORKER_TOKEN: token, STORAGE_DIR: inFolder("storage"), CORS_ORIGINS: servers.web, MAKING: "owner" };
   start("api", options.python, ["-m", "uvicorn", "recording_app:app", "--host", "127.0.0.1", "--port", String(apiPort)], {
-    ...pythonEnvironment("api", [workerPort]),
+    ...pythonEnvironment("api", [wire.port]),
     ...backend,
     WEB_ORIGIN: servers.web,
     SIGNUP_MODE: "open",
@@ -123,7 +128,7 @@ async function startServers(provider) {
   const answers = (url) => () => fetch(url).then((response) => response.ok, () => false);
   await Promise.all([until("the worker", 60, answers(`${servers.worker}/readyz`)), until("the API", 60, answers(`${servers.api}/health?${word}-address`))]);
   start("runner", options.python, ["-m", "app.runner"], {
-    ...pythonEnvironment("runner", [workerPort]),
+    ...pythonEnvironment("runner", [wire.port]),
     ...backend,
     PROOF_DB_COMMANDS: inFolder("commands-runner.json"),
   });
@@ -133,11 +138,18 @@ async function startServers(provider) {
 // ---------------------------------------------------------------- one manga, as a person makes it
 
 /** The word through every way a request can carry something: the recording must have each. */
-const WAYS = ["address", "header", "body", "refused-body", "socket-text", "socket-bytes"];
+const WAYS = ["address", "header", "body", "refused-body", "socket-text", "socket-bytes", "socket-unread"];
 
-function sayTheWordOnASocket(servers) {
-  return new Promise((done, failed) => {
-    const socket = new WebSocket(`${servers.api.replace("http", "ws")}/own-key-proof/socket`);
+async function sayTheWordOnSockets(servers) {
+  const address = `${servers.api.replace("http", "ws")}/own-key-proof`;
+  await new Promise((done, failed) => {
+    const socket = new WebSocket(`${address}/deaf-socket`); // it reads nothing, and closes after a moment
+    socket.onopen = () => socket.send(`${word}-socket-unread`);
+    socket.onclose = done;
+    socket.onerror = () => failed(new Error("the deaf test socket of the recorder did not open"));
+  });
+  await new Promise((done, failed) => {
+    const socket = new WebSocket(`${address}/socket`);
     let answers = 0;
     socket.onopen = () => {
       socket.send(`${word}-socket-text`);
@@ -161,7 +173,7 @@ async function drawOneManga(servers) {
     return response.json();
   };
 
-  await sayTheWordOnASocket(servers);
+  await sayTheWordOnSockets(servers);
   const large = await send("/own-key-proof", { method: "POST", body: "x".repeat(100_000) + `${word}-refused-body` });
   if (large.status !== 413) problems.push(`the API answered a too large body with ${large.status}, not 413: the recording of refused bodies is not tested`);
 
@@ -192,9 +204,10 @@ async function drawOneManga(servers) {
 
 /** What the worker keeps of every run, read from the worker itself. */
 async function readOutcomes(servers, receipts) {
-  const worker = async (address, init) => (await fetch(`${servers.worker}/internal/v2/runs${address}`, { ...init, headers: { authorization: `Bearer ${servers.token}`, "content-type": "application/json" } })).json();
+  const worker = async (address, init, server = servers.worker) => (await fetch(`${server}/internal/v2/runs${address}`, { ...init, headers: { authorization: `Bearer ${servers.token}`, "content-type": "application/json" } })).json();
   // A run without a book: the worker refuses it before any call and keeps it like the others, with the word in its id.
-  await worker("", { method: "POST", body: JSON.stringify({ run_id: word, goal_type: "MANGA_PAGE", input: {} }) });
+  // It goes the runner's way, so the word is on the wire too.
+  await worker("", { method: "POST", body: JSON.stringify({ run_id: word, goal_type: "MANGA_PAGE", input: {} }) }, servers.wire);
   if (options.plant === "log") await worker(`/${userKey}`); // its address goes into the log line of the request
   const ids = [...receipts.calls.map((call) => call.run_id), word];
   const outcomes = [];
@@ -216,6 +229,7 @@ async function prove() {
   await readOutcomes(servers, receipts);
   await stop("runner", "worker", "api");
   await provider.close();
+  await wire.close();
   const plant = options.plant === "database" ? [`--plant=${userKey}`] : [];
   const dumped = await runPython("database-dump", [path.join(HERE, "database.py"), "dump", "--url", mongo.url, "--db", mongo.db, "--out", inFolder("dump"), "--word", word, ...plant]);
   const rowsInDatabase = JSON.parse(dumped.split("\n").at(-1));
@@ -225,14 +239,15 @@ async function prove() {
   for (const way of WAYS) if (!recording.includes(`${word}-${way}`)) problems.push(`the recording of the API has no ${way}`);
   const strangers = provider.calls.filter((call) => call.key !== siteKey).length;
   if (strangers) problems.push(`${strangers} calls came to the provider without the site's key`);
-  const refused = readGuards();
+  const { pdfProcesses, known } = readGuards();
 
   const texts = { word, user: userKey, site: siteKey };
   const results = places({ rowsInDatabase, ownDatabase: !options["mongo-url"] }).map((place) => look(place, texts));
   printTable(results);
   printHits(results);
   console.log(`\nThe manga: ${manga.status}, ${manga.pages_accepted} of ${PAGES} pages, ${provider.calls.length} calls to the fake provider.`);
-  console.log(`The network: API, runner, worker and PDF reader could reach each other, the database and the fake provider, nothing else. Refused: ${refused}.`);
+  console.log(`The guards in the API, the runner, the worker and ${pdfProcesses} PDF processes noted these known things, and what is a PROBLEM below:`);
+  for (const line of known) console.log(`  ${line}`);
   for (const problem of problems) console.log(`PROBLEM: ${problem}`);
 
   const wrong = results.filter((result) => result.wrong.length > 0);

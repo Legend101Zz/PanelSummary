@@ -2,7 +2,7 @@
  * What a run looks at when the servers have ended, and the report about it: every place that is searched, what must be
  * there, and what the guards noted.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { inFolder, problems, SERVERS } from "./processes.mjs";
@@ -13,10 +13,39 @@ const FILLED = ["book_sources", "book_understandings", "edition_artifacts", "edi
 /** Where each plant puts the user's key: the name of the place in the report. */
 export const PLANTS = { request: "API: all it received", log: "worker: log", database: "database: editions", trace: "worker: outcome of every run" };
 
+/**
+ * What the unchanged product does that the guards refuse or cannot see into, and why that is no way out for a key.
+ * Everything else that a guard notes fails the run.
+ */
+const KNOWN = [
+  {
+    server: "worker",
+    what: "a folder in /tmp, refused",
+    note: /^refused: mkdirSync of \/tmp\/panelsummary-agent-no-stored-auth\.json\.lock$/,
+    why: "the agent library locks a file of stored keys that does not exist. The name is always this one",
+  },
+  {
+    server: "worker",
+    what: "a wait for the disk, refused",
+    note: /^refused: fsyncSync$/,
+    from: /\/node_modules\/sonic-boom\/index\.js:/,
+    why: "the writer of the log asks the system to put the log on the disk. That writes nothing new",
+  },
+  { server: "worker", what: "the thread of tsx", note: /^thread: file:\/\/\/.*\/node_modules\/tsx\/dist\/esm\/index\.mjs\?\d+$/, why: "tsx makes JavaScript of the worker's TypeScript in it" },
+  { server: "worker", what: "native code, resvg", note: /^native code: .*\/node_modules\/@resvg\/resvg-js-[^/]+\/[^/]+\.node$/, why: "makes the pictures of the pages" },
+  { server: "worker", what: "native code, clipboard", note: /^native code: .*\/node_modules\/@mariozechner\/clipboard-[^/]+\/[^/]+\.node$/, why: "the agent library loads it for its terminal, which the worker does not have" },
+  { server: "api", what: "a PDF process", note: /^process: \S.* -m app\.pdf_child [\d ]+$/, why: "reads the PDF, with a guard of its own" },
+  { server: "runner", what: "a PDF process", note: /^process: \S.* -m app\.pdf_child [\d ]+$/, why: "reads the PDF, with a guard of its own" },
+];
+
 const lines = (file) => readFileSync(file, "utf8").split("\n").filter((line) => line.trim()).length;
 const requests = (file) => readFileSync(file, "latin1").split("\n>>> ").length - 1; // in a recording
+/** Everything in a folder, folders too, with its whole path. */
 const walk = (dir) =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const file = path.join(dir, entry.name);
+    return entry.isDirectory() ? [file + path.sep, ...walk(file)] : [file];
+  });
 
 /**
  * Every place that is searched. `shows` is a text that only the real work of the server writes there (the harmless word
@@ -37,15 +66,22 @@ export function places({ rowsInDatabase, ownDatabase }) {
     ...Object.entries(rowsInDatabase).map(([name, rows]) =>
       place(`database: ${name}`, `dump/${name}.json`, undefined, { count: () => rows, mayBeEmpty: !FILLED.includes(name) }),
     ),
+    place("runner: asked the worker", "wire-asked.txt", "User-Agent: python-httpx", { count: requests }),
+    place("worker: answered the runner", "wire-answered.txt", '"stop_reason":"accepted"', { count: requests }),
     place("API: its environment", "environment-api.json", "AGENT_WORKER_TOKEN"),
     place("runner: its environment", "environment-runner.json", "AGENT_WORKER_TOKEN"),
     place("worker: its environment", "environment-worker.json", "AGENT_WORKER_TOKEN", { expected: ["site"] }),
   ];
   if (ownDatabase) list.push(place("database: log", "logs/mongo.log", "Connection accepted"));
+  const all = walk(inFolder());
+  writeFileSync(inFolder("names-at-the-end.txt"), all.map((file) => `${path.relative(inFolder(), file)}\n`).join(""));
+  const names = [...all.filter((file) => /^names-.*\.txt$/.test(path.basename(file))), inFolder("names-at-the-end.txt")];
+  for (const server of SERVERS) if (!names.includes(inFolder(`names-${server}.txt`))) problems.push(`the ${server} has no list of file names`);
+  list.push({ name: "names of files, opened or left", files: names, count: () => names.reduce((sum, file) => sum + lines(file), 0), shows: "storage/pdfs/", expected: [] });
   const outside = place("OUTSIDE: all the provider received", "provider-received.txt", "/anthropic/v1/messages", { count: requests, expected: ["site"], noWord: true });
   const known = new Set([...list, outside].flatMap((one) => one.files));
   // Not the database's own files: they are compressed. Its rows are searched above, as text.
-  const others = walk(inFolder()).filter((file) => !known.has(file) && !file.startsWith(inFolder("mongo") + path.sep));
+  const others = all.filter((file) => !file.endsWith(path.sep) && !known.has(file) && !file.startsWith(inFolder("mongo") + path.sep));
   list.push({ name: "every other file they wrote", files: others, count: () => others.length, shows: "%PDF-", expected: [] });
   return [...list, outside];
 }
@@ -99,19 +135,30 @@ export function printHits(results) {
   }
 }
 
-/** Each server's guard has tested itself, refused nothing since, and saw no file written that is not searched. */
+/**
+ * Reads what the guards noted. Each server and each PDF process must have had a guard that tested itself. A note that is
+ * not in KNOWN is a problem. Answers the known ones, for the report.
+ */
 export function readGuards() {
-  const files = readdirSync(inFolder()).filter((name) => name.startsWith("guard-"));
-  for (const name of [...SERVERS, "pdf"]) if (!files.includes(`guard-${name}.json`)) problems.push(`the ${name} had no guard`);
-  let refused = 0;
+  const linesOf = (file) => readFileSync(inFolder(file), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const files = new Set(readdirSync(inFolder()).filter((name) => name.startsWith("guard-")));
+  for (const name of SERVERS) if (!files.has(`guard-${name}.json`)) problems.push(`the ${name} had no guard`);
+  const known = new Map();
+  let pdfProcesses = 0;
   for (const file of files) {
-    const notes = readFileSync(inFolder(file), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    if (notes[0].guard !== "tested itself") problems.push(`${file}: the guard did not test itself first`);
-    if (file === "guard-api.json" && notes[1]?.guard !== "tested the event loop") problems.push("the API's event loop had no guard");
-    for (const note of notes.filter((one) => !one.guard)) {
-      if (note.refused) refused += 1;
-      problems.push(note.refused ? `${file}: REFUSED ${note.refused}` : `${file}: a file that nobody searches was written: ${note.wrote_outside}`);
+    const [first, ...rest] = linesOf(file);
+    const server = file.slice("guard-".length, -".json".length);
+    if (first.guard !== "tested itself") problems.push(`${server}: the guard did not test itself first`);
+    if (server === "api" && rest[0]?.guard !== "tested the event loop") problems.push("the API's event loop had no guard");
+    for (const { note, from = "", pid } of rest.filter((line) => line.note)) {
+      const entry = KNOWN.find((one) => one.server === server && one.note.test(note) && (!one.from || one.from.test(from)));
+      if (!entry) problems.push(`${server}: the guard noted ${note}${from && `, asked by ${from}`}`);
+      else known.set(entry, (known.get(entry) ?? 0) + 1);
+      if (!/ -m app\.pdf_child /.test(note)) continue;
+      pdfProcesses += 1;
+      if (!files.has(`guard-child-${pid}.json`)) problems.push(`${server}: the PDF process ${pid} had no guard`);
     }
   }
-  return refused;
+  if (pdfProcesses === 0) problems.push("no PDF process was seen");
+  return { pdfProcesses, known: [...known].map(([entry, times]) => `${entry.server}, ${times}x: ${entry.what} (${entry.why})`) };
 }

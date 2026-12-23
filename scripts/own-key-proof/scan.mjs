@@ -17,7 +17,10 @@ function base64Inside(bytes, before, encoding) {
   return text.slice(Math.ceil((before * 8) / 6), Math.floor(((before + bytes.length) * 8) / 6));
 }
 
-/** Every way to write the key that is searched for: its name, its text, and how much of the text makes a piece. */
+/**
+ * The ways to write the key that are searched for as they stand: name, text, and how much of the text makes a piece.
+ * The key as numbers, one for each byte, is in byNumbers().
+ */
 function written(key) {
   const bytes = Buffer.from(key);
   const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0"));
@@ -25,16 +28,13 @@ function written(key) {
     ["as it is", key, PIECE],
     ["reversed", [...key].reverse().join(""), PIECE],
     ...["base64", "base64url"].flatMap((encoding) =>
-      [0, 1, 2].map((before) => [`${encoding}, offset ${before}`, base64Inside(bytes, before, encoding), Math.ceil((PIECE * 8) / 6)]),
+      [0, 1, 2].map((before) => [`${encoding}, offset ${before}`, base64Inside(bytes, before, encoding), Math.floor((PIECE * 8) / 6)]),
     ),
-    ["hex", hex.join(""), PIECE * 2],
-    ["hex, capitals", hex.join("").toUpperCase(), PIECE * 2],
-    ["hex with spaces", hex.join(" "), PIECE * 3 - 1],
-    ["byte numbers", [...bytes].join(","), PIECE * 3],
+    ["hex", hex.join(""), bytes.length * 2], // its pieces: byNumbers()
+    ["hex, capitals", hex.join("").toUpperCase(), bytes.length * 2],
     ["percent-encoded", encodeURIComponent(key), PIECE],
-    ["percent-encoded, every character", hex.map((pair) => `%${pair}`).join(""), PIECE * 3],
-    ["percent-encoded, every character, capitals", hex.map((pair) => `%${pair.toUpperCase()}`).join(""), PIECE * 3],
     ["JSON-escaped", JSON.stringify(key).slice(1, -1), PIECE],
+    ["UTF-16", [...key].join("\0"), PIECE * 2 - 1],
     ["the last 8 characters", key.slice(-8), PIECE],
   ];
   const seen = new Set();
@@ -50,6 +50,22 @@ function checked(key) {
 
 export function forms(key) {
   return written(checked(key)).map((form) => form.bytes);
+}
+
+/**
+ * The key byte by byte, as numbers or as hex, whatever way a program puts between them: "90, 107", "90,\n  107",
+ * {"0":90,"1":107}, "5a 6b", "5a:6b", "0x5a, 0x6b", "\\x5a\\x6b", "\\u005a\\u006b", "%5A%6B".
+ */
+function byNumbers(key) {
+  const anyPiece = (numbers, between) =>
+    Array.from({ length: numbers.length - PIECE + 1 }, (_, from) => numbers.slice(from, from + PIECE).join(between)).join("|");
+  const bytes = [...Buffer.from(key)];
+  const hex = bytes.map((byte) => byte.toString(16).padStart(2, "0"));
+  const newLine = String.raw`\\+[nrt]`; // as it stands in JSON
+  return [
+    { name: "byte numbers", pattern: new RegExp(`(?<!\\d)(?:${anyPiece(bytes, `(?:\\s|,|${newLine})+(?:\\\\*"\\d+\\\\*":\\s*)?`)})(?!\\d)`, "g") },
+    { name: "hex bytes", pattern: new RegExp(anyPiece(hex, `(?:[\\s,:%-]|0x|\\\\+(?:x|u00)|${newLine})*`), "gi") },
+  ];
 }
 
 function wholeForms(data, all) {
@@ -85,14 +101,28 @@ function pieces(data, all) {
   return hits;
 }
 
+function numbers(data, patterns) {
+  const text = data.toString("latin1"); // one character for each byte
+  const hits = [];
+  for (const { name, pattern } of patterns) {
+    let end = -Infinity;
+    for (const { 0: found, index } of text.matchAll(pattern)) {
+      if (index - end > 40) hits.push({ form: `a piece of it (${name})`, at: index }); // else the next piece of the same place
+      end = index + found.length;
+    }
+  }
+  return hits;
+}
+
 /** Every place where the key is. The pieces are looked for only in a file that does not have a whole form. */
 export function search(paths, key) {
   const all = written(checked(key));
+  const patterns = byNumbers(key);
   if (!Array.isArray(paths) || paths.length === 0) throw new Error("nothing to search: the list of files is empty");
   return paths.flatMap((file) => {
     const data = readFileSync(file); // the whole file at once: nothing can hide between two blocks
     const whole = wholeForms(data, all);
-    const hits = whole.length > 0 ? whole : pieces(data, all);
+    const hits = whole.length > 0 ? whole : [...pieces(data, all), ...numbers(data, patterns)];
     return hits.sort((a, b) => a.at - b.at).map(({ form, at }) => ({ file, form, at }));
   });
 }
