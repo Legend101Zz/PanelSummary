@@ -101,8 +101,8 @@ class Refused extends Error {
 
 // ---------------------------------------------------------------- reading an answer
 
-/** Of all that one answer thinks, says and calls: twice the longest real one (121,299 letters, the understanding of a 16,000-word book). */
-export const MAX_LETTERS = 250_000;
+/** Of all that one answer thinks, says and calls: as much as the submit tools take. The longest real one has 121,299 letters. */
+export const MAX_LETTERS = 400_000;
 /** Real answers have one or two. */
 const MAX_BLOCKS = 100;
 /** Both under the relay's own limits (backend/app/relay.py): what ends there is tried again, and the person pays again. */
@@ -209,7 +209,7 @@ async function read(body: ReadableStream<Uint8Array>, answer: Answer, most: { in
       case "message_delta":
         count(data.usage);
         if (!STOPS.includes(data.delta.stop_reason)) throw new Refused("unusable_answer");
-        answer.stop = data.delta.stop_reason;
+        answer.stop = data.delta.stop_reason ?? answer.stop; // a later one can hold the usage only
         break;
       case "message_stop":
         return;
