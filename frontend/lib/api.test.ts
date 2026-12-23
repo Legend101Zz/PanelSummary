@@ -202,6 +202,7 @@ describe("no request waits for ever", () => {
   it.each([
     ["a GET", () => listBooks(), 20_000],
     ["a POST", () => setVisibility("b1", "private"), 30_000],
+    ["a report, whose dialog stays open meanwhile", () => reportBook("b1", "other", ""), 12_000],
     ["deleting the account", () => deleteAccount("sample"), 120_000],
   ])("%s that gets no answer ends as offline at its limit, not before", async (_name, call, limit) => {
     vi.useFakeTimers();

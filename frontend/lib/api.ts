@@ -557,8 +557,10 @@ export const saveBook = (bookId: string, saved: boolean) => post<{ saved: boolea
 export type ReportReason = "copyright" | "harmful" | "other";
 /** The most letters a note may have (`NOTE_MAX` on the server). */
 export const NOTE_MAX = 300;
+/** The dialog does not close while a report is being sent, so this is no longer than a person waits. */
+export const REPORT_LIMIT_MS = 12_000;
 /** Tell the site owner about a manga, also as a guest. The report doesn't say who sent it. 404 when it can't be read (any more). */
-export const reportBook = (bookId: string, reason: ReportReason, note: string) => post<{ ok: boolean }>(`/books/${bookId}/report`, { reason, note });
+export const reportBook = (bookId: string, reason: ReportReason, note: string) => post<{ ok: boolean }>(`/books/${bookId}/report`, { reason, note }, REPORT_LIMIT_MS);
 
 /** Everything that was reported about one manga. */
 export interface ReportedBook {

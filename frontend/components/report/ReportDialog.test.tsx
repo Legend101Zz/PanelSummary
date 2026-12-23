@@ -62,6 +62,22 @@ describe("reporting a manga", () => {
     expect(d.onClose).toHaveBeenCalledWith(false);
   });
 
+  it("does not close while it is being sent, so that what is said of it is heard", async () => {
+    const d = open();
+    let fail = (_: unknown) => {};
+    server.answer = () => new Promise((_, no) => (fail = no));
+    expect(d.props(Modal)!.busy).toBe(false);
+    d.choose("other");
+    d.write("Page 3");
+    d.draw();
+    d.submit();
+    d.draw();
+    expect(d.props(Modal)!.busy).toBe(true);
+    fail(new ApiError("x", 0));
+    await d.settle();
+    expect([d.props(Modal)!.busy, d.problem(), d.note()]).toEqual([false, "We could not tell if this was sent. Try again.", "Page 3"]);
+  });
+
   it("without a reason nothing is sent: it says so and goes to the reasons", async () => {
     const d = open();
     d.submit();

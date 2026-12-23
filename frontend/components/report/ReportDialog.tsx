@@ -62,7 +62,7 @@ export function ReportDialog({ bookId, onClose, returnFocusTo = null, closing = 
   }
 
   return (
-    <Modal label={REPORT.title} onClose={() => onClose(ended?.how === "gone")} returnFocusTo={returnFocusTo} closing={closing}>
+    <Modal label={REPORT.title} busy={busy} onClose={() => onClose(ended?.how === "gone")} returnFocusTo={returnFocusTo} closing={closing}>
       <h2 id={`${id}title`} className={`${modal.title} ${styles.title}`}>
         {REPORT.title}
       </h2>
