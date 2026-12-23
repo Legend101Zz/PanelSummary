@@ -34,6 +34,7 @@ const BOOKS: Record<SpineState, LibraryBook> = {
   drawing: book({ id: "self", title: "Self-Reliance", author: "Ralph Waldo Emerson" }, edition("drawing", 38, 12)),
   stopped: book({ id: "prince", title: "The Happy Prince and Other Tales", author: "Oscar Wilde" }, edition("cancelled", 56, 13)),
   unreadable: book({ id: "scan", title: "jataka tales scan", author: "", status: "failed" }),
+  saved: book({ id: "justso", title: "Three Just So Stories", author: "Rudyard Kipling", owner_handle: "reader_one", saved: true, mine: false, can_edit: false, can_make: false, can_see_source: false }, edition("complete", 35, 35)),
   "not-drawn": book({ id: "civil", title: "On the Duty of Civil Disobedience", author: "Henry David Thoreau" }),
 };
 
@@ -361,5 +362,36 @@ describe("a member's manga in line", () => {
     expect(html).not.toContain("FWOOSH");
     // the site owner's own waiting run is as it was
     expect(render(book({ id: "own" }, edition("queued", 0, 0)))).toContain("FWOOSH");
+  });
+});
+
+describe("a volume saved from the feed", () => {
+  const saved = (over: Partial<LibraryBook> = {}, ed: EditionSummary | null = BOOKS.saved.latest_edition) => render({ ...BOOKS.saved, ...over, latest_edition: ed });
+  it("names its maker on the spine, beside the title and the author", () => {
+    const html = render(BOOKS.saved);
+    expect(html).toMatch(/data-part="handle"[^>]*>@reader_one<\/span>/);
+    expect(html).toContain(">KIPLING<");
+    expect(html).toContain(">Three Just So Stories<");
+    for (const state of Object.keys(BOOKS) as SpineState[]) expect(render(BOOKS[state]).includes('data-part="handle"'), state).toBe(state === "saved");
+  });
+  it("its tip and its foot carry the bookmark, and it stands in its own colour also while it is drawn", () => {
+    const bookmark = /<path d="M6 3h12v18l-6-4-6 4z"/g;
+    expect(render(BOOKS.saved).match(bookmark)).toHaveLength(2);
+    expect(render(BOOKS.finished)).not.toMatch(bookmark);
+    const drawing = saved({}, edition("drawing", 38, 12));
+    expect(attr(buttonTag(drawing), "data-colour")).toBe(spineColour("justso"));
+    expect(drawing).not.toContain("FWOOSH");
+    expect(saved({}, edition("cancelled", 38, 12))).not.toContain("data-ribbon");
+  });
+  it("counts the pages there are", () => {
+    expect(render(BOOKS.saved)).toMatch(/>35<\/span><span[^>]*>pages</);
+    expect(saved({}, edition("drawing", 38, 12))).toMatch(/>12<\/span><span[^>]*>of 38</);
+    expect(saved({}, edition("queued", 0, 0))).toMatch(/>0<\/span><span[^>]*>pages</);
+  });
+  it("a title that needs the author's column gets it", () => {
+    const html = saved({ title: "Thirteen Jataka Tales", author: "Ellen C. Babbitt" }, edition("complete", 28, 28));
+    expect(html).toContain(">Thirteen Jataka Tales<");
+    expect(html).not.toContain(">BABBITT<");
+    expect(attr(buttonTag(html), "aria-label")).toContain("Ellen C. Babbitt");
   });
 });

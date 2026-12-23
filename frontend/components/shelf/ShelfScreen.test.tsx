@@ -6,7 +6,7 @@ import type { BookStatus, LibraryBook } from "@/lib/api";
 import { SHELF_LOAD_ERROR, limitsSentence } from "@/lib/words";
 import { NightLamp } from "./Lamp";
 import { MeContext, type MeState } from "@/lib/me";
-import { PublicShelf, ShelfLoading, ShelfScreen, ShelfView } from "./ShelfScreen";
+import { PublicShelf, ShelfLoading, ShelfScreen, ShelfView, type ShelfViewProps } from "./ShelfScreen";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
 
@@ -83,13 +83,13 @@ describe("ShelfView when the shelf could not be loaded", () => {
   });
 });
 
-describe("PublicShelf: the shelf of a person who cannot make manga", () => {
+describe("PublicShelf: a guest's shelf", () => {
   const reader = (b: LibraryBook): LibraryBook => ({ ...b, mine: false, can_edit: false, can_make: false, can_see_source: false });
   const stopped = reader({ ...BOOK, id: "stopped", title: "Stopped Tales", latest_edition: { id: "e2", status: "failed", page_total: 18, pages_accepted: 5, provider_stop: { code: "PROVIDER_LIMIT" } } });
-  const shelf = (books: LibraryBook[] | null, signedIn = false, error: { message: string; offline: boolean } | null = null) =>
-    unescape(renderToStaticMarkup(createElement(PublicShelf, { books, error, signedIn, onRetry: () => undefined, onPick: () => undefined })));
+  const shelf = (books: LibraryBook[] | null, error: { message: string; offline: boolean } | null = null) =>
+    unescape(renderToStaticMarkup(createElement(PublicShelf, { books, error, onRetry: () => undefined, onPick: () => undefined })));
 
-  it("a guest: one stand titled Public manga with the public volumes", () => {
+  it("one stand titled Public manga with the public volumes", () => {
     const html = shelf([reader(BOOK), stopped]);
     expect(html).toContain(">Public manga</h1>");
     expect(html.match(/Public manga/g)?.length).toBeGreaterThanOrEqual(2); // the heading and the plate of the stand
@@ -108,24 +108,8 @@ describe("PublicShelf: the shelf of a person who cannot make manga", () => {
     expect(html).not.toContain("Making your own manga opens soon.");
   });
 
-  it("a signed-in member with no books, while the server says that making is closed: that line, in the same place", () => {
-    const me: MeState = { status: "ready", user: null, signup: "open", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {} };
-    const html = renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(PublicShelf, { books: [], error: null, signedIn: true, onRetry: () => undefined, onPick: () => undefined })));
-    expect(html).toMatch(/<p class="[^"]*soonLine[^"]*">Making new manga is closed right now\.<\/p>/);
-    expect(html).not.toContain("opens soon");
-  });
-
-  it("a signed-in member with no books: the page is headed Public manga like a guest's, with the line that making opens soon, above the public stand", () => {
-    const html = shelf([reader(BOOK)], true);
-    expect(html).toContain(">Public manga</h1>");
-    expect(html).not.toContain("My shelf");
-    expect(html).toContain("Making your own manga opens soon.");
-    expect(html).toContain("Public manga");
-    expect(html.indexOf("Making your own manga opens soon.")).toBeLessThan(html.indexOf("data-stand="));
-  });
-
   it("the plate on the stand shows only on a wide screen: the h1 says it on a phone", () => {
-    for (const html of [shelf([reader(BOOK)]), shelf([]), shelf([reader(BOOK)], true)]) {
+    for (const html of [shelf([reader(BOOK)]), shelf([])]) {
       expect(html).toContain('data-plate="wide"');
     }
     const maker = unescape(renderToStaticMarkup(createElement(ShelfView, { books: [BOOK], error: null, onRetry: () => undefined, onPick: () => undefined })));
@@ -158,7 +142,7 @@ describe("PublicShelf: the shelf of a person who cannot make manga", () => {
   });
 
   it("the public shelf that could not load draws the same stand with no books on it", () => {
-    for (const html of [shelf(null, false, { message: SHELF_LOAD_ERROR, offline: false }), shelf(null, true, { message: SHELF_LOAD_ERROR, offline: true })]) {
+    for (const html of [shelf(null, { message: SHELF_LOAD_ERROR, offline: false }), shelf(null, { message: SHELF_LOAD_ERROR, offline: true })]) {
       expect(html.match(/data-stand=/g)).toHaveLength(1);
       expect(html).toContain('data-plate="wide"');
       expect(html.match(/data-lamp=""/g)).toHaveLength(1);
@@ -169,11 +153,8 @@ describe("PublicShelf: the shelf of a person who cannot make manga", () => {
   });
 
   it("the load error still shows, with the offline band when the server cannot be reached", () => {
-    expect(shelf(null, false, { message: SHELF_LOAD_ERROR, offline: false })).toContain(SHELF_LOAD_ERROR);
-  });
-
-  it("a member whose public list could not be loaded sees the offline band with Try again, never No manga to read yet.", () => {
-    const html = shelf(null, true, { message: SHELF_LOAD_ERROR, offline: true });
+    expect(shelf(null, { message: SHELF_LOAD_ERROR, offline: false })).toContain(SHELF_LOAD_ERROR);
+    const html = shelf(null, { message: SHELF_LOAD_ERROR, offline: true });
     expect(html).toContain("Try again");
     expect(html).not.toContain("No manga to read yet.");
   });
@@ -190,16 +171,35 @@ describe("ShelfView for the maker keeps its own controls", () => {
   });
 });
 
-describe("the member's line stays on a phone", () => {
-  it("is not the .intro paragraph that the phone layout hides, and the phone styles keep it", () => {
-    const css = readFileSync(new URL("./shelf.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const phone = css.slice(css.indexOf("@media (max-width: 820px)"));
-    const hidden = phone.match(/([^{}]*)\{\s*display:\s*none;?\s*\}/g) ?? [];
-    expect(hidden.join(" ")).not.toContain("soonLine");
-    expect(css).toContain(".soonLine");
-    const html = renderToStaticMarkup(createElement(PublicShelf, { books: [], error: null, signedIn: true, onRetry: () => undefined, onPick: () => undefined }));
-    expect(html).toMatch(/<p class="[^"]*soonLine[^"]*">Making your own manga opens soon\.<\/p>/);
-    expect(html).not.toMatch(/class="[^"]*\bintro\b[^"]*">Making your own/);
+describe("My shelf of a member who cannot make manga", () => {
+  const ME = (making: "owner" | "open"): MeState => ({ status: "ready", user: { id: "u1" } as MeState["user"], signup: "open", google: true, canMake: false, making, canDelete: false, refresh: async () => {} });
+  const shelf = (over: Partial<ShelfViewProps>, making: "owner" | "open" = "owner") =>
+    unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: ME(making) }, createElement(ShelfView, { books: [], error: null, canAdd: false, own: true, onRetry: () => undefined, onPick: () => undefined, saved: createElement("p", null, "SECOND ROW"), ...over }))));
+  it("reads why there is no Add a book where the limits of a PDF would be, on a phone too", () => {
+    expect(shelf({})).toMatch(/<p class="[^"]*limitsLine[^"]*">Making new manga is closed right now\.<\/p>/);
+    expect(shelf({}, "open")).toMatch(/<p class="[^"]*limitsLine[^"]*">Making your own manga opens soon\.<\/p>/);
+    expect(shelf({ books: [BOOK] })).toContain("Making new manga is closed right now.");
+    expect(shelf({ books: [BOOK] })).not.toContain(limitsSentence());
+  });
+  it("nobody known: nothing is claimed about making", () => {
+    const html = unescape(renderToStaticMarkup(createElement(ShelfView, { books: null, error: { message: SHELF_LOAD_ERROR, offline: true }, canAdd: false, onRetry: () => undefined, onPick: () => undefined })));
+    expect(html).toContain(limitsSentence());
+    expect(html).not.toMatch(/closed right now|opens soon/);
+  });
+  it("with none of their own, the second row is the only one, and the lamp keeps clear of its longer plate", () => {
+    expect(shelf({})).toContain('data-plate="saved"');
+    expect(shelf({})).not.toContain("Made by you");
+    expect(shelf({ books: [BOOK] })).toContain('data-plate="always"');
+    // the plate's end, on both sizes of screen: longer than "Public manga"'s
+    const css = readFileSync(new URL("./stand.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const ends = [...css.matchAll(/([^{}]*)\{[^}]*--plate-end:\s*(\d+)px/g)].map((m) => [m[1].includes('"saved"'), Number(m[2])] as const);
+    expect(ends.filter(([saved]) => saved)).toHaveLength(2);
+    expect(Math.max(...ends.map(([, px]) => px))).toBe(ends.find(([saved]) => saved)![1]);
+  });
+  it("counts what stands on it only when something does, and then says how to pick it up", () => {
+    expect(shelf({})).not.toMatch(/Pick one up|Tap a volume|Move along/);
+    const some = shelf({ savedCount: 2 });
+    for (const words of ["2 volumes saved from the feed.", "Tap a volume to pick it up.", "Move along the shelf"]) expect(some).toContain(words);
   });
 });
 
@@ -314,11 +314,12 @@ describe("the lamp is one element from the loading shelf to the books (it keeps 
     ["the maker's shelf that could not load", ShelfView({ books: null, error: { message: SHELF_LOAD_ERROR, offline: false }, onRetry: noop, onPick: noop })],
     ["the maker's shelf offline", ShelfView({ books: null, error: { message: SHELF_LOAD_ERROR, offline: true }, onRetry: noop, onPick: noop })],
     ["a shelf with no Add a book", ShelfView({ books: [BOOK], error: null, onRetry: noop, onPick: noop, canAdd: false })],
-    ["the public shelf", PublicShelf({ books: [BOOK], error: null, signedIn: false, onRetry: noop, onPick: noop })],
-    ["the public shelf of a member", PublicShelf({ books: [BOOK], error: null, signedIn: true, onRetry: noop, onPick: noop })],
-    ["the empty public shelf", PublicShelf({ books: [], error: null, signedIn: false, onRetry: noop, onPick: noop })],
-    ["the public shelf that could not load", PublicShelf({ books: null, error: { message: SHELF_LOAD_ERROR, offline: false }, signedIn: false, onRetry: noop, onPick: noop })],
-    ["the public shelf offline", PublicShelf({ books: null, error: { message: SHELF_LOAD_ERROR, offline: true }, signedIn: true, onRetry: noop, onPick: noop })],
+    ["the public shelf", PublicShelf({ books: [BOOK], error: null, onRetry: noop, onPick: noop })],
+    ["both rows", ShelfView({ books: [BOOK], error: null, onRetry: noop, onPick: noop, saved: createElement("p") })],
+    ["the second row alone", ShelfView({ books: [], error: null, canAdd: false, own: true, onRetry: noop, onPick: noop, saved: createElement("p") })],
+    ["the empty public shelf", PublicShelf({ books: [], error: null, onRetry: noop, onPick: noop })],
+    ["the public shelf that could not load", PublicShelf({ books: null, error: { message: SHELF_LOAD_ERROR, offline: false }, onRetry: noop, onPick: noop })],
+    ["the public shelf offline", PublicShelf({ books: null, error: { message: SHELF_LOAD_ERROR, offline: true }, onRetry: noop, onPick: noop })],
   ];
   it("every state keeps the lamp at the place the loading shelf has it, so React keeps the same element", () => {
     const loading = lampPath(ShelfLoading());

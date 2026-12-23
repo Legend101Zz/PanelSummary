@@ -16,7 +16,7 @@
   --lamp-w: 60px;
   --lamp-half: calc(var(--lamp-w) / 2);
   --lamp-x: 50%;
-  --plate-end: 314px; /* the end of "Public manga", the longest title, from the start of the stand */
+  --plate-end: 314px; /* the end of "Public manga", the longest title of a first shelf (but see "saved"), from the start of the stand */
   --bulb-y: calc(var(--lamp-w) * 58 / 60);
   --lamp-min: calc(var(--plate-end) + var(--lamp-half) + 12px);
   --lamp-at: clamp(var(--lamp-min), var(--lamp-x), calc(100% - var(--lamp-half) - 8px));
@@ -44,6 +44,9 @@
   /* a tip over the first or last spine never widens the page */
   overflow-x: clip;
 }
+
+/* the only shelf is "Saved from the feed": its plate is the longest */
+.stand[data-plate="saved"] { --plate-end: 408px; }
 
 /* The shelves on a tall wall: the FIRST row stands where a shelf of one row is in the middle, and further rows grow below it. So the
    part above the shelves must not depend on what is on them (the loading view does not know how many rows are coming). It is worked
@@ -238,6 +241,11 @@
   padding: 18px 0 18px 24px;
 }
 
+/* ---- the second shelf with no volumes on it: what belongs there, or that it could not be loaded. As high as a row of volumes, so nothing
+   moves when they come; a page may give it less (--saved-h: the first-run page, B2ShelfEmpty) ---- */
+.savedSays { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 8px 24px; min-height: var(--saved-h, var(--row-h)); padding: 0 22px 0 30px; font-size: 18px; line-height: 1.45; }
+.savedSays > p { margin: 0; }
+
 /* ---- the loading skeleton (B12): flat blocks with a sheen, the shelf's widths stepping down in height ---- */
 /* the blank plate: the width "·· Made by you" had (the type of the number and the title, 7.72em, and the 12 px gap between them), on the title's line.
    It sits in the real plate row (.labelWrap), so the plank under the skeleton is where the shelf's first plank will be (shift-check: shelf:skeleton) */
@@ -281,6 +289,7 @@
   }
   /* the public shelf shows no plate on a phone (its h1 says the same), so the lamp has nothing to keep clear of */
   .stand[data-plate="wide"] { --plate-end: 0px; }
+  .stand[data-plate="saved"] { --plate-end: 341px; }
   .labelWrap { padding: 14px 8px 0; }
   /* ChapterLabel writes its size inline: the phone sizes are 18 (shelf) and 16 (skeleton). */
   .labelWrap > * { font-size: 18px !important; }
@@ -292,6 +301,7 @@
 
   /* the phone's "Made by you" row has no bookend (B2 phone: only the lower shelf has one) */
   .bookend { display: none; }
+  .bookend.lastEnd { display: block; }
   .room { flex: 1 1 0; display: flex; align-items: flex-end; min-width: 0; height: var(--spine-h); container-type: inline-size; }
 
   .emptyRow { gap: 6px; padding: 0 6px; }
@@ -299,6 +309,7 @@
   .firstPlus { font-size: 34px; }
   .firstWord { font-size: 14px; }
   .emptyText { padding: 0 0 0 10px; }
+  .savedSays { padding: 0 10px; font-size: 16px; }
 
   .skSpine { width: var(--w-phone); height: var(--h-phone); }
   .skSix { display: none; }

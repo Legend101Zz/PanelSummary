@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STAND_INS_NOTE, STAND_INS_TITLE, aboutHeading, kickerParts, madeByLine, notHereHint, readerEnd, settingsLede, shelfButton, shelfLabel, standInDetail, usedWords } from "./words";
+import { STAND_INS_NOTE, STAND_INS_TITLE, aboutHeading, kickerParts, madeByLine, notHereHint, readerEnd, settingsLede, shelfButton, shelfIntro, shelfLabel, standInDetail, usedWords } from "./words";
 import { detailText } from "./api";
 import { CONTINUE_CHOOSE, CONTINUE_CHOOSE_DONE, CONTINUE_CHOOSE_LEGEND, CONTINUE_LEAD, CONTINUE_TITLE, PARTS_NOTE, PARTS_TITLE, continueLabel, partLabel, partStatusWord } from "./words";
 import { DRAWING_AGAIN, DRAWING_STARTING, UNKNOWN_PAGE_REASON, stoppedLine, stoppedNote, bookFacts, failedStageLine, moneyRange, plainReason, readableReason, providerStopLines, scopeLabel, stageLine, readButton } from "./words";
@@ -509,5 +509,18 @@ describe("freeBlockWords", () => {
   it("a code that the page does not know has the server's sentence, or a general one", () => {
     expect(freeBlockWords(b("FREE_LATER_RULE", "New free manga start again on Monday."))).toEqual({ title: "New free manga start again on Monday.", more: [], soft: [] });
     for (const none of [null, "", "  "]) expect(freeBlockWords(b("FREE_LATER_RULE", none)).title).toBe("This manga can't be drawn right now.");
+  });
+});
+
+describe("the line under My shelf", () => {
+  it("counts both rows, and says what to do with a volume", () => {
+    expect(shelfIntro(5, 3)).toBe("5 volumes made by you. 3 saved from the feed. Pick one up to see what you can do with it.");
+    expect(shelfIntro(1, 1)).toBe("1 volume made by you. 1 saved from the feed. Pick one up to see what you can do with it.");
+  });
+  it("names only the row that has something: nobody is told of zero", () => {
+    expect(shelfIntro(5, 0)).toBe("5 volumes made by you. Pick one up to see what you can do with it.");
+    expect(shelfIntro(0, 3)).toBe("3 volumes saved from the feed. Pick one up to see what you can do with it.");
+    expect(shelfIntro(0, 1)).toBe("1 volume saved from the feed. Pick one up to see what you can do with it.");
+    expect(shelfIntro(0, 0)).toBe("");
   });
 });

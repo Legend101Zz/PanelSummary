@@ -5,8 +5,8 @@ import type { CSSProperties, FocusEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFirstPage } from "@/components/CoverArt";
 import { useMedia } from "@/lib/hooks";
-import { Badge, CheckIcon, ClockIcon, CloseIcon, LockIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
-import { authorLine, surname, finishedShort, inkedFraction, pageOneKey, pageOneWanted, spineColour, spineLabel, spineState, spineTitleFit, spineWidth, spineWord, waitsInLine, type ShelfBook, type SpineState } from "./spine";
+import { Badge, BookmarkIcon, CheckIcon, ClockIcon, CloseIcon, LockIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
+import { authorLine, surname, finishedShort, inkedFraction, pageOneKey, pageOneWanted, showsAuthor, spineColour, spineLabel, spineState, spineTitleFit, spineWidth, spineWord, waitsInLine, type ShelfBook, type SpineState } from "./spine";
 import styles from "./volume.module.css";
 
 // the author helpers live in spine.ts (spineLabel needs them, and spine.ts cannot import this file); the pages import them from here
@@ -15,7 +15,7 @@ export { authorLine, surname };
 /** The roving-stop id of the Add a book slot (book ids are 24 hex characters, so it never clashes). */
 export const ADD_STOP = "add";
 
-const TIP_ICON = { finished: CheckIcon, drawing: PencilIcon, stopped: PauseIcon, unreadable: CloseIcon, "not-drawn": NotDrawnIcon } as const;
+const TIP_ICON = { saved: BookmarkIcon, finished: CheckIcon, drawing: PencilIcon, stopped: PauseIcon, unreadable: CloseIcon, "not-drawn": NotDrawnIcon } as const;
 
 const whole = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
 
@@ -27,6 +27,10 @@ function footOf(book: ShelfBook, state: SpineState): { count: number; word: stri
   // finished with pages missing: the drawn count of the planned total, like a drawing or stopped spine
   if (finishedShort(book)) return { count: whole(e?.pages_accepted), word: `of ${whole(e?.page_total)}` };
   switch (state) {
+    case "saved":
+      // what there is to read: all of it, or so many of the planned total
+      if (whole(e?.pages_accepted) < whole(e?.page_total)) return { count: whole(e?.pages_accepted), word: `of ${whole(e?.page_total)}` };
+    // falls through
     case "finished": {
       const total = whole(e?.page_total);
       return { count: total, word: total === 1 ? "page" : "pages" };
@@ -43,9 +47,9 @@ function footOf(book: ShelfBook, state: SpineState): { count: number; word: stri
   }
 }
 
-/** The spine's colour family: a finished or stopped book has its own colour, a drawing one is paper, a book not drawn yet is white. */
+/** The spine's colour family: a saved, finished or stopped book has its own colour, a drawing one is paper, a book not drawn yet is white. */
 function paletteOf(book: ShelfBook, state: SpineState): string {
-  if (state === "finished" || state === "stopped") return spineColour(book.id);
+  if (state === "saved" || state === "finished" || state === "stopped") return spineColour(book.id);
   if (state === "drawing") return "paper";
   if (state === "not-drawn") return "blank";
   return "torn";
@@ -162,7 +166,7 @@ export interface VolumeProps {
 /**
  * One book standing on the shelf (design notes shell-and-shelf.md B4). A button named by spineLabel(); the spine shows its state:
  * finished (its own colour), drawing (paper inked from the bottom, FWOOSH), stopped (the ribbon), couldn't read (torn, "?!"),
- * not drawn (white, dashed, pencil grey). Hover and focus lift it and show the tip word. Width follows the page count; the phone
+ * not drawn (white, dashed, pencil grey), saved from the feed (its own colour, with the maker's name and a bookmark). Hover and focus lift it and show the tip word. Width follows the page count; the phone
  * width comes from CSS (--w-phone), so nothing jumps on load.
  */
 export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
@@ -173,9 +177,10 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
   const pageOne = usePageOneUrl(svg);
   const palette = paletteOf(book, state);
   const foot = footOf(book, state);
-  const author = surname(book.author ?? "");
   // the phone's spine is narrower and its type smaller (the CSS breakpoint of volume.module.css); the title is fitted to what it has
   const phone = useMedia("(max-width: 820px)");
+  const author = showsAuthor(book, phone) ? surname(book.author ?? "") : "";
+  const handle = state === "saved" ? book.owner_handle : null;
   // a thin spine sets it a little smaller (never under 14 px) before it cuts it. The size goes in a custom property that the stylesheet
   // reads from 821 px up only: a phone's first paint (before useMedia has answered) is the phone's own 14 px
   const title = spineTitleFit(book, phone, !!author);
@@ -239,7 +244,7 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
           {state !== "not-drawn" ? (
             <span className={styles.pageBand}>{pageOne ? <img src={pageOne} alt="" /> : null}</span>
           ) : null}
-          <span className={cx(styles.titles, author && styles.withAuthor)}>
+          <span className={cx(styles.titles, author && styles.withAuthor, handle && styles.withHandle)}>
             {/* the full title is in the button's name; the lettering shows what fits, in whole words */}
             <span className={cx(styles.vt, styles.title)} data-part="title" style={{ "--title-size": `${title.size}px` } as CSSProperties}>
               {title.text}
@@ -249,12 +254,18 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
                 {author}
               </span>
             ) : null}
+            {handle ? (
+              <span className={cx(styles.vt, styles.handle)} data-part="handle">
+                @{handle}
+              </span>
+            ) : null}
           </span>
           {foot ? (
             <span className={styles.foot}>
               {book.visibility === "private" ? <LockIcon size={14} className={styles.lock} aria-hidden="true" data-private="" /> : null}
               <span className={styles.count}>{foot.count}</span>
               <span className={styles.footWord}>{foot.word}</span>
+              {state === "saved" ? <BookmarkIcon size={16} /> : null}
             </span>
           ) : null}
         </span>

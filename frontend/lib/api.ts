@@ -516,8 +516,8 @@ export const signInUrl = (next: string) => `${API_URL}/auth/google/start?next=${
 // Books
 // ---------------------------------------------------------------------------
 
-/** "mine": the shelf of the person who asks (a guest gets the public list). "public": every public book. */
-export const listBooks = (scope: "mine" | "public" = "mine") => request<LibraryBook[]>(scope === "mine" ? "/books" : `/books?scope=${scope}`);
+/** "mine": the shelf of the person who asks (a guest gets the public list). "public": every public book. "saved": what they saved from the feed, the newest save first (401 for a guest). */
+export const listBooks = (scope: "mine" | "public" | "saved" = "mine") => request<LibraryBook[]>(scope === "mine" ? "/books" : `/books?scope=${scope}`);
 /** One public manga in the feed. No page art and nothing about the person but the handle. */
 export interface FeedItem {
   book_id: string;

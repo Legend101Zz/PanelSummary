@@ -20,8 +20,9 @@ describe("the API client sends the session", () => {
     await listBooks();
     await listBooks("mine");
     await listBooks("public");
+    await listBooks("saved");
     const urls = fetchMock.mock.calls.map((c) => (c as unknown as [string])[0]);
-    expect(urls).toEqual([`${API_URL}/books`, `${API_URL}/books`, `${API_URL}/books?scope=public`]);
+    expect(urls).toEqual([`${API_URL}/books`, `${API_URL}/books`, `${API_URL}/books?scope=public`, `${API_URL}/books?scope=saved`]);
   });
 
   it("setVisibility posts the choice for one book", async () => {

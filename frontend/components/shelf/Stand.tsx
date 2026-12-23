@@ -3,14 +3,17 @@
 import type { FocusEvent, KeyboardEvent, ReactNode } from "react";
 import { useRef, useState } from "react";
 import { ChapterLabel, cx } from "@/components/ui";
-import { moveOnShelf, rovingStop, stopOnNextLine } from "./shelfKeys";
+import { moveOnShelf, rovingStop, stopOnNextLine, type StopBox } from "./shelfKeys";
 import type { ShelfBook } from "./spine";
 import { NightLamp } from "./Lamp";
 import { ADD_STOP, AddSlot, Volume } from "./Volume";
 import styles from "./stand.module.css";
 
-/** When the plate (the stand's title) shows: always, or only from 821 px, where the page's own heading is not right above it. */
-export type PlateShows = "always" | "wide";
+/**
+ * When the plate (the stand's title) shows: always, or only from 821 px, where the page's own heading is not right above it. "saved": always, and
+ * it is "Saved from the feed", the longest one, so the lamp hangs further along (stand.module.css).
+ */
+export type PlateShows = "always" | "wide" | "saved";
 
 /**
  * The ink-drawn stand (B2): a wall with a dot screen, two wooden uprights, the lamp over it and the lamp's light.
@@ -97,14 +100,24 @@ export function BareShelf({ title }: { title?: string }) {
   );
 }
 
+/** Where a stop stands on the stand, in layout pixels: with no lift and no tilt, and the same for every row. */
+function boxOf(stop: HTMLElement): StopBox {
+  const box = { top: 0, left: 0, width: stop.offsetWidth, height: stop.offsetHeight };
+  for (let el: HTMLElement | null = stop; el && !el.hasAttribute("data-stand"); el = el.offsetParent as HTMLElement | null) {
+    box.top += el.offsetTop;
+    box.left += el.offsetLeft;
+  }
+  return box;
+}
+
 const SHELF_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
 
 /**
  * The shelf of the books you made (B1 to B4): the volumes in one row that wraps onto more planks, then the "Add a book" slot
  * and the bookend. The volumes and the slot are the stops of the arrow keys; one of them is in the tab order. Left, right,
  * Home and End move along the shelf (moveOnShelf); up and down go to the nearest stop on the line above or below
- * (stopOnNextLine, measured on the rendered row). The stop is
- * remembered by book id, so a poll that adds or reorders books keeps it. "Saved from the feed" joins when the feed is on.
+ * (stopOnNextLine, measured on the rendered stand), also onto the stand's other shelf. The stop is
+ * remembered by book id, so a poll that adds or reorders books keeps it. "Saved from the feed" is a shelf of its own under it (SavedRow).
  * plate "wide": the plate shows only at 821 px and up (the public shelf, where the h1 says the same on a phone).
  */
 export function Stand({ plate = "always", ...shelf }: StandBooksProps & { plate?: PlateShows }) {
@@ -122,47 +135,44 @@ export interface StandBooksProps {
   outId?: string | null;
   /** The plate over the shelf; "Made by you" when not given. */
   title?: string;
+  /** The number on the plate, and the id of its heading: the first shelf's unless given. */
+  number?: string;
+  id?: string;
   /** The "Add a book" slot at the end of the row: only for the person who can make. */
   addSlot?: boolean;
 }
 
 /** What stands on the Stand: the plate, the planks and the row of volumes (the shelf screen puts it in its own frame). */
-export function StandBooks({ books, onPick, outId = null, title, addSlot = true }: StandBooksProps) {
+export function StandBooks({ books, onPick, outId = null, title, number, id = "shelf-made", addSlot = true }: StandBooksProps) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [remembered, setRemembered] = useState<string | null>(null);
   const current = rovingStop(addSlot ? [...books.map((b) => b.id), ADD_STOP] : books.map((b) => b.id), remembered);
 
-  const stops = () => Array.from(rowRef.current?.querySelectorAll<HTMLElement>("[data-stop]") ?? []);
+  const stops = (within: Element | null | undefined) => Array.from(within?.querySelectorAll<HTMLElement>("[data-stop]") ?? []);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (!SHELF_KEYS.has(e.key) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    const list = stops();
+    // up and down go to the nearest stop on the line above or below, on either shelf of the stand (measured now: lines change
+    // with the width); left, right, Home and End move along this shelf
+    const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
+    const list = stops(vertical ? rowRef.current?.closest("[data-stand]") : rowRef.current);
     const index = list.indexOf(e.target as HTMLElement);
     if (index < 0) return;
-    // up and down go to the nearest stop on the line above or below (measured now: lines change with the width); left,
-    // right, Home and End move along the shelf
-    const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
-    const next = vertical
-      ? stopOnNextLine(
-          list.map((el) => ({ top: el.offsetTop, left: el.offsetLeft, width: el.offsetWidth, height: el.offsetHeight })),
-          index,
-          e.key === "ArrowUp" ? "up" : "down",
-        )
-      : moveOnShelf(index, e.key, 1, list.length);
+    const next = vertical ? stopOnNextLine(list.map(boxOf), index, e.key === "ArrowUp" ? "up" : "down") : moveOnShelf(index, e.key, 1, list.length);
     if (next === null) return;
     e.preventDefault();
-    setRemembered(list[next].dataset.stop ?? null);
+    // the shelf it stands on remembers it (onFocus)
     list[next].focus();
   }
 
   function onFocus(e: FocusEvent<HTMLDivElement>) {
-    const id = (e.target as HTMLElement).dataset?.stop;
-    if (id && id !== current) setRemembered(id);
+    const stop = (e.target as HTMLElement).dataset?.stop;
+    if (stop && stop !== current) setRemembered(stop);
   }
 
   return (
-    <section aria-labelledby="shelf-made" className={styles.section}>
-      <ShelfLabel id="shelf-made" title={title} />
+    <section aria-labelledby={id} className={styles.section}>
+      <ShelfLabel id={id} title={title} number={number} />
       <div className={styles.shelf}>
         <div aria-hidden="true" className={styles.planks} />
         <div aria-hidden="true" className={cx(styles.plank, styles.lastPlank)} />
@@ -172,7 +182,7 @@ export function StandBooks({ books, onPick, outId = null, title, addSlot = true 
           ))}
           <span className={styles.end}>
             {addSlot ? <AddSlot tabIndex={current === ADD_STOP ? 0 : -1} /> : null}
-            <span aria-hidden="true" className={styles.bookend} />
+            <span aria-hidden="true" className={cx(styles.bookend, id === "shelf-saved" && styles.lastEnd)} />
           </span>
           {/* "Room for more" invites adding a book: only the person who can add one sees it */}
           {addSlot ? (

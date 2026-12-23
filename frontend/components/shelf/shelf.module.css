@@ -1,4 +1,4 @@
-/* The shelf at / (design notes shell-and-shelf.md B1, B11, B12). The stand and the volumes are in stand.module.css and
+/* The shelf at /shelf (design notes shell-and-shelf.md B1, B11, B12). The stand and the volumes are in stand.module.css and
    volume.module.css. Desktop values first, the phone values (820 px and below) in the media queries. */
 
 /* ---- the full shelf: the stand on the left, the title column on the right (B1) ----
@@ -40,8 +40,6 @@
 .publicH1 { white-space: nowrap; }
 .publicHead { flex-basis: 420px; }
 .intro { margin: 0; font-size: 18px; line-height: 1.45; }
-/* the member's line (making opens soon): unlike .intro it stays on a phone */
-.soonLine { margin: 0; font-size: 18px; line-height: 1.45; }
 .limitsLine { margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); }
 /* Plain, not orange: on the full shelf nothing is the one main action. */
 .head .addButton { min-height: 56px; padding: 0 24px; font-size: 18px; }
@@ -144,10 +142,8 @@
 @media (min-width: 1100px) and (max-width: 1280px) {
   .standCol { --stand-chrome: 171px; }
 }
-/* a member's public title column holds one line more than a guest's ("opens soon") */
 @media (min-width: 821px) and (max-width: 1280px) {
   .publicCols > .standCol { --stand-chrome: 109px; }
-  .publicCols:has(.soonLine) > .standCol { --stand-chrome: 142px; }
 }
 /* the first-run page: its words wrap onto more lines on the narrower widths. Each range starts at its width and the next one
    takes over, with no max-width, so no window width (a fractional one under browser zoom included) falls between two. */
@@ -165,7 +161,6 @@
 }
 @media (min-width: 1281px) and (max-width: 1363px) {
   .publicCols > .standCol { --stand-chrome: 260px; }
-  .publicCols:has(.soonLine) > .standCol { --stand-chrome: 304px; }
 }
 /* the public shelf's title column is wider (420 px): up to 1363 px it takes the top line on its own, as the others do to 1280 */
 @media (min-width: 1281px) and (max-width: 1363px) {
@@ -186,7 +181,6 @@
   .head .intro,
   .head .keys,
   .head .introSk { display: none; }
-  .head .soonLine { order: 3; flex: 1 1 100%; font-size: 16px; padding-bottom: 10px; }
   .head .limitsLine { order: 3; flex: 1 1 100%; padding-bottom: 10px; }
   .head .limitsSk { order: 3; flex: 1 1 100%; height: 46.4px; margin-bottom: 10px; }
   /* a guest's and a member's public shelf has no limits line on a phone (just the title): its skeleton keeps only a stub of it, so the first plank

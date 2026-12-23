@@ -288,10 +288,21 @@ export function limitsSentence(limits: LimitValues = FALLBACK_LIMITS): string {
   return `A PDF with selectable text, in English, up to ${limits.max_pdf_size_mb} MB, ${limits.max_pdf_pages} PDF pages and ${limits.max_source_words.toLocaleString("en-US")} words.`;
 }
 
-/** The line under "My shelf" (B3Shelf). "N saved from the feed." joins it when the feed is on. */
-export function shelfIntro(volumes: number): string {
-  return `${plural(volumes, "volume")} made by you. Pick one up to see what you can do with it.`;
+/** The line under "My shelf" (B3Shelf): what stands on it, in the order of its rows. Empty for a shelf with nothing on it. */
+export function shelfIntro(made: number, saved: number): string {
+  if (made + saved === 0) return "";
+  const count = made === 0 ? `${plural(saved, "volume")} saved from the feed.` : `${plural(made, "volume")} made by you.${saved > 0 ? ` ${saved} saved from the feed.` : ""}`;
+  return `${count} Pick one up to see what you can do with it.`;
 }
+/** The shelf's second row: the manga of others that a person saved. */
+export const SAVED_ROW = {
+  /** Its plate, and the badge and the last words of a volume picked up from it. */
+  title: "Saved from the feed",
+  empty: "Save a manga from the feed and it stands here.",
+  failed: "Your saved manga could not be loaded.",
+  remove: "Remove from my shelf",
+  removing: "Removing",
+} as const;
 export const SHELF_LOAD_ERROR = "The shelf could not be loaded.";
 /** The empty shelf (B2ShelfEmpty): the slot, the heading and the line; the phone keeps the first sentence. */
 export const EMPTY_SHELF_HEADING = "Your first volume goes here";
