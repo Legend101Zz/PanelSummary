@@ -33,10 +33,10 @@ function answerFor(body, saved) {
   throw new Error(`no saved answer for a request with the tools ${[...tools].join(", ") || "(none)"}`);
 }
 
-/** The good answer, as the list of its frames: [event, data]. */
-export function framesOf(body, { tool, answer }, bytes, piece = PIECE_OF_ANSWER) {
+/** The good answer, as the list of its frames: [event, data]. `rewrite` may change the text of the tool's arguments. */
+export function framesOf(body, { tool, answer, rewrite = (text) => text }, bytes, piece = PIECE_OF_ANSWER) {
   const usage = { input_tokens: Math.round(bytes / 4), output_tokens: 0, cache_read_input_tokens: 0 };
-  const text = JSON.stringify({ candidate_json: JSON.stringify(answer) });
+  const text = rewrite(JSON.stringify({ candidate_json: JSON.stringify(answer) }));
   const pieces = Array.from({ length: Math.ceil(text.length / piece) }, (_, i) => text.slice(i * piece, (i + 1) * piece));
   return [
     ["message_start", { message: { id: "msg_fake", type: "message", role: "assistant", model: body.model, content: [], usage } }],

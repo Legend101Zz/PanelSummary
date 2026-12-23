@@ -14,7 +14,7 @@ public. Every fact here comes from `ci.yml` and `live-journey.yml` at the commit
 | Manual | `workflow_dispatch` (works only after the file is on the default branch, see below) |
 
 A new push to the same pull request or branch cancels the run that is still going. Every job has
-a 20-minute timeout, `own-key proof` one of 10 minutes.
+a 20-minute timeout, `own-key proof` one of 15 minutes.
 
 | Job | What it runs |
 |---|---|

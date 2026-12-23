@@ -23,7 +23,7 @@ import { drawOneManga, WAYS } from "./person.mjs";
 import { clearUp, freePorts, inFolder, interrupt, interrupted, openFolder, otherRuns, problems, runTool, setLastTask, start, stop, until } from "./processes.mjs";
 import { look, NAMES, places, plants, printHits, printTable, readGuards } from "./report.mjs";
 import { areTheSame, whatIsLeft } from "./same.mjs";
-import { stopAt, STORIES } from "./stories.mjs";
+import { inThePage, stopAt, STORIES } from "./stories.mjs";
 import { recordWire } from "./wire.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -250,8 +250,7 @@ async function prove(story) {
 const repeatsTheKey = ({ goal }) => {
   if (goal !== "page 2") return undefined;
   if (!ownKey) return () => refusal(400, "invalid_request_error", `invalid request: ${userKey} cannot be used here`);
-  const inThePage = (next) => ({ ...next, answer: { ...next.answer, purpose: `${next.answer.purpose} ${userKey}` } });
-  return (good, { body, next, bytes }) => ({ frames: framesOf(body, inThePage(next), bytes, 1e9) }); // in one frame
+  return (good, { body, next, bytes }) => ({ frames: framesOf(body, inThePage(next, userKey), bytes, 1e9) }); // in one frame
 };
 
 /** Several runs of this script, two at a time, each with one more pair of arguments. `isRight` looks at the exit code, the output and the message of each. */

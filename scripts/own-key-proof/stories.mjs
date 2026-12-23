@@ -17,6 +17,13 @@ const thinks = (...texts) => ({ frames }) => ({ frames: [...frames.slice(0, 2), 
 const inFrames = (change) => ({ frames }) => ({ frames: frames.map(([event, data]) => [event, change(structuredClone(data)) ?? data]) });
 const inHeaders = (key) => ({ "x-request-id": key, "x-api-key": key, authorization: `Bearer ${key}`, "www-authenticate": `Bearer realm="${key}"`, "set-cookie": `key=${key}`, "retry-after": key });
 
+/** The saved page with one more text in it, which the worker keeps when the tab lets it through. */
+export const inThePage = (next, text) => ({ ...next, answer: { ...next.answer, purpose: `${next.answer.purpose} ${text}` } });
+/** Each letter as \u005cu0061. Our side reads a tool's arguments twice: the first time that makes \u0061 of it, and the second time an a. */
+const escapedTwice = (key) => [...key].map((letter) => `\\u005cu${letter.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+/** Our worker drops a frame of this kind, and joins the ones before and after it. */
+const DROPPED = ["content_block_delta", { index: 1, delta: { type: "summary_delta", partial_json: "and more" } }];
+
 /** The ways in which a provider can send a key back in its answer: a name, and how the good answer changes. */
 const echoes = (key) => [
   ["one word of the thinking", thinks(`Your key is ${key}.`)],
@@ -25,6 +32,8 @@ const echoes = (key) => [
   ["base64", thinks(Buffer.from(`Bearer ${key}`).toString("base64"))],
   ["hex", thinks(Buffer.from(key).toString("hex"))],
   ["the arguments of a tool", ({ frames }, { body, next, bytes }) => ({ frames: framesOf(body, { ...next, answer: { note: key, ...next.answer } }, bytes) })],
+  ["the arguments of a tool, each letter escaped twice", (good, { body, next, bytes }) => ({ frames: framesOf(body, { ...inThePage(next, "THE-KEY"), rewrite: (text) => text.replace("THE-KEY", escapedTwice(key)) }, bytes) })],
+  ["the arguments of a tool, with frames between the pieces that our worker drops", (good, { body, next, bytes }) => ({ frames: framesOf(body, inThePage(next, key), bytes, 5).flatMap((frame) => (frame[1].delta?.partial_json ? [frame, DROPPED] : [frame])) })],
   ["the id of a block", inFrames((data) => data.content_block?.id && { ...data, content_block: { ...data.content_block, id: `toolu_${key}` } })],
   ["the name of a tool", inFrames((data) => data.content_block?.name && { ...data, content_block: { ...data.content_block, name: key } })],
   ["the name of a usage field", inFrames((data) => data.message && { ...data, message: { ...data.message, usage: { ...data.message.usage, [key]: 1 } } })],
@@ -71,7 +80,7 @@ export const STORIES = {
     };
     return {
       what: "the provider sends the key back",
-      ...stopAt("page 8", echo),
+      ...stopAt("page 10", echo),
       stops: [["OWN_KEY_UNAVAILABLE", "MiniMax did not answer."]],
       check: () => waiting.length > 0 && `not sent back in: ${waiting.map(([name]) => name).join(", ")}`,
     };

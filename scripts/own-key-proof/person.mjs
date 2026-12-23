@@ -41,7 +41,8 @@ async function sayTheWordOnSockets(servers, word) {
 
 /**
  * The person's browser. It is a process of its own that is none of our servers, so it has nowhere to write, and what it
- * prints is read here and goes into no file. Its requests for MiniMax go to the fake provider.
+ * prints is read here and goes into no file. Its requests for MiniMax go to the fake provider. It has no file for the notes of
+ * its guard either: the guard prints what it refuses, and nothing else may be printed there. So each such line is a problem.
  */
 function openBrowser(servers, provider, { person, session, key, blind }) {
   const flags = ["--import", pathToFileURL(path.join(HERE, "local-only.mjs")).href, "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON"]; // Node's advice for the site's package.json
@@ -53,6 +54,10 @@ function openBrowser(servers, provider, { person, session, key, blind }) {
   }, { talks: true });
   const events = [];
   createInterface({ input: child.stdout }).on("line", (line) => events.push(JSON.parse(line)));
+  createInterface({ input: child.stderr }).on("line", (line) => {
+    const problem = `the tab: ${line.replaceAll(key, "(the user's key)")}`;
+    if (line && !problems.includes(problem)) problems.push(problem);
+  });
   const tell = (line) => child.stdin.write(`${JSON.stringify(line)}\n`);
   const isNow = (state) => until(`the tab to be ${state}`, 60, () => events.findLast((event) => event.state)?.state === state);
   return {

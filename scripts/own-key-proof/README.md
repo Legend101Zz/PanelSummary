@@ -59,13 +59,16 @@ prints goes into no file, and it has no folder to write in. Two things are not a
 and the origin to the socket itself, which a browser does. And its `fetch` is wrapped, because the one of Node can forget
 that a call was stopped, and a browser's does not.
 
+The tab has a guard as well (see below). It has no file for notes, so it prints what it refuses, and each line that the tab prints
+as an error makes the run fail.
+
 It is not the whole site: the field for the key and the browser's own storage have tests in `frontend/`.
 
 ## The stories
 
 | `--story` | What goes wrong | How it must end |
 |---|---|---|
-| `echoes` | The provider sends the key back in 17 ways: in headers, errors, the model's words, whole and in pieces, in base64 and hex, in a tool's arguments, in ids and names | One stop, "MiniMax did not answer." After "Keep drawing" the pages go on |
+| `echoes` | The provider sends the key back in 19 ways: in headers, errors, the model's words, whole and in pieces, in base64 and hex, in ids and names, and in a tool's arguments, also escaped twice and with frames between the pieces that our worker drops | One stop, "MiniMax did not answer." After "Keep drawing" the pages go on |
 | `refusals` | The provider refuses calls with 401, 402 and 429, and says the key each time | Four stops, each with its own words |
 | `away` | The tab is closed in the middle of a page | "Paused while you were away." After "Keep drawing" the manga is complete |
 | `stop` | The person presses Stop in the middle of a page, and the runner is held, as if it were dead | The server alone refuses the next call with 404, the call at the provider ends, and later the manga is cancelled |

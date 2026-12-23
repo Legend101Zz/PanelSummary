@@ -39,19 +39,19 @@ function cleanEnvironment() {
 
 /**
  * Starts one process in a group of its own, in an empty folder (so no .env file is near), with its output in a log. With
- * `talks` it has no log: this process writes to its input and reads its output.
+ * `talks` it has no log: this process writes to its input and reads all that it prints.
  */
 export function start(name, command, args, env = {}, { talks = false } = {}) {
   if (over && name !== lastTask?.name) throw new Error("the run is over");
   const log = talks ? undefined : openSync(inFolder("logs", `${name}.log`), "a");
   const all = { ...cleanEnvironment(), ...env };
   if (SERVERS.includes(name)) writeFileSync(inFolder(`environment-${name}.json`), JSON.stringify({ command: [command, ...args], environment: all }, null, 1));
-  const child = spawn(command, args, { cwd: inFolder("cwd"), env: all, detached: true, stdio: talks ? ["pipe", "pipe", "inherit"] : ["ignore", log, log] });
+  const child = spawn(command, args, { cwd: inFolder("cwd"), env: all, detached: true, stdio: talks ? "pipe" : ["ignore", log, log] });
   if (!talks) closeSync(log);
   const entry = { name, child, stopping: false };
   entry.ended = new Promise((done) => {
     child.once("error", (error) => done(`could not start: ${error.message}`));
-    child.once("exit", (code, signal) => done(signal ?? code));
+    child.once(talks ? "close" : "exit", (code, signal) => done(signal ?? code)); // "close": all that it printed is read too
   }).then((how) => {
     entry.how = how;
     if (!child.pid) return how;

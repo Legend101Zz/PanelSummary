@@ -28,7 +28,7 @@ import path from "node:path";
 import v8 from "node:v8";
 import workerThreads from "node:worker_threads";
 
-const { appendFileSync } = fs; // as it is now, for the guard's own files
+const { appendFileSync, writeSync } = fs; // as they are now, for the guard's own lines
 const { PROOF_FOLDER, PROOF_MAY_REACH, PROOF_GOALS_MAY_REACH = "", PROOF_PROVIDER, PROOF_GUARD_LOG, PROOF_WORD } = process.env;
 const PROVIDER = "https://api.minimax.io";
 const LOCAL = new Set(["127.0.0.1", "localhost", "::1"]);
@@ -50,7 +50,7 @@ function note(kind, what, more) {
 }
 function refuse(what) {
   note("refused", what);
-  if (!tested) console.error(`own-key proof: REFUSED ${what}`);
+  if (!tested) writeSync(2, `own-key proof: REFUSED ${what}\n`); // at once, and not through a console that the program can change
   throw Object.assign(new Error(`own-key proof: ${what} is not allowed here`), { code: "PROOF_REFUSED" });
 }
 
