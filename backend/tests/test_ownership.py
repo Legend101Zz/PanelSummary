@@ -736,8 +736,8 @@ def test_the_shelf_list_hides_what_the_reduced_views_hide(monkeypatch, tmp_path)
                 assert shown["error"] is None, (who, scope)
                 assert latest["status"] == "failed" and latest["page_total"] == 2 and latest["pages_accepted"] == 2, (who, scope)  # the shape stays
                 # nothing of the reduced edition view's money, policy, error text or timings is on the shelf
-                assert set(latest) == {"id", "status", "page_total", "pages_accepted", "pages_failed", "provider_stop", "go_on"}, (who, scope)
-                assert latest["go_on"] is None, (who, scope)
+                assert set(latest) == {"id", "status", "page_total", "pages_accepted", "pages_failed", "provider_stop", "go_on", "go_on_lanes"}, (who, scope)
+                assert latest["go_on"] is None and latest["go_on_lanes"] is None, (who, scope)
                 assert not {"totals", "policy", "timings", "events", "draw_estimate_usd"} & set(shown), (who, scope)
                 assert "0.42" not in str(shown) and "the key was refused" not in str(shown) and "the drawing broke" not in str(shown), (who, scope)
 

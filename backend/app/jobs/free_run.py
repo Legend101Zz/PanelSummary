@@ -24,6 +24,7 @@ from bson import ObjectId
 
 from app.documents import MEMBER_LANES, GenerationJob, User, utcnow
 from app.free_pages import count_page, pages_left, refusal, settle, spend, spent_on, utc_day
+from app.jobs.own_key_run import from_a_browser
 from app.jobs.runner import JobCancelled, ProviderStop, taken_by_another
 from app.preflight import free_plan_pages, high_cost
 from app.settings import get_settings
@@ -33,20 +34,20 @@ FREE_STOPS = ("FREE_PAGES_OUT", "FREE_DAY_CAP")
 
 
 class FreeRun:
-    def __init__(self, job: GenerationJob, user: User, words: int):
-        self.edition_id = str(job.edition_id)
+    def __init__(self, job: GenerationJob, user: User, words: int, part_before: Optional[str]):
+        self.edition_id, self.part_before = str(job.edition_id), part_before
         self.user = user  # as loaded when the run began: after a deletion only its Google id leads to the count
         self.words = words
 
     @classmethod
-    async def of(cls, job: GenerationJob, units: list[dict[str, Any]]) -> Optional["FreeRun"]:
+    async def of(cls, job: GenerationJob, units: list[dict[str, Any]], part_before: Optional[str] = None) -> Optional["FreeRun"]:
         """None for a job of another lane. ``units`` are the parts of the text that the run reads."""
         if job.lane != "free":
             return None
         user = await User.get(job.started_by) if ObjectId.is_valid(job.started_by or "") else None
         if user is None:  # the account was deleted: nobody's pages could be counted
             raise JobCancelled()
-        return cls(job, user, sum(len(unit["text"].split()) for unit in units))
+        return cls(job, user, sum(len(unit["text"].split()) for unit in units), part_before)
 
     # --- pages ---
 
@@ -72,7 +73,12 @@ class FreeRun:
 
     async def before_call(self, stage: str, page: Optional[int] = None) -> None:
         """Raises ``ProviderStop`` when nothing may be sent. The day is read each time: other calls are on their way,
-        and a run can go on into the next day. A page to draw (``page``) has a ticket, so only the day is asked."""
+        and a run can go on into the next day. A page to draw (``page``) has a ticket, so only the day is asked.
+
+        A manga with an answer from the person's own browser is refused at the start. A runner that had lost such a run can
+        have written one after that: what this call holds was read before now, so it is seen here."""
+        if await from_a_browser(of=self.edition_id, after=self.part_before):
+            raise RuntimeError("the call would hold an answer to the person's own key")
         if page is None and not await self.left():
             raise self.stop("FREE_PAGES_OUT", stage)
         if await spent_on(utc_day(utcnow())) >= get_settings().free_daily_usd:

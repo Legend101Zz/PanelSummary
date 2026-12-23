@@ -29,6 +29,7 @@ from app.documents import (
 )
 from app.free_pages import Refusal
 from app.jobs.generate import PROVIDER_CODES
+from app.jobs.own_key_run import from_a_browser
 from app.lanes import queue_ahead
 from app.pairs import PAIRS
 from app.preflight import check_limits, draw_cost_range, high_cost
@@ -76,14 +77,26 @@ class GenerateBody(StartBody):
     continue_from: Optional[str] = None
 
 
-def _who_pays(body: Optional[StartBody], user: User, was: Optional[Edition] = None) -> tuple[Lane, Optional[str]]:
+async def _ways_on(edition: Edition, user: User) -> tuple[Lane, bool]:
+    """The lane that this person goes on in when nothing is said of it, and whether the site's key may draw this manga.
+
+    It may not when a member's own browser has answered something of it: the notes and the plan are in every later request.
+    A try with an own key that came to nothing changes nothing: the manga goes on as before it. One that has only had such
+    tries stays with the own key until its person says otherwise."""
+    ours = access.lane_for(user)
+    theirs = await from_a_browser(of=str(edition.id), after=edition.continues_edition_id)
+    may_be_ours = ours == "owner" or not theirs
+    with_theirs = edition.lane == "own_key" and (theirs or await starts.only_on_an_own_key(edition))
+    return ("own_key" if with_theirs or not may_be_ours else ours), may_be_ours
+
+
+async def _who_pays(body: Optional[StartBody], user: User, was: Optional[Edition] = None) -> tuple[Lane, Optional[str]]:
     """The lane of a start, and the pair of one on the person's own key. ``was``: the edition that is gone on with.
 
-    A start on an own key that cannot be is refused, and never becomes one on the site's. What a member's own browser has
-    answered (its notes and its plan are in every later request) is not drawn on with the site's key either."""
+    A start on an own key that cannot be is refused, and never becomes one on the site's."""
     lane, pair = (body.lane, body.pair) if body is not None else (None, None)
-    theirs = was is not None and was.lane == "own_key"
-    if lane is None and theirs:
+    usual, may_be_ours = await _ways_on(was, user) if was is not None else (None, True)
+    if lane is None and usual == "own_key":
         lane, pair = "own_key", pair or was.pair
     if lane == "own_key":
         if not access.can_use_own_key(user):
@@ -96,7 +109,7 @@ def _who_pays(body: Optional[StartBody], user: User, was: Optional[Edition] = No
     ours = access.lane_for(user)
     if lane not in (None, ours):
         raise HTTPException(status_code=422, detail="This lane is not open to you.")
-    if theirs and ours == "free":
+    if not may_be_ours:
         raise HTTPException(status_code=422, detail="This manga is drawn with your own key, so it goes on with your own key.")
     return ours, None
 
@@ -105,11 +118,11 @@ def policy_snapshot(review_plan: bool = False, pair: Optional[str] = None) -> di
     """The generation policy recorded on a new edition: per-goal model, thinking and retry thinking (D13).
 
     ``review_plan`` records whether the edition stops after the plan to wait for approval (D24). ``pair`` is the model of
-    a run on a person's own key: it draws all three stages.
+    a run on a person's own key: it draws all three stages. That it is here says that the edition began with one.
     """
     return {
         **get_settings().policy_fields(),
-        **(PAIRS[pair].policy if pair else {}),
+        **({**PAIRS[pair].policy, "pair": pair} if pair else {}),
         "review_plan": review_plan,
         "harness": "apps/agent-worker (Pi sealed session) -> MiniMax",
         "image_models": "none",
@@ -124,6 +137,8 @@ async def _reload(edition: Edition) -> Edition:
     return fresh
 
 
+# A member's next part, when the notes that it would begin with came from their own browser.
+PART_ON_AN_OWN_KEY = "The part before was drawn with your own key, so this one needs your own key too."
 # What a member reads of a free run that stopped. The provider's codes and words are about the site's account with it.
 FREE_NOT_WORKING = "FREE_NOT_WORKING"
 # The fields of a receipt that a member gets. A new one is hidden until it is put here. Not ``stop_reason``: it says
@@ -253,9 +268,12 @@ async def go_on_view(
     pays, for a member who may edit a free edition that is not at work, and for whoever drew one with a key of their own.
     The order and the amounts are those of ``starts.start_again``. It decides nothing. ``standing()`` reads the person's
     facts, so that a shelf reads them once."""
-    own_key = edition.lane == "own_key"
-    if not access.owns(book, user) or edition.status in ACTIVE or not (own_key or (edition.lane == "free" and not access.is_site_owner(user))):
+    if not access.owns(book, user) or edition.status in ACTIVE or edition.lane not in MEMBER_LANES:
         return None
+    lane, _ = await _ways_on(edition, user)
+    if lane == "owner":
+        return None
+    own_key = lane == "own_key"
     if not access.can_make(user):
         return {"can_start": False, "code": None, "message": None, "resets_at": None}
     if own_key and not access.can_use_own_key(user):
@@ -275,6 +293,20 @@ async def go_on_view(
         "message": no.message if no else None,
         "resets_at": no.resets_at.isoformat() if no and no.resets_at else None,
     }
+
+
+async def go_on_lanes(edition: Edition, book: LibraryBook, user: User) -> Optional[list[Lane]]:
+    """The lanes in which this person may go on with an edition that is not at work, first the one that is meant when
+    nothing is said. None: they may not edit it."""
+    if not access.owns(book, user) or edition.status in ACTIVE:
+        return None
+    if not access.can_make(user):
+        return []
+    usual, may_be_ours = await _ways_on(edition, user)
+    lanes = [access.lane_for(user)] if may_be_ours else []
+    if access.can_use_own_key(user):
+        lanes.insert(0 if usual == "own_key" else 1, "own_key")
+    return lanes
 
 
 def standing_of(user: User) -> Callable[[], Awaitable[free_pages.Standing]]:
@@ -374,7 +406,8 @@ async def generate(book_id: str, body: Optional[GenerateBody] = None, user: Opti
     understanding of the earlier edition as a prior, so the cast, the places and the looks stay the same. The
     answer is 422, with a plain reason, when the scope is missing, the earlier edition is not finished, or the
     scope overlaps a scope that the earlier edition or the parts before it drew (an overlap is a source unit
-    in both scopes). It is 409 when the book has a newer edition than the one to continue: only the newest can be
+    in both scopes), or when a member's own key made the notes of the earlier part and this one would be free: they go
+    into its first request. It is 409 when the book has a newer edition than the one to continue: only the newest can be
     continued. The size limits (D19) apply to the new scope. Without ``continue_from`` nothing changes.
     """
     book = await access.book_for_write(book_id, user)
@@ -382,7 +415,7 @@ async def generate(book_id: str, body: Optional[GenerateBody] = None, user: Opti
     if book.status != "parsed":
         raise HTTPException(status_code=409, detail="The book is not parsed yet")
     body = body or GenerateBody()
-    lane, pair = _who_pays(body, user)
+    lane, pair = await _who_pays(body, user)
     running = await starts.running(book_id)
     if running is not None:
         return _started_view(running, site_owner=access.is_site_owner(user))
@@ -427,6 +460,8 @@ async def generate(book_id: str, body: Optional[GenerateBody] = None, user: Opti
             raise HTTPException(status_code=409, detail=str(error)) from error
         except ContinuationError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
+        if lane == "free" and await from_a_browser(after=str(earlier.id)):
+            raise HTTPException(status_code=422, detail=PART_ON_AN_OWN_KEY)
         edition.continues_edition_id = str(earlier.id)
         edition.first_page_number = first_page
         edition.understanding_version = prior.version
@@ -440,8 +475,14 @@ async def book_parts(book_id: str, user: Optional[User] = Depends(current_user))
     book = await access.book_for_read(book_id, user)
     source = await BookSource.find_one(BookSource.book_id == book_id)
     if source is None:
-        return {"book_id": book_id, "parts": [], "remaining": [], "can_continue": False, "continue_from": None}
-    return await parts_view(book_id, book.page_count, source.sections, source.units)
+        return {"book_id": book_id, "parts": [], "remaining": [], "can_continue": False, "continue_from": None, "needs_own_key": False}
+    view = await parts_view(book_id, book.page_count, source.sections, source.units)
+    # Told to the one who could draw the next part. Whoever may not use an own key is not offered it at all.
+    a_member = user is not None and access.can_start_run(book, user) and not access.is_site_owner(user)
+    needs = a_member and view["can_continue"] and await from_a_browser(after=view["continue_from"])
+    if needs and not access.can_use_own_key(user):
+        view |= {"can_continue": False, "continue_from": None}
+    return view | {"needs_own_key": needs}
 
 
 @router.get("/books/{book_id}/editions")
@@ -463,6 +504,7 @@ async def get_edition(edition_id: str, user: Optional[User] = Depends(current_us
     view["job"] = None if job is None else _job_dict(job, full=full, site_owner=site_owner)
     view["queue"] = await _queue(job) if full else None
     view["go_on"] = await go_on_view(edition, book, user, standing_of(user)) if user is not None else None
+    view["go_on_lanes"] = await go_on_lanes(edition, book, user) if user is not None else None
     view["pages"] = [
         {
             "page_number": p.page_number,
@@ -593,7 +635,7 @@ async def _go_on(
     *,
     stopped: Callable[[], Awaitable[str]] = _stopped_meanwhile,
 ) -> starts.Started:
-    lane, pair = _who_pays(body, user, edition)
+    lane, pair = await _who_pays(body, user, edition)
     start = starts.start_again(edition, book, user, lane, message, pair=pair, before=before, put_back=put_back)
     return await _through_the_door(start, "Edition not found", stopped)
 

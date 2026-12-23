@@ -259,7 +259,8 @@ class _Start:
         raise _TakenOver()
 
     async def _claim_person(self) -> None:
-        if self.was is not None:
+        # The first free run of a manga that began on an own key is a start of the day like any other.
+        if self.was is not None and not await only_on_an_own_key(self.edition):
             # An approval is a part of the run that made the plan: an edition waits for one only until its plan has it.
             if self.was["status"] != "awaiting_plan_review":
                 await take_again(self.user, self.now)
@@ -392,6 +393,19 @@ async def start_new(
         return await start.carry_out("Waiting for the generator", cost)
 
 
+async def only_on_an_own_key(edition: Edition) -> bool:
+    """Whether it began on a key of the person's own and has had no run on the site's since."""
+    ours = {"kind": "generate", "edition_id": str(edition.id), "lane": {"$ne": "own_key"}}
+    return bool(edition.policy.get("pair")) and not await GenerationJob.get_motor_collection().count_documents(ours, limit=1)
+
+
+def _read_again(before: Edition, now: Edition) -> Edition:
+    """The edition as it is now, for a press that goes on asking. Its lane was chosen by the one that was read."""
+    if now.lane != before.lane:
+        raise Stopped()
+    return now
+
+
 async def start_again(
     edition: Edition,
     book: LibraryBook,
@@ -415,7 +429,7 @@ async def start_again(
             now = await _as_it_is(edition)
             if now.edition.job_id == edition.job_id or now.edition.status in OPEN_EDITION_STATUSES:
                 return now
-            edition = now.edition  # the start that it was read in was refused and undone: this press asks for itself
+            edition = _read_again(edition, now.edition)  # the start that it was read in was refused and undone: this press asks for itself
             continue
         await _check_person(book, user, lane)
         start = _Start(edition, book, user, lane, pair)
@@ -433,7 +447,7 @@ async def start_again(
             if now.edition.status in OPEN_EDITION_STATUSES:
                 return now
             raise Stopped() if await _is_there(book.id) else RowGone()
-        edition = now.edition  # the press that was first was refused and put it back: this one asks for itself
+        edition = _read_again(edition, now.edition)  # the press that was first was refused and put it back: this one asks for itself
 
 
 # --- the way back: Stop ---

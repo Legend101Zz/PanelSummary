@@ -486,6 +486,14 @@ async def _recompute_totals(edition_id: str) -> dict[str, Any]:
     return totals
 
 
+def _step_texts(kind: str, for_a_member: bool) -> tuple[str, str, str]:
+    """A stage in the events of the job: used again, at work, and one try of it."""
+    if for_a_member:
+        step = _STEPS_FOR_A_MEMBER[kind]
+        return f"{step}: done before", step, f"{step}: attempt"
+    return f"Reusing the accepted {kind}", f"MiniMax is working on the {kind}", f"The {kind} attempt"
+
+
 async def _artifact_stage(
     ctx: JobContext,
     edition: Edition,
@@ -498,9 +506,10 @@ async def _artifact_stage(
     retry_thinking: str,
     extract,
 ) -> EditionArtifact:
+    done_before, at_work, one_try = _step_texts(kind, ctx.for_a_member)
     existing = await EditionArtifact.find_one(EditionArtifact.edition_id == str(edition.id), EditionArtifact.kind == kind)
     if existing is not None:
-        await ctx.event(kind, f"{_STEPS_FOR_A_MEMBER[kind]}: done before" if ctx.for_a_member else f"Reusing the accepted {kind}")
+        await ctx.event(kind, done_before)
         return existing
     last_error = "unknown error"
     previous = await Edition.get(_oid(str(edition.id)))
@@ -510,8 +519,7 @@ async def _artifact_stage(
     for attempt in range(1, 3):
         # a stage refused by the provider before is called again under a new run id (resume)
         run_id = _run_id(ctx, edition, f"{kind}-a{attempt}{cut}", before)
-        step = _STEPS_FOR_A_MEMBER[kind] if ctx.for_a_member else f"MiniMax is working on the {kind}"
-        await ctx.event(kind, f"{step} (attempt {attempt})")
+        await ctx.event(kind, f"{at_work} (attempt {attempt})")
         attempt_thinking = thinking if attempt == 1 else retry_thinking
         outcome = await _call(ctx, goal_type, run_id, payload, model=model, thinking=attempt_thinking)
         receipt = await _count_call(ctx, edition, goal_type, run_id, outcome)
@@ -539,9 +547,11 @@ async def _artifact_stage(
         if refused is not None:  # no second attempt against a dead quota or a bad key
             await ctx.event(kind, str(refused))
             raise await _the_end_of(ctx, refused)
-        tried = f"{_STEPS_FOR_A_MEMBER[kind]}: attempt {attempt}" if ctx.for_a_member else f"The {kind} attempt {attempt}"
-        await ctx.event(kind, f"{tried} failed: {last_error[:300]}")
-    raise RuntimeError(f"{kind} failed after 2 attempts: {(outcome.error or {}).get('code') if ctx.for_a_member else last_error}")
+        await ctx.event(kind, f"{one_try} {attempt} failed: {last_error[:300]}")
+    code = (outcome.error or {}).get("code")
+    if ctx.own is not None and code in _ABOUT_THE_WORK:  # the person has paid for both, and it was no fault of ours
+        raise await _the_end_of(ctx, ctx.own.stop(UNUSABLE, kind))
+    raise RuntimeError(f"{kind} failed after 2 attempts: {code if ctx.for_a_member else last_error}")
 
 
 async def _record_policy(edition: Edition, settings: Any) -> dict[str, Any]:
@@ -585,10 +595,12 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     # 1. Book understanding (whole text, one MiniMax session).
     await _set_edition(edition, status="understanding", error=None)
     book_payload = _book_payload(book, source, edition.scope)
-    ctx.free = await FreeRun.of(job, book_payload["units"])
+    ctx.free = await FreeRun.of(job, book_payload["units"], edition.continues_edition_id)
     ctx.own = await OwnKeyRun.of(job, edition, book_payload["units"], len(book_payload["sections"]))
     if ctx.own is not None:  # one model draws all three stages, whatever the edition began with
         policy = policy | ctx.own.pair.policy
+    elif policy.get("pair"):  # it began on an own key, and nothing came of that: the site's key draws with its own models
+        policy = policy | {name: value for name, value in settings.policy_fields().items() if name.endswith("_model")}
     understanding_input: dict[str, Any] = {"book": book_payload}
     if edition.continues_edition_id:
         # Continue with the next section (D38): the understanding that the earlier part produced goes in as
