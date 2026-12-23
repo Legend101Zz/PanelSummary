@@ -250,7 +250,7 @@ async function checkFit(page, tag, size, { sheet = false } = {}) {
 }
 
 // ---------------------------------------------------------------------------- a finger
-async function finger(page, from, to, { steps = 8, ms = 12, hold = 0 } = {}) {
+async function finger(page, from, to, { steps = 20, ms = 16, hold = 0 } = {}) {
   const cdp = await page.context().newCDPSession(page);
   const at = (k) => [{ x: from[0] + ((to[0] - from[0]) * k) / steps, y: from[1] + ((to[1] - from[1]) * k) / steps }];
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
@@ -360,6 +360,7 @@ await part("low", async () => {
     await page.screenshot({ path: `${OUT}low-${sz}.png` });
     await page.keyboard.press("ArrowDown");
     await settled(page, 1);
+    await sleep(400); // the slide
     const out = await page.evaluate(() => {
       const box = document.querySelector("[data-fill]:not([inert])") ?? document.querySelector('main [data-slot="1"] > *');
       const room = box.getBoundingClientRect();
@@ -376,6 +377,20 @@ await part("low", async () => {
       return bad;
     });
     check(!out.length, `low, ${sz}: all of the end can be reached (${out.join(", ") || "nothing is cut"})`);
+    if (!WEBKIT && size[1] < 380) {
+      // a mouse: a notch of the wheel scrolls the end to its last button first, and at its top the next one goes back to the manga
+      const end = () => page.evaluate(() => document.querySelector("[data-fill]:not([inert])")?.scrollTop ?? null);
+      await page.mouse.move(size[0] / 2, size[1] / 2);
+      await page.mouse.wheel(0, 100);
+      await sleep(500);
+      const down = [await end(), (await look(page)).slot];
+      await page.mouse.wheel(0, -100);
+      await sleep(500);
+      const up = [await end(), (await look(page)).slot];
+      await page.mouse.wheel(0, -100);
+      const back = await settled(page, 0);
+      check(down[0] > 0 && down[1] === 1 && up[0] === 0 && up[1] === 1 && back.slot === 0, `low, ${sz}: the wheel scrolls the end first, then the list (${down[0]} px down, ${up[0]} px back, slot ${back.slot})`);
+    }
     await s.end(`low, ${sz}`);
   }
 });
@@ -443,9 +458,13 @@ await part("hand", async () => {
         window.most = 0;
         box.onscroll = () => (window.most = Math.max(window.most, box.scrollTop));
       });
-      for (const [x, y] of points.slice(1)) {
-        await sleep(14);
-        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] });
+      // in small steps, like a finger: over steps of 100 px and more Chrome guesses the way ahead, too far, and the list is past a card at the lift
+      for (let k = 1; k < points.length; k++) {
+        for (const part of [0.25, 0.5, 0.75, 1]) {
+          const [x, y] = [0, 1].map((n) => points[k - 1][n] + (points[k][n] - points[k - 1][n]) * part);
+          await sleep(14);
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] });
+        }
       }
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       await sleep(100);
