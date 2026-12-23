@@ -14,12 +14,13 @@ a private "launch_t5*" database on another local port. Anything else is refused,
 (`target_allowed`). The two addresses are listed in full, never matched by a pattern: `insert` wipes the
 database it is given.
 
-A book may carry `pdf_extra` (a short text added after the end of its PDF, so the file's hash is new). Every book belongs to Sample Owner (`owner_id`, the id below); a book document may say `"visibility": "private"`, else it is
-public. A database seeded before accounts has the old unique index on `pdf_hash` alone: `insert` drops it (the server
+A book may carry `pdf_extra` (a short text added after the end of its PDF, so the file's hash is new). A book belongs to Sample Owner, or to the sample person whose id
+its document gives as `owner_id`; it may say `"visibility": "private"`, else it is public. Three more parts, for a member's free pages: `people` ({"writer":
+{"free_pages_used": 6, "welcomed": false}}), `started_today` (["writer"]: their free start of this UTC day is used) and `spent_today` ({edition id: US dollars}, the money of
+all free runs of this UTC day). A new UTC day ends what the last two say, as on the real site. A database seeded before accounts has the old unique index on `pdf_hash` alone: `insert` drops it (the server
 makes the (owner, hash) index when it starts).
 
-Besides the books, `insert` writes three signed-in people (Sample Owner, Sample Reader and Sample Writer, who owns no
-book) with a session each, and the three cookie tokens go to `.dev/fixture-sessions.json` at the repository root (mode 600, git-ignored), for
+Besides the books, `insert` writes three signed-in people (Sample Owner, Sample Reader and Sample Writer) with a session each, and the three cookie tokens go to `.dev/fixture-sessions.json` at the repository root (mode 600, git-ignored), for
 the look scripts (scripts/look/session.mjs). The people and sessions are built from the backend's own code
 (`app.sessions`, `app.dev_session`), so the server can load them. A reseed keeps the three people and their sessions (same ids, same tokens: the tokens in
 the file are reused when it holds all three, else fresh ones are made and the file is written), so a browser that is signed in
@@ -47,8 +48,10 @@ SESSIONS_FILE = REPO / ".dev" / "fixture-sessions.json"
 # The fixture stack is always local http, so its session cookie has the plain name that the dev tool also
 # writes for local http (never the __Host- name that a secure server uses).
 FIXTURE_COOKIE = "ps_session"
-SAMPLE_OWNER_ID = "5a3b00000000000000000001"  # Sample Owner: `people_and_sessions` gives them this id
 PEOPLE = ("owner", "member", "writer")  # the sample people of app.dev_session, in the order of their ids
+SAMPLE_IDS = {who: f"5a3b00000000000000000{index:03d}" for index, who in enumerate(PEOPLE, start=1)}  # stable, so a reseed keeps the same people
+SAMPLE_OWNER_ID = SAMPLE_IDS["owner"]
+PERSON_MAY_SAY = ("free_pages_used", "welcomed")  # what a seed may set of a sample person
 COLLECTIONS = [
     "library_books",
     "book_sources",
@@ -56,6 +59,12 @@ COLLECTIONS = [
     "edition_artifacts",
     "edition_pages",
     "generation_jobs",
+    # what a removed book, a deleted account and a member's free manga leave: a journey can be walked again after a seed
+    "book_understandings",
+    "kept_books",
+    "free_pages_records",
+    "free_starts",
+    "free_spend_days",
 ]
 # `users` and `sessions` are not wiped: the three sample people and their sessions are upserted, strangers are removed (see `insert`).
 
@@ -128,9 +137,9 @@ def people_and_sessions(now: datetime, tokens: dict[str, str] | None = None):
 
     given = tokens
     users, sessions, tokens = [], [], {}
-    for index, who in enumerate(PEOPLE, start=1):
+    for who in PEOPLE:
         sample = SAMPLE_PEOPLE[who]
-        user_id = ObjectId(f"5a3b00000000000000000{index:03d}")  # stable, so a reseed keeps the same people
+        user_id = ObjectId(SAMPLE_IDS[who])
         users.append(
             {
                 "_id": user_id,
@@ -194,6 +203,29 @@ def target_allowed(url: str, name: str) -> bool:
     return bare != FIXTURE_URLS[0] and bare != SHARED_TEST_URL
 
 
+def payload_problem(payload: dict) -> str | None:
+    """What a payload may not say, in one line, or None. Asked before anything is wiped."""
+    people = payload.get("people", {})
+    if unknown := {*people, *payload.get("started_today", [])} - set(PEOPLE):
+        return f"unknown sample people: {', '.join(sorted(unknown))}"
+    if fields := {field for says in people.values() for field in says} - set(PERSON_MAY_SAY):
+        return f"a seed sets only {' and '.join(PERSON_MAY_SAY)} of a person, not {', '.join(sorted(fields))}"
+    owners = {book["doc"].get("owner_id", SAMPLE_OWNER_ID) for book in payload["books"]}
+    return None if owners <= set(SAMPLE_IDS.values()) else "a book belongs to one of the three sample people"
+
+
+def free_rows(payload: dict, now: datetime) -> dict[str, list[dict]]:
+    """What the server counts of this UTC day (backend/app/free_pages.py), by collection: starts used and money spent."""
+    from app.free_pages import next_reset, utc_day  # noqa: PLC0415 — needs the backend on the path
+
+    day, ends = utc_day(now), next_reset(now) + timedelta(days=1)
+    runs = {edition: {"estimate": float(usd), "spent": float(usd), "open": False} for edition, usd in payload.get("spent_today", {}).items()}
+    return {
+        "free_starts": [{"_id": f"{SAMPLE_IDS[who]}:{day}", "count": 1, "again": 0, "expires_at": ends} for who in payload.get("started_today", [])],
+        "free_spend_days": [{"_id": day, "runs": runs}] if runs else [],
+    }
+
+
 def insert(payload: dict) -> None:
     from bson import ObjectId
     from pymongo import MongoClient
@@ -206,6 +238,9 @@ def insert(payload: dict) -> None:
             f"refusing to seed {url}/{name}: only {FIXTURE_DB} on {' or '.join(FIXTURE_URLS)} "
             "or a private launch_t5* database is allowed"
         )
+
+    if problem := payload_problem(payload):
+        raise SystemExit(f"refusing to seed: {problem}")
 
     storage = Path(payload["storage_dir"]).resolve()
     pdf_dir = storage / "pdfs"
@@ -236,8 +271,9 @@ def insert(payload: dict) -> None:
         target = pdf_dir / f"{pdf_hash}.pdf"
         if not target.exists():
             target.write_bytes(raw)
-        # every book is Sample Owner's (their id is fixed); a document may ask to be private, the rest are public
-        book["doc"].update({"pdf_hash": pdf_hash, "pdf_path": str(target), "owner_id": SAMPLE_OWNER_ID})
+        book["doc"].update({"pdf_hash": pdf_hash, "pdf_path": str(target)})
+        # Sample Owner's and public, unless the document says something else
+        book["doc"].setdefault("owner_id", SAMPLE_OWNER_ID)
         book["doc"].setdefault("visibility", "public")
 
     def put(collection: str, doc: dict) -> None:
@@ -259,6 +295,11 @@ def insert(payload: dict) -> None:
     # kept (the tokens in the file are reused when it holds all three) is never missing, not even for a moment.
     kept = reusable_tokens(SESSIONS_FILE) if name == FIXTURE_DB else None  # a private launch_t5* database has no token file
     users, sessions, tokens = people_and_sessions(now, kept)
+    for who, row in zip(PEOPLE, users):
+        row.update(payload.get("people", {}).get(who, {}))
+    for collection, rows in free_rows(payload, now).items():
+        for row in rows:
+            db[collection].insert_one(row)
     db["users"].delete_many({"_id": {"$nin": [row["_id"] for row in users]}})
     db["sessions"].delete_many({"_id": {"$nin": [row["_id"] for row in sessions]}})
     for row in users:

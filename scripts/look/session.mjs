@@ -3,7 +3,7 @@
 //   import { signInAs } from "./session.mjs";
 //   await signInAs(context, "owner");   // Sample Owner (can draw manga)
 //   await signInAs(context, "member");  // Sample Reader (can read)
-//   await signInAs(context, "writer");  // Sample Writer (a second member; owns no book in the seed)
+//   await signInAs(context, "writer");  // Sample Writer (a second member; owns books in the seed's free- states only)
 //   await signInAs(context, "guest");   // signed out: every cookie of the context is cleared
 //
 // The tokens come from .dev/fixture-sessions.json at the repository root, which the fixture seed writes
