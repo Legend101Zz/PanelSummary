@@ -5,7 +5,7 @@ export interface Pair {
   readonly provider: "MiniMax";
   readonly label: "MiniMax M3.1 Flash";
   readonly model: "MiniMax-M3.1-Flash-Preview";
-  /** The full address. The Content Security Policy allows its host. */
+  /** The full address. The Content Security Policy allows this one and no other of its host. */
   readonly url: "https://api.minimax.io/anthropic/v1/messages";
   /** The header that carries the key. MiniMax takes this one from a web page; it refuses x-api-key and Anthropic's own headers there. */
   auth(key: string): Record<string, string>;
