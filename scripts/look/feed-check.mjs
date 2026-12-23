@@ -136,7 +136,7 @@ async function open(size, server, { path = "/feed", theme = "light", reduced = f
     if (url.pathname === "/feed") {
       await sleep(server.feedDelay ?? 0);
       if (server.hold) await server.hold;
-      if (server.fail) return say({ detail: "broken" }, 500);
+      if (server.fail) return say({ detail: "broken" }, server.fail === true ? 500 : server.fail);
       const { items, per = 8 } = server;
       const start = url.searchParams.get("start");
       const from = url.searchParams.has("cursor") ? Number(url.searchParams.get("cursor")) : Math.max(0, items.findIndex((i) => i?.book_id === start));
@@ -767,6 +767,38 @@ await part("states", async () => {
     now = await drawn(s.page, 2);
     check(now.title === "Manga number 2", `states: and Try again goes on from there (${now.title})`);
     await s.end("states, empty answers");
+  }
+  // opened anew from a later card, as the tab Feed and Back do: the list is empty until the answer comes, and what stands there is the first slot
+  for (const [what, size, from, inside] of [["card 4 on a phone", PHONE, 4], ["card 4 with the focus in it", DESKTOP, 4, true], ["card 1 on a phone", PHONE, 1]]) {
+    const server = { items: fifty.slice(0, 8) };
+    const s = await open(size, server);
+    const { page } = s;
+    const anew = async () => {
+      await drawn(page);
+      for (let i = 0; i < from; i++) await page.keyboard.press("ArrowDown").then(() => sleep(40));
+      await stands(page, from);
+      if (inside) await page.locator(`[data-slot="${from}"] a`).first().focus();
+      await page.evaluate(() => window.next.router.push("/feed"));
+    };
+    server.feedDelay = 2500;
+    await anew();
+    await sleep(1000);
+    const waits = await page.evaluate(() => {
+      const sheet = document.querySelector('main[aria-busy=true] [data-slot="0"] [class*="sheet"]')?.getBoundingClientRect();
+      return sheet ? Math.round(sheet.height) : 0;
+    });
+    check(waits > 200, `states: opened anew from ${what}, slow answer: the loading view is there (${waits ? `a sheet of ${waits} px` : "nothing is on the screen"})`);
+    let now = await drawn(page, 0);
+    check(now.slot === 0 && now.live && now.title === "Manga number 0", `states: and then the first manga (${now.title})`);
+    Object.assign(server, { feedDelay: 0, fail: 503 });
+    await anew();
+    now = await until(page, (x) => x.title === "The feed could not be loaded.", 4000);
+    check(now?.title === "The feed could not be loaded." && now.live, `states: opened anew from ${what}, answer 503: it says so (${now?.title ?? "nothing is on the screen"})`);
+    server.fail = false;
+    const pressed = await button(page, "Try again").click({ timeout: 3000 }).then(() => true, () => false);
+    now = pressed ? await drawn(page, 0) : null;
+    check(now?.title === "Manga number 0" && now.live, `states: and Try again brings the feed (${now?.title ?? "there is no such button"})`);
+    await s.end(`states, anew from ${what}`);
   }
   for (const [who, me, ways] of [
     ["a guest while making is open", GUEST, ["Make your own manga"]],

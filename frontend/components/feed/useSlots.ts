@@ -25,6 +25,7 @@ export function useSlots(list: RefObject<HTMLElement | null>, count: number, cur
   // ---- tell which one is on the screen
   useEffect(() => {
     const box = list.current!;
+    if (!count) at.current = 0; // the feed was opened anew: its list is empty until the answer comes
     const seenBy = new IntersectionObserver((entries) => entries.some((e) => e.intersectionRatio >= 0.6) && show(at.current), { root: box, threshold: 0.6 });
     box.querySelectorAll("[data-slot]").forEach((slot) => seenBy.observe(slot));
     return () => seenBy.disconnect();
@@ -72,6 +73,7 @@ export function useSlots(list: RefObject<HTMLElement | null>, count: number, cur
       if (moving) restSoon();
     };
     const onTouch = (e: TouchEvent) => {
+      if (e.touches.length === e.changedTouches.length) fingers.clear(); // the first finger: one whose lift was never told is not there any more
       for (const touch of e.changedTouches) fingers.add(touch.identifier);
       // on the very thing that was touched: a turned page takes it out of the list, and then nothing else hears of the finger that lifts from it
       for (const type of ["touchend", "touchcancel"]) e.composedPath()[0].addEventListener(type, onLift as (e: Event) => void);
