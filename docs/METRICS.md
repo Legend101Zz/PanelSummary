@@ -119,8 +119,8 @@ the prompts are the ones of before. The numbers below are about the app.
 
 | | Step 2 (2026-12-22) | Step 3 (2026-12-24) | Source |
 |---|---|---|---|
-| Backend tests | 649 | 2,247 | Step 2: CI on `695b25d` (647 passed, 2 skipped). Step 3: counted with `pytest --collect-only`. CI runs them on the pull request. |
-| Frontend tests | 1,619 in 83 files | 3,238 in 150 files | Step 2: the same CI run. Step 3: counted with `vitest list`. |
+| Backend tests | 649 | 2,272 | Step 2: CI on `695b25d` (647 passed, 2 skipped). Step 3: counted with `pytest --collect-only`. CI runs them on the pull request. |
+| Frontend tests | 1,619 in 83 files | 3,283 in 152 files | Step 2: the same CI run. Step 3: counted with `vitest list`. |
 | Agent worker, agent runtime | not counted | 331 and 143 | `vitest list` |
 | Checks in a real browser | not counted as one number | 11,054 in 30 groups after the first part (3a). Since then the largest groups alone: `press` 4,046, `settings` 2,356 (with the check of the key), `shelf` 1,466, `account` 1,209, `answers` 954, `csp` 653. Seven of them failed the first time: one page of `press` came too slowly and passed again; four of `settings` and two of `answers` were scripts that were behind the site, and are repaired | `scripts/look/`, each group's own last line |
 | A key that must not leak | — | the own-key proof: 10 min 34 s on a Mac, 7 min 2 s on GitHub (its limit is 15) | `scripts/own-key-proof/`, CI job `own-key proof` |
