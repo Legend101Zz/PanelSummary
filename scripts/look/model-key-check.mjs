@@ -57,7 +57,7 @@ const W = {
   removed: "The key is gone from this browser.",
   stayed: "If you saved a key in this browser, it could not be removed.",
   stayedNext: "To be sure, delete the key at MiniMax.",
-  left: "Own keys are switched off right now. Your key is still in this browser.",
+  left: "You can't use your own key right now. Your key is still in this browser.",
   notRemoved: "The key could not be removed. Try again. To be sure, delete the key at MiniMax.",
 };
 

@@ -102,7 +102,7 @@ describe("removing it", () => {
     (s.props(RemoveKey)!.onRemove as () => void)();
     await s.settle();
   };
-  const SAYS = "Own keys are switched off right now. Your key is still in this browser.";
+  const SAYS = "You can't use your own key right now. Your key is still in this browser.";
 
   it("one sentence and the button; then it is gone, and the sentence with it", async () => {
     const s = open();

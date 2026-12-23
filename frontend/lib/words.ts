@@ -1306,7 +1306,7 @@ export const KEY_STAYED = {
 } as const;
 
 /** Settings, for a person who may not use a key of their own now (own keys are off, or making is closed) and still has one in this browser. */
-export const OWN_KEYS_OFF = "Own keys are switched off right now. Your key is still in this browser.";
+export const OWN_KEYS_OFF = "You can't use your own key right now. Your key is still in this browser.";
 
 export const ownKeyWords = (provider: string) =>
   ({
