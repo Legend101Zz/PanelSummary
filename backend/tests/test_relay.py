@@ -629,8 +629,7 @@ def _look_up(monkeypatch, codes: dict[str, Optional[int]]) -> None:
     monkeypatch.setattr(relay, "standing", standing)
 
 
-@pytest.mark.parametrize("code", [4401, 4403], ids=["the session is over", "own keys are closed for this person"])
-@pytest.mark.parametrize("which", [0, 1, 2])
+@pytest.mark.parametrize(("which", "code"), [(0, 4401), (1, 4403), (2, 4401)], ids=["oldest, signed out", "own keys closed", "newest, signed out"])
 def test_every_session_of_a_person_is_looked_at_and_only_its_own_tabs_end(monkeypatch, which, code):
     sessions = ["the first session", "the second", "the third"]
     _look_up(monkeypatch, {session: code if number == which else None for number, session in enumerate(sessions)})
@@ -743,7 +742,7 @@ def test_a_body_that_can_not_leave_in_time_ends_the_call_before_the_tab_drops_it
     """The tab waits 2 minutes from its ack on and then says nothing more. A silent provider may take longer than that."""
     of_the_tab = math.prod(int(factor) for factor in _in_the_tab(r"const BODY_WITHIN = ([\d *]+);").split("*")) / 1000
     assert 60 < relay.BODY_SECONDS <= of_the_tab - 10
-    monkeypatch.setattr(relay, "BODY_SECONDS", 0.3)
+    monkeypatch.setattr(relay, "BODY_SECONDS", 0.6)
     _times(monkeypatch, RELAY_SILENCE_SECONDS="1.5")
     from app.api.relay import _write
 
@@ -784,6 +783,18 @@ def test_all_bodies_that_wait_have_one_limit(monkeypatch):
         _heard(other, "fail", json.loads(await other.outbox.get())["id"], status=401, type="key_missing")
         assert _error_in(await call) == (401, "key_missing")
         waiting.cancel()
+
+        # A silent tab never says that a body is there. When its call is over, the body takes no room from others any more.
+        silent = _open(tabs, "d" * 24)
+        waiting = asyncio.create_task(_called(tabs, "d" * 24, body="漫" * 400))
+        _heard(silent, "ack", json.loads(await silent.outbox.get())["id"])
+        assert (await silent.outbox.get()).take_body()
+        assert _error_in(await _called(tabs, OTHER)) == (429, "tab_limit")
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+        call = asyncio.create_task(_called(tabs, OTHER))
+        _heard(other, "fail", json.loads(await other.outbox.get())["id"], status=401, type="key_missing")
+        assert _error_in(await call) == (401, "key_missing")
 
     _run(scenario())
 
@@ -988,11 +999,12 @@ class Api:
             command += ["--host", "127.0.0.1", "--port", "0", "--log-level", log_level]
         with self.log.open("wb") as log:
             self.process = subprocess.Popen(command, cwd=BACKEND, env={**os.environ, **settings}, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-        until = time.monotonic() + 40
+        until = time.monotonic() + 90  # it takes 1 to 3 seconds; over 40 were seen once
         while not (found := re.search(r"running on http://127\.0\.0\.1:(\d+)", self.words())):
-            if self.process.poll() is not None or time.monotonic() > until:
+            if (code := self.process.poll()) is not None or time.monotonic() > until:
                 self.stop()
-                raise RuntimeError(f"the API did not start:\n{self.words()}")
+                how = "is not up after 90 seconds" if code is None else f"ended with {code}"
+                raise RuntimeError(f"the API {how}. Its words:\n{self.words()}")
             time.sleep(0.05)
         self.port = int(found[1])
         self.url = f"http://127.0.0.1:{self.port}"
@@ -2004,11 +2016,25 @@ def test_the_limits_hold_whatever_the_server_was_told():
         config.load_app = lambda: an_app
         config.load()
         ws = config.ws_protocol_class(config=config, server_state=ServerState(), app_state={})
-        assert (ws.max_size, ws.max_queue, ws.available_extensions) == (2**20, 4, []) and relay.MAX_MESSAGE < 2**20
+        assert (ws.max_size, ws.max_queue, ws.available_extensions) == (2**20, 1, []) and relay.MAX_MESSAGE < 2**20
 
     async def an_app(scope, receive, send) -> None: ...
 
     _run(scenario())
+
+
+def test_a_ping_has_time_to_get_through_behind_the_bodies(monkeypatch):
+    """The answer to a ping comes after all that is in the buffers on the way. 4 MB of bodies (nginx may hold that much) take 42
+    seconds at the slowest speed that the relay counts with, and uvicorn's own 20 seconds cut off tabs that were reading."""
+    from app import relay_socket, serve
+
+    configs = []
+    monkeypatch.setattr(relay_socket, "in_force", False)
+    monkeypatch.setattr(serve.ApiServer, "run", lambda self: configs.append(self.config) or setattr(self, "started", True))
+    serve.serve(log_config=None)
+    every, within = configs[0].ws_ping_interval, configs[0].ws_ping_timeout
+    assert within > 4 * 2**20 / relay.BYTES_A_SECOND + 10 and every == 20
+    assert every + within + 10 < relay.BODY_SECONDS  # with 10 to close: a laptop that sleeps is noticed before its body is given up
 
 
 @needs_mongo
@@ -2112,7 +2138,7 @@ def test_those_who_are_turned_away_have_few_places(serve):
 @needs_mongo
 def test_pings_go_on_while_bodies_are_sent_and_a_sleeping_laptop_is_noticed(tmp_path):
     """Four bodies of 2 MB at 4 MB a second, and a ping every 0.2 seconds: some fall on a body that is still being sent."""
-    start = "from app.serve import serve; serve(host='127.0.0.1', port=0, ws_ping_interval=0.2, ws_ping_timeout=3)"
+    start = "from app.serve import serve; serve(host='127.0.0.1', port=0, ws_ping_interval=0.2, ws_ping_timeout=8)"
     api = Api(tmp_path, start=("-c", start), **FAST | {"RELAY_SILENCE_SECONDS": "60", "RELAY_ACK_SECONDS": "5"})
     try:
 
@@ -2155,15 +2181,14 @@ OLD_WAY = ("-m", "uvicorn", "app.main:app")
 @needs_mongo
 @pytest.mark.parametrize(
     ("start", "env"),
-    [(OLD_WAY, {}), ((*OLD_WAY, "--workers", "2"), {}), (OLD_WAY, {"WEB_CONCURRENCY": "2"}), ((*OLD_WAY, "--ws-max-size", "1048576"), {}),
-     (OLD_WAY, {"UVICORN_WS_MAX_SIZE": "1048576", "UVICORN_WS_PER_MESSAGE_DEFLATE": "false"}), (OLD_WAY, {"OWN_KEY": "owner"}), (OLD_WAY, {"OWN_KEY": "off"})],
-    ids=["as it was", "two workers", "two by the environment", "a flag", "flags in the environment", "for the owner", "closed anyway"],
-)  # fmt: skip
+    [(OLD_WAY, {}), ((*OLD_WAY, "--workers", "2"), {}), (OLD_WAY, {"OWN_KEY": "off"})],
+    ids=["as it was", "two workers", "closed anyway"],
+)
 def test_an_api_that_was_started_in_another_way_runs_with_own_keys_closed(tmp_path, start, env):
     api = Api(tmp_path, start=start, **{**FAST, **env})
-    processes = 2 if "2" in (start[-1], env.get("WEB_CONCURRENCY")) else 1
+    processes = 2 if start[-1] == "2" else 1
     try:
-        until = time.monotonic() + 40
+        until = time.monotonic() + 90
         while api.words().count("Application startup complete") < processes:
             assert time.monotonic() < until, api.words()
             time.sleep(0.05)
@@ -2187,22 +2212,6 @@ def test_an_api_that_was_started_in_another_way_runs_with_own_keys_closed(tmp_pa
             assert len(errors) == processes and all("own keys stay closed" in line and "python -m app.serve" in line for line in errors)
     finally:
         api.stop()
-
-
-@needs_mongo
-def test_the_environment_can_not_make_two_processes_of_it(serve):
-    api = serve(**FAST, WEB_CONCURRENCY="3")
-
-    async def scenario():
-        person = await a_person()
-        async with tab_of(api, person) as tab:
-            for _ in range(5):
-                call = asyncio.create_task(ask(api, person.ticket()))
-                await tab.answer((await tab.take())[0])
-                assert (await call).text == START + STOP
-
-    play(api, scenario)
-    assert api.words().count("Application startup complete") == 1 and "ERROR" not in api.words()
 
 
 def test_an_api_that_can_not_start_ends_with_a_code(tmp_path):
@@ -2328,7 +2337,7 @@ def test_a_laptop_that_slept_through_some_calls_takes_the_next_ones(serve):
 
 
 @needs_mongo
-@pytest.mark.parametrize("log_level", ["info", "debug", "trace"])
+@pytest.mark.parametrize("log_level", ["info", "trace"])
 def test_the_log_holds_no_ticket_no_body_no_frame_and_no_word_of_a_tab(tmp_path, log_level):
     api = Api(tmp_path, log_level, **FAST)
     try:

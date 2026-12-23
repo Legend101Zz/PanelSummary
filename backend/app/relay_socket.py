@@ -16,7 +16,7 @@ from websockets.exceptions import ProtocolError
 from websockets.legacy.framing import Frame
 
 LONGEST_MESSAGE = 2**20  # bytes; app/relay.py takes a little less, and says so with a code
-WAITING_MESSAGES = 4  # that the app has not read yet: behind them nothing more is read from the connection
+WAITING_MESSAGES = 1  # that the app has not read yet: behind it nothing more is read from the connection
 SMALL_FRAMES, WITHIN_SECONDS = 100, 20  # a browser sends one pong in 20 seconds, and hardly ever a tiny piece of a message
 TINY = 1000  # bytes
 

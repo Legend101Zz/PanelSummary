@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 NO_SESSION, NOT_ALLOWED = 4401, 4403
 
 CALLS_PER_TAB = 6  # as many as the tab takes at once
-SOCKETS_PER_PERSON = 10  # a few open pages, and those of a laptop that slept, which take up to 50 seconds to go
+SOCKETS_PER_PERSON = 10  # a few open pages, and those of a laptop that slept, which take about 90 seconds to go
 SOCKETS_IN_ALL = 300  # well under the 1,024 open files that a service has by default
 TURNED_AWAY_AT_ONCE = 50  # sockets that are being closed because their person may not have one
 
@@ -375,8 +375,8 @@ class Tabs:
         self._stopping = True
 
     def _bodies(self) -> int:
-        """The bytes of all bodies that may not have reached their tabs yet."""
-        return sum(sum(tab.on_the_way.values()) for tabs in self._tabs.values() for tab in tabs)
+        """The bytes of all bodies that may not have reached their tabs yet, as long as somebody waits for the call."""
+        return sum(size for tabs in self._tabs.values() for tab in tabs for id_, size in tab.on_the_way.items() if id_ in tab.calls)
 
     @contextlib.contextmanager
     def place(self, user_id: str) -> Iterator[bool]:

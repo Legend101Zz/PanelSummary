@@ -1,8 +1,8 @@
 """Starts the API: ``python -m app.serve --host 127.0.0.1 --port 8000``.
 
-It is uvicorn with three things that its command line can't be told, or that would be forgotten there: the limits for sockets
-(app/relay_socket.py), one process whatever the environment says (uvicorn's Server starts no second one), since the open tabs are
-in its memory, and a word to the calls that wait when the API stops.
+It is uvicorn with things that its command line can't be told, or that would be forgotten there: the limits for sockets
+(app/relay_socket.py), more time for the answer to a ping, one process whatever the environment says (uvicorn's Server starts no
+second one), since the open tabs are in its memory, and a word to the calls that wait when the API stops.
 """
 
 from __future__ import annotations
@@ -18,6 +18,9 @@ from app import relay_socket
 from app.relay import tabs
 
 NOT_STARTED = 3  # what uvicorn's own command ends with then
+# For the answer to a ping, which waits behind the bodies in all buffers on the way: 4 MB of them (nginx may hold that much) take
+# 40 seconds at 100 KB a second, and uvicorn's 20 seconds cut living tabs off. A laptop that sleeps is noticed after about 90.
+PING_TIMEOUT = 60
 
 
 class ApiServer(uvicorn.Server):
@@ -26,8 +29,8 @@ class ApiServer(uvicorn.Server):
         await super().shutdown(sockets)
 
 
-def serve(app: str = "app.main:app", **settings: Any) -> None:
-    server = ApiServer(uvicorn.Config(app, **settings, ws=relay_socket.RelaySocket))
+def serve(app: str = "app.main:app", ws_ping_timeout: float = PING_TIMEOUT, **settings: Any) -> None:
+    server = ApiServer(uvicorn.Config(app, ws_ping_timeout=ws_ping_timeout, **settings, ws=relay_socket.RelaySocket))
     relay_socket.in_force = True
     try:
         server.run()
