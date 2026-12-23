@@ -259,7 +259,8 @@ function Line({ text, handle }: { text: string; handle: string | null }) {
  */
 export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, onUnsaved }: PickedVolumeProps) {
   const router = useRouter();
-  const freeLimit = useMe().free?.limit ?? null;
+  const me = useMe();
+  const freeLimit = me.free?.limit ?? null;
   const titleId = useId();
   const authorId = useId();
   const lineId = useId();
@@ -547,7 +548,9 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
       if (!saved) onUnsaved?.(book.id);
       else if (mountedRef.current) {
         setBusy(false);
-        setError(SAVE.told[end]);
+        // the session has ended: the app asks who is here, and the shelf becomes the one of a guest
+        if (end === "signedOut") void me.refresh();
+        else setError(SAVE.told[end]);
       }
     });
   }

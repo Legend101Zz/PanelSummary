@@ -282,9 +282,9 @@ describe("the two rows of a shelf", () => {
 
 describe("Remove from my shelf on a picked-up volume", () => {
   const spineEl = { isConnected: true, closest: () => null, querySelector: () => null } as unknown as HTMLElement;
-  const pickedUp = () => {
+  const pickedUp = (who: Partial<MeState> = {}) => {
     const onUnsaved = vi.fn();
-    const s = stage(PickedVolume, { book: JUST as unknown as ShelfBook, spineEl, onClose: () => undefined, onUnsaved }, [[MeContext, me()]]);
+    const s = stage(PickedVolume, { book: JUST as unknown as ShelfBook, spineEl, onClose: () => undefined, onUnsaved }, [[MeContext, me(who)]]);
     const key = () => s.all(Button).find((b) => /shelf|Removing/.test(String(b.props.children)))!;
     const press = async () => {
       (key().props.onClick as () => void)();
@@ -326,6 +326,16 @@ describe("Remove from my shelf on a picked-up volume", () => {
     server.save = async () => Promise.reject(new ApiError("gone", 0));
     await press();
     expect(said()).toEqual(["We could not tell if this worked. Try again."]);
+    expect(onUnsaved).not.toHaveBeenCalled();
+  });
+  it("signed out in the meantime: the app asks who is here, and no words are said", async () => {
+    let asked = 0;
+    const { key, press, onUnsaved, said } = pickedUp({ refresh: async () => void asked++ });
+    server.save = async () => Promise.reject(new ApiError("Sign in first.", 401));
+    await press();
+    expect(asked).toBe(1);
+    expect(said()).toEqual([]);
+    expect(key().props.loading).toBeFalsy();
     expect(onUnsaved).not.toHaveBeenCalled();
   });
   it("its line sets the maker's name in bold, its badge says where it is from, and Resume's room is not kept", () => {

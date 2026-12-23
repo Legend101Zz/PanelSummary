@@ -99,8 +99,8 @@ describe("FIN of somebody else's manga", () => {
       await s.next();
       const fin = stage(Fin, s.fin()!, [[MeContext, ME]]);
       const ways = fin.all(Button).map((b) => b.props as { href?: string; prefetch?: false });
-      expect(ways.map((w) => w.href)).toEqual([mine ? "/books/b1" : "/feed?book=b1&after=1", "/"]);
-      // the shelf too: nothing else in the reader leads there, so its request would say that somebody is at the end
+      expect(ways.map((w) => w.href)).toEqual(mine ? ["/books/b1", "/shelf"] : ["/feed?book=b1&after=1", "/feed?book=b1"]);
+      // the way back too: nothing else in the reader leads there, so its request would say that somebody is at the end
       expect(ways.map((w) => w.prefetch)).toEqual([false, false]);
     }
   });
