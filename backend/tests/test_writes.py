@@ -71,11 +71,10 @@ def test_the_check_for_whole_document_writes_sees_them_and_nothing_else():
 
 
 def test_no_route_or_job_saves_a_whole_document():
-    """``save()`` is an upsert, and ``replace()`` and ``save_changes()`` write a row somebody may have deleted.
-    (``app/samples.py`` is outside: it writes only the site owner's own sample.)"""
+    """``save()`` is an upsert, and ``replace()`` and ``save_changes()`` write a row somebody may have deleted."""
     calls = [
         f"{path.relative_to(APP)}:{line}"
-        for path in sorted([*(APP / "api").glob("*.py"), *(APP / "jobs").glob("*.py")])
+        for path in sorted([*(APP / "api").glob("*.py"), *(APP / "jobs").glob("*.py"), APP / "samples.py"])
         for line in _whole_document_writes(path.read_text(encoding="utf-8"))
     ]
     assert calls == []

@@ -9,7 +9,9 @@ import {
   ArrowDownIcon,
   ArrowRightIcon,
   Badge,
+  BinIcon,
   BookIcon,
+  BookmarkIcon,
   Burst,
   Button,
   CheckIcon,
@@ -23,11 +25,14 @@ import {
   UploadIcon,
   cx,
 } from "@/components/ui";
+import { HiddenNote } from "@/components/book/HiddenNote";
 import { KeepPrivate } from "@/components/book/KeepPrivate";
+import { sendSave } from "@/components/feed/sendSave";
 import { resumeEdition } from "@/lib/api";
 import { useNow } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
 import { readPosition } from "@/lib/position";
+import { SAVE, SAVED_ROW } from "@/lib/words";
 import {
   EASE_BACK,
   EASE_OUT,
@@ -131,11 +136,14 @@ const ACTION_ICON: Record<string, (p: { size?: number }) => ReactNode> = {
   "Resume drawing": RetryIcon,
   "Choose another PDF": UploadIcon,
   "Start drawing": PencilIcon,
+  [SAVED_ROW.remove]: BinIcon,
 };
 
 /** The state badge of B7: an icon, a word and its own shape for each state. */
 function StateBadge({ book, className }: { book: ShelfBook; className?: string }) {
   switch (spineState(book)) {
+    case "saved":
+      return <Badge icon={<BookmarkIcon size={16} />} className={className}>{SAVED_ROW.title}</Badge>;
     case "finished":
       return <Badge tone="ink" icon={<CheckIcon size={16} />} className={className}>Finished</Badge>;
     case "drawing":
@@ -179,7 +187,7 @@ function ProgressGrid({ book }: { book: ShelfBook }) {
 function Cover({ book, svg, coverRef }: { book: ShelfBook; svg: string | null; coverRef: Ref<HTMLDivElement> }) {
   const state = spineState(book);
   const e = book.latest_edition;
-  const count = state === "finished" ? e?.pages_accepted : state === "drawing" || state === "stopped" ? e?.page_total : undefined;
+  const count = state === "finished" || state === "saved" ? e?.pages_accepted : state === "drawing" || state === "stopped" ? e?.page_total : undefined;
   let picture: ReactNode;
   if (state === "unreadable") {
     picture = (
@@ -226,6 +234,22 @@ export interface PickedVolumeProps {
   onResumed?: () => void;
   /** Keep private was switched: refresh the shelf, so the spine shows its padlock. */
   onVisibility?: () => void;
+  /** A saved volume is off the shelf: it leaves its row, and this dialog goes with it. */
+  onUnsaved?: (bookId: string) => void;
+}
+
+/** The line under the title, with the maker of a saved volume set in bold. */
+function Line({ text, handle }: { text: string; handle: string | null }) {
+  const at = handle ? text.indexOf(`@${handle}`) : -1;
+  if (at < 0) return text;
+  const end = at + handle!.length + 1;
+  return (
+    <>
+      {text.slice(0, at)}
+      <b>{text.slice(at, end)}</b>
+      {text.slice(end)}
+    </>
+  );
 }
 
 /**
@@ -234,9 +258,10 @@ export interface PickedVolumeProps {
  * to the middle of the screen beside the actions; at 820 px and below the same parts sit in a bottom sheet. Esc, a click on
  * the scrim and Put back fly it back into its slot and return focus to the spine. Tab stays inside; the page behind is inert.
  */
-export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }: PickedVolumeProps) {
+export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, onUnsaved }: PickedVolumeProps) {
   const router = useRouter();
-  const freeLimit = useMe().free?.limit ?? null;
+  const me = useMe();
+  const freeLimit = me.free?.limit ?? null;
   const titleId = useId();
   const authorId = useId();
   const lineId = useId();
@@ -267,13 +292,16 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
    */
   const lineRef = useRef<{ el: EventTarget; at: number } | null>(null);
   const [refused, setRefused] = useState(false);
+  /** A volume whose drawing may stop, or that stopped: it has the room of that line from the start and as long as it is out. On a phone the sheet stands
+   *  on its lower edge, so room that comes or goes under the buttons would move them away from the finger. */
+  const [holdsRoom] = useState(() => resumeTarget(book) !== null || (state === "drawing" && bookView(book) !== "visitor"));
   /**
    * The cover has landed: until then nothing on the stage takes a click and a click on the scrim is ignored (the second click
    * of a double click on a spine lands there).
    */
   const [landed, setLanded] = useState(false);
   const landedRef = useRef(false);
-  /** A resume is on its way (a ref too, so a second press in the same tick finds it). */
+  /** A resume, or a removal, is on its way (a ref too, so a second press in the same tick finds it). */
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -295,7 +323,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
 
   // what a press said is about the volume that rests: once the shelf shows it drawing, "could not confirm" is over (also when the shelf knew first)
   useClientLayoutEffect(() => {
-    if (state !== "stopped") setError(null);
+    if (state !== "stopped" && state !== "saved") setError(null);
   }, [state, error]);
 
   const putBack = useCallback(() => {
@@ -513,9 +541,34 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
     }
   }
 
+  /** Off the shelf. The feed still has it, so nothing is asked first. */
+  function unsave() {
+    if (closingRef.current || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    void sendSave(book.id, false, (saved, end) => {
+      busyRef.current = false;
+      if (!saved) onUnsaved?.(book.id);
+      else if (mountedRef.current) {
+        setBusy(false);
+        // the session has ended: the app asks who is here, and the shelf becomes the one of a guest
+        if (end === "signedOut") void me.refresh();
+        else setError(SAVE.told[end]);
+      }
+    });
+  }
+
   const actionButton = (a: VolumeAction, i: number) => {
     const Icon = ACTION_ICON[a.label] ?? (a.label.startsWith("Continue from page") ? BookIcon : ArrowRightIcon);
-    const variant = a.kind === "primary" ? "primary" : "secondary";
+    const variant = a.kind;
+    if (a.action === "unsave") {
+      return (
+        <Button key={actionKey(a, i)} variant={variant} className={cx(styles.act, styles.plain)} iconStart={<Icon size={20} />} loading={busy} onClick={unsave}>
+          {busy ? SAVED_ROW.removing : a.label}
+        </Button>
+      );
+    }
     if (a.action === "resume") {
       return (
         <Button
@@ -579,7 +632,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
           <div className={styles.body}>
             {line ? (
               <p id={lineId} className={styles.line}>
-                {line}
+                {state === "saved" ? <Line text={line} handle={book.owner_handle} /> : line}
               </p>
             ) : null}
             {state === "drawing" || state === "stopped" ? <ProgressGrid book={book} /> : null}
@@ -587,11 +640,15 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
             <div className={styles.actions} data-actions="">
               {actions.map((a, i) => actionButton(a, i))}
             </div>
-            {keepPrivate ? <KeepPrivate book={book} onChanged={onVisibility} onGone={onVisibility} className={styles.keepPrivate} /> : null}
-            {/* The status line: always here (a live region must be in place before it speaks). While Resume drawing is offered
-                its room is kept (the line's words, hidden), so nothing moves when it shows and a second press lands where the
-                first did; otherwise it takes no room. */}
-            <div className={styles.statusBox} data-status-box="" data-room={target !== null ? RESUME_AGAIN : undefined}>
+            {!keepPrivate ? null : book.hidden ? (
+              <HiddenNote book={book} line className={styles.keepPrivate} />
+            ) : (
+              <KeepPrivate book={book} onChanged={onVisibility} onGone={onVisibility} className={styles.keepPrivate} />
+            )}
+            {/* The status line: always here (a live region must be in place before it speaks). While Resume drawing is offered, or
+                may come (holdsRoom), its room is kept (the line's words, hidden), so nothing moves when it shows and a second press
+                lands where the first did; otherwise it takes no room. */}
+            <div className={styles.statusBox} data-status-box="" data-room={holdsRoom || target !== null ? RESUME_AGAIN : undefined}>
               <p role="status" className={styles.status} data-status="">
                 {refused ? RESUME_AGAIN : ""}
               </p>
@@ -613,14 +670,23 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
 }
 
 /**
- * The pick-up for a shelf: which volume is out (one at a time), the pick handler for the stand, and the dialog, rendered
+ * The pick-up for a shelf (both its rows as one list): which volume is out (one at a time), the pick handler for the stand, and the dialog, rendered
  * through a portal into <body> (the app shell is made inert while it is open). The dialog follows the live book from the
  * poll. When a poll takes the book off the shelf (or the shelf empties), the volume is put away: the pick is cleared, so it
  * never reopens uninvited when books come back, and focus goes to the stand's tab stop (or the empty shelf's first control).
+ * `said`: for a live region on the page, once the page is there again for a screen reader.
  */
-export function usePickUp(books: readonly ShelfBook[] | null, { onResumed, onVisibility }: { onResumed?: () => void; onVisibility?: () => void } = {}) {
+export function usePickUp(books: readonly ShelfBook[] | null, { onResumed, onVisibility, onUnsaved }: Pick<PickedVolumeProps, "onResumed" | "onVisibility" | "onUnsaved"> = {}) {
   const [picked, setPicked] = useState<{ book: ShelfBook; spineEl: HTMLElement } | null>(null);
-  const pick = useCallback((book: ShelfBook, spineEl: HTMLElement) => setPicked((p) => p ?? { book, spineEl }), []);
+  const [removed, setRemoved] = useState(false);
+  const pick = useCallback((book: ShelfBook, spineEl: HTMLElement) => {
+    setRemoved(false);
+    setPicked((p) => p ?? { book, spineEl });
+  }, []);
+  const unsaved = (bookId: string) => {
+    setRemoved(true);
+    onUnsaved?.(bookId);
+  };
   const close = useCallback(() => setPicked(null), []);
   const live = picked ? (books?.find((b) => b.id === picked.book.id) ?? null) : null;
   const gone = !!picked && !live;
@@ -638,7 +704,7 @@ export function usePickUp(books: readonly ShelfBook[] | null, { onResumed, onVis
   }, [picked]);
   const dialog =
     picked && live
-      ? createPortal(<PickedVolume key={picked.book.id} book={live} spineEl={picked.spineEl} onClose={close} onResumed={onResumed} onVisibility={onVisibility} />, document.body)
+      ? createPortal(<PickedVolume key={picked.book.id} book={live} spineEl={picked.spineEl} onClose={close} onResumed={onResumed} onVisibility={onVisibility} onUnsaved={unsaved} />, document.body)
       : null;
-  return { pickedId: live ? live.id : null, pick, dialog };
+  return { pickedId: live ? live.id : null, pick, dialog, said: removed && !picked ? SAVE.told.removed : "" };
 }

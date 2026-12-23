@@ -25,10 +25,13 @@ from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
 from app.access import is_private, is_sample_book, is_site_owner
-from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, User, utcnow
+from app.deletion import remove_pdf_if_unused, sweep_leftovers
+from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, KeptBook, LibraryBook, User, utcnow
+from app.feed import enter_feed
 from app.pdf_pages import unnamed_disk_faults
 from app.preflight import build_preflight
 from app.settings import get_settings
+from app.writes import RowGone, write_fields
 
 SAMPLES_DIR = Path(__file__).resolve().parents[1] / "samples"
 
@@ -137,8 +140,9 @@ async def owns_installed_sample(user: User) -> bool:
 
 
 async def installed_state(sample_id: str) -> dict[str, Any]:
-    """Whether the sample is installed, the same answer for everyone. The ids are given only when the copy is
-    public (a copy with no owner is private), so a guest is never told the id of a book it cannot read."""
+    """Whether the sample is installed, the same answer for everyone. The ids are given only when everybody may read the
+    copy (``access.is_private``), so a guest is never told the id of a book it cannot read. That is so from the last write of
+    an install on, when all of the sample is there."""
     info = sample_info(sample_id)
     assert info is not None
     book = await _sample_copy(info)
@@ -151,8 +155,17 @@ async def installed_state(sample_id: str) -> dict[str, Any]:
 
 
 async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
-    """Insert the sample once, as ``owner``'s public book (the site owner). Returns ``{book_id, edition_id}``.
-    No worker call, no spend."""
+    """Insert the sample once, as ``owner``'s public book (the site owner), and put it in the feed. Returns
+    ``{book_id, edition_id}``. No worker call, no spend. A copy that the site owner hid stays hidden. Raises
+    ``RowGone`` when the book was removed meanwhile: its rows do not come back."""
+    ids = await _install(sample_id, owner)
+    # With this others see it. Also when the sample was there: an install that stopped right before this line has not put it
+    # in the feed, and nor has one of a release from before the feed.
+    await enter_feed(ids["book_id"], ids["edition_id"], utcnow())
+    return ids
+
+
+async def _install(sample_id: str, owner: User) -> dict[str, str]:
     info = sample_info(sample_id)
     if info is None:
         raise KeyError(sample_id)
@@ -177,7 +190,8 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
 
     # The book: adopt the copy that is the sample (the site owner's own upload, or one with no owner), else insert.
     # Whoever adopts it, it ends up the installer's and public.
-    book_doc = _drop(data["book"], "_id", "created_at", "updated_at", "parse_job_id", "owner_id", "visibility")
+    not_the_packages = ("owner_id", "visibility", "hidden_at", "feed_at", "feed_edition_id")  # this site's to say
+    book_doc = _drop(data["book"], "_id", "created_at", "updated_at", "parse_job_id", *not_the_packages)
     book = await _sample_copy(info)
     if book is None:
         book = LibraryBook(
@@ -189,31 +203,25 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
             book = await _sample_copy(info)
             assert book is not None
     else:
-        for key, value in book_doc.items():
-            setattr(book, key, value)
-        book.title_from_file = False  # the sample's own title now
-        book.pdf_path = str(pdf_path)
-        book.owner_id = str(owner.id)
-        book.visibility = "public"
-        book.updated_at = utcnow()
-        await book.save()
+        book_doc |= {"title_from_file": False}  # the sample's own title now
+        book_doc |= {"pdf_path": str(pdf_path), "owner_id": str(owner.id), "visibility": "public", "updated_at": utcnow()}
+        await write_fields(book, **book_doc)
     book_id = str(book.id)
     # Again: a deletion of another copy of this PDF may have removed the file before this row held it.
     _store_pdf(info, pdf_path)
 
     # The source: ids inside units and sections are local ("s1u1"), so it is copied unchanged.
-    source = await BookSource.find_one(BookSource.book_id == book_id)
-    source_doc = _drop(data["book_source"], "_id", "book_id")
-    if source is None:
-        await BookSource(book_id=book_id, **source_doc).insert()
-    else:
-        for key, value in source_doc.items():
-            setattr(source, key, value)
-        await source.save()
+    source = BookSource(book_id=book_id, **_drop(data["book_source"], "_id", "book_id"))
+    try:
+        await source.insert()
+    except DuplicateKeyError:  # the copy had been read, or a second request won the race
+        fields = source.model_dump(exclude={"id", "revision_id"})
+        await BookSource.get_motor_collection().update_one({"book_id": book_id}, {"$set": fields})
 
     # A second request may have inserted the edition while this one worked.
     existing = await _find_sample_edition(book_id, info.understanding_hash)
     if existing is not None:
+        await write_fields(book, updated_at=utcnow())  # finds out that the book was removed, as at the end
         return {"book_id": book_id, "edition_id": str(existing.id)}
 
     edition_new_id = PydanticObjectId()
@@ -228,6 +236,7 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
 
     # Jobs keep their finished state; none is queued, so no runner ever picks one up.
     job_ids: dict[str, str] = {}
+    reading: dict[str, str] = {}
     for job in data["jobs"]:
         fresh = PydanticObjectId()
         job_ids[job["_id"]] = str(fresh)
@@ -239,8 +248,7 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
             **_drop(job, "_id", "book_id", "edition_id"),
         ).insert()
         if not is_generate and book.parse_job_id is None:
-            book.parse_job_id = str(fresh)
-            await book.save()
+            reading = {"parse_job_id": str(fresh)}
 
     edition_doc = _drop(data["edition"], "_id", "book_id", "job_id", "understanding_id", "plan_id")
     await Edition(
@@ -251,7 +259,27 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
         plan_id=str(artifact_ids["plan"]),
         **edition_doc,
     ).insert()
+    try:  # last, and also with no reading to name: this write finds out that the book was removed
+        await write_fields(book, updated_at=utcnow(), **reading)
+    except RowGone:
+        await _take_back(book, edition_id, list(job_ids.values()))
+        raise
     return {"book_id": book_id, "edition_id": edition_id}
+
+
+async def _take_back(book: LibraryBook, edition_id: str, job_ids: list[str]) -> None:
+    """The book was removed while the sample was being installed: the rows that the install wrote for it go too. When
+    the book was kept (``deletion.keep_book``), its other editions and its source stay. When it has no other, it was kept
+    for the sample alone, and nothing of it stays. The PDF, which the install wrote again, stays only when a book or a kept
+    book holds it."""
+    book_id = str(book.id)
+    await GenerationJob.get_motor_collection().delete_many({"_id": {"$in": [ObjectId(one) for one in job_ids]}})
+    editions = Edition.get_motor_collection()
+    await editions.delete_one({"_id": ObjectId(edition_id)})
+    if not await editions.count_documents({"book_id": book_id}, limit=1):
+        await KeptBook.get_motor_collection().delete_one({"_id": ObjectId(book_id)})  # before the sweep, which spares a kept book
+    await sweep_leftovers(GenerationJob(kind="generate", book_id=book_id, edition_id=edition_id))
+    await remove_pdf_if_unused(book)
 
 
 # --- the read-only preview (U1) ---

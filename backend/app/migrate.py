@@ -13,14 +13,31 @@ Without ``--apply`` nothing is written and no lock is taken: the counts say what
 run holds the row ``{_id: "step2"}`` in the collection ``migration_locks`` while it works and removes it at the end,
 also when it fails. A second applied run changes nothing.
 
-step3 counts what stands in the way of two new unique indexes. With a count above 0 the API and the job runner cannot
-start, because they build the indexes first; neither can step2, so step3 comes before it:
+step3 has three parts. It counts what stands in the way of two new unique indexes. With a count above 0 the API and the
+job runner cannot start, because they build the indexes first; neither can step2, so step3 comes before it:
 
 - ``books_with_two_open_editions``: books with more than one edition that is at work or waits for the review of its plan;
 - ``people_with_two_open_runs``: people with more than one run queued or running in the free lane or on their own key.
 
-It names each of them in the log (ids only) and writes nothing, with ``--apply`` too: which edition to stop is for a
-person to decide.
+It names each of them in the log (ids only) and changes none of them: which edition to stop is for a person to decide.
+
+It puts the books from before in the feed (``app/feed.py``), each with its newest edition whose page 1 is accepted and the
+time at which that one ended (or its page 1 was drawn, when it has not ended): ``books_put_in_feed``. A book with no such
+edition goes in with the newest one whose page 1 was accepted once, and is being drawn again or failed since. Without
+``--apply`` that is a count as well. With it the books are written, unless one of the two counts above is not 0: then
+nothing is.
+
+And it counts the public books that guests see today and will not see any more, because no first page of them was ever drawn:
+``public_books_without_a_first_page``, and how many of them have other pages that are drawn: ``of_these_with_other_pages``.
+The log names them (ids only). They stay as they are, for their makers to go on with, and do not hold ``--apply`` up.
+
+Run ``step3 --apply`` BEFORE the new release starts: to the new release a book that is not in the feed is one whose first
+page was never drawn, and nobody but its maker and the site owner finds it. Until it has run, guests miss the public books
+from before, the sample among them. The old release does not know the feed: for its guests nothing changes. Run it once
+more after the new release has started, for what the old one drew in between (each start of the new job runner does that too).
+
+step3 reads and writes the database directly and builds no index, so it can run beside either release. It never replaces a
+newer edition in the feed, so a second run changes only what the old release drew in between.
 
 leftovers lists the files of the PDF folder that no book and no kept book names, and the books whose owner's row is
 gone. It only reads, and deletes nothing: the file of an upload that is under way is in the list too. A file that a
@@ -41,12 +58,15 @@ from datetime import date
 from pathlib import Path
 from typing import Optional
 
+from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo.errors import DuplicateKeyError, OperationFailure
 
+from app.access import OPEN_TO_ALL
 from app.accounts import free_handle
 from app.db import close_db, init_db
-from app.documents import LIVE_RUN, OPEN_EDITION, Edition, GenerationJob, LibraryBook, User
+from app.documents import LIVE_RUN, OPEN_EDITION, Edition, EditionPage, GenerationJob, LibraryBook, User
+from app.feed import missing, put_in_the_feed
 from app.pdf_pages import is_whole
 from app.samples import sample_hashes
 from app.settings import get_settings
@@ -56,6 +76,7 @@ log = logging.getLogger(__name__)
 LOCK_ID = "step2"
 OLD_INDEX = "pdf_hash_1"
 _INDEX_NOT_FOUND = 27
+_UNTIL_THEN = "until it has run, the new release shows the books from before to nobody but their makers and the site owner"
 _SET_ASIDE = re.compile(r"(.+)\.[0-9a-f]{32}\.gone")  # how ``deletion.remove_pdf_if_unused`` names one
 
 
@@ -147,28 +168,57 @@ async def step2(*, apply: bool) -> dict:
         await _locks().delete_one({"_id": LOCK_ID})  # only reached by the run that made the row
 
 
-async def step3() -> dict:
-    """Reads the database directly: ``init_db`` would build the indexes, which fails while there is something to count."""
+async def step3(*, apply: bool = False) -> dict:
+    """Uses the database directly: ``init_db`` would build the indexes, which fails while there is something to count."""
     settings = get_settings()
     client = AsyncIOMotorClient(settings.mongodb_url)
+    try:
+        database = client[settings.db_name]
+        in_the_way = await _in_the_way(database)
+        if apply and any(in_the_way.values()):
+            counts = ", ".join(f"{key}: {value}" for key, value in in_the_way.items())
+            raise Refused(f"Nothing was written. Both of these must be 0 first ({counts}); the log names the rows.")
+        entries = await missing(database)
+        put = len(entries)
+        if apply:
+            put = await put_in_the_feed(database, entries)
+            log.info("migration step3 applied books_put_in_feed=%d", put)
+        return {**in_the_way, "books_put_in_feed": put, **await _not_seen_any_more(database, {book_id for book_id, *_ in entries})}
+    finally:
+        client.close()
 
+
+async def _in_the_way(database) -> dict[str, int]:
     async def more_than_one(model, which: dict, by: dict) -> list[dict]:
         oldest_first = {"$sort": {"_id": 1}}
         ids = {"$push": {"$toString": "$_id"}}
         groups = [{"$match": which}, oldest_first, {"$group": {"_id": by, "ids": ids}}, {"$match": {"ids.1": {"$exists": True}}}]
-        return await client[settings.db_name][model.Settings.name].aggregate(groups).to_list(None)
+        return await database[model.Settings.name].aggregate(groups).to_list(None)
 
-    try:
-        # A field that is not there counts as null, as it does in an index.
-        books = await more_than_one(Edition, OPEN_EDITION, {"book": {"$ifNull": ["$book_id", None]}})
-        people = await more_than_one(GenerationJob, LIVE_RUN, {"user": {"$ifNull": ["$started_by", None]}, "lane": "$lane"})
-    finally:
-        client.close()
+    # A field that is not there counts as null, as it does in an index.
+    books = await more_than_one(Edition, OPEN_EDITION, {"book": {"$ifNull": ["$book_id", None]}})
+    people = await more_than_one(GenerationJob, LIVE_RUN, {"user": {"$ifNull": ["$started_by", None]}, "lane": "$lane"})
     for one in books:
         log.warning("open editions of one book: book=%s editions=%s", one["_id"]["book"], " ".join(one["ids"]))
     for one in people:
         log.warning("runs of one person: user=%s lane=%s jobs=%s", one["_id"]["user"], one["_id"]["lane"], " ".join(one["ids"]))
     return {"books_with_two_open_editions": len(books), "people_with_two_open_runs": len(people)}
+
+
+async def _not_seen_any_more(database, get_a_place: set[str]) -> dict[str, int]:
+    """The books that are open to all but for their first page (``access.OPEN_TO_ALL``), without those that get a place now."""
+    editions, pages = database[Edition.Settings.name], database[EditionPage.Settings.name]
+    undrawn = database[LibraryBook.Settings.name].find({**OPEN_TO_ALL, "feed_at": None}, {"owner_id": 1})
+    owner_of = {str(book["_id"]): book["owner_id"] async for book in undrawn if str(book["_id"]) not in get_a_place}
+    there = {"_id": {"$in": [ObjectId(one) for one in set(owner_of.values()) if ObjectId.is_valid(one)]}}
+    owners = {str(user["_id"]) async for user in database[User.Settings.name].find(there, {"_id": 1})}
+    books = sorted(book for book, owner in owner_of.items() if owner in owners)  # of the others nobody sees a thing today
+    book_of = {str(one["_id"]): one["book_id"] async for one in editions.find({"book_id": {"$in": books}}, {"book_id": 1})}
+    drawn = await pages.distinct("edition_id", {"edition_id": {"$in": list(book_of)}, "status": "accepted"})
+    others = {book_of[edition_id] for edition_id in drawn}
+    for book in books:
+        log.warning("public book without a first page: book=%s other_pages=%s", book, "yes" if book in others else "no")
+    return {"public_books_without_a_first_page": len(books), "of_these_with_other_pages": len(others)}
 
 
 async def leftovers() -> dict:
@@ -218,15 +268,16 @@ def main(argv: Optional[list[str]] = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     step = commands.add_parser("step2", help="give the books that exist before accounts to the owner")
     step.add_argument("--apply", action="store_true", help="write the changes (without it nothing is written)")
-    step = commands.add_parser("step3", help="count what stands in the way of the new unique indexes; run it before step2")
-    step.add_argument("--apply", action="store_true", help="there is nothing to write yet: it only counts")
+    text = "count what the new unique indexes cannot take, and fill the feed; run it before step2, and with --apply BEFORE the new release starts"
+    step = commands.add_parser("step3", help=text, description=f"{text}: {_UNTIL_THEN}")
+    step.add_argument("--apply", action="store_true", help="put the books in the feed (without it nothing is written)")
     commands.add_parser("leftovers", help="list the PDF files that no row names and the books whose owner is gone; it only reads")
     args = parser.parse_args(argv)
     try:
         if args.command == "leftovers":
             counts = asyncio.run(leftovers())
         elif args.command == "step3":
-            counts = asyncio.run(step3())
+            counts = asyncio.run(step3(apply=args.apply))
         else:
             _owner_email()  # refuse before any connection is made
             counts = asyncio.run(_run(args.apply))
@@ -235,8 +286,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     for key, value in counts.items():
         print(f"{key}: {value}")
-    if args.command == "step2" and not args.apply:
+    if args.command != "leftovers" and not args.apply:
         print("dry run: nothing was written (add --apply to write)", file=sys.stderr)
+        if counts.get("books_put_in_feed"):
+            print(f"Run step3 --apply before the new release starts: {_UNTIL_THEN}.", file=sys.stderr)
     return 0
 
 

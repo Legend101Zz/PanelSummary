@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { Button, Notice, PlusIcon, RetryIcon, Sfx, StatusLine, CheckIcon, ProblemIcon } from "@/components/ui";
 import type { ServerStatus } from "@/lib/api";
 import { isSiteOwner, useMe } from "@/lib/me";
@@ -13,12 +14,12 @@ import stand from "./stand.module.css";
 import styles from "./shelf.module.css";
 
 /**
- * The empty shelf (B2ShelfEmpty): ONE screen at /, not a wizard and not a redirect. The title, the server status in one line
+ * The empty shelf (B2ShelfEmpty): ONE screen, the shelf's own, not a wizard and not a redirect. The title, the server status in one line
  * (a full block only when something is wrong), the limits, and the stand with an empty dotted slot, the "…" and the one
- * orange action "Make your own manga" (to /upload). A quiet "Or read the sample first" while the feed does not exist.
+ * orange action "Make your own manga" (to /upload), a quiet "Or read the sample first", and under it the second row (`saved`).
  * On a desktop the words stand on the shelf beside the slot; on a phone they come before the stand.
  */
-export function FirstRun({ status, onRefresh, canMake }: { status: ServerStatus | null | undefined; onRefresh: () => void; /** The person is the maker: only then does the shelf offer the orange "Make your own manga". */ canMake: boolean }) {
+export function FirstRun({ status, onRefresh, canMake, saved }: { status: ServerStatus | null | undefined; onRefresh: () => void; /** The person is the maker: only then does the shelf offer the orange "Make your own manga". */ canMake: boolean; /** The second row, for somebody we know. */ saved?: ReactNode }) {
   const sample = useSample();
   return (
     <main id="main" className={styles.emptyMain}>
@@ -68,6 +69,7 @@ export function FirstRun({ status, onRefresh, canMake }: { status: ServerStatus 
           </div>
           <Plank />
         </section>
+        {saved}
       </StandFrame>
     </main>
   );

@@ -60,10 +60,10 @@ describe("SettingsScreen", () => {
     const five = html(FEATURES, { ...GUEST, user: person });
     expect(labels(five)).toEqual(["01 reading", "02 look", "03 privacy", "04 account", "05 about"]);
     expect(nums(five)).toEqual(["01", "02", "03", "04", "05"]);
-    // the site owner: Drawing, and no Model and key (they have no free pages)
-    const six = html(FEATURES, { ...GUEST, user: { ...person, role: "owner" }, canMake: true });
-    expect(labels(six)).toEqual(["01 reading", "02 look", "03 privacy", "04 drawing", "05 account", "06 about"]);
-    expect(nums(six)).toEqual(["01", "02", "03", "04", "05", "06"]);
+    // the site owner: Drawing and Reports, and no Model and key (they have no free pages)
+    const owners = html(FEATURES, { ...GUEST, user: { ...person, role: "owner" }, canMake: true });
+    expect(labels(owners)).toEqual(["01 reading", "02 look", "03 privacy", "04 drawing", "05 account", "06 about", "07 reports"]);
+    expect(nums(owners)).toEqual(["01", "02", "03", "04", "05", "06", "07"]);
     // a member who can make: all seven, Model and key after Drawing
     const seven = html(FEATURES, { ...GUEST, user: person, canMake: true, making: "open" });
     expect(labels(seven)).toEqual(["01 reading", "02 look", "03 privacy", "04 drawing", "05 model", "06 account", "07 about"]);
@@ -140,7 +140,7 @@ describe("Account chapter", () => {
 
   it("Account, a guest while making is open to all: what the sign-in dialog says, the free pages too", () => {
     const a = account(html(FEATURES, { ...GUEST, signup: "open", making: "open" }));
-    expect(a).toContain("Sign in to keep your own shelf and make your own manga. <b>You get 10 free manga pages.</b>");
+    expect(a).toContain("Sign in to save manga to your shelf and make your own. <b>You get 10 free manga pages.</b>");
     for (const me of [{ ...GUEST, signup: "open" as const }, { ...GUEST, signup: "owner" as const, making: "open" as const }]) expect(account(html(FEATURES, me))).not.toMatch(/free/i);
   });
   it("gives a guest in open mode the sign-in line and the Google button", () => {
@@ -208,7 +208,7 @@ describe("Privacy chapter", () => {
     const on = privacy(html(FEATURES, { ...GUEST, user: person }));
     expect(on).toContain("New manga are public");
     expect(on).toMatch(/role="switch"[^>]*checked=""|checked=""[^>]*role="switch"/);
-    expect(on).toContain("Each manga also has its own Keep private switch.");
+    expect(on).toContain("Public manga show in the feed with your handle. Each manga also has its own Keep private switch.");
     const off = privacy(html(FEATURES, { ...GUEST, user: { ...person, default_visibility: "private" } }));
     expect(off).not.toMatch(/checked=""/);
   });

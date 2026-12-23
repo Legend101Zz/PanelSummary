@@ -288,10 +288,21 @@ export function limitsSentence(limits: LimitValues = FALLBACK_LIMITS): string {
   return `A PDF with selectable text, in English, up to ${limits.max_pdf_size_mb} MB, ${limits.max_pdf_pages} PDF pages and ${limits.max_source_words.toLocaleString("en-US")} words.`;
 }
 
-/** The line under "My shelf" (B3Shelf). "N saved from the feed." joins it when the feed is on. */
-export function shelfIntro(volumes: number): string {
-  return `${plural(volumes, "volume")} made by you. Pick one up to see what you can do with it.`;
+/** The line under "My shelf" (B3Shelf): what stands on it, in the order of its rows. Empty for a shelf with nothing on it. */
+export function shelfIntro(made: number, saved: number): string {
+  if (made + saved === 0) return "";
+  const count = made === 0 ? `${plural(saved, "volume")} saved from the feed.` : `${plural(made, "volume")} made by you.${saved > 0 ? ` ${saved} saved from the feed.` : ""}`;
+  return `${count} Pick one up to see what you can do with it.`;
 }
+/** The shelf's second row: the manga of others that a person saved. */
+export const SAVED_ROW = {
+  /** Its plate, and the badge and the last words of a volume picked up from it. */
+  title: "Saved from the feed",
+  empty: "Save a manga from the feed and it stands here.",
+  failed: "Your saved manga could not be loaded.",
+  remove: "Remove from my shelf",
+  removing: "Removing",
+} as const;
 export const SHELF_LOAD_ERROR = "The shelf could not be loaded.";
 /** The empty shelf (B2ShelfEmpty): the slot, the heading and the line; the phone keeps the first sentence. */
 export const EMPTY_SHELF_HEADING = "Your first volume goes here";
@@ -780,7 +791,7 @@ export const freeRetryNote = (missing: number, left: number | null): string =>
 
 /** Before Generate, for a member. */
 export const SENT_TO_AI = "The text of the book and pictures of its drawn pages go to MiniMax, an AI service.";
-export const NEW_MANGA_PUBLIC = 'New manga are public: anyone can find them on this site. "Keep private" changes that.';
+export const NEW_MANGA_PUBLIC = 'New manga are public: once the first page is drawn, anyone can find them on this site. "Keep private" changes that.';
 export const DRAW_WITH = "Draw with";
 export const freePagesLeft = (s: Pick<FreeState, "left" | "limit"> | null): string => (s ? `Free pages, ${s.left.toLocaleString()} of ${s.limit.toLocaleString()} left` : "Free pages");
 export const CHANGE_IN_SETTINGS = "Change in Settings";
@@ -932,28 +943,135 @@ export const NOT_HERE = {
   pdfGone: "The manga pages are still here.",
 } as const;
 
-/** The line under a not-here title: the maker has a shelf of their own, everyone else has "the shelf". */
-export const notHereHint = (canMake: boolean): string => `Check the link, or go to ${canMake ? "your" : "the"} shelf.`;
+/** The line under a not-here title: a signed-in person has a shelf of their own, everyone else has "the shelf". */
+export const notHereHint = (signedIn: boolean): string => `Check the link, or go to ${signedIn ? "your" : "the"} shelf.`;
 
-/** The word for the shelf in the rail, the tab bar and the back links. "My shelf" is the maker's only; before we know who this is, it is "Shelf". */
-export const shelfLabel = (canMake: boolean): string => (canMake ? "My shelf" : "Shelf");
+/** The word for the shelf in the rail, the tab bar and the back links. A signed-in person has "My shelf", with what they made and what they saved; before we know who this is, it is "Shelf". */
+export const shelfLabel = (signedIn: boolean): string => (signedIn ? "My shelf" : "Shelf");
 /** The button that goes to the shelf, on the 404, the Make screens and the reader's dead end. */
-export const shelfButton = (canMake: boolean): string => (canMake ? "Go to my shelf" : "Go to the shelf");
+export const shelfButton = (signedIn: boolean): string => (signedIn ? "Go to my shelf" : "Go to the shelf");
+
+/** The feed: what it says when there is nothing to show, and at the end. */
+export const FEED = {
+  /** Its name in the rail, on the tab bar and in the back link of a book that stands in it. */
+  label: "Feed",
+  /** The ways to it: from a screen that has nothing more to offer, and from the end of a manga that stands in it. */
+  go: "Go to the feed",
+  back: "Back to the feed",
+  empty: "No manga here yet.",
+  failed: "The feed could not be loaded.",
+  nextFailed: "The next manga could not be loaded.",
+  gone: "This manga is not here any more.",
+  pageFailed: "This page could not be loaded.",
+  end: "You’re caught up.",
+  endLine: "That’s every new manga in the feed for now.",
+  /** The second sentence of the end, where there is room for it (from 821 px up). */
+  endMore: "New ones show up here as people make them.",
+  make: "Make your own manga",
+  readToday: "Read today",
+  retry: "Try again",
+  previous: "Previous manga",
+  next: "Next manga",
+} as const;
+
+/** The Save button of the feed and of the reader's end. */
+export const SAVE = {
+  save: "Save",
+  saved: "Saved",
+  burst: "SAVED!",
+  /** In its place on the person's own manga. */
+  bookPage: "Book page",
+  /** What is said when it is done; the first two only to a screen reader, which can't see the button change. */
+  told: {
+    saved: "Saved to your shelf.",
+    removed: "Removed from your shelf.",
+    refused: "Saving did not work. Try again.",
+    /** The answer was lost, and the server could not be asked afterwards either. */
+    unclear: "We could not tell if this worked. Try again.",
+  },
+} as const;
+
+/** Telling the site owner about a manga: the menu on a card of the feed and in the reader's bar, and its dialog. What it says about the sender must stay true of backend/app/api/reports.py. */
+export const REPORT = {
+  menu: "More about this manga",
+  item: "Report this manga",
+  title: "Report this manga",
+  reasons: { copyright: "It copies a book it should not", harmful: "It is harmful or hateful", other: "Something else" },
+  note: "Say more, if you like",
+  left: (n: number): string => `${plural(n, "letter")} left`,
+  smallPrint: "The site owner reads this. It does not say who sent it.",
+  send: "Send report",
+  sending: "Sending",
+  /** Send was pressed with nothing chosen. */
+  choose: "First choose what is wrong.",
+  /** Nothing was kept. */
+  failed: "Sending did not work. Try again.",
+  /** The answer was lost. */
+  unclear: "We could not tell if this was sent. Try again.",
+  burst: "SENT!",
+  sent: "Thank you. The site owner will look at it.",
+} as const;
+
+/** The site owner's list of reports, in Settings. */
+export const REPORTS = {
+  title: "Reports",
+  empty: "No reports.",
+  loadFailed: "The reports could not be loaded.",
+  open: (n: number): string => `${n} open`,
+  /** The state of one that needs nothing more. */
+  closed: "Closed",
+  hidden: "Hidden",
+  last: (date: string): string => `Last report on ${date}`,
+  moreNotes: (n: number): string => plural(n, "older note"),
+  hide: "Hide this manga",
+  show: "Show it again",
+  nothingWrong: "Nothing wrong",
+  ask: {
+    title: "Hide this manga?",
+    /** `alone`: it is the site owner's own, or nobody's. */
+    body: (alone: boolean): string => `Only ${alone ? "you" : "you and the person who made it"} can see it then. It leaves the feed, the public shelf and the shelf of everyone who saved it. You can show it again here.`,
+    cancel: "Cancel",
+  },
+  /** After a press, with the title. */
+  did: { hide: (title: string): string => `Hidden: ${title}`, show: (title: string): string => `Shown again: ${title}`, close: (title: string): string => `Closed: ${title}` },
+  /** "Nothing wrong" closes only what was read. */
+  newer: "A new report came in. Read it first.",
+  failed: "That did not work. Try again.",
+  /** The answer was lost, and so was the list that would tell. */
+  unclear: "We could not tell if this worked. Try again.",
+} as const;
+
+/** How often each reason was given, the most first. One that this page has no words for counts as "Something else". */
+export function reasonCounts(reasons: Partial<Record<string, number>>): { label: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const [reason, n = 0] of Object.entries(reasons)) {
+    const label = reason in REPORT.reasons ? REPORT.reasons[reason as keyof typeof REPORT.reasons] : REPORT.reasons.other;
+    if (n > 0) counts.set(label, (counts.get(label) ?? 0) + n);
+  }
+  return [...counts].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
+}
+
+/** Where the Keep private switch of a book was, when the site owner hid it (`hidden`): to its maker, and to the site owner on a member's book and on their own. */
+export const HIDDEN = {
+  maker: { title: "The site owner hid this manga.", line: "Only you and the site owner can see it." },
+  siteOwner: { title: "You hid this manga.", line: "Only you and the person who made it can see it." },
+  siteOwnersOwn: { title: "You hid this manga.", line: "Only you can see it." },
+} as const;
 
 /**
  * The reader's dead ends. `load`: the manga could not be loaded; `missing`: no such edition (or one that is another book's, or
  * private: a private one answers like a missing one); `empty`: the book has no edition. The maker's words say what to do next;
  * a visitor's say nothing of making, and a missing edition reads like every other not-here page. `canMake` comes from the book
- * (null when there is no such book); `viewerCanMake` comes from the person and picks "your shelf" or "the shelf" in the hint of a
+ * (null when there is no such book); `signedIn` comes from the person and picks "your shelf" or "the shelf" in the hint of a
  * not-here page, so the hint and the button under it (`shelfButton`) agree.
  */
 export type ReaderEndKind = "load" | "missing" | "empty";
-export function readerEnd(kind: ReaderEndKind, canMake: boolean, hints: boolean, viewerCanMake = false): { lines: string[] } {
+export function readerEnd(kind: ReaderEndKind, canMake: boolean, hints: boolean, signedIn = false): { lines: string[] } {
   if (kind === "load") {
     const way = hints ? "Check that the PanelSummary server is running." : "Try again in a minute.";
     return { lines: [`The manga could not be loaded. ${way}`] };
   }
-  if (kind === "missing") return { lines: canMake ? ["This edition does not exist."] : [NOT_HERE.title, notHereHint(viewerCanMake)] };
+  if (kind === "missing") return { lines: canMake ? ["This edition does not exist."] : [NOT_HERE.title, notHereHint(signedIn)] };
   return { lines: [canMake ? "This book has no manga yet. Generate it from the book's page." : VISITOR.noManga] };
 }
 
@@ -962,9 +1080,11 @@ export const SIGN_IN = {
   burst: "HI!",
   title: "Sign in to keep your shelf",
   body: "Sign in to keep your own shelf of manga.",
+  /** The sign-in that began with Save. */
+  saveTitle: "Sign in to save",
+  saveBody: "Sign in to save manga to your shelf.",
   button: "Continue with Google",
   smallPrint: "We keep your Google name, email address, photo address and account id. We never post to your Google account.",
-  railGuest: "Read as a guest. Sign in to keep your own shelf.",
   railButton: "Sign in",
   /** The server refused: only the owner may sign in for now. */
   closed: "Sign-in for everyone opens soon.",
@@ -972,25 +1092,33 @@ export const SIGN_IN = {
   failed: "Sign-in did not work. Try again.",
 } as const;
 
+/** The line for a guest in the rail, over the Sign in button. Nobody is asked to sign in for making while it is closed. */
+export const railGuest = (making: "owner" | "open"): string => `Read as a guest. Sign in to save manga${making === "open" ? " or make your own" : ""}.`;
+
 /** The free pages a new account gets, for a guest: nobody has a number of their own before they sign in. The server's setting is `free_pages_per_account`
  * (backend/app/settings.py); a test keeps the two the same. A signed-in person's number is always the server's. */
 export const GUEST_FREE_PAGES = 10;
 
 /**
  * The title and the sentence of the sign-in dialog and of Settings, Account for a guest. `making` is what the server said (makingKnown), null while
- * nobody has: only a server that says "open" promises free pages and making. `f`: Save and Share are named only when they are on.
+ * nobody has: only a server that says "open" promises free pages and making. `f`: Save and Share are named only when they are on. `reason`: what the
+ * person pressed; "save" is named then, whatever the flags say.
  */
-export function signInWords(making: "owner" | "open" | null, f: Pick<Features, "feed" | "share">): { title: string; body: string; free: string | null } {
-  if (making !== "open") return { title: SIGN_IN.title, body: SIGN_IN.body, free: null };
-  const keep = f.feed ? "save manga to your shelf" : "keep your own shelf";
-  const share = f.feed ? "share them" : "share your manga";
-  const make = f.feed || f.share ? "make your own" : "make your own manga";
+export function signInWords(making: "owner" | "open" | null, f: Pick<Features, "feed" | "share">, reason?: "save"): { title: string; body: string; free: string | null } {
+  if (making !== "open") return { title: reason ? SIGN_IN.saveTitle : SIGN_IN.title, body: reason ? SIGN_IN.saveBody : SIGN_IN.body, free: null };
+  const saves = f.feed || !!reason;
+  const keep = saves ? "save manga to your shelf" : "keep your own shelf";
+  const share = saves ? "share them" : "share your manga";
+  const make = saves || f.share ? "make your own" : "make your own manga";
   return {
-    title: "Sign in to make your own manga",
+    title: reason ? SIGN_IN.saveTitle : "Sign in to make your own manga",
     body: `Sign in to ${f.share ? `${keep}, ${share}` : keep} and ${make}.`,
     free: `You get ${plural(GUEST_FREE_PAGES, "free manga page")}.`,
   };
 }
+
+/** Beside the switches that make a manga public: where it shows, and what it shows of the person. */
+const SHOWS_IN_FEED = "Public manga show in the feed with your handle.";
 
 /** The handle dialog, the Account and Privacy chapters of Settings, and signing out. */
 export const ACCOUNT = {
@@ -1009,7 +1137,7 @@ export const ACCOUNT = {
   signOutFailed: "Sign-out did not work. Try again.",
   privacyTitle: "Privacy",
   privacySwitch: "New manga are public",
-  privacyHint: "Each manga also has its own Keep private switch.",
+  privacyHint: `${SHOWS_IN_FEED} Each manga also has its own Keep private switch.`,
   accountTitle: "Account",
   displayName: "Display name",
   handle: "Handle",
@@ -1083,7 +1211,7 @@ export const VISITOR = {
   /** Under the stand for a signed-in member, and the title of the Make screen. */
   soon: "Making your own manga opens soon.",
   /** Under the "opens soon" title on /upload for a member who cannot make manga yet. */
-  soonLine: "Until then, read the public manga on the shelf.",
+  soonLine: "Until then, read the public manga in the feed.",
   /** Over the sign-in dialog on /upload for a guest. */
   signInToMake: "Sign in to make your own manga.",
   /** The volume's accessible name and tip for a private book. */
@@ -1134,10 +1262,15 @@ export function kickerParts(author: string | null | undefined, handle: string | 
 /** The Keep private switch of a book: its label, and the line under it for each state. The switch itself says On or Off. */
 export const KEEP_PRIVATE = {
   label: "Keep private",
-  off: "Public, anyone can find it on this site and read it",
+  off: `Public, anyone can read it. ${SHOWS_IN_FEED}`,
+  /** `off`, while no first page was ever drawn: nobody else sees the book yet (`undrawn`, backend/app/access.py). */
+  offUndrawn: `Public once its first page is drawn. ${SHOWS_IN_FEED}`,
+  /** The same two when the site owner looks at a member's book: the handle is not theirs. */
+  offMembersBook: "Public, anyone can find it on this site and read it",
+  offUndrawnMembersBook: "Public once its first page is drawn: then anyone can find it on this site and read it",
   on: "Private, only you and the site owner can see it",
-  /** `on`, when the person looking is the site owner. */
-  onSiteOwner: "Private, only you see it",
+  /** `on`, when the person looking is the site owner. On a phone it takes two lines, as `off` does: the place of the longer line is held, so a shorter one would leave a gap. */
+  onSiteOwner: "Private, only you see it. It does not show in the feed.",
   /** `on`, when the site owner looks at a member's book: the server lets only its maker make it public (backend/app/api/library.py), so there is no switch. */
   onMembersBook: "Private, only the person who made it and you can see it. Only they can make it public again.",
 } as const;
@@ -1207,7 +1340,16 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each reading and each drawing: who started it and when, and for a drawing also whether it used free pages, which model was used and what it cost. We also store pictures of your PDF's pages with the book, and they go with it.",
       ],
       [
-        "Public manga can be read by anyone. Private ones only by their maker and the site owner. A book is public as soon as you add it, before any page is drawn, unless you chose in Settings that new manga start private. You can make it private on its page. The PDF itself can be opened only by you and the site owner. Only the PDF of the site's own sample is open to everyone.",
+        "The manga you saved, and when. Nobody else sees that list. When someone else's manga becomes private or hidden, your list does not show it until it is public again. When it is removed, or you take it off your list, we delete that you saved it.",
+      ],
+      [
+        "Public manga can be read by anyone and show in the feed with your handle. Private ones only by their maker and the site owner. A book that you add is public, unless you chose in Settings that new manga start private, but other people see it only once its first page is drawn. Until then only you and the site owner see it. You can make it private on its page. The PDF itself can be opened only by you and the site owner. Only the PDF of the site's own sample is open to everyone.",
+      ],
+      [
+        "If someone reports a manga we keep the reason and the note, and when the first and the last report of it came, not who sent it. Only the site owner sees that. It is deleted when the manga is removed.",
+      ],
+      [
+        "The site owner can hide a manga. Then only its maker and the site owner see it. If you remove a manga of yours while it is hidden, your account keeps a fingerprint of its PDF, a code made from the file, so that the same PDF starts hidden when you add it again. The site owner can end that. The fingerprint is deleted with your account.",
       ],
       [
         "On a day you start a free manga, go on with one or have a page of one drawn again, we also keep a one-way code made from your Google account id, with that date and how often you did so. A start that was refused can leave this record too. It stays when you delete your account, so that a new account does not get more that day. It is deleted after two days at the most.",
@@ -1226,7 +1368,10 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
       ],
       ["There are no tracking or analytics cookies, and no analytics or ads scripts."],
       [
-        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga (so the page does not jump while it loads), whether this browser has seen books on your shelf before, and whether you want to review the plan before drawing, once you chose that in Settings. The last of them goes to the server when a drawing starts. When you read on in a manga, the number of that page is part of the address your browser asks for. The others stay on your device. After your account is deleted, your browser forgets whether you were signed in. All the rest stays there, until you clear this site's data in your browser.",
+        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga, and what kind of shelf and book page you saw last (both so that the page does not jump while it loads), whether this browser has seen books on your shelf before, and whether you want to review the plan before drawing, once you chose that in Settings. The last of them goes to the server when a drawing starts. When you read on in a manga, the number of that page is part of the address your browser asks for. The others stay on your device. When you sign out or delete your account, your browser forgets whether you were signed in and what kind of shelf and book page you saw last. All the rest stays there, until you clear this site's data in your browser.",
+      ],
+      [
+        "If you press Save and then sign in, your browser remembers that one manga, so that it can be saved when you come back. That works for 10 minutes. Your browser forgets the manga when you are back on this site, or else when you close the tab.",
       ],
     ],
   },
@@ -1246,7 +1391,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Server logs and backups",
     paragraphs: [
       [
-        "The web server's log and the app's own log hold IP addresses and the pages asked for. The web server's log also holds the browser name, and the app's log notes each sign-in and each account deletion by account id, and the steps of each reading and each drawing by its number. Both are kept for 14 days. Nightly backups of the database and the stored files are kept for 7 days, on the same server. Before a large change of the site we also make a backup by hand, and keep it until about two weeks after that change. Logs and backups are not sent anywhere else.",
+        "The web server's log and the app's own log hold IP addresses and the pages asked for. The web server's log also holds the browser name, and the app's log notes each sign-in and each account deletion by account id, each report of a manga and its reason, each time the site owner hides a manga or shows it again, by the manga's number, and the steps of each reading and each drawing by its number. Both are kept for 14 days. So for 14 days the logs can show which IP address reported which manga, and when. Nightly backups of the database and the stored files are kept for 7 days, on the same server. Before a large change of the site we also make a backup by hand, and keep it until about two weeks after that change. Logs and backups are not sent anywhere else.",
       ],
     ],
   },
@@ -1255,7 +1400,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Deleting your account",
     paragraphs: [
       [
-        `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has made no reading notes for are deleted too, with their PDF file, unless another book we hold uses the very same file.`,
+        `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account, the list of manga you saved and all your sessions (you are signed out everywhere). Books that MiniMax has made no reading notes for are deleted too, with their PDF file, unless another book we hold uses the very same file. All your books leave the lists of the people who saved them, and reports about them are deleted. Reports that you sent stay: they do not say who sent them.`,
       ],
       [
         "Books that MiniMax has read and made reading notes for stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. With each of these books we also note the date it was taken off your account. We keep them because reading and drawing a book costs money, and we may use that work again if someone adds the same PDF. The site does not do that yet.",

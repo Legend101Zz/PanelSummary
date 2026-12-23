@@ -175,7 +175,7 @@ async function walk(w) {
     await drawnPage(owner.page).waitFor({ timeout: 30000 });
 
     // the first visit
-    await go(page, "/");
+    await go(page, "/shelf");
     const dialog = page.getByRole("dialog", { name: "This is your handle" });
     await dialog.waitFor({ timeout: 20000 });
     await step("handle", "The first visit: the handle", "[role=dialog]");
@@ -188,7 +188,7 @@ async function walk(w) {
     // a PDF
     await go(page, "/upload");
     const upload = await reads(page);
-    for (const says of ["New manga are public: anyone can find them on this site.", "Nothing goes to MiniMax, an AI service, until you press Generate."]) check(upload.includes(says), t(`before a PDF is chosen: ${says}`));
+    for (const says of ["New manga are public: once the first page is drawn, anyone can find them on this site.", "Nothing goes to MiniMax, an AI service, until you press Generate."]) check(upload.includes(says), t(`before a PDF is chosen: ${says}`));
     await step("upload", "Add a PDF");
     const mine = await addPdf(writer, TALES);
     await until("the estimate", 60, async () => /Uses up to 10 of your free pages/.test(await reads(page)));
@@ -247,13 +247,15 @@ async function walk(w) {
     await go(page, `/books/${mine}`);
     await sleep(800);
     await step("done", "The manga of 10 pages");
-    await go(page, "/");
+    await go(page, "/shelf");
     await sleep(500);
     await step("shelf-done", "The shelf with their first manga");
 
     // another book
     await go(page, "/upload");
-    check((await reads(page)).includes("You used your 10 free pages, so a new book can't be drawn."), t("before another PDF: You used your 10 free pages, so a new book can't be drawn."));
+    const USED_UP = "You used your 10 free pages, so a new book can't be drawn.";
+    await page.getByText(USED_UP).waitFor({ timeout: 15000 }).catch(() => {}); // it comes with the answer to how many are left
+    check((await reads(page)).includes(USED_UP), t(`before another PDF: ${USED_UP}`));
     await step("upload-used-up", "Another PDF: none left");
     await addPdf(writer, ESSAY);
     const ink = page.locator('[data-ink="FREE_PAGES_OUT"]');

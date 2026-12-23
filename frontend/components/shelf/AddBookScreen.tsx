@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect } from "react";
 import { usePoll } from "@/lib/hooks";
 import type { FreeState } from "@/lib/api";
-import { isMember, useCanMake, useMe } from "@/lib/me";
+import { isMember, useMe } from "@/lib/me";
 import { useSignIn } from "@/components/account/SignInProvider";
 import { useFree } from "@/components/book/useFree";
 import { ArrowLeftIcon, BookIcon, Button, ChapterLabel, FileIcon, PagesIcon, PersonIcon, Skeleton, TextLink, UploadIcon } from "@/components/ui";
@@ -70,7 +70,6 @@ function UploadOffline({ refresh }: { refresh: () => Promise<void> | void }) {
 /** A guest at /upload: the sign-in dialog opens at once, over the line that says why. Closing it leaves the line and a button to open it again. */
 function SignInToMake() {
   const signIn = useSignIn();
-  const canMake = useCanMake();
   useEffect(() => {
     signIn.open(null);
     // once, when the page opens
@@ -83,8 +82,8 @@ function SignInToMake() {
         <Button variant="primary" size="lg" iconStart={<PersonIcon size={20} />} onClick={(e) => signIn.open(e.currentTarget)}>
           {SIGN_IN.railButton}
         </Button>
-        <Button href="/" variant="secondary" size="lg">
-          {shelfButton(canMake)}
+        <Button href="/shelf" variant="secondary" size="lg">
+          {shelfButton(false)}
         </Button>
       </div>
     </main>
@@ -144,7 +143,7 @@ export function AddBookView({ flow, limits, offline, onRetry, member = false, fr
       </ChapterLabel>
       <div className={styles.title}>
         <header className={styles.head}>
-          <Link href="/" className={styles.back} aria-label="Back to My shelf">
+          <Link href="/shelf" className={styles.back} aria-label="Back to My shelf">
             <ArrowLeftIcon size={24} />
           </Link>
           <h1 className={styles.h1}>Add a book</h1>

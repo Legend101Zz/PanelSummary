@@ -6,6 +6,7 @@
 - A heartbeat extends the lease and watches ``cancel_requested``.
 - Each job kind is idempotent at its own granularity (see parse.py and
   generate.py), so a resumed job never repeats accepted work or its charges.
+- Each start looks for manga whose place in the feed was lost, beside the jobs.
 """
 
 from __future__ import annotations
@@ -25,7 +26,8 @@ from pymongo.errors import PyMongoError
 
 from app.db import init_db
 from app.deletion import sweep_leftovers
-from app.documents import Edition, GenerationJob, JobEvent, RunnerHeartbeat, utcnow
+from app.documents import Edition, GenerationJob, JobEvent, LibraryBook, RunnerHeartbeat, utcnow
+from app.feed import fill_the_feed, make_sure_of_the_feed
 from app.lanes import SLOTS, claimable, lane_filter
 from app.settings import get_settings
 
@@ -260,6 +262,13 @@ async def _execute(job: GenerationJob) -> None:
     # Before anything else, a late Stop too: it would turn a manga that is complete into a cancelled one.
     if job.kind == "generate" and (over := await ended_before(job)) is not None:
         logger.info("job %s had nothing left to do: its edition had ended", job.id)
+        try:
+            await make_sure_of_the_feed(job)
+        except Exception as error:  # noqa: BLE001
+            # Caught here and not at the end of a run below: this job was taken up again only for what was left to do.
+            # Taken up without end, it would keep its person from another run, and the site owner's would close the free
+            # lane. The next start of a runner puts the book in the feed (``heal_the_feed``): until then others do not see it.
+            logger.warning("book %s is not in the feed with edition %s: %s", job.book_id, job.edition_id, type(error).__name__)
         await finish(job.id, *over)
         return
     ctx = JobContext(job)
@@ -324,9 +333,11 @@ async def _execute(job: GenerationJob) -> None:
         return
     await add_active_time(job)
     await sweep_leftovers(job)  # a write that was already on its way may have outlived the book
-    # however it ended. Before ``finish``: a runner that dies in between takes the job up again
+    # however it ended. Before ``finish``: when the runner dies in between, or this fails, the job is taken up again
     if job.kind == "parse" and await still_mine(job.id):
         await end_reading(job.book_id, str(job.id), job.id)
+    elif job.kind == "generate":
+        await make_sure_of_the_feed(job)
     await finish(job.id, *outcome)
 
 
@@ -346,18 +357,34 @@ async def fill_slots(running: dict[asyncio.Task, str]) -> bool:
     return claimed
 
 
+async def heal_the_feed() -> None:
+    """Once at each start: a manga whose place in the feed was lost would be hidden from everybody but its maker. An error is
+    one line in the log, and the next start tries again."""
+    try:
+        put = await fill_the_feed(LibraryBook.get_motor_collection().database)
+    except Exception as error:  # noqa: BLE001 — the jobs do not depend on it
+        logger.warning("could not put every manga in the feed whose place was lost: %s", type(error).__name__)
+        return
+    if put:
+        logger.info("put %d manga in the feed whose place was lost", put)
+
+
 async def run_forever() -> None:
     settings = get_settings()
     await init_db()
     logger.info("job runner %s started", RUNNER_ID)
+    healing = asyncio.create_task(heal_the_feed())  # beside the jobs: it has no slot, and nothing waits for it
     running: dict[asyncio.Task, str] = {}
-    while True:
-        await beat_runner()
-        try:
-            claimed = await fill_slots(running)
-        except Exception as error:  # noqa: BLE001 — the runs at work go on; one that was claimed unseen loses its lease
-            logger.warning("could not look for work: %s", type(error).__name__)
-            await asyncio.sleep(CLAIM_AGAIN_SECONDS)
-            continue
-        if not claimed:
-            await asyncio.sleep(settings.job_poll_seconds)
+    try:
+        while True:
+            await beat_runner()
+            try:
+                claimed = await fill_slots(running)
+            except Exception as error:  # noqa: BLE001 — the runs at work go on; one that was claimed unseen loses its lease
+                logger.warning("could not look for work: %s", type(error).__name__)
+                await asyncio.sleep(CLAIM_AGAIN_SECONDS)
+                continue
+            if not claimed:
+                await asyncio.sleep(settings.job_poll_seconds)
+    finally:
+        healing.cancel()

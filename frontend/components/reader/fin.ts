@@ -1,4 +1,4 @@
-import type { EditionStatus } from "@/lib/api";
+import type { BookDetail, EditionStatus } from "@/lib/api";
 import { madeByWho } from "@/lib/words";
 
 /**
@@ -28,3 +28,6 @@ export function finSentence(drawn: number, missing: number): string {
   if (missing <= 0) return drawn === 1 ? "You read the one page." : `You read all ${pages(drawn)}.`;
   return `You read the ${drawn} drawn ${drawn === 1 ? "page" : "pages"}. ${pages(missing)} ${missing === 1 ? "is" : "are"} missing.`;
 }
+
+/** Whether FIN has Save: on somebody else's manga that is there for everyone. The server keeps no other one on a shelf, not even for the site owner, who can read them all. */
+export const canSave = (book: BookDetail | null): book is BookDetail => !!book && !book.mine && book.visibility === "public" && !book.undrawn;

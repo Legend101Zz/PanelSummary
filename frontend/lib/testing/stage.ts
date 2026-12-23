@@ -128,12 +128,38 @@ export function stage<P>(Component: (props: P) => ReactNode, props: P, contexts:
       }
     },
     draw,
+    /** It is taken off the page: its effects are undone, and its refs hold nothing. */
+    leave() {
+      for (const c of actor.cells as { undo?: Undo }[]) c.undo?.();
+      for (const el of elements(tree)) if (typeof el.type === "string" && el.props.ref) (el.props.ref as { current: unknown }).current = null;
+    },
     /** The parent gives it other props, or another person is here. */
     again(next: P, others: [object, unknown][] = []) {
       props = next;
       others.forEach(([c, value]) => actor.contexts.set(c, value));
       draw();
     },
+  };
+}
+
+/** For `emptyPage({ window: addressed(...) })`: a window at this path, whose address changes with history.replaceState, and whose timers wait for `later()`, which
+ * runs those that were set for at most this long. */
+export function addressed(at: string) {
+  const timers = new Map<number, { run: () => void; ms: number }>();
+  let last = 0;
+  const location = { pathname: "", search: "", hash: "", href: "" };
+  const go = (to: string) => {
+    const { pathname, search, hash, href } = new URL(to, "http://site.test");
+    Object.assign(location, { pathname, search, hash, href });
+  };
+  go(at);
+  return {
+    location,
+    go,
+    later: (ms = Infinity) => [...timers].filter(([, t]) => t.ms <= ms).forEach(([id, t]) => (timers.delete(id), t.run())),
+    history: { state: null, replaceState: (_: unknown, __: string, to?: string | URL) => void (to && go(String(to))) },
+    setTimeout: (run: () => void, ms = 0) => (timers.set(++last, { run, ms }), last),
+    clearTimeout: (id: number) => void timers.delete(id),
   };
 }
 

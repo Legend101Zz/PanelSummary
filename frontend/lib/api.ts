@@ -4,6 +4,7 @@
  * only uploads, asks for generation, and reads.
  */
 
+import { dropSave } from "@/lib/pendingSave";
 import { forgetView } from "@/lib/view";
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
@@ -68,6 +69,12 @@ export interface BookAccess {
   can_make: boolean;
   /** May read the source PDF and the receipts. */
   can_see_source: boolean;
+  /** It is on the shelf of the person who asks, who did not make it. */
+  saved?: boolean;
+  /** Its first page is not drawn, so nobody else sees it yet, whatever `visibility` says. True only for its maker and the site owner: nobody else gets such a book. */
+  undrawn?: boolean;
+  /** The site owner hid it (backend/app/hiding.py): `visibility` is "private" then, and its maker can't change that. Only its maker and the site owner are told. */
+  hidden?: boolean;
 }
 
 export interface LibraryBook extends Book, BookAccess {
@@ -494,11 +501,13 @@ export const updateMe = (patch: { name?: string; handle?: string; default_visibi
   post<MeUser>("/auth/me", patch);
 /** Delete the signed-in person's account (processed books are kept with no owner). `handle` is typed to confirm. The server answers 409 for the owner account and 422 for a handle that does not match. */
 export const deleteAccount = async (handle: string): Promise<void> => {
+  dropSave();
   // longer than other writes: there can be many books to go through
   await post<{ ok: boolean }>("/auth/delete", { handle }, 120_000);
   forgetView();
 };
 export const signOut = async (): Promise<void> => {
+  dropSave();
   await post<{ ok: boolean }>("/auth/signout");
   forgetView();
 };
@@ -509,10 +518,72 @@ export const signInUrl = (next: string) => `${API_URL}/auth/google/start?next=${
 // Books
 // ---------------------------------------------------------------------------
 
-/** "mine": the shelf of the person who asks (a guest gets the public list). "public": every public book. */
-export const listBooks = (scope: "mine" | "public" = "mine") => request<LibraryBook[]>(scope === "mine" ? "/books" : `/books?scope=${scope}`);
+/** "mine": the shelf of the person who asks (a guest gets the public list). "public": every public book. "saved": what they saved from the feed, the newest save first (401 for a guest). */
+export const listBooks = (scope: "mine" | "public" | "saved" = "mine") => request<LibraryBook[]>(scope === "mine" ? "/books" : `/books?scope=${scope}`);
+/** One public manga in the feed. No page art and nothing about the person but the handle. */
+export interface FeedItem {
+  book_id: string;
+  edition_id: string;
+  title: string;
+  /** "" when the book names none. */
+  author: string;
+  owner_handle: string;
+  /** The numbers of the pages that are drawn, in order. A page that could not be drawn is missing. Never empty. */
+  pages: number[];
+  /** More pages are being drawn now. */
+  drawing: boolean;
+  mine: boolean;
+  saved: boolean;
+}
+export interface FeedAnswer {
+  items: FeedItem[];
+  /** Where the next answer starts; null at the end. `items` can be empty while this is set. */
+  next_cursor: string | null;
+  /** There are manga above the first one of this answer: it was opened at `start`. */
+  has_newer: boolean;
+}
+/** The feed, newest first: from the top, from the book `start` on, or from the place where another answer ended (`cursor`). */
+export const getFeed = (opts: { cursor?: string; start?: string } = {}) => {
+  const query = new URLSearchParams(opts).toString();
+  return request<FeedAnswer>(query ? `/feed?${query}` : "/feed");
+};
 /** Keep a book private, or make it public again. Only its owner may. */
 export const setVisibility = (bookId: string, visibility: "public" | "private") => post<LibraryBook>(`/books/${bookId}/visibility`, { visibility });
+/** Keep somebody else's public manga on your shelf, or take it off. 401 for a guest, 404 when it can't be read (any more), 409 for your own. Taking off always works. */
+export const saveBook = (bookId: string, saved: boolean) => post<{ saved: boolean }>(`/books/${bookId}/save`, { saved });
+
+// ---- reports (server: backend/app/api/reports.py). Everybody but the site owner is answered 404 where it says so.
+
+export type ReportReason = "copyright" | "harmful" | "other";
+/** The most letters a note may have (`NOTE_MAX` on the server). */
+export const NOTE_MAX = 300;
+/** The dialog does not close while a report is being sent, so this is no longer than a person waits. */
+export const REPORT_LIMIT_MS = 12_000;
+/** Tell the site owner about a manga, also as a guest. The report doesn't say who sent it. 404 when it can't be read (any more). */
+export const reportBook = (bookId: string, reason: ReportReason, note: string) => post<{ ok: boolean }>(`/books/${bookId}/report`, { reason, note }, REPORT_LIMIT_MS);
+
+/** Everything that was reported about one manga. */
+export interface ReportedBook {
+  book_id: string;
+  title: string;
+  owner_handle: string | null;
+  hidden: boolean;
+  /** How many reports gave each reason. */
+  reasons: Partial<Record<ReportReason, number>>;
+  /** What strangers wrote, the newest last. */
+  notes: string[];
+  first_at: string;
+  last_at: string;
+  /** Nobody has looked at it yet, or there is a new report since. */
+  open: boolean;
+}
+/** Site owner only. The open ones first, and in both parts the newest first. */
+export const getReports = () => request<ReportedBook[]>("/reports");
+/** Site owner only: there is nothing wrong with the manga. `lastAt`: `last_at` of the report that was read. 409 when a newer one came since: it stays open. */
+export const closeReport = (bookId: string, lastAt: string) => post<{ ok: boolean }>(`/reports/${bookId}/close`, { last_at: lastAt });
+/** Site owner only: hide a manga from everybody but its maker, which closes its report, or show it again. */
+export const setHidden = (bookId: string, hidden: boolean) => post<{ hidden: boolean }>(`/books/${bookId}/hidden`, { hidden });
+
 /** Take a book off your shelf (a processed book is kept with no owner). 409 for the installed sample, 404 when it is gone already. */
 export const removeBook = async (bookId: string): Promise<void> => {
   await post<{ ok: boolean }>(`/books/${bookId}/remove`);
@@ -619,24 +690,38 @@ export const redrawPage = (editionId: string, page: number) =>
 export const resumeEdition = (editionId: string) => post<{ edition: Edition; job: Job | null }>(`/editions/${editionId}/resume`);
 
 // ---------------------------------------------------------------------------
-// Page cache: accepted pages never change, so each is fetched once per tab.
+// Page cache: accepted pages never change, so each is fetched once per tab, as long as it is one of the last PAGES_KEPT that were
+// asked for. A page is 140 to 290 KB, and the feed goes on: without a limit an hour of it would keep every page it passed.
 // ---------------------------------------------------------------------------
 
-const pageCache = new Map<string, Promise<EditionPage>>();
+export const PAGES_KEPT = 64;
+const pageCache = new Map<string, { asked: Promise<EditionPage>; page?: EditionPage }>();
+const pageKey = (editionId: string, page: number) => `${editionId}:${page}`;
 
 export function loadPage(editionId: string, page: number, { fresh = false } = {}): Promise<EditionPage> {
-  const key = `${editionId}:${page}`;
+  const key = pageKey(editionId, page);
   const cached = pageCache.get(key);
-  if (cached && !fresh) return cached;
-  const promise = getEditionPage(editionId, page).then((result) => {
-    // only an accepted page is final; anything else is fetched again next time
-    if (result.status !== "accepted") pageCache.delete(key);
-    return result;
-  });
-  promise.catch(() => pageCache.delete(key));
-  pageCache.set(key, promise);
-  return promise;
+  pageCache.delete(key); // set again below: the last one asked for stands last
+  if (cached && !fresh) {
+    pageCache.set(key, cached);
+    return cached.asked;
+  }
+  const kept: { asked: Promise<EditionPage>; page?: EditionPage } = {
+    asked: getEditionPage(editionId, page).then((result) => {
+      // only an accepted page is final; anything else is fetched again next time
+      if (result.status !== "accepted") pageCache.delete(key);
+      else kept.page = result;
+      return result;
+    }),
+  };
+  kept.asked.catch(() => pageCache.delete(key));
+  pageCache.set(key, kept);
+  if (pageCache.size > PAGES_KEPT) pageCache.delete(pageCache.keys().next().value!);
+  return kept.asked;
 }
+
+/** A page that is here already, without asking: a screen can draw it at once, with no loading view in between. */
+export const loadedPage = (editionId: string, page: number): EditionPage | null => pageCache.get(pageKey(editionId, page))?.page ?? null;
 
 export const ACTIVE_EDITION: readonly EditionStatus[] = ["queued", "understanding", "planning", "drawing"];
 export const isActive = (status: EditionStatus | undefined | null) => !!status && ACTIVE_EDITION.includes(status);

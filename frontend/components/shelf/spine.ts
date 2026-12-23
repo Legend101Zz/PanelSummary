@@ -16,8 +16,8 @@ export type ShelfEdition = EditionSummary & {
 /** A book on the shelf, with the shelf's view of its latest edition. A LibraryBook is one (the extra field is optional). */
 export type ShelfBook = Omit<LibraryBook, "latest_edition"> & { latest_edition: ShelfEdition | null };
 
-/** What a spine on the stand shows. ("saved" joins in step 3.) */
-export type SpineState = "finished" | "drawing" | "stopped" | "unreadable" | "not-drawn";
+/** What a spine on the stand shows. "saved": somebody else's manga that the person keeps; how far its maker is with it is not the point there. */
+export type SpineState = "saved" | "finished" | "drawing" | "stopped" | "unreadable" | "not-drawn";
 
 export type SpineColour = "green" | "sky" | "sun" | "ink" | "cream";
 
@@ -34,6 +34,7 @@ function fnv1a32(text: string): number {
 }
 
 export function spineState(book: LibraryBook): SpineState {
+  if (book.saved && !book.mine) return "saved";
   if (book.status === "failed") return "unreadable";
   if (book.status === "uploaded" || book.status === "parsing") return "not-drawn";
   const edition = book.latest_edition;
@@ -111,6 +112,8 @@ export function finishedShort(book: LibraryBook): boolean {
 export function spineWord(book: ShelfBook): string {
   const edition = book.latest_edition;
   switch (spineState(book)) {
+    case "saved":
+      return book.owner_handle ? `Saved · made by @${book.owner_handle}` : "Saved";
     case "finished":
       // a book finished with pages missing says how many were drawn of the planned total
       if (finishedShort(book)) return `Finished · ${edition!.pages_accepted} of ${edition!.page_total} pages`;
@@ -160,13 +163,13 @@ export function spineLabel(book: ShelfBook): string {
 }
 
 /**
- * Whether the spine should fetch page 1 for its page band: a finished, drawing or stopped book with a page drawn, unless
+ * Whether the spine should fetch page 1 for its page band: a saved, finished, drawing or stopped book with a page drawn, unless
  * the shelf knows page 1 is not drawn yet (four pages draw at once, so pages 2 to 4 often come first).
  */
 export function pageOneWanted(book: ShelfBook): boolean {
   const state = spineState(book);
   const edition = book.latest_edition;
-  if (!edition || !(state === "finished" || state === "drawing" || state === "stopped")) return false;
+  if (!edition || state === "unreadable" || state === "not-drawn") return false;
   return edition.pages_accepted > 0 && edition.page_one_ready !== false;
 }
 
@@ -192,10 +195,12 @@ export function spineColour(bookId: string): SpineColour {
   return SPINE_COLOURS[fnv1a32(bookId) % SPINE_COLOURS.length];
 }
 
-/** Spine width in px. Finished, drawing and stopped spines grow with the planned page total. */
+/** Spine width in px. Saved, finished, drawing and stopped spines grow with the planned page total. */
 export function spineWidth(book: LibraryBook, phone: boolean): number {
   let desktop: number;
-  switch (spineState(book)) {
+  const state = spineState(book);
+  switch (state) {
+    case "saved":
     case "finished":
     case "drawing":
     case "stopped": {
@@ -211,7 +216,9 @@ export function spineWidth(book: LibraryBook, phone: boolean): number {
     default:
       desktop = 90;
   }
-  return phone ? Math.max(44, Math.round(desktop * 0.65)) : desktop;
+  if (!phone) return desktop;
+  // a saved spine has a third column, for the maker's name
+  return state === "saved" ? Math.max(74, Math.round(desktop * 0.74)) : Math.max(44, Math.round(desktop * 0.65));
 }
 
 /** Title size on the hero card (px). */
@@ -261,7 +268,8 @@ function wordLength(word: string): number {
 /**
  * The spine's measures (volume.module.css, stand.module.css), desktop then phone: the title font size, the spine height, the
  * heights of the bands above the title (logo, then page 1: not drawn yet has none) and of the foot, the title box's vertical
- * padding (8 + 8) and its sideways padding (2 + 2) with the spine's own border (3 + 3), and the author column with its gap.
+ * padding (8 + 8) and its sideways padding (2 + 2) with the spine's own border (3 + 3), and the author column with its gap (the
+ * maker's column on a saved spine is the same type).
  */
 const SPINE_MEASURES = {
   desktop: { font: 16, height: 270, markBand: 30, pageBand: 34, foot: 64 },
@@ -270,8 +278,12 @@ const SPINE_MEASURES = {
 const TITLE_BOX_PADDING_Y = 16;
 const TITLE_BOX_PADDING_X = 4 + 6;
 const AUTHOR_COLUMN = 20;
+const HANDLE_COLUMN = 20;
 const AUTHOR_HIDDEN_BELOW = 35;
 const TITLE_LINE_HEIGHT = 1.1;
+
+/** What a spine has across for the title and the author: less its border, the box's padding and, on a saved one, the maker's column. */
+const acrossFor = (book: LibraryBook, phone: boolean) => spineWidth(book, phone) - TITLE_BOX_PADDING_X - (spineState(book) === "saved" && book.owner_handle ? HANDLE_COLUMN : 0);
 
 /**
  * The room a spine gives its title: columns from the spine's width (less the border, the box's padding and, when there is an
@@ -283,7 +295,7 @@ export function spineTitleRoom(book: LibraryBook, phone: boolean, withAuthor: bo
   const m = phone ? SPINE_MEASURES.phone : SPINE_MEASURES.desktop;
   // the type size the room is for: the spine's own, or a smaller one (spineTitleFit steps down to the floor)
   const font = size ?? m.font;
-  const across = spineWidth(book, phone) - TITLE_BOX_PADDING_X;
+  const across = acrossFor(book, phone);
   const authorRoom = withAuthor && across >= AUTHOR_HIDDEN_BELOW ? AUTHOR_COLUMN : 0;
   const columns = Math.max(1, Math.floor((across - authorRoom) / (font * TITLE_LINE_HEIGHT)));
   const pageBand = spineState(book) === "not-drawn" ? 0 : m.pageBand;
@@ -349,4 +361,14 @@ export function spineTitleFit(book: LibraryBook, phone: boolean, withAuthor: boo
   }
   const size = Math.min(full, SPINE_TITLE_FLOOR);
   return { text: fitSpineTitle(book.title, spineTitleRoom(book, phone, withAuthor, size)), size };
+}
+
+/**
+ * Whether the author stands beside the title. A saved spine has the maker's name too, and three columns are more than many a spine has room for:
+ * there the author goes when the title would be cut for it (the button's name keeps both). On every other spine the style sheet decides, by the width.
+ */
+export function showsAuthor(book: LibraryBook, phone: boolean): boolean {
+  if (spineState(book) !== "saved") return true;
+  if (acrossFor(book, phone) < AUTHOR_HIDDEN_BELOW) return false;
+  return !spineTitleFit(book, phone, true).text.endsWith("…");
 }

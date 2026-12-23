@@ -83,6 +83,9 @@ describe("bookHeightVerdict (shift-check: a row's two loads must each have what 
   it("lets the private book's not-found screen for a guest and a member have no .top, and not the owner's", () => {
     expect(bookHeightVerdict([load(null), load(null)], { ...row, state: "private", who: "member" }).gapBad).toBe(false);
     expect(bookHeightVerdict([load(null), load(null)], { ...row, state: "private", who: "owner" }).gapBad).toBe(true);
+    // nor does a book with no page drawn exist for anybody else
+    expect(bookHeightVerdict([load(null), load(null)], { ...row, state: "not-drawn", who: "guest" }).gapBad).toBe(false);
+    expect(bookHeightVerdict([load(null), load(null)], { ...row, state: "not-drawn", who: "owner" }).gapBad).toBe(true);
   });
   it("fails the owner's not-drawn row when EITHER load drew no Generate manga; other rows do not need it", () => {
     for (const loads of [[load(4, 0), load(4)], [load(4), load(4, 0)], [load(4), load(4)]]) {

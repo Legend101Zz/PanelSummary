@@ -23,7 +23,7 @@
 // at most 24 px, and "Generate manga" moves at most 8 px after it is first drawn (the target is 0; the line prints the number). A row
 // fails above either, and its FAIL line names the state, the person, the width and the px. A row where EITHER of its two loads finds no
 // .top (or, for the owner's not-drawn book, no "Generate manga") FAILS: only the private book's rows for a guest and a member may have
-// neither (they are the not-found screen). An empty box (no text, no control, no drawing, nothing painted) does not count as something the top holds.
+// neither (they are the not-found screen), and those of the book that has no page drawn, which is not there for others either. An empty box (no text, no control, no drawing, nothing painted) does not count as something the top holds.
 //
 // The skeletons are checked too (SKELETONS below): each one is held on screen by holding the request that ends it, read, then the request
 // is let go and the settled page is read in the same load. A row fails when the two differ by more than 24 px (SK_MAX), or when either was
@@ -31,23 +31,24 @@
 // 1440; it needs the `complete` seed), `book:skeleton-own writer <w>` (the same on a member's own finished book, with making open),
 // `shelf:skeleton` (where the first plank is, under the top of <main>) and `upload:skeleton` (the height of <main>), both at the widths
 // asked for and always at 390 and 1440. The not-drawn book's skeleton is printed as info only, and so are Sample Reader's while making is
-// open (MEMBER_MAKER says why).
+// open (MEMBER_MAKER says why). The shelf is looked at with its second row, "Saved from the feed": the member's is their only one while making is
+// closed, and stands under the first run while it is open; `shelf:both` (with making open) is the owner's with volumes on both.
 //
 // What a row is: (page, state, who, width, delay). At the start of each seed group, one warm-up load for each page path and person (not
 // measured: it keeps the dev server's compile time out of the number; the warm-ups run side by side too). Then, for each row, two measured
 // loads, each in a NEW context (nothing cached); up to --jobs rows are measured at the same time. The row's value is the
 // worse of the two. A measured load: the person is signed in, localStorage["ps-view"] holds the person's own view (`maker` for the owner
-// and, while making is open, for a member; else `member` or `guest`: what the app will remember from the last visit), the layout-shift
+// and, while making is open, for a member; else `member` or `guest`: what the app will remember from the last visit, with what the shelf and a book page were then, see lastSeen), the layout-shift
 // observer is installed before the page starts (buffered; it sums the entries that no click or key caused, and keeps the three largest
 // moving parts), and every API GET is held `delay`
 // ms. The score is read 2500 + 2 x delay ms after the network went idle.
 //
-// The safety part comes first: as a guest with `ps-view` = `maker` stored and GET /auth/me held for 3 s, /welcome, /upload, /, /settings and
-// the not-drawn book show no file input, no visible link to /upload and none of the words "Make your own manga", "Generate manga" or
+// The safety part comes first: as a guest with `ps-view` = `maker` stored and GET /auth/me held for 3 s, /welcome, /upload, /shelf, /feed,
+// /settings and a book page show no file input, no visible link to /upload and none of the words "Make your own manga", "Generate manga" or
 // "Keep private" until the answer comes. The remembered view only sizes empty space; it must never show a maker control by itself.
 //
 // Book states come from three seeds that the script runs itself (SEED_BOOKS_DIR must name the folder with the fixture PDFs, else it stops):
-//   `done --with-visitor-books`  partial (Happy Prince), not drawn (Civil Disobedience), private and stopped (the two visitor books), and
+//   `done --with-visitor-books --with-saves`  partial (Happy Prince), not drawn (Civil Disobedience), private and stopped (the two visitor books), and
 //                                the pages that need no state
 //   `complete`                   finished (Happy Prince)
 //   `drawing`                    drawing (Happy Prince)
@@ -177,7 +178,7 @@ function OBSERVER() {
  * A context with the abort rule first, then the person, then the remembered view. `delay`: ms every API GET is held. `hold`: an object
  * { path, ms, seen }: GET `path` on the API is held `ms` ms and `seen` is set when it was asked for.
  */
-async function openContext(browser, { w, h, who, view, delay = 0, hold = null, observe = true }) {
+async function openContext(browser, { w, h, who, view, last = {}, delay = 0, hold = null, observe = true }) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: "light", reducedMotion: "no-preference", deviceScaleFactor: 1, serviceWorkers: "block" });
   ctx.on("requestfinished", (req) => {
     if (req.method() !== "GET" && req.method() !== "HEAD") reached.push(`${req.method()} ${req.url()}`);
@@ -198,11 +199,11 @@ async function openContext(browser, { w, h, who, view, delay = 0, hold = null, o
     return route.fallback();
   });
   await signInAs(ctx, who);
-  await ctx.addInitScript((v) => {
+  await ctx.addInitScript((seen) => {
     try {
-      localStorage.setItem("ps-view", v);
+      for (const [key, value] of Object.entries(seen)) localStorage.setItem(key, value);
     } catch {}
-  }, view);
+  }, { "ps-view": view, ...last });
   if (observe) await ctx.addInitScript(OBSERVER);
   const page = await ctx.newPage();
   page.on("pageerror", (e) => console.error(`pageerror: ${String(e).slice(0, 160)}`));
@@ -214,6 +215,12 @@ const sizeOf = (w) => ({ w, h: w >= 1000 ? 900 : 844 });
 /** What the app will remember of the person (lib/view.ts): the maker's view for whoever can make manga, also a member while making is open. Set below, from the server's answer. */
 let membersMake = false;
 const viewOf = (who) => (who === "owner" || (who !== "guest" && membersMake) ? "maker" : who === "writer" ? "member" : who);
+
+/** And of what the shelf and this book page were the last time, where that is not the ordinary page (lib/view.ts, LastSeen). */
+const lastSeen = (who, { page, own = false, state = null }) => {
+  if (page === "shelf" && who === "member") return { "ps-view-shelf": membersMake ? "first" : "saved" };
+  return page === "book" && who !== "owner" && !own && !(state in FREE_STATES) ? { "ps-view-book": "other" } : {};
+};
 
 // ---------------------------------------------------------------------------- the safety part
 const lines = [];
@@ -323,8 +330,8 @@ function readGap() {
 
 // ---------------------------------------------------------------------------- one load
 /** Opens `path`, reads the score after the page settled. Returns { value, sources, top } or { error }. */
-async function measure(browser, { w, h, who, delay, path, wantTop }) {
-  const { ctx, page } = await openContext(browser, { w, h, who, view: viewOf(who), delay });
+async function measure(browser, { w, h, who, delay, path, wantTop, last }) {
+  const { ctx, page } = await openContext(browser, { w, h, who, view: viewOf(who), last, delay });
   try {
     if (wantTop) await ctx.addInitScript(GEN_WATCH);
     await page.goto(`${WEB}${path}`, { waitUntil: "load", timeout: 60000 });
@@ -376,20 +383,18 @@ const SKELETONS = [
   { name: "book:skeleton", page: "book", state: "finished", group: "complete", path: `/books/${HAPPY}`, hold: `/books/${HAPPY}`, read: "top", what: "top", widths: [390, 1000, 1440] },
   // the maker's skeleton stands for a book of one's own: for a member who can make manga that is theirs, not Sample Owner's (see skInfo)
   { name: "book:skeleton-own", page: "book", state: "free-out", group: "free-out", own: TALES, who: ["writer"], read: "top", what: "top", widths: [390, 1000, 1440] },
-  { name: "book:skeleton-not-drawn", page: "book", state: "not-drawn", group: "done", path: `/books/${CIVIL}`, hold: `/books/${CIVIL}`, read: "top", what: "top", widths: [390, 1440], info: "one skeleton stands for this book and the finished one" },
-  { name: "shelf:skeleton", page: "shelf", group: "done", path: "/", hold: "/auth/me", read: "plank", what: "first plank", widths: [390, 1440] },
+  { name: "book:skeleton-not-drawn", page: "book", state: "not-drawn", group: "done", path: `/books/${CIVIL}`, hold: `/books/${CIVIL}`, who: ["owner"], read: "top", what: "top", widths: [390, 1440], info: "one skeleton stands for this book and the finished one" },
+  { name: "shelf:skeleton", page: "shelf", group: "done", path: "/shelf", hold: "/auth/me", read: "plank", what: "first plank", widths: [390, 1000, 1440] },
+  { name: "shelf:skeleton-both", page: "shelf", group: "free-out", path: "/shelf", hold: "/auth/me", who: ["owner", "writer"], read: "plank", what: "first plank", widths: [390, 1000, 1440] },
   { name: "upload:skeleton", page: "upload", group: "done", path: "/upload", hold: "/auth/me", read: "main", what: "main", widths: [390, 1440] },
 ];
 const skWidths = (sk) => [...new Set([...WIDTHS, ...sk.widths])].sort((a, b) => a - b);
 
 /**
- * Why a skeleton row is printed and not judged, or null. A member who can make manga is remembered as a maker, so their skeletons are the ones
- * of Sample Owner's screens: a book of one's own, a shelf with books, an upload page without the member's lines. Sample Reader's screens are
- * not those. How much their pages jump is judged all the same, by the layout-shift rows; their own finished book by `book:skeleton-own`.
+ * Why a skeleton row is printed and not judged, or null. A member who can make manga is remembered as a maker, so the skeleton of their upload
+ * page is the one of Sample Owner's, without the member's lines. How much it jumps is judged all the same, by the layout-shift rows.
  */
 const MEMBER_MAKER = {
-  "book:skeleton": "a maker's skeleton, and this is somebody else's book",
-  "shelf:skeleton": "a maker's skeleton has books, and this member has none yet",
   "upload:skeleton": "a member's page has more lines under the place for the PDF",
 };
 const skInfo = (sk, who) => sk.info ?? (who === "member" && membersMake ? MEMBER_MAKER[sk.name] ?? null : null);
@@ -404,8 +409,9 @@ function readPart({ read, phase }) {
     const el = phase === "skeleton" ? main.querySelector('[data-reserve="book-top"]') : cls(/(^|\s)book-hero_top__/).find((n) => !n.hasAttribute("aria-hidden"));
     return el ? Math.round(el.getBoundingClientRect().height) : null;
   }
-  // read === "plank": the top of the stand's first plank (the planks layer under the rows, or the one plank of a single row), under main's top
-  const planks = cls(/(^|\s)stand_planks?__/).filter((n) => n.closest("[data-stand]"));
+  // read === "plank": the top of the stand's first plank that is shown (the planks layer under the rows, or the one plank of a single row), under
+  // main's top. The loading view holds a row for each person and hides those that are not for this one.
+  const planks = cls(/(^|\s)stand_planks?__/).filter((n) => n.closest("[data-stand]") && n.getClientRects().length);
   if (!planks.length) return null;
   return Math.round(Math.min(...planks.map((n) => n.getBoundingClientRect().top)) - main.getBoundingClientRect().top);
 }
@@ -417,7 +423,7 @@ function readPart({ read, phase }) {
 const HOLD_MS = 5000;
 async function skeletonVsPage(browser, { w, h, who, sk }) {
   const hold = { path: sk.hold, ms: HOLD_MS, seen: false };
-  const { ctx, page } = await openContext(browser, { w, h, who, view: viewOf(who), hold, observe: false });
+  const { ctx, page } = await openContext(browser, { w, h, who, view: viewOf(who), last: lastSeen(who, { ...sk, own: !!sk.own }), hold, observe: false });
   try {
     await page.goto(`${WEB}${sk.path}`, { waitUntil: "commit", timeout: 60000 });
     await hideDev(page);
@@ -478,7 +484,7 @@ async function warmUp(browser, { w, h, who, path }) {
 async function measureRow(browser, { r, who, w, delay }) {
   const { h } = sizeOf(w);
   const loads = [];
-  for (let i = 0; i < 2; i++) loads.push(await measure(browser, { w, h, who, delay, path: r.path, wantTop: r.page === "book" }));
+  for (let i = 0; i < 2; i++) loads.push(await measure(browser, { w, h, who, delay, path: r.path, wantTop: r.page === "book", last: lastSeen(who, r) }));
   const tag = `${r.name} ${who} ${w} ${delay}ms`;
   const bad = loads.find((l) => l.error);
   if (bad) return { ok: false, text: `${tag} could not be measured (${bad.error})`, record: { row: tag, page: r.page, state: r.state, who, w, delay, error: bad.error, ok: false } };
@@ -561,7 +567,8 @@ try {
   }
   if (mine.owner?.user?.handle !== "sample_owner") throw new Error("shift-check: the stack is not the fixture stack (the owner's session is not Sample Owner). Start it as README.md says and seed it.");
 
-  if (RESEED) await seed("done --with-visitor-books", "--state", "done", "--with-visitor-books");
+  const DONE = ["done --with-visitor-books --with-saves", "--state", "done", "--with-visitor-books", "--with-saves"];
+  if (RESEED) await seed(...DONE);
   const seen = await readStack(browser);
   const problem = stackProblem(seen);
   if (problem) throw new Error(`The stack is not as this check needs it: ${problem}.`);
@@ -571,9 +578,10 @@ try {
   await safety(browser, [
     ["/welcome", "/welcome"],
     ["/upload", "/upload"],
-    ["/", "/"],
+    ["/shelf", "/shelf"],
+    ["/feed", "/feed"],
     ["/settings", "/settings"],
-    [`/books/${CIVIL}`, `/books/${CIVIL}`],
+    [`/books/${HAPPY}`, `/books/${HAPPY}`],
   ]);
 
   // the rows, in the seed group that holds their state
@@ -585,14 +593,14 @@ try {
     stopped: { group: "done", id: ids.stopped },
     drawing: { group: "drawing", id: HAPPY },
   };
-  const SIMPLE = { shelf: "/", welcome: "/welcome", reader: `/books/${HAPPY}/read?edition=${EDITION}&page=1`, upload: "/upload", settings: "/settings", 404: "/no-such-page" };
+  const SIMPLE = { shelf: "/shelf", welcome: "/welcome", reader: `/books/${HAPPY}/read?edition=${EDITION}&page=1`, upload: "/upload", settings: "/settings", 404: "/no-such-page" };
   const rows = [];
   for (const p of PAGES) {
     if (p === "book") for (const s of STATES.filter((s) => BOOK[s])) rows.push({ name: `book:${s}`, page: "book", state: s, group: BOOK[s].group, path: `/books/${BOOK[s].id}` });
     else rows.push({ name: p, page: p, state: null, group: "done", path: SIMPLE[p] });
   }
   const groups = [
-    { id: "done", seed: ["done --with-visitor-books", "--state", "done", "--with-visitor-books"], seeded: true },
+    { id: "done", seed: DONE, seeded: true },
     { id: "complete", seed: ["complete", "--state", "complete"] },
     { id: "drawing", seed: ["drawing", "--state", "drawing"] },
   ];
@@ -600,6 +608,14 @@ try {
   for (const s of PAGES.includes("book") ? STATES.filter((s) => FREE_STATES[s]) : []) {
     groups.push({ id: s, seed: [s, "--state", s], free: FREE_STATES[s] });
     rows.push({ name: `book:${s}`, page: "book", state: s, group: s, who: ["writer"], path: null });
+  }
+  // volumes on both rows: in this state the writer has a manga of their own, so the owner has something to save too
+  if (PAGES.includes("shelf")) {
+    rows.push({ name: "shelf:both", page: "shelf", state: null, group: "free-out", who: ["owner", "writer"], path: "/shelf" });
+    const seedArgs = ["free-out --with-saves", "--state", "free-out", "--with-saves"];
+    const there = groups.find((g) => g.id === "free-out");
+    if (there) there.seed = seedArgs;
+    else groups.push({ id: "free-out", seed: seedArgs, free: TALES });
   }
   /** Who looks at a row. */
   const lookers = (r) => r.who ?? WHO;
@@ -616,7 +632,7 @@ try {
       continue;
     }
     if (RESEED && !g.seeded) await seed(...g.seed);
-    if (g.free) for (const r of mine) r.path = `/books/${await writersBook(browser, g.free)}`;
+    if (g.free) for (const r of mine.filter((r) => r.page === "book")) r.path = `/books/${await writersBook(browser, g.free)}`;
     for (const sk of sks) if (sk.own) sk.path = sk.hold = `/books/${await writersBook(browser, sk.own)}`;
     // one warm-up for each page path and person at the start of the group (side by side); then the rows, then the skeletons
     const warm = [];

@@ -28,9 +28,10 @@ import {
 } from "@/lib/api";
 import { createInOrder, useComeBack, useMedia, useNow, usePoll } from "@/lib/hooks";
 import { continuePage, readPosition } from "@/lib/position";
+import { rememberLast } from "@/lib/view";
 import { readReviewPlan } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
-import { isSiteOwner, useCanMake, useMe } from "@/lib/me";
+import { isSiteOwner, useMe, useSignedIn } from "@/lib/me";
 import { OUT_OF_INK_SAID, PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton, shelfLabel } from "@/lib/words";
 import { BottomBar, Button, Notice, PaidButton, PencilIcon, StepList, TextLink } from "@/components/ui";
 import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero";
@@ -47,6 +48,7 @@ import { ContinueNext, PartsList } from "@/components/book/Parts";
 import { About, Contents } from "@/components/book/ContentsAbout";
 import { RunPanel, runLiveLine, type Pending, type RunState } from "@/components/book/RunPanel";
 import { BarReason, PhoneBarContent } from "@/components/book/PhoneBarContent";
+import { HiddenNote } from "@/components/book/HiddenNote";
 import { KeepPrivate } from "@/components/book/KeepPrivate";
 import { RemoveBook } from "@/components/book/RemoveBook";
 import { VisitorBook } from "@/components/book/VisitorBook";
@@ -119,7 +121,7 @@ export default function BookPage() {
   const narrow = useMedia("(max-width: 820px)");
   // only the person who runs the site is told to check the server
   const hints = useOperatorHints();
-  const canMake = useCanMake();
+  const signedIn = useSignedIn();
   const [book, setBook] = useState<BookDetail | null>(null);
   const [edition, setEdition] = useState<EditionDetail | null>(null);
   const [editionsLoaded, setEditionsLoaded] = useState(false);
@@ -183,14 +185,23 @@ export default function BookPage() {
   const lowerRef = useRef<HTMLDivElement>(null);
 
   // ---- loading ---------------------------------------------------------------
+  // How often Keep private was answered: a book that was asked for before that does not know it yet.
+  const choices = useRef(0);
   const loadBook = useCallback(async () => {
+    const before = choices.current;
     try {
-      setBook(await getBook(bookId));
+      const found = await getBook(bookId);
+      setBook((b) => (b && choices.current !== before ? { ...found, visibility: b.visibility } : found));
       setLoadError(null);
     } catch (e) {
       setLoadError((before) => afterFailedLoad(before, e));
     }
   }, [bookId]);
+  // a book that this person can draw more of has a taller page: the next loading view is sized by the last one
+  const readerOnly = book ? bookView(book) !== "maker" : null;
+  useEffect(() => {
+    if (readerOnly !== null) rememberLast("book", readerOnly ? "other" : null);
+  }, [readerOnly]);
   const gone = loadError?.kind === "notfound";
   const me = useMe();
   // A 404 to anything about the book may mean that the book went (removed in another tab): the book itself is asked. A 401 or 403 means that the
@@ -717,7 +728,7 @@ export default function BookPage() {
     return (
       <main id="main" className={styles.main}>
         <div>
-          <TextLink href="/" kind="back">{shelfLabel(canMake)}</TextLink>
+          <TextLink href="/shelf" kind="back">{shelfLabel(signedIn)}</TextLink>
         </div>
         <div className={styles.loadError}>
           <Notice tone="needs" role="alert" title="The book could not be loaded.">
@@ -741,7 +752,14 @@ export default function BookPage() {
   const kind = bookView(book);
   const pagesAtWork = edition?.lane === "free" && edition.status === "drawing" && !inLine(edition);
   const removeBook = <RemoveBook book={book} editionId={edition?.id} pagesAtWork={pagesAtWork} onOpen={setRemoving} reload={loadBook} />;
-  const keepPrivate = <KeepPrivate book={book} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} onGone={loadBook} />;
+  // the book is not read again when page 1 of the run on this page is drawn, but from then on others see it
+  const undrawn = !!book.undrawn && !edition?.pages.some((p) => p.page_number === 1 && p.status === "accepted");
+  const chosen = (visibility: "public" | "private") => {
+    choices.current += 1;
+    setBook((b) => (b ? { ...b, visibility } : b));
+    void loadBook(); // the site owner may have hidden it since: then there is no switch any more
+  };
+  const keepPrivate = book.hidden ? <HiddenNote book={book} /> : <KeepPrivate book={{ ...book, undrawn }} onChanged={chosen} onGone={loadBook} />;
   if (kind !== "maker") {
     // a run that waits or is being drawn may be stopped by its maker and by the site owner
     const waits = book.can_edit ? { onStop: stop, stopping, stopError: stopErrorFor(stopError, edition) } : {};

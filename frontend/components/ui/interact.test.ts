@@ -122,7 +122,7 @@ describe("what composes the shared hover and press", () => {
     ["components/shell/shell.module.css", "nav", outline],
     ["components/shell/shell.module.css", "tab", lift],
     ["components/landing/landing.module.css", "thumb", lift],
-    ["components/settings/settings.module.css", "radio", lift],
+    ["components/ui/RadioList.module.css", "radio", lift],
     ["components/settings/settings.module.css", "tocLink", line],
     ["components/book/Book.module.css", "contentsLink", line],
     ["components/landing/landing.module.css", "linkButton", line],

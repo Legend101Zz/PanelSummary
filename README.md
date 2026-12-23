@@ -329,7 +329,8 @@ recorded on every edition. See D13 in `docs/decisions.md` for the current values
 ### Sign-in, and a signed-in session without Google
 
 Since step 2 of v0.4, people sign in with Google and every book has an owner. Unless `MAKING` is `open`, only the
-owner of the site can upload and draw; anyone can read the public manga, signed in or not. The API reads these
+owner of the site can upload and draw; anyone can read the public manga, signed in or not. They stand in the feed
+(`/feed`) once their first page is drawn; until then only their maker and the owner of the site see them. The API reads these
 settings (from its environment or `backend/.env`; never put a value in the repository):
 
 | Setting | What it is |
@@ -376,6 +377,20 @@ cd backend
 Run it with the same settings file the service uses (`MONGODB_URL`, `DB_NAME` and `OWNER_EMAIL` decide
 everything). The steps for a live site, each with a check and an undo, are in
 [`docs/v0.4/STEP2-GO-LIVE.md`](docs/v0.4/STEP2-GO-LIVE.md).
+
+### Move an existing library to step 3
+
+Step 3 shows people only the manga that stand in the feed. Give the finished ones their place before the new code runs, in the
+same way:
+
+```sh
+.venv/bin/python -m app.migrate step3            # a dry run: it prints five counts, and the first two must be 0
+.venv/bin/python -m app.migrate step3 --apply    # writes; running it again changes nothing
+```
+
+With one of the first two counts above 0 the new code does not start. What to do then, and the steps for a live site, are in
+[`docs/v0.4/STEP3-GO-LIVE.md`](docs/v0.4/STEP3-GO-LIVE.md). A local library needs no more than the two commands: the job runner looks for
+missing places at each start, too.
 
 ### Try it without a MiniMax key
 

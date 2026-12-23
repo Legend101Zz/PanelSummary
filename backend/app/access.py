@@ -74,12 +74,36 @@ def require_site_owner(user: Optional[User]) -> User:
     return user
 
 
+def only_the_site_owner(user: Optional[User]) -> User:
+    """For a route that nobody else is told of: everybody else, a guest too, gets the answer to a path that has no route."""
+    if user is None or not is_site_owner(user):
+        raise HTTPException(status_code=404)
+    return user
+
+
 # --- the book rules: pure ---
 
 
+def is_closed(book: LibraryBook) -> bool:
+    """What its switch says: a book with no owner is closed (to all but the site owner) whatever its visibility says, and so
+    is a book that the site owner hid (to all but its owner and the site owner)."""
+    return book.owner_id is None or book.visibility == "private" or book.hidden_at is not None
+
+
+def is_undrawn(book: LibraryBook) -> bool:
+    """No edition of it ever had its first page drawn (``app/feed.py``): it is a PDF, and no manga yet. Once there was one,
+    a first page that is drawn again, or a later run that fails, changes nothing."""
+    return book.feed_at is None
+
+
 def is_private(book: LibraryBook) -> bool:
-    """A book with no owner is private (to the site owner) whatever its visibility says."""
-    return book.owner_id is None or book.visibility == "private"
+    """Whether the book is there for its owner and the site owner only. ``OPEN_TO_ALL`` is the same as a filter."""
+    return is_closed(book) or is_undrawn(book)
+
+
+# The books that are not private (``is_private``). The first two are asked for by value, as they are in the index
+# ``feed_order``, which then gives the order of the feed; with ``$ne`` it could not. None: a row stored without the field.
+OPEN_TO_ALL = {"visibility": {"$in": ["public", None]}, "hidden_at": None, "owner_id": {"$ne": None}, "feed_at": {"$ne": None}}
 
 
 def owns(book: LibraryBook, user: Optional[User]) -> bool:
@@ -112,6 +136,11 @@ def require_runner(book: LibraryBook, user: Optional[User]) -> User:
 
 def can_see_source(book: LibraryBook, user: Optional[User], *, is_sample: bool) -> bool:
     return can_edit(book, user) or (is_sample and can_read(book, user))
+
+
+def can_save(book: LibraryBook, user: Optional[User]) -> bool:
+    """A public manga of somebody else. Not what only the site owner can read: no list of saved manga names it."""
+    return user is not None and not is_private(book) and not owns(book, user)
 
 
 def shown_title(book: LibraryBook, viewer: Optional[User]) -> str:
@@ -202,10 +231,10 @@ async def require_source(book: LibraryBook, user: Optional[User]) -> None:
 
 
 async def books_for(user: Optional[User], scope: Literal["mine", "public"]) -> list[LibraryBook]:
-    """Newest first. "public": every public book that has an owner. "mine": the person's own books, the site
-    owner's also those with no owner; a guest has none, so a guest gets the public list."""
+    """Newest first. "public": every book that is not private, the same ones for everybody. "mine": the person's own
+    books, the site owner's also those with no owner; a guest has none, so a guest gets the public list."""
     if scope == "public" or user is None:
-        query: dict = {"owner_id": {"$ne": None}, "visibility": {"$ne": "private"}}
+        query: dict = OPEN_TO_ALL
     elif is_site_owner(user):
         query = {"$or": [{"owner_id": str(user.id)}, {"owner_id": None}]}
     else:

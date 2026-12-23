@@ -15,6 +15,8 @@ export type { NoticeProps, NoticeTone } from "./Notice";
 export { Disclosure } from "./Disclosure";
 export { Checkbox } from "./Checkbox";
 export { Switch } from "./Switch";
+export { RadioList } from "./RadioList";
+export type { RadioListProps } from "./RadioList";
 export { SegmentedControl } from "./SegmentedControl";
 export type { SegmentedOption } from "./SegmentedControl";
 export { NumberField } from "./NumberField";

@@ -245,9 +245,10 @@ function makeWorld(spec) {
 }
 
 function bookOf(w) {
+  w.wasDrawn ||= w.eds.some((e) => e.pages?.[0]?.status === "accepted"); // once drawn, a page 1 that is drawn again changes nothing
   return {
     id: B, title: "Sample book", author: "A", status: "parsed", error: null, page_count: 12, word_count: w.words, section_count: 3, parser: "x", parse_job_id: null,
-    created_at: T0, owner_handle: "sample_owner", visibility: "public", mine: true, can_edit: true, can_make: true, can_see_source: true, sections: SECTIONS, page_words: Array(12).fill(75), latest_edition: null, ...w.book,
+    created_at: T0, owner_handle: "sample_owner", visibility: "public", undrawn: !w.wasDrawn, mine: true, can_edit: true, can_make: true, can_see_source: true, sections: SECTIONS, page_words: Array(12).fill(75), latest_edition: null, ...w.book,
   };
 }
 const ME = { user: { id: "u", name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner", default_visibility: "public", welcomed: true, handle_can_change_on: null }, signup: "owner", google: true, can_make: true, can_delete: false };
@@ -1580,7 +1581,7 @@ const CLOSED_LINE = "Making new manga is closed right now.";
 /** Each state: the world, the page's state, its words, what must not be there, the paid buttons that are on the page, and the orange controls (1440 / 390 px). */
 const FREE_STATES = {
   "before": { spec: memberSpec(), state: "before", paid: ["Generate manga"], orange: 1,
-    has: ["Uses up to 6 of your free pages. This is a short manga of the whole book.", "Free pages cost you nothing.", /Draw with Free pages, 6 of 10 left/i, "The text of the book and pictures of its drawn pages go to MiniMax, an AI service.", 'New manga are public: anyone can find them on this site. "Keep private" changes that.'], not: ["Change in Settings", "own key"] },
+    has: ["Uses up to 6 of your free pages. This is a short manga of the whole book.", "Free pages cost you nothing.", /Draw with Free pages, 6 of 10 left/i, "The text of the book and pictures of its drawn pages go to MiniMax, an AI service.", 'New manga are public: once the first page is drawn, anyone can find them on this site. "Keep private" changes that.'], not: ["Change in Settings", "own key"] },
   "before-last-page": { spec: memberSpec({ left: 1 }), state: "before", paid: ["Generate manga"], orange: 1, has: ["Uses your last free page.", /Free pages, 1 of 10 left/], not: [] },
   "before-private": { spec: memberSpec({ book: { visibility: "private" } }), state: "before", paid: ["Generate manga"], orange: 1, has: ["go to MiniMax, an AI service."], not: ["New manga are public"] },
   "before-short-book": { spec: memberSpec({ wants: { low: 3, high: 5 }, start: () => ({ pages: 5, ...yes }) }), state: "before", paid: ["Generate manga"], orange: 1, has: ["Uses up to 5 of your free pages."], not: ["short manga"] },

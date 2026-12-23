@@ -93,6 +93,8 @@ async def make_dev_session(who: Person) -> str:
                 "free_pages_used": 0,
                 "upload_day": None,
                 "uploads_that_day": 0,
+                "save_mark": None,
+                "hidden_pdfs": [],
                 "created_at": utcnow(),
             },
         },

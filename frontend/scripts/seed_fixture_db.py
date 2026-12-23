@@ -15,7 +15,8 @@ a private "launch_t5*" database on another local port. Anything else is refused,
 database it is given.
 
 A book may carry `pdf_extra` (a short text added after the end of its PDF, so the file's hash is new). A book belongs to Sample Owner, or to the sample person whose id
-its document gives as `owner_id`; it may say `"visibility": "private"`, else it is public. Three more parts, for a member's free pages: `people` ({"writer":
+its document gives as `owner_id` (or to Sample Maker, a fourth person who has no session and is there only while a book is theirs); it may say
+`"visibility": "private"`, else it is public. Three more parts, for a member's free pages: `people` ({"writer":
 {"free_pages_used": 6, "welcomed": false}}), `started_today` (["writer"]: their free start of this UTC day is used) and `spent_today` ({edition id: US dollars}, the money of
 all free runs of this UTC day). A new UTC day ends what the last two say, as on the real site. A database seeded before accounts has the old unique index on `pdf_hash` alone: `insert` drops it (the server
 makes the (owner, hash) index when it starts).
@@ -51,6 +52,9 @@ FIXTURE_COOKIE = "ps_session"
 PEOPLE = ("owner", "member", "writer")  # the sample people of app.dev_session, in the order of their ids
 SAMPLE_IDS = {who: f"5a3b00000000000000000{index:03d}" for index, who in enumerate(PEOPLE, start=1)}  # stable, so a reseed keeps the same people
 SAMPLE_OWNER_ID = SAMPLE_IDS["owner"]
+# A maker who has no session: in the database only when a book of the seed is theirs (the state "feed").
+MAKER_ID = "5a3b00000000000000000004"
+MAKER = {"email": "maker@example.test", "name": "Sample Maker", "handle": "sample_maker"}
 PERSON_MAY_SAY = ("free_pages_used", "welcomed")  # what a seed may set of a sample person
 COLLECTIONS = [
     "library_books",
@@ -65,6 +69,9 @@ COLLECTIONS = [
     "free_pages_records",
     "free_starts",
     "free_spend_days",
+    # they hang on a book, and the books of a reseed have the same ids
+    "saves",
+    "book_reports",
 ]
 # `users` and `sessions` are not wiped: the three sample people and their sessions are upserted, strangers are removed (see `insert`).
 
@@ -155,6 +162,8 @@ def people_and_sessions(now: datetime, tokens: dict[str, str] | None = None):
                 "free_pages_used": 0,
                 "upload_day": None,
                 "uploads_that_day": 0,
+                "save_mark": None,
+                "hidden_pdfs": [],
                 "created_at": now,
             }
         )
@@ -210,8 +219,11 @@ def payload_problem(payload: dict) -> str | None:
         return f"unknown sample people: {', '.join(sorted(unknown))}"
     if fields := {field for says in people.values() for field in says} - set(PERSON_MAY_SAY):
         return f"a seed sets only {' and '.join(PERSON_MAY_SAY)} of a person, not {', '.join(sorted(fields))}"
-    owners = {book["doc"].get("owner_id", SAMPLE_OWNER_ID) for book in payload["books"]}
-    return None if owners <= set(SAMPLE_IDS.values()) else "a book belongs to one of the three sample people"
+    return None if owners_of(payload) <= {*SAMPLE_IDS.values(), MAKER_ID} else "a book belongs to one of the sample people"
+
+
+def owners_of(payload: dict) -> set[str]:
+    return {book["doc"].get("owner_id", SAMPLE_OWNER_ID) for book in payload["books"]}
 
 
 def free_rows(payload: dict, now: datetime) -> dict[str, list[dict]]:
@@ -224,6 +236,31 @@ def free_rows(payload: dict, now: datetime) -> dict[str, list[dict]]:
         "free_starts": [{"_id": f"{SAMPLE_IDS[who]}:{day}", "count": 1, "again": 0, "expires_at": ends} for who in payload.get("started_today", [])],
         "free_spend_days": [{"_id": day, "runs": runs}] if runs else [],
     }
+
+
+def put_in_the_feed(payload: dict) -> None:
+    """What the server writes when page 1 of an edition is accepted (backend/app/feed.py): the newest such edition, since then.
+    Without it others do not see a book at all."""
+    books = {book["doc"]["_id"]: book["doc"] for book in payload["books"]}
+    first_pages = [page for page in payload.get("edition_pages", []) if page["page_number"] == 1 and page["status"] == "accepted"]
+    drawn = {page["edition_id"]: page["updated_at"] for page in first_pages}
+    for edition in sorted(payload.get("editions", []), key=lambda one: one["_id"]):
+        if edition["_id"] in drawn:
+            books[edition["book_id"]].update(feed_edition_id=edition["_id"], feed_at=drawn[edition["_id"]])
+
+
+def save_rows(payload: dict, now: datetime) -> list[dict]:
+    """``saved``: the books that each person saved, the newest first ({"member": [book id]}). Or ``with_saves``: each of the
+    three saved every manga that the others show in the feed, and the first book of the payload is the newest save."""
+    owner_of = {book["doc"]["_id"]: book["doc"]["owner_id"] for book in payload["books"]}
+    shown = [doc["_id"] for doc in (book["doc"] for book in payload["books"]) if doc.get("feed_at") and doc["visibility"] == "public" and not doc.get("hidden_at")]
+    saved = payload.get("saved") or (dict.fromkeys(PEOPLE, shown) if payload.get("with_saves") else {})
+    return [
+        {"user_id": SAMPLE_IDS[who], "book_id": book, "created_at": now - timedelta(minutes=n)}
+        for who, books in saved.items()
+        for n, book in enumerate(books)
+        if owner_of[book] != SAMPLE_IDS[who]
+    ]
 
 
 def insert(payload: dict) -> None:
@@ -275,6 +312,8 @@ def insert(payload: dict) -> None:
         # Sample Owner's and public, unless the document says something else
         book["doc"].setdefault("owner_id", SAMPLE_OWNER_ID)
         book["doc"].setdefault("visibility", "public")
+    put_in_the_feed(payload)
+    saves = save_rows(payload, now)
 
     def put(collection: str, doc: dict) -> None:
         doc = _dates(doc, now)
@@ -297,7 +336,9 @@ def insert(payload: dict) -> None:
     users, sessions, tokens = people_and_sessions(now, kept)
     for who, row in zip(PEOPLE, users):
         row.update(payload.get("people", {}).get(who, {}))
-    for collection, rows in free_rows(payload, now).items():
+    if MAKER_ID in owners_of(payload):
+        users.append({**users[1], **MAKER, "_id": ObjectId(MAKER_ID)})
+    for collection, rows in {**free_rows(payload, now), "saves": saves}.items():
         for row in rows:
             db[collection].insert_one(row)
     db["users"].delete_many({"_id": {"$nin": [row["_id"] for row in users]}})

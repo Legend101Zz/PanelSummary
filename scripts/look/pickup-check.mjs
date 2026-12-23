@@ -1,5 +1,5 @@
 // Run against the fixture stack: `PANELSUMMARY_DB_NAME=ps_frontend_fixture ./start.sh`, then seed a state (README-local.md).
-// Then: `node scripts/look/pickup-check.mjs <label> <bookId>[,<bookId>...] [--reduced] [--long] [--extras] [--saved[=N]]` from the repo root.
+// Then: `node scripts/look/pickup-check.mjs <label> <bookId>[,<bookId>...] [--reduced] [--long] [--extras] [--saved[=N]] [--as member]` from the repo root.
 // Env: LOOK_URL (default http://localhost:3100), LOOK_OUT (screenshots; default the temp dir).
 //
 // Picks each volume up on the shelf at 1440x900 and 390x844, light and dark, and checks: one dialog, the cover in view (also
@@ -11,6 +11,8 @@
 // Without a saved place the primary is "Read" (page=1) and there is no "Start from page 1"; with the key
 // `ps:last-page:<edition>` = N (set before any page script runs) the primary is "Continue from page N" (page=N), "Start from
 // page 1" follows it and "Book page" is last; still one orange control, the cover in view, nothing hidden or overlapping.
+// --as member (seed --with-saves): the same on what Sample Reader saved from the feed, on the shelf's second row. Its last action is then
+// "Remove from my shelf", which this script never presses.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +29,13 @@ const long = args.includes("--long");
 const extras = args.includes("--extras");
 const savedArg = args.find((a) => a === "--saved" || a.startsWith("--saved="));
 const savedN = savedArg ? Number(savedArg.split("=")[1] ?? 4) : null;
+const who = args.includes("--as") ? args[args.indexOf("--as") + 1] : "owner";
+if (who !== "owner" && who !== "member") {
+  console.error(`pickup-check: --as takes owner or member, not "${who}".`);
+  process.exit(1);
+}
+/** What a volume picked up from the second row has after the others. */
+const LAST = who === "member" ? ["Remove from my shelf"] : [];
 const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
@@ -66,7 +75,7 @@ async function openPage(theme, w, h, savedPlace = null) {
     }
     return route.continue();
   });
-  await signInAs(ctx, "owner");
+  await signInAs(ctx, who);
   await ctx.addInitScript((t) => {
     try {
       localStorage.setItem("ps-theme", t);
@@ -179,7 +188,7 @@ for (const theme of ["light", "dark"]) {
       continue;
     }
 
-    await page.goto(WEB + "/", { waitUntil: "networkidle" }).catch(() => {});
+    await page.goto(WEB + "/shelf", { waitUntil: "networkidle" }).catch(() => {});
     await page.waitForSelector("[data-stop]");
     await hideDev(page);
     await page.waitForTimeout(500);
@@ -314,14 +323,14 @@ for (const theme of ["light", "dark"]) {
         finished++;
         const edition = /[?&]edition=([^&]+)/.exec(primary.href ?? "")?.[1];
         check(!!edition && /[?&]page=1$/.test(primary.href), `${slug}: no saved place: "Read" opens page 1 (${primary.href})`);
-        check(plain.map((a) => a.text).join("|") === "Read|Book page", `${slug}: no saved place: Read, Book page (${plain.map((a) => a.text).join(" | ")})`);
+        check(plain.map((a) => a.text).join("|") === ["Read", "Book page", ...LAST].join("|"), `${slug}: no saved place: ${["Read", "Book page", ...LAST].join(", ")} (${plain.map((a) => a.text).join(" | ")})`);
         await page.keyboard.press("Escape");
         await page.waitForTimeout(reduced ? 150 : 700);
         if (!edition) continue;
 
         // with a saved place, in a fresh browser context that has the key from its first script
         const saved = await openPage(theme, w, h, { edition, page: savedN });
-        await saved.page.goto(WEB + "/", { waitUntil: "networkidle" }).catch(() => {});
+        await saved.page.goto(WEB + "/shelf", { waitUntil: "networkidle" }).catch(() => {});
         await saved.page.waitForSelector("[data-stop]");
         await hideDev(saved.page);
         await saved.page.waitForTimeout(500);
@@ -336,8 +345,8 @@ for (const theme of ["light", "dark"]) {
           `${slug}: saved place ${savedN}: primary reads "Continue from page ${savedN}" and opens page=${savedN} (${first?.text}, ${first?.href})`,
         );
         check(
-          second?.text === "Start from page 1" && /[?&]page=1$/.test(second.href ?? "") && third?.text === "Book page" && acts.length === 3,
-          `${slug}: saved place: then "Start from page 1" (page=1), then "Book page" (${acts.map((a) => a.text).join(" | ")})`,
+          second?.text === "Start from page 1" && /[?&]page=1$/.test(second.href ?? "") && third?.text === "Book page" && acts.slice(3).map((a) => a.text).join("|") === LAST.join("|"),
+          `${slug}: saved place: then "Start from page 1" (page=1), then "Book page"${LAST.length ? `, then "${LAST[0]}"` : ""} (${acts.map((a) => a.text).join(" | ")})`,
         );
         check(st.dialogs === 1 && inside(st), `${slug}: saved place: one dialog, cover inside the viewport ${JSON.stringify(st.cover)}`);
         check(st.primaries.length === 1 && st.primaries[0] === `Continue from page ${savedN}`, `${slug}: saved place: one orange control (${st.primaries.join(", ")})`);

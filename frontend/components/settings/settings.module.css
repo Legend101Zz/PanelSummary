@@ -53,6 +53,10 @@
 .tocLink:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
 .tocNum { font-family: var(--app-font-num); font-weight: 400; font-size: 20px; line-height: 1; letter-spacing: 0.02em; }
 
+/* How many reports are open: at the end of its row, or beside the word in the strip. */
+.tocCount { min-width: 24px; margin-left: auto; padding: 5px 6px; box-sizing: border-box; border-radius: 12px; background: var(--app-ink); color: var(--app-paper); font-size: 14px; line-height: 1; text-align: center; }
+.tocCountOff { visibility: hidden; }
+
 .chapters { grid-column: 2; display: flex; flex-direction: column; gap: 24px; }
 .lede { margin: 0; max-width: 60ch; font-size: 18px; line-height: 1.45; }
 
@@ -68,7 +72,8 @@
   box-shadow: 5px 5px 0 var(--app-shadow);
   overflow: hidden;
 }
-.label { padding: 14px 0 0; margin-left: -3px; }
+.label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 0; padding: 14px 12px 0 0; margin-left: -3px; }
+.label > :not(:first-child) { margin-left: 12px; }
 .body { display: flex; flex-direction: column; gap: 14px; padding: 0 22px; min-width: 0; font-size: 16px; line-height: 1.5; }
 .body p { margin: 0; }
 .sub { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
@@ -76,31 +81,6 @@
 /* An explanatory sentence: 16 px, secondary ink. */
 .hint { font-size: 16px; line-height: 1.5; color: var(--app-ink2); }
 .strong { font-weight: 700; }
-
-/* Choice rows (components.md section 9, .radio): a whole row is the target, a native radio inside. */
-.fieldset { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.legend { padding: 0; margin-bottom: 10px; font-weight: 700; font-size: 16px; }
-.radios { display: flex; flex-direction: column; gap: 12px; }
-.radio {
-  composes: hoverLift press from "../ui/interact.module.css";
-  --lift-edge: var(--app-border);
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 52px;
-  padding: 0 14px;
-  box-sizing: border-box;
-  background: var(--app-card);
-  border: var(--app-border) solid var(--app-line);
-  border-radius: var(--app-radius);
-  font-weight: 700;
-  font-size: 16px;
-  cursor: pointer;
-}
-.radio input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--app-ink); }
-.radio.on { background: var(--app-sky-soft); box-shadow: 4px 4px 0 var(--app-shadow); }
-.radio:has(input:focus-visible) { outline: 3px solid var(--app-focus); outline-offset: 3px; }
-.radio input:focus-visible { outline: none; }
 
 /* "Saved: Dark." A check mark and a word. The element is always there (a live region), empty until a choice is saved. */
 .saved { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 16px; font-weight: 700; color: var(--app-ink2); }
@@ -218,7 +198,7 @@
   /* the strip wraps onto two rows instead of scrolling sideways, so no chapter is ever off the screen */
   .tocList { flex-wrap: wrap; overflow-x: visible; }
   .tocLink { flex: 0 0 auto; }
-  /* seven chapters (a member who can make manga): the links stand closer, so 390 px still holds them in two rows */
+  /* seven chapters (who can make manga): the links stand closer, so 390 px still holds them in two rows */
   .tocList:has(li:nth-child(7)) { padding-inline: calc(var(--pad) - 5px); }
   .tocList:has(li:nth-child(7)) .tocLink { padding: 0 5px; }
   .h1 { font-size: 30px; }
@@ -256,7 +236,7 @@
 .skelReading { height: 318px; }
 .skelLook { height: 382px; }
 :global(html[data-view="member"]) .skelStrip { height: 246px; }
-:global(html[data-view="maker"]) .skelStrip { height: 292px; }
+:global(html[data-view="maker"]) .skelStrip { height: 338px; }
 /* under 1180 px the strip is a row of links under the title (one row), and there is no "Contents" label above it */
 @media (max-width: 1179px) {
   .skelStrip { margin-top: 0; height: 61px; }
@@ -272,4 +252,7 @@
   :global(html[data-view="maker"]) .skelLede { height: 46.4px; }
   .skelCard { padding: 14px 18px 0; }
   .skelLook { height: 406px; }
+}
+@media (max-width: 374px) {
+  :global(html[data-view="maker"]) .skelStrip { height: 149px; } /* three rows */
 }

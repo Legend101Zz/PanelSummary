@@ -43,7 +43,7 @@ Each entry names the design board it comes from, where there is one. The boards 
 
 ### Button
 Board: `10-design-system/DS-components` (Button), `2-components/Comp-Parts`.
-- Props: `variant` (`primary` orange, `secondary` card, `quiet` underlined with no frame, `danger` = the secondary look), `size` (`lg` 56, `md` 48, `sm` 44), `children` (the visible label), `accessibleName`, `href` (renders a link that looks like the button), `iconStart`, `iconEnd`, `loading`, `disabled`, `why`, `fullWidth`, and all normal button attributes.
+- Props: `variant` (`primary` orange, `secondary` card, `quiet` underlined with no frame, `danger` = the secondary look), `size` (`lg` 56, `md` 48, `sm` 44), `children` (the visible label), `accessibleName`, `href` (renders a link that looks like the button), `prefetch={false}` (the page behind the link is not fetched before the press), `iconStart`, `iconEnd`, `loading`, `disabled`, `why`, `fullWidth`, and all normal button attributes.
 - States: default, pressed, focus, off, busy. No hover look.
 - Off: set `disabled` and `why` (the reason, in words, beside the button). An off button is `aria-disabled="true"`, not native `disabled`: it stays focusable (so a `Tooltip` works on it), it has no click handler and it is always `type="button"`. Dashed, soft ink, no shadow. An off button with `href` renders a button, not a link.
 - Busy: set `loading`. The button shows three still dots and the label. The label is a verb ("Starting"). Set `accessibleName` to "Generate manga: starting" so the hook name stays.
@@ -81,6 +81,10 @@ Board: DS-components (Notice).
 ### Checkbox, Switch
 - `Checkbox` props: `label`, `extra` (small value at the right), and input attributes. A design B section row: a 28 px box, 52 px row, a dotted rule under it. Checked: ink box with a paper tick, sky tint, bold.
 - `Switch` props: `label` and input attributes. A real checkbox input with `role="switch"`. 72 x 44 track; on = sky with the ink knob on the right. The word On or Off shows beside it (hidden from assistive technology: the input says it).
+
+### RadioList
+- Props: `legend` (or `labelledBy`, the id of words that name the group already), `name`, `options` (`value`, `label`), `value` (null: nothing chosen), `onChange`.
+- Rows of 52 px, one under the other, each a real radio input: tap anywhere on the row, arrow keys work. For choices whose words are too long for a `SegmentedControl`. The chosen row has the sky tint and a shadow.
 
 ### SegmentedControl
 Board: Comp-Parts (Theme setting).

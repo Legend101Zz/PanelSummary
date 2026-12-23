@@ -16,6 +16,7 @@ import {
   spineColour,
   spineLabel,
   spineState,
+  showsAuthor,
   spineTitleFit,
   spineTitleRoom,
   spineWidth,
@@ -457,5 +458,57 @@ describe("liveBook: the shelf's answer with what the running edition itself says
   it("a book at rest is not touched", () => {
     const done = book({}, edition("complete", 18, 18));
     expect(liveBook(done, null, true)).toBe(done);
+  });
+});
+
+describe("a manga saved from the feed", () => {
+  const SAVED = { saved: true, mine: false, can_edit: false, can_make: false, can_see_source: false, owner_handle: "reader_one" } as const;
+  const just = (ed: ShelfEdition | null = edition("complete", 35, 35), over: Partial<LibraryBook> = {}) =>
+    book({ title: "Three Just So Stories", author: "Rudyard Kipling", ...SAVED, ...over }, ed);
+
+  it("is saved, whatever its edition does: how far the maker is, is the maker's to see", () => {
+    for (const s of ["complete", "completed_with_failures", "drawing", "queued", "cancelled", "failed"] as EditionStatus[]) expect(spineState(just(edition(s, 35, 12)))).toBe("saved");
+  });
+  it("is not for the person who made it, nor for a book that nobody saved", () => {
+    expect(spineState(just(undefined, { mine: true }))).toBe("finished");
+    expect(spineState(just(undefined, { saved: false }))).toBe("finished");
+  });
+  it("says who made it, on the tip and in its name", () => {
+    expect(spineWord(just())).toBe("Saved · made by @reader_one");
+    expect(spineLabel(just())).toBe("Three Just So Stories, Rudyard Kipling. Saved · made by @reader_one. Press Enter to pick up.");
+    expect(spineWord(just(undefined, { owner_handle: null }))).toBe("Saved");
+  });
+  it("is as wide as any other volume of its pages, and on a phone wide enough for the third column (B4.9: 91, 83, 119; 74, 74, 88)", () => {
+    const widths = [35, 28, 61].map((n) => just(edition("complete", n, n)));
+    expect(widths.map((b) => spineWidth(b, false))).toEqual([91, 83, 119]);
+    expect(widths.map((b) => spineWidth(b, true))).toEqual([74, 74, 88]);
+  });
+  it("the maker's name takes a column of its own from the title's room", () => {
+    const e = edition("complete", 61, 61);
+    const room = (b: LibraryBook) => spineTitleRoom(b, false, true).columns;
+    expect(room(just(e))).toBe(3);
+    expect(room(book({}, e))).toBe(5);
+    expect(room(just(e, { owner_handle: null }))).toBe(room(book({}, e)));
+  });
+  it("the author stands beside the title only when the whole title still fits: the title and the maker go first", () => {
+    expect(showsAuthor(just(), false)).toBe(true);
+    expect(spineTitleFit(just(), false, true).text).toBe("Three Just So Stories");
+    // 28 pages: with the author the title would be cut
+    const jataka = just(edition("complete", 28, 28), { title: "Thirteen Jataka Tales", author: "Ellen C. Babbitt" });
+    expect(showsAuthor(jataka, false)).toBe(false);
+    expect(spineTitleFit(jataka, false, false)).toEqual({ text: "Thirteen Jataka Tales", size: 16 });
+    // a phone's spine has room for the maker and two columns of title
+    expect(showsAuthor(just(), true)).toBe(false);
+    // on every other spine the style sheet decides
+    expect(showsAuthor(book({ title: "The Strange Case of Dr Jekyll and Mr Hyde" }, edition("complete", 8, 8)), true)).toBe(true);
+  });
+  it("a short title on a spine too thin for three columns has no author either", () => {
+    expect(showsAuthor(just(edition("complete", 4, 4), { title: "Ox" }), false)).toBe(false);
+  });
+  it("fetches page 1 as soon as there is a page, also while the rest is drawn", () => {
+    expect(pageOneWanted(just())).toBe(true);
+    expect(pageOneWanted(just(edition("drawing", 38, 12, { page_one_ready: true })))).toBe(true);
+    expect(pageOneWanted(just(edition("drawing", 38, 3, { page_one_ready: false })))).toBe(false);
+    expect(pageOneWanted(just(edition("queued", 0, 0)))).toBe(false);
   });
 });

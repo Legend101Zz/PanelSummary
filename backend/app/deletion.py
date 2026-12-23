@@ -1,7 +1,8 @@
 """Delete a book, and delete a person's account.
 
-A deleted account takes everything that names the person. Its processed books (an edition has reading notes) are
-kept with no owner and shown to nobody; its other books are deleted. One record of free pages used stays.
+A deleted account takes everything that names the person, every save, by them and of their books, and the reports of
+their books. Its processed books (an edition has reading notes) are kept with no owner and shown to nobody; its other
+books are deleted. One record of free pages used stays.
 
 Logs name a person by id only: no email, no handle, no name.
 """
@@ -21,9 +22,11 @@ from typing import AsyncIterator, Iterable, Literal, Optional
 
 from bson import ObjectId
 
+from app import hiding
 from app.accounts import google_id_code
 from app.documents import (
     ACTIVE_EDITION_STATUSES,
+    BookReport,
     BookSource,
     BookUnderstanding,
     Edition,
@@ -33,6 +36,7 @@ from app.documents import (
     GenerationJob,
     KeptBook,
     LibraryBook,
+    Save,
     Session,
     User,
     utcnow,
@@ -164,6 +168,35 @@ async def _gives_money_back(book_id: str) -> AsyncIterator[set[str]]:
     await _give_money_back(found)
 
 
+_PRIVATE = {"$set": {"visibility": "private"}}
+
+
+async def _close_to_others(book: LibraryBook) -> None:
+    """The first write of every removal makes the book private: from here on only its person and the site owner find it, so
+    that no flood of saves and reports holds the removal open. A removal that breaks off leaves a private book."""
+    await LibraryBook.get_motor_collection().update_one({"_id": book.id}, _PRIVATE)
+
+
+async def _delete_saves_and_row(book_id: ObjectId) -> None:
+    """Everybody's saves of the book and its report, and then its row, which goes only when no save and no report came in
+    between: a stop leaves the book, to delete again, or nothing of the two (``app/saves.py``). Each pass makes the book
+    private again, for its person may have made it public meanwhile.
+
+    That a hidden book was hidden is remembered before its row goes (``app/hiding.py``), and the row goes only when it was
+    not hidden or shown in between. Once remembered, it is not forgotten here: only the site owner's press does that."""
+    books = LibraryBook.get_motor_collection()
+    needed = {"save_mark": 1, "hidden_at": 1, "owner_id": 1, "pdf_hash": 1}
+    while (row := await books.find_one_and_update({"_id": book_id}, _PRIVATE, needed)) is not None:
+        await Save.get_motor_collection().delete_many({"book_id": str(book_id)})
+        await BookReport.get_motor_collection().delete_one({"book_id": str(book_id)})
+        hidden_at = row.get("hidden_at")
+        if hidden_at is not None and row.get("owner_id") is not None:
+            await hiding.remember(row["owner_id"], row["pdf_hash"])
+        as_it_was = {"_id": book_id, "save_mark": row.get("save_mark"), "hidden_at": hidden_at}
+        if (await books.delete_one(as_it_was)).deleted_count:
+            break
+
+
 async def delete_book(book: LibraryBook) -> None:
     """Remove the book and all that hangs on it. The PDF file goes before the book row, and the row last, so a deletion
     that stops half way usually leaves the book (with its file or without) to delete again. A file can still be left
@@ -171,17 +204,18 @@ async def delete_book(book: LibraryBook) -> None:
     of the other dies after its row went and before the file is looked at once more (which also takes a file that an
     upload wrote back meanwhile).
 
-    The jobs go first: a running job then loses its lease and stops. A job that ends while this runs can still write a
-    row after the first pass (its own guard sees the book until the row is gone), so the dependent rows are deleted once
-    more after the book row, for the editions the first pass found as well (their rows are gone by then, but a running
-    job's late pages and artifacts still name them)."""
+    The book is made private, and then the jobs go: a running job loses its lease and stops. A job that ends while this
+    runs can still write a row after the first pass (its own guard sees the book until the row is gone), so the dependent
+    rows are deleted once more after the book row, for the editions the first pass found as well (their rows are gone by
+    then, but a running job's late pages and artifacts still name them)."""
     book_id = str(book.id)
+    await _close_to_others(book)
     await stop_jobs(book)
     async with _gives_money_back(book_id) as found:
         await _delete_dependents(book_id, found)
         shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
         await remove_pdf_if_unused(book, leaving=book.id)
-        await LibraryBook.get_motor_collection().delete_one({"_id": book.id})
+        await _delete_saves_and_row(book.id)
         # again: a page image drawn just before the row went may have been written after the first removal
         shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
         await _delete_dependents(book_id, found)
@@ -232,9 +266,10 @@ async def _cut_loose(book_id: str, found: set[str]) -> None:
 
 async def keep_book(book: LibraryBook) -> None:
     """Cut a processed book loose from its person: a ``KeptBook`` takes the place of the book row. Its source,
-    editions with reading notes and PDF file stay. The kept row is made first and the book row goes last, so a run
+    editions with reading notes and PDF file stay. The kept row is made early and the book row goes last, so a run
     that stops half way can be run again. A job that was still writing is cleaned up after once more."""
     book_id = str(book.id)
+    await _close_to_others(book)
     await stop_jobs(book)
     await KeptBook.get_motor_collection().update_one(
         {"_id": book.id},
@@ -252,7 +287,7 @@ async def keep_book(book: LibraryBook) -> None:
     )
     async with _gives_money_back(book_id) as found:
         await _cut_loose(book_id, found)
-        await LibraryBook.get_motor_collection().delete_one({"_id": book.id})
+        await _delete_saves_and_row(book.id)
         found.update(await _edition_ids(book_id))  # one that comes later finds no book, and gives its own money back
         await _cut_loose(book_id, found)
 
@@ -318,12 +353,14 @@ async def delete_account(user: User) -> dict:
     await _let_go_books_of(user_id, counts)
     # The person goes only with the number that was just recorded: a page counted in between is recorded first. One that
     # is counted later finds no person and is added to the record (``free_pages.count_page``), which nothing here
-    # writes any more.
+    # writes any more. Their saves go just before, and the person only when no save came in between (``app/saves.py``).
     users = User.get_motor_collection()
     while (row := await users.find_one({"_id": user.id})) is not None:
         used = row.get("free_pages_used")
         await _record_free_pages(row.get("google_sub"), used or 0)
-        if await users.find_one_and_delete({"_id": user.id, "free_pages_used": used}) is not None:
+        await Save.get_motor_collection().delete_many({"user_id": user_id})
+        as_it_was = {"_id": user.id, "free_pages_used": used, "save_mark": row.get("save_mark")}
+        if await users.find_one_and_delete(as_it_was) is not None:
             break
     sessions = (await Session.get_motor_collection().delete_many({"user_id": user_id})).deleted_count
     await _let_go_books_of(user_id, counts)

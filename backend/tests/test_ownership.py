@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import fitz
 import pytest
@@ -16,6 +16,7 @@ from helpers import api_client, claim_next, make_user, owner_client, run_scenari
 from test_preflight import needs_mongo
 
 OWNER = "owner@example.test"
+DRAWN = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
 
 def _pdf(text: str = "one") -> bytes:
@@ -43,9 +44,10 @@ async def _member(**fields):
     return await make_user("member", **fields)
 
 
-async def _insert_book(owner, visibility="public", *, title="A book", pdf_hash=None, with_pdf=False, **fields):
+async def _insert_book(owner, visibility="public", *, title="A book", pdf_hash=None, with_pdf=False, feed_at=DRAWN, **fields):
     """A parsed book straight in the database. `with_pdf` also stores a real PDF where the app reads it, each one with
-    the hash in its name unless `pdf_hash` says another."""
+    the hash in its name unless `pdf_hash` says another. `feed_at`: since when it has a first page; None: it never had one, so
+    others do not see it."""
     from app.documents import LibraryBook
     from app.settings import get_settings
 
@@ -65,6 +67,7 @@ async def _insert_book(owner, visibility="public", *, title="A book", pdf_hash=N
         section_count=1,
         owner_id=str(owner.id) if owner is not None else None,
         visibility=visibility,
+        feed_at=feed_at,
         **fields,
     )
     await book.insert()
@@ -351,7 +354,7 @@ def test_the_pdf_image_is_never_publicly_cached(monkeypatch, tmp_path):
 
 @needs_mongo
 def test_only_the_person_who_has_a_book_makes_it_public(monkeypatch, tmp_path):
-    """The site owner may hide a member's book, and cannot show one."""
+    """The site owner may make a member's book private, and cannot make one public."""
 
     async def scenario():
         from app.documents import LibraryBook
@@ -888,6 +891,7 @@ def test_others_never_see_a_title_made_from_a_file_name(monkeypatch, tmp_path, u
     async def scenario():
         from app import samples
         from app.documents import Edition, EditionArtifact, LibraryBook
+        from app.feed import enter_feed
         from app.jobs.runner import execute
         from app.main import app
 
@@ -918,6 +922,7 @@ def test_others_never_see_a_title_made_from_a_file_name(monkeypatch, tmp_path, u
                 content={"title": FROM_FILE_NAME, "sections": [], "cast": []},  # as notes made before this held it
             ).insert()
             editions[state] = str(edition.id)
+            await enter_feed(book_id, editions[state], DRAWN)  # others see none of them before that
 
         source_is_open = uploader == "owner"
         viewers = [(None, False), (other, False), (me, True), (site_owner, True)]

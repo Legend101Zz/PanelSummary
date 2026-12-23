@@ -6,7 +6,7 @@ import { FEATURES, type Features } from "@/lib/features";
 import { MeContext, type MeState } from "@/lib/me";
 import { SIGN_IN } from "@/lib/words";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/shelf" }));
 
 import { SideRail } from "@/components/shell/SideRail";
 import { Modal } from "./Modal";
@@ -34,12 +34,13 @@ describe("the rail foot", () => {
     expect(out).toContain("Sample Reader");
     expect(out).toContain("@sample");
     expect(out).toMatch(/aria-hidden="true"[^>]*>S<\/div>/);
-    expect(out).not.toContain(SIGN_IN.railGuest);
+    expect(out).not.toContain("Read as a guest");
   });
 
   it("shows a guest the sentence and the Sign in button when anyone may sign in", () => {
     const out = rail({});
-    expect(out).toContain("Read as a guest. Sign in to keep your own shelf.");
+    expect(out).toContain(">Read as a guest. Sign in to save manga.</p>"); // making is closed: a guest is not asked to sign in for it
+    expect(rail({ making: "open" })).toContain(">Read as a guest. Sign in to save manga or make your own.</p>");
     expect(out).toMatch(/<button[^>]*>(?:(?!<\/button>).)*<span>Sign in<\/span><\/button>/);
     expect(out).not.toContain("@sample");
   });
@@ -121,8 +122,8 @@ describe("the sign-in dialog when making is open", () => {
   it("says what a member can do and the free pages, as the one bold line", () => {
     const html = dialog({ making: "open" });
     expect(html).toMatch(/<h2[^>]*>Sign in to make your own manga<\/h2>/);
-    expect(html).toContain("Sign in to keep your own shelf and make your own manga. <b>You get 10 free manga pages.</b>");
-    expect(html).not.toMatch(/\b[Ss]ave\b|\b[Ss]hare\b/);
+    expect(html).toContain("Sign in to save manga to your shelf and make your own. <b>You get 10 free manga pages.</b>");
+    expect(html).not.toMatch(/\b[Ss]hare\b/);
   });
   it("keeps today's words while making is closed, while we ask, and when the server did not answer: no free pages are promised", () => {
     for (const me of [{ making: "owner" as const }, { status: "loading" as const, making: "open" as const }, { status: "offline" as const, making: "open" as const }]) {

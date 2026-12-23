@@ -51,6 +51,7 @@ FAR_FUTURE = datetime(2099, 1, 1, tzinfo=timezone.utc)
 LEASE_OWNER = "fixture:static"  # nobody ever extends this lease; claim_job only takes expired ones
 # The books made here belong to Sample Owner (the id the frontend fixture seed also gives that person), and one is private.
 # The installed sample (09) goes through the real install code, as Sample Owner, so it is public and guests can read it.
+# The others are public too, but only those whose first page is drawn are in the feed: of the rest a guest finds nothing.
 # Sample Owner is the only person in this database: one row, written here, with the id and values the frontend fixture
 # seed gives that person. The install code finds "the sample" through the site owner, so the seeder runs as that person
 # (OWNER_EMAIL below); a stack that reads this database needs the same OWNER_EMAIL=owner@example.test.
@@ -652,6 +653,10 @@ def main() -> None:
             tpl = spec.pop("tpl")
             run = build_run(key, book_id, tpl, now, section_ids=[s["id"] for s in data["sections"]] if kind == "run" else None, **spec)
             jobs.append(run["job"])
+            # in the feed since its first page, as the server puts it there (backend/app/feed.py): without it others do not see the book
+            first = next((p for p in run["pages"] if p["page_number"] == 1 and p["status"] == "accepted"), None)
+            if first:
+                book.update(feed_edition_id=run["edition"]["_id"], feed_at=first["updated_at"])
         db.library_books.insert_one(with_oid(book))
         db.generation_jobs.insert_many([with_oid(j) for j in jobs])
         if run:

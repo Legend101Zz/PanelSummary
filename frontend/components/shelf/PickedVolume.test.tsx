@@ -122,6 +122,15 @@ describe("PickedVolume", () => {
     expect(html).toContain(">?!<");
   });
 
+  it("the phone sheet gives a shadow to the buttons that have an edge, and none to Remove from my shelf", () => {
+    const css = readFileSync(new URL("./pickup.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/\.actions > \.plain \{ box-shadow: none; \}/);
+    expect(css.indexOf(".actions > .plain")).toBeGreaterThan(css.indexOf(".actions > .act { width: 100%"));
+    const button = render({ ...BOOKS.finished, saved: true, mine: false }).match(/<button[^>]*>(?:(?!<\/button>).)*Remove from my shelf/)?.[0] ?? "";
+    expect(button).toMatch(/class="[^"]*plain/);
+    expect(render(BOOKS.finished)).not.toMatch(/class="[^"]*plain/);
+  });
+
   it("nothing in the dialog is orange but the primary button (the cover takes the spine colour)", () => {
     const css = readFileSync(new URL("./pickup.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     expect(css).not.toMatch(/--app-action|F26B1D/i);
@@ -280,7 +289,7 @@ describe("Keep private on the picked-up volume", () => {
     for (const key of ["finished", "short"]) {
       const html = unescape(render(BOOKS[key]));
       expect(html).toContain("Keep private");
-      expect(keepLine(html)).toBe("Public, anyone can find it on this site and read it");
+      expect(keepLine(html)).toBe("Public, anyone can read it. Public manga show in the feed with your handle.");
       expect(html).toContain('role="switch"');
     }
     const priv = unescape(render({ ...BOOKS.finished, visibility: "private" }));
@@ -297,7 +306,7 @@ describe("Keep private on the picked-up volume", () => {
   it("is offered to the maker in every other state too, under the actions, and to no reader", () => {
     for (const key of ["drawing", "stopped", "unreadable", "notDrawn"]) {
       const html = unescape(render(BOOKS[key]));
-      expect(keepLine(html), key).toBe("Public, anyone can find it on this site and read it");
+      expect(keepLine(html), key).toBe("Public, anyone can read it. Public manga show in the feed with your handle.");
       expect(html.indexOf("data-actions"), key).toBeLessThan(html.indexOf("data-keep-private"));
       expect(render(asReader(BOOKS[key])), key).not.toContain("Keep private");
     }
@@ -319,5 +328,12 @@ describe("PickedVolume: a member's free manga", () => {
     expect(links(html)).toEqual([["/books/out", "Book page"]]);
     expect(html).not.toContain("Resume drawing");
     expect(html).toContain("Your free pages ran out. 4 of 10 pages drawn.");
+  });
+
+  it("has the site owner's word in its place when they hid the manga: one sentence, and no switch", () => {
+    const html = unescape(render({ ...BOOKS.finished, visibility: "private", hidden: true }));
+    expect(html).not.toContain('role="switch"');
+    expect(html.replace(/<[^>]+>/g, "")).toContain("The site owner hid this manga. Only you and the site owner can see it.");
+    expect(html.indexOf("data-actions")).toBeLessThan(html.indexOf("The site owner hid"));
   });
 });

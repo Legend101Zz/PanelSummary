@@ -30,6 +30,7 @@ import {
   OfflineBanner,
   PageFrame,
   PaidButton,
+  RadioList,
   ResultLine,
   SegmentedControl,
   Sfx,
@@ -260,7 +261,7 @@ export function Gallery() {
           <TextLink href="/dev/components">See progress</TextLink>
           <TextLink href="/dev/components" kind="nav" current>My shelf</TextLink>
           <TextLink href="/dev/components" kind="nav">Settings</TextLink>
-          <TextLink href="/" kind="back">My shelf</TextLink>
+          <TextLink href="/shelf" kind="back">My shelf</TextLink>
           <TextLink href="/settings" kind="secondary">Settings / About</TextLink>
         </div>
         <div className={styles.row}>
@@ -290,6 +291,7 @@ export function Gallery() {
           </ul>
           <div className={styles.col}>
             <SegmentedControl name="theme-demo" legend="Theme" value={pref} onChange={setPref} options={[{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }, { value: "system", label: "Use the system setting" }]} />
+            <RadioList name="theme-rows" legend="Theme, as rows" value={pref} onChange={setPref} options={[{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }, { value: "system", label: "Use the system setting" }]} />
             <SegmentedControl name="mode-demo" legend="Reading mode" value={mode} onChange={setMode} options={[{ value: "page", label: <><I.PageIcon size={18} />Page</> }, { value: "panels", label: <><I.PanelsIcon size={18} />Panels</> }]} />
             <SegmentedControl
               name="seg-demo"

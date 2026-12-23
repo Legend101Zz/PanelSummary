@@ -149,8 +149,9 @@
   overflow: hidden;
   container-type: inline-size;
 }
-.title { --author-room: 0px; }
+.title { --author-room: 0px; --handle-room: 0px; }
 .withAuthor > .title { --author-room: 20px; }
+.withHandle > .title { --handle-room: 20px; }
 @container (width < 35px) {
   .withAuthor > .author { display: none; }
   .withAuthor > .title { --author-room: 0px; }
@@ -161,7 +162,7 @@
   min-width: 0;
   /* whole columns only. The letters of this font stand 3 px taller than the line on each side (the text's own box, not the ink):
      the padding holds them inside the box, so none is clipped and nothing is reported as hidden; the margin takes it back. */
-  max-width: calc(round(down, calc(100cqw - var(--author-room)), 1lh) + 6px);
+  max-width: calc(round(down, calc(100cqw - var(--author-room) - var(--handle-room)), 1lh) + 6px);
   max-height: 100%;
   padding-block: 3px;
   margin-block: -3px;
@@ -185,6 +186,19 @@
   font-size: 14px;
   line-height: 1.15;
   letter-spacing: 0.08em;
+}
+/* who made a saved manga, at the foot of the spine (B4.9). One that is longer than the spine ends in "…": the tip and the button's name have all of it */
+.handle {
+  flex: none;
+  align-self: flex-end;
+  max-height: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--app-font-ui);
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.15;
 }
 
 .foot {

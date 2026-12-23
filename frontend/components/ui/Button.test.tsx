@@ -28,6 +28,11 @@ describe("Button", () => {
     expect(out.replace(/<[^>]+>/g, "")).toBe("Start reading");
   });
 
+  it("a link is fetched ahead as Next does it, unless it says that it must not be", () => {
+    expect(element({ href: "/x", children: "Read" }).props.prefetch).toBeUndefined();
+    expect(element({ href: "/x", prefetch: false, children: "Read" }).props.prefetch).toBe(false);
+  });
+
   it("off: aria-disabled, still focusable, and no click handler", () => {
     const onClick = () => {
       throw new Error("an off button must not be clickable");

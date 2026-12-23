@@ -94,16 +94,28 @@
   color: var(--app-ink2);
 }
 .actions {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 14px;
+  /* "SAVED!" beside the word, which is larger here than in the feed */
+  --save-burst: 50% auto auto calc(50% + 46px);
 }
 /* a little larger than a large button, as in the frame */
 .main.main {
   min-height: 60px;
   padding: 0 30px;
   font-size: 19px;
+}
+/* Save */
+.actions button {
+  min-height: 60px;
+  font-size: 18px;
+}
+.actions button svg {
+  width: 22px;
+  height: 22px;
 }
 .shelf.shelf {
   min-height: 44px;

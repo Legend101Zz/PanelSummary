@@ -9,7 +9,8 @@ import { LockIcon, Switch, cx } from "@/components/ui";
 import styles from "./KeepPrivate.module.css";
 
 export interface KeepPrivateProps {
-  book: { id: string; visibility: "public" | "private"; mine: boolean };
+  /** `undrawn`: its first page is not drawn, so a public one is seen by nobody else yet. */
+  book: { id: string; visibility: "public" | "private"; mine: boolean; undrawn?: boolean };
   /** The server answered: the book is now this. The page follows (the shelf draws a padlock, the page keeps the switch there). */
   onChanged?: (visibility: "public" | "private") => void;
   /** The server says there is no such book any more (404): the page finds out for itself. */
@@ -21,9 +22,9 @@ export interface KeepPrivateProps {
  * The one line under the switch. It says what the state means; when a save was refused, or nobody can tell whether it was saved, that is
  * said in the same line's place. Only that is an alert.
  */
-export function keepPrivateLine(on: boolean, error: string | null, onLine: string = KEEP_PRIVATE.on): { text: string; alert: boolean } {
+export function keepPrivateLine(on: boolean, error: string | null, onLine: string = KEEP_PRIVATE.on, offLine: string = KEEP_PRIVATE.off): { text: string; alert: boolean } {
   if (error) return { text: error, alert: true };
-  return { text: on ? onLine : KEEP_PRIVATE.off, alert: false };
+  return { text: on ? onLine : offLine, alert: false };
 }
 
 /**
@@ -34,7 +35,7 @@ export function keepPrivateLine(on: boolean, error: string | null, onLine: strin
  * the server may grow the cell too; nothing is ever cut. The copies are hidden, aria-hidden, hold nothing to press and are marked as a
  * reserve (as the estimate box's copy is).
  */
-function LineReserve({ onLine }: { onLine: string }) {
+function LineReserve({ onLine, offLine }: { onLine: string; offLine: string }) {
   return (
     <>
       <span className={cx(styles.line, styles.reserve)} aria-hidden="true" data-reserve="keep-private-line">
@@ -42,7 +43,7 @@ function LineReserve({ onLine }: { onLine: string }) {
         {onLine}
       </span>
       <span className={cx(styles.line, styles.reserve)} aria-hidden="true" data-reserve="keep-private-line">
-        {KEEP_PRIVATE.off}
+        {offLine}
       </span>
       <span className={cx(styles.line, styles.alert, styles.reserve)} aria-hidden="true" data-reserve="keep-private-line">
         {ACCOUNT.saveFailed}
@@ -56,6 +57,10 @@ export interface KeepPrivateBodyProps {
   visibility: "public" | "private";
   error: string | null;
   onLine?: string;
+  /** What "off" means now. */
+  offLine?: string;
+  /** The "off" line that the place is held for: the longer one, for a book whose first page may be drawn while this is open. */
+  offReserve?: string;
   /** No switch: the person looking can't change it back (the site owner on a member's private book). Only the line. */
   locked?: boolean;
   /** `locked` came while the page was open: the switch leaves its place empty, so nothing moves. */
@@ -66,9 +71,9 @@ export interface KeepPrivateBodyProps {
 }
 
 /** What the block draws for one state: the switch, and the line (with its reserve) that the switch is described by. No state of its own. */
-export function KeepPrivateBody({ lineId, visibility, error, onLine = KEEP_PRIVATE.on, locked = false, held = false, lineRef, className, onChoose }: KeepPrivateBodyProps) {
+export function KeepPrivateBody({ lineId, visibility, error, onLine = KEEP_PRIVATE.on, offLine = KEEP_PRIVATE.off, offReserve = offLine, locked = false, held = false, lineRef, className, onChoose }: KeepPrivateBodyProps) {
   const on = visibility === "private";
-  const line = keepPrivateLine(on, error, onLine);
+  const line = keepPrivateLine(on, error, onLine, offLine);
   return (
     <div className={cx(styles.keep, className)} data-keep-private={visibility}>
       {!locked ? (
@@ -82,14 +87,14 @@ export function KeepPrivateBody({ lineId, visibility, error, onLine = KEEP_PRIVA
           {on && !line.alert ? <LockIcon size={18} className={styles.lock} /> : null}
           {line.text}
         </p>
-        {locked && !held ? null : <LineReserve onLine={onLine} />}
+        {locked && !held ? null : <LineReserve onLine={onLine} offLine={offReserve} />}
       </div>
     </div>
   );
 }
 
 /**
- * The Keep private switch of a book: off means anyone can find it and read it, on means only its owner sees it (and the
+ * The Keep private switch of a book: off means anyone can find it and read it (once its first page is drawn), on means only its owner sees it (and the
  * site owner). The switch answers at once and sends the choice; a refusal puts it back and says so in one plain line, in the place of the hint.
  * When the answer is lost the book is read again, and the switch shows what it says (saveVisibility). It is
  * shown to those who may edit the book, its owner and the site owner: the pages decide that (bookView), the server decides it again.
@@ -99,6 +104,7 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
   const lineId = useId();
   const me = useMe();
   const [asked, setAsked] = useState<"public" | "private" | null>(null); // null: what the book says
+  useEffect(() => setAsked((a) => (a === book.visibility ? null : a)), [book.visibility]); // the page has caught up with the answer, not only with an older one
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(0);
   const visibility = asked ?? book.visibility;
@@ -108,6 +114,7 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
   const line = useRef<HTMLParagraphElement>(null);
   // it was not locked when this block came: its place is held, and the focus of the switch that goes is handed to the line
   const [hadSwitch] = useState(!locked);
+  const [cameUndrawn] = useState(!!book.undrawn); // its first page may be drawn while this is open: the longer line keeps its place
   const focused = useRef(false);
   useEffect(() => {
     if (locked && focused.current) line.current?.focus({ preventScroll: true });
@@ -121,7 +128,7 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
     /** What the server says it is now, after a save that worked and one that did not. */
     const show = (now: "public" | "private") => {
       focused.current = document.activeElement?.getAttribute("aria-describedby") === lineId;
-      setAsked(null);
+      setAsked(now); // the page may look at the book a while later
       onChanged?.(now);
     };
     try {
@@ -139,6 +146,8 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
 
   // on their own book the site owner alone may be told that nobody else sees it
   const onLine = !book.mine ? KEEP_PRIVATE.onMembersBook : isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwner : KEEP_PRIVATE.on;
+  const drawnLine = book.mine ? KEEP_PRIVATE.off : KEEP_PRIVATE.offMembersBook;
+  const undrawnLine = book.mine ? KEEP_PRIVATE.offUndrawn : KEEP_PRIVATE.offUndrawnMembersBook;
 
   return (
     <KeepPrivateBody
@@ -146,6 +155,8 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
       visibility={visibility}
       error={error}
       onLine={onLine}
+      offLine={book.undrawn ? undrawnLine : drawnLine}
+      offReserve={cameUndrawn || book.undrawn ? undrawnLine : drawnLine}
       locked={locked}
       held={hadSwitch}
       lineRef={line}

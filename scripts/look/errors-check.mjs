@@ -214,7 +214,7 @@ async function checkState(page, errors, tag, theme, w, expect, file) {
   check(m.orange[0]?.text === expect.primaryText, `${tag}: the orange control is "${expect.primaryText}"`);
   if (expect.primary === "link") check(m.orange[0]?.tag === "A" && m.orange[0]?.href === expect.linkTo, `${tag}: the orange control is a link to ${expect.linkTo} (${m.orange[0]?.tag} ${m.orange[0]?.href})`);
   else check(m.orange[0]?.tag === "BUTTON", `${tag}: the orange control is a button (${m.orange[0]?.tag})`);
-  check(m.links.some((l) => l.href === "/" && /shelf/i.test(l.text)), `${tag}: a link to the shelf is there (${JSON.stringify(m.links)})`);
+  check(m.links.some((l) => l.href === "/shelf" && /shelf/i.test(l.text)), `${tag}: a link to the shelf is there (${JSON.stringify(m.links)})`);
   check(m.scrollW <= m.vw, `${tag}: no sideways page scroll (${m.scrollW} <= ${m.vw})`);
   check(m.small.length === 0, `${tag}: every link and button in the page is at least 44 px${m.small.length ? " (" + m.small.join("; ") + ")" : ""}`);
   check(m.minPx >= 14, `${tag}: no text under 14 px (smallest ${m.minPx}px "${m.minText}")`);
@@ -250,11 +250,11 @@ for (const theme of ["light", "dark"]) {
       const resp = await page.goto(`${WEB}/nope`, { waitUntil: "load", timeout: 60000 });
       check(resp?.status() === 404, `${tag}: HTTP status 404 (${resp?.status()})`);
       await page.waitForSelector("h1", { timeout: 20000 });
-      // the page's words and its one button depend on who this is ("Go to my shelf" is the maker's): read it only once the app knows.
+      // the page's words and its second button depend on who this is ("Go to my shelf" is a signed-in person's): read it only once the app knows.
       // Until /auth/me has answered, the rail holds the room of its foot (data-reserve="foot"; in the page at every width)
       const known = await page.waitForFunction(() => !!document.querySelector("aside") && !document.querySelector('[data-reserve="foot"]'), null, { timeout: 20000 }).then(() => true, () => false);
       check(known, `${tag}: the app knew who this is before the page was read (the rail's foot room went)`);
-      await checkState(page, errors, tag, theme, w, { h1: "This page is not here.", lead: "The link may be old, or the manga was made private or removed.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `404-${size}`);
+      await checkState(page, errors, tag, theme, w, { h1: "This page is not here.", lead: "The link may be old, or the manga was made private or removed.", primary: "link", primaryText: "Go to the feed", linkTo: "/feed" }, `404-${size}`);
       await ctx.close();
     }
 
@@ -269,7 +269,7 @@ for (const theme of ["light", "dark"]) {
         fail(`${tag}: no heading appeared`);
       }
       await page.waitForTimeout(300);
-      const m = await checkState(page, errors, tag, theme, w, { h1: "This manga is not here.", lead: "Check the link, or go to your shelf.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `missing-book-${size}`);
+      const m = await checkState(page, errors, tag, theme, w, { h1: "This manga is not here.", lead: "Check the link, or go to your shelf.", primary: "link", primaryText: "Go to my shelf", linkTo: "/shelf" }, `missing-book-${size}`);
       check(!/Loading/.test(m.text), `${tag}: no loading words are left (${m.text.slice(0, 80)})`);
       await ctx.close();
     }
@@ -522,7 +522,7 @@ for (const theme of ["light", "dark"]) {
         name: "shelf", w, h, theme, reduced, expectH1: null, keeps: "button[data-lamp]",
         show: async (page, hold) => {
           hold.start({ api: true });
-          await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded", timeout: 60000 });
+          await page.goto(`${WEB}/shelf`, { waitUntil: "domcontentloaded", timeout: 60000 });
         },
         done: async (page) => page.waitForFunction(() => document.querySelector("main h1") && !document.querySelector('main[aria-busy="true"]'), null, { timeout: 25000 }),
       });
