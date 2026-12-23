@@ -44,8 +44,8 @@ class Recorder:
             reader = asyncio.create_task(self.read_to_the_end(receive, messages))
             try:
                 await self.app(scope, messages.get, send)
+            finally:  # also when the app ends with an error
                 await asyncio.wait([reader], timeout=AFTER_THE_APP_S)
-            finally:
                 reader.cancel()
             return
         await self.app(scope, receive, send)

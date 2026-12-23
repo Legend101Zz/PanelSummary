@@ -6,6 +6,8 @@
  *    copy can go to another local program. What a thread or another process does is not held back, only noted (3).
  * 2. With PROOF_PROVIDER, a request to MiniMax goes to that address instead, as it is. The worker has no setting for the
  *    provider's address, and must not get one: it could send the site's key to a wrong place.
+ *    In the same way the file in which the agent library stores a login goes into the run's folder, where it is searched.
+ *    The worker gives it a fixed name in /tmp (goal-runtime.ts).
  * 3. With PROOF_GUARD_LOG, what this file refuses or cannot see into is noted there, one line of JSON each: a refused
  *    connection, what Node's permission system refuses, a thread, another process, native code. report.mjs says
  *    which notes are known; any other fails the run. Every path that the program gives to node:fs goes into a second file
@@ -131,13 +133,15 @@ function addName(file) {
   names.add(name);
   appendFileSync(namesFile, `${name}\n`);
 }
+const LOGINS = "/tmp/panelsummary-agent-no-stored-auth.json"; // and its lock, which has a longer name
+const inOurFolder = (file) => (typeof file === "string" && file.startsWith(LOGINS) ? path.join(PROOF_FOLDER, "tmp", path.basename(file)) : file);
 const noteRefusal = (what, error) => error?.code === "ERR_ACCESS_DENIED" && note("refused", error.resource ? `${what} of ${error.resource}` : what);
 
 /** A function that does the same as before, and hands over the paths it gets and the refusals it meets. */
 function watched(name, original) {
   const paths = /^(rename|link|symlink|copyFile|cp)(Sync)?$/.test(name) ? 2 : 1;
   const watching = function (...args) {
-    args.slice(0, paths).forEach(addName);
+    for (let i = 0; i < paths && i < args.length; i += 1) addName((args[i] = inOurFolder(args[i])));
     const last = args.at(-1);
     if (typeof last === "function") {
       args[args.length - 1] = function (error, ...rest) {

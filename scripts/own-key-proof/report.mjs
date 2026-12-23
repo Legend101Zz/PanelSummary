@@ -21,12 +21,6 @@ const PYTHON = /^(api|runner|session|database-\w+|child-\d+)$/;
 const KNOWN = [
   {
     server: /^worker$/,
-    what: "a folder in /tmp, refused",
-    note: /^refused: mkdirSync of \/tmp\/panelsummary-agent-no-stored-auth\.json\.lock$/,
-    why: "the agent library locks a file of stored keys that does not exist. The name is always this one",
-  },
-  {
-    server: /^worker$/,
     what: "a wait for the disk, refused",
     note: /^refused: fsyncSync$/,
     from: /\/node_modules\/sonic-boom\/index\.js:/,
@@ -40,6 +34,13 @@ const KNOWN = [
     what: "native code of Python packages",
     note: /^native code: .*\/site-packages\/(bson|httptools|pydantic_core|pymongo|pymupdf|uvloop|watchfiles|websockets)\/[^ ]+\.so$/,
     why: "they read, check and pack data. Only uvloop sends, and it is guarded; only pymupdf could write a file unseen",
+  },
+  {
+    server: /^child-\d+$/,
+    what: "the C library, in a PDF process",
+    note: /^native code: None$/,
+    from: /^_end_with_the_parent \(.*\/backend\/app\/pdf_child\.py:\d+\)$/,
+    why: "on Linux it asks the system to end this process with its parent",
   },
   { server: /^(api|runner)$/, what: "a PDF process", note: /^process: \S.* -m app\.pdf_child [\d ]+$/, why: "reads the PDF, with a guard of its own" },
 ];

@@ -21,7 +21,7 @@ node scripts/own-key-proof/run.mjs --plant log         # one fault: FAIL, exit 1
 node scripts/own-key-proof/run.mjs --mode own-key      # FAIL, exit 1: own-key runs do not exist yet
 ```
 
-One run takes 20 to 35 seconds. The last line is `PASS` or `FAIL`.
+One run takes 20 to 35 seconds on a quiet machine and several times that on a busy one. The last line is `PASS` or `FAIL`.
 
 | Option | What it does |
 |---|---|
@@ -93,6 +93,9 @@ guard with notes of its own.
 The worker's code has the provider's address in it, and no setting for it. So `local-only.mjs` sends requests for
 `https://api.minimax.io` to the fake provider. The product code has no switch for this proof.
 
+The agent library has a file for stored logins, with a fixed name in `/tmp`. `local-only.mjs` puts that file into the
+run's folder. So it does not matter whether a worker has made it before, and a login that is stored in it is found.
+
 MongoDB has no guard. The one that a run starts listens only on this machine.
 
 ## The four plants
@@ -131,6 +134,7 @@ So a key that is cut over two log lines or two stream frames is found when one p
 - MongoDB's log, with `--mongo-url`.
 - What is not started here: the browser, the Next.js server, nginx and its logs, backups, the real provider.
 - A way through the code that this one manga does not use. Most errors are such a way.
+- What a server would do later than the end of the run, for example with a timer that is longer than the run.
 
 ## When own-key runs exist
 

@@ -53,6 +53,14 @@ def note(kind: str, what: str, **more) -> None:
         _tested.append(kind)
 
 
+def _caller() -> str:
+    """Who asked for native code: the first function that is not of this file, of ctypes or of Python's import."""
+    frame = sys._getframe(1)
+    while frame.f_back and (frame.f_code.co_filename == __file__ or "/ctypes/" in frame.f_code.co_filename or "<frozen importlib" in frame.f_code.co_filename):
+        frame = frame.f_back
+    return f"{frame.f_code.co_name} ({frame.f_code.co_filename}:{frame.f_lineno})"
+
+
 def refuse(what: str) -> None:
     note("refused", what)
     if _tested is None:
@@ -185,7 +193,7 @@ def _watch(event: str, args: tuple) -> None:
     elif event in STARTS:
         note("process", f"{event} {_words(args[0]) if args else ''}".strip())
     elif event == "ctypes.dlopen":
-        note("native code", str(args[0]))
+        note("native code", str(args[0]), **{"from": _caller()})
     elif event == "import" and args[1] and "/lib-dynload/" not in args[1]:  # a module in native code, not one of Python's own
         note("native code", args[1])
     elif event == "syslog.syslog":
