@@ -21,7 +21,7 @@ node scripts/own-key-proof/run.mjs --plant log         # one fault: FAIL, exit 1
 node scripts/own-key-proof/run.mjs --mode own-key      # FAIL, exit 1: own-key runs do not exist yet
 ```
 
-One run takes about 30 seconds on a Mac that has nothing else to do. The last line is `PASS` or `FAIL`.
+One run takes 20 to 35 seconds. The last line is `PASS` or `FAIL`.
 
 | Option | What it does |
 |---|---|
