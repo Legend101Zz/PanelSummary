@@ -46,6 +46,16 @@ describe("a saved choice stays where it is", () => {
     k.now("private");
     expect(k.body().visibility).toBe("private");
   });
+  it("a second choice stays too, when the page comes to know the first one", async () => {
+    const k = used("public");
+    await k.press("private");
+    await k.press("public");
+    k.now("private");
+    expect(k.body().visibility).toBe("public");
+    k.now("public");
+    k.now("private"); // in another tab
+    expect(k.body().visibility).toBe("private");
+  });
   it("and then the page has the word again: made public in another tab", async () => {
     const k = used("public");
     await k.press("private");

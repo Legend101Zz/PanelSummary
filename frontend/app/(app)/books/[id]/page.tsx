@@ -757,6 +757,7 @@ export default function BookPage() {
   const chosen = (visibility: "public" | "private") => {
     choices.current += 1;
     setBook((b) => (b ? { ...b, visibility } : b));
+    void loadBook(); // the site owner may have hidden it since: then there is no switch any more
   };
   const keepPrivate = book.hidden ? <HiddenNote book={book} /> : <KeepPrivate book={{ ...book, undrawn }} onChanged={chosen} onGone={loadBook} />;
   if (kind !== "maker") {
