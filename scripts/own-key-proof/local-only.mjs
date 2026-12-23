@@ -1,13 +1,13 @@
 /**
  * Node loads this before the program itself (node --import): the harness, and the real worker, whose code is not changed.
  *
- * 1. Nothing leaves this machine through Node's own network. A connection, a name lookup or a datagram to anywhere else
- *    throws. With PROOF_MAY_REACH ("8123,8124") only these ports of this machine are open, so no log and no copy can go
- *    to another local program.
+ * 1. The program does not leave this machine through Node's own network: a connection, a name lookup or a datagram to
+ *    anywhere else throws. With PROOF_MAY_REACH ("8123,8124") only these ports of this machine are open, so no log and no
+ *    copy can go to another local program. What a thread or another process does is not held back, only noted (3).
  * 2. With PROOF_PROVIDER, a request to MiniMax goes to that address instead, as it is. The worker has no setting for the
  *    provider's address, and must not get one: it could send the site's key to a wrong place.
  * 3. With PROOF_GUARD_LOG, what this file refuses or cannot see into is noted there, one line of JSON each: a refused
- *    connection, a file that Node's permission system refuses, a thread, another process, native code. report.mjs says
+ *    connection, what Node's permission system refuses, a thread, another process, native code. report.mjs says
  *    which notes are known; any other fails the run. Every path that the program gives to node:fs goes into a second file
  *    (names-*.txt), so a name is searched too when its file is gone.
  */
@@ -15,9 +15,11 @@ import childProcess from "node:child_process";
 import dgram from "node:dgram";
 import dns from "node:dns";
 import fs from "node:fs";
+import inspector from "node:inspector";
 import module, { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 import path from "node:path";
+import v8 from "node:v8";
 import workerThreads from "node:worker_threads";
 
 const { appendFileSync } = fs; // as it is now, for the guard's own files
@@ -131,7 +133,7 @@ function addName(file) {
 }
 const noteRefusal = (what, error) => error?.code === "ERR_ACCESS_DENIED" && note("refused", error.resource ? `${what} of ${error.resource}` : what);
 
-/** A function of node:fs that does the same as before, and hands over the paths it gets and the refusals it meets. */
+/** A function that does the same as before, and hands over the paths it gets and the refusals it meets. */
 function watched(name, original) {
   const paths = /^(rename|link|symlink|copyFile|cp)(Sync)?$/.test(name) ? 2 : 1;
   const watching = function (...args) {
@@ -159,6 +161,8 @@ function noteFiles() {
   for (const functions of [fs, fs.promises]) {
     for (const [name, value] of Object.entries(functions)) if (typeof value === "function" && /^[a-z]/.test(name)) functions[name] = watched(name, value);
   }
+  // Not in node:fs, and refused by the same system: files with all that is in memory, a debugger's port, Node's inside.
+  for (const [owner, name] of [[process.report, "writeReport"], [v8, "writeHeapSnapshot"], [inspector, "open"], [process, "binding"]]) owner[name] = watched(name, owner[name]);
   const sqlite = process.getBuiltinModule("node:sqlite");
   if (!sqlite) return;
   sqlite.DatabaseSync = class DatabaseSync extends sqlite.DatabaseSync {
@@ -196,6 +200,7 @@ const tests = {
     file: () => fs.mkdirSync("/nonexistent/folder"),
     "file with a callback": () => new Promise((done) => fs.writeFile("/nonexistent/file", "", done)),
     "file with a promise": () => fs.promises.writeFile("/nonexistent/file", ""),
+    "file of the memory": () => v8.writeHeapSnapshot("/nonexistent/file"),
     "file of a stream": () => new Promise((done) => fs.createWriteStream("/nonexistent/file").on("error", done)),
   }),
 };

@@ -5,8 +5,8 @@
  *   node scripts/own-key-proof/run.mjs [--mode direct|own-key] [--plant request|log|database|trace|all]
  *        [--mongo-url mongodb://127.0.0.1:27017] [--python python3] [--keep]
  *
- * It starts the real API, job runner and worker with a fake provider, draws one manga, stops them, and searches all
- * that our side received and wrote. The last line is PASS (exit 0) or FAIL (exit 1). With a planted key it must be FAIL;
+ * It starts the real API, job runner and worker with a fake provider, draws one manga, stops them, and searches what
+ * they received and wrote. The last line is PASS (exit 0) or FAIL (exit 1). With a planted key it must be FAIL;
  * `--plant all` runs the four and passes when each was caught.
  */
 import "./local-only.mjs"; // first: this process does not leave the machine either

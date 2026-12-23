@@ -13,29 +13,35 @@ const FILLED = ["book_sources", "book_understandings", "edition_artifacts", "edi
 /** Where each plant puts the user's key: the name of the place in the report. */
 export const PLANTS = { request: "API: all it received", log: "worker: log", database: "database: editions", trace: "worker: outcome of every run" };
 
+const PYTHON = /^(api|runner|session|database-\w+|child-\d+)$/;
 /**
  * What the unchanged product does that the guards refuse or cannot see into, and why that is no way out for a key.
  * Everything else that a guard notes fails the run.
  */
 const KNOWN = [
   {
-    server: "worker",
+    server: /^worker$/,
     what: "a folder in /tmp, refused",
     note: /^refused: mkdirSync of \/tmp\/panelsummary-agent-no-stored-auth\.json\.lock$/,
     why: "the agent library locks a file of stored keys that does not exist. The name is always this one",
   },
   {
-    server: "worker",
+    server: /^worker$/,
     what: "a wait for the disk, refused",
     note: /^refused: fsyncSync$/,
     from: /\/node_modules\/sonic-boom\/index\.js:/,
     why: "the writer of the log asks the system to put the log on the disk. That writes nothing new",
   },
-  { server: "worker", what: "the thread of tsx", note: /^thread: file:\/\/\/.*\/node_modules\/tsx\/dist\/esm\/index\.mjs\?\d+$/, why: "tsx makes JavaScript of the worker's TypeScript in it" },
-  { server: "worker", what: "native code, resvg", note: /^native code: .*\/node_modules\/@resvg\/resvg-js-[^/]+\/[^/]+\.node$/, why: "makes the pictures of the pages" },
-  { server: "worker", what: "native code, clipboard", note: /^native code: .*\/node_modules\/@mariozechner\/clipboard-[^/]+\/[^/]+\.node$/, why: "the agent library loads it for its terminal, which the worker does not have" },
-  { server: "api", what: "a PDF process", note: /^process: \S.* -m app\.pdf_child [\d ]+$/, why: "reads the PDF, with a guard of its own" },
-  { server: "runner", what: "a PDF process", note: /^process: \S.* -m app\.pdf_child [\d ]+$/, why: "reads the PDF, with a guard of its own" },
+  { server: /^worker$/, what: "the thread of tsx", note: /^thread: file:\/\/\/.*\/node_modules\/tsx\/dist\/esm\/index\.mjs\?\d+$/, why: "tsx makes JavaScript of the worker's TypeScript in it" },
+  { server: /^worker$/, what: "native code, resvg", note: /^native code: .*\/node_modules\/@resvg\/resvg-js-[^/]+\/[^/]+\.node$/, why: "makes the pictures of the pages" },
+  { server: /^worker$/, what: "native code, clipboard", note: /^native code: .*\/node_modules\/@mariozechner\/clipboard-[^/]+\/[^/]+\.node$/, why: "the agent library loads it for its terminal, which the worker does not have" },
+  {
+    server: PYTHON,
+    what: "native code of Python packages",
+    note: /^native code: .*\/site-packages\/(bson|httptools|pydantic_core|pymongo|pymupdf|uvloop|watchfiles|websockets)\/[^ ]+\.so$/,
+    why: "they read, check and pack data. Only uvloop sends, and it is guarded; only pymupdf could write a file unseen",
+  },
+  { server: /^(api|runner)$/, what: "a PDF process", note: /^process: \S.* -m app\.pdf_child [\d ]+$/, why: "reads the PDF, with a guard of its own" },
 ];
 
 const lines = (file) => readFileSync(file, "utf8").split("\n").filter((line) => line.trim()).length;
@@ -143,22 +149,22 @@ export function readGuards() {
   const linesOf = (file) => readFileSync(inFolder(file), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   const files = new Set(readdirSync(inFolder()).filter((name) => name.startsWith("guard-")));
   for (const name of SERVERS) if (!files.has(`guard-${name}.json`)) problems.push(`the ${name} had no guard`);
-  const known = new Map();
+  const known = new Map(); // each entry of KNOWN that was noted, with the server of each note
   let pdfProcesses = 0;
   for (const file of files) {
     const [first, ...rest] = linesOf(file);
     const server = file.slice("guard-".length, -".json".length);
     if (first.guard !== "tested itself") problems.push(`${server}: the guard did not test itself first`);
-    if (server === "api" && rest[0]?.guard !== "tested the event loop") problems.push("the API's event loop had no guard");
+    if (server === "api" && !rest.some((line) => line.guard === "tested the event loop")) problems.push("the API's event loop had no guard");
     for (const { note, from = "", pid } of rest.filter((line) => line.note)) {
-      const entry = KNOWN.find((one) => one.server === server && one.note.test(note) && (!one.from || one.from.test(from)));
+      const entry = KNOWN.find((one) => one.server.test(server) && one.note.test(note) && (!one.from || one.from.test(from)));
       if (!entry) problems.push(`${server}: the guard noted ${note}${from && `, asked by ${from}`}`);
-      else known.set(entry, (known.get(entry) ?? 0) + 1);
+      else known.set(entry, [...(known.get(entry) ?? []), server]);
       if (!/ -m app\.pdf_child /.test(note)) continue;
       pdfProcesses += 1;
       if (!files.has(`guard-child-${pid}.json`)) problems.push(`${server}: the PDF process ${pid} had no guard`);
     }
   }
   if (pdfProcesses === 0) problems.push("no PDF process was seen");
-  return { pdfProcesses, known: [...known].map(([entry, times]) => `${entry.server}, ${times}x: ${entry.what} (${entry.why})`) };
+  return { pdfProcesses, known: [...known].map(([entry, servers]) => `${entry.what} (${[...new Set(servers)].map((server) => `${server} ${servers.filter((one) => one === server).length}x`).join(", ")}): ${entry.why}`) };
 }

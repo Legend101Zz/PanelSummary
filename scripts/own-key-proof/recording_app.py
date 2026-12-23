@@ -53,14 +53,16 @@ class Recorder:
     async def whole_body(self, receive):
         """The body is read to its end here, also one that the app would refuse unread, and then handed on."""
         messages, body = [], []
-        while True:
-            message = await receive()
-            messages.append(message)
-            body.append(message.get("body", b""))
-            if message["type"] != "http.request" or not message.get("more_body"):
-                break
-        if any(body):
-            self.write("body", *body)
+        try:
+            while True:
+                message = await receive()
+                messages.append(message)
+                body.append(message.get("body", b""))
+                if message["type"] != "http.request" or not message.get("more_body"):
+                    break
+        finally:  # also when the API is stopped in the middle of a body
+            if any(body):
+                self.write("body", *body)
         messages.reverse()
 
         async def replayed():

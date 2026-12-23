@@ -5,8 +5,8 @@ their PDF processes run as they are and are guarded all the same.
    datagram to anywhere else raises, and so does the system's log. On this machine only the ports in PROOF_MAY_REACH
    ("27017,8123") are open.
 2. What this file refuses or cannot see into is noted in PROOF_GUARD_LOG, one line of JSON each: a refused connection,
-   another process, native code loaded by ctypes, and a file that is made or written outside PROOF_FOLDER, where nobody
-   would search it. report.mjs says which notes are known; any other fails the run. Every path that Python opens or
+   another process, native code that is not Python's own, and a file that is made or written outside PROOF_FOLDER, where
+   nobody would search it. report.mjs says which notes are known; any other fails the run. Every path that Python opens or
    makes goes into a second file (names-*.txt), so a name is searched too when its file is gone.
 3. With PROOF_DB_COMMANDS, every command that this process sends to the database is written there: so also a row that is
    changed or deleted before the end is searched.
@@ -186,6 +186,8 @@ def _watch(event: str, args: tuple) -> None:
         note("process", f"{event} {_words(args[0]) if args else ''}".strip())
     elif event == "ctypes.dlopen":
         note("native code", str(args[0]))
+    elif event == "import" and args[1] and "/lib-dynload/" not in args[1]:  # a module in native code, not one of Python's own
+        note("native code", args[1])
     elif event == "syslog.syslog":
         refuse("the system's log")
 
@@ -261,10 +263,9 @@ def _test() -> None:
 
 sys.addaudithook(_watch)
 _watch_subprocess()
+_test()
 if "PROOF_DB_COMMANDS" in os.environ:  # the API and the runner
     _guard_uvloop()
-_test()
-if "PROOF_DB_COMMANDS" in os.environ:
     _record_database_commands(os.environ["PROOF_DB_COMMANDS"])
 if _word:
     # A file with the known word in its name, gone at once: the search must find the word in the names.
