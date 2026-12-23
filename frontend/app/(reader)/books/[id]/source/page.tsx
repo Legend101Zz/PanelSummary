@@ -2,12 +2,14 @@
 
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, getBook, getPdfInfo, pdfPageUrl, type PdfInfo } from "@/lib/api";
+import { ApiError, askPdfPage, getBook, getPdfInfo, pdfPageUrl, type PdfInfo } from "@/lib/api";
 import { Button, IconButton, Notice, NumberField, Skeleton, TextLink, ChevronLeftIcon, ChevronRightIcon } from "@/components/ui";
 import { NotFoundScreen } from "@/components/shelf/NotFoundScreen";
 import { useOperatorHints } from "@/lib/operator";
 import { NOT_HERE, pdfViewerTitle } from "@/lib/words";
 import { sourceAccess, type SourceAccess } from "./access";
+import { PageFailed, pageProblem, type PageProblem } from "./PageFailed";
+import { afterRest } from "./resting";
 import styles from "./source.module.css";
 
 export default function SourcePage() {
@@ -40,12 +42,21 @@ function SourceViewer() {
   const [load, setLoad] = useState<Load>({ page: urlPage, retry: 0, state: "loading" });
   const [typed, setTyped] = useState<string | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  // The page whose pictures are asked for: `page` once it rests (a held key runs through many). The number follows at once.
+  const [asked, setAsked] = useState(urlPage);
+  const rest = useRef<ReturnType<typeof afterRest> | null>(null);
+  rest.current ??= afterRest(setAsked);
+  useEffect(() => () => rest.current!.stop(), []);
+  useEffect(() => rest.current!.change(page), [page]);
+  const rested = asked === page;
+  // why the failed picture failed, as the server says it when asked once; kept with the page and try it is about
+  const [why, setWhy] = useState<{ page: number; retry: number; problem: PageProblem } | null>(null);
 
   // The server renders the <img>, so the browser can finish loading it before React attaches onLoad. Read its state when the page changes.
   useEffect(() => {
     const el = imgRef.current;
     if (el && el.complete) setLoad({ page, retry, state: el.naturalWidth > 0 ? "loaded" : "failed" });
-  }, [page, retry]);
+  }, [page, retry, rested]);
 
   useEffect(() => {
     let live = true;
@@ -77,6 +88,20 @@ function SourceViewer() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  const failed = rested && load.state === "failed" && load.page === page && load.retry === retry;
+  useEffect(() => {
+    if (!failed) return;
+    let live = true;
+    const say = (problem: PageProblem) => live && setWhy({ page, retry, problem });
+    askPdfPage(bookId, page).then(
+      () => say(null),
+      (e) => say(pageProblem(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [bookId, page, retry, failed]);
+
   const total = info?.total_pages ?? 0;
   useEffect(() => {
     if (total && page > total) setPage(total);
@@ -88,10 +113,15 @@ function SourceViewer() {
     url.searchParams.set("page", String(page));
     if (url.href !== window.location.href) window.history.replaceState(null, "", url);
     document.title = `${info ? pdfViewerTitle(info.title, page) : "Source"} | PanelSummary`;
-    for (const n of [page + 1, page - 1]) {
+  }, [page, info, allowed]);
+
+  // the two neighbours, so that the next press shows at once
+  useEffect(() => {
+    if (!allowed) return;
+    for (const n of [asked + 1, asked - 1]) {
       if (n >= 1 && (!total || n <= total)) new Image().src = pdfPageUrl(bookId, n);
     }
-  }, [page, info, bookId, total, allowed]);
+  }, [asked, bookId, total, allowed]);
 
   const go = useCallback(
     (n: number) => {
@@ -118,7 +148,9 @@ function SourceViewer() {
 
   const back = from ?? `/books/${bookId}`;
   const backName = from ? "Back to the manga" : info?.title ? `Back to ${info.title}` : "Back to the book";
-  const pageState = load.page === page && load.retry === retry ? load.state : "loading";
+  const answered = why && why.page === page && why.retry === retry ? why : null;
+  // a failed picture stays "loading" until the server has said why, so that no button shows and then goes
+  const pageState = !rested ? "loading" : failed ? (answered ? "failed" : "loading") : load.page === page && load.retry === retry ? load.state : "loading";
   const typedNumber = typed === null ? null : Math.floor(Number(typed));
   const outOfRange = typed !== null && total > 0 && (!Number.isFinite(typedNumber) || typedNumber! < 1 || typedNumber! > total);
   const unavailable = infoError !== null;
@@ -179,18 +211,8 @@ function SourceViewer() {
               </div>
             ) : null}
             {pageState === "failed" ? (
-              <div className={styles.state}>
-                <Notice tone="needs" role="alert" title="This page could not be shown.">
-                  Try again, or go to another PDF page.
-                </Notice>
-                <div className={styles.actions}>
-                  <Button variant="primary" size="md" onClick={() => setRetry((n) => n + 1)}>
-                    Try again
-                  </Button>
-                  <TextLink href={back}>{from ? "Back to the manga" : "Back to the book"}</TextLink>
-                </div>
-              </div>
-            ) : (
+              <PageFailed problem={answered?.problem ?? null} onRetry={() => setRetry((n) => n + 1)} back={back} backLabel={from ? "Back to the manga" : "Back to the book"} />
+            ) : !rested ? null : (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 ref={imgRef}

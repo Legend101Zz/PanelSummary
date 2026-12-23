@@ -37,6 +37,7 @@ from app.documents import (
     utcnow,
 )
 from app.free_pages import settle
+from app.pdf_pages import unnamed_disk_faults
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -73,33 +74,34 @@ async def remove_pdf_if_unused(book: LibraryBook, leaving: Optional[ObjectId] = 
     An upload that finds the file there does not write it, so a new row can come to need it between the count and
     the removal. The file is moved aside first and the rows are counted again: it goes back when one holds it now.
     A removal that was stopped in between is finished here: what it set aside goes too, or back when it is held."""
-    path = Path(book.pdf_path)
-    if path.parent.resolve() != get_settings().pdf_dir.resolve():
-        return
-    left = _set_aside(path)  # looked for before the count: one set aside now is counted against rows as new
-    held = await _pdf_is_held(book, leaving)
-    for aside in left:
-        with contextlib.suppress(FileNotFoundError):  # its own removal took it meanwhile
-            if held and not path.exists():
-                os.replace(aside, path)  # it may be the only copy
-            else:
-                aside.unlink()
-    if held:
-        return
-    aside = path.with_name(f"{path.name}.{uuid.uuid4().hex}.gone")
-    try:
-        path.rename(aside)
-    except FileNotFoundError:
-        return
-    held = True  # if the second count fails, the file goes back
-    try:
+    with unnamed_disk_faults():
+        path = Path(book.pdf_path)
+        if path.parent.resolve() != get_settings().pdf_dir.resolve():
+            return
+        left = _set_aside(path)  # looked for before the count: one set aside now is counted against rows as new
         held = await _pdf_is_held(book, leaving)
-    finally:
-        if held and not path.exists():
-            with contextlib.suppress(FileNotFoundError):  # somebody else put it back, or removed it
-                os.replace(aside, path)
-        else:
-            aside.unlink(missing_ok=True)
+        for aside in left:
+            with contextlib.suppress(FileNotFoundError):  # its own removal took it meanwhile
+                if held and not path.exists():
+                    os.replace(aside, path)  # it may be the only copy
+                else:
+                    aside.unlink()
+        if held:
+            return
+        aside = path.with_name(f"{path.name}.{uuid.uuid4().hex}.gone")
+        try:
+            path.rename(aside)
+        except FileNotFoundError:
+            return
+        held = True  # if the second count fails, the file goes back
+        try:
+            held = await _pdf_is_held(book, leaving)
+        finally:
+            if held and not path.exists():
+                with contextlib.suppress(FileNotFoundError):  # somebody else put it back, or removed it
+                    os.replace(aside, path)
+            else:
+                aside.unlink(missing_ok=True)
 
 
 async def _delete_dependents(book_id: str, known_edition_ids: list[str] | None = None) -> list[str]:
@@ -107,7 +109,7 @@ async def _delete_dependents(book_id: str, known_edition_ids: list[str] | None =
     editions and the source. The book row itself stays. Answers the ids of the editions it removed rows for: the
     ones still stored, and the ones the caller already knew (a second pass has no edition rows left to look up)."""
     await GenerationJob.get_motor_collection().delete_many({"book_id": book_id})
-    edition_ids = [str(row["_id"]) async for row in Edition.get_motor_collection().find({"book_id": book_id}, {"_id": 1})]
+    edition_ids = await _edition_ids(book_id)
     edition_ids += [known for known in known_edition_ids or [] if known not in edition_ids]
     await _give_money_back(edition_ids)
     if edition_ids:
@@ -147,6 +149,8 @@ async def delete_book(book: LibraryBook) -> None:
     # again: a page image drawn just before the row went may have been written after the first removal
     shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
     await _delete_dependents(book_id, edition_ids)
+    # Another deletion of this book may have kept it meanwhile, for reading notes that came late. They are gone now.
+    await KeptBook.get_motor_collection().delete_one({"_id": book.id})
     await remove_pdf_if_unused(book)
 
 
@@ -217,7 +221,9 @@ async def let_go(book: LibraryBook) -> Literal["kept", "deleted"]:
     """The person of this book is done with it: a processed book is kept with no owner, another is deleted."""
     if await is_processed(book):
         await keep_book(book)
-        return "kept"
+        if await is_processed(book):
+            return "kept"
+        # another deletion of this book took the reading notes meanwhile: there is nothing to keep
     await delete_book(book)
     return "deleted"
 

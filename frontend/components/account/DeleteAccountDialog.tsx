@@ -53,7 +53,7 @@ export function DeleteAccountDialog({ handle, refresh, onClose, returnFocusTo = 
   }
 
   return (
-    <Modal label={ACCOUNT.deleteTitle} describedBy={saidId} onClose={busy ? () => undefined : onClose} returnFocusTo={returnFocusTo} closing={closing}>
+    <Modal label={ACCOUNT.deleteTitle} describedBy={saidId} busy={busy} onClose={onClose} returnFocusTo={returnFocusTo} closing={closing}>
       <h2 className={`${modal.title} ${styles.title}`}>{ACCOUNT.deleteTitle}</h2>
       <div id={saidId} className={styles.said}>
         <p>{goes}</p>

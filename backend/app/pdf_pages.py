@@ -14,7 +14,7 @@ import os
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Callable, Optional, TypeVar
+from typing import Any, Callable, Iterator, Optional, TypeVar
 
 from app.pdf_process import PdfTooHeavy
 
@@ -34,8 +34,18 @@ class PageNotShown(Exception):
 
 
 class PdfNotRead(Exception):
-    """The server could not read the file from its disk: a fault of ours, not of the PDF. The text says what failed, and
-    never names the file."""
+    """The server could not read a stored PDF from its disk, or write or remove it: a fault of ours, not of the PDF. The
+    text says what failed, and never names the file."""
+
+
+@contextlib.contextmanager
+def unnamed_disk_faults() -> Iterator[None]:
+    """Around work with a stored PDF: a fault of the disk is ``PdfNotRead``. Its own text, and the log of it, would name
+    the file."""
+    try:
+        yield
+    except OSError as error:
+        raise PdfNotRead(error.strerror) from None
 
 
 class TriedBefore(PdfTooHeavy):
@@ -61,12 +71,11 @@ def _open(path: Path) -> Any:
     """None: the file is gone (the book was deleted while the request waited)."""
     import fitz
 
-    try:
-        pdf = path.read_bytes()  # not left to PyMuPDF: it does not say whether the file or the disk is at fault
-    except FileNotFoundError:
-        return None
-    except OSError as error:
-        raise PdfNotRead(error.strerror) from None
+    with unnamed_disk_faults():
+        try:
+            pdf = path.read_bytes()  # not left to PyMuPDF: it does not say whether the file or the disk is at fault
+        except FileNotFoundError:
+            return None
     doc = fitz.open(stream=pdf, filetype="pdf")
     if doc.needs_pass:
         doc.close()

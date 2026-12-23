@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { focusThePage } from "./Modal";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Modal, focusThePage } from "./Modal";
 
 /** A page's <main> (#main) and a document whose activeElement is what took focus last. `takes`: whether focus() lands on it. */
 function setup({ takes, own = false }: { takes: boolean; own?: boolean }) {
@@ -74,5 +76,14 @@ describe("focusThePage (where focus goes when a dialog leaves with no opener to 
       expect(t.listeners).toHaveLength(0);
       t.restore();
     }
+  });
+});
+
+describe("a dialog that is busy (something is being taken away)", () => {
+  const html = (busy: boolean) => renderToStaticMarkup(createElement(Modal, { label: "Remove", onClose: () => undefined, busy, children: "x" }));
+  const closeButton = (h: string) => h.match(/<button[^>]*aria-label="Close"[^>]*>/)?.[0] ?? "";
+  it("has its Close button off, and on otherwise", () => {
+    expect(closeButton(html(true))).toContain("disabled");
+    expect(closeButton(html(false))).not.toContain("disabled");
   });
 });

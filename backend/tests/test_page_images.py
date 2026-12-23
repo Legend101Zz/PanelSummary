@@ -22,9 +22,10 @@ import fitz
 import pytest
 
 from app.pdf_process import PdfBusy, in_pdf_process
-from helpers import api_client, heavy_pdf, make_user, owner_client, run_scenario, untitled_pdf
+from helpers import api_client, heavy_pdf, make_user, owner_client, run_scenario, sign_in, untitled_pdf
 from test_ownership import _insert_book, _pdf
 from test_pdf_process import (
+    draw_and_keep,
     draw_from_a_broken_disk,
     ended_by_the_system,
     gone,
@@ -32,6 +33,7 @@ from test_pdf_process import (
     never_ends,
     never_ends_with,
     new_line,
+    note,
     there,
 )
 from test_preflight import needs_mongo
@@ -63,9 +65,56 @@ def test_a_range_header_gets_the_whole_image(monkeypatch, tmp_path, wanted):
         for answer in (drawn, again):
             assert answer.headers["content-type"] == "image/png"
             assert answer.headers["content-length"] == str(len(drawn.content))
-            assert answer.headers["cache-control"] == "private, max-age=604800"
+            assert answer.headers["cache-control"] == "private, no-cache"
             assert "Cookie" in answer.headers["vary"]
             assert "content-range" not in answer.headers and "accept-ranges" not in answer.headers
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_page_is_asked_about_again_and_answered_304_only_to_who_may_still_see_it(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import LibraryBook, User
+        from app.main import app
+        from app.settings import get_settings
+
+        other = await make_user("member", email="writer@example.test", handle="writer")
+        async with await owner_client(app) as api:
+            url = await _page_url()
+            drawn = await api.get(url)
+            etag = drawn.headers["etag"]
+            book = await LibraryBook.find_one()
+            assert book.pdf_hash in etag and "page-1-2.0.png" in etag
+            assert "/" not in etag and str(tmp_path) not in etag
+
+            shutil.rmtree(get_settings().cache_dir)  # so that a picture drawn again would be seen
+            for named in (etag, f"W/{etag}", f'"other", {etag}'):
+                again = await api.get(url, headers={"If-None-Match": named})
+                assert (again.status_code, again.content) == (304, b""), named
+                assert again.headers["etag"] == etag
+                assert again.headers["cache-control"] == "private, no-cache"
+                assert "Cookie" in again.headers["vary"]
+            assert not list(get_settings().cache_dir.rglob("*.png"))
+            assert (await api.get(url, headers={"If-None-Match": '"other"'})).status_code == 200
+            missing = url.replace("page/1", "page/999")
+            assert (await api.get(missing, headers={"If-None-Match": etag})).status_code == 404
+
+        async with api_client(app) as guest:
+            answer = await guest.get(url, headers={"If-None-Match": etag})
+            assert answer.status_code == 404
+        await book.set({"visibility": "public"})
+        async with api_client(app, token=await sign_in(other)) as api:  # may read the manga, not the PDF
+            answer = await api.get(url, headers={"If-None-Match": etag})
+            assert answer.status_code == 404
+        async with api_client(app) as guest:
+            answer = await guest.get(url, headers={"If-None-Match": etag})
+            assert answer.status_code == 404
+
+        owner = await User.find_one(User.role == "owner")
+        async with api_client(app, token=await sign_in(owner)) as api:
+            await book.delete()
+            assert (await api.get(url, headers={"If-None-Match": etag})).status_code == 404
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -317,6 +366,8 @@ def test_a_pdf_removed_while_the_request_waits_is_404(monkeypatch, tmp_path):
 
 
 async def _heavy_book(monkeypatch):
+    """The time limit is short from here on. It also holds for what a new child has to load before it draws: on a busy
+    machine that takes longer, so nothing that must succeed may be asked for under it."""
     from app.api import library
 
     monkeypatch.setattr(library, "PAGE_LIMIT_S", 0.5)
@@ -334,13 +385,14 @@ def test_a_page_that_is_too_heavy_is_tried_once(monkeypatch, tmp_path):
         from app.main import app
 
         async with await owner_client(app) as api:
-            book = await _heavy_book(monkeypatch)
-            url = f"/books/{book.id}/pdf/page/1"
-            both = [asyncio.create_task(api.get(url)) for _ in range(2)]
-            assert (await api.get("/health")).status_code == 200
-            assert not any(one.done() for one in both)  # while the page is being tried
-            for answer in await asyncio.gather(*both):
-                assert (answer.status_code, answer.json()) == TOO_HEAVY
+            with monkeypatch.context() as short_limit:
+                book = await _heavy_book(short_limit)
+                url = f"/books/{book.id}/pdf/page/1"
+                both = [asyncio.create_task(api.get(url)) for _ in range(2)]
+                assert (await api.get("/health")).status_code == 200
+                assert not any(one.done() for one in both)  # while the page is being tried
+                for answer in await asyncio.gather(*both):
+                    assert (answer.status_code, answer.json()) == TOO_HEAVY
             assert [(p.name, p.stat().st_size) for p in _cache_of(book).iterdir()] == [("page-1-2.0.heavy", 0)]
             marker = _cache_of(book) / "page-1-2.0.heavy"
             with monkeypatch.context() as patch:
@@ -404,10 +456,13 @@ def test_a_pdf_whose_pages_are_heavy_to_count_is_tried_once(monkeypatch, tmp_pat
     async def scenario():
         from app.api import library
         from app.main import app
+        from app.pdf_pages import unless_tried
 
         async with await owner_client(app) as api:
             book = await _book()
             await book.set({"page_count": 0})
+            # first the child loads what it needs: under the short limit it could be ended before it counts its try
+            await in_pdf_process(unless_tried, tmp_path / "none", note, tmp_path / "notes", "loaded", limit_s=8)
             monkeypatch.setattr(library, "PAGE_LIMIT_S", 0.8)
             monkeypatch.setattr(library, "count_pages", never_ends_with)
             tried = await asyncio.gather(*(api.get(f"/books/{book.id}/pdf/{what}") for what in ("info", "page/1")))
@@ -498,6 +553,61 @@ def test_a_file_the_server_cannot_read_is_a_fault_of_the_server(monkeypatch, tmp
 
 
 @needs_mongo
+@pytest.mark.parametrize("what", ["info", "page/1"])
+def test_a_folder_the_server_cannot_read_is_a_fault_of_the_server(monkeypatch, tmp_path, caplog, what):
+    async def scenario():
+        from app.main import app
+
+        async with await owner_client(app) as api:
+            book = await _book()
+            folder = pathlib.Path(book.pdf_path).parent
+            mode = folder.stat().st_mode
+            folder.chmod(0)
+            try:
+                answer = await api.get(f"/books/{book.id}/pdf/{what}")
+            finally:
+                folder.chmod(mode)
+            assert (answer.status_code, answer.text) == (500, "Internal Server Error")
+            assert (await api.get(f"/books/{book.id}/pdf/{what}")).status_code == 200
+        [said] = [r for r in caplog.records if r.name.startswith("app.") and r.levelno == logging.ERROR]
+        assert "Permission denied" in said.getMessage()
+        for private in (pathlib.Path(book.pdf_path).stem, book.title, str(tmp_path)):
+            assert private not in caplog.text, private
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_page_does_not_pay_for_the_memory_of_the_pages_before_it(monkeypatch, tmp_path):
+    """The first page leaves no room for the second one, which is drawn all the same. The third finds no room anywhere:
+    that is its own fault, found out in two tries, and never tried again."""
+
+    async def scenario():
+        from app.api import library
+        from app.main import app
+
+        new_line(monkeypatch)
+        async with await owner_client(app) as api:
+            book = await _book()
+            await book.set({"page_count": 9})
+            pathlib.Path(book.pdf_path).write_bytes(_pages(9))
+            tries = pathlib.Path(book.pdf_path).with_suffix(".tries")
+            monkeypatch.setattr(library, "draw_page", draw_and_keep)
+            for page in (1, 2):
+                answer = await api.get(f"/books/{book.id}/pdf/page/{page}")
+                assert answer.status_code == 200 and answer.content.startswith(b"\x89PNG"), page
+            assert not list(_cache_of(book).glob("*.heavy"))
+            assert len(tries.read_text().split()) == 2
+            for _ in range(2):
+                answer = await api.get(f"/books/{book.id}/pdf/page/3")
+                assert (answer.status_code, answer.json()) == TOO_HEAVY
+            assert [p.name for p in _cache_of(book).glob("*.heavy")] == ["page-3-2.0.heavy"]
+            assert len(tries.read_text().split()) == 4
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_a_page_whose_process_was_ended_by_the_system_is_tried_again(monkeypatch, tmp_path):
     """The kernel ends the largest process when the memory of the server is short. Only our own limits make a marker."""
 
@@ -562,6 +672,28 @@ def test_a_picture_is_shown_and_not_kept_when_the_disk_is_nearly_full(monkeypatc
 
 
 @needs_mongo
+@pytest.mark.parametrize("which", ["book", "sample"])
+@pytest.mark.parametrize("floor, kept", [(0.6, 0), (0.4, 1)], ids=["under twice the floor", "over it"])
+def test_pictures_stop_being_kept_long_before_uploads_are_refused(monkeypatch, tmp_path, which, floor, kept):
+    """Else the pictures of one account could take the last room, and nobody could add a book."""
+
+    async def scenario():
+        from app.main import app
+        from app.settings import get_settings
+
+        async with await owner_client(app) as api:
+            url = await _page_url() if which == "book" else SAMPLE_PAGE
+            answer = await api.get(url)
+            assert answer.status_code == 200 and answer.content.startswith(b"\x89PNG")
+            assert len(list(get_settings().cache_dir.rglob("*.png"))) == kept
+            uploaded = await api.post("/upload", files={"file": ("book.pdf", untitled_pdf(), "application/pdf")})
+            assert uploaded.status_code == 200, uploaded.text
+
+    monkeypatch.setenv("MIN_FREE_DISK_GB", str(floor * shutil.disk_usage(tmp_path).free / 1024**3))
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_the_pictures_of_a_sample_are_kept_and_belong_to_its_pdf(monkeypatch, tmp_path):
     """The landing page shows one: it does not wait in the line behind somebody's heavy PDF."""
 
@@ -596,15 +728,30 @@ def test_the_pictures_of_a_sample_are_kept_and_belong_to_its_pdf(monkeypatch, tm
 
 @needs_mongo
 def test_a_book_that_goes_while_its_heavy_page_is_tried_leaves_no_marker(monkeypatch, tmp_path):
+    """However long the removal takes: the request goes on after it."""
+
     async def scenario():
         from app import deletion
+        from app.api import library
         from app.main import app
+
+        begun, removed = asyncio.Event(), asyncio.Event()
+
+        async def goes_on_after_the_removal(*args, limit_s):
+            begun.set()
+            try:
+                return await in_pdf_process(*args, limit_s=limit_s)
+            finally:
+                await removed.wait()
 
         async with await owner_client(app) as api:
             book = await _heavy_book(monkeypatch)
+            monkeypatch.setattr(library, "in_pdf_process", goes_on_after_the_removal)
             trying = asyncio.create_task(api.get(f"/books/{book.id}/pdf/page/1"))
-            await asyncio.sleep(0.2)
+            async with asyncio.timeout(10):
+                await begun.wait()
             await deletion.keep_book(book)
+            removed.set()
             answer = await trying
         assert (answer.status_code, answer.json()) == (404, {"detail": "Book not found"})
         assert not _cache_of(book).exists()

@@ -341,8 +341,39 @@ def test_the_pdf_image_is_never_publicly_cached(monkeypatch, tmp_path):
             for _ in range(2):  # the first answer draws the page, the second reads it back from the cache
                 response = await api.get(f"/books/{book.id}/pdf/page/1")
                 assert response.status_code == 200 and response.headers["content-type"] == "image/png"
-                assert response.headers["cache-control"] == "private, max-age=604800"
+                assert response.headers["cache-control"] == "private, no-cache"
                 assert "Cookie" in [part.strip() for part in response.headers["vary"].split(",")]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_only_the_person_who_has_a_book_makes_it_public(monkeypatch, tmp_path):
+    """The site owner may hide a member's book, and cannot show one."""
+
+    async def scenario():
+        from app.documents import LibraryBook
+        from app.main import app
+
+        owner, member = await make_user("owner"), await _member()
+        theirs = await _insert_book(member, "public", title="theirs")
+        own = await _insert_book(owner, "private", title="own")
+        ownerless = await _insert_book(None, "private", title="from before accounts")
+        refused = (403, {"detail": "Only the person who made this book can make it public."})
+
+        async def switch(api, book, to):
+            answer = await api.post(f"/books/{book.id}/visibility", json={"visibility": to})
+            stored = (await LibraryBook.get(book.id)).visibility
+            return (answer.status_code, answer.json() if answer.status_code != 200 else answer.json()["visibility"]), stored
+
+        async with api_client(app, token=await sign_in(owner)) as site, api_client(app, token=await sign_in(member)) as api:
+            assert await switch(site, theirs, "public") == (refused, "public")  # nor when it is public already
+            assert await switch(site, theirs, "private") == ((200, "private"), "private")
+            assert await switch(site, theirs, "public") == (refused, "private")
+            assert await switch(api, theirs, "public") == ((200, "public"), "public")
+            assert await switch(site, own, "public") == ((200, "public"), "public")
+            # a book with no owner is private to the site owner whatever is stored
+            assert await switch(site, ownerless, "public") == ((200, "private"), "public")
 
     _run(monkeypatch, tmp_path, scenario)
 

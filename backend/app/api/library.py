@@ -29,6 +29,7 @@ from app.pdf_pages import (
     picture_name,
     tried_before,
     unless_tried,
+    unnamed_disk_faults,
 )
 from app.pdf_process import PAGE_LIMIT_S, PdfProcessDied, PdfTooHeavy, in_pdf_process
 from app.preflight import build_preflight
@@ -90,11 +91,12 @@ async def upload_pdf(request: Request, user: Optional[User] = Depends(current_us
     # No `File(...)` parameter: FastAPI would read the whole body before knowing who sends it, and with no limit.
     user = access.require_maker(user)
     try:
-        file = await uploads.read_upload_form(request, get_settings().max_pdf_size_mb * 1024 * 1024)
-        try:
-            return await _add_book(user, file)
-        finally:
-            await file.close()
+        with uploads.open_upload(user, utcnow()):  # what costs nothing to know is refused before the body is read
+            file = await uploads.read_upload_form(request, get_settings().max_pdf_size_mb * 1024 * 1024)
+            try:
+                return await _add_book(user, file)
+            finally:
+                await file.close()
     except uploads.UploadRefused as refused:
         raise HTTPException(status_code=refused.status_code, detail=refused.message) from None
 
@@ -130,8 +132,7 @@ async def _add_book(user: User, file: UploadFile) -> dict:
     if existing is not None and existing.status in ("parsed", "parsing", "uploaded"):
         return _cached(existing, user)
 
-    if not uploads.room_on_disk(settings.pdf_dir):
-        raise HTTPException(status_code=503, detail=uploads.NO_ROOM)
+    uploads.require_room()
     taken_at = utcnow()
     await uploads.take_upload(user, taken_at)  # given back when another send of the same file got there first
     pdf_path = settings.pdf_dir / f"{pdf_hash}.pdf"
@@ -312,16 +313,18 @@ async def _free_start(book: LibraryBook, user: Optional[User], estimate: dict) -
     }
 
 
-# The page image depends on who asks (the source is for the maker, or everyone for a sample): never a shared cache.
-_PAGE_HEADERS = {"Cache-Control": "private, max-age=604800", "Vary": "Cookie"}
+# The page image depends on who asks (the source is for the maker, or everyone for a sample): never a shared cache, and
+# the browser asks every time, so that a removed book or a sign-out takes its pages away here too (see pdf_page).
+_PAGE_HEADERS = {"Cache-Control": "private, no-cache", "Vary": "Cookie"}
 
 
 def _pdf_path(book: LibraryBook) -> Path:
     path = Path(book.pdf_path)
     settings = get_settings()
-    # Only ever serve PDFs stored by upload, never an arbitrary path.
-    if path.parent.resolve() != settings.pdf_dir.resolve() or not path.is_file():
-        raise HTTPException(status_code=404, detail="PDF not found")
+    with unnamed_disk_faults():
+        # Only ever serve PDFs stored by upload, never an arbitrary path.
+        if path.parent.resolve() != settings.pdf_dir.resolve() or not path.is_file():
+            raise HTTPException(status_code=404, detail="PDF not found")
     return path
 
 
@@ -401,6 +404,11 @@ async def pdf_page(book_id: str, page_num: int, request: Request, user: Optional
     if total is None or page_num > total:
         raise HTTPException(status_code=404, detail="Page out of range")
     cache = _cache_folder(book) / picture_name(page_num)
+    etag = f'"{book.pdf_hash}-{page_num}-{cache.name}"'  # what the picture is made from, never where it is
+    headers = _PAGE_HEADERS | {"ETag": etag}
+    # who may see it was checked above; a browser that holds this picture is told so, and nothing is read or drawn
+    if etag in (t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")):
+        return Response(status_code=304, headers=headers)
     png = await asyncio.to_thread(kept_picture, cache)
     if png is None:
         marker = heavy_marker(cache)
@@ -408,12 +416,12 @@ async def pdf_page(book_id: str, page_num: int, request: Request, user: Optional
         async with own_turn(user, request):
             png = await asyncio.to_thread(kept_picture, cache)  # a request before this one may have drawn it
             if png is None:
-                pdf, keep_free = _pdf_path(book), uploads.keep_free()
+                pdf, keep_free = _pdf_path(book), uploads.keep_free_of_pictures()
                 png = await _from_the_pdf(book, marker, draw_page, pdf, cache, page_num, keep_free)
     if png is None:
         raise HTTPException(status_code=404, detail="Page out of range")
     # Plain bytes, not FileResponse: it takes a long time over a long Range header, from anyone who may see the page.
-    return Response(png, media_type="image/png", headers=_PAGE_HEADERS)
+    return Response(png, media_type="image/png", headers=headers)
 
 
 class VisibilityBody(BaseModel):
@@ -425,6 +433,8 @@ class VisibilityBody(BaseModel):
 @router.post("/books/{book_id}/visibility")
 async def set_visibility(book_id: str, body: VisibilityBody, user: Optional[User] = Depends(current_user)) -> dict:
     book = await access.book_for_write(book_id, user)
+    if body.visibility == "public" and not access.owns(book, user):  # the site owner may hide a member's book, not show it
+        raise HTTPException(status_code=403, detail="Only the person who made this book can make it public.")
     try:
         await write_fields(book, visibility=body.visibility, updated_at=utcnow())
     except RowGone:

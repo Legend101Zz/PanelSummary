@@ -68,6 +68,23 @@ def untitled_pdf(word: str = "plain") -> bytes:
         return doc.tobytes()
 
 
+def pdf_that_says(where: str, utf_16_hex: str, sections: int = 1) -> bytes:
+    """A readable PDF whose "Title", "Author" or outline ("toc", with so many sections on its one page) is these bytes:
+    PyMuPDF writes no half of a character itself."""
+    import fitz
+
+    with fitz.open(stream=untitled_pdf()) as doc:
+        if where == "toc":
+            doc.set_toc([[1, "x", 1]] * sections)
+            places = [xref for xref in range(1, doc.xref_length()) if doc.xref_get_key(xref, "Title")[0] != "null"]
+        else:
+            doc.set_metadata({"title": "x", "author": "x"})
+            places = [int(doc.xref_get_key(-1, "Info")[1].split()[0])]
+        for xref in places:
+            doc.xref_set_key(xref, "Title" if where == "toc" else where, f"<FEFF{utf_16_hex}>")
+        return doc.tobytes()
+
+
 def heavy_pdf(levels: int = 12) -> bytes:
     """A small PDF with one page made to be heavy: each level draws the level under it ten times. Seven levels take
     PyMuPDF several seconds to draw, and longer to read; twelve take days."""

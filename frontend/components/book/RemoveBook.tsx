@@ -1,8 +1,8 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ApiError, listEditions, removeBook } from "@/lib/api";
+import { ApiError, getMe, listEditions, removeBook } from "@/lib/api";
 import { useMe } from "@/lib/me";
 import { forgetPosition } from "@/lib/position";
 import { REMOVE_BOOK } from "@/lib/words";
@@ -13,8 +13,12 @@ import { usePresence } from "@/components/account/presence";
 import { BinIcon, Button, Notice } from "@/components/ui";
 import styles from "./RemoveBook.module.css";
 
-/** What to say when the book did not come back as removed (a 404 is not asked about: submitRemove counts it as removed). */
+/** A 401, a 403 or a 404 that does not mean "removed": the session ended, or another account signed in (another tab). */
+export class NotYou extends Error {}
+
+/** What to say when the book did not come back as removed. */
 export function removeError(e: unknown): string {
+  if (e instanceof NotYou) return REMOVE_BOOK.notYou;
   if (!(e instanceof ApiError) || mayHaveWorked(e)) return REMOVE_BOOK.unclear;
   if (e.status === 409 && !/^The server answered \d+$/.test(e.message)) return e.message;
   return REMOVE_BOOK.failed;
@@ -24,34 +28,51 @@ const ask = {
   list: (bookId: string) => listEditions(bookId),
   remove: removeBook,
   forget: forgetPosition,
+  signedIn: async () => (await getMe()).user?.id ?? null,
 };
 
 /**
- * Remove the book and forget the reading place this browser kept for each of its editions. A book that is gone already counts as
- * removed. The editions are asked for first: afterwards nobody can list them. Throws what the server answered otherwise.
+ * Remove the book and forget the reading place this browser kept for each of its editions. The editions are asked for first:
+ * afterwards nobody can list them. They are added to `editions`, which the page keeps, so that a second press after a lost answer
+ * still knows them.
+ *
+ * After a 401, a 403 or a 404 the server is asked who is signed in: a stranger is answered 404 too. The book counts as removed only
+ * on a 404 while `opener` (who opened the dialog) is still signed in; otherwise NotYou. Throws what the server answered otherwise.
  */
 export async function submitRemove(
   bookId: string,
-  knownEditionIds: string[],
-  { list, remove, forget }: { list: (bookId: string) => Promise<{ id: string }[]>; remove: (bookId: string) => Promise<void>; forget: (editionId: string) => void } = ask,
+  editions: Set<string>,
+  opener: string | null,
+  {
+    list,
+    remove,
+    forget,
+    signedIn,
+  }: { list: (bookId: string) => Promise<{ id: string }[]>; remove: (bookId: string) => Promise<void>; forget: (editionId: string) => void; signedIn: () => Promise<string | null> } = ask,
 ): Promise<void> {
-  const listed = await list(bookId).then(
-    (editions) => editions.map((e) => e.id),
-    () => [],
+  await list(bookId).then(
+    (listed) => listed.forEach((e) => editions.add(e.id)),
+    () => undefined,
   );
   try {
     await remove(bookId);
   } catch (e) {
-    if (!(e instanceof ApiError && e.status === 404)) throw e;
+    if (!(e instanceof ApiError && [401, 403, 404].includes(e.status))) throw e;
+    const now = await signedIn().catch(() => {
+      throw new ApiError("Who is signed in is not known.", 0);
+    });
+    if (e.status !== 404 || opener === null || now !== opener) throw new NotYou();
   }
-  new Set([...knownEditionIds, ...listed]).forEach(forget);
+  editions.forEach(forget);
 }
 
 export interface RemoveBookDialogProps {
   bookId: string;
-  /** The edition the page shows, if any. */
-  editionId?: string;
-  /** Ask the server who is signed in again (a 401 means nobody is any more). */
+  /** Who was signed in when the dialog was opened. */
+  userId: string | null;
+  /** The editions whose reading places go with the book: the page's, and each one a press listed. */
+  editions: Set<string>;
+  /** Ask the server who is signed in again. */
   refresh: () => Promise<void>;
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
@@ -59,7 +80,7 @@ export interface RemoveBookDialogProps {
 }
 
 /** "Remove this book?": what goes and what stays, Cancel and one press on "Remove it". Then the shelf, loaded again. */
-export function RemoveBookDialog({ bookId, editionId, refresh, onClose, returnFocusTo = null, closing = false }: RemoveBookDialogProps) {
+export function RemoveBookDialog({ bookId, userId, editions, refresh, onClose, returnFocusTo = null, closing = false }: RemoveBookDialogProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const saidId = useId();
@@ -70,18 +91,18 @@ export function RemoveBookDialog({ bookId, editionId, refresh, onClose, returnFo
     setBusy(true);
     setError(null);
     try {
-      await submitRemove(bookId, editionId ? [editionId] : []);
+      await submitRemove(bookId, editions, userId);
       // a full load, in place of this page: nothing of the book stays on screen, and Back does not return to it
       window.location.replace("/");
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) void refresh();
+      if (err instanceof NotYou) void refresh();
       setError(removeError(err));
       setBusy(false);
     }
   }
 
   return (
-    <Modal label={REMOVE_BOOK.title} describedBy={saidId} onClose={busy ? () => undefined : onClose} returnFocusTo={returnFocusTo} closing={closing}>
+    <Modal label={REMOVE_BOOK.title} describedBy={saidId} busy={busy} onClose={onClose} returnFocusTo={returnFocusTo} closing={closing}>
       <h2 className={`${modal.title} ${styles.title}`}>{REMOVE_BOOK.title}</h2>
       <div id={saidId} className={styles.said}>
         <p>{goes}</p>
@@ -111,13 +132,17 @@ export function RemoveBookDialog({ bookId, editionId, refresh, onClose, returnFo
  * (`can_remove`: the person who has the book, and never the installed sample).
  */
 export function RemoveBook({ book, editionId }: { book: { id: string; can_remove?: boolean }; editionId?: string }) {
-  const { refresh } = useMe();
+  const { user, refresh } = useMe();
+  const [userId, setUserId] = useState<string | null>(null);
+  // lives as long as the page: a dialog opened again still knows what an earlier press listed
+  const editions = useRef(new Set<string>());
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
   // each opening is a new dialog, with no old error
   const [opening, setOpening] = useState(0);
   const { mounted, closing } = usePresence(open);
-  if (!book.can_remove) return null;
+  // an open dialog stays, whatever the page behind it learns meanwhile: it has something to say
+  if (!book.can_remove && !mounted) return null;
   return (
     <div className={styles.row}>
       <Button
@@ -127,6 +152,8 @@ export function RemoveBook({ book, editionId }: { book: { id: string; can_remove
         onClick={(e) => {
           if (anotherModalOpen(document)) return;
           setOpener(e.currentTarget);
+          setUserId(user?.id ?? null);
+          if (editionId) editions.current.add(editionId);
           setOpening((n) => n + 1);
           setOpen(true);
         }}
@@ -134,7 +161,7 @@ export function RemoveBook({ book, editionId }: { book: { id: string; can_remove
         {REMOVE_BOOK.button}
       </Button>
       {mounted
-        ? createPortal(<RemoveBookDialog key={opening} bookId={book.id} editionId={editionId} refresh={refresh} onClose={() => setOpen(false)} returnFocusTo={opener} closing={closing} />, document.body)
+        ? createPortal(<RemoveBookDialog key={opening} bookId={book.id} userId={userId} editions={editions.current} refresh={refresh} onClose={() => setOpen(false)} returnFocusTo={opener} closing={closing} />, document.body)
         : null}
     </div>
   );

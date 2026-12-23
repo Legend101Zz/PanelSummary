@@ -26,6 +26,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.access import is_private, is_sample_book, is_site_owner
 from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, User, utcnow
+from app.pdf_pages import unnamed_disk_faults
 from app.preflight import build_preflight
 from app.settings import get_settings
 
@@ -75,11 +76,12 @@ def sample_hashes() -> frozenset[str]:
 
 def _store_pdf(info: SampleInfo, path: Path) -> None:
     """Write the sample's PDF where an upload would, when it is not there."""
-    if not path.is_file():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".pdf.part")
-        tmp.write_bytes((info.directory / info.pdf).read_bytes())
-        tmp.replace(path)
+    with unnamed_disk_faults():
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".pdf.part")
+            tmp.write_bytes((info.directory / info.pdf).read_bytes())
+            tmp.replace(path)
 
 
 def _drop(doc: dict[str, Any], *keys: str) -> dict[str, Any]:

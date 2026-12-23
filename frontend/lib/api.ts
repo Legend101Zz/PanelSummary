@@ -518,6 +518,8 @@ export const removeBook = async (bookId: string): Promise<void> => {
 export const getBook = (bookId: string) => request<BookDetail>(`/books/${bookId}`);
 export const getPdfInfo = (bookId: string) => request<PdfInfo>(`/books/${bookId}/pdf/info`);
 export const pdfPageUrl = (bookId: string, page: number, scale = 2) => `${API_URL}/books/${bookId}/pdf/page/${page}?scale=${scale}`;
+/** Ask for a page picture again only to hear why there was none: a refusal throws ApiError with the server's sentence. The picture itself is not used. */
+export const askPdfPage = (bookId: string, page: number) => request<unknown>(`/books/${bookId}/pdf/page/${page}?scale=2`);
 
 /** Upload with byte progress (fetch cannot report upload progress). */
 export function uploadPdf(file: File, onProgress?: (fraction: number) => void, signal?: AbortSignal): Promise<UploadResult> {

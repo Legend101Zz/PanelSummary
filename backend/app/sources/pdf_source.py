@@ -100,8 +100,14 @@ def _clean(text: str) -> str:
     return _WS.sub(" ", text).strip()
 
 
+def _storable(text: str) -> str:
+    """A PDF can hold half of a character that takes two places (an emoji cut in two). No database stores that."""
+    return text.encode("utf-8", "replace").decode()
+
+
 def _at_most(limit: int, text: str) -> str:
     """The text, cut at the end of its last whole word when it is too long, or inside a word that is too long itself."""
+    text = _storable(text)
     if len(text) <= limit:
         return text
     whole_words = re.match(r"(.*)\s", text[: limit + 1], re.DOTALL)
@@ -122,7 +128,7 @@ def _page_lines(page: fitz.Page) -> list[tuple[str, float, bool]]:
         first = True
         for line in block.get("lines", []):
             spans = line.get("spans", [])
-            text = "".join(span.get("text", "") for span in spans)
+            text = _storable("".join(span.get("text", "") for span in spans))
             if not text.strip():
                 continue
             size = max((span.get("size", 0.0) for span in spans), default=0.0)
@@ -156,7 +162,7 @@ def parse_pdf(path: str | Path) -> ParsedSource:
             raise TooManyPagesError(f"This PDF has too many pages. We can read up to {MAX_PAGES:,}.")
         body = _body_size(doc)
         heading_min = body * 1.3
-        toc = [(level, title.strip(), page) for level, title, page in doc.get_toc(simple=True) if level == 1]
+        toc = [(level, _storable(title).strip(), page) for level, title, page in doc.get_toc(simple=True) if level == 1]
 
         # Collect paragraphs and heading markers in reading order.
         items: list[tuple[str, str, int]] = []  # (kind, text, page)

@@ -3,12 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_URL, ApiError, removeBook } from "@/lib/api";
 import { REMOVE_BOOK } from "@/lib/words";
-import { RemoveBook, RemoveBookDialog, removeError, submitRemove } from "./RemoveBook";
+import { NotYou, RemoveBook, RemoveBookDialog, removeError, submitRemove } from "./RemoveBook";
 
 const unescape = (s: string) => s.replace(/&#x27;/g, "'");
 const button = (book: { can_remove?: boolean }) => unescape(renderToStaticMarkup(createElement(RemoveBook, { book: { id: "b1", ...book } })));
 const dialog = (more: { closing?: boolean } = {}) =>
-  unescape(renderToStaticMarkup(createElement(RemoveBookDialog, { bookId: "b1", refresh: async () => {}, onClose: () => undefined, ...more })));
+  unescape(renderToStaticMarkup(createElement(RemoveBookDialog, { bookId: "b1", userId: "u1", editions: new Set<string>(), refresh: async () => {}, onClose: () => undefined, ...more })));
 
 const FIRST = "It leaves your shelf and the site. You can't undo this.";
 const SECOND = "If MiniMax has already read this book, we keep the PDF, its text, the reading notes and the drawn pages, without your account on them. Nobody can open them on the site, not even you.";
@@ -76,7 +76,9 @@ describe("removeError", () => {
 });
 
 describe("submitRemove", () => {
-  const deps = (remove: () => Promise<void>, list: () => Promise<{ id: string }[]> = async () => [{ id: "e1" }, { id: "e2" }]) => {
+  type Who = () => Promise<string | null>;
+  const gone = async () => Promise.reject(new ApiError("Book not found", 404));
+  const deps = (remove: () => Promise<void>, list: () => Promise<{ id: string }[]> = async () => [{ id: "e1" }, { id: "e2" }], signedIn: Who = async () => "u1") => {
     const forgot: string[] = [];
     const calls: string[] = [];
     return {
@@ -86,27 +88,69 @@ describe("submitRemove", () => {
         list: async () => (calls.push("list"), list()),
         remove: async () => (calls.push("remove"), remove()),
         forget: (id: string) => void forgot.push(id),
+        signedIn: async () => (calls.push("who"), signedIn()),
       },
     };
   };
+  const editions = (...ids: string[]) => new Set(ids);
+
   it("asks for the editions before the book is gone, then forgets the reading place of each", async () => {
     const d = deps(async () => undefined);
-    await submitRemove("b1", ["e2", "e9"], d.deps);
+    await submitRemove("b1", editions("e2", "e9"), "u1", d.deps);
     expect(d.calls).toEqual(["list", "remove"]);
     expect(d.forgot.sort()).toEqual(["e1", "e2", "e9"]);
   });
-  it("a book that is gone already (404) counts as removed", async () => {
-    const d = deps(
-      async () => Promise.reject(new ApiError("Book not found", 404)),
-      async () => Promise.reject(new ApiError("Book not found", 404)),
-    );
-    await expect(submitRemove("b1", ["e9"], d.deps)).resolves.toBeUndefined();
+  it("a 404 counts as removed only when the person who opened the dialog is still signed in", async () => {
+    const d = deps(gone, gone);
+    await expect(submitRemove("b1", editions("e9"), "u1", d.deps)).resolves.toBeUndefined();
+    expect(d.calls).toEqual(["list", "remove", "who"]);
     expect(d.forgot).toEqual(["e9"]);
   });
-  it("any other answer is thrown, and nothing is forgotten", async () => {
+  it("signed out, or another account: a 401, a 403 or a 404 removes nothing and forgets nothing", async () => {
+    for (const status of [401, 403, 404]) {
+      for (const now of [null, "u2"]) {
+        const d = deps(async () => Promise.reject(new ApiError("no", status)), undefined, async () => now);
+        await expect(submitRemove("b1", editions("e9"), "u1", d.deps), `${status} ${now}`).rejects.toBeInstanceOf(NotYou);
+        expect(d.forgot).toEqual([]);
+      }
+    }
+    // nobody was known when the dialog opened, and nobody is now: that is not the same person
+    const d = deps(gone, undefined, async () => null);
+    await expect(submitRemove("b1", editions("e9"), null, d.deps)).rejects.toBeInstanceOf(NotYou);
+    // the same person refused with a 401 or a 403: the book was not said to be gone
+    for (const status of [401, 403]) {
+      const same = deps(async () => Promise.reject(new ApiError("no", status)));
+      await expect(submitRemove("b1", editions("e9"), "u1", same.deps)).rejects.toBeInstanceOf(NotYou);
+      expect(same.forgot).toEqual([]);
+    }
+  });
+  it("when nobody answers who is signed in, we cannot tell", async () => {
+    for (const failure of [new ApiError("The server answered 429", 429), new ApiError("Can't reach PanelSummary.", 0), new SyntaxError("<")]) {
+      const d = deps(gone, undefined, async () => Promise.reject(failure));
+      const error = await submitRemove("b1", editions("e9"), "u1", d.deps).catch((e) => e);
+      expect(removeError(error), String(failure)).toBe("We could not tell whether the book was removed. Load this page again to see.");
+      expect(d.forgot).toEqual([]);
+    }
+  });
+  it("any other answer is thrown, nobody is asked about, and nothing is forgotten", async () => {
     const d = deps(async () => Promise.reject(new ApiError("The server answered 500", 500)));
-    await expect(submitRemove("b1", ["e9"], d.deps)).rejects.toMatchObject({ status: 500 });
+    await expect(submitRemove("b1", editions("e9"), "u1", d.deps)).rejects.toMatchObject({ status: 500 });
+    expect(d.calls).toEqual(["list", "remove"]);
     expect(d.forgot).toEqual([]);
+  });
+  it("a second press after a lost answer forgets the reading places the first press listed", async () => {
+    const kept = editions("e9");
+    const lost = deps(async () => Promise.reject(new ApiError("The server answered 504", 504)));
+    await expect(submitRemove("b1", kept, "u1", lost.deps)).rejects.toMatchObject({ status: 504 });
+    const second = deps(gone, gone);
+    await submitRemove("b1", kept, "u1", second.deps);
+    expect(second.forgot.sort()).toEqual(["e1", "e2", "e9"]);
+  });
+});
+
+describe("removeError: not the person who opened the dialog", () => {
+  it("says so, letter for letter", () => {
+    expect(removeError(new NotYou())).toBe("You are signed out, or signed in with another account. Sign in again and look at your shelf.");
   });
 });
 
