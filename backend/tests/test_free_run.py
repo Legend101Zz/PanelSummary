@@ -747,6 +747,26 @@ def test_a_runner_that_died_with_no_call_at_work_adds_nothing(tmp_path, monkeypa
     _run(tmp_path, monkeypatch, scenario)
 
 
+@pytest.mark.parametrize("call", [(READING, None), (PAGE, 1)], ids=lambda call: call[0])
+def test_the_owners_run_that_was_cut_off_is_in_no_sum(tmp_path, monkeypatch, call):
+    """The day's budget is for the free pages: the owner's own money is not in it, and no event speaks of it."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.jobs.runner import execute
+
+        worker.waits = {call}
+        edition_id = await _press(api, book_id)
+        task = asyncio.create_task(execute(await claim_next()))
+        await _until(lambda: call in worker.asked)
+        await _die(task)
+        worker.waits.clear()
+        await _work()
+        assert (await _edition(edition_id)).status == "complete"
+        assert await _told_of_no_answer(edition_id) == [] and await _spent() == 0
+
+    _run_in("owner", tmp_path, monkeypatch, scenario)
+
+
 def test_a_run_counts_the_words_of_its_text_as_its_person_was_told(tmp_path, monkeypatch):
     """A text with few spaces has more words than one can split it into (app/sources/pdf_source.py): the promise, the
     hold, the plan and the price of a lost call go by the same number."""
