@@ -9,13 +9,23 @@ import styles from "./OwnKeyForm.module.css";
 
 export type Removal = "running" | "gone" | "failed" | null;
 
-/** Takes the key out of this browser. `gone` null: the browser does not say. `here` false: somebody else is signed in now, or nobody, and what this page says of a key is not about them. */
+/** How long a person whose key is gone already waits for our server before they read it. */
+const WAIT_FOR_SERVER = 2000;
+
+/**
+ * Takes the key out of this browser. `gone` null: the browser does not say. `here` false: somebody else is signed in now, or nobody, and what this
+ * page says of a key is not about them. A server that does not say it in time changes nothing: the words are about this browser.
+ */
 export async function takeKeyOut(person: string, pair: PairId): Promise<{ gone: boolean | null; here: boolean }> {
   const gone = await forgetKeys().then(
     () => true,
     () => keyState(person, pair).then((s) => !s.saved, () => null), // it may be done, and only told too late
   );
-  return { gone, here: (await stillHere(person)) !== "no" };
+  let timer = 0;
+  const late = new Promise<"unknown">((say) => (timer = window.setTimeout(() => say("unknown"), WAIT_FOR_SERVER)));
+  const here = (await Promise.race([stillHere(person), late])) !== "no";
+  window.clearTimeout(timer);
+  return { gone, here };
 }
 
 /** "Remove key from this browser", and what came of it. `offer`: there is something to remove, or it is not known. */

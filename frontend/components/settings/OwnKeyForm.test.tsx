@@ -57,13 +57,13 @@ vi.mock("@/lib/ownKey/keyStore", () => {
   };
 });
 /** Our own server, asked who is signed in here: an account id, null for nobody, or "silent". `asked`: how often. */
-const site = vi.hoisted(() => ({ here: (): string | null => "u1", asked: 0, refresh: 0 }));
+const site = vi.hoisted(() => ({ here: (): string | null | Promise<string | null> => "u1", asked: 0, refresh: 0 }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   getMe: async (...given: unknown[]) => {
     expect(given).toEqual([]);
     site.asked++;
-    const id = site.here();
+    const id = await site.here();
     if (id === "silent") throw new Error("no answer");
     return { user: id && { id } };
   },
@@ -523,6 +523,23 @@ describe("Remove key from this browser", () => {
     expect(p.says()).toContain("A key is saved in this browser.");
     store.removable = true;
     p.press(REMOVE);
+    await p.settle();
+    expect(p.says()).toContain("The key is gone from this browser.");
+  });
+  it("our server is slow: the key is gone, and after 2 seconds the panel says so without its answer", async () => {
+    const waits: [() => void, number][] = [];
+    Object.assign(window, { setTimeout: (run: () => void, ms: number) => waits.push([run, ms]), clearTimeout: () => undefined });
+    const p = await open();
+    let answers!: (id: string) => void;
+    site.here = () => new Promise((r) => (answers = r));
+    p.press(REMOVE);
+    await p.settle();
+    expect(store.keys.size).toBe(0);
+    expect(p.says()).not.toContain("The key is gone");
+    for (const [run, ms] of waits) if (ms <= 2000) run();
+    await p.settle();
+    expect(p.says()).toContain("The key is gone from this browser.");
+    answers("u2"); // later than anybody waits
     await p.settle();
     expect(p.says()).toContain("The key is gone from this browser.");
   });
