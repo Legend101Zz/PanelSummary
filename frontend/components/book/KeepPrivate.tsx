@@ -1,10 +1,10 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
-import { setVisibility } from "@/lib/api";
+import { useEffect, useId, useRef, useState, type Ref } from "react";
+import { ApiError } from "@/lib/api";
 import { isSiteOwner, useMe } from "@/lib/me";
 import { ACCOUNT, KEEP_PRIVATE } from "@/lib/words";
-import { isUnauthorized, saveError } from "@/components/account/saveError";
+import { NotSaved, isUnauthorized, saveError, saveVisibility } from "@/components/account/saveError";
 import { LockIcon, Switch, cx } from "@/components/ui";
 import styles from "./KeepPrivate.module.css";
 
@@ -12,6 +12,8 @@ export interface KeepPrivateProps {
   book: { id: string; visibility: "public" | "private"; mine: boolean };
   /** The server answered: the book is now this. The page follows (the shelf draws a padlock, the page keeps the switch there). */
   onChanged?: (visibility: "public" | "private") => void;
+  /** The server says there is no such book any more (404): the page finds out for itself. */
+  onGone?: () => void;
   className?: string;
 }
 
@@ -25,8 +27,8 @@ export function keepPrivateLine(on: boolean, error: string | null, onLine: strin
 }
 
 /**
- * The line's place. In the same grid cell as the line, three invisible copies: the private hint, the public hint and the fixed refusal.
- * The cell is as tall as the tallest of them at this width, so switching and a failed save never move the page, whatever the width. A
+ * The line's place. In the same grid cell as the line, four invisible copies: the private hint, the public hint, the fixed refusal and the
+ * longer line that nobody can tell whether it was saved. The cell is as tall as the tallest of them at this width, so switching and a failed save never move the page, whatever the width. A
  * longer refusal from the server may grow the cell; it is never cut. The copies are hidden, aria-hidden, hold nothing to press and are
  * marked as a reserve (as the estimate box's copy is).
  */
@@ -40,38 +42,60 @@ function LineReserve({ onLine }: { onLine: string }) {
       <span className={cx(styles.line, styles.reserve)} aria-hidden="true" data-reserve="keep-private-line">
         {KEEP_PRIVATE.off}
       </span>
-      <span className={cx(styles.line, styles.alert, styles.reserve)} aria-hidden="true" data-reserve="keep-private-line">
-        {ACCOUNT.saveFailed}
-      </span>
+      {[ACCOUNT.saveFailed, ACCOUNT.saveUnclear].map((said) => (
+        <span key={said} className={cx(styles.line, styles.alert, styles.reserve)} aria-hidden="true" data-reserve="keep-private-line">
+          {said}
+        </span>
+      ))}
     </>
   );
 }
 
+export interface KeepPrivateBodyProps {
+  lineId: string;
+  visibility: "public" | "private";
+  error: string | null;
+  onLine?: string;
+  /** No switch: the person looking can't change it back (the site owner on a member's private book). Only the line. */
+  locked?: boolean;
+  /** `locked` came while the page was open: the switch leaves its place empty, so nothing moves. */
+  held?: boolean;
+  lineRef?: Ref<HTMLParagraphElement>;
+  className?: string;
+  onChoose: (next: "public" | "private") => void;
+}
+
 /** What the block draws for one state: the switch, and the line (with its reserve) that the switch is described by. No state of its own. */
-export function KeepPrivateBody({ lineId, visibility, error, onLine = KEEP_PRIVATE.on, className, onChoose }: { lineId: string; visibility: "public" | "private"; error: string | null; onLine?: string; className?: string; onChoose: (next: "public" | "private") => void }) {
+export function KeepPrivateBody({ lineId, visibility, error, onLine = KEEP_PRIVATE.on, locked = false, held = false, lineRef, className, onChoose }: KeepPrivateBodyProps) {
   const on = visibility === "private";
   const line = keepPrivateLine(on, error, onLine);
   return (
     <div className={cx(styles.keep, className)} data-keep-private={visibility}>
-      <Switch label={KEEP_PRIVATE.label} checked={on} aria-describedby={lineId} onChange={(e) => onChoose(e.target.checked ? "private" : "public")} />
+      {!locked ? (
+        <Switch label={KEEP_PRIVATE.label} checked={on} aria-describedby={lineId} onChange={(e) => onChoose(e.target.checked ? "private" : "public")} />
+      ) : held ? (
+        <div className={styles.switchRoom} aria-hidden="true" data-reserve="keep-private-switch" />
+      ) : null}
       <div className={styles.slot}>
         {/* the key makes the refusal a new element, so a screen reader hears it as it arrives */}
-        <p id={lineId} key={line.alert ? "alert" : "hint"} className={cx(styles.line, line.alert && styles.alert)} role={line.alert ? "alert" : undefined}>
+        <p id={lineId} key={line.alert ? "alert" : "hint"} ref={lineRef} tabIndex={locked ? -1 : undefined} className={cx(styles.line, line.alert && styles.alert)} role={line.alert ? "alert" : undefined}>
           {on && !line.alert ? <LockIcon size={18} className={styles.lock} /> : null}
           {line.text}
         </p>
-        <LineReserve onLine={onLine} />
+        {locked && !held ? null : <LineReserve onLine={onLine} />}
       </div>
     </div>
   );
 }
 
 /**
- * The Keep private switch of a book: off means anyone with the link can read it, on means only its owner sees it (and the
- * site owner). The switch answers at once and sends the choice; a refusal puts it back and says so in one plain line, in the place of the hint. It is
+ * The Keep private switch of a book: off means anyone can find it and read it, on means only its owner sees it (and the
+ * site owner). The switch answers at once and sends the choice; a refusal puts it back and says so in one plain line, in the place of the hint.
+ * When the answer is lost the book is read again, and the switch shows what it says (saveVisibility). It is
  * shown to those who may edit the book, its owner and the site owner: the pages decide that (bookView), the server decides it again.
+ * On a member's book the site owner may only make it private: once it is, there is no switch.
  */
-export function KeepPrivate({ book, onChanged, className }: KeepPrivateProps) {
+export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateProps) {
   const lineId = useId();
   const me = useMe();
   const [asked, setAsked] = useState<"public" | "private" | null>(null); // null: what the book says
@@ -79,25 +103,54 @@ export function KeepPrivate({ book, onChanged, className }: KeepPrivateProps) {
   const latest = useRef(0);
   const visibility = asked ?? book.visibility;
 
+  // a book that is not theirs is shown to the site owner alone
+  const locked = !book.mine && book.visibility === "private";
+  const line = useRef<HTMLParagraphElement>(null);
+  // it was not locked when this block came: its place is held, and the focus of the switch that goes is handed to the line
+  const [hadSwitch] = useState(!locked);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (locked && focused.current) line.current?.focus({ preventScroll: true });
+    focused.current = false;
+  }, [locked]);
+
   async function change(next: "public" | "private") {
     const mine = ++latest.current;
     setAsked(next);
     setError(null);
-    try {
-      const fresh = await setVisibility(book.id, next);
-      if (mine !== latest.current) return;
+    /** What the server says it is now, after a save that worked and one that did not. */
+    const show = (now: "public" | "private") => {
+      focused.current = document.activeElement?.getAttribute("aria-describedby") === lineId;
       setAsked(null);
-      onChanged?.(fresh.visibility ?? next);
+      onChanged?.(now);
+    };
+    try {
+      const now = await saveVisibility(book.id, next);
+      if (mine === latest.current) show(now);
     } catch (e) {
       if (mine !== latest.current) return;
-      setAsked(null); // back to what the book says
+      if (e instanceof NotSaved) show(e.now as "public" | "private");
+      else setAsked(null); // back to what the book said last
       if (isUnauthorized(e)) void me.refresh(); // nobody is signed in any more: the page turns into the reader's view
+      if (e instanceof ApiError && e.status === 404) onGone?.();
       setError(saveError(e));
     }
   }
 
-  // a book that is not theirs is shown to the site owner alone; on their own, they alone may be told that nobody else sees it
+  // on their own book the site owner alone may be told that nobody else sees it
   const onLine = !book.mine ? KEEP_PRIVATE.onMembersBook : isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwner : KEEP_PRIVATE.on;
 
-  return <KeepPrivateBody lineId={lineId} visibility={visibility} error={error} onLine={onLine} className={className} onChoose={(next) => void change(next)} />;
+  return (
+    <KeepPrivateBody
+      lineId={lineId}
+      visibility={visibility}
+      error={error}
+      onLine={onLine}
+      locked={locked}
+      held={hadSwitch}
+      lineRef={line}
+      className={className}
+      onChoose={(next) => void change(next)}
+    />
+  );
 }

@@ -77,6 +77,8 @@ export const CHECKS = [
   { name: "upload", args: ["upload-check.mjs", "upload"], seed: "done", exclusive: true, limit: 15 * MIN },
   { name: "reader", args: ["reader-check.mjs", "reader", H], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "account", args: ["account-check.mjs", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
+  // the script answers every write itself, or drops it
+  { name: "answers", args: ["answers-check.mjs", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
   { name: "settings", args: ["settings-check.mjs", "settings"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "errors", args: ["errors-check.mjs", "errors"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "visitor", args: ["visitor-check.mjs", "--out", "{out}"], seed: "visitor", exclusive: false, limit: 20 * MIN },

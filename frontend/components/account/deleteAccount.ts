@@ -22,9 +22,10 @@ export const mayHaveWorked = (e: unknown): boolean => !(e instanceof ApiError) |
 /**
  * What to say when the deletion did not come back as done. "Did not work" only where nothing can have been deleted: the server refused (below
  * 500, not 401), with its own sentence where it explains itself (409 the owner account, 422 the handle). Anything else may follow a deletion,
- * so it says we cannot tell (mayHaveWorked).
+ * so it says we cannot tell (mayHaveWorked); a 401 says how to find out, which needs another sign-in.
  */
 export function deleteError(e: unknown): string {
+  if (e instanceof ApiError && e.status === 401) return ACCOUNT.deleteSignedOut;
   if (!(e instanceof ApiError) || mayHaveWorked(e)) return ACCOUNT.deleteUnclear;
   if ((e.status === 409 || e.status === 422) && !/^The server answered \d+$/.test(e.message)) return e.message;
   return ACCOUNT.deleteFailed;

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_URL, ApiError, deleteAccount } from "@/lib/api";
 import { ACCOUNT } from "@/lib/words";
-import { DeleteAccountDialog } from "./DeleteAccountDialog";
+import { DeleteAccountDialog, DeleteAccountField } from "./DeleteAccountDialog";
 import { anotherModalOpen, confirmsDelete, deleteError, submitDelete } from "./deleteAccount";
 
 const dialog = (more: { closing?: boolean } = {}) => renderToStaticMarkup(createElement(DeleteAccountDialog, { handle: "sample", refresh: async () => {}, onClose: () => undefined, ...more })).replace(/&#x27;/g, "'");
@@ -58,6 +58,15 @@ describe("DeleteAccountDialog", () => {
   });
 });
 
+describe("DeleteAccountDialog while the server is asked", () => {
+  it("keeps focus in its field: the field is read-only while it works, never off", () => {
+    const input = (busy: boolean) => renderToStaticMarkup(createElement(DeleteAccountField, { id: "f", value: "sample", busy, onChange: () => undefined })).match(/<input[^>]*>/)?.[0] ?? "";
+    expect(input(true)).toMatch(/ readOnly=""/);
+    expect(input(true)).not.toMatch(/ disabled/);
+    expect(input(false)).not.toMatch(/ readOnly| disabled/);
+  });
+});
+
 describe("confirmsDelete", () => {
   it("is true for the handle with or without the @, in any case, with stray spaces", () => {
     for (const typed of ["sample", "@sample", "  @Sample ", "SAMPLE"]) expect(confirmsDelete(typed, "sample"), typed).toBe(true);
@@ -73,21 +82,22 @@ describe("deleteError", () => {
     expect(deleteError(new ApiError("The owner account can't be deleted here.", 409))).toBe("The owner account can't be deleted here.");
     expect(deleteError(new ApiError("Type your handle to confirm.", 422))).toBe("Type your handle to confirm.");
   });
-  it("does not say it failed when the account may be gone: no answer, an error of 500 or more, a 401, or an answer that could not be read", () => {
+  it("does not say it failed when the account may be gone: no answer, an error of 500 or more, or an answer that could not be read", () => {
     for (const e of [
       new ApiError("Can't reach PanelSummary. Try again in a minute.", 0),
       new ApiError("The server answered 500", 500),
       new ApiError("The server answered 502", 502),
       new ApiError("The server answered 504", 504),
-      // the second press after a first one that ended without an answer: the session went with the account
-      new ApiError("Sign in first.", 401),
       // not an ApiError: only a 2xx answer with a body that could not be read throws one, so the deletion was done
       new SyntaxError("Unexpected token <"),
       new Error("x"),
       "nope",
     ]) {
-      expect(deleteError(e), String(e)).toBe("We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there.");
+      expect(deleteError(e), String(e)).toBe("We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.");
     }
+  });
+  it("signed out (401): the first press may have worked, or the session ended; signing in again is what tells", () => {
+    expect(deleteError(new ApiError("Sign in first.", 401))).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your account opens, it was not deleted.");
   });
   it("is one plain sentence for anything else", () => {
     for (const e of [new ApiError("The server answered 409", 409), new ApiError("Not Found", 404), new ApiError("Too many requests", 429)]) {

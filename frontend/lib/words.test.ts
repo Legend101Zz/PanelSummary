@@ -294,6 +294,25 @@ describe("Add a book in the B look", () => {
     // a damaged file: the button already says "Choose another PDF"
     expect(w.uploadProblem({ fileName: "a.pdf", message: "The PDF could not be read. The file may be damaged.", next: "Choose another PDF.", failed: null }).todo).toBeNull();
   });
+  it("a PDF that the server could not read just now is not called damaged, on any screen: its sentence is shown as it is", async () => {
+    const w = await import("./words");
+    const now = "We could not read this PDF right now. Upload it again in a few minutes.";
+    expect(w.withNextStep(w.failedReason(now))).toBe(now); // the shelf, the book page and a visitor's page
+    const p = w.uploadProblem({ fileName: "a.pdf", message: w.withNextStep(now), next: null, failed: null }); // the upload page
+    expect(JSON.stringify(p)).not.toMatch(/damaged/i);
+    expect(p.what).toBe(now);
+  });
+  it("the upload errors that do not say whether the PDF was added, or that are about the person or a book that went", async () => {
+    const w = await import("./words");
+    const of = (about: "unsure" | "signed-out" | "gone" | "stranger", message = "", next: string | null = null) => w.uploadProblem({ fileName: "a.pdf", message, next, failed: null, about });
+    expect(w.UPLOAD_MAY_BE_THERE).toBe("It may have been added: look at your shelf.");
+    expect(of("unsure", "The server answered 502.", w.TRY_AGAIN_NEXT)).toEqual({ kind: "unsure", title: "We can’t tell if this PDF was added", what: "The server answered 502. It may have been added: look at your shelf.", todo: "Try again in a moment." });
+    expect(of("unsure").what).toBe("It may have been added: look at your shelf.");
+    expect(of("signed-out", "Sign in first.")).toEqual({ kind: "signed-out", title: "We couldn’t add this PDF", what: "Sign in first.", todo: null });
+    expect(of("gone")).toEqual({ kind: "gone", title: "This book was removed.", what: null, todo: null });
+    const stranger = of("stranger");
+    expect(`${stranger.title} ${stranger.what}`).toBe(w.REMOVE_BOOK.notYou);
+  });
 });
 
 describe("the paid buttons' \"Press again\" lines (the press guard)", () => {
@@ -360,7 +379,9 @@ describe("words for a hosted site", () => {
       "Books that MiniMax has already read stay with us, private ones too: the PDF, its text, the reading notes and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
       "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
     ]);
-    expect(ACCOUNT.deleteUnclear).toBe("We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there.");
+    expect(ACCOUNT.deleteUnclear).toBe("We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.");
+    expect(ACCOUNT.deleteSignedOut).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your account opens, it was not deleted.");
+    expect(ACCOUNT.deleted).toBe("Your account was deleted.");
     expect(ACCOUNT.deleteField("sample")).toBe("Type @sample to confirm");
     expect(ACCOUNT.deleteCancel).toBe("Cancel");
     expect(ACCOUNT.deleteConfirm).toBe("Delete my account");

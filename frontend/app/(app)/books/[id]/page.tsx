@@ -51,7 +51,7 @@ import { bookView } from "@/components/shelf/views";
 import { BookNotFound } from "@/components/shelf/NotFoundScreen";
 import { phoneBar } from "@/components/book/phoneBar";
 import { editionReads } from "@/components/book/editionReads";
-import { EDITIONS_STALL_MS, PARTS_WAIT_MS, bookGate, bookPageState, bookReady, partsReady } from "@/components/book/pageState";
+import { EDITIONS_STALL_MS, PARTS_WAIT_MS, afterFailedLoad, bookGate, bookPageState, bookReady, partsReady, type LoadError } from "@/components/book/pageState";
 import {
   actionErrorText,
   afterStop,
@@ -109,8 +109,6 @@ import {
 import { StatusRegions } from "@/components/book/StatusRegions";
 import styles from "@/components/book/Book.module.css";
 
-type LoadError = { kind: "notfound" | "error"; offline: boolean } | null;
-
 export default function BookPage() {
   const { id: bookId } = useParams<{ id: string }>();
   // A phone: 820 px and below, where the app shows its tab bar (the phone layout of the design).
@@ -124,6 +122,8 @@ export default function BookPage() {
   // the editions request failed (not an empty answer): the book's editions are not known, so the page says so and offers Try again
   const [editionsFailed, setEditionsFailed] = useState(false);
   const [loadError, setLoadError] = useState<LoadError>(null);
+  // the dialog that removes the book is open: what it says is not taken away with the page behind it
+  const [removing, setRemoving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   // A Stop the server did not take. It is not a paid press's error: no check hides it or clears it. It ends with the run it was about (stopErrorAfter).
@@ -180,10 +180,25 @@ export default function BookPage() {
       setBook(await getBook(bookId));
       setLoadError(null);
     } catch (e) {
-      const offline = e instanceof ApiError && e.status === 0;
-      setLoadError({ kind: e instanceof ApiError && e.status === 404 ? "notfound" : "error", offline });
+      setLoadError((before) => afterFailedLoad(before, e));
     }
   }, [bookId]);
+  const gone = loadError?.kind === "notfound";
+  // A 404 to anything about the book may mean that the book went (removed in another tab): the book itself is asked.
+  const askIfGone = useCallback(
+    (e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) void loadBook();
+    },
+    [loadBook],
+  );
+  const editionsNow = useCallback(
+    () =>
+      listEditions(bookId).catch((e) => {
+        askIfGone(e);
+        throw e;
+      }),
+    [bookId, askIfGone],
+  );
 
   const applyEdition = useCallback((next: EditionDetail) => {
     if (!reads.current.take(next)) return;
@@ -252,7 +267,7 @@ export default function BookPage() {
     try {
       const looksBefore = c.phase === "looking" ? c.looks : 0;
       const startedAt = Date.now();
-      const asked = await lookOnce({ before: c.before, looks: looksBefore }, { ...flowFor(c.id), list: () => listEditions(bookId) });
+      const asked = await lookOnce({ before: c.before, looks: looksBefore }, { ...flowFor(c.id), list: editionsNow });
       const outcome = discountEarlyLook(asked, looksBefore, startedAt - lastCountedLook.current);
       if (outcome.kind === "again" && outcome.looks > looksBefore) lastCountedLook.current = startedAt;
       const now = checkRef.current;
@@ -262,7 +277,7 @@ export default function BookPage() {
     } finally {
       lookBusy.current = false;
     }
-  }, [bookId, flowFor, changeCheck]);
+  }, [editionsNow, flowFor, changeCheck]);
   const loadNow = useCallback(async () => {
     const c = checkRef.current;
     if (!c || c.phase !== "loading") return;
@@ -317,27 +332,27 @@ export default function BookPage() {
   const gate = bookGate(book, editionsLoaded, stalled, editionsFailed);
 
   useEffect(() => {
-    document.title = `${book?.title ?? (loadError?.kind === "notfound" ? "Book not found" : "Book")} | PanelSummary`;
-  }, [book?.title, loadError]);
+    document.title = `${gone ? "Book not found" : (book?.title ?? "Book")} | PanelSummary`;
+  }, [book?.title, gone]);
 
   const parsing = book !== null && (book.status === "uploaded" || book.status === "parsing");
-  usePoll(loadBook, 2000, parsing);
+  usePoll(loadBook, 2000, parsing && !gone);
   const active = isActive(edition?.status);
-  usePoll(() => (edition ? loadEdition(edition.id) : undefined), 2000, !!edition && active);
+  usePoll(() => (edition ? loadEdition(edition.id).catch(askIfGone) : undefined), 2000, !!edition && active && !gone);
   // A page opened before Generate (another tab) must notice a run that starts elsewhere: ask for the editions while none is shown.
   // It rests while a check is on (the check asks for the same list), and an edition it finds but cannot load is a run the page knows of: the
   // paid buttons go off and the page keeps asking for it, as after an accepted press (the book may already have a finished manga).
-  const watchForRun = book?.status === "parsed" && editionsLoaded && !edition && check === null;
+  const watchForRun = book?.status === "parsed" && editionsLoaded && !edition && check === null && !gone;
   const lookForRun = useCallback(async () => {
     const mine = epoch.current;
-    const first = (await listEditions(bookId))[0];
+    const first = (await editionsNow())[0];
     if (!first || epoch.current !== mine || checkRef.current) return;
     try {
       await loadEdition(first.id);
     } catch {
       if (epoch.current === mine && !checkRef.current) changeCheck({ id: ++checkCount.current, kind: "found", phase: "loading", editionId: first.id });
     }
-  }, [bookId, loadEdition, changeCheck]);
+  }, [editionsNow, loadEdition, changeCheck]);
   usePoll(lookForRun, 5000, watchForRun);
   useEffect(() => {
     if (!watchForRun) return;
@@ -508,6 +523,7 @@ export default function BookPage() {
         },
         reload: () => loadOnce(id, flowFor(null)),
       });
+      if (r.kind === "failed") askIfGone(r.error);
       if (r.kind === "failed" && counts()) setStopError({ editionId: id, text: stopErrorText(r.error) });
     } finally {
       setPending((p) => (p === "cancel" ? null : p));
@@ -543,8 +559,9 @@ export default function BookPage() {
       if (epoch.current !== mine) return;
       let outcome: PressOutcome = sent;
       if (sent.kind === "refused") {
+        if (sent.status === 404) void loadBook();
         // a 409 proves only that THIS press started nothing: read once, and draw a run that is going instead of calling the press a failure
-        const settled = await settleRefusal(sent.status, before, { ...flowFor(null), list: () => listEditions(bookId) });
+        const settled = await settleRefusal(sent.status, before, { ...flowFor(null), list: editionsNow });
         if (epoch.current !== mine || settled.kind === "stale") return;
         outcome = settled.kind === "refusal" ? { ...sent, newerShown: settled.newerShown } : settled;
       }
@@ -594,7 +611,7 @@ export default function BookPage() {
   const sectionTitles = useMemo(() => Object.fromEntries((book?.sections ?? []).map((s) => [s.id, s.title])), [book?.sections]);
 
   // ---- whole-page states -------------------------------------------------------------
-  if ((loadError && !book) || gate === "stalled") {
+  if ((loadError && !book) || (gone && !removing) || gate === "stalled") {
     const failure: NonNullable<LoadError> = loadError ?? { kind: "error", offline: false };
     if (failure.kind === "notfound") {
       return <BookNotFound />;
@@ -624,8 +641,8 @@ export default function BookPage() {
   // Only the maker has the making controls. A reader gets the reader's page, and a person who may edit but not make (the site
   // owner on a member's book) that page plus Keep private.
   const kind = bookView(book);
-  const removeBook = <RemoveBook book={book} editionId={edition?.id} />;
-  const keepPrivate = <KeepPrivate book={book} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} />;
+  const removeBook = <RemoveBook book={book} editionId={edition?.id} onOpen={setRemoving} reload={loadBook} />;
+  const keepPrivate = <KeepPrivate book={book} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} onGone={loadBook} />;
   if (kind !== "maker") {
     return <VisitorBook bookId={bookId} book={book} edition={edition} coverSvg={coverSvg} lastRead={lastRead} parts={parts} keepPrivate={kind === "owner-no-make" ? keepPrivate : undefined} removeBook={removeBook} />;
   }

@@ -77,7 +77,7 @@ const W = {
     "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
   ],
   deleteConfirm: "Delete my account",
-  deleteUnclear: "We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there.",
+  deleteUnclear: "We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.",
 };
 /** The foot of the rail: who is signed in, or the guest's sentence and button, and the version line. */
 const RAIL_FOOT = "aside > div:last-child";

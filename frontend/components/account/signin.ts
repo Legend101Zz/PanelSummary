@@ -72,8 +72,8 @@ export function nextForSignIn(pathname: string, search: string): string {
   return pathname.length <= MAX_NEXT_LENGTH ? pathname : "/";
 }
 
-/** The sign-in notice as the page holds it: what to say, and the path it was shown on. */
-export type ShownNotice = { result: "closed" | "failed"; at: string | null } | null;
+/** The notice as the page holds it: what to say (a sign-in that did not finish, or an account that was deleted), and the path it was shown on. */
+export type ShownNotice = { result: "closed" | "failed" | "deleted"; at: string | null } | null;
 
 /** The notice is said once: it is gone as soon as the path differs from the one it was shown on, and stays gone when the person comes back. */
 export function noticeAfterMove<T extends ShownNotice>(shown: T, pathname: string | null): T | null {

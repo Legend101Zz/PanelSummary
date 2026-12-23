@@ -130,7 +130,15 @@ export function ShelfScreen() {
   // every state below is drawn through the one ShelfFrame: its main, columns and stand stay the same elements from the loading
   // shelf to the books, so the lamp on the stand is one element all along (it keeps focus, and a switch under way goes on)
   let frame: ShelfFrameProps;
-  if (view === "guest" || view === "member-empty") {
+  const unknown = me.status === "offline" && !error;
+  const askAgain = () => {
+    if (me.status === "offline") void me.refresh();
+    void load();
+  };
+  if (unknown) {
+    // nobody can say who this is (GET /auth/me failed): the line and Try again over a bare stand. The books may have come, but whose they are is not known
+    frame = makerFrame({ books: null, error: { message: SHELF_LOAD_ERROR, offline: true }, canAdd: false, onRetry: askAgain, onPick: pick, title: shelfLabel(false) });
+  } else if (view === "guest" || view === "member-empty") {
     const stand = publicStand(view, books, publicBooks, error, publicError);
     const retry = () => {
       void load();
@@ -142,13 +150,13 @@ export function ShelfScreen() {
   } else if ((books === null && !error) || (view === "loading" && !error)) {
     frame = loadingFrame();
   } else {
-    frame = makerFrame({ books, error, limits: status?.limits, canAdd: view === "maker", onRetry: load, onPick: pick, pickedId });
+    frame = makerFrame({ books, error, limits: status?.limits, canAdd: view === "maker", onRetry: askAgain, onPick: pick, pickedId });
   }
 
   return (
     <>
       <ShelfFrame {...frame} />
-      {frame.busy ? null : dialog}
+      {frame.busy || unknown ? null : dialog}
     </>
   );
 }
@@ -220,6 +228,8 @@ export interface ShelfViewProps {
   pickedId?: string | null;
   /** The person can make manga: the shelf has the Add a book button and slot. Only then. */
   canAdd?: boolean;
+  /** The name on the bare stand (no books): "Made by you" unless given. */
+  title?: string;
 }
 
 /** The full shelf, or the failed load: the offline band or the error above the title column and the stand. */
@@ -227,12 +237,12 @@ export function ShelfView(props: ShelfViewProps) {
   return <ShelfFrame {...makerFrame(props)} />;
 }
 
-function makerFrame({ books, error, limits, onRetry, onPick, pickedId = null, canAdd = true }: ShelfViewProps): ShelfFrameProps {
+function makerFrame({ books, error, limits, onRetry, onPick, pickedId = null, canAdd = true, title }: ShelfViewProps): ShelfFrameProps {
   return {
     error,
     onRetry,
     head: <ShelfHead volumes={books ? books.length : null} limits={limits} canAdd={canAdd} />,
-    shelf: books ? <StandBooks books={books} onPick={onPick} outId={pickedId} addSlot={canAdd} /> : <BareShelf />,
+    shelf: books ? <StandBooks books={books} onPick={onPick} outId={pickedId} addSlot={canAdd} /> : <BareShelf title={title} />,
     hint: !!books,
   };
 }

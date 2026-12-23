@@ -503,25 +503,41 @@ export function uploadSentText(bytes: number, fraction: number): string {
   return `${fileSizeText(bytes)} · ${fileSizeText(sent)} sent`;
 }
 
-export type UploadProblemKind = "too-large" | "no-text" | "not-pdf" | "other";
+/**
+ * What an upload error is about, when it is not simply that the PDF was not added. `unsure`: it may have been (a lost answer, a 5xx);
+ * `signed-out`: nobody is signed in; `gone`: the book was removed while it was read; `stranger`: another person is signed in now, or nobody.
+ */
+export type UploadAbout = "unsure" | "signed-out" | "gone" | "stranger";
+/** Added to every upload error after which the PDF may be there all the same. */
+export const UPLOAD_MAY_BE_THERE = "It may have been added: look at your shelf.";
+
+export type UploadProblemKind = "too-large" | "no-text" | "not-pdf" | "other" | UploadAbout;
 export interface UploadProblem {
   kind: UploadProblemKind;
   /** The heading: what is wrong, in one line. */
   title: string;
-  /** One sentence about this file. */
-  what: string;
+  /** One sentence about this file. Null when the heading says it all. */
+  what: string | null;
   /** What to do, one sentence. Null when the button says it already. */
   todo: string | null;
 }
 
 const WORD_FILES: Record<string, string> = { docx: "a Word file", doc: "a Word file", txt: "a text file", rtf: "a text file", epub: "an e-book file", png: "a picture", jpg: "a picture", jpeg: "a picture" };
 
+const NOT_ADDED = "We couldn’t add this PDF";
+/** A 404 or a refusal that a stranger gets: whether the book is there is not known to us, only that this is not the person it belongs to. */
+const NOT_YOU = ["You are signed out, or signed in with another account.", "Sign in again and look at your shelf."] as const;
+
 /**
  * The three errors of the upload screen (too large, no text, not a PDF) and the rest, as the frames word them.
  * `message` and `next` are what useUploadFlow sets on an error phase; `failed` says which limit the file broke.
  */
-export function uploadProblem(p: { fileName?: string; message: string; next: string | null; failed: FailedLimit | null }): UploadProblem {
+export function uploadProblem(p: { fileName?: string; message: string; next: string | null; failed: FailedLimit | null; about?: UploadAbout }): UploadProblem {
   const name = p.fileName?.trim() || null;
+  if (p.about === "unsure") return { kind: "unsure", title: "We can’t tell if this PDF was added", what: `${p.message} ${UPLOAD_MAY_BE_THERE}`.trim(), todo: p.next };
+  if (p.about === "signed-out") return { kind: "signed-out", title: NOT_ADDED, what: p.message, todo: null };
+  if (p.about === "gone") return { kind: "gone", title: "This book was removed.", what: null, todo: null };
+  if (p.about === "stranger") return { kind: "stranger", title: NOT_YOU[0], what: NOT_YOU[1], todo: null };
   if (p.failed?.limit === "size") {
     return { kind: "too-large", title: "This PDF is too large", what: p.message, todo: "Save a smaller copy, for example without the pictures, or split the book into parts. Then add it again." };
   }
@@ -537,7 +553,7 @@ export function uploadProblem(p: { fileName?: string; message: string; next: str
     const ext = name?.split(".").pop()?.toLowerCase() ?? "";
     return { kind: "not-pdf", title: "This file is not a PDF", what: WORD_FILES[ext] && name ? `${name} is ${WORD_FILES[ext]}.` : p.message, todo: "Save it as a PDF, then add it again." };
   }
-  return { kind: "other", title: "We couldn’t add this PDF", what: p.message, todo: p.next && p.next !== "Choose another PDF." ? p.next : null };
+  return { kind: "other", title: NOT_ADDED, what: p.message, todo: p.next && p.next !== "Choose another PDF." ? p.next : null };
 }
 
 // ---------------------------------------------------------------------------
@@ -813,6 +829,8 @@ export const ACCOUNT = {
   save: "Save",
   /** Any failure that is not a sentence from the server. */
   saveFailed: "Saving did not work. Try again.",
+  /** It may be saved: the answer was lost, late or an error of 500 or more, and what the server has could not be read afterwards either. */
+  saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
   signOutFailed: "Sign-out did not work. Try again.",
   privacyTitle: "Privacy",
   privacySwitch: "New manga are public",
@@ -844,8 +862,12 @@ export const ACCOUNT = {
   deleteBusy: "Deleting",
   /** A refusal below 500, other than 401, with no sentence of its own to show: nothing was deleted. */
   deleteFailed: "Deleting did not work. Try again.",
-  /** The account may be deleted: no answer, an error of 500 or more, a 401 (the session is gone) or an answer that could not be read. */
-  deleteUnclear: "We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there.",
+  /** The account may be deleted: no answer, an error of 500 or more or an answer that could not be read. The server deletes the books first, one by one. */
+  deleteUnclear: "We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.",
+  /** A 401: the session is gone, with the account (an earlier press that worked) or without it (signed out in another tab). */
+  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your account opens, it was not deleted.",
+  /** Said once on the page that opens after the deletion. */
+  deleted: "Your account was deleted.",
   ownerOnly: "For now only the owner of this site can sign in.",
   notSetUp: "Sign-in is not set up on this server.",
 } as const;
@@ -864,12 +886,12 @@ export const REMOVE_BOOK = {
   cancel: "Cancel",
   confirm: "Remove it",
   busy: "Removing",
-  /** A refusal below 500, other than 401, 403 and 404, with no sentence of its own to show: nothing was removed. */
+  /** A refusal below 500, other than 401, 403 and 404, with no sentence of its own to show, or nothing was sent: nothing was removed. */
   failed: "Removing did not work. Try again.",
   /** The book may be gone: no answer (also to "who is signed in?"), an error of 500 or more or an answer that could not be read. */
   unclear: "We could not tell whether the book was removed. Load this page again to see.",
   /** A 401, a 403 or a 404, and the person who opened the dialog is not the one signed in now (or nobody is): nothing was removed. */
-  notYou: "You are signed out, or signed in with another account. Sign in again and look at your shelf.",
+  notYou: NOT_YOU.join(" "),
 } as const;
 
 /** "You can change your handle again on 18 January 2027." The date comes written out. */
@@ -935,8 +957,8 @@ export const KEEP_PRIVATE = {
   on: "Private, only you and the site owner can see it",
   /** `on`, when the person looking is the site owner. */
   onSiteOwner: "Private, only you see it",
-  /** `on`, when the site owner looks at a member's book. */
-  onMembersBook: "Private, only the person who made it and you can see it",
+  /** `on`, when the site owner looks at a member's book: the server lets only its maker make it public (backend/app/api/library.py), so there is no switch. */
+  onMembersBook: "Private, only the person who made it and you can see it. Only they can make it public again.",
 } as const;
 
 /** The night lamp over the shelf is a button: its name says what a click does. */
