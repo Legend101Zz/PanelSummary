@@ -32,7 +32,7 @@ from app.pdf_pages import (
     unnamed_disk_faults,
 )
 from app.pdf_process import PAGE_LIMIT_S, PdfProcessDied, PdfTooHeavy, in_pdf_process
-from app.preflight import build_preflight
+from app.preflight import build_preflight, most_pages
 from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, as_utc, utcnow
 from app.jobs.parse import end_reading
 from app.scope import ScopeError, page_words, resolve_scope
@@ -301,11 +301,11 @@ async def _free_start(book: LibraryBook, user: Optional[User], estimate: dict) -
     owner and for a person who cannot make this manga. It decides nothing: ``app/starts.py`` asks again at the press."""
     if user is None or access.is_site_owner(user) or not access.can_start_run(book, user):
         return None
-    pages = min(free_pages.pages_left(user), estimate["estimated_manga_pages"]["high"])
-    usd = starts._cost_of_all(estimate["source_words"], estimate["sections"], free_pages.pages_left(user))  # the door's own
+    text = (estimate["source_words"], estimate["sections"], free_pages.pages_left(user))
+    usd = starts.cost_of_all(*text)  # the door's own
     no = await free_pages.why_not(user, str(book.id), usd, utcnow())
     return {
-        "pages": pages,
+        "pages": most_pages(*text),
         "can_start": no is None,
         "code": no.code if no else None,
         "message": no.message if no else None,

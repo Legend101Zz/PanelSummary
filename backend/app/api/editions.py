@@ -196,7 +196,7 @@ async def go_on_view(
     person = await standing()
     no = free_pages.why_not_go_on(person, str(book.id), approval=edition.status in WAITING, now=now)
     if no is None:
-        usd = await starts._cost_of_the_rest(edition, book, person.pages_left)
+        usd = await starts.cost_of_the_rest(edition, book, person.pages_left)
         if edition.status == "complete":  # nothing is left to draw until the press puts a page back
             usd = max(usd, high_cost(book.word_count, 1, reading=False))
         if not free_pages.would_hold(person, str(edition.id), usd):

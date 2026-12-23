@@ -118,8 +118,9 @@ def test_preflight_says_whether_a_free_run_can_start(tmp_path, monkeypatch):
 
         path = f"/books/{book_id}/preflight"
         estimate = await _get(who.writer, path)
-        high = estimate["estimated_manga_pages"]["high"]
-        yes = {"pages": high, "can_start": True, "code": None, "message": None, "resets_at": None}
+        most = 8  # of a text with 3 chapters; the estimate next to it says what is likely
+        assert estimate["estimated_manga_pages"]["high"] < most
+        yes = {"pages": most, "can_start": True, "code": None, "message": None, "resets_at": None}
         assert estimate["free"] == yes
         assert (await _get(who.writer, path, section_ids="s1"))["free"]["can_start"] is True
         assert (await _get(who.owner, path))["free"] is None
@@ -127,7 +128,7 @@ def test_preflight_says_whether_a_free_run_can_start(tmp_path, monkeypatch):
             assert (await api.get(path)).status_code == 404
         assert await _money_and_starts() == [[], []]
 
-        async def refused(code, message, *, pages=high, resets_at=None):
+        async def refused(code, message, *, pages=most, resets_at=None):
             """What is shown, and that the press says the same."""
             free = (await _get(who.writer, path))["free"]
             assert free == {"pages": pages, "can_start": False, "code": code, "message": message, "resets_at": resets_at}
@@ -598,7 +599,7 @@ def test_go_on_says_what_resume_would_be_answered(tmp_path, monkeypatch):
         await FreeStart.get_motor_collection().update_many({}, {"$set": {"again": 0}})
 
         book = await LibraryBook.find_one({})
-        usd = await starts._cost_of_the_rest(await _edition(edition_id), book, 9)
+        usd = await starts.cost_of_the_rest(await _edition(edition_id), book, 9)
         fits = round(10.0 - round(usd, 6) - await _spent_by(edition_id), 6)
         await _day(fits + 0.01)
         await refused("FREE_DAY_BUDGET", "Free pages are used up for today.", _tomorrow())

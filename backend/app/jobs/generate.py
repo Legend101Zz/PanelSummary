@@ -554,8 +554,8 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     # 2. Adaptation plan.
     await _set_edition(edition, status="planning")
     plan_input: dict[str, Any] = {"book": book_payload, "understanding": understanding}
-    if ctx.free is not None and (pages := await ctx.free.plan_pages(understanding, len(book_payload["sections"]))):
-        plan_input["pages"] = pages
+    if ctx.free is not None:
+        plan_input["pages"] = await ctx.free.plan_pages(understanding, len(book_payload["sections"]))
     plan_artifact = await _artifact_stage(
         ctx,
         edition,

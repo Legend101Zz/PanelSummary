@@ -62,8 +62,8 @@ class FreeRun:
             raise JobCancelled()
         return pages_left(user)
 
-    async def plan_pages(self, understanding: dict[str, Any], sections: int) -> Optional[dict[str, int]]:
-        """The page budget that the plan is told, when the usual one is more than is left."""
+    async def plan_pages(self, understanding: dict[str, Any], sections: int) -> dict[str, int]:
+        """The page budget that the plan is told."""
         core = sum(1 for claim in understanding.get("claims", []) if claim.get("importance") == "core")
         return free_plan_pages(self.words, sections, await self.left(), core_claims=core)
 

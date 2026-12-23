@@ -8,6 +8,7 @@ skipped if none is reachable.
 from __future__ import annotations
 
 import asyncio
+import math
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -247,7 +248,7 @@ def test_a_free_plan_is_cut_to_the_pages_left(tmp_path, monkeypatch, used, pages
         await _work()
         [asked] = worker.plan_inputs
         if pages is None:  # the largest plan such a book can get fits
-            assert set(asked) == {"book", "understanding"}
+            assert asked["pages"] == {"max": 8}
         else:
             assert asked["pages"] == {"min": min(6, pages), "max": pages, "target": pages}
         edition = await _edition(edition_id)
@@ -260,14 +261,40 @@ def test_a_free_plan_is_cut_to_the_pages_left(tmp_path, monkeypatch, used, pages
 def test_the_cut_of_the_plan():
     from app.preflight import free_plan_pages
 
-    assert free_plan_pages(WORDS, 3, 8) is None  # the budget of such a book is 6 to 8
+    assert free_plan_pages(WORDS, 3, 8) == {"max": 8}  # the budget of such a book is 6 to 8
     assert free_plan_pages(WORDS, 3, 7) == {"min": 6, "max": 7, "target": 7}
     assert free_plan_pages(5794, 2, 10) == {"min": 9, "max": 10, "target": 10}
-    assert free_plan_pages(5794, 2, 22) is None
-    # What the plan goal does and an estimate cannot: a page for every three core claims, and halves rounded up.
-    assert free_plan_pages(WORDS, 3, 10, core_claims=24) is None
-    assert free_plan_pages(WORDS, 3, 10, core_claims=25) == {"min": 9, "max": 10, "target": 10}
+    assert free_plan_pages(5794, 2, 22) == {"max": 22}
+    # The goal rounds halves up.
     assert free_plan_pages(2730, 2, 10) == {"min": 4, "max": 10, "target": 10}
+    assert free_plan_pages(2730, 2, 11) == {"max": 11}
+    # It would give a page for every three core claims, and more pages with them. Nobody was told of those.
+    assert free_plan_pages(WORDS, 3, 10, core_claims=18) == {"max": 8}
+    assert free_plan_pages(WORDS, 3, 10, core_claims=19) == {"min": 7, "max": 8, "target": 8}
+    assert free_plan_pages(WORDS, 3, 10, core_claims=60) == {"min": 8, "max": 8, "target": 8}
+    assert free_plan_pages(500, 1, 10, core_claims=30) == {"min": 5, "max": 5, "target": 5}
+
+
+def _goal_budget(words, sections, core_claims):
+    """``pageBudget`` of the plan goal (apps/agent-worker/src/goals/adaptation-plan.ts), with its rounding."""
+    least = max(sections * 2, -(-core_claims // 3), math.floor(words / 650 + 0.5), 3)
+    most = max(least + 2, min(140, math.floor(words / 260 + 0.5)))
+    return {"min": least, "max": most, "target": min(most, max(least, math.floor(words / 400 + 0.5)))}
+
+
+def test_the_plan_the_promise_and_the_hold_are_one_number():
+    from app import starts
+    from app.preflight import free_plan_pages, high_cost, most_pages
+
+    for words in [*range(1, 3200, 7), 390, 650, 1300, 1625, 2210, 2730, 3250, 40_000]:
+        for sections in (1, 2, 3, 5, 9):
+            for left in (1, 2, 4, 5, 9, 10):
+                promised = most_pages(words, sections, left)
+                assert 1 <= promised <= left
+                assert starts.cost_of_all(words, sections, left) == high_cost(words, promised)
+                for core_claims in (0, 1, 10, 25, 200):
+                    told = _goal_budget(words, sections, core_claims) | free_plan_pages(words, sections, left, core_claims=core_claims)
+                    assert 1 <= told["min"] <= told["target"] <= told["max"] == promised, (words, sections, left, core_claims, told)
 
 
 def test_a_book_with_many_core_claims_is_cut_too(tmp_path, monkeypatch):
@@ -275,8 +302,8 @@ def test_a_book_with_many_core_claims_is_cut_too(tmp_path, monkeypatch):
         worker.core_claims = 40
         await _press(api, book_id)
         await _work()
-        # by its words alone this book gets 8 pages at most, and 10 are left; with 40 core claims the goal asks for 14
-        assert worker.plan_inputs[0]["pages"] == {"min": 10, "max": 10, "target": 10}
+        # by its words this book gets 8 pages at most, and that was said; with 40 core claims the goal would ask for 14
+        assert worker.plan_inputs[0]["pages"] == {"min": 8, "max": 8, "target": 8}
 
     _run(tmp_path, monkeypatch, scenario)
 

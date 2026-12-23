@@ -59,7 +59,7 @@ from app.free_pages import (
     utc_day,
 )
 from app.jobs.generate import put_back_drawing_pages
-from app.preflight import _budget, high_cost
+from app.preflight import high_cost, most_pages
 from app.scope import ScopeError, resolve_scope, scope_of
 from app.writes import RowGone
 
@@ -134,13 +134,12 @@ async def running(book_id: str) -> Optional[Started]:
 # --- what a run may cost ---
 
 
-def _cost_of_all(words: int, sections: int, left: int) -> float:
+def cost_of_all(words: int, sections: int, left: int) -> float:
     """The reading, and the most pages that the plan of such a text may have, or as many as are left."""
-    _, most = _budget(words, sections)
-    return high_cost(words, min(left, most))
+    return high_cost(words, most_pages(words, sections, left))
 
 
-async def _cost_of_the_rest(edition: Edition, book: LibraryBook, left: int) -> float:
+async def cost_of_the_rest(edition: Edition, book: LibraryBook, left: int) -> float:
     edition_id = str(edition.id)
     plan = await EditionArtifact.find_one(EditionArtifact.edition_id == edition_id, EditionArtifact.kind == "plan")
     if plan is not None:
@@ -152,7 +151,7 @@ async def _cost_of_the_rest(edition: Edition, book: LibraryBook, left: int) -> f
         with contextlib.suppress(ScopeError):  # then the numbers of the whole book: never too little
             part = resolve_scope(source.sections, source.units, book.page_count, **scope_of(edition.scope))
             words, sections = part.words, len(part.sections)
-    return _cost_of_all(words, sections, left)
+    return cost_of_all(words, sections, left)
 
 
 # --- the door ---
@@ -354,7 +353,7 @@ async def start_new(book: LibraryBook, user: User, lane: str, edition: Edition, 
     an open edition, the answer is that one. Raises ``free_pages.Refusal``, ``Stopped`` or ``RowGone`` (the book was deleted)."""
 
     async def cost() -> float:
-        return _cost_of_all(words, sections, pages_left(user))
+        return cost_of_all(words, sections, pages_left(user))
 
     book_id = str(book.id)
     while True:
@@ -403,7 +402,7 @@ async def start_again(
                 return other
             continue  # it ended meanwhile
         if claimed:
-            return await start.carry_out(message, lambda: _cost_of_the_rest(edition, book, pages_left(user)), before, put_back)
+            return await start.carry_out(message, lambda: cost_of_the_rest(edition, book, pages_left(user)), before, put_back)
         now = await _as_it_is(edition)
         if (now.edition.status, now.edition.job_id) != (edition.status, edition.job_id):
             if now.edition.status in OPEN_EDITION_STATUSES:
