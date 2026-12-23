@@ -53,8 +53,8 @@ const KNOWN = [
   },
   {
     server: /^child-\d+$/,
-    what: "the C library, in a PDF process",
-    note: /^native code: None$/,
+    what: "the C library and its prctl, in a PDF process",
+    note: /^(native code: None|C function: prctl)$/,
     from: /^_end_with_the_parent \(.*\/backend\/app\/pdf_child\.py:\d+\)$/,
     why: "on Linux it asks the system to end this process with its parent",
   },

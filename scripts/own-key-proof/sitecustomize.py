@@ -194,6 +194,8 @@ def _watch(event: str, args: tuple) -> None:
         note("process", f"{event} {_words(args[0]) if args else ''}".strip())
     elif event == "ctypes.dlopen":
         note("native code", str(args[0]), **{"from": _caller()})
+    elif event.startswith("ctypes.dlsym"):  # a function of such a library, by whatever way
+        note("C function", str(args[1]), **{"from": _caller()})
     elif event == "import" and args[1] and "/lib-dynload/" not in args[1]:  # a module in native code, not one of Python's own
         note("native code", args[1])
     elif event == "syslog.syslog":
