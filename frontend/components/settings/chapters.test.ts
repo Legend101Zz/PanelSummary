@@ -55,7 +55,13 @@ describe("the Drawing chapter belongs to the person who can make manga", () => {
   });
 
   it("the owner is, in its place after Privacy", () => {
-    expect(line(settingsChapters(FEATURES, OWNER_YES))).toEqual(["01 Reading", "02 Look", "03 Privacy", "04 Drawing", "05 Account", "06 About"]);
+    expect(line(settingsChapters(FEATURES, OWNER_YES))).toEqual(["01 Reading", "02 Look", "03 Privacy", "04 Drawing", "05 Account", "06 About", "07 Reports"]);
+  });
+
+  it("Reports is the site owner's alone, and the last one: its list comes later than the page, and moves nothing", () => {
+    expect(ids(OWNER_YES).at(-1)).toBe("reports");
+    for (const me of [GUEST_NO, MEMBER_NO, GUEST, SIGNED_IN]) expect(ids(me)).not.toContain("reports");
+    expect(settingsChapters(OFF, OWNER_YES).map((c) => c.id)).not.toContain("reports");
   });
 
   it("Model and key is a member's who can make: not a guest's, not a member's while making is closed, and not the site owner's (they have no free pages)", () => {
