@@ -9,6 +9,8 @@ import styles from "./OwnKeyForm.module.css";
 
 export type Removal = "running" | "gone" | "failed" | null;
 
+/** How long after "the key goes" (onKeyGoing) a page looks whether it went: the message comes just before the removal starts, and a look after that waits for its end. */
+export const LOOK_AGAIN = 1000;
 /** How long a person whose key is gone already waits for our server before they read it. */
 const WAIT_FOR_SERVER = 2000;
 

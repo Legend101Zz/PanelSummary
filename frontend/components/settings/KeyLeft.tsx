@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { onKeyGoing } from "@/lib/forgetKey";
 import { useMe } from "@/lib/me";
 import { keyState } from "@/lib/ownKey/keyStore";
 import { PAIRS, type PairId } from "@/lib/ownKey/pairs";
 import { OWN_KEYS_OFF } from "@/lib/words";
-import { RemoveKey, takeKeyOut, type Removal } from "./RemoveKey";
+import { LOOK_AGAIN, RemoveKey, takeKeyOut, type Removal } from "./RemoveKey";
 import styles from "./OwnKeyForm.module.css";
 
 /**
@@ -28,6 +29,18 @@ export function useKeyLeft(person: string | null): PairId | null {
 export function KeyLeft({ person, pair }: { person: string; pair: PairId }) {
   const { refresh } = useMe();
   const [removal, setRemoval] = useState<Removal>(null);
+  // Another tab can take it out too. Then this page says that it is gone; the chapter stays, so nothing under it moves.
+  useEffect(() => {
+    let later = 0;
+    const end = onKeyGoing(() => {
+      window.clearTimeout(later);
+      later = window.setTimeout(() => void keyState(person, pair).then((s) => !s.saved && setRemoval("gone"), () => undefined), LOOK_AGAIN);
+    });
+    return () => {
+      window.clearTimeout(later);
+      end();
+    };
+  }, [person, pair]);
   async function remove() {
     if (removal === "running") return;
     setRemoval("running");

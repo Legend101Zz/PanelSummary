@@ -13,6 +13,12 @@ import { SettingsScreen } from "./SettingsScreen";
 const PAIR = "minimax-flash";
 const store = vi.hoisted(() => ({ saved: new Set<string>(), usable: true, removable: true, here: "u1" as string | null | undefined, refreshed: 0 }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
+/** Everybody who listens for a key that goes, so that a test can play the message of another tab. */
+const going = vi.hoisted(() => ({ stops: new Set<() => void>() }));
+vi.mock("@/lib/forgetKey", async (original) => ({
+  ...(await original<typeof import("@/lib/forgetKey")>()),
+  onKeyGoing: (stop: () => void) => (going.stops.add(stop), () => void going.stops.delete(stop)),
+}));
 vi.mock("@/lib/ownKey/keyStore", () => ({
   keyState: async (user: string, pair: string) => {
     if (!store.usable) throw new Error("This browser can't keep a key.");
@@ -53,6 +59,7 @@ const words = (el: unknown): string => {
 
 beforeEach(() => {
   Object.assign(store, { saved: new Set([`u1 ${PAIR}`]), usable: true, removable: true, here: "u1", refreshed: 0 });
+  going.stops.clear();
   const page = emptyPage();
   vi.stubGlobal("window", page.window);
   vi.stubGlobal("document", page.document);
@@ -119,6 +126,30 @@ describe("removing it", () => {
     await press(s);
     expect(words(s.tree())).toBe(SAYS);
     expect(s.props(RemoveKey)).toMatchObject({ offer: true, removal: "failed" });
+  });
+  it("another tab removes it: a moment later the page says that it is gone. When that removal failed, all stays", async () => {
+    const waits: (() => void)[] = [];
+    Object.assign(window, { setTimeout: (run: () => void) => waits.push(run) });
+    const s = open();
+    await s.settle();
+    const another = async () => {
+      for (const stop of going.stops) stop();
+      waits.splice(0).forEach((run) => run());
+      await s.settle();
+    };
+    await another();
+    expect(words(s.tree())).toBe(SAYS);
+    expect(s.props(RemoveKey)).toMatchObject({ offer: true, removal: null });
+    store.usable = false; // the browser does not say: nothing new is known
+    await another();
+    expect(s.props(RemoveKey)).toMatchObject({ offer: true, removal: null });
+    store.usable = true;
+    store.saved.clear();
+    await another();
+    expect(words(s.tree())).toBe("");
+    expect(s.props(RemoveKey)).toMatchObject({ offer: false, removal: "gone" });
+    s.leave();
+    expect(going.stops.size).toBe(0);
   });
   it("somebody else is signed in by now: the page asks who is here", async () => {
     store.here = "u2";

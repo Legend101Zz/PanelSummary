@@ -9,7 +9,7 @@ import { testKey } from "@/lib/ownKey/testKey";
 import { ownKeyWords, type KeySaid } from "@/lib/words";
 import { useTakesFocus } from "@/components/book/FreePages";
 import { BoltIcon, Button, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CoinsIcon, EyeIcon, LockIcon, Notice, ProblemIcon, cx } from "@/components/ui";
-import { RemoveKey, takeKeyOut, type Removal } from "./RemoveKey";
+import { LOOK_AGAIN, RemoveKey, takeKeyOut, type Removal } from "./RemoveKey";
 import settings from "./settings.module.css";
 import styles from "./OwnKeyForm.module.css";
 
@@ -69,9 +69,6 @@ interface View {
   removal: Removal;
 }
 const START: View = { looked: false, saved: null, tested: false, another: false, typed: false, shown: false, said: null, removal: null };
-
-/** How long after "the key goes" the panel looks whether it went: the message comes just before the removal starts, and a look after that waits for its end. */
-const LOOK_AGAIN = 1000;
 
 /** Saves a key that works. A save that was told too late may be done all the same: then the key is there. An older key in its place does not count. */
 async function keep(person: string, pair: PairId, key: string): Promise<void> {
