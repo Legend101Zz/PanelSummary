@@ -672,10 +672,10 @@ def test_a_picture_is_shown_and_not_kept_when_the_disk_is_nearly_full(monkeypatc
 
 
 @needs_mongo
-@pytest.mark.parametrize("which", ["book", "sample"])
-@pytest.mark.parametrize("floor, kept", [(0.6, 0), (0.4, 1)], ids=["under twice the floor", "over it"])
+@pytest.mark.parametrize("which, floor, kept", [("book", 0.6, 0), ("book", 0.4, 1), ("sample", 0.6, 1)])
 def test_pictures_stop_being_kept_long_before_uploads_are_refused(monkeypatch, tmp_path, which, floor, kept):
-    """Else the pictures of one account could take the last room, and nobody could add a book."""
+    """Else the pictures of one account could take the last room, and nobody could add a book. Those of the sample are
+    few, and the landing page shows them: they are kept as long as a book can be added. ``floor`` is a part of the disk."""
 
     async def scenario():
         from app.main import app

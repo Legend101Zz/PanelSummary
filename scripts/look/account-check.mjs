@@ -38,7 +38,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { signInAs } from "./session.mjs";
-import { audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount, launchChrome } from "./kit.mjs";
+import { audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount, launchChrome, untilClosed } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -178,11 +178,11 @@ async function openContext(w, h, theme, who, edit = null, motion = false) {
   await signInAs(ctx, who);
   if (edit) {
     // The same answer as the server's, with the fields `edit` changes. A write to /auth/me falls through to the abort rule above.
-    await ctx.route(`${API}/auth/me`, async (route) => {
+    await ctx.route(`${API}/auth/me`, untilClosed(async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
       const res = await route.fetch();
       return route.fulfill({ response: res, json: edit(await res.json()) });
-    });
+    }));
   }
   await ctx.addInitScript((t) => {
     try {
@@ -1232,12 +1232,12 @@ for (const theme of THEMES) {
         // ---- a public copy is installed: "Read a sample" is a link to its reader, never a button, and a click sends no write
         {
           const { ctx, page, errors } = await openContext(w, h, theme, who);
-          await ctx.route(`${API}/samples`, async (route) => {
+          await ctx.route(`${API}/samples`, untilClosed(async (route) => {
             if (route.request().method() !== "GET") return route.fallback();
             const res = await route.fetch();
             const list = await res.json();
             return route.fulfill({ response: res, json: list.map((x) => (x.id === "andersen" ? { ...x, installed: true, book_id: HAPPY, edition_id: EDITION } : x)) });
-          });
+          }));
           await go(page, "/welcome");
           await page.waitForTimeout(800);
           const link = page.getByRole("link", { name: /^read a sample$/i });

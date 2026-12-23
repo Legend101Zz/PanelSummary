@@ -38,7 +38,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { signInAs } from "./session.mjs";
-import { HAPPY, PRIVATE_TITLE, STOPPED_TITLE, audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, readStack, shelfChecks, stackProblem, launchChrome } from "./kit.mjs";
+import { HAPPY, PRIVATE_TITLE, STOPPED_TITLE, audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, readStack, shelfChecks, stackProblem, launchChrome, untilClosed } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -412,11 +412,11 @@ for (const [w, h] of SIZES) {
     await shot(page, `owner-keep-private-refused-${sz}`);
 
     // ---- position 2: on. The script answers the next GET of this book as private, as the server would after the change
-    await ctx.route(`${API}/books/${HAPPY}`, async (route) => {
+    await ctx.route(`${API}/books/${HAPPY}`, untilClosed(async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
       const res = await route.fetch();
       return route.fulfill({ response: res, json: { ...(await res.json()), visibility: "private" } });
-    });
+    }));
     await go(page, `/books/${HAPPY}`);
     check((await keep.getAttribute("data-keep-private")) === "private" && (await sw.isChecked()), t("Keep private on: the switch is on and the book says it is private"));
     check((await keep.innerText()).includes("Private, only you see it"), t("the line under the switch says only you see it"));
@@ -429,11 +429,11 @@ for (const [w, h] of SIZES) {
     await ctx.unroute(`${API}/books/${HAPPY}`);
 
     // ---- a member's private book as the site owner sees it (the script changes the GET): the line says that its maker sees it too
-    await ctx.route(`${API}/books/${HAPPY}`, async (route) => {
+    await ctx.route(`${API}/books/${HAPPY}`, untilClosed(async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
       const res = await route.fetch();
       return route.fulfill({ response: res, json: { ...(await res.json()), visibility: "private", mine: false, can_make: false, can_remove: false, owner_handle: "sample" } });
-    });
+    }));
     await go(page, `/books/${HAPPY}`);
     check((await keep.innerText()).trim() === "Private, only the person who made it and you can see it. Only they can make it public again.", t("on a member's private book the line says who sees it and who can make it public"));
     check((await sw.count()) === 0, t("on a member's private book there is no switch: the server lets only its maker make it public"));

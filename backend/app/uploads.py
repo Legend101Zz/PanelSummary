@@ -188,11 +188,26 @@ def _copy(raw, path: Path) -> None:
         raise
 
 
+def _can_be_opened(path: Path) -> bool:
+    """Whether a PDF is there that can be read to its end. No PyMuPDF here: it says nothing about a page of it."""
+    try:
+        with path.open("rb") as pdf:
+            block = pdf.read(BLOCK)
+            if not block.startswith(b"%PDF"):  # what ``_measure`` asks of an upload
+                return False
+            while block:
+                block = pdf.read(BLOCK)
+    except OSError:
+        return False
+    return True
+
+
 async def store(file: UploadFile, path: Path) -> None:
-    """Put the PDF where its hash says, only when it is not there yet. Two people may hold one PDF, so the file is
-    shared and never rewritten: it is written next to its place under another name, then moved into place."""
+    """Put the PDF where its hash says, only when none that can be opened is there. Two people may hold one PDF, so the
+    file is shared and a good one is never rewritten. It is written next to its place under another name, then moved into
+    place: whoever opens a broken one meanwhile finds the old file or the new one."""
     with unnamed_disk_faults():
-        if not path.is_file():
+        if not await asyncio.to_thread(_can_be_opened, path):
             await asyncio.to_thread(_copy, file.file, path)
 
 
@@ -231,8 +246,8 @@ def keep_free() -> int:
 
 
 def keep_free_of_pictures() -> int:
-    """The same for the saved page pictures. They stop long before uploads do: a picture that is not kept is drawn again,
-    and nobody's reading may take the room for new books."""
+    """The same for the saved page pictures of books. They stop long before uploads do: a picture that is not kept is
+    drawn again, and nobody's reading may take the room for new books."""
     return 2 * keep_free()
 
 
