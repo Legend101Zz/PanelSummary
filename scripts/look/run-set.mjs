@@ -9,8 +9,8 @@
 //   --out    where each check's output goes, as <out>/<name>.txt (default: a new folder in the temp dir); pictures go under <out>/pictures/
 //
 // What may run together. Every check below is a command line of its own (the commands the gate was run with). A check that only READS the
-// fixture database, in the same seed state, runs beside others up to --jobs. A check that reseeds, lets a write through (`upload-send`), reads the page frame by frame (`slide-choose`: lost frames fail it falsely)
-// or opens the file chooser (`upload`: beside others the chooser did not open), runs alone: nothing else runs while it does. The run seeds the state a check needs before it starts, never while another check runs.
+// fixture database, in the same seed state, runs beside others up to --jobs. A check that reseeds, lets a write through (`upload-send`), reads the page frame by frame (`slide-choose`: lost frames fail it falsely),
+// measures swipes (`feed`) or opens the file chooser (`upload`: beside others the chooser did not open), runs alone: nothing else runs while it does. The run seeds the state a check needs before it starts, never while another check runs.
 // Each check has a time limit; one that is still running then is killed and is a FAIL. Each check's output is read for its result line: a
 // check that printed none, or ran zero checks, or exited with another code than 0 is a FAIL. A check that fails while others were running is
 // run once more alone: the summary line says both results, the summary lists such reruns, and it counts as a FAIL only if it fails alone too.
@@ -88,6 +88,8 @@ export const CHECKS = [
   { name: "visitor", args: ["visitor-check.mjs", "--out", "{out}"], seed: "visitor", exclusive: false, limit: 20 * MIN },
   // the shelf in Chrome (WebKit is run by hand: it needs the browser download, see README.md)
   { name: "shelf", args: ["shelf-check.mjs", "--require-lamp", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
+  // runs alone: it measures swipes and motion, and it puts the seeded books in the feed itself (the migration step3; the seed does not do that yet)
+  { name: "feed", args: ["feed-check.mjs", "--out", "{out}"], seed: "done", exclusive: true, limit: 20 * MIN },
   // fakes every API answer in the browser: it needs only the web server, no database state (seed "none": nothing is seeded for it)
   { name: "press", args: ["press-check.mjs", "--out", "{out}"], seed: "none", exclusive: false, limit: 15 * MIN },
   { name: "upload-send", args: ["upload-check.mjs", "upload-send", "--upload"], seed: "done", exclusive: true, writes: true, limit: 20 * MIN, optional: true },

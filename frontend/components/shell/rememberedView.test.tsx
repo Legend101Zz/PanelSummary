@@ -15,6 +15,7 @@ import { AddBookScreen } from "@/components/shelf/AddBookScreen";
 import { ShelfLoading } from "@/components/shelf/ShelfScreen";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
 import { SettingsScreen } from "@/components/settings/SettingsScreen";
+import { FeedLoading } from "@/components/feed/FeedSkeleton";
 import { AppShell } from "./AppShell";
 import { SideRail } from "./SideRail";
 import { TabBar } from "./TabBar";
@@ -45,6 +46,7 @@ function screens(me: MeState): Record<string, string> {
     shelf: renderToStaticMarkup(createElement(ShelfLoading)),
     bookSkeleton: renderToStaticMarkup(createElement(BookSkeleton)),
     settings: within(me, createElement(SettingsScreen)),
+    feed: within(me, createElement(FeedLoading)),
   };
 }
 
