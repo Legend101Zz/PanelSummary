@@ -37,7 +37,8 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
 2. The person closes the laptop in the middle of page 7, and opens it an hour later on another network: the run is paused, the drawn pages are there, "Keep drawing" goes on from page 7. Owned by Tasks 3 and 7.
 3. Two tabs open, one of them in the background, or the same person on the phone and the laptop with a key on one only: the call goes to a tab that has the key and answers. Owned by Task 3.
 4. The key is wrong, has no credit, or reaches its limit in the middle of a run: the page says which, in plain words, and does not blame PanelSummary. Owned by Tasks 2 and 7.
-5. Another website, or another signed-in person, tries to open the relay socket or to read what goes through it: refused. Owned by Task 3.
+5. A free run that the provider refused goes on with the person's own key: the older receipts still hide what the provider said about the site's account. Owned by Task 4.
+6. Another website, or another signed-in person, tries to open the relay socket or to read what goes through it: refused. Owned by Task 3.
 
 ---
 
@@ -134,11 +135,12 @@ export function connectRelay(opts: {
 - Produces (worker): the run request gains `relay?: { pair: string; ticket: string }`; the worker's environment gains `RELAY_URL`. `resolveModel(modelId, route: "ours" | "relay")` keeps a separate runtime for each route. The relay runtime's `streamSimple` always sets the base address to `RELAY_URL` and the key to the ticket of its session, and throws `RELAY_TICKET_MISSING` when there is none. The ticket is in no trace, outcome or log.
 - Produces (`app/pairs.py`): `PAIRS: dict[str, Pair]` with `Pair {id, provider, label, model, price_per_million: {input, output, cache_read, cache_write}, price_source, stage_caps_usd: {understanding, plan, page}}`. For `minimax-flash` the model, the prices and the caps are today's.
 - Produces (API): `GenerateBody` and `POST /editions/{id}/resume` accept `lane: "own_key"` and `pair`; `Edition.pair: Optional[str]`, `Edition.own_key_calls: int = 0`, `Edition.own_key_cost_usd: float = 0.0`; `/auth/me` gains `own_key: bool` and `own_key_run: {"edition_id", "book_id"} | null`; preflight gains `own_key: {pair, label, low_usd, high_usd, data_mb} | null`.
+- Each receipt says the lane it was made in. What a member reads of a receipt, a stop or an error follows that lane and not the edition's present one: a free run that goes on with an own key must not show what the provider said about the site's account (reproduced in the review of step 3b).
 - Stop codes: `OWN_KEY_AWAY` (from `relay_tab_gone`, at once), `OWN_KEY_WRONG`, `OWN_KEY_NO_CREDIT` (`billing_error`), `OWN_KEY_LIMIT`, `OWN_KEY_UNAVAILABLE`.
 
 - [ ] **Step 1: Write failing tests.**
   - Worker: a relay run with no ticket, an unknown pair or no `RELAY_URL` fails and sends nothing anywhere, with `MINIMAX_API_KEY` set; a relay run and one on our key at the same time each send their own credential and never the other's (20 of each, mixed); a relay run works with no `MINIMAX_API_KEY` at all; `RELAY_URL` cannot be set by a request.
-  - Backend: an own-key run counts no free page and no day budget; a tab that is gone stops the run after one try with `OWN_KEY_AWAY`, the drawn pages stay, no page attempt is used up; each stop code from its cause; a stopped free run goes on with the person's own key and finishes the pages left; one own-key run for each person; a pair that is not in the table is 422; `OWN_KEY=off` answers 403 `"Drawing with your own key is not open yet."`; a run on our key never gets a ticket.
+  - Backend: an own-key run counts no free page and no day budget; a tab that is gone stops the run after one try with `OWN_KEY_AWAY`, the drawn pages stay, no page attempt is used up; each stop code from its cause; a stopped free run goes on with the person's own key and finishes the pages left; after that, no receipt, stop or error of its free part shows its person a word of the provider; one own-key run for each person; a pair that is not in the table is 422; `OWN_KEY=off` answers 403 `"Drawing with your own key is not open yet."`; a run on our key never gets a ticket.
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Turn the proof on.** `--mode own-key`: the tab module of Task 2 in Node with a fake user key, the whole manga drawn through the relay. Expected: complete; the fake user key at the fake provider in every call; **0** places on our side; our own fake server key in no call. Again with `--provider-echoes` (the provider sends the key back in headers, error bodies and frames): **0** places.
@@ -210,6 +212,8 @@ object-src 'none'; frame-ancestors 'none'; form-action 'self'
 **Files:**
 - Create: `frontend/components/relay/RelayProvider.tsx` (+ test), `frontend/components/book/OwnKeyRun.tsx` (+ CSS, test)
 - Modify: `frontend/app/layout.tsx`, `frontend/lib/api.ts`, `frontend/lib/words.ts`, `frontend/components/book/EstimateCard.tsx`, `FreePages.tsx`, `RunPanel.tsx`, `pageState.ts`, `bookLogic.ts`, `frontend/app/(app)/books/[id]/page.tsx`, `frontend/components/shelf/pickup.ts`, `frontend/components/reader/Reader.tsx`
+
+**Also:** the site owner's book page gets the line "Draw with PanelSummary's key" here, where there is a choice between keys for the first time (ruling 10 of step 3b).
 
 **Interfaces:**
 - Consumes: Tasks 2 to 6.
