@@ -15,7 +15,7 @@ import { useServerStatus } from "@/components/shelf/useServerStatus";
 import { useUploadFlow, type UploadFlow } from "@/components/shelf/useUploadFlow";
 import { samplePdfPageUrl } from "@/lib/api";
 import { ANDERSEN_SAMPLE_ID } from "@/components/shelf/sampleFacts";
-import { type LimitValues, FALLBACK_LIMITS, FIDELITY_LABEL, GITHUB_URL, PRIVACY_LINK, SIGN_IN, UPLOAD_TOLD, VISITOR, makeLater, plural, sampleLandingSentence, usedUpLine, voiceLabel } from "@/lib/words";
+import { type LimitValues, FALLBACK_LIMITS, FIDELITY_LABEL, GITHUB_URL, NEW_MANGA_PUBLIC, PRIVACY_LINK, SIGN_IN, UPLOAD_TOLD, VISITOR, makeLater, plural, sampleLandingSentence, usedUpLine, voiceLabel } from "@/lib/words";
 import styles from "./landing.module.css";
 
 /** A closed book (the frames use it on "Read a sample"; the upload arrow belongs to adding a file). Same 20 px grid and stroke as the shared icons. */
@@ -260,7 +260,15 @@ export function MakeArea({ flow, limits }: { flow: UploadFlow; limits?: LimitVal
   const view = makeView(me);
   const signIn = useSignIn();
   const { state: free } = useFree(view === "maker" && isMember(me), false);
-  if (view === "maker") return <UploadPanel flow={flow} limits={limits} sentence={free?.left === 0 ? usedUpLine(free.limit) : undefined} />;
+  if (view === "maker") {
+    return (
+      <>
+        <UploadPanel flow={flow} limits={limits} sentence={free?.left === 0 ? usedUpLine(free.limit) : undefined} />
+        {/* what a member reads on /upload too, before they choose a PDF; what is sent and what is kept stand under "The facts" */}
+        {isMember(me) && me.user?.default_visibility !== "private" ? <p className={styles.small}>{NEW_MANGA_PUBLIC}</p> : null}
+      </>
+    );
+  }
   if (view === "sign-in") {
     return (
       <div className={styles.makeLine}>
