@@ -382,8 +382,18 @@ async function runCase(label, spec, width, body) {
     await page.goto(WEB + path, { waitUntil: "domcontentloaded" });
     await page.waitForSelector(selector, { timeout: 90000 });
     await S.settle();
-    const now = await page.evaluate(() => Date.now());
-    await page.clock.pauseAt(now + 400);
+    // The clock runs on while the script reads it: on a busy machine more than 400 ms can pass before it is stopped, and Playwright refuses that. The
+    // refused call has stopped the clock where it was, so read the time again and try once more. (Not further ahead than 400 ms: the clock can fall
+    // back by as much as it was moved ahead, see retryReady.)
+    for (let tries = 1; ; tries++) {
+      const now = await page.evaluate(() => Date.now());
+      try {
+        await page.clock.pauseAt(now + 400);
+        break;
+      } catch (e) {
+        if (tries === 4 || !String(e).includes("Cannot fast-forward to the past")) throw e;
+      }
+    }
     await S.settle();
   };
   S.eventually = async (fn, ms = 5000) => {
@@ -1308,11 +1318,22 @@ const readerSpec = () => ({ eds: [detail(E1, "completed_with_failures", "j1", ["
 const retryButton = (S) => S.page.getByRole("button", { name: /^(Retry failed pages|Retrying)$/ });
 const retryOn = async (S) => (await retryButton(S).count()) > 0 && !(await retryButton(S).first().isDisabled());
 const retryText = async (S) => norm(await retryButton(S).first().innerText().catch(() => ""));
-/** A real mouse press at the middle of the button (the reader's Retry has no press guard; it is a plain button). */
+/**
+ * The reader's Retry has the book page's press guard (ReaderPaidButton): a press under 400 ms after it settled sends nothing. The clock must run on
+ * first, also when the button says ready already: right after S.load has stopped it, Playwright's clock can stand up to 400 ms back (a step that was
+ * still under way sets it back), so the button says ready while the guard counts less than 400 ms and refuses the press. A real clock never goes
+ * back. Then, as S.press: what arrived while the clock stood still is a move, so wait until the button says ready.
+ */
+const retryReady = async (S) => {
+  await S.tick(500, 250);
+  for (let i = 0; i < 12 && (await retryButton(S).first().getAttribute("data-paid")) !== "ready"; i++) await S.tick(250, 250);
+};
+/** A real mouse press at the middle of the button. */
 const retryPress = async (S) => {
   const b = retryButton(S).first();
   await b.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   await S.settle();
+  if (await retryOn(S)) await retryReady(S); // a button that is off takes no press, and the time of a check must not run on for it
   const box = await b.boundingBox();
   if (!box) throw new Error("the button has no box");
   await S.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -1358,6 +1379,7 @@ async function readerCase(S, answer) {
   }
   if (answer === "double-click") {
     w.write = async () => ({ abort: true });
+    await retryReady(S);
     const box = await retryButton(S).first().boundingBox();
     await S.page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
     await S.sample("after a double click");
