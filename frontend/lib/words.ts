@@ -1314,6 +1314,8 @@ export const ownKeyDrawing = (provider: string, label: string) => {
     /** Under "Keep drawing" after a pause: why it paused. */
     why: "Your key draws from this browser, so drawing pauses when the tab closes. Keep it open this time.",
     notConnected: "This browser could not connect to PanelSummary, so nothing was started. Try again in a moment.",
+    noAnswer: "PanelSummary did not answer, so nothing was started. Check your connection, then try again.",
+    signedOut: "You are not signed in here any more, so nothing was started.",
     stopped(code: OwnKeyStop, drawn: number, total: number): OwnKeyStopWords {
       switch (code) {
         case "OWN_KEY_AWAY":

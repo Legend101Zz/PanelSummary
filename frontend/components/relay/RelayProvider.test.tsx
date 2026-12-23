@@ -6,9 +6,11 @@ import type { RelayState } from "@/lib/ownKey/relayTab";
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 const path = vi.hoisted(() => ({ now: "/shelf" }));
 vi.mock("next/navigation", () => ({ usePathname: () => path.now }));
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), getMe: vi.fn() }));
 vi.mock("@/lib/ownKey/relayTab", () => ({ connectRelay: vi.fn() }));
 vi.mock("@/lib/ownKey/keyStore", () => ({ keyState: vi.fn(), readKey: vi.fn(), removeKeys: vi.fn() }));
 
+import { getMe } from "@/lib/api";
 import { forgetKeys } from "@/lib/forgetKey";
 import { MeContext } from "@/lib/me";
 import { keyState, readKey, removeKeys } from "@/lib/ownKey/keyStore";
@@ -27,7 +29,12 @@ const heard = new Map<string, ((e: unknown) => void)[]>();
 const ring = (name: string, event: unknown = {}) => heard.get(name)?.forEach((hear) => hear(event));
 let lock: { asked: number; released: number };
 
+/** Who our server says is signed in now. Null: nobody. */
+const signedIn = (id: string | null) => vi.mocked(getMe).mockImplementation(async () => ({ user: id && { ...PERSON, id } }) as never);
+
 beforeEach(() => {
+  vi.mocked(getMe).mockReset();
+  signedIn("u1");
   made = [];
   heard.clear();
   path.now = "/shelf";
@@ -86,6 +93,8 @@ describe("when there is a socket", () => {
     expect(made[0].person).toBe("u1");
     await made[0].getKey("minimax-flash");
     expect(readKey).toHaveBeenCalledWith("u1", "minimax-flash");
+    vi.mocked(readKey).mockResolvedValue(null); // another tab took it out: a request reads it anew, also when this tab has not heard of it yet
+    await expect(made[0].getKey("minimax-flash")).resolves.toBeNull();
     expect(relay(s)).toMatchObject({ state: "open", run: RUN, key: { saved: true } });
   });
 
@@ -146,7 +155,7 @@ describe("what ends it", () => {
       s.again({ children: null }, [[MeContext, me({ user, ownKeyRun: user ? RUN : null })]]);
       await s.settle();
       expect([made.length, made[0].close.mock.calls.length, relay(s).state]).toEqual([1, 1, "off"]);
-      await expect(relay(s).ready()).resolves.toBe("no-line");
+      await expect(relay(s).ready()).resolves.toBe("gone");
       expect(made).toHaveLength(1);
     }
   });
@@ -187,6 +196,79 @@ describe("a paid press", () => {
     await expect(relay(s).ready()).resolves.toBe("no-key");
     vi.mocked(keyState).mockRejectedValue(new Error("no store"));
     await expect(relay(s).ready()).resolves.toBe("no-key");
+  });
+});
+
+describe("who is signed in now, asked before the key can be used", () => {
+  it("a run at work: the socket opens only after our server has said that it is still this person", async () => {
+    let say!: (me: never) => void;
+    vi.mocked(getMe).mockImplementation(() => new Promise((answer) => (say = answer)));
+    const s = on(me({ ownKeyRun: RUN }));
+    await s.settle();
+    expect([made.length, relay(s).state]).toEqual([0, "connecting"]);
+    say({ user: PERSON } as never);
+    await s.settle();
+    expect(made).toHaveLength(1);
+  });
+
+  it("somebody else, or nobody: no socket, and the page asks who it is", async () => {
+    for (const id of ["u2", null]) {
+      refresh.mockClear();
+      signedIn(id);
+      const s = on(me({ ownKeyRun: RUN }));
+      await s.settle();
+      expect([made.length, relay(s).state, refresh.mock.calls.length]).toEqual([0, "off", 1]);
+    }
+  });
+
+  it("no answer: the socket of a run at work opens all the same, for it says whose it is, and our server refuses another", async () => {
+    vi.mocked(getMe).mockRejectedValue(new Error("offline"));
+    const s = on(me({ ownKeyRun: RUN }));
+    await s.settle();
+    expect([made.length, made[0].person]).toEqual([1, "u1"]);
+  });
+
+  it("also after a sleep: somebody else can have signed in meanwhile", async () => {
+    const s = await opened();
+    signedIn("u2");
+    vi.useFakeTimers({ now: Date.now() + 60_000, toFake: ["Date"] });
+    ring("resume");
+    await s.settle();
+    vi.useRealTimers();
+    expect([made.length, made[0].close.mock.calls.length, relay(s).state]).toEqual([1, 1, "off"]);
+  });
+
+  it("nothing opens when the key goes, or the page, while the question is out", async () => {
+    for (const goes of [() => forgetKeys(), (s: OnStage) => s.leave()]) {
+      let say!: (me: never) => void;
+      vi.mocked(getMe).mockImplementation(() => new Promise((answer) => (say = answer)));
+      const s = on(me({ ownKeyRun: RUN }));
+      await s.settle();
+      await goes(s);
+      say({ user: PERSON } as never);
+      await s.settle();
+      expect(made).toHaveLength(0);
+    }
+  });
+
+  it("a press asks each time, also over an open socket, and goes nowhere without a yes", async () => {
+    const s = await opened();
+    vi.mocked(getMe).mockRejectedValueOnce(new Error("offline"));
+    await expect(relay(s).ready()).resolves.toBe("no-answer");
+    expect([relay(s).state, refresh.mock.calls.length]).toEqual(["open", 0]);
+    signedIn("u2");
+    await expect(relay(s).ready()).resolves.toBe("gone");
+    expect([made.length, made[0].close.mock.calls.length, refresh.mock.calls.length]).toEqual([1, 1, 1]);
+  });
+
+  it("a press asks once, not again for the socket that it opens", async () => {
+    const s = on(me());
+    await s.settle();
+    const waits = relay(s).ready();
+    await s.settle();
+    made[0].onState("open");
+    await expect(waits).resolves.toBe("open");
+    expect(getMe).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -234,8 +316,10 @@ describe("while it draws", () => {
       expect(made).toHaveLength(1);
       vi.setSystemTime(Date.now() + 10 * 60_000);
       vi.advanceTimersByTime(60_000);
+      await s.settle();
       expect([made.length, made[0].close.mock.calls.length]).toEqual([2, 1]);
       ring("resume");
+      await s.settle();
       expect(made).toHaveLength(3);
       s.leave();
     } finally {

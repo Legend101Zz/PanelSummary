@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { API_URL, type OwnKeyRun } from "@/lib/api";
 import { onKeyGoing } from "@/lib/forgetKey";
 import { useComeBack } from "@/lib/hooks";
-import { mayUseOwnKey, useMe } from "@/lib/me";
+import { mayUseOwnKey, stillHere, useMe } from "@/lib/me";
 import { keyState, readKey } from "@/lib/ownKey/keyStore";
 import type { PairId } from "@/lib/ownKey/pairs";
 import { connectRelay } from "@/lib/ownKey/relayTab";
@@ -24,8 +24,10 @@ const NOT_KNOWN: KeyHere = { saved: null, tested_at: null };
 /** Also in a browser that can't keep a key. */
 const NO_KEY: KeyHere = { saved: false, tested_at: null };
 
-/** Why a press on the person's own key can go out now, or can't. */
-export type Ready = "open" | "no-key" | "no-line";
+/** Why a press on the person's own key can go out now, or can't. "gone": somebody else is signed in now, or nobody. "no-answer": our server did not say who. */
+export type Ready = "open" | "no-key" | "no-line" | "no-answer" | "gone";
+/** A press asks who is signed in, and just after it a socket opens: that one need not ask again. */
+const SURE_FOR_MS = 5000;
 
 export interface Relay extends RelayLine {
   key: KeyHere;
@@ -62,10 +64,35 @@ export function RelayProvider({ children }: { children?: ReactNode }) {
   const looks = useRef(0);
 
   const made = useRef<Keeper | null>(null);
+  /** When our server last said that the person is still here. */
+  const sure = useRef(0);
+  /** Another tab can have signed the person out, and somebody else in: then nothing of theirs goes on here, and the page asks who it is. */
+  const isHere = useRef(async (): Promise<"yes" | "no" | "unknown"> => {
+    const here = await stillHere(person.current!.id);
+    sure.current = here === "yes" ? Date.now() : 0;
+    if (here === "no") {
+      made.current?.close();
+      void refresh.current();
+    }
+    return here;
+  }).current;
   made.current ??= relayKeeper({
     connect: (on) => {
       const { id } = person.current!;
-      return connectRelay({ url: relayUrl(API_URL, location.href), person: id, getKey: (pair) => readKey(id, pair), ...on });
+      const dial = () => connectRelay({ url: relayUrl(API_URL, location.href), person: id, getKey: (pair) => readKey(id, pair), ...on });
+      if (Date.now() - sure.current < SURE_FOR_MS) return dial();
+      let closed = false;
+      let socket: { close(): void } | null = null;
+      // No answer: it opens all the same, and tries again by itself. The socket says whose it is, and our server refuses it for anybody else.
+      void isHere().then((here) => {
+        if (!closed && here !== "no") socket = dial();
+      });
+      return {
+        close() {
+          closed = true;
+          socket?.close();
+        },
+      };
     },
     report: setLine,
     askAgain: () => void refresh.current(),
@@ -118,10 +145,12 @@ export function RelayProvider({ children }: { children?: ReactNode }) {
   useWakeUp(draws, keeper.wake);
 
   const ready = useCallback(async (): Promise<Ready> => {
-    if (!person.current?.here) return "no-line";
-    if (!(await look()).saved) return "no-key";
+    if (!person.current?.here) return "gone";
+    const here = await isHere();
+    if (here !== "yes") return here === "no" ? "gone" : "no-answer";
+    if (!(await look()).saved) return person.current.here ? "no-key" : "gone";
     return (await keeper.ready()) ? "open" : "no-line";
-  }, [keeper, look]);
+  }, [isHere, keeper, look]);
 
   const relay = useMemo<Relay>(() => ({ ...line, key, ready, start: keeper.start }), [line, key, ready, keeper]);
   return <RelayContext.Provider value={relay}>{children}</RelayContext.Provider>;
