@@ -174,6 +174,18 @@ describe("the field", () => {
   });
 });
 
+describe("Where your key lives", () => {
+  it("says it, word for word: each sentence is a promise that the code must keep", async () => {
+    const p = await open();
+    const box = p.all("section")[0];
+    expect(p.all("h3").map(words)).toEqual(["Where your key lives"]);
+    expect((box.props.children as unknown[]).slice(1, 3).map(words)).toEqual([
+      "Your key stays in this browser. It is never sent to PanelSummary's server. When your manga draws, this page talks to MiniMax directly. You can check this in the browser's network tab.",
+      "Saved in this browser only. On a new phone or computer, add it again. Signing out removes it.",
+    ]);
+  });
+});
+
 describe("Test key says what MiniMax said", () => {
   it.each<[string, () => Promise<Response>, string]>([
     ["wrong", refuses(401, "authentication_error"), "MiniMax said this key is wrong. Check you copied all of it, then test again."],

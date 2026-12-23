@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FEATURES } from "@/lib/features";
 import type { Features } from "@/lib/features";
 import type { MeUser } from "@/lib/api";
-import { settingsChapters, shownChapters, showsServerFacts } from "./chapters";
+import { settingsChapters, shownChapters, showsServerFacts, type ChaptersFor } from "./chapters";
 
 /** Every switch off: what the app was before accounts. FEATURES itself has accounts on from step 2 (task 5). */
 const OFF: Features = { ...FEATURES, accounts: false, feed: false, share: false };
@@ -45,7 +45,7 @@ describe("the Drawing chapter belongs to the person who can make manga", () => {
   const GUEST_NO = { user: null, canMake: false };
   const MEMBER_NO = { user: person, canMake: false };
   const OWNER_YES = { user: { ...person, role: "owner" as const }, canMake: true };
-  const ids = (me: { user: MeUser | null; canMake: boolean }) => settingsChapters(FEATURES, me).map((c) => c.id);
+  const ids = (me: ChaptersFor) => settingsChapters(FEATURES, me).map((c) => c.id);
 
   it("a guest and a member are not given it", () => {
     expect(ids(GUEST_NO)).not.toContain("drawing");
@@ -61,6 +61,11 @@ describe("the Drawing chapter belongs to the person who can make manga", () => {
   it("Model and key is a member's who can make: not a guest's, not a member's while making is closed, and not the site owner's (they have no free pages)", () => {
     for (const me of [GUEST_NO, MEMBER_NO, OWNER_YES]) expect(ids(me)).not.toContain("model");
     expect(ids({ user: person, canMake: true })).toContain("model");
+  });
+
+  it("Model and key is also the site owner's once they may use a key of their own: that is where it is added", () => {
+    expect(line(settingsChapters(FEATURES, { ...OWNER_YES, ownKey: true }))).toEqual(["01 Reading", "02 Look", "03 Privacy", "04 Drawing", "05 Model and key", "06 Account", "07 About"]);
+    for (const me of [GUEST_NO, MEMBER_NO]) expect(ids({ ...me, ownKey: false })).not.toContain("model");
   });
 
   it("is also dropped from what the screen draws, with no gap in the numbers", () => {

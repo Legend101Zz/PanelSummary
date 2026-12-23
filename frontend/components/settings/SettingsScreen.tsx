@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { FocusEvent, ReactNode } from "react";
 import { Button, ChapterLabel, CheckIcon, ExternalIcon, ProblemIcon, RetryIcon, Switch, cx } from "@/components/ui";
-import { useMe } from "@/lib/me";
+import { mayUseOwnKey, useMe } from "@/lib/me";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
 import { useServerStatus } from "@/components/shelf/useServerStatus";
 import { FEATURES } from "@/lib/features";
@@ -140,7 +140,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
 
   // the Drawing chapter is the maker's: nobody is offered it while we do not know who this is
   const canMake = me.status === "ready" && me.canMake;
-  const chapters = shownChapters(features, BUILT, { user, canMake });
+  const chapters = shownChapters(features, BUILT, { user, canMake, ownKey: mayUseOwnKey(me) });
   // the server's own facts, costs included, are the owner role's; for anyone else the Drawing chapter is the plan-review choice alone
   const serverFacts = showsServerFacts({ user, canMake });
 

@@ -509,7 +509,7 @@ export const UPLOAD_TOLD = {
 /** For a member with no free page left, in place of the promise to draw a PDF: the lede of /upload, the title of the zone on /welcome. `limit` is the server's number. */
 export const usedUpLine = (limit: number): string => `You used your ${plural(limit, "free page")}, so a new book can't be drawn.`;
 
-/** Settings, "Model and key": whose key draws. `own` only while people can add a key of their own. */
+/** Settings, "Model and key": whose key draws. `own` only for a person who may add a key of their own (mayUseOwnKey). */
 export const MODEL_KEY = {
   title: "Model and key",
   ours: "Free pages are drawn with our key.",
