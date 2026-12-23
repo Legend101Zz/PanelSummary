@@ -21,12 +21,18 @@ job runner cannot start, because they build the indexes first; neither can step2
 It names each of them in the log (ids only) and changes none of them: which edition to stop is for a person to decide.
 
 And it puts the books from before in the feed (``app/feed.py``), each with its newest edition whose page 1 is accepted
-and the time at which that one ended (or was made, when it has not ended): ``books_put_in_feed``. Without ``--apply``
-that is a count as well. With it the books are written, unless one of the two counts above is not 0: then nothing is.
+and the time at which that one ended (or was made, when it has not ended): ``books_put_in_feed``. A book with no such
+edition goes in with the newest one whose page 1 was accepted once, and is being drawn again or failed since. Without
+``--apply`` that is a count as well. With it the books are written, unless one of the two counts above is not 0: then
+nothing is.
 
-step3 reads and writes the database directly and builds no index: ``--apply`` may run before the new release starts,
-while it runs, or both. It never replaces a newer edition in the feed, so a second run changes only what the old release
-drew in between.
+Run ``step3 --apply`` BEFORE the new release starts: to the new release a book that is not in the feed is one whose first
+page was never drawn, and nobody but its maker and the site owner finds it. Until it has run, guests miss the public books
+from before, the sample among them. The old release does not know the feed: for its guests nothing changes. Run it once
+more after the new release has started, for what the old one drew in between.
+
+step3 reads and writes the database directly and builds no index, so it can run beside either release. It never replaces a
+newer edition in the feed, so a second run changes only what the old release drew in between.
 
 Run it only against the database you mean to change: the settings (``MONGODB_URL``, ``DB_NAME``) decide which.
 Logs carry the owner's user id only.
@@ -56,6 +62,7 @@ log = logging.getLogger(__name__)
 LOCK_ID = "step2"
 OLD_INDEX = "pdf_hash_1"
 _INDEX_NOT_FOUND = 27
+_UNTIL_THEN = "until it has run, the new release shows the books from before to nobody but their makers and the site owner"
 
 
 class Refused(Exception):
@@ -184,19 +191,26 @@ async def _in_the_way(database) -> dict[str, int]:
 
 async def _for_the_feed(database) -> list[tuple[str, str, datetime]]:
     """The books that are not in the feed with their newest edition whose page 1 is accepted: the book, that edition and
-    its time. Reads only."""
+    its time. For a book that is not in the feed at all, one whose page 1 was accepted once will do. Reads only."""
     editions, pages = database[Edition.Settings.name], database[EditionPage.Settings.name]
+
+    async def newest(those: list[dict], **page_1) -> Optional[dict]:
+        for edition in those:
+            if await pages.count_documents({"edition_id": str(edition["_id"]), "page_number": 1, **page_1}, limit=1):
+                return edition
+        return None
+
     found = []
     for book in await database[LibraryBook.Settings.name].find({}, {"feed_edition_id": 1}).to_list(None):
-        of_the_book = editions.find({"book_id": str(book["_id"])}, {"finished_at": 1, "created_at": 1})
-        for edition in await of_the_book.sort("_id", -1).to_list(None):
-            edition_id = str(edition["_id"])
-            if edition_id <= (book.get("feed_edition_id") or ""):
-                break  # it is in the feed with this one, or with a newer one
-            if await pages.count_documents({"edition_id": edition_id, "page_number": 1, "status": "accepted"}, limit=1):
-                at = edition.get("finished_at") or edition.get("created_at") or edition["_id"].generation_time
-                found.append((str(book["_id"]), edition_id, at))
-                break
+        of_the_book = editions.find({"book_id": str(book["_id"])}, {"finished_at": 1, "created_at": 1}).sort("_id", -1)
+        in_the_feed = book.get("feed_edition_id") or ""
+        newer = [edition for edition in await of_the_book.to_list(None) if str(edition["_id"]) > in_the_feed]
+        edition = await newest(newer, status="accepted")
+        if edition is None and not in_the_feed:
+            edition = await newest(newer, svg={"$nin": [None, ""]})  # only a page that was accepted once has a picture
+        if edition is not None:
+            at = edition.get("finished_at") or edition.get("created_at") or edition["_id"].generation_time
+            found.append((str(book["_id"]), str(edition["_id"]), at))
     return found
 
 
@@ -213,7 +227,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     step = commands.add_parser("step2", help="give the books that exist before accounts to the owner")
     step.add_argument("--apply", action="store_true", help="write the changes (without it nothing is written)")
-    step = commands.add_parser("step3", help="count what the new unique indexes cannot take, and fill the feed; run it before step2")
+    text = "count what the new unique indexes cannot take, and fill the feed; run it before step2, and with --apply BEFORE the new release starts"
+    step = commands.add_parser("step3", help=text, description=f"{text}: {_UNTIL_THEN}")
     step.add_argument("--apply", action="store_true", help="put the books in the feed (without it nothing is written)")
     args = parser.parse_args(argv)
     try:
@@ -229,6 +244,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"{key}: {value}")
     if not args.apply:
         print("dry run: nothing was written (add --apply to write)", file=sys.stderr)
+        if counts.get("books_put_in_feed"):
+            print(f"Run step3 --apply before the new release starts: {_UNTIL_THEN}.", file=sys.stderr)
     return 0
 
 

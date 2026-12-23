@@ -70,9 +70,12 @@ def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User], 
         "created_at": book.created_at.isoformat(),
         "is_sample": is_sample,
         "owner_handle": owner.handle if owner is not None else None,
-        "visibility": "private" if access.is_private(book) else "public",
+        # What the switch says. A book can be "public" here and be seen by nobody yet: then it is ``undrawn``.
+        "visibility": "private" if access.is_closed(book) else "public",
         # Why a book that its owner made public is private all the same. Only for the people who may edit the book.
         "hidden": book.hidden_at is not None and access.can_edit(book, viewer),
+        # Its first page was never drawn, so nobody but the people who may edit the book finds it, whatever the switch says.
+        "undrawn": access.is_undrawn(book),
         "mine": access.owns(book, viewer),
         "saved": saved,
         "can_edit": access.can_edit(book, viewer),

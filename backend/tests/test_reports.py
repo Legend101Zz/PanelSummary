@@ -145,10 +145,9 @@ def test_who_may_report_what(monkeypatch, tmp_path):
 
     async def scenario():
         people, books = await _library()
-        for_all = {"public", "never drawn"}
-        readable = {who: set(for_all) for who in people}
-        readable["maker"] |= {"private", "hidden", "private and hidden"}
-        readable["site owner"] |= {"private", "hidden", "private and hidden", "no owner"}
+        readable = {who: {"public"} for who in people}
+        readable["maker"] |= {"never drawn", "private", "hidden", "private and hidden"}
+        readable["site owner"] |= {"never drawn", "private", "hidden", "private and hidden", "no owner"}
         sent = Counter()
         for who, person in people.items():
             async with await _as(person) as api:
@@ -422,9 +421,10 @@ def test_nobody_can_hold_a_removal_open(monkeypatch, tmp_path, how):
 
             monkeypatch.setattr(deletion, "stop_jobs", then_made_public)
             flood = [asyncio.create_task(again_and_again(press)) for press in presses]
-            while told[200] < 40:
-                await asyncio.sleep(0.01)
             try:
+                async with asyncio.timeout(15):
+                    while told[200] < 40:
+                        await asyncio.sleep(0.01)
                 async with asyncio.timeout(15):  # a moment is enough
                     if how == "the account is deleted":
                         answer = await maker.post("/auth/delete", json={"handle": "writer"})

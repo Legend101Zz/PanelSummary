@@ -1,7 +1,9 @@
 """Which manga are in the feed, and since when; a place in it as text; and how the makers are mixed.
 
 A book is in the feed with one edition, the newest one whose page 1 was accepted: ``LibraryBook.feed_edition_id`` and
-``feed_at`` say which and since when. They say nothing about who may see the book there (``access.is_private``).
+``feed_at`` say which and since when. Until then others do not see the book at all, neither there nor anywhere else
+(``access.is_undrawn``). Whether they see it from then on is not said here: a private or a hidden book is in the feed too,
+and shown to nobody (``access.is_closed``).
 
 The two are written when page 1 of an edition is accepted (``enter_feed``) and, because that write can get lost, once
 more before the job of the run is over (``make_sure_of_the_feed``). ``python -m app.migrate step3 --apply`` writes them

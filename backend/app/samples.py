@@ -140,9 +140,9 @@ async def owns_installed_sample(user: User) -> bool:
 
 
 async def installed_state(sample_id: str) -> dict[str, Any]:
-    """Whether the sample is installed, the same answer for everyone. The ids are given only when the copy is
-    public (a copy with no owner is private, and so is a hidden one), so a guest is never told the id of a book it
-    cannot read."""
+    """Whether the sample is installed, the same answer for everyone. The ids are given only when everybody may read the
+    copy (``access.is_private``), so a guest is never told the id of a book it cannot read. That is so from the last write of
+    an install on, when all of the sample is there."""
     info = sample_info(sample_id)
     assert info is not None
     book = await _sample_copy(info)
@@ -159,7 +159,8 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
     ``{book_id, edition_id}``. No worker call, no spend. A copy that the site owner hid stays hidden. Raises
     ``RowGone`` when the book was removed meanwhile: its rows do not come back."""
     ids = await _install(sample_id, owner)
-    # Also when the sample was there: an install that stopped right before this line has not put it in the feed.
+    # With this others see it. Also when the sample was there: an install that stopped right before this line has not put it
+    # in the feed, and nor has one of a release from before the feed.
     await enter_feed(ids["book_id"], ids["edition_id"], utcnow())
     return ids
 

@@ -222,12 +222,15 @@ def test_a_hidden_book_that_is_removed_and_added_again_is_hidden(monkeypatch, tm
 
             theirs = await _upload(somebody)  # another person's copy of that PDF
             assert (theirs["visibility"], theirs["hidden"]) == ("public", False) and await _remembered(other) == []
+            await enter_feed(theirs["id"], await _edition(await LibraryBook.get(theirs["id"])), NOW)
             assert (await guest.get(f"/books/{theirs['id']}")).status_code == 200
 
             await _remove(maker, again["id"])  # a second time
             assert await _remembered(writer) == [HASH]
             again = await _upload(maker)
             assert again["hidden"] is True
+            await enter_feed(again["id"], await _edition(await LibraryBook.get(again["id"])), NOW)
+            assert (await guest.get(f"/books/{again['id']}")).status_code == 404
 
             await _hide(owner, again["id"], False)
             assert await _remembered(writer) == [] and (await guest.get(f"/books/{again['id']}")).status_code == 200

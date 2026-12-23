@@ -266,7 +266,7 @@ async def _execute(job: GenerationJob) -> None:
         except Exception as error:  # noqa: BLE001
             # Caught here and not at the end of a run below: this job was taken up again only for what was left to do.
             # Taken up without end, it would keep its person from another run, and the site owner's would close the free
-            # lane. ``python -m app.migrate step3 --apply`` puts the book in the feed later.
+            # lane. ``python -m app.migrate step3 --apply`` puts the book in the feed later: until then others do not see it.
             logger.warning("book %s is not in the feed with edition %s: %s", job.book_id, job.edition_id, type(error).__name__)
         await finish(job.id, *over)
         return

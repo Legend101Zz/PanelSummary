@@ -6,13 +6,15 @@ Built and tested here, enforced on routes in later tasks. Needs a MongoDB at $TE
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
 
 from helpers import api_client, make_user, run_scenario, sign_in
 from test_preflight import needs_mongo
+
+DRAWN = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
 
 def _status(call, *args) -> tuple[int, str]:
@@ -326,7 +328,8 @@ async def _people():
     return {"guest": None, "other": other, "writer": writer, "site_owner": site_owner}
 
 
-def _book(owner, visibility="public", *, pdf_hash=None, title="A book", created_at=None, **fields):
+def _book(owner, visibility="public", *, pdf_hash=None, title="A book", created_at=None, feed_at=DRAWN, **fields):
+    """``feed_at``: since when it has a first page; None: it never had one."""
     import uuid
 
     from app.documents import LibraryBook, utcnow
@@ -339,6 +342,7 @@ def _book(owner, visibility="public", *, pdf_hash=None, title="A book", created_
         owner_id=str(owner.id) if owner is not None else None,
         visibility=visibility,
         created_at=created_at or utcnow(),
+        feed_at=feed_at,
         **fields,
     )
 
@@ -346,7 +350,7 @@ def _book(owner, visibility="public", *, pdf_hash=None, title="A book", created_
 @needs_mongo
 def test_rules(monkeypatch, tmp_path):
     async def scenario():
-        from app.access import can_edit, can_read, can_see_source, can_start_run, is_private, owns
+        from app.access import can_edit, can_read, can_see_source, can_start_run, is_closed, is_private, is_undrawn, owns
         from app.documents import utcnow
 
         people = await _people()
@@ -355,8 +359,11 @@ def test_rules(monkeypatch, tmp_path):
             "private": _book(people["writer"], "private"),
             "no_owner": _book(None, "public"),  # a book with no owner is private to the site owner whatever its field says
             "hidden": _book(people["writer"], "public", hidden_at=utcnow()),  # and so is one that the site owner hid
+            "undrawn": _book(people["writer"], "public", feed_at=None),  # and one whose first page was never drawn
         }
-        assert [is_private(books[k]) for k in ("public", "private", "no_owner", "hidden")] == [False, True, True, True]
+        assert [kind for kind, book in books.items() if not is_private(book)] == ["public"]
+        assert [kind for kind, book in books.items() if not is_closed(book)] == ["public", "undrawn"]
+        assert [kind for kind, book in books.items() if is_undrawn(book)] == ["undrawn"]
 
         # (viewer, book) -> (read, edit, start a run)
         expected = {
@@ -366,7 +373,7 @@ def test_rules(monkeypatch, tmp_path):
             "site_owner": {"public": (True, True, False), "private": (True, True, False), "no_owner": (True, True, True)},
         }
         for per_book in expected.values():
-            per_book["hidden"] = per_book["private"]
+            per_book["hidden"] = per_book["undrawn"] = per_book["private"]
         for who, per_book in expected.items():
             for kind, (read, edit, run) in per_book.items():
                 user, book = people[who], books[kind]
@@ -532,6 +539,7 @@ def test_books_for(monkeypatch, tmp_path):
             "private": _book(people["writer"], "private", title="private", created_at=now - timedelta(minutes=2)),
             "no_owner": _book(None, "public", title="no_owner", created_at=now - timedelta(minutes=1)),
             "hidden": _book(people["writer"], "public", title="hidden", created_at=now, hidden_at=now),
+            "undrawn": _book(people["writer"], "public", title="undrawn", created_at=now + timedelta(minutes=1), feed_at=None),
             "new_public_other": _book(people["other"], "public", title="new_public_other", created_at=now),
         }
         for book in books.values():
@@ -540,14 +548,14 @@ def test_books_for(monkeypatch, tmp_path):
         async def titles(who, scope):
             return [b.title for b in await books_for(people[who], scope)]
 
-        # public: the same list for everyone: not private, not hidden, with an owner; newest first
+        # public: the same list for everyone: not private, not hidden, with an owner and a first page; newest first
         for who in ("guest", "other", "writer", "site_owner"):
             assert await titles(who, "public") == ["new_public_other", "old_public"], who
-        # mine: a guest sees the public list; a member sees their own (private and hidden ones too); the site owner also
+        # mine: a guest sees the public list; a member sees their own (all that others do not see too); the site owner also
         # the ownerless
         assert await titles("guest", "mine") == ["new_public_other", "old_public"]
         assert await titles("other", "mine") == ["new_public_other"]
-        assert await titles("writer", "mine") == ["hidden", "private", "old_public"]
+        assert await titles("writer", "mine") == ["undrawn", "hidden", "private", "old_public"]
         assert await titles("site_owner", "mine") == ["no_owner"]  # owns none of the others; the ownerless book is theirs
 
     run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
@@ -604,6 +612,11 @@ def test_book_view_for_each_viewer(monkeypatch, tmp_path):
             assert book_view(hidden, people[who], people["writer"])["hidden"] is told, who
             assert book_view(public, people[who], people["writer"])["hidden"] is False, who
             assert view(hidden, who)["visibility"] == "private", who
+        # "visibility" is what the switch says, also as long as nobody else sees the book: "undrawn" tells that
+        for switch in ("public", "private"):
+            for feed_at in (None, DRAWN):
+                said = book_view(_book(people["writer"], switch, feed_at=feed_at), people["writer"], people["writer"])
+                assert (said["visibility"], said["undrawn"]) == (switch, feed_at is None)
         # without a viewer (a route not yet changed) the viewer keys are those of a guest
         assert book_view(public, None, owners[public.owner_id])["can_edit"] is False
 
@@ -656,7 +669,7 @@ def test_a_row_written_without_a_visibility_counts_as_public(monkeypatch, tmp_pa
         people = await _people()
         row = {
             "title": "old row", "author": "", "original_filename": "", "pdf_hash": "o" * 64, "pdf_path": "/nonexistent.pdf",
-            "status": "parsed", "owner_id": str(people["writer"].id), "created_at": utcnow(), "updated_at": utcnow(),
+            "status": "parsed", "owner_id": str(people["writer"].id), "created_at": utcnow(), "updated_at": utcnow(), "feed_at": DRAWN,
         }  # no "visibility" field
         await LibraryBook.get_motor_collection().insert_one(row)
         stored = await LibraryBook.find_one(LibraryBook.pdf_hash == "o" * 64)

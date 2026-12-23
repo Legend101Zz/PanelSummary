@@ -110,7 +110,7 @@ def test_a_dry_run_takes_no_lock_and_ignores_one(monkeypatch, tmp_path):
 def test_apply_gives_every_book_to_the_owner_and_hides_all_but_the_sample(monkeypatch, tmp_path):
     async def scenario():
         from app import migrate
-        from app.access import is_private, is_site_owner, owns
+        from app.access import is_closed, is_site_owner, owns
         from app.documents import LibraryBook, User
 
         await _old_world()
@@ -130,7 +130,7 @@ def test_apply_gives_every_book_to_the_owner_and_hides_all_but_the_sample(monkey
         assert {title: book.owner_id for title, book in books.items()} == dict.fromkeys(books, str(user.id))
         assert all(isinstance(book.owner_id, str) for book in books.values())
         assert {title: book.visibility for title, book in books.items()} == {"sample": "public", "mine": "private", "another": "private"}
-        assert not is_private(books["sample"]) and is_private(books["mine"]) and is_private(books["another"])
+        assert not is_closed(books["sample"]) and is_closed(books["mine"]) and is_closed(books["another"])
         assert all(owns(book, user) for book in books.values())
         assert await _lock_rows() == []  # the lock is removed at the end
 
@@ -271,6 +271,10 @@ def test_the_owner_row_is_claimed_at_first_sign_in(monkeypatch, tmp_path):
         books = await LibraryBook.find_all().to_list()
         assert len(books) == 3 and all(owns(book, signed_in) for book in books)
         assert len(await books_for(signed_in, "mine")) == 3
+        assert await books_for(None, "public") == []  # step2 puts nothing in the feed: that is for step3
+        for book in books:  # each of them has its manga
+            await _add_edition(LibraryBook.get_motor_collection().database, book.id, 1, 5, ["accepted"])
+        assert (await migrate.step3(apply=True))["books_put_in_feed"] == 3
         assert [book.title for book in await books_for(None, "public")] == ["sample"]  # a guest sees the sample only
 
     _run(monkeypatch, tmp_path, scenario)
@@ -451,11 +455,17 @@ def test_step3_counts_what_the_new_indexes_cannot_take(monkeypatch, tmp_path, ca
         assert migrate.main(["step3"]) == 0
         said = capsys.readouterr()
         assert said.out.strip().splitlines() == [*nothing, "books_put_in_feed: 1"] and "nothing was written" in said.err
+        assert "before the new release starts" in said.err
         assert database["library_books"].count_documents({"feed_edition_id": {"$ne": None}}) == 0
         assert migrate.main(["step3", "--apply"]) == 0
         said = capsys.readouterr()
         assert said.out.strip().splitlines() == [*nothing, "books_put_in_feed: 1"] and "nothing was written" not in said.err
         assert database["library_books"].find_one({"_id": manga})["feed_edition_id"] == str(drawn)
+        assert migrate.main(["step3"]) == 0
+        assert "before the new release starts" not in capsys.readouterr().err  # nothing is left to do
+        with pytest.raises(SystemExit):
+            migrate.main(["step3", "--help"])
+        assert "BEFORE the new release starts" in " ".join(capsys.readouterr().out.split())
     finally:
         client.drop_database(name)
         client.close()
@@ -589,6 +599,41 @@ def test_step3_writes_nothing_while_one_of_the_two_counts_is_not_zero(monkeypatc
         with pytest.raises(migrate.Refused, match=f"{in_the_way}: 1"):
             await migrate.step3(apply=True)
         assert await _all_rows(database) == before
+
+    _on_its_own(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_step3_finds_a_first_page_that_was_there_once(monkeypatch, tmp_path):
+    """Others saw the book, and go on seeing it: its page 1 was being drawn again when the release came, or that failed. Its
+    picture stays on the page (``generate.any_page_drawn``)."""
+
+    async def scenario(database):
+        from app import migrate
+
+        async def once(book, made: int, status: str) -> str:
+            edition_id = await _add_edition(database, book, made, made + 1, [status])
+            await database["edition_pages"].update_one({"edition_id": edition_id}, {"$set": {"svg": "<svg/>"}})
+            return edition_id
+
+        want = {}
+        for n, status in enumerate(("pending", "drawing", "failed")):
+            book = await _add_book(database, status)
+            await once(book, 10 * n, status)
+            want[status] = (await once(book, 10 * n + 5, status), _at(10 * n + 6))
+        mixed = await _add_book(database, "one that is there now is better")
+        want["one that is there now is better"] = (await _add_edition(database, mixed, 1, 2, ["accepted"]), _at(2))
+        newer = await once(mixed, 5, "failed")
+        never = await _add_book(database, "never")
+        await _add_edition(database, never, 1, 2, ["failed", "accepted"])
+        await database["edition_pages"].update_many({"svg": None}, {"$set": {"svg": None}})
+
+        assert (await migrate.step3())["books_put_in_feed"] == 4 == (await migrate.step3(apply=True))["books_put_in_feed"]
+        rows = await database["library_books"].find({"feed_at": {"$exists": True}}).to_list(None)
+        assert {row["title"]: (row["feed_edition_id"], row["feed_at"]) for row in rows} == want
+        assert (await migrate.step3(apply=True))["books_put_in_feed"] == 0
+        await database["edition_pages"].update_one({"edition_id": newer}, {"$set": {"status": "accepted"}})
+        assert (await migrate.step3(apply=True))["books_put_in_feed"] == 1
 
     _on_its_own(monkeypatch, tmp_path, scenario)
 

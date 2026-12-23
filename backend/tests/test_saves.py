@@ -125,7 +125,7 @@ async def _library() -> tuple[dict, dict]:
     people = {"guest": None, "member": await _maker("reader"), "maker": maker, "site owner": await make_user("owner")}
     books = {
         "public": await _manga(maker, title="public"),
-        "never drawn": await _insert_book(maker, title="never drawn"),
+        "never drawn": await _insert_book(maker, title="never drawn", feed_at=None),
         "private": await _manga(maker, visibility="private", title="private"),
         "hidden": await _manga(maker, hidden_at=NOW, title="hidden"),
         "private and hidden": await _manga(maker, visibility="private", hidden_at=NOW, title="private and hidden"),
@@ -141,8 +141,8 @@ async def _library() -> tuple[dict, dict]:
 def test_who_may_save_what(monkeypatch, tmp_path):
     async def scenario():
         people, books = await _library()
-        for_all = {"public", "never drawn"}
-        ones_own = {"maker": {*for_all, "private", "hidden", "private and hidden"}, "site owner": {"no owner"}}
+        for_all = {"public"}
+        ones_own = {"maker": {*for_all, "never drawn", "private", "hidden", "private and hidden"}, "site owner": {"no owner"}}
         for who, person in people.items():
             async with await _as(person) as api:
                 for kind, book in books.items():
@@ -180,7 +180,7 @@ def test_taking_a_save_away_says_nothing_of_the_book(monkeypatch, tmp_path):
 
 
 @needs_mongo
-@pytest.mark.parametrize("now", [{"visibility": "private"}, {"hidden_at": NOW}, {"owner_id": None}])
+@pytest.mark.parametrize("now", [{"visibility": "private"}, {"hidden_at": NOW}, {"owner_id": None}, {"feed_at": None}])
 def test_ones_own_save_can_always_be_taken_away(monkeypatch, tmp_path, now):
     async def scenario():
         reader, other = await _maker("reader"), await _maker("other")
@@ -247,11 +247,12 @@ def test_a_saved_book_that_is_closed_leaves_the_shelf_without_a_word(monkeypatch
             await _save(api, goes)
             assert await _shelf(api) == ["goes", "stays"]
             private, hidden = {"visibility": "private"}, {"hidden_at": NOW}
-            for fields in (private, hidden, {**private, **hidden}, {"owner_id": None}, {"owner_id": str(ObjectId())}):
+            closed = (private, hidden, {**private, **hidden}, {"owner_id": None}, {"owner_id": str(ObjectId())}, {"feed_at": None})
+            for fields in closed:
                 await _set(goes, **fields)
                 now = await api.get("/books", params={"scope": "saved"})
                 assert (now.text, now.headers) == (without.text, without.headers), fields
-                await _set(goes, visibility="public", hidden_at=None, owner_id=str(maker.id))
+                await _set(goes, visibility="public", hidden_at=None, owner_id=str(maker.id), feed_at=goes.feed_at)
                 assert await _shelf(api) == ["goes", "stays"], fields  # it comes back, in its place
         async with await _as(maker) as api:
             assert (await api.post(f"/books/{goes.id}/remove")).json() == {"ok": True}
