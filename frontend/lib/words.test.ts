@@ -3,7 +3,7 @@ import { STAND_INS_NOTE, STAND_INS_TITLE, aboutHeading, kickerParts, madeByLine,
 import { detailText } from "./api";
 import { CONTINUE_CHOOSE, CONTINUE_CHOOSE_DONE, CONTINUE_CHOOSE_LEGEND, CONTINUE_LEAD, CONTINUE_TITLE, PARTS_NOTE, PARTS_TITLE, continueLabel, partLabel, partStatusWord } from "./words";
 import { DRAWING_AGAIN, DRAWING_STARTING, UNKNOWN_PAGE_REASON, stoppedLine, stoppedNote, bookFacts, failedStageLine, moneyRange, plainReason, readableReason, providerStopLines, scopeLabel, stageLine, readButton } from "./words";
-import { FALLBACK_LIMITS, limitItems, limitsSentence, limitsSettingsLine, notPdfText, readSummary, sampleLandingSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
+import { FALLBACK_LIMITS, freeBlockWords, limitItems, limitsSentence, limitsSettingsLine, notPdfText, readSummary, sampleLandingSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
 
 describe("words", () => {
   it("maps a token limit to a plain sentence", () => {
@@ -376,11 +376,11 @@ describe("words for a hosted site", () => {
     expect(ACCOUNT.deleteTitle).toBe("Delete your account?");
     expect(ACCOUNT.deleteBody).toEqual([
       "This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.",
-      "Books that MiniMax, the AI service, may have read, because you pressed Generate for them, stay with us, private ones too: the PDF, its text, the reading notes, the plans and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
+      "When you press Generate for a book, MiniMax, the AI service, reads it and makes reading notes. Books with reading notes stay with us, private ones too: the PDF, its text, the notes, the plans and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
       "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
     ]);
     expect(ACCOUNT.deleteUnclear).toBe("We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.");
-    expect(ACCOUNT.deleteSignedOut).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your account opens, it was not deleted.");
+    expect(ACCOUNT.deleteSignedOut).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.");
     expect(ACCOUNT.deleted).toBe("Your account was deleted.");
     expect(ACCOUNT.deleteField("sample")).toBe("Type @sample to confirm");
     expect(ACCOUNT.deleteCancel).toBe("Cancel");
@@ -467,8 +467,8 @@ describe("removing one book", () => {
     const { PRIVACY_SECTIONS, PRIVACY_UPDATED } = await import("./words");
     const section = PRIVACY_SECTIONS.find((s) => s.id === "delete")!;
     const text = section.paragraphs.map((p) => p.join(""));
-    const read = text.findIndex((p) => p.startsWith("Books that MiniMax has already read stay"));
-    expect(text[read + 1]).toBe("You can also remove one book, from its page. The same happens to it: if MiniMax has already read it, it stays with no owner; if not, it is deleted.");
+    const read = text.findIndex((p) => p.startsWith("Books that MiniMax has read and made reading notes for stay"));
+    expect(text[read + 1]).toBe("You can also remove one book, from its page. The same happens to it: if MiniMax has read it and made reading notes for it, it stays with no owner; if not, it is deleted.");
     expect(text[text.length - 1].startsWith("Backups made before that")).toBe(true);
     expect(PRIVACY_UPDATED).toBe("Last updated 23 December 2026.");
   });
@@ -489,5 +489,18 @@ describe("the stop of a free run never reads as a stop of MiniMax", () => {
   });
   it("a refusal of ours that the page does not know yet is not blamed on MiniMax either", () => {
     expect(all("FREE_SOMETHING_NEW")).not.toMatch(/MiniMax/);
+  });
+});
+
+describe("freeBlockWords", () => {
+  const b = (code: string, message: string | null = null) => ({ code, message, times: null }) as Parameters<typeof freeBlockWords>[0];
+  it("the day's budget: `for now` when the pages come back on the reader's own today, else `for today`", () => {
+    expect(freeBlockWords(b("FREE_DAY_BUDGET"), { when: "today at 4:00 pm" })).toMatchObject({ title: "Free pages are used up for now.", more: ["They come back today at 4:00 pm."] });
+    expect(freeBlockWords(b("FREE_DAY_BUDGET"), { when: "tomorrow at 5:30 am" }).title).toBe("Free pages are used up for today.");
+    expect(freeBlockWords(b("FREE_DAY_BUDGET")).title).toBe("Free pages are used up for today.");
+  });
+  it("a code that the page does not know has the server's sentence, or a general one", () => {
+    expect(freeBlockWords(b("FREE_LATER_RULE", "New free manga start again on Monday."))).toEqual({ title: "New free manga start again on Monday.", more: [], soft: [] });
+    for (const none of [null, "", "  "]) expect(freeBlockWords(b("FREE_LATER_RULE", none)).title).toBe("This manga can't be drawn right now.");
   });
 });

@@ -5,8 +5,8 @@ import type { CSSProperties, FocusEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFirstPage } from "@/components/CoverArt";
 import { useMedia } from "@/lib/hooks";
-import { Badge, CheckIcon, CloseIcon, LockIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
-import { authorLine, surname, finishedShort, inkedFraction, pageOneKey, pageOneWanted, spineColour, spineLabel, spineState, spineTitleFit, spineWidth, spineWord, type ShelfBook, type SpineState } from "./spine";
+import { Badge, CheckIcon, ClockIcon, CloseIcon, LockIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
+import { authorLine, surname, finishedShort, inkedFraction, pageOneKey, pageOneWanted, spineColour, spineLabel, spineState, spineTitleFit, spineWidth, spineWord, waitsInLine, type ShelfBook, type SpineState } from "./spine";
 import styles from "./volume.module.css";
 
 // the author helpers live in spine.ts (spineLabel needs them, and spine.ts cannot import this file); the pages import them from here
@@ -179,7 +179,9 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
   // a thin spine sets it a little smaller (never under 14 px) before it cuts it. The size goes in a custom property that the stylesheet
   // reads from 821 px up only: a phone's first paint (before useMedia has answered) is the phone's own 14 px
   const title = spineTitleFit(book, phone, !!author);
-  const Tip = TIP_ICON[state];
+  // it waits for its turn: the tip says so, and nothing says that it is being drawn
+  const waits = waitsInLine(book);
+  const Tip = waits ? ClockIcon : TIP_ICON[state];
   const { tipRef, keepIn, keepInOnFocus } = useTipInside();
   const style = {
     "--w": `${spineWidth(book, false)}px`,
@@ -207,7 +209,7 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
       <span ref={tipRef} className={styles.tip} aria-hidden="true">
         <Badge icon={<Tip size={16} />}>{spineWord(book)}</Badge>
       </span>
-      {state === "drawing" ? (
+      {state === "drawing" && !waits ? (
         <span aria-hidden="true" className={styles.fwoosh}>
           FWOOSH
         </span>

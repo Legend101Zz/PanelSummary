@@ -67,13 +67,14 @@ const W = {
   handleLength: "A handle has 3 to 20 characters: letters a to z, numbers and _.",
   handleTitle: "This is your handle",
   signInToMake: "Sign in to make your own manga.",
-  soon: "Making your own manga opens soon.",
+  // what a person who cannot make manga reads while the server says making is the site owner's (MAKING=owner, the fixture's stack)
+  soon: "Making new manga is closed right now.",
   deleteButton: "Delete account…",
   ownerCantDelete: "The owner account can't be deleted here.",
   deleteTitle: "Delete your account?",
   deleteBody: [
     "This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.",
-    "Books that MiniMax, the AI service, may have read, because you pressed Generate for them, stay with us, private ones too: the PDF, its text, the reading notes, the plans and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
+    "When you press Generate for a book, MiniMax, the AI service, reads it and makes reading notes. Books with reading notes stay with us, private ones too: the PDF, its text, the notes, the plans and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
     "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
   ],
   deleteConfirm: "Delete my account",
@@ -241,9 +242,15 @@ async function checkShortPhone(page, dlg, t) {
   const size = await dlg.evaluate((d) => ({ sh: d.scrollHeight, ch: d.clientHeight, oy: getComputedStyle(d).overflowY, sw: d.scrollWidth, cw: d.clientWidth }));
   check((size.sh <= size.ch || size.oy === "auto") && size.sw <= size.cw, t(`at 390x700 the dialog fits or scrolls up and down, never sideways (${size.sh} in ${size.ch}, ${size.oy})`));
   await dlg.evaluate((d) => (d.scrollTop = 0));
+  // the lower edge is shaded while there is more below it, and plain at the end (read right of the text, where nothing stands)
+  const edge = () => page.screenshot({ clip: { x: 378, y: 692, width: 5, height: 3 } });
+  const atTop = await edge();
   await page.mouse.move(195, 400);
   await page.mouse.wheel(0, 2000);
   await page.waitForTimeout(250);
+  const atEnd = await edge();
+  const plain = await page.screenshot({ clip: { x: 378, y: 350, width: 5, height: 3 } });
+  check(size.sh <= size.ch || (!atTop.equals(plain) && atEnd.equals(plain)), t("at 390x700 a shade on the lower edge shows that the dialog scrolls, and it is gone at the end"));
   const low = [dlg.getByRole("textbox"), dlg.getByRole("button", { name: "Cancel" }), dlg.getByRole("button", { name: W.deleteConfirm })];
   const scrolled = await Promise.all(low.map((l) => l.evaluate(reachable)));
   check(scrolled.every(Boolean), t(`at 390x700, scrolled to the end, the field, Cancel and "${W.deleteConfirm}" are on screen and uncovered (${scrolled.join(", ")})`));

@@ -9,14 +9,21 @@
 //             closed; while the server is asked the field is read-only and Close is off, and neither loses focus; after a deletion the
 //             shelf says once that the account was deleted
 //   switch    Keep private and "New manga are public" when the answer is lost or a 504: the server is asked again, and the switch shows what
-//             it says; when that fails too the line says so, and nothing on the page moves
+//             it says; when that fails too the line says so. Nothing on the page moves, but for that last line under Keep private: no
+//             room is held for it, and the page may grow by one line
 //   account   the display name and the handle, the same way
 //   remove    another account signs in while the dialog is open: a second dialog says the same as the first, and the page loads its book
 //             again when the dialog is closed; when nobody knew who was signed in as the page opened, that is asked before anything is sent
 //   gone      a book that was removed in another tab: the book page while the PDF is read and while pages are drawn, and the upload page
-//   upload    an answer that is lost, a 500, a 503 with the server's own reason, the two 429s (only one can be tried again) and a 401 (Sign in)
+//   upload    an answer that is lost, a 500, a 503 with the server's own reason, the two 429s (only one can be tried again), a 403 (making is
+//             closed: none of these three asks for another PDF) and a 401 (Sign in)
 //   offline   GET /auth/me keeps failing: the shelf and Settings, Account show the offline line and Try again, and go on by themselves
-//   members   the site owner on a member's book: the switch while it is public, only a line while it is private
+//   members   the site owner on a member's book: the switch while it is public, only a line while it is private; "Stop drawing" while it
+//             waits or is drawn (also while making is closed), and no other control over the run
+//   making    making is open (the script lays a member's or a guest's answers over the fixture's own, which are MAKING=owner): a guest's Make
+//             button and sign-in; a member's upload page before a PDF is chosen, with free pages and without; Settings, Model and key; the
+//             shelf with a manga in line and a stopped one, and a Resume drawing that is refused; the reader's page of a manga that waits or stopped;
+//             the landing page
 // Per screen: no sideways scroll, targets of 44 px, texts of 16 px (sentences) and 14 px (labels), at most one orange control in the page.
 //
 // Every request that is not a GET or a HEAD is answered by the script in the browser, or aborted; one that no case expects fails the run.
@@ -49,7 +56,7 @@ const W = {
   deleteButton: "Delete account…",
   deleteTitle: "Delete your account?",
   deleteConfirm: "Delete my account",
-  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your account opens, it was not deleted.",
+  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.",
   deleted: "Your account was deleted.",
   saveFailed: "Saving did not work. Try again.",
   saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
@@ -65,6 +72,13 @@ const W = {
   noRoom: "PanelSummary has no room for new books right now. Try again later.",
   stillOpen: "Your other PDF is still being added. Try again when that is done.",
   dayLimit: "You can add 5 books a day. Try again tomorrow.",
+  ownerMakes: "Making manga is only open to the site owner right now.",
+  signInOpen: ["Sign in to make your own manga", "Sign in to keep your own shelf and make your own manga. You get 10 free manga pages."],
+  sent: "Nothing goes to anyone else until you press Generate. Then the text of your PDF and pictures of its drawn pages go to MiniMax, an AI service.",
+  kept: "If you remove a book after MiniMax has made reading notes from it, we keep it without your account on it. Nobody can open it on the site.",
+  usedUp: "You used your 10 free pages, so a new book can't be drawn.",
+  lede: "Give us a PDF and we draw it as a black-and-white manga.",
+  closed: "Making new manga is closed right now.",
 };
 
 const browser = await launchChrome();
@@ -129,7 +143,7 @@ const orange = (page, scope = "main") =>
   page.locator(`${scope} :is(a,button,label)`).evaluateAll((els) => els.filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && getComputedStyle(e).backgroundColor === "rgb(242, 107, 29)").map((e) => e.textContent.trim()));
 /** A finished state: the sizes, one orange control at most, a picture. */
 async function look(page, tag, name, scope = "main") {
-  const sizes = await lookChecks(page, scope, tag, { labelLines: '[class*="kicker"], [data-vol]' });
+  const sizes = await lookChecks(page, scope, tag, { labelLines: '[class*="kicker"], [data-vol], [class*="_cap__"]' });
   // the drop zone's own input is one pixel on purpose: the label around it is the target, and it is measured
   checkAll(sizes.map(([cond, msg]) => [cond || /\(too small: INPUT 1x1\)$/.test(msg), msg]));
   const o = await orange(page, scope);
@@ -137,6 +151,35 @@ async function look(page, tag, name, scope = "main") {
   await shot(page, name);
 }
 const guestMe = (b) => ({ ...b, user: null, can_make: false, can_delete: false });
+
+/** The end of the day of the free pages: the next 00:00 UTC. */
+const DAY_ENDS = new Date((Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000).toISOString();
+/** A member who may make manga, with `left` of their 10 free pages. */
+const memberMe = (left) => (b) => ({
+  ...b, can_make: true, making: "open", signup: "open", can_delete: true, user: { ...b.user, name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" },
+  free: { limit: 10, used: 10 - left, left, goes_on_left: 5, resets_at: DAY_ENDS },
+});
+const yes = { can_start: true, code: null, message: null, resets_at: null };
+const no = (code, message, resets_at = null) => ({ can_start: false, code, message, resets_at });
+const PAGES_OUT = no("FREE_PAGES_OUT", "You used your 10 free pages.");
+/** The fixture's drawn manga as a free run in another state: pages 5 and on were not drawn yet (`none`: nothing is planned yet). */
+const asRun = (status, { queue = null, stop = null, go_on = null, none = false } = {}) => (e) => {
+  // the list of a book's editions has the numbers only, one edition has its pages too
+  const total = none ? 0 : (e.pages?.length ?? e.page_total);
+  const pages = e.pages && { pages: e.pages.slice(0, total).map((p, i) => ({ ...p, status: i < 4 ? "accepted" : "pending", error: null })) };
+  return {
+    ...e, status, lane: "free", queue, go_on, ...pages, page_total: total, pages_accepted: Math.min(4, total), pages_failed: 0, has_plan: !none, error: null, finished_at: null, failed_stage: stop ? "drawing" : null,
+    provider_stop: stop ? { code: stop, at: e.created_at, stage: "drawing", page: 5, resets_at: go_on?.resets_at ?? null } : null,
+  };
+};
+/** The person's own shelf, with the drawn book in the state of `e` (as the shelf's answer has it: no lane and no place in the line). */
+const shelfWith = (e) => (books) =>
+  books.map((b) => ({
+    ...b, mine: true, can_edit: true, can_make: true, owner_handle: "sample",
+    latest_edition: b.id === HAPPY ? { ...b.latest_edition, ...e } : b.latest_edition,
+  }));
+const inShelf = (status, over = {}) => ({ status, page_total: 10, pages_accepted: 4, pages_failed: 0, provider_stop: null, go_on: null, ...over });
+const buttons = (scope) => scope.locator("a[href], button").evaluateAll((els) => els.filter((e) => e.getClientRects().length).map((e) => (e.getAttribute("aria-label") ?? e.textContent ?? "").replace(/\s+/g, " ").trim()));
 
 const cases = {
   async delete(view) {
@@ -211,14 +254,16 @@ const cases = {
     const keep = page.locator("[data-keep-private]");
     const sw = page.getByRole("switch", { name: "Keep private" });
     const line = keep.locator("p");
-    const height = () => page.evaluate(() => [document.querySelector("[data-keep-private]").getBoundingClientRect().height, document.documentElement.scrollHeight].map(Math.round).join("/"));
+    const heights = () => page.evaluate(() => [document.querySelector("[data-keep-private]").getBoundingClientRect().height, document.documentElement.scrollHeight].map(Math.round));
+    const height = async () => (await heights()).join("/");
     const state = async () => `${await sw.isChecked()} ${await text(line)}`;
     const press = async () => {
       await sw.click({ force: true });
       await page.waitForTimeout(900);
     };
     await go(page, `/books/${HAPPY}`);
-    const before = await height();
+    const first = await heights();
+    const before = first.join("/");
     // saved, but the answer was lost: the book is private now
     answers[get] = (b) => ({ ...b, visibility: "private" });
     await press();
@@ -237,7 +282,9 @@ const cases = {
     answers[get] = lost;
     await press();
     check((await text(line)) === W.saveUnclear && (await keep.getByRole("alert").count()) === 1, t(`the second look fails too: ${W.saveUnclear} (is ${await text(line)})`));
-    check((await height()) === before, t(`nothing moved for the longer line (${before} to ${await height()})`));
+    // no room is held for this line (every private book would show it empty): the block and the page may grow by one line of 16 px text, no more
+    const grown = (await heights()).map((now, i) => now - first[i]);
+    check(grown.every((px) => px >= 0 && px <= 24), t(`the longer line adds one line at most (the block ${grown[0]} px, the page ${grown[1]} px, of ${before})`));
     await keep.scrollIntoViewIfNeeded();
     await look(page, t("the book page, not known"), `switch-unclear-${w}-${theme}`);
     check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
@@ -426,9 +473,10 @@ const cases = {
       for (const [name, answer, said, not] of [
         ["lost", lost, ["reach", W.mayBeThere], [W.signInFirst]],
         ["500", [500, { detail: "" }], ["The server answered 500.", W.mayBeThere], ["We couldn’t add this PDF", W.signInFirst]],
-        ["503", [503, { detail: W.noRoom }], [W.noRoom], [W.mayBeThere]],
-        ["429-open", [429, { detail: W.stillOpen }], [W.stillOpen, "Choose another PDF"], [W.mayBeThere]],
-        ["429-day", [429, { detail: W.dayLimit }], [W.dayLimit, "Choose another PDF"], [W.mayBeThere]],
+        ["503", [503, { detail: W.noRoom }], [W.noRoom, "Choose a PDF"], [W.mayBeThere, "another PDF"]],
+        ["429-open", [429, { detail: W.stillOpen }], [W.stillOpen, "Choose a PDF"], [W.mayBeThere, "another PDF"]],
+        ["429-day", [429, { detail: W.dayLimit }], [W.dayLimit, "Choose a PDF"], [W.mayBeThere, "another PDF"]],
+        ["403", [403, { detail: W.ownerMakes }], [W.ownerMakes, "Choose a PDF"], [W.mayBeThere, "another PDF"]],
         ["401", [401, { detail: W.signInFirst }], [W.signInFirst], [W.mayBeThere]],
       ]) {
         const answers = { "POST /upload": answer };
@@ -442,7 +490,7 @@ const cases = {
         if (path === "/upload") await look(page, t(`${path}, ${name}`), `upload-${name}-${w}-${theme}`);
         else await shot(page, `welcome-${name}-${w}-${theme}`);
         if (name.startsWith("429")) {
-          // the day's limit: only another PDF tomorrow. The other PDF still on its way: the same file goes again with one press.
+          // the day's limit: nothing more today. The other PDF still on its way: the same file goes again with one press.
           const again = page.locator("main [data-zone=error]").getByRole("button", { name: "Try again", exact: true });
           check((await again.count()) === (name === "429-open" ? 1 : 0), t(`${path}, ${name}: "Try again" is ${name === "429-open" ? "there" : "not there"}`));
           if (await again.count()) {
@@ -538,6 +586,238 @@ const cases = {
     await look(page, t("a member's private book"), `members-book-private-${w}-${theme}`);
     check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
     await ctx.close();
+
+    // the run of a member: the site owner reads that it waits or is drawn, and may stop it. Nothing else over it is there
+    for (const [name, run, state, says] of [
+      ["waits", asRun("queued", { queue: { ahead: 2, closed: false }, none: true }), "queued", ["In line: 2 books ahead of it.", "Its place is kept."]],
+      ["waits-closed", asRun("drawing", { queue: { ahead: 0, closed: true } }), "queued", [W.closed, "Its place is kept."]],
+      ["drawn", asRun("drawing"), "drawing", ["Drawing now"]],
+    ]) {
+      const stop = `POST /editions/${EDITION}/cancel`;
+      const a = { [get]: theirs("public"), [`GET /books/${HAPPY}/editions`]: (list) => list.map(run), [`GET /editions/${EDITION}`]: run, [stop]: [409, { detail: "This manga is not being drawn." }, 700] };
+      const s = await open("owner", view, a);
+      await go(s.page, `/books/${HAPPY}`);
+      const main = s.page.locator("main");
+      const said = (await text(main)) ?? "";
+      check((await main.getAttribute("data-state")) === state && says.every((x) => said.includes(x)) && !/of yours|Yours is|Your place/.test(said), t(`${name}: the page says ${JSON.stringify(says)}, about the book`));
+      if (state === "queued") check(!/Drawing now/.test(said), t(`${name}: nothing says that it is being drawn`));
+      const making = (await buttons(main)).filter((x) => /Generate|Draw the pages|Resume|Retry|Draw this page|Continue with|Stop/.test(x));
+      check(making.join() === "Stop drawing", t(`${name}: "Stop drawing" is the one control over the run (${making.join(", ")})`));
+      await look(s.page, t(`a member's book, ${name}`), `members-book-${name}-${w}-${theme}`);
+      if (name === "drawn") {
+        const top = () => s.page.evaluate(() => [...document.querySelectorAll("main a[href*='/read?']")].map((e) => Math.round(e.getBoundingClientRect().top))[0]);
+        const at = await top();
+        await s.page.getByRole("button", { name: "Stop drawing" }).click();
+        await s.page.waitForTimeout(250);
+        check((await buttons(main)).includes("Stopping") && (await top()) === at, t("pressed: it says Stopping, and the read button does not move"));
+        await s.page.waitForTimeout(1300);
+        const alert = await text(main.getByRole("alert"));
+        check(!!alert && (await top()) === at, t(`refused: the reason comes under the read button, which does not move (${JSON.stringify(alert)}, ${at} to ${await top()})`));
+        check(s.count(stop) === 1, t("pressed once: one request to stop"));
+      }
+      check(s.errors.length === 0, t(`${name}: no console errors${errorBlock(s.errors)}`));
+      await s.ctx.close();
+    }
+  },
+
+  async making(view) {
+    const [w, h, theme] = view;
+    const t = (what) => `making ${w}x${h} ${theme}: ${what}`;
+    const phone = w <= 820;
+    /** Opens a page, looks at it, and gives its words. */
+    const visit = async (who, path, answers, name, { scope = "main", ready = "main", then } = {}) => {
+      const o = await open(who, view, answers);
+      await go(o.page, path, ready);
+      await o.page.waitForTimeout(500);
+      const said = (await text(o.page.locator(scope).first())) ?? "";
+      if (name) await look(o.page, t(name), `making-${name}-${w}-${theme}`, scope);
+      if (then) await then(o, said);
+      check(o.errors.length === 0, t(`${name ?? path}: no console errors${errorBlock(o.errors)}`));
+      await o.ctx.close();
+      return said;
+    };
+
+    // ---- a guest: Make your own manga, and what the sign-in dialog says
+    const openToAll = { "GET /auth/me": (b) => ({ ...guestMe(b), making: "open", signup: "open", google: true }) };
+    await visit("guest", "/", openToAll, "guest-shelf", {
+      then: async ({ page }) => {
+        const make = page.locator(phone ? 'nav[aria-label="Tabs"] a[href="/upload"]' : 'aside a[href="/upload"]');
+        check((await make.count()) === 1 && (await make.isVisible()), t(`a guest has "Make your own manga" (${phone ? "tab bar" : "rail"})`));
+        await make.click();
+        const dlg = page.getByRole("dialog", { name: "Sign in" });
+        check(await dlg.waitFor({ timeout: 15000 }).then(() => true, () => false), t("pressed: /upload asks to sign in"));
+        await page.waitForTimeout(500);
+        const words = (await text(dlg)) ?? "";
+        check(new URL(page.url()).pathname === "/upload" && W.signInOpen.every((x) => words.includes(x)), t(`the dialog says ${JSON.stringify(W.signInOpen)} (${JSON.stringify(words)})`));
+        check(!/\b(save|share)\b/i.test(words), t("the dialog names neither Save nor Share"));
+        const href = (await dlg.locator('a[href*="/auth/google/start"]').getAttribute("href")) ?? "";
+        check(new URL(href).searchParams.get("next") === "/upload", t(`Google comes back to /upload (${href.replace(API, "")})`));
+        await look(page, t("guest-sign-in"), `making-guest-sign-in-${w}-${theme}`, "[role=dialog]");
+      },
+    });
+    // while making is closed (the fixture's own answer) the guest has no Make, and the two tabs stand where they stood while we asked
+    await visit("guest", "/", {}, null, {
+      then: async ({ page }) => {
+        check((await page.locator('a[href="/upload"]').count()) === 0, t("making is closed: no Make for a guest"));
+        if (phone) check((await page.locator('nav[aria-label="Tabs"] > *').evaluateAll((e) => e.filter((x) => x.getClientRects().length).length)) === 3, t("making is closed: the tab bar keeps its three columns"));
+      },
+    });
+
+    // ---- a member's upload page before a PDF is chosen
+    for (const [name, left] of [["upload", 6], ["upload-used-up", 0]]) {
+      await visit("member", "/upload", { "GET /auth/me": memberMe(left) }, name, {
+        ready: "input[type=file]",
+        then: async ({ page }, said) => {
+          check(said.includes(W.sent) && said.includes(W.kept) && (await page.locator('main a[href="/privacy"]').count()) === 1, t(`${name}: what is sent, what is kept, and the Privacy page`));
+          check(said.includes(W.usedUp) === (left === 0) && said.includes(W.lede) === (left > 0), t(`${name}: ${left ? "the promise to draw it" : "no page is left, and no promise to draw it"}`));
+          check(!/\bcosts?\b/i.test(said), t(`${name}: no cost is named`));
+          check((await page.locator("input[type=file]").count()) === 1, t(`${name}: a book can be added`));
+        },
+      });
+    }
+    // the numbers come after the page: nothing on it moves when they say that no page is left
+    {
+      let send;
+      const held = new Promise((r) => (send = r));
+      const o = await open("member", view, {});
+      let asked = 0;
+      await o.ctx.route(`${API}/auth/me`, async (route) => {
+        const res = await route.fetch();
+        if (++asked > 1) await held;
+        return route.fulfill({ response: res, json: memberMe(0)(await res.json()) }).catch(() => undefined);
+      });
+      await go(o.page, "/upload", "input[type=file]");
+      const at = () => o.page.evaluate(() => [...document.querySelectorAll("main h1, main [data-zone], main section, main a[href='/privacy']")].map((e) => Math.round(e.getBoundingClientRect().top)).join(","));
+      const [before, saidBefore] = [await at(), (await text(o.page.locator("main"))) ?? ""];
+      check(asked > 1 && !/free page/.test(saidBefore), t("upload: while the numbers are not known nothing is said about them"));
+      send();
+      await o.page.waitForTimeout(700);
+      check(((await text(o.page.locator("main"))) ?? "").includes(W.usedUp) && (await at()) === before, t(`upload: the numbers come and nothing moves (${before} to ${await at()})`));
+      await o.ctx.close();
+    }
+
+    // ---- Settings, Model and key
+    await visit("member", "/settings#model", { "GET /auth/me": memberMe(6) }, "settings-model", {
+      ready: "#model",
+      then: async ({ page }) => {
+        const said = (await text(page.locator("#model"))) ?? "";
+        check(/Model and key/i.test(said) && said.includes("Free pages are drawn with our key.") && /Free pages: 6 of 10 left/.test(said) && !/own key/.test(said), t(`Model and key: the meter and whose key draws (${JSON.stringify(said)})`));
+        const box = await page.locator("#model").boundingBox();
+        // on a narrow screen the title and the contents stay at the top: the chapter opens under them
+        const bar = await page.locator('main :has(> nav[aria-label="Contents"])').evaluate((e) => (getComputedStyle(e).position === "sticky" ? Math.round(e.getBoundingClientRect().bottom) : 0));
+        const under = w < 1180 ? bar : 0;
+        check(!!box && box.y >= under && box.y < h - 60, t(`/settings#model opens at the chapter, under the contents (its top is at ${Math.round(box?.y ?? -1)}, the contents end at ${under})`));
+      },
+    });
+
+    // ---- the shelf
+    const spine = `[data-vol="${HAPPY}"]`;
+    const pickUp = async (page) => {
+      await page.locator(spine).click();
+      await page.waitForSelector("[role=dialog][data-landed]", { timeout: 8000 });
+      await page.waitForTimeout(600);
+      return page.locator("[role=dialog]");
+    };
+    for (const [name, detail, label, line] of [
+      ["in-line", asRun("queued", { queue: { ahead: 2, closed: false }, none: true }), "In line.", "In line: 2 books ahead of yours."],
+      ["in-line-no-place", lost, "In line.", "In line."],
+    ]) {
+      const answers = { "GET /auth/me": memberMe(6), "GET /books": shelfWith(inShelf("queued", { page_total: 0, pages_accepted: 0 })), [`GET /editions/${EDITION}`]: detail };
+      await visit("owner", "/", answers, `shelf-${name}`, {
+        ready: spine,
+        then: async ({ page }, said) => {
+          check(/My shelf/.test(said) && (await page.locator('main a[href="/upload"]').count()) >= 1, t(`${name}: My shelf, with Add a book`));
+          const called = (await page.locator(spine).getAttribute("aria-label")) ?? "";
+          check(called.includes(label) && !/draw/i.test(called), t(`${name}: the spine is named ${JSON.stringify(called)}`));
+          const dlg = await pickUp(page);
+          const words = (await text(dlg)) ?? "";
+          check(words.includes(line) && !/Drawing now|Getting ready/.test(words), t(`${name}: picked up it says ${JSON.stringify(line)} (${JSON.stringify(words.slice(0, 160))})`));
+          await look(page, t(`${name}, picked up`), `making-shelf-${name}-picked-${w}-${theme}`, "[role=dialog]");
+        },
+      });
+    }
+    for (const [name, stop, go_on, line, first] of [
+      ["ran-out", "FREE_PAGES_OUT", PAGES_OUT, "Your free pages ran out. 4 of 10 pages drawn.", "Book page"],
+      ["day-over", "FREE_DAY_CAP", yes, "Free pages were used up for the day. 4 of 10 pages drawn.", "Resume drawing"],
+      ["not-working", "FREE_NOT_WORKING", yes, "PanelSummary can't draw right now. 4 of 10 pages drawn.", "Resume drawing"],
+    ]) {
+      const answers = { "GET /auth/me": memberMe(name === "ran-out" ? 0 : 6), "GET /books": shelfWith(inShelf("failed", { provider_stop: { code: stop }, go_on })) };
+      const resume = `POST /editions/${EDITION}/resume`;
+      answers[resume] = [409, { detail: { code: "FREE_PAGES_OUT", message: "You used your 10 free pages.", resets_at: null } }];
+      await visit("owner", "/", answers, null, {
+        ready: spine,
+        then: async (o) => {
+          const { page } = o;
+          const dlg = await pickUp(page);
+          const words = (await text(dlg)) ?? "";
+          const keys = await buttons(dlg.locator("[data-actions]"));
+          check(words.includes(line) && !/MiniMax/i.test(words), t(`${name}: ${JSON.stringify(line)}, and no MiniMax`));
+          check(keys[0] === first && keys.includes("Resume drawing") === (first === "Resume drawing"), t(`${name}: it offers ${JSON.stringify(keys)}`));
+          await look(page, t(`stopped, ${name}`), `making-shelf-stopped-${name}-${w}-${theme}`, "[role=dialog]");
+          if (name !== "day-over") return;
+          // the server refuses the press after all (the pages were used up elsewhere): its reason, and Resume drawing goes
+          answers["GET /books"] = shelfWith(inShelf("failed", { provider_stop: { code: stop }, go_on: PAGES_OUT }));
+          await dlg.getByRole("button", { name: "Resume drawing" }).click();
+          await page.waitForTimeout(1200);
+          const alert = await text(dlg.getByRole("alert"));
+          check(o.count(resume) === 1 && alert === "You used your 10 free pages.", t(`a refused Resume drawing says the server's reason (${JSON.stringify(alert)})`));
+          check((await buttons(dlg.locator("[data-actions]")))[0] === "Book page", t("after the refusal Resume drawing is gone and Book page is there"));
+          check(await page.evaluate(() => !!document.activeElement?.closest("[role=dialog]")), t("focus stays in the dialog"));
+          await look(page, t("a refused Resume drawing"), `making-shelf-refused-${w}-${theme}`, "[role=dialog]");
+        },
+      });
+    }
+
+    // ---- the reader (its main part is a div with the role)
+    const main = '[role="main"]';
+    const mine = (b) => ({ ...b, mine: true, can_edit: true, can_make: true, owner_handle: "sample" });
+    const resume = `POST /editions/${EDITION}/resume`;
+    for (const [name, run, left, says, button] of [
+      ["in-line", asRun("drawing", { queue: { ahead: 1, closed: false } }), 6, ["Page 5 is waiting to be drawn", "In line: 1 book ahead of yours."], null],
+      ["ran-out", asRun("failed", { stop: "FREE_PAGES_OUT", go_on: PAGES_OUT }), 0, ["Your free pages ran out after page 4.", "The 4 pages drawn so far stay."], null],
+      ["day-over", asRun("failed", { stop: "FREE_DAY_CAP", go_on: no("FREE_DAY_BUDGET", "Free pages are used up for today.", DAY_ENDS) }), 6, ["Free pages are used up for today. They come back", "The 4 pages drawn so far stay."], null],
+      ["stopped", asRun("cancelled", { go_on: yes }), 6, ["Drawing stopped before this page."], "Resume drawing"],
+    ]) {
+      const page5 = (p) => ({ ...p, page_number: 5, status: "pending", svg: null, error: null });
+      const answers = { "GET /auth/me": memberMe(left), [`GET /books/${HAPPY}`]: mine, [`GET /editions/${EDITION}`]: run, [`GET /editions/${EDITION}/pages/5`]: page5, [resume]: [409, { detail: { code: "FREE_AGAIN_TODAY", message: "You continued a free manga 5 times today. Try again tomorrow.", resets_at: DAY_ENDS } }] };
+      await visit("owner", `/books/${HAPPY}/read?edition=${EDITION}&page=5`, answers, `reader-${name}`, {
+        scope: main,
+        ready: main,
+        then: async (o, said) => {
+          check(says.every((x) => said.includes(x)) && !/MiniMax|is being drawn/.test(said), t(`reader, ${name}: ${JSON.stringify(says)} (${JSON.stringify(said.slice(0, 260))})`));
+          const paid = (await buttons(o.page.locator(main))).filter((x) => /Resume|Retry/.test(x));
+          check(paid.join() === (button ?? ""), t(`reader, ${name}: ${button ? `"${button}" is there` : "no paid button"} (${paid.join(", ")})`));
+          if (!button || paid.join() !== button) return;
+          await o.page.waitForSelector('[data-paid="ready"]', { timeout: 5000 });
+          await o.page.getByRole("button", { name: button }).click();
+          await o.page.waitForTimeout(1200);
+          const alert = (await text(o.page.locator(main).getByRole("alert"))) ?? "";
+          check(/^You continued a free manga 5 times today\. You can continue (today|tomorrow) at /.test(alert) && !/moment/.test(alert), t(`reader: a refused Resume drawing says the server's reason (${JSON.stringify(alert)})`));
+          check((await buttons(o.page.locator(main))).every((x) => !/Resume/.test(x)), t("reader: after the refusal Resume drawing is gone"));
+          await look(o.page, t("reader, a refused Resume drawing"), `making-reader-refused-${w}-${theme}`, main);
+        },
+      });
+    }
+
+    // ---- the landing page: what is sent and kept, for everyone; the drop zone for a member, the sign-in for a guest
+    for (const [name, who, answers] of [["landing-guest", "guest", openToAll], ["landing-member", "member", { "GET /auth/me": memberMe(6) }]]) {
+      await visit(who, "/welcome", answers, name, {
+        then: async ({ page }, said) => {
+          check(said.includes(W.sent) && said.includes(W.kept) && !/\bcosts?\b/i.test(said), t(`${name}: what is sent and what is kept, and no cost is named`));
+          check((await page.locator("main input[type=file]").count()) === (who === "guest" ? 0 : 1), t(`${name}: ${who === "guest" ? "no drop zone for a guest" : "the drop zone is there"}`));
+          await page.getByText(W.kept).scrollIntoViewIfNeeded();
+          await page.waitForTimeout(200);
+          await shot(page, `making-${name}-facts-${w}-${theme}`);
+        },
+      });
+    }
+
+    // ---- making is closed (the fixture's own answer): what a member with no books reads
+    for (const [path, name] of [["/", "closed-shelf"], ["/upload", "closed-upload"], ["/welcome", "closed-landing"]]) {
+      const said = await visit("member", path, path === "/" ? { "GET /books": (list) => list.filter((b) => !b.mine) } : {}, name);
+      check(said.includes(W.closed) && !/opens soon/.test(said) && !/free (manga )?pages?/.test(said), t(`${name}: ${JSON.stringify(W.closed)}`));
+      if (path === "/upload") check(said.includes("Until it opens, read the public manga."), t(`${name}: what there is until it opens`));
+    }
   },
 };
 

@@ -15,8 +15,8 @@ import styles from "./shell.module.css";
 const ICONS: Record<NavId, typeof ShelfIcon> = { feed: FeedIcon, shelf: ShelfIcon, make: PlusIcon, settings: SettingsIcon };
 
 /**
- * The desktop left rail (821 px and up): the logo, the pages, the plain "Make your own manga" button (only for the person who can
- * make; its place stays empty while we do not know who this is), and a quiet foot.
+ * The desktop left rail (821 px and up): the logo, the pages, the plain "Make your own manga" button (for the person who
+ * can make, and for a guest who could after signing in: makeSlot), and a quiet foot.
  * The foot holds the version with the Privacy link beside it (for everyone, so it does not wait for the answer) and, when accounts
  * are on, who is signed in (initial, name, handle) or, for a guest where anyone may sign in, one sentence and the Sign in button.
  * While we do not know who this is (loading, or the server did not answer) and where sign-in is not open or not set up, it shows

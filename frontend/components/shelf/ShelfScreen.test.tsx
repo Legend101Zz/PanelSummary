@@ -108,6 +108,13 @@ describe("PublicShelf: the shelf of a person who cannot make manga", () => {
     expect(html).not.toContain("Making your own manga opens soon.");
   });
 
+  it("a signed-in member with no books, while the server says that making is closed: that line, in the same place", () => {
+    const me: MeState = { status: "ready", user: null, signup: "open", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {} };
+    const html = renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(PublicShelf, { books: [], error: null, signedIn: true, onRetry: () => undefined, onPick: () => undefined })));
+    expect(html).toMatch(/<p class="[^"]*soonLine[^"]*">Making new manga is closed right now\.<\/p>/);
+    expect(html).not.toContain("opens soon");
+  });
+
   it("a signed-in member with no books: the page is headed Public manga like a guest's, with the line that making opens soon, above the public stand", () => {
     const html = shelf([reader(BOOK)], true);
     expect(html).toContain(">Public manga</h1>");
@@ -254,6 +261,12 @@ describe("the shelf while it loads shows no maker control", () => {
     const other = renderToStaticMarkup(createElement(ShelfView, { books: [BOOK], error: null, onRetry: () => undefined, onPick: () => undefined, canAdd: false }));
     expect(other).toContain(">Shelf</h1>");
     expect(other).not.toContain("My shelf");
+  });
+  it("a member's own books are on My shelf, also while making is closed: then without Add a book, which they could not use", () => {
+    const own = renderToStaticMarkup(createElement(ShelfView, { books: [BOOK], error: null, onRetry: () => undefined, onPick: () => undefined, canAdd: false, own: true }));
+    expect(own).toContain(">My shelf</h1>");
+    expect(own).not.toContain("Add a book");
+    expect(own).not.toContain('href="/upload"');
   });
   it("the ready maker still has the Add a book link, and the ready guest still has none", () => {
     expect(view([BOOK], null)).toContain('href="/upload"');

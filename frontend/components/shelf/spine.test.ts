@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { BookStatus, EditionStatus, LibraryBook } from "@/lib/api";
+import type { BookStatus, EditionDetail, EditionStatus, LibraryBook } from "@/lib/api";
 import type { ShelfEdition } from "./spine";
 import {
   SPINE_COLOURS,
@@ -8,6 +8,8 @@ import {
   fitSpineTitle,
   gettingReady,
   heroTitleSize,
+  liveBook,
+  waitsInLine,
   pageOneKey,
   pageOneWanted,
   inkedFraction,
@@ -411,5 +413,49 @@ describe("authorLine and surname (the author as it is shown)", () => {
     expect(authorLine("Andersen (#1597")).toBe("Andersen");
     expect(surname("Hans Christian Andersen (Project Gutenberg #1597)")).toBe("ANDERSEN");
     expect(surname("(anon)")).toBe("");
+  });
+});
+
+describe("a member's manga that waits for its turn", () => {
+  const waiting = (over: Partial<ShelfEdition> = {}) => book({}, edition("queued", 0, 0, { lane: "free", queue: { ahead: 2, closed: false }, ...over }));
+
+  it('its spine says "In line", also without a place in the line, and when a run was cut because making closed', () => {
+    expect(spineWord(waiting())).toBe("In line");
+    expect(spineWord(waiting({ queue: null }))).toBe("In line");
+    expect(spineWord(waiting({ status: "drawing", page_total: 10, pages_accepted: 3, queue: { ahead: 0, closed: true } }))).toBe("In line");
+    expect(spineLabel(waiting())).toBe("Four Tales, Hans Christian Andersen. In line. Press Enter to pick up.");
+  });
+  it("a free run at work, a finished one and the site owner's own waiting run keep their words", () => {
+    expect(spineWord(waiting({ status: "drawing", page_total: 10, pages_accepted: 3, queue: null }))).toBe("Drawing now · 3 of 10");
+    expect(spineWord(waiting({ status: "complete", page_total: 10, pages_accepted: 10, queue: null }))).toBe("Finished · 10 pages");
+    for (const lane of ["owner", null, undefined] as const) {
+      const own = book({}, edition("queued", 0, 0, { lane, queue: { ahead: 1, closed: false } }));
+      expect(waitsInLine(own)).toBe(false);
+      expect(spineWord(own)).toBe("Getting ready to draw");
+    }
+  });
+});
+
+describe("liveBook: the shelf's answer with what the running edition itself says", () => {
+  const detail = (over: Partial<EditionDetail>) => ({ id: "e1", status: "queued", page_total: 0, pages: [], lane: "free", queue: { ahead: 1, closed: false }, go_on: null, provider_stop: null, ...over }) as unknown as EditionDetail;
+  const listed = book({}, edition("queued", 0, 0));
+
+  it("takes the lane and the place in the line", () => {
+    expect(liveBook(listed, detail({}), true).latest_edition).toMatchObject({ status: "queued", lane: "free", queue: { ahead: 1, closed: false } });
+  });
+  it("the edition did not answer: a member's own waiting manga is still in line, with no number; nobody else's is", () => {
+    expect(spineWord(liveBook(listed, null, true))).toBe("In line");
+    expect(liveBook(listed, null, true).latest_edition?.queue ?? null).toBeNull();
+    expect(spineWord(liveBook(listed, null, false))).toBe("Getting ready to draw");
+    expect(spineWord(liveBook({ ...listed, mine: false }, null, true))).toBe("Getting ready to draw");
+  });
+  it("a run that stopped between the two answers brings its own reason and whether it may go on", () => {
+    const go_on = { can_start: false, code: "FREE_PAGES_OUT" as const, message: "You used your 10 free pages.", resets_at: null };
+    const after = liveBook(book({}, edition("drawing", 10, 2)), detail({ status: "failed", queue: null, page_total: 10, go_on, provider_stop: { code: "FREE_PAGES_OUT" } }), true);
+    expect(after.latest_edition).toMatchObject({ status: "failed", go_on, provider_stop: { code: "FREE_PAGES_OUT" } });
+  });
+  it("a book at rest is not touched", () => {
+    const done = book({}, edition("complete", 18, 18));
+    expect(liveBook(done, null, true)).toBe(done);
   });
 });

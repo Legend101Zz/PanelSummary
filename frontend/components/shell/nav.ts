@@ -13,14 +13,17 @@ export interface NavItem {
 }
 
 /**
- * Where "Make your own manga" stands: `shown` for the person who can make, `empty` while we do not know who this is
- * (loading, or the server did not answer: its place is kept so nothing jumps), `none` for everyone else.
+ * Where "Make your own manga" stands: `shown` for the person who can make, and for a guest who could once signed in (anyone may sign in and
+ * making is open; /upload asks them to sign in). `empty` while we do not know who this is (loading, or the server did not answer) and for a
+ * guest who is not offered it: its place is kept, so nothing jumps when the answer comes. `none` for a member who cannot make.
  */
 export type MakeSlot = "shown" | "empty" | "none";
 
-export function makeSlot(me: Pick<MeState, "status" | "canMake">): MakeSlot {
+export function makeSlot(me: Pick<MeState, "status" | "canMake" | "user" | "signup" | "google" | "making">): MakeSlot {
   if (me.status !== "ready") return "empty";
-  return me.canMake ? "shown" : "none";
+  if (me.canMake) return "shown";
+  if (me.user) return "none";
+  return me.signup === "open" && me.google && me.making === "open" ? "shown" : "empty";
 }
 
 const FEED: NavItem = { id: "feed", label: "Feed", href: "/feed" };
@@ -38,7 +41,7 @@ export function railItems(f: Features, canMake: boolean): NavItem[] {
   return [...(f.feed ? [FEED] : []), shelf(canMake), SETTINGS];
 }
 
-/** The tabs of the phone bar: Feed (when on), the shelf, the raised Make button (only for the person who can make), You. Same `canMake` as the rail. */
+/** The tabs of the phone bar: Feed (when on), the shelf, the raised Make button (makeSlot), You. Same `canMake` as the rail. */
 export function tabItems(f: Features, make: MakeSlot, canMake: boolean): NavItem[] {
   const slot: NavItem[] = make === "shown" ? [MAKE] : make === "empty" ? [{ ...MAKE, empty: true }] : [];
   return [...(f.feed ? [FEED] : []), shelf(canMake), ...slot, YOU];

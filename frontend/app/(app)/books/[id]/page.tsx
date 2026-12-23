@@ -26,12 +26,12 @@ import {
   type Preflight,
   type ServerStatus,
 } from "@/lib/api";
-import { useMedia, useNow, usePoll } from "@/lib/hooks";
+import { useComeBack, useMedia, useNow, usePoll } from "@/lib/hooks";
 import { continuePage, readPosition } from "@/lib/position";
 import { readReviewPlan } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
 import { isSiteOwner, useCanMake, useMe } from "@/lib/me";
-import { OUT_OF_INK_SAID, PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton, freeBlockWords, shelfLabel } from "@/lib/words";
+import { OUT_OF_INK_SAID, PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton, shelfLabel } from "@/lib/words";
 import { BottomBar, Button, Notice, PaidButton, PencilIcon, StepList, TextLink } from "@/components/ui";
 import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
@@ -131,6 +131,8 @@ export default function BookPage() {
   const [refusal, setRefusal] = useState<string | null>(null);
   // A press the server refused with a code of the free pages (a member's): the reason takes the place of the button. It ends as refusalAfter says.
   const [refused, setRefused] = useState<FreeRefusal | null>(null);
+  // A press was refused with a code: only a member gets one, so this says who is here when nothing else does.
+  const [provenMember, setProvenMember] = useState(false);
   // A Stop the server did not take. It is not a paid press's error: no check hides it or clears it. It ends with the run it was about (stopErrorAfter).
   const [stopError, setStopError] = useState<StopError | null>(null);
   // The Stop whose answer still counts: the next Stop, a paid press and the end of its run each change this, so a late answer says nothing about another run.
@@ -371,9 +373,10 @@ export default function BookPage() {
   // ---- a member's free pages (step 3b). The site owner has none of this: `member` is false, and nothing more is asked ---------------------
   const me = useMe();
   const start = lastFreeStart(whole, scoped);
-  const memberKnown = isFreeMember({ ready: me.status === "ready", siteOwner: isSiteOwner(me) }, start, edition?.lane);
+  const siteOwner = me.status === "ready" && isSiteOwner(me);
+  const memberKnown = isFreeMember({ ready: me.status === "ready", siteOwner }, start, edition?.lane, provenMember);
   const member = memberKnown === true;
-  const { state: free, ask: askFree } = useFree(member, active);
+  const { state: free, ask: askFree } = useFree(member && !!book?.can_edit, active);
   // a run is timed by the second; at rest a member's page only watches for the end of the day
   const now = useNow(active ? 1000 : 30_000, active || member);
   const stopping = active && (localStop || pending === "cancel" || !!edition?.job?.cancel_requested);
@@ -435,10 +438,14 @@ export default function BookPage() {
   const startBlock = typeof door === "object" ? door : null;
   const goBlock = member && edition && !active ? goOnBlock({ kind: edition.status === "awaiting_plan_review" ? "approve" : "again", goOn: edition.go_on, refused }) : null;
   const heardStart = useCallback((answer: Preflight["free"]) => setRefused((r) => (r && isStart(r.kind) ? refusalAfter(r, answer, Date.now()) : r)), []);
+  // the choice on the page now, also an unfinished one: an answer about another choice says nothing about this one, which asks for itself
+  const pick = scope === undefined ? "-" : scopeKey;
+  const pickNow = useRef(pick);
+  pickNow.current = pick;
   const askStart = async () => {
     const mine = epoch.current;
     const p = await getPreflight(bookId, scope ?? undefined);
-    if (!p || epoch.current !== mine) return;
+    if (!p || epoch.current !== mine || pickNow.current !== pick) return;
     if (scope) setScoped({ key: scopeKey, estimate: p });
     else {
       setWhole(p);
@@ -448,6 +455,20 @@ export default function BookPage() {
   };
   usePoll(askStart, FREE_ASK_MS, needsPreflight && mayEnd(startBlock, now));
   usePoll(() => (edition ? loadEdition(edition.id) : undefined), FREE_ASK_MS, mayEnd(goBlock, now));
+  // Another tab may have used pages up, and the site may have opened or closed making: a member who comes back to a page at rest gets the
+  // numbers and the server's yes or no again. Not while a paid press is out or being checked: its own reads decide what the page shows.
+  useComeBack(
+    () => {
+      if (sendingRef.current !== null || checkRef.current) return;
+      askFree();
+      if (edition) return loadEdition(edition.id).catch(askIfGone);
+      // a part is chosen: the whole book's estimate is as old, and the person may choose it next
+      const mine = epoch.current;
+      if (scope) void getPreflight(bookId).then((p) => p && epoch.current === mine && setWhole(p));
+      return askStart();
+    },
+    member && !!book?.can_edit && !active && (needsPreflight || !!edition),
+  );
   // the reason ended (another manga of theirs is done): the pages it used are gone
   const blockCode = (edition ? goBlock : startBlock)?.code ?? null;
   const lastBlock = useRef(blockCode);
@@ -598,12 +619,12 @@ export default function BookPage() {
     const id = ++checkCount.current;
     try {
       // the code of a refusal is on the error itself; the start check knows its status and its words
-      let coded: FreeRefusal | null = null;
+      let refusedWith: FreeRefusal | null = null;
       const sent = await startRun({
         ...flowFor(null),
         send: () =>
           send().catch((e: unknown) => {
-            if (memberKnown !== false) coded = freeRefusal(e, kind, choiceKey, Date.now());
+            if (!siteOwner) refusedWith = freeRefusal(e, kind, choiceKey, Date.now());
             throw e;
           }),
       });
@@ -616,8 +637,9 @@ export default function BookPage() {
         if (epoch.current !== mine || settled.kind === "stale") return;
         outcome = settled.kind === "refusal" ? { ...sent, newerShown: settled.newerShown } : settled;
         // a refusal with a code says why this press started nothing: there is no run to look for, whether or not the read answered
-        if (coded && (settled.kind === "refusal" || settled.kind === "unsure")) {
-          setRefused(coded);
+        if (refusedWith && (settled.kind === "refusal" || settled.kind === "unsure")) {
+          setProvenMember(true);
+          setRefused(refusedWith);
           askFree();
           if (kind === "generate") void askStart();
           return;
@@ -702,7 +724,8 @@ export default function BookPage() {
   const removeBook = <RemoveBook book={book} editionId={edition?.id} onOpen={setRemoving} reload={loadBook} />;
   const keepPrivate = <KeepPrivate book={book} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} onGone={loadBook} />;
   if (kind !== "maker") {
-    const waits = book.mine ? { onStop: stop, stopping, stopError: stopErrorFor(stopError, edition) } : {};
+    // a run that waits or is being drawn may be stopped by its maker and by the site owner
+    const waits = book.can_edit ? { onStop: stop, stopping, stopError: stopErrorFor(stopError, edition) } : {};
     return <VisitorBook {...waits} bookId={bookId} book={book} edition={edition} coverSvg={coverSvg} lastRead={lastRead} parts={parts} keepPrivate={kind === "owner-no-make" ? keepPrivate : undefined} removeBook={removeBook} />;
   }
 
@@ -786,13 +809,14 @@ export default function BookPage() {
     </PaidButton>
   );
 
-  // While nobody has said yet whose page this is (the first moments), the button's place is held: a member may have no button at all.
-  const whoseUnknown = memberKnown === null && me.status === "loading" && whole === undefined;
+  // While nobody has said yet whose page this is (also when the app's question failed and the estimate is on its way), the button's place is held:
+  // a member may have no button at all.
+  const whoseUnknown = memberKnown === null && whole === undefined && (me.status === "loading" || needsPreflight);
   const heldButton = <span className={styles.ctaHold} aria-hidden="true" data-reserve="generate" />;
   const noPages = member && free?.left === 0;
   const generateHere = whoseUnknown ? heldButton : generateButton;
   // a phone that is choosing: the bar has the button, its place, or the short reason in a box of its height
-  const generateInTheBar = startBlock ? <BarReason size="lg">{blockRow(startBlock, free?.limit)}</BarReason> : door === "wait" ? heldButton : generateHere;
+  const generateInTheBar = startBlock ? <BarReason size="lg">{blockRow(startBlock, free?.limit, now)}</BarReason> : door === "wait" ? heldButton : generateHere;
 
   const openChooser = () => {
     chose.current = true;
@@ -916,7 +940,7 @@ export default function BookPage() {
         : edition && runState
           ? runLiveLine(runState, edition, stopping, goView)
           : pageState === "ink" && startBlock && !startView?.said // a refused press is read out by its own box
-            ? `${OUT_OF_INK_SAID} ${freeBlockWords(startBlock, { limit: free?.limit }).title}`
+            ? `${OUT_OF_INK_SAID} ${blockRow(startBlock, free?.limit, now)}`
             : "";
   // The Pages section is for drawn pages (frames: drawing, ready1, partial, finished; kept in stopped, which has pages to
   // read). The plan review lists its pages in the plan; a run that failed before any page has none.

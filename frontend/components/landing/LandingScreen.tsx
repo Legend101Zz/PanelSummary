@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMe } from "@/lib/me";
+import { makingKnown, useMe } from "@/lib/me";
 import { useSignIn } from "@/components/account/SignInProvider";
 import { Button, PageFrame, PersonIcon, Skeleton, TextLink, cx } from "@/components/ui";
 import { CoverSvg } from "@/components/CoverArt";
@@ -14,7 +14,7 @@ import { useServerStatus } from "@/components/shelf/useServerStatus";
 import { useUploadFlow, type UploadFlow } from "@/components/shelf/useUploadFlow";
 import { samplePdfPageUrl } from "@/lib/api";
 import { ANDERSEN_SAMPLE_ID } from "@/components/shelf/sampleFacts";
-import { type LimitValues, FALLBACK_LIMITS, FIDELITY_LABEL, GITHUB_URL, SIGN_IN, VISITOR, plural, sampleLandingSentence, voiceLabel } from "@/lib/words";
+import { type LimitValues, FALLBACK_LIMITS, FIDELITY_LABEL, GITHUB_URL, PRIVACY_LINK, SIGN_IN, UPLOAD_TOLD, VISITOR, makeLater, plural, sampleLandingSentence, voiceLabel } from "@/lib/words";
 import styles from "./landing.module.css";
 
 /** A closed book (the frames use it on "Read a sample"; the upload arrow belongs to adding a file). Same 20 px grid and stroke as the shared icons. */
@@ -155,7 +155,15 @@ export function LandingScreen() {
         <ul className={styles.list}>
           <li>No image-generation model: code draws every page.</li>
           <li>Each panel links to the PDF pages it comes from, and each line says if it is quoted, paraphrased or dramatized.</li>
-          <li>You see the estimated cost and time before you start.</li>
+          <li>You see the estimated pages and time before you start.</li>
+          <li>{UPLOAD_TOLD.sent}</li>
+          <li>
+            {UPLOAD_TOLD.kept}
+            {/* on a line of its own, as on the upload page: inside the text the tall link would push the lines apart */}
+            <div>
+              <TextLink href="/privacy">{PRIVACY_LINK}</TextLink>
+            </div>
+          </li>
           <li>
             The code is on{" "}
             <TextLink href={GITHUB_URL} rel="noopener noreferrer">
@@ -243,7 +251,7 @@ export function SampleButton({ sample }: { sample: Sample }) {
 
 /**
  * The drop zone belongs to the person who can make manga (the same cases as /upload). A guest where anyone may sign in gets the
- * line and a sign-in button, anyone else the line that making opens soon. While we do not know who this is, the place is an empty,
+ * line and a sign-in button, anyone else the line that making is closed (or opens soon). While we do not know who this is, the place is an empty,
  * hidden room with no control.
  */
 export function MakeArea({ flow, limits }: { flow: UploadFlow; limits?: LimitValues }) {
@@ -261,7 +269,7 @@ export function MakeArea({ flow, limits }: { flow: UploadFlow; limits?: LimitVal
       </div>
     );
   }
-  if (view === "soon") return <p className={styles.body}>{VISITOR.soon}</p>;
+  if (view === "soon") return <p className={styles.body}>{makeLater(makingKnown(me)).title}</p>;
   // while the answer is on its way the place is one box with nothing in it (no control, no word, hidden from a screen reader). The
   // stylesheet sizes it for the view this browser last saw: the guest's sign-in block, the member's line, or the maker's panel room
   // (shown inside). That is space only: what is drawn here still waits for the answer. When the server did not answer, no panel is

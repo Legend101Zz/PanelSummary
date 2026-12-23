@@ -1,11 +1,15 @@
 // Whether a member's free manga may start or go on, from what the server said. No React, no fetch: the page passes in the answers it has.
 // The server decides; everything here only keeps a button off the page that it would refuse, and puts the reason in its place.
 import { ApiError, type FreeCode, type FreeStart, type FreeState, type GoOn, type Lane, type Preflight } from "../../lib/api";
+import { backAt } from "../../lib/localTime";
 import { freeBlockWords } from "../../lib/words";
 import type { ScopedEstimate } from "./bookLogic";
 import type { PaidKind } from "./startCheck";
 
-/** Why a free manga cannot start or go on now. CLOSED is the page's own: making was closed while the page was open. */
+/**
+ * Why a free manga cannot start or go on now. CLOSED is the page's own: making was closed while the page was open. The code is the server's, so it
+ * may be one that this page does not know: a table that is looked up by it needs an answer for that.
+ */
 export interface FreeBlock {
   code: FreeCode | "CLOSED";
   /** The server's sentence (shown for ONE_RUN, whose words are the server's). */
@@ -32,10 +36,12 @@ const ABOUT_THE_PERSON: ReadonlySet<FreeBlock["code"]> = new Set(["FREE_PAGES_OU
 
 /**
  * Whether the person on the page draws with free pages: a member does, the site owner does not. While nobody says who this is, the
- * book's answers do: the estimate has `free` for a member and null for the site owner, and a manga has its lane. null: not known yet.
+ * book's answers do: a press that was refused with a code (`refused`: the site owner gets none), the estimate, which has `free` for a member
+ * and null for the site owner, and the lane of a manga. null: not known yet.
  */
-export function isFreeMember(me: { ready: boolean; siteOwner: boolean }, start: FreeStart | null | undefined, lane: Lane | null | undefined): boolean | null {
+export function isFreeMember(me: { ready: boolean; siteOwner: boolean }, start: FreeStart | null | undefined, lane: Lane | null | undefined, refused = false): boolean | null {
   if (me.ready) return !me.siteOwner;
+  if (refused) return true;
   if (start !== undefined) return start !== null;
   if (lane) return lane === "free";
   return null;
@@ -107,8 +113,11 @@ export const isStart = (kind: PaidKind): boolean => kind === "generate" || kind 
 /** The time has come (by this browser's clock). */
 export const dayOver = (resetsAt: string | null | undefined, now: number): boolean => !!resetsAt && now >= Date.parse(resetsAt);
 
-/** The reason may have ended by now, so the server is worth asking again: another manga ends, making opens, the day is over. */
-export const mayEnd = (b: FreeBlock | null, now: number): boolean => !!b && (b.code === "ONE_RUN" || b.code === "CLOSED" || dayOver(b.resetsAt, now));
+/**
+ * The reason may have ended by now, so the server is worth asking again and again: another manga ends, the day is over. Closed making may stay
+ * closed for days: that is asked again when the person comes back to the tab, like everything else (useComeBack).
+ */
+export const mayEnd = (b: FreeBlock | null, now: number): boolean => !!b && (b.code === "ONE_RUN" || dayOver(b.resetsAt, now));
 
 /** How often the page asks again while a reason that may have ended is on it. */
 export const FREE_ASK_MS = 15_000;
@@ -126,5 +135,8 @@ export function refusalAfter(r: FreeRefusal, answer: GoOn | null | undefined, no
   return answer?.code === r.block.code ? r : null;
 }
 
-/** The one sentence that stands where "Draw this page again" would be. */
-export const blockRow = (b: FreeBlock | null, limit: number | null = null): string | null => (b ? freeBlockWords(b, { limit }).title : null);
+/** When the reason ends, by the reader's own day and clock: "tomorrow at 5:30 am". null: it says no time. */
+export const blockEnds = (b: FreeBlock, now: number): string | null => (b.resetsAt ? backAt(b.resetsAt, new Date(now)) || null : null);
+
+/** The reason in one sentence, as its box says it first: where "Draw this page again" would be, in the phone bar and in the live line. */
+export const blockRow = (b: FreeBlock | null, limit: number | null = null, now: number = Date.now()): string | null => (b ? freeBlockWords(b, { limit, when: blockEnds(b, now) }).title : null);

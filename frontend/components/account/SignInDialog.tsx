@@ -1,7 +1,9 @@
 "use client";
 
 import { signInUrl } from "@/lib/api";
-import { PRIVACY_LINK, SIGN_IN } from "@/lib/words";
+import { FEATURES } from "@/lib/features";
+import { makingKnown, useMe } from "@/lib/me";
+import { PRIVACY_LINK, SIGN_IN, signInWords } from "@/lib/words";
 import { Starburst, TextLink } from "@/components/ui";
 import { GoogleButton } from "./GoogleButton";
 import { Modal } from "./Modal";
@@ -19,13 +21,22 @@ export interface SignInDialogProps {
 
 /** The sign-in dialog (frames B4SignIn and B4SignInPhone): the shared Modal with the title, one line, the Google button, the small print and the way to the Privacy page. */
 export function SignInDialog({ next, onClose, returnFocusTo = null, closing = false }: SignInDialogProps) {
+  const words = signInWords(makingKnown(useMe()), FEATURES);
   return (
     <Modal label="Sign in" onClose={onClose} returnFocusTo={returnFocusTo} closing={closing}>
       <div className={styles.head}>
         <Starburst text={SIGN_IN.burst} colour="sky" size={26} width={96} height={70} tilt={-8} />
-        <h2 className={styles.title}>{SIGN_IN.title}</h2>
+        <h2 className={styles.title}>{words.title}</h2>
       </div>
-      <p className={styles.text}>{SIGN_IN.body}</p>
+      <p className={styles.text}>
+        {words.body}
+        {words.free ? (
+          <>
+            {" "}
+            <b>{words.free}</b>
+          </>
+        ) : null}
+      </p>
       <GoogleButton href={signInUrl(next)} />
       <div className={styles.smallPrint}>
         <p className={styles.small}>{SIGN_IN.smallPrint}</p>

@@ -87,6 +87,12 @@ export const useMe = (): MeState => useContext(MeContext);
 /** Whether this person runs the site: the server's status, the operator's notices and installing the sample are theirs alone. */
 export const isSiteOwner = (me: Pick<MeData, "user">): boolean => me.user?.role === "owner";
 
+/** A signed-in person who does not run the site. Whether they may make manga is `canMake`. */
+export const isMember = (me: Pick<MeData, "status" | "user">): boolean => me.status === "ready" && !!me.user && !isSiteOwner(me);
+
+/** Who may make manga here, as the server said it. null while nobody has: `making` is "owner" then, and that is not an answer. */
+export const makingKnown = (me: Pick<MeData, "status" | "making">): "owner" | "open" | null => (me.status === "ready" ? me.making : null);
+
 /** Whether this person may make manga. False until the server has answered: no word and no control comes from anything stored in the browser. */
 export const useCanMake = (): boolean => {
   const me = useMe();

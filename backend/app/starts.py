@@ -59,7 +59,7 @@ from app.free_pages import (
     utc_day,
 )
 from app.jobs.generate import put_back_drawing_pages
-from app.preflight import _budget, high_cost
+from app.preflight import high_cost, most_pages
 from app.scope import ScopeError, resolve_scope, scope_of
 from app.writes import RowGone
 
@@ -134,13 +134,12 @@ async def running(book_id: str) -> Optional[Started]:
 # --- what a run may cost ---
 
 
-def _cost_of_all(words: int, sections: int, left: int) -> float:
+def cost_of_all(words: int, sections: int, left: int) -> float:
     """The reading, and the most pages that the plan of such a text may have, or as many as are left."""
-    _, most = _budget(words, sections)
-    return high_cost(words, min(left, most))
+    return high_cost(words, most_pages(words, sections, left))
 
 
-async def _cost_of_the_rest(edition: Edition, book: LibraryBook, left: int) -> float:
+async def cost_of_the_rest(edition: Edition, book: LibraryBook, left: int) -> float:
     edition_id = str(edition.id)
     plan = await EditionArtifact.find_one(EditionArtifact.edition_id == edition_id, EditionArtifact.kind == "plan")
     if plan is not None:
@@ -152,7 +151,7 @@ async def _cost_of_the_rest(edition: Edition, book: LibraryBook, left: int) -> f
         with contextlib.suppress(ScopeError):  # then the numbers of the whole book: never too little
             part = resolve_scope(source.sections, source.units, book.page_count, **scope_of(edition.scope))
             words, sections = part.words, len(part.sections)
-    return _cost_of_all(words, sections, left)
+    return cost_of_all(words, sections, left)
 
 
 # --- the door ---
@@ -337,9 +336,12 @@ class _Start:
             await give_again_back(self.user, utc_day(self.now))
         if self._was_at_work and self.alone:
             # The job id that it had is taken, so nothing is at work any more: it ends, as with a Stop.
-            if not taken_over:
-                await put_back_drawing_pages(str(self.edition.id))
-            ended = {**self.was, "status": "cancelled", "updated_at": utcnow()}
+            numbers = {} if taken_over else await put_back_drawing_pages(str(self.edition.id))
+            if numbers is None:  # it has its end. The job that it names must be one that is there: not that of this start
+                mine = {"_id": self.edition.id, "job_id": str(self.job_id)}
+                await editions.update_one(mine, {"$set": {"job_id": self.was["job_id"]}})
+                return
+            ended = {**self.was, "status": "cancelled", "updated_at": utcnow(), **numbers}
             await editions.update_one(self._ours, {"$set": ended})
         elif self.was is not None:
             await editions.update_one(self._ours, {"$set": self.was})
@@ -354,7 +356,7 @@ async def start_new(book: LibraryBook, user: User, lane: str, edition: Edition, 
     an open edition, the answer is that one. Raises ``free_pages.Refusal``, ``Stopped`` or ``RowGone`` (the book was deleted)."""
 
     async def cost() -> float:
-        return _cost_of_all(words, sections, pages_left(user))
+        return cost_of_all(words, sections, pages_left(user))
 
     book_id = str(book.id)
     while True:
@@ -403,7 +405,7 @@ async def start_again(
                 return other
             continue  # it ended meanwhile
         if claimed:
-            return await start.carry_out(message, lambda: _cost_of_the_rest(edition, book, pages_left(user)), before, put_back)
+            return await start.carry_out(message, lambda: cost_of_the_rest(edition, book, pages_left(user)), before, put_back)
         now = await _as_it_is(edition)
         if (now.edition.status, now.edition.job_id) != (edition.status, edition.job_id):
             if now.edition.status in OPEN_EDITION_STATUSES:
@@ -417,12 +419,26 @@ async def start_again(
 
 async def stop_jobs(edition: Edition) -> bool:
     """Stop every job of the edition, the one that it names or not. One that waited is ended here. True when a runner has
-    one: that one is told, and ends the edition with it. In this order: a job may go from waiting to a runner in between."""
+    one: that one is told, and ends the edition with it. In this order: a job may go from waiting to a runner in between.
+
+    A runner may also be at the last line of the run before, which has ended the edition and ends it no second time. So
+    for a job that the edition does not name, a moment is waited: it is over then, or the edition has gone back to it
+    (``_replace_the_old_start``). What comes meanwhile is stopped too."""
     jobs, of_it = GenerationJob.get_motor_collection(), {"kind": "generate", "edition_id": str(edition.id)}
     end = {"status": "cancelled", "cancel_requested": True, "finished_at": utcnow()}
-    await jobs.update_many({**of_it, "status": "queued"}, {"$set": end})
-    told = await jobs.update_many({**of_it, "status": "running"}, {"$set": {"cancel_requested": True}})
-    return told.matched_count > 0
+    until = time.monotonic() + PATIENCE
+    while True:
+        await jobs.update_many({**of_it, "status": "queued"}, {"$set": end})
+        await jobs.update_many({**of_it, "status": "running"}, {"$set": {"cancel_requested": True}})
+        at_work = {str(row["_id"]): row.get("lease_expires_at") async for row in jobs.find({**of_it, "status": "running"}, {"lease_expires_at": 1})}
+        now = await Edition.get_motor_collection().find_one({"_id": edition.id}, {"job_id": 1})
+        if at_work and (now is None or now["job_id"] is None or now["job_id"] in at_work):
+            return True
+        if not any(lease and as_utc(lease) >= utcnow() for lease in at_work.values()):
+            return False  # none, or one that a dead runner left behind: whoever takes it up finds a later job named
+        if time.monotonic() >= until:
+            return True
+        await asyncio.sleep(_PAUSE)
 
 
 async def has_no_job(edition: Edition) -> bool:
@@ -476,6 +492,8 @@ async def close(edition: Edition) -> bool:
     if await stop_jobs(edition):
         return True  # the start came through at this very moment, and a runner has its job
     await settle(str(edition.id))
-    await put_back_drawing_pages(str(edition.id))
-    cancelled = {"status": "cancelled", "updated_at": utcnow()}
+    numbers = await put_back_drawing_pages(str(edition.id))
+    if numbers is None:
+        return False  # every page is drawn: it has ended with that
+    cancelled = {"status": "cancelled", "updated_at": utcnow(), **numbers}
     return (await editions.update_one(as_seen, {"$set": cancelled})).matched_count == 1
