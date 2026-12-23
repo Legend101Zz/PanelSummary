@@ -7,6 +7,7 @@ import BookPage from "@/app/(app)/books/[id]/page";
 import { EstimateCard } from "./EstimateCard";
 import { ContinueNext } from "./Parts";
 import { BookHero } from "./BookHero";
+import { HiddenNote } from "./HiddenNote";
 import { KeepPrivate } from "./KeepPrivate";
 import { RemoveBook } from "./RemoveBook";
 import { RunPanel } from "./RunPanel";
@@ -103,6 +104,24 @@ describe("Keep private says who sees the book now", () => {
   });
   it("a book that others see stays one while its page 1 is drawn again", async () => {
     expect(await undrawn({ undrawn: false }, "drawing")).toBe(false);
+  });
+});
+
+describe("a book that was asked for before its Keep private was saved, and is answered after", () => {
+  it("does not take the saved choice back; the next answer has the word again", async () => {
+    const s = await page(book({ mine: true, can_edit: true, visibility: "public", status: "parsing" }), "member");
+    const keep = () => (s.visitor().keepPrivate as ReactElement<{ book: BookDetail; onChanged: (now: string) => void; onGone: () => void }>).props;
+    let come = (_: unknown) => {};
+    server.book = new Promise((r) => (come = r));
+    keep().onGone(); // looks again, as the page does every 2 s while the PDF is read
+    keep().onChanged("private");
+    come(book({ mine: true, can_edit: true, visibility: "public", status: "parsed" }));
+    await s.settle();
+    expect([keep().book.visibility, keep().book.status]).toEqual(["private", "parsed"]);
+    server.book = book({ mine: true, can_edit: true, visibility: "public" });
+    keep().onGone();
+    await s.settle();
+    expect(keep().book.visibility).toBe("public");
   });
 });
 
@@ -332,6 +351,22 @@ describe("Keep private: the maker may switch it in every state of the book", () 
     expect(drawn + (isSwitch(under) ? 1 : 0)).toBe(1);
     // where it is not a part of what the state shows, it comes after all of it: no button makes way
     expect(isSwitch(under)).toBe(!["before", "ink", "finished"].includes(state));
+  });
+});
+
+describe("a manga that the site owner hid", () => {
+  const HIDDEN = { hidden: true, visibility: "private" } as const;
+  it("says so where Keep private was, and has no switch", async () => {
+    const theirs = await page(book({ mine: true, can_edit: true, ...HIDDEN }), "member");
+    expect(theirs.visitor().keepPrivate).toMatchObject({ type: HiddenNote, props: { book: { mine: true } } });
+    Object.assign(server, { book: mine(HIDDEN), edition: null, estimate: async () => estimate(10), me: { user: { id: "u1", role: "member" }, free: FREE } });
+    const s = stage(BookPage, {}, [[MeContext, { ...me("member"), canMake: true, making: "open", free: FREE }]]);
+    await s.settle();
+    expect(s.props(EstimateCard)!.keepPrivate).toMatchObject({ type: HiddenNote });
+    expect(s.all(KeepPrivate)).toEqual([]);
+  });
+  it("for others there is nothing of it", async () => {
+    expect((await page(book({}), null)).visitor().keepPrivate).toBeUndefined();
   });
 });
 

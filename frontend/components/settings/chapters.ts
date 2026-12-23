@@ -1,12 +1,12 @@
 import type { Features } from "@/lib/features";
 import type { MeUser } from "@/lib/api";
 import { isSiteOwner } from "@/lib/me";
-import { ACCOUNT, MODEL_KEY } from "@/lib/words";
+import { ACCOUNT, MODEL_KEY, REPORTS } from "@/lib/words";
 
 /** What the chapters need to know about the visitor: who is signed in, and whether that person can make manga (the Drawing chapter is theirs). */
 export type ChaptersFor = { user: MeUser | null; canMake: boolean };
 
-export type SettingsChapterId = "reading" | "look" | "privacy" | "drawing" | "model" | "account" | "about";
+export type SettingsChapterId = "reading" | "look" | "privacy" | "drawing" | "model" | "account" | "about" | "reports";
 
 export interface SettingsChapter {
   id: SettingsChapterId;
@@ -21,7 +21,8 @@ export interface SettingsChapter {
  * (it is the default for the manga that person makes). Drawing is for the person who can make manga: with accounts on, nobody else
  * is offered it (a control a person cannot use is not shown).
  * "Model and key" (/settings#model) is for a member who can make manga: their free pages and whose key draws. The site owner has no free pages,
- * and their own models are under Drawing. The screen draws a panel only for a chapter that has content today.
+ * and their own models are under Drawing. Reports is the site owner's alone, and the last one: its list comes later than the page, and nothing
+ * stands under it that could move. The screen draws a panel only for a chapter that has content today.
  */
 export function settingsChapters(f: Features, me: ChaptersFor): SettingsChapter[] {
   const list: { id: SettingsChapterId; title: string }[] = [
@@ -32,6 +33,7 @@ export function settingsChapters(f: Features, me: ChaptersFor): SettingsChapter[
     ...(f.accounts && me.user && me.canMake && !isSiteOwner(me) ? [{ id: "model" as const, title: MODEL_KEY.title }] : []),
     ...(f.accounts ? [{ id: "account" as const, title: ACCOUNT.accountTitle }] : []),
     { id: "about", title: "About" },
+    ...(f.accounts && isSiteOwner(me) ? [{ id: "reports" as const, title: REPORTS.title }] : []),
   ];
   return list.map((c, i) => ({ ...c, number: String(i + 1).padStart(2, "0") }));
 }

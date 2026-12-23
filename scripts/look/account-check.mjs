@@ -86,7 +86,7 @@ const RAIL_FOOT = "aside > div:last-child";
 // Drawing (the plan review choice) is the maker's: a guest and a member are not offered it
 const GUEST_CHAPTERS = ["Reading", "Look", "Account", "About"];
 const MEMBER_CHAPTERS = ["Reading", "Look", "Privacy", "Account", "About"];
-const OWNER_CHAPTERS = ["Reading", "Look", "Privacy", "Drawing", "Account", "About"];
+const OWNER_CHAPTERS = ["Reading", "Look", "Privacy", "Drawing", "Account", "About", "Reports"];
 
 const apiUrl = new URL(API);
 

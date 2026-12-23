@@ -2,7 +2,7 @@
 // From the repo root:
 //   node scripts/look/feed-check.mjs [--out <dir>] [--only <case>,<case>] [--browser chrome|webkit]
 // WebKit (the engine of the iPhone) needs PLAYWRIGHT_BROWSERS_PATH, the folder its download was put in (README.md). It runs the cases sizes,
-// low, turn, long, states, place, reach and motion; the others need Chrome's touch input or its layout shift numbers.
+// low, turn, long, states, place, reach, motion, save and menu; the others need Chrome's touch input or its layout shift numbers.
 // Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (the folder that holds the default
 // screenshot folder; --out names the screenshot folder itself).
 //
@@ -29,18 +29,21 @@
 //            and nothing moves; a guest saves the second card on page 3, signs in, and is back there with it saved, once; nothing is saved after
 //            a sign-in that failed, was refused, was left by Back or by closing the dialog, nor for another manga; the same from the reader's end;
 //            /feed?book=...&after=1 opens on the manga after that one
+//   menu     "More about this manga" beside the other buttons, not on one's own manga: the menu and the report's dialog at every size, light and dark,
+//            inside the window and with doubled text; nothing moves; by key, with the focus back on the button; the keys of an open menu turn
+//            nothing; one press is one report; a press with nothing chosen, a refusal, a lost answer and "not here any more"
 //   motion   280 ms and 220 ms; with reduced motion a 120 ms fade and no movement
 //   server   GET /feed of the real server holds the fixture's finished book, and the screen shows it
 //
-// Every request that is not a GET or a HEAD is aborted before it leaves the browser and counted. No case expects one. In `save` the script answers
-// POST /books/<id>/save itself, and it stands in for Google: the link to /auth/google/start is answered with the redirect that a sign-in ends with.
+// Every request that is not a GET or a HEAD is aborted before it leaves the browser and counted. No case expects one. In `save` and `menu` the script
+// answers POST /books/<id>/save and POST /books/<id>/report itself, and it stands in for Google: the link to /auth/google/start is answered with the redirect that a sign-in ends with.
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HAPPY, launchChrome, lookChecks as kitLook } from "./kit.mjs";
+import { HAPPY, focusInChecks, launchChrome, lookChecks as kitLook } from "./kit.mjs";
 import { seedTargetProblem } from "./lib.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -123,6 +126,7 @@ async function open(size, server, { path = "/feed", theme = "light", reduced = f
   await page.route("**/*", async (route) => {
     const req = route.request();
     if (server.saving && req.method() === "POST" && /^\/books\/[^/]+\/save$/.test(new URL(req.url()).pathname)) return server.saving(route, new URL(req.url()).pathname.split("/")[2], req.postDataJSON().saved);
+    if (server.reporting && req.method() === "POST" && /^\/books\/[^/]+\/report$/.test(new URL(req.url()).pathname)) return server.reporting(route, new URL(req.url()).pathname.split("/")[2], req.postDataJSON());
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method())) {
       writes.push(`${req.method()} ${new URL(req.url()).pathname}`);
       return route.abort();
@@ -293,7 +297,7 @@ const onlyAt = argv.indexOf("--only");
 const only = onlyAt >= 0 ? (argv[onlyAt + 1] ?? "").split(",") : null;
 async function part(name, run) {
   if (only && !only.includes(name)) return;
-  if (WEBKIT && !["sizes", "low", "turn", "long", "states", "place", "reach", "motion", "save"].includes(name)) return;
+  if (WEBKIT && !["sizes", "low", "turn", "long", "states", "place", "reach", "motion", "save", "menu"].includes(name)) return;
   const from = Date.now();
   await run().catch((e) => check(false, `${name}: the case broke off: ${String(e).split("\n")[0]}`));
   console.log(`     (${name}: ${Math.round((Date.now() - from) / 1000)} s)`);
@@ -1268,6 +1272,201 @@ await part("save", async () => {
     const first = await drawn(top.page);
     check(first.title === "Manga number 0", `save: after a manga that is not in the feed comes its top (${first.title})`);
     await top.end("save, after an unknown one");
+  }
+});
+
+/** A server that hears reports. `answer`: a status, or "lost" for an answer that never comes. */
+function hearing(over = {}) {
+  const heard = [];
+  const server = {
+    items: [manga(0), manga(1, LONG), manga(2, { owner_handle: "sample_owner", mine: true }), manga(3)],
+    heard,
+    answer: 200,
+    reporting: async (route, book, { reason, note }) => {
+      heard.push([book, reason, note].join("|"));
+      await sleep(server.reportDelay ?? 0);
+      if (server.answer === "lost") return route.abort("failed");
+      return route.fulfill({ status: server.answer, json: {}, headers: CORS });
+    },
+    ...over,
+  };
+  return server;
+}
+
+await part("menu", async () => {
+  const dots = (page) => page.locator('main [data-slot] > :not([inert]) button[aria-haspopup="menu"]');
+  const menu = (page) => page.getByRole("menu");
+  const dialog = (page) => page.getByRole("dialog", { name: "Report this manga" });
+  const send = (page) => dialog(page).getByRole("button", { name: "Send report" });
+  const focused = (page) => page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent.trim().slice(0, 40));
+  /** Every control of the card, and where it stands. */
+  const card = (page) => page.evaluate(() => JSON.stringify([...document.querySelectorAll("main [data-slot] > :not([inert]) :is(a,button,h1,p)")].filter((e) => !e.closest("[role=menu]") && e.getClientRects().length).map((e) => ["x", "y", "width", "height"].map((k) => Math.round(e.getBoundingClientRect()[k] * 2) / 2))));
+  /** Whether the menu can be seen and pressed whole: each corner of its item is its own. */
+  const whole = (page) =>
+    page.evaluate(() => {
+      const item = document.querySelector("[role=menuitem]");
+      const r = item.getBoundingClientRect();
+      const own = [[r.left + 3, r.top + 3], [r.right - 3, r.top + 3], [r.left + 3, r.bottom - 3], [r.right - 3, r.bottom - 3]].filter(([x, y]) => item.contains(document.elementFromPoint(x, y))).length;
+      return { ok: own === 4 && r.height >= 44 && item.scrollWidth <= item.clientWidth, said: `${own} of 4 corners, ${Math.round(r.width)}x${Math.round(r.height)} at ${Math.round(r.left)},${Math.round(r.top)}` };
+    });
+  /** The dialog lies in the window, or can be scrolled to its end. */
+  const boxed = (page) =>
+    dialog(page).evaluate((e) => {
+      const r = e.getBoundingClientRect();
+      return { h: Math.round(r.height), ok: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight + 0.5 && e.scrollWidth <= e.clientWidth + 1 };
+    });
+  const buttonAt = (page) => send(page).evaluate((e) => Math.round(e.getBoundingClientRect().top));
+
+  for (const size of SIZES) {
+    for (const theme of ["light", "dark"]) {
+      const tag = `menu, ${size.join("x")} ${theme}`;
+      const file = `${size.join("x")}-${theme}`;
+      const server = hearing();
+      const s = await open(size, server, { theme, path: "/feed?book=b001&page=3" });
+      const { page } = s;
+      await drawn(page);
+      await sleep(300);
+      const before = await card(page);
+      await dots(page).click();
+      await menu(page).waitFor();
+      const seen = await whole(page);
+      check(seen.ok, `${tag}: the menu is whole (${seen.said})`);
+      check((await card(page)) === before, `${tag}: nothing of the card moves`);
+      await page.screenshot({ path: `${OUT}menu-${file}.png` });
+      await page.getByRole("menuitem", { name: "Report this manga" }).click();
+      await dialog(page).waitFor();
+      await sleep(400);
+      checkAll(await lookChecks(page, `${tag}, behind the dialog`));
+      checkAll(await kitLook(page, "[role=dialog]", `${tag}, the dialog`));
+      const box = await boxed(page);
+      check(box.ok, `${tag}: the dialog lies inside the window (${box.h} px high)`);
+      check((await dialog(page).locator("input:checked").count()) === 0, `${tag}: no reason is chosen before the person chooses`);
+      await page.screenshot({ path: `${OUT}report-${file}.png` });
+      const at = [await buttonAt(page)];
+      await send(page).click();
+      await dialog(page).getByRole("alert").waitFor();
+      check((await dialog(page).getByRole("alert").innerText()) === "First choose what is wrong." && !server.heard.length, `${tag}: nothing is sent while no reason is chosen, and it says so`);
+      at.push(await buttonAt(page));
+      await page.screenshot({ path: `${OUT}report-choose-${file}.png` });
+      await dialog(page).getByText("It copies a book it should not").click();
+      await dialog(page).getByRole("textbox").fill("m".repeat(400).replace(/m{7}/g, "words, "));
+      check(/^0 letters left$/m.test(await dialog(page).innerText()), `${tag}: the field stops at 300 letters and says that none is left`);
+      server.answer = 500;
+      await send(page).click();
+      await dialog(page).getByRole("alert").waitFor();
+      const kept = await dialog(page).getByRole("textbox").inputValue();
+      at.push(await buttonAt(page));
+      check(kept.length === 300 && (await boxed(page)).ok, `${tag}: a report that did not arrive keeps the words, and says "${await dialog(page).getByRole("alert").innerText()}"`);
+      await page.screenshot({ path: `${OUT}report-failed-${file}.png` });
+      server.answer = 200;
+      server.reportDelay = 700;
+      await send(page).dblclick();
+      await sleep(250);
+      at.push(await dialog(page).getByRole("button", { name: /sending/ }).evaluate((e) => Math.round(e.getBoundingClientRect().top)));
+      await page.screenshot({ path: `${OUT}report-sending-${file}.png` });
+      const [, high] = [await dialog(page).getByText("Thank you. The site owner will look at it.").waitFor(), await boxed(page)];
+      check(new Set(at).size === 1, `${tag}: Send stays where it is through all of it (${at.join(", ")})`);
+      check(high.h === box.h, `${tag}: and the dialog as high as it was (${box.h} and ${high.h})`);
+      check(server.heard.length === 2 && server.heard[1] === `b001|copyright|${kept.trim()}`, `${tag}: two presses at once are one report`);
+      await sleep(400);
+      checkAll(await kitLook(page, "[role=dialog]", `${tag}, sent`));
+      await page.screenshot({ path: `${OUT}report-sent-${file}.png` });
+      await page.keyboard.press("Escape");
+      await page.locator("[role=dialog]").waitFor({ state: "detached" });
+      check((await focused(page)) === "More about this manga", `${tag}: the focus is back on the button (${await focused(page)})`);
+      check((await card(page)) === before, `${tag}: and the card is as it was`);
+      await s.end(tag);
+    }
+  }
+  {
+    const server = hearing();
+    const s = await open(DESKTOP, server);
+    const { page } = s;
+    await drawn(page);
+    const from = await page.evaluate(() => performance.now());
+    for (const key of ["Enter", "Space", "ArrowDown"]) {
+      await dots(page).focus();
+      await page.keyboard.press(key);
+      await sleep(150);
+      const at = await focused(page);
+      for (const k of ["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "PageDown", "End"]) await page.keyboard.press(k);
+      await sleep(500);
+      const now = await look(page);
+      check(at === "Report this manga" && now.slot === 0 && now.page === "Page 1 of 6" && (await menu(page).count()) === 1, `menu: ${key} opens it with the focus on its item, and the keys of the feed turn nothing (slot ${now.slot}, ${now.page})`);
+      await page.keyboard.press("Escape");
+      check((await menu(page).count()) === 0 && (await focused(page)) === "More about this manga", `menu: Escape closes it (${key})`);
+    }
+    await page.keyboard.press("Enter");
+    await page.mouse.click(640, 400);
+    await sleep(200);
+    check((await menu(page).count()) === 0, "menu: a press beside it closes it");
+    await dots(page).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await dialog(page).waitFor();
+    if (!WEBKIT) checkAll(await focusInChecks(page, "menu, the dialog")); // there Tab leaves out buttons and radios, in every dialog, and goes to the browser itself
+    await page.keyboard.press("ArrowDown");
+    await sleep(400);
+    check((await look(page)).slot === 0, "menu: with the dialog open the arrow keys are the dialog's");
+    await page.keyboard.press("Escape");
+    await page.locator("[role=dialog]").waitFor({ state: "detached" });
+    await sleep(100);
+    check((await settled(page, 0)).live && (await page.evaluate(() => document.documentElement.style.overflow)) === "", "menu: after the dialog the card can be used again");
+    check((await focused(page)) === "More about this manga", "menu: and the focus is back on the button");
+    const moved = (await shifts(page)).filter((x) => x.at > from);
+    check(moved.length === 0, `menu: layout shift 0 (${JSON.stringify(moved[0] ?? null)})`);
+    // an answer that is lost, then a manga that is gone
+    await dots(page).click();
+    await page.getByRole("menuitem").click();
+    await dialog(page).getByText("Something else").click();
+    await dialog(page).getByRole("textbox").fill("The pages are upside down.");
+    server.answer = "lost";
+    await send(page).click();
+    await dialog(page).getByRole("alert").waitFor();
+    await sleep(1500);
+    check((await dialog(page).getByRole("alert").innerText()) === "We could not tell if this was sent. Try again." && server.heard.length === 1, `menu: a lost answer is not sent again by itself (${server.heard.length})`);
+    server.answer = 404;
+    await send(page).click();
+    await dialog(page).getByText("This manga is not here any more.").waitFor();
+    await page.screenshot({ path: `${OUT}report-gone.png` });
+    await page.keyboard.press("Escape");
+    const now = await until(page, (x) => x.title === "This manga is not here any more.");
+    check(now.title === "This manga is not here any more." && (await button(page, "Next manga").isVisible()), `menu: then its card says so too, with the way on (${now.title})`);
+    await s.end("menu, by key");
+  }
+  {
+    // one's own manga has no such button, and the site owner has it on everybody else's
+    const s = await open(PHONE, hearing(), { me: MAKER, path: "/feed?book=b002" });
+    await drawn(s.page);
+    const own = await dots(s.page).count();
+    await s.page.keyboard.press("ArrowDown");
+    await drawn(s.page, 1);
+    check(own === 0 && (await dots(s.page).count()) === 1, "menu: not on one's own manga, and on the next one for the site owner too");
+    await s.end("menu, one's own");
+  }
+  for (const size of [PHONE, [360, 640]]) {
+    // a phone whose text is set to twice its size
+    const tag = `menu, ${size.join("x")}, doubled text`;
+    const s = await open(size, hearing());
+    const { page } = s;
+    await drawn(page);
+    await page.addStyleTag({ content: "html{-webkit-text-size-adjust:200%;text-size-adjust:200%}" });
+    await sleep(200);
+    await dots(page).click();
+    const seen = await whole(page);
+    check(seen.ok, `${tag}: the menu is whole (${seen.said})`);
+    await page.screenshot({ path: `${OUT}menu-doubled-${size.join("x")}.png` });
+    await page.getByRole("menuitem").click();
+    await dialog(page).waitFor();
+    await sleep(400);
+    const reach = await send(page).evaluate((e) => {
+      e.scrollIntoView({ block: "nearest" });
+      const r = e.getBoundingClientRect();
+      return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) && r.right <= innerWidth && r.bottom <= innerHeight + 0.5;
+    });
+    check(reach && (await dialog(page).evaluate((e) => e.scrollWidth <= e.clientWidth + 1)), `${tag}: the dialog scrolls to its button, and not sideways`);
+    await page.screenshot({ path: `${OUT}report-doubled-${size.join("x")}.png` });
+    await s.end(tag);
   }
 });
 

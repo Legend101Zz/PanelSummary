@@ -115,9 +115,11 @@
 .counter { display: flex; align-items: baseline; gap: 12px; margin: 0; padding: 8px 0 6px; border: solid var(--app-line); border-width: var(--app-border) 0; font-family: var(--app-font-num); font-size: 30px; line-height: 1; color: var(--app-ink2); }
 .counter > :first-child { font-family: var(--app-font-ui); font-size: 14px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
 .counter > b { font-size: 64px; font-weight: 400; color: var(--app-ink); }
-.actions { position: relative; display: flex; flex-direction: column; gap: 14px; }
+/* the menu opens upwards: below, the card can end */
+.actions { position: relative; display: flex; flex-direction: column; gap: 14px; --menu-inset: auto 0 calc(100% + 8px) auto; }
 .more { display: flex; gap: 12px; }
-.more > * { flex: 1 1 0; }
+.more > * { flex: none; }
+.more > :first-child { flex: 1 1 0; min-width: 0; }
 .upNext { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 0 0; border: 0; border-top: var(--app-border) dashed var(--app-line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .upNext:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
 .nextThumb { flex: none; width: 44px; aspect-ratio: 2 / 3; }
@@ -198,7 +200,7 @@
   .actions { flex-direction: row; gap: 8px; --save-burst: auto 0 calc(100% - 14px) auto; --save-burst-shift: 0; }
   .actions .read { flex: 1 1 0; min-height: 48px; }
   .more { flex: none; gap: 8px; }
-  .more > * { flex: none; }
+  .more > :first-child { flex: none; }
 }
 
 @media (max-width: 820px) {

@@ -1,0 +1,24 @@
+/* Choice rows (components.md section 9, .radio): a whole row is the target, a native radio inside. */
+.root { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.legend { padding: 0; margin-bottom: 10px; font-weight: 700; font-size: 16px; }
+.radios { display: flex; flex-direction: column; gap: 12px; }
+.radio {
+  composes: hoverLift press from "./interact.module.css";
+  --lift-edge: var(--app-border);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 14px;
+  box-sizing: border-box;
+  background: var(--app-card);
+  border: var(--app-border) solid var(--app-line);
+  border-radius: var(--app-radius);
+  font-weight: 700;
+  font-size: 16px;
+  cursor: pointer;
+}
+.radio input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--app-ink); }
+.radio.on { background: var(--app-sky-soft); box-shadow: 4px 4px 0 var(--app-shadow); }
+.radio:has(input:focus-visible) { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+.radio input:focus-visible { outline: none; }

@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { FocusEvent, ReactNode } from "react";
-import { Button, ChapterLabel, CheckIcon, ExternalIcon, ProblemIcon, RetryIcon, Switch, cx } from "@/components/ui";
-import { useMe } from "@/lib/me";
+import { Badge, Button, ChapterLabel, CheckIcon, ExternalIcon, ProblemIcon, RadioList, RetryIcon, Switch, cx } from "@/components/ui";
+import { isSiteOwner, useMe } from "@/lib/me";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
 import { useServerStatus } from "@/components/shelf/useServerStatus";
 import { FEATURES } from "@/lib/features";
@@ -20,6 +20,7 @@ import {
   NOT_AVAILABLE,
   PRIVACY_LINK,
   REPLAY_WORKER_LINE,
+  REPORTS,
   REVIEW_PLAN_NOTE,
   SETTINGS_BROWSER_ONLY,
   SETTINGS_COST,
@@ -44,10 +45,12 @@ import {
 import { AccountPanel } from "./AccountPanel";
 import { ModelPanel } from "./ModelPanel";
 import { PrivacyPanel } from "./PrivacyPanel";
+import { ReportsPanel } from "./ReportsPanel";
 import { SettingsSkeleton } from "./SettingsSkeleton";
 import { Saved } from "./Saved";
 import { shownChapters, showsServerFacts } from "./chapters";
 import type { SettingsChapterId } from "./chapters";
+import { useReports } from "./useReports";
 import styles from "./settings.module.css";
 
 /** Light, Dark, then the system setting: the order of the frames. */
@@ -62,25 +65,8 @@ const READING_OPTIONS: { value: ReaderMode; label: string }[] = [
   { value: "panel", label: SETTINGS_READING_PANELS },
 ];
 
-/** The chapters that have something in them today. Privacy and Account show only when accounts are on (and Privacy only for a signed-in person). */
-const BUILT: readonly SettingsChapterId[] = ["reading", "look", "privacy", "drawing", "model", "account", "about"];
-
-/** One choice out of a few: real radio inputs in a fieldset, so the arrow keys move between them. */
-function RadioList<V extends string>({ legend, name, options, value, onChange }: { legend: string; name: string; options: { value: V; label: string }[]; value: V | null; onChange: (v: V) => void }) {
-  return (
-    <fieldset className={styles.fieldset}>
-      <legend className={styles.legend}>{legend}</legend>
-      <div className={styles.radios}>
-        {options.map((o) => (
-          <label key={o.value} className={cx(styles.radio, value === o.value && styles.on)}>
-            <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} />
-            {o.label}
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  );
-}
+/** The chapters that have something in them today. Who is shown which is for chapters.ts to say. */
+const BUILT: readonly SettingsChapterId[] = ["reading", "look", "privacy", "drawing", "model", "account", "about", "reports"];
 
 function Sub({ title, children }: { title: string; children: ReactNode }) {
   const id = `sub-${title.replace(/\W+/g, "-").toLowerCase()}`;
@@ -144,6 +130,9 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
   // the server's own facts, costs included, are the owner role's; for anyone else the Drawing chapter is the plan-review choice alone
   const serverFacts = showsServerFacts({ user, canMake });
 
+  const { reports, load: loadReports } = useReports(features.accounts && isSiteOwner({ user }), () => void me.refresh());
+  const openReports = reports?.filter((r) => r.open).length ?? 0;
+
   const panels: Record<string, ReactNode> = {
     reading: (
       <>
@@ -181,6 +170,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
     privacy: user ? <PrivacyPanel key={user.id} user={user} refresh={me.refresh} /> : null,
     account: <AccountPanel me={me} />,
     model: <ModelPanel />,
+    reports: user ? <ReportsPanel reports={reports} load={loadReports} handle={user.handle} /> : null,
     drawing: (
       <>
         <Switch
@@ -328,6 +318,13 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
                 <a href={`#${c.id}`} className={styles.tocLink}>
                   <span className={styles.tocNum}>{c.number}</span>
                   {c.title}
+                  {/* its place is there before the number is known */}
+                  {c.id === "reports" ? (
+                    <span className={cx(styles.tocCount, !openReports && styles.tocCountOff)} data-open-reports={openReports}>
+                      <span aria-hidden="true">{openReports}</span>
+                      <span className="sr-only">{REPORTS.open(openReports)}</span>
+                    </span>
+                  ) : null}
                 </a>
               </li>
             ))}
@@ -343,6 +340,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
               <ChapterLabel number={c.number} id={`${c.id}-title`} size={22}>
                 {c.title}
               </ChapterLabel>
+              {c.id === "reports" && openReports ? <Badge>{REPORTS.open(openReports)}</Badge> : null}
             </div>
             <div className={styles.body}>{panels[c.id]}</div>
           </section>

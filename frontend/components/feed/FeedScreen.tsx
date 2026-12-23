@@ -8,6 +8,7 @@ import { useMe } from "@/lib/me";
 import { keepMark, withoutMark } from "@/lib/pendingSave";
 import { FEED } from "@/lib/words";
 import { ArrowDownIcon, ArrowUpIcon, Button, IconButton, RetryIcon } from "@/components/ui";
+import { CardMenu } from "./CardMenu";
 import { FeedCard } from "./FeedCard";
 import { FeedEmpty, FeedEnd, FeedNote } from "./FeedEnd";
 import { cardAfter, feedHref, holdsArt, pageShown, readFeedPlace, wantsMore } from "./feedLogic";
@@ -43,6 +44,7 @@ export function FeedScreen() {
   const list = useRef<HTMLDivElement>(null);
 
   const isGone = (i: FeedItem) => gone.has(i.book_id);
+  const leave = (i: FeedItem) => setGone((g) => new Set(g).add(i.book_id));
   const pageOf = (i: FeedItem) => pageShown(i, pages[i.book_id]);
   const here = items[current];
   const card = here && !isGone(here) ? here : null;
@@ -210,9 +212,10 @@ export function FeedScreen() {
                       onChange={(saved) => keepSave(item.book_id, saved)}
                     />
                   }
+                  menu={item.mine ? undefined : <CardMenu bookId={item.book_id} current={i === current} onGone={() => leave(item)} />}
                   next={items[i + 1] && !isGone(items[i + 1]) ? items[i + 1] : null}
                   onNext={next}
-                  onGone={() => setGone((g) => new Set(g).add(item.book_id))}
+                  onGone={() => leave(item)}
                 />
               ) : (
                 <div data-fill="" className={styles.fill} inert={i !== current}>

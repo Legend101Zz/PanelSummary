@@ -21,8 +21,11 @@ import styles from "./Book.module.css";
 export function visitorState(book: Pick<BookDetail, "status"> & Partial<Pick<BookDetail, "mine" | "can_edit">>, edition: EditionDetail | null): HeroState {
   if (book.status === "uploaded" || book.status === "parsing") return "reading";
   const state = bookPageState(book, edition, { choosing: false, firstPageJustArrived: false });
-  // that a run waits is for the person whose run it is, and for the site owner
-  if (state === "queued" && !book.mine && !book.can_edit) return "drawing";
+  // that a run waits is for the person whose run it is, and for the site owner: others see what is drawn
+  if (!book.mine && !book.can_edit) {
+    if (edition?.status === "queued" && !edition.pages.some((p) => p.status === "accepted")) return "before";
+    if (state === "queued") return "drawing";
+  }
   return state === "review" || state === "run-failed" || state === "choose" ? "before" : state;
 }
 

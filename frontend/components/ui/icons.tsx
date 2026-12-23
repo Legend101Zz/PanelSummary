@@ -148,6 +148,8 @@ export const PostIcon = draw(<><rect x="3" y="4" width="18" height="14" rx="2" /
 export const PlaneIcon = draw(<><path d="M21 3L3 11l7 2 2 7z" /><path d="M10 13l11-10" /></>);
 /** 49 · Three dots: More. */
 export const MoreIcon = draw(<><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></>);
+/** A flag: Report. No frame has one; drawn on the same grid. */
+export const FlagIcon = draw(<path d="M6 21V4h12l-3 4.5 3 4.5H6" />);
 
 // ---- v0.2 icons with no design B twin -------------------------------------------------------------
 

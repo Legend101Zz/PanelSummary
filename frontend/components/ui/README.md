@@ -82,6 +82,10 @@ Board: DS-components (Notice).
 - `Checkbox` props: `label`, `extra` (small value at the right), and input attributes. A design B section row: a 28 px box, 52 px row, a dotted rule under it. Checked: ink box with a paper tick, sky tint, bold.
 - `Switch` props: `label` and input attributes. A real checkbox input with `role="switch"`. 72 x 44 track; on = sky with the ink knob on the right. The word On or Off shows beside it (hidden from assistive technology: the input says it).
 
+### RadioList
+- Props: `legend` (or `labelledBy`, the id of words that name the group already), `name`, `options` (`value`, `label`), `value` (null: nothing chosen), `onChange`.
+- Rows of 52 px, one under the other, each a real radio input: tap anywhere on the row, arrow keys work. For choices whose words are too long for a `SegmentedControl`. The chosen row has the sky tint and a shadow.
+
 ### SegmentedControl
 Board: Comp-Parts (Theme setting).
 - Props: `name`, `legend`, `options` (`value`, `label`, `disabledReason`), `value`, `onChange`.

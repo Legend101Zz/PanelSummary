@@ -1,17 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MeUser } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
-import { emptyPage, stage } from "@/lib/testing/stage";
+import { Badge } from "@/components/ui";
+import { elementsWith, emptyPage, stage } from "@/lib/testing/stage";
 import { ModelPanel, ModelPanelView } from "./ModelPanel";
+import { ReportsPanel } from "./ReportsPanel";
 import { SettingsScreen } from "./SettingsScreen";
 
 // Settings on a stage: the chapter an address opens at, and the meter of the free pages.
-const server = vi.hoisted(() => ({ me: async (): Promise<unknown> => ({}), asked: 0 }));
+const server = vi.hoisted(() => ({ me: async (): Promise<unknown> => ({}), asked: 0, reports: [] as unknown[], reportAsks: 0 }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   getMe: () => ((server.asked += 1), server.me()),
   getStatus: async () => null,
+  getReports: async () => (server.reportAsks++, server.reports),
 }));
 
 const FREE = { limit: 10, used: 4, left: 6, goes_on_left: 5, resets_at: "2099-01-01T00:00:00Z" };
@@ -34,7 +37,7 @@ const put = (at: { hash?: string; scrollY?: number } = {}) => {
 };
 
 beforeEach(() => {
-  Object.assign(server, { me: async () => ({ free: FREE }), asked: 0 });
+  Object.assign(server, { me: async () => ({ free: FREE }), asked: 0, reports: [], reportAsks: 0 });
   opened.mockClear();
   put();
   return () => {
@@ -60,6 +63,33 @@ describe("/settings#model opens at its chapter", () => {
       stage(SettingsScreen, {}, [[MeContext, me("member")]]);
     }
     expect(opened).not.toHaveBeenCalled();
+  });
+});
+
+describe("Reports", () => {
+  const report = (book_id: string, open: boolean) => ({ book_id, title: book_id, owner_handle: "writer", hidden: false, reasons: { other: 1 }, notes: [], first_at: "2026-12-20T10:00:00Z", last_at: "2026-12-20T10:00:00Z", open });
+  const settings = async (person: MeState) => {
+    const s = stage(SettingsScreen, {}, [[MeContext, person]]);
+    await s.settle();
+    return { ...s, inTheContents: () => elementsWith(s.tree(), "data-open-reports")[0]?.props["data-open-reports"], atTheName: () => s.all(Badge).map((b) => b.props.children) };
+  };
+  it("the site owner's chapter says how many are open, in the contents and at its name", async () => {
+    server.reports = [report("a", true), report("b", true), report("c", false)];
+    const s = await settings(me("owner"));
+    expect(s.props(ReportsPanel)).toMatchObject({ reports: server.reports, handle: "sample" });
+    expect([s.inTheContents(), s.atTheName()]).toEqual([2, ["2 open"]]);
+  });
+  it("says nothing when none is, but keeps the number's place in the contents", async () => {
+    server.reports = [report("c", false)];
+    const s = await settings(me("owner"));
+    expect([s.inTheContents(), s.atTheName()]).toEqual([0, []]);
+  });
+  it("nobody else has the chapter, and nothing is asked", async () => {
+    for (const person of [me("member"), me(null), me(null, { status: "offline" }), me(null, { status: "loading" })]) {
+      const s = await settings(person);
+      expect([s.props(ReportsPanel), s.inTheContents()]).toEqual([undefined, undefined]);
+    }
+    expect(server.reportAsks).toBe(0);
   });
 });
 

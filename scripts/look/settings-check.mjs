@@ -3,8 +3,8 @@
 // Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (screenshots; default the temp dir).
 //
 // Opens /settings at 1440x900, 1024x768, 390x844 and 390x664, light and dark (a fresh browser context each, so nothing stored
-// survives the run), takes a viewport and a full-page screenshot of each, and checks: no sideways page scroll; the six chapters
-// "01 Reading", "02 Look", "03 Privacy", "04 Drawing", "05 Account", "06 About" (signed in as the owner) in the contents and as headings (one h1, no skipped heading level); each contents
+// survives the run), takes a viewport and a full-page screenshot of each, and checks: no sideways page scroll; the seven chapters
+// "01 Reading", "02 Look", "03 Privacy", "04 Drawing", "05 Account", "06 About", "07 Reports" (signed in as the owner) in the contents and as headings (one h1, no skipped heading level); each contents
 // link goes to an id that exists and brings its heading into view, uncovered, below the sticky panel; no element with the orange
 // action fill; the version line says v0.4 and is the same text as the rail foot; every link, button and choice at least 44 px; no text
 // under 14 px; on a phone the last controls are not under the tab bar and the strip wraps onto rows with every link inside the screen (a tablet's strip scrolls on its own, not the page); no smooth
@@ -21,7 +21,12 @@
 // (localStorage "ps-review-plan"; it sends no request); a saved change is confirmed in words (a role="status" line); the offline
 // state (GET /status aborted) keeps the contents and the chapters.
 //
-// Never presses anything that draws. Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the
+// Then the reports, at every size and theme, with a list that the script makes up: nothing moves when it comes, the open ones stand first,
+// the number of them is in the contents and at the chapter's name, strangers' notes are text inside their card, hiding asks once, "Show it
+// again" and "Nothing wrong" are one press, after each press the list is asked for again, and what was done has the focus and is in view. There
+// the script answers GET /reports, POST /reports/<id>/close and POST /books/<id>/hidden itself.
+//
+// Never presses anything that draws. Every other request that is not a GET or a HEAD, to any host, is aborted before it leaves the
 // browser, counted, and fails the run. The route is on the context before any page exists.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
@@ -53,8 +58,9 @@ const CHAPTERS = [
   ["04", "Drawing", "drawing"],
   ["05", "Account", "account"],
   ["06", "About", "about"],
+  ["07", "Reports", "reports"],
 ];
-// The script is signed in as the owner (session.mjs), so Settings has the two chapters of accounts as well.
+// The script is signed in as the owner (session.mjs), so Settings has the chapters of accounts, and the site owner's Reports, as well.
 // the colours of tokens.css, as the browser reports them
 const ORANGE = "rgb(242, 107, 29)";
 const PAPER = { light: "rgb(244, 239, 227)", dark: "rgb(14, 20, 36)" };
@@ -62,15 +68,18 @@ const SUN = { light: "rgb(244, 229, 194)", dark: "rgb(43, 38, 24)" };
 
 const browser = await launchChrome();
 
-/** A fresh context. `theme` is the browser's colour scheme; `store` is a theme saved in localStorage first (null: nothing stored). */
-async function openContext(w, h, { scheme = "light", store = null, reduced = "no-preference", abortStatus = false } = {}) {
+/**
+ * A fresh context. `answers(route, method, path, body)` answers a request in the server's place (true: it did). `theme` is the browser's colour scheme; `store` is a theme saved in localStorage first (null: nothing stored).
+ */
+async function openContext(w, h, { scheme = "light", store = null, reduced = "no-preference", abortStatus = false, answers = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, reducedMotion: reduced, deviceScaleFactor: 1, serviceWorkers: "block" });
   // nothing but GET and HEAD leaves the browser, to any host
   ctx.on("requestfinished", (req) => {
-    if (req.method() !== "GET" && req.method() !== "HEAD") fail(`a ${req.method()} reached the network: ${req.url()}`);
+    if (!answers && req.method() !== "GET" && req.method() !== "HEAD") fail(`a ${req.method()} reached the network: ${req.url()}`);
   });
-  await ctx.route("**/*", (route) => {
+  await ctx.route("**/*", async (route) => {
     const req = route.request();
+    if (answers && req.url().startsWith(API) && (await answers(route, req.method(), new URL(req.url()).pathname, req.postDataJSON()))) return;
     if (req.method() !== "GET" && req.method() !== "HEAD") {
       attempts.push(`${req.method()} ${req.url()}`);
       fail(`a ${req.method()} was attempted (aborted): ${req.url()}`);
@@ -169,7 +178,7 @@ function measure(page) {
         h1: Array.from(document.querySelectorAll("h1")).map(text),
         headings,
         chapterNums,
-        toc: tocLinks.map((a) => ({ num: text(a.querySelector("span")), text: text(a).replace(/^\d+/, ""), href: a.getAttribute("href"), exists: !!document.getElementById((a.getAttribute("href") ?? "").slice(1)) })),
+        toc: tocLinks.map((a) => ({ num: text(a.querySelector("span")), text: text(a.lastChild.nodeType === 3 ? a : a.childNodes[1]).replace(/^\d+/, ""), href: a.getAttribute("href"), exists: !!document.getElementById((a.getAttribute("href") ?? "").slice(1)) })),
         tocBg: nav ? getComputedStyle(nav.querySelector("ol")).backgroundColor : null,
         tocScrolls: nav ? nav.querySelector("ol").scrollWidth > nav.querySelector("ol").clientWidth : null,
         tocOverflowX: nav ? getComputedStyle(nav.querySelector("ol")).overflowX : null,
@@ -221,7 +230,7 @@ const SIZES = [
   [1024, 768],
   [390, 844],
   [390, 664],
-  [360, 740], // the narrowest phone: the six chapters may need a third row, and the sticky strip must still not cover a heading
+  [360, 740], // the narrowest phone: the seven chapters need a third row, and the sticky strip must still not cover a heading
   [780, 1024], // a tablet below the 820 px break: the strip wraps here too
 ];
 
@@ -264,7 +273,7 @@ for (const theme of ["light", "dark"]) {
       const rows = new Set(m.tocBoxes.map((b) => Math.round(b.top))).size;
       check(m.tocFlexWrap === "wrap" && m.tocOverflowX !== "auto" && m.tocOverflowX !== "scroll", `${tag}: the strip wraps and does not scroll (flex-wrap ${m.tocFlexWrap}, overflow-x ${m.tocOverflowX})`);
       check(m.tocBoxes.every((b) => b.left >= 0 && b.right <= m.vw), `${tag}: every contents link lies inside 0..${m.vw} (${m.tocBoxes.map((b) => `${b.text} ${Math.round(b.left)}-${Math.round(b.right)}`).join("; ")})`);
-      check(rows <= 2, `${tag}: the strip takes at most two rows (${rows})`);
+      check(rows <= (w < 375 ? 3 : 2), `${tag}: the strip takes at most ${w < 375 ? "three" : "two"} rows (${rows})`);
       info(`${tag}: the strip takes ${rows} row${rows === 1 ? "" : "s"}`);
     }
     if (theme === "light" && w === 1440) info(`${tag}: text under 16 px (secondary text): ${[...new Set(m.under16)].join(" | ")}`);
@@ -342,7 +351,7 @@ for (const theme of ["light", "dark"]) {
       check(stripRings.length === CHAPTERS.length && stripRings.every((f) => f.ring.fits && f.ring.css === "3px solid offset 3px"), `${tag}: the focus ring of each contents link (first and last too) is 3 px solid, offset 3 px, and lies inside the ${phone ? "wrapped " : ""}strip (${stripRings.map((f) => f.ring.gaps).join("; ")})`);
     }
     const hidden = walked.filter((f) => f.covered || !f.inView || (f.tabTop !== null && f.bottom > f.tabTop));
-    check(walked.length === 18 && hidden.length === 0, `${tag}: Tab reached ${walked.length} controls in main (6 contents links, 2 radio groups, 2 switches, the name and handle fields, Save handle, 2 off buttons, Sign out, the GitHub link, the Privacy link) and none was covered by the sticky part or the tab bar${hidden.length ? " (" + hidden.map((f) => f.text + " " + f.at).join("; ") + ")" : ""}`);
+    check(walked.length === 19 && hidden.length === 0, `${tag}: Tab reached ${walked.length} controls in main (7 contents links, 2 radio groups, 2 switches, the name and handle fields, Save handle, 2 off buttons, Sign out, the GitHub link, the Privacy link) and none was covered by the sticky part or the tab bar${hidden.length ? " (" + hidden.map((f) => f.text + " " + f.at).join("; ") + ")" : ""}`);
     await page.screenshot({ path: `${OUT}${w}x${h}-${theme}-end.png` });
 
     check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
@@ -574,6 +583,123 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
     check(sb !== "smooth", `${tag}: a contents link jumps (scroll-behavior ${sb})`);
   }
   await ctx.close();
+}
+
+// ---------------------------------------------------------------------------- 6. the reports, with a list of the script's own
+const report = (n, over = {}) => ({ book_id: String(n).repeat(24), title: "Four Tales", owner_handle: "writer", hidden: false, reasons: { copyright: 1 }, notes: [], first_at: "2026-12-01T10:00:00+00:00", last_at: "2026-12-20T10:00:00+00:00", open: true, ...over });
+const REPORTED = [
+  report(1, { reasons: { copyright: 3, harmful: 1 }, notes: ["The oldest one.", "This is a new book, and it is still sold in the shops.", `<img src=x onerror="document.title='bad'"> https://example.test/${"a-long-address-".repeat(8)}`, "x".repeat(300), "Please look at page 4."] }),
+  report(2, { title: "The Extraordinary and Entirely Truthful Adventures of a Very Long Title Indeed, Volume the Second", owner_handle: "a_twenty_letter_name", reasons: { other: 12 } }),
+  report(3, { title: "Nobody's Tales", owner_handle: null, open: false }),
+  report(4, { title: "Hidden Tales", hidden: true, open: false }),
+];
+/** The server's side of the reports. `heard`: what was asked of it; `answer`: a status other than 200, or "lost". */
+function desk() {
+  const side = { list: structuredClone(REPORTED), heard: [], answer: 200, hold: null };
+  const change = (id, now) => (side.list = side.list.map((r) => (r.book_id === id ? { ...r, ...now } : r)).sort((a, b) => Number(b.open) - Number(a.open)));
+  side.answers = async (route, method, path, body) => {
+    const say = (json, status = 200) => route.fulfill({ status, json, headers: { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" } }).then(() => true);
+    if (method === "GET" && path === "/reports") {
+      side.heard.push("list");
+      await side.hold;
+      return say(side.list);
+    }
+    const [, id, what] = /^\/(?:books|reports)\/(\w+)\/(hidden|close)$/.exec(path) ?? [];
+    if (method !== "POST" || !what) return false;
+    side.heard.push(what === "close" ? `close ${id[0]}` : `${body.hidden ? "hide" : "show"} ${id[0]}`);
+    if (side.answer === "lost") return route.abort("failed").then(() => true);
+    if (side.answer !== 200) return say({ detail: "No." }, side.answer);
+    change(id, what === "close" ? { open: false } : body.hidden ? { hidden: true, open: false } : { hidden: false });
+    return say({ ok: true });
+  };
+  return side;
+}
+const card = (page, title) => page.locator("#reports li").filter({ has: page.getByRole("heading", { name: title }) });
+/** The line that says what was done: its words, and whether it has the focus and can be seen. */
+const done = (page) =>
+  page.locator("#reports [data-said]").evaluate((e) => {
+    const b = e.getBoundingClientRect();
+    const hit = document.elementFromPoint(b.left + 30, b.top + b.height / 2);
+    return { text: e.textContent, focus: document.activeElement === e, seen: e.contains(hit) };
+  });
+for (const [w, h] of SIZES) {
+  for (const theme of ["light", "dark"]) {
+    const tag = `reports ${w}x${h} ${theme}`;
+    const side = desk();
+    let go;
+    side.hold = new Promise((r) => (go = r));
+    const { ctx, page, errors } = await openContext(w, h, { scheme: theme, store: theme, answers: side.answers });
+    if (await load(page, tag)) {
+      const strip = () => page.locator('nav[aria-label="Contents"] a').evaluateAll((all) => JSON.stringify(all.map((a) => { const r = a.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); })));
+      const above = () => page.evaluate(() => Array.from(document.querySelectorAll("main section[id]")).map((e) => Math.round(e.getBoundingClientRect().top)).join());
+      const [stripBefore, before] = [await strip(), await above()];
+      go();
+      await card(page, "Hidden Tales").waitFor();
+      check((await strip()) === stripBefore && (await above()) === before, `${tag}: when the list comes, no link and no chapter moves`);
+      check((await page.locator('nav[aria-label="Contents"] a[href="#reports"]').innerText()).replace(/\s+/g, " ").trim() === "07 Reports 2 2 open" && (await page.locator("#reports").getByText("2 open", { exact: true }).count()) === 1, `${tag}: "2 open" in the contents and at the chapter`);
+      const seen = await page.evaluate(() => {
+        const box = document.getElementById("reports");
+        const cards = Array.from(box.querySelectorAll("h3")).map((e) => e.closest("li"));
+        const inside = (e, r) => { const b = e.getBoundingClientRect(); return b.left >= r.left - 0.5 && b.right <= r.right + 0.5; };
+        return {
+          titles: cards.map((c) => c.querySelector("h3").textContent.trim().slice(0, 12)).join("|"),
+          rest: cards.map((c) => c.hasAttribute("data-rest")).join(),
+          out: cards.flatMap((c) => Array.from(c.querySelectorAll("*")).filter((e) => e.getClientRects().length && !inside(e, c.getBoundingClientRect())).map((e) => e.textContent.slice(0, 20))),
+          links: Array.from(box.querySelectorAll("a")).map((a) => a.getAttribute("href")).join(),
+          images: box.querySelectorAll("img").length,
+          title: document.title,
+        };
+      });
+      check(seen.titles === "Four Tales|The Extraord|Nobody's Tal|Hidden Tales" && seen.rest === "false,false,true,true", `${tag}: the open ones, then those that need nothing more (${seen.titles}; ${seen.rest})`);
+      check(seen.out.length === 0, `${tag}: long titles, names and notes stay in their card (${seen.out.join("; ") || "all"})`);
+      check(seen.links === REPORTED.map((r) => `/books/${r.book_id}`).join() && seen.images === 0 && !/bad/.test(seen.title), `${tag}: a note is text: the only links are the manga's`);
+      const m = await measure(page);
+      check(m.scrollW <= m.vw && m.small.length === 0 && m.minFont >= 14, `${tag}: no sideways scroll, targets of 44 px, no small text (${m.small.join("; ")}; ${m.minFont}px)`);
+      check(m.under16.every((t) => !/reported|Made by|words/.test(t)) && m.orange.length === 0, `${tag}: sentences at 16 px, and no orange`);
+      await page.locator("#reports").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${OUT}reports-${w}x${h}-${theme}.png`, fullPage: true });
+
+      await card(page, "Four Tales").getByRole("button", { name: "Hide this manga" }).click();
+      const ask = page.getByRole("dialog", { name: "Hide this manga?" });
+      await ask.waitFor();
+      await page.waitForTimeout(350);
+      const r = await ask.evaluate((e) => { const b = e.getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight + 0.5; });
+      check(r && !side.heard.includes("hide 1"), `${tag}: hiding asks first, inside the window`);
+      await page.screenshot({ path: `${OUT}reports-ask-${w}x${h}-${theme}.png` });
+      if (w === 1440) {
+        await page.keyboard.press("Escape");
+        await page.locator("[role=dialog]").waitFor({ state: "detached" });
+        check(!side.heard.includes("hide 1") && (await page.evaluate(() => document.activeElement.textContent.trim())) === "Hide this manga", `${tag}: Escape hides nothing, and the focus is back on the button`);
+        await card(page, "Four Tales").getByRole("button", { name: "Hide this manga" }).click();
+        await ask.waitFor();
+      }
+      await ask.getByRole("button", { name: "Hide this manga" }).dblclick();
+      await page.locator("[role=dialog]").waitFor({ state: "detached" });
+      const view = await done(page);
+      check(side.heard.filter((x) => x === "hide 1").length === 1 && view.text === "Hidden: Four Tales" && view.focus && view.seen, `${tag}: hidden, once, and it says so with the focus (${JSON.stringify(view)})`);
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: `${OUT}reports-hidden-${w}x${h}-${theme}.png` });
+      await card(page, "Four Tales").getByRole("button", { name: "Show it again" }).click();
+      await page.getByText("Shown again: Four Tales").waitFor();
+      await card(page, "The Extraordinary").getByRole("button", { name: "Nothing wrong" }).click();
+      await page.getByText("Closed: The Extraordinary").waitFor();
+      const closed = await done(page);
+      check(closed.focus && closed.seen, `${tag}: what was done is said in view, also from a card further down (${JSON.stringify(closed)})`);
+      check(side.heard.join() === "list,hide 1,list,show 1,list,close 2,list", `${tag}: "Show it again" and "Nothing wrong" are one press, and after each the list is asked for again (${side.heard.join(", ")})`);
+      check((await page.locator("[data-open-reports]").getAttribute("data-open-reports")) === "0" && (await page.locator("#reports").getByText(/\d open/).count()) === 0, `${tag}: no number is left when none is open`);
+      for (const answer of [500, "lost"]) {
+        side.answer = answer;
+        const n = side.heard.length;
+        await card(page, "Hidden Tales").getByRole("button", { name: "Show it again" }).click();
+        const alert = card(page, "Hidden Tales").getByRole("alert");
+        await alert.waitFor();
+        await page.waitForTimeout(200);
+        check((await alert.innerText()) === "That did not work. Try again." && side.heard.length === n + 2, `${tag}: ${answer}: the list shows that nothing changed, and it says so`);
+      }
+      check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
+    }
+    await ctx.close();
+  }
 }
 
 check(attempts.length === 0, `the run attempted ${attempts.length} unexpected request(s) that are not GET or HEAD${attempts.length ? ": " + attempts.join("; ") : ""}`);

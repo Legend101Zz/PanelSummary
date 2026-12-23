@@ -24,6 +24,7 @@ export interface FeedCardProps {
   onPage: (page: number) => void;
   /** Save, or what stands in its place. */
   save?: ReactNode;
+  /** What else can be done with it. */
   menu?: ReactNode;
   /** The manga after this one, when it is known. */
   next?: FeedItem | null;

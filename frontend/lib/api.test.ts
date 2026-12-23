@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, deleteAccount, getFeed, getMe, getPreflight, listBooks, loadPage, loadedPage, saveBook, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
+import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, closeReport, deleteAccount, getFeed, getMe, getPreflight, getReports, listBooks, loadPage, loadedPage, reportBook, saveBook, setHidden, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -113,6 +113,28 @@ describe("saveBook", () => {
     await expect(saveBook("b1", saved)).resolves.toEqual({ saved });
     expect(fetchMock.mock.calls[0][0]).toBe(`${API_URL}/books/b1/save`);
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST", body: JSON.stringify({ saved }) });
+  });
+});
+
+describe("reports", () => {
+  it.each([
+    ["a report has the reason and the words, and nothing about who sends it", () => reportBook("b1", "copyright", "It is in the shops."), "/books/b1/report", { reason: "copyright", note: "It is in the shops." }],
+    ["hide", () => setHidden("b1", true), "/books/b1/hidden", { hidden: true }],
+    ["show again", () => setHidden("b1", false), "/books/b1/hidden", { hidden: false }],
+    ["nothing wrong", () => closeReport("b1"), "/reports/b1/close", undefined],
+  ])("%s", async (_, send, path, body) => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => answer({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    await send();
+    expect(fetchMock.mock.calls).toHaveLength(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect([url, init.method, init.body && JSON.parse(String(init.body))]).toEqual([`${API_URL}${path}`, "POST", body]);
+  });
+  it("the site owner's list is a plain read", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => answer([]));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await getReports()).toEqual([]);
+    expect([fetchMock.mock.calls[0][0], fetchMock.mock.calls[0][1].method]).toEqual([`${API_URL}/reports`, undefined]);
   });
 });
 

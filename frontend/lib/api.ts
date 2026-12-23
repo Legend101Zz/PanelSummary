@@ -73,6 +73,8 @@ export interface BookAccess {
   saved?: boolean;
   /** Its first page is not drawn, so nobody else sees it yet, whatever `visibility` says. True only for its maker and the site owner: nobody else gets such a book. */
   undrawn?: boolean;
+  /** The site owner hid it (backend/app/hiding.py): `visibility` is "private" then, and its maker can't change that. Only its maker and the site owner are told. */
+  hidden?: boolean;
 }
 
 export interface LibraryBook extends Book, BookAccess {
@@ -549,6 +551,37 @@ export const getFeed = (opts: { cursor?: string; start?: string } = {}) => {
 export const setVisibility = (bookId: string, visibility: "public" | "private") => post<LibraryBook>(`/books/${bookId}/visibility`, { visibility });
 /** Keep somebody else's public manga on your shelf, or take it off. 401 for a guest, 404 when it can't be read (any more), 409 for your own. Taking off always works. */
 export const saveBook = (bookId: string, saved: boolean) => post<{ saved: boolean }>(`/books/${bookId}/save`, { saved });
+
+// ---- reports (server: backend/app/api/reports.py). Everybody but the site owner is answered 404 where it says so.
+
+export type ReportReason = "copyright" | "harmful" | "other";
+/** The most letters a note may have (`NOTE_MAX` on the server). */
+export const NOTE_MAX = 300;
+/** Tell the site owner about a manga, also as a guest. The report doesn't say who sent it. 404 when it can't be read (any more). */
+export const reportBook = (bookId: string, reason: ReportReason, note: string) => post<{ ok: boolean }>(`/books/${bookId}/report`, { reason, note });
+
+/** Everything that was reported about one manga. */
+export interface ReportedBook {
+  book_id: string;
+  title: string;
+  owner_handle: string | null;
+  hidden: boolean;
+  /** How many reports gave each reason. */
+  reasons: Partial<Record<ReportReason, number>>;
+  /** What strangers wrote, the newest last. */
+  notes: string[];
+  first_at: string;
+  last_at: string;
+  /** Nobody has looked at it yet, or there is a new report since. */
+  open: boolean;
+}
+/** Site owner only. The open ones first, and in both parts the newest first. */
+export const getReports = () => request<ReportedBook[]>("/reports");
+/** Site owner only: there is nothing wrong with the manga. */
+export const closeReport = (bookId: string) => post<{ ok: boolean }>(`/reports/${bookId}/close`);
+/** Site owner only: hide a manga from everybody but its maker, which closes its report, or show it again. */
+export const setHidden = (bookId: string, hidden: boolean) => post<{ hidden: boolean }>(`/books/${bookId}/hidden`, { hidden });
+
 /** Take a book off your shelf (a processed book is kept with no owner). 409 for the installed sample, 404 when it is gone already. */
 export const removeBook = async (bookId: string): Promise<void> => {
   await post<{ ok: boolean }>(`/books/${bookId}/remove`);
