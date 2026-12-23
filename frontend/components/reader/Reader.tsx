@@ -16,7 +16,7 @@ import {
   type EditionPage,
 } from "@/lib/api";
 import { useMedia, useNow, usePoll, useReducedMotion } from "@/lib/hooks";
-import { leftSave } from "@/lib/pendingSave";
+import { dropSave, leftSave } from "@/lib/pendingSave";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
@@ -401,10 +401,13 @@ export function Reader({ bookId }: { bookId: string }) {
   useEffect(() => {
     if (!finReady) setFinOpen(false);
   }, [finReady]);
-  // back from a sign-in that began with Save on FIN, which the address does not name: FIN is there again, and its button does the save
+  // back from a sign-in that began with Save on FIN, which the address does not name: FIN is there again, and its button does the save. Where there is
+  // no button for this person (it is their own, it is not public or not there any more, it has no end now), what waited is over
+  const noSave = fatal === "missing" || (!!edition && !finReady) || (!!book && !canSave(book));
   useEffect(() => {
-    if (finReady && canSave(book) && leftSave(Date.now()) === bookId) setFinOpen(true);
-  }, [finReady, book, bookId]);
+    if (noSave) dropSave();
+    else if (finReady && book && leftSave(Date.now()) === bookId) setFinOpen(true);
+  }, [noSave, finReady, book, bookId]);
   const finWas = useRef(false);
   useEffect(() => {
     if (finWas.current && !finOpen) {

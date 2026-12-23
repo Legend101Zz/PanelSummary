@@ -43,14 +43,14 @@ describe("the keys Settings writes", () => {
 });
 
 describe("what is kept while a person signs in to save", () => {
-  it("is one book id and a time, in session storage as ps:pending-save, for ten minutes at most", () => {
+  it("is one book id, a time and the random mark of that one sign-in, in session storage as ps:pending-save, for ten minutes at most", () => {
     const [tab, device] = [new Map<string, string>(), new Map<string, string>()];
     const storage = (data: Map<string, string>) => ({ setItem: (k: string, v: string) => void data.set(k, v) });
     vi.stubGlobal("sessionStorage", storage(tab));
     vi.stubGlobal("localStorage", storage(device));
-    leaveSave("1299c0bd0f84fc7722eeb820", 1_800_000_000_000);
+    leaveSave("1299c0bd0f84fc7722eeb820", "back=save0a1b2c3d", 1_800_000_000_000);
     expect(PENDING_SAVE_KEY).toBe("ps:pending-save");
-    expect([...tab]).toEqual([["ps:pending-save", '{"book":"1299c0bd0f84fc7722eeb820","at":1800000000000}']]);
+    expect([...tab]).toEqual([["ps:pending-save", '{"book":"1299c0bd0f84fc7722eeb820","at":1800000000000,"mark":"back=save0a1b2c3d"}']]);
     expect([...device]).toEqual([]);
     expect(PENDING_SAVE_MS).toBe(10 * 60 * 1000);
   });

@@ -23,7 +23,8 @@ const LOADING: MeState = { ...GUEST, status: "loading" };
 let heard: Record<string, (e: object) => void>;
 
 /** The page is loaded: the provider with who is here, at an address the browser came to in this way. The return of a sign-in that began with Save has the mark. */
-const RETURN = "?book=b1&page=3&back=save";
+const MARK = "back=save0a1b2c3d";
+const RETURN = `?book=b1&page=3&${MARK}`;
 let site: ReturnType<typeof addressed>;
 function load(me: MeState = LOADING, { path = "/feed", search = "", came = "navigate" } = {}) {
   at.path = path;
@@ -64,12 +65,25 @@ describe("a sign-in that began with Save", () => {
   it("says so, and comes back to the page it was given", () => {
     const it = load(GUEST, { search: "?book=b1&page=1" });
     it.open(null, { next: "/feed?book=b1&page=3", reason: "save" });
-    expect(it.dialog()).toMatchObject({ next: "/feed?book=b1&page=3&back=save", reason: "save" });
+    expect(it.dialog()).toMatchObject({ next: expect.stringMatching(/^\/feed\?book=b1&page=3&back=save[0-9a-z]{8}$/), reason: "save" });
+  });
+  it("has a mark of its own: the address of an earlier one, or of somebody else's, is not its return", () => {
+    const next = () => {
+      const it = load(GUEST);
+      it.open(null, { next: "/feed?book=b1&page=3", reason: "save", onLeave: (mark) => leaveSave("b1", mark, Date.now()) });
+      stage(SignInDialog, it.dialog()!, [[MeContext, GUEST]]).props(GoogleButton)!.onClick!();
+      return it.dialog()!.next;
+    };
+    const [old, last] = [next(), next()];
+    load(USER, { search: last.slice("/feed".length) });
+    expect(waits()).toBe("b1");
+    load(USER, { search: old.slice("/feed".length) });
+    expect(waits()).toBeNull();
   });
   it("without a page to come back to, it is the address", () => {
     const it = load(GUEST, { search: "?book=b1&page=2" });
     it.open(null, { reason: "save" });
-    expect(it.dialog()).toMatchObject({ next: "/feed?book=b1&page=2&back=save" });
+    expect(it.dialog()).toMatchObject({ next: expect.stringMatching(/^\/feed\?book=b1&page=2&back=save[0-9a-z]{8}$/) });
   });
   it("an address that is too long with the mark goes without it: the place counts more, and the save is pressed again", () => {
     const next = `/feed?book=b1&x=${"y".repeat(MAX_NEXT_LENGTH - 16)}`;
@@ -98,7 +112,7 @@ describe("a sign-in that began with Save", () => {
   });
   it("the save is left by the press on Google's button, not before", () => {
     const it = load(GUEST);
-    it.open(null, { reason: "save", onLeave: () => leaveSave("b1", Date.now()) });
+    it.open(null, { reason: "save", onLeave: (mark) => leaveSave("b1", mark, Date.now()) });
     expect(waits()).toBeNull();
     const dialog = stage(SignInDialog, it.dialog()!, [[MeContext, GUEST]]);
     dialog.props(GoogleButton)!.onClick!();
@@ -107,12 +121,12 @@ describe("a sign-in that began with Save", () => {
 });
 
 describe("the save that waits is dropped", () => {
-  beforeEach(() => leaveSave("b1", Date.now()));
+  beforeEach(() => leaveSave("b1", MARK, Date.now()));
 
   it("when the dialog is closed", () => {
     const it = load(GUEST);
     it.open(null, { reason: "save" });
-    leaveSave("b1", Date.now());
+    leaveSave("b1", MARK, Date.now());
     stage(SignInDialog, it.dialog()!, [[MeContext, GUEST]]).props(Modal)!.onClose!();
     expect(waits()).toBeNull();
   });
@@ -127,7 +141,7 @@ describe("the save that waits is dropped", () => {
     expect(waits()).toBeNull();
   });
   it("when it is older than a sign-in can take, also on its own return", () => {
-    leaveSave("b1", Date.now() - 600_001);
+    leaveSave("b1", MARK, Date.now() - 600_001);
     load(LOADING, { search: RETURN });
     expect(waits()).toBeNull();
     site.later();
@@ -165,7 +179,7 @@ describe("the save that waits is dropped", () => {
 
 describe("the save that waits stays", () => {
   it.each(["navigate", "reload"])("for the person who signed in (%s), also while the server does not answer who this is", (came) => {
-    leaveSave("b1", Date.now());
+    leaveSave("b1", MARK, Date.now());
     const it = load(LOADING, { search: RETURN, came });
     it.as({ ...GUEST, status: "offline" });
     it.as(USER);

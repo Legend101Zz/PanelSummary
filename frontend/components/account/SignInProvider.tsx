@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import type { MeUser } from "@/lib/api";
 import { useMe } from "@/lib/me";
-import { backToSave, dropSave, leftSave, withoutMark } from "@/lib/pendingSave";
+import { backToSave, dropSave, leftSave, newMark, withoutMark } from "@/lib/pendingSave";
 import { HandleDialog } from "./HandleDialog";
 import { shouldAskHandle } from "./handle";
 import { SignInDialog } from "./SignInDialog";
@@ -18,8 +18,8 @@ export interface SignInFor {
   next?: string;
   /** The person pressed Save: the dialog says so. */
   reason?: "save";
-  /** The person goes on to Google: the last moment to leave something for the return. */
-  onLeave?: () => void;
+  /** The person goes on to Google: the last moment to leave something for the return, whose address has this mark. */
+  onLeave?: (mark: string) => void;
 }
 
 export interface SignInControl {
@@ -40,7 +40,7 @@ export const SignInContext = createContext<SignInControl>({ open: () => {}, over
  */
 export function SignInProvider({ children }: { children?: ReactNode }) {
   // What the dialog shows is kept after it closes, so the dialog that is leaving still says what it said; `wanted` is whether it should be there.
-  const [shown, setShown] = useState<(SignInFor & { next: string; opener: HTMLElement | null }) | null>(null);
+  const [shown, setShown] = useState<(SignInFor & { next: string; mark: string; opener: HTMLElement | null }) | null>(null);
   const [wanted, setWanted] = useState(false);
   const signInPresence = usePresence(wanted);
   // The path the dialog was opened on (null: it is not open).
@@ -54,8 +54,9 @@ export function SignInProvider({ children }: { children?: ReactNode }) {
     // an event passed by mistake (onClick={signIn.open}) is not an element: fall back to the focused one
     const from = opener instanceof HTMLElement ? opener : active instanceof HTMLElement && active !== document.body ? active : null;
     const next = why.next ?? nextForSignIn(window.location.pathname, withoutMark(window.location.search));
-    const marked = backToSave(next);
-    setShown({ ...why, next: why.reason === "save" && marked.length <= MAX_NEXT_LENGTH ? marked : next, opener: from });
+    const mark = newMark();
+    const marked = backToSave(next, mark);
+    setShown({ ...why, mark, next: why.reason === "save" && marked.length <= MAX_NEXT_LENGTH ? marked : next, opener: from });
     setWanted(true);
   }, []);
   const close = useCallback(() => {
@@ -114,7 +115,7 @@ export function SignInProvider({ children }: { children?: ReactNode }) {
     <SignInContext.Provider value={value}>
       {children}
       {shown && signInPresence.mounted
-        ? createPortal(<SignInDialog next={shown.next} reason={shown.reason} onLeave={shown.onLeave} onClose={close} returnFocusTo={shown.opener} closing={signInPresence.closing} />, document.body)
+        ? createPortal(<SignInDialog next={shown.next} reason={shown.reason} onLeave={() => shown.onLeave?.(shown.mark)} onClose={close} returnFocusTo={shown.opener} closing={signInPresence.closing} />, document.body)
         : null}
       {handleUser.current && handlePresence.mounted
         ? createPortal(<HandleDialog user={handleUser.current} refresh={me.refresh} onDismiss={() => setHandleDismissed(true)} closing={handlePresence.closing} />, document.body)

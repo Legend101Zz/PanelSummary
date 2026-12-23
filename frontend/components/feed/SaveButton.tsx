@@ -5,7 +5,7 @@ import { useSignIn } from "@/components/account/SignInProvider";
 import { BookIcon, BookmarkIcon, Button, Starburst } from "@/components/ui";
 import { useReducedMotion } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
-import { leaveSave, takeSave } from "@/lib/pendingSave";
+import { dropSave, leaveSave, takeSave } from "@/lib/pendingSave";
 import { SAVE } from "@/lib/words";
 import { joinSave, sendSave, type SaveEnd } from "./sendSave";
 import styles from "./SaveButton.module.css";
@@ -45,7 +45,7 @@ export function SaveButton({ bookId, saved, mine, bookHref, next, current = true
   // the list can be from a time when somebody was signed in
   const shown = saved && !guest;
 
-  const askToSignIn = (toSave: boolean) => signIn.open(root.current!.querySelector("button"), toSave ? { next, reason: "save", onLeave: () => leaveSave(bookId, Date.now()) } : { next });
+  const askToSignIn = (toSave: boolean) => signIn.open(root.current!.querySelector("button"), toSave ? { next, reason: "save", onLeave: (mark) => leaveSave(bookId, mark, Date.now()) } : { next });
   const hear = (has: boolean, end: SaveEnd) => {
     onChange(has);
     setEnded({ end });
@@ -54,6 +54,7 @@ export function SaveButton({ bookId, saved, mine, bookHref, next, current = true
     if (end === "signedOut") void me.refresh().then(() => root.current && askToSignIn(!has));
   };
   const put = (to: boolean) => {
+    dropSave(); // this press is newer than what waited, when the server did not say on the way back who this is
     setEnded(null);
     onChange(to);
     void sendSave(bookId, to, hear);

@@ -93,7 +93,7 @@ describe("a save that is under way when the list is asked for", () => {
 describe("the mark of a sign-in that began with Save", () => {
   beforeEach(() => vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} }));
   it("goes without a new question for the list, also when the person has done nothing yet", async () => {
-    const s = await open("?book=a&page=2&back=save");
+    const s = await open("?book=a&page=2&back=save0a1b2c3d");
     s.site.go("/feed?book=a&page=2");
     server.search = "?book=a&page=2";
     s.draw();
@@ -101,13 +101,13 @@ describe("the mark of a sign-in that began with Save", () => {
     expect(server.asks).toBe(1);
   });
   it("stays when the feed writes its address, and the list is not asked for again when it goes", async () => {
-    leaveSave("a", Date.now());
-    const s = await open("?book=a&page=2&back=save");
+    leaveSave("a", "back=save0a1b2c3d", Date.now());
+    const s = await open("?book=a&page=2&back=save0a1b2c3d");
     expect([s.save("a").next, server.asks]).toEqual(["/feed?book=a&page=2", 1]);
     s.cards()[0].onPage(3);
     await s.settle();
     s.site.later();
-    expect(s.site.location.search).toBe("?book=a&page=3&back=save");
+    expect(s.site.location.search).toBe("?book=a&page=3&back=save0a1b2c3d");
     s.site.go("/feed?book=a&page=3");
     server.search = "?book=a&page=3";
     s.draw();

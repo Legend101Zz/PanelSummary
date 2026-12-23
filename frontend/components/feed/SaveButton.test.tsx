@@ -48,7 +48,7 @@ beforeEach(() => {
   refresh.mockClear();
   open.mockClear();
   // back from Google; what waits is looked at only here (lib/pendingSave.test.ts)
-  vi.stubGlobal("window", (site = addressed("/feed?book=b1&page=3&back=save")));
+  vi.stubGlobal("window", (site = addressed("/feed?book=b1&page=3&back=save0a1b2c3d")));
   vi.stubGlobal("sessionStorage", { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => void (kept[k] = v), removeItem: (k: string) => void delete kept[k] });
   return () => vi.unstubAllGlobals();
 });
@@ -105,7 +105,7 @@ function used(over: Partial<SaveButtonProps> = {}, me: MeState = ME, control = {
     words,
   };
 }
-const leave = (bookId: string, at = Date.now()) => (kept[PENDING_SAVE_KEY] = JSON.stringify({ book: bookId, at }));
+const leave = (bookId: string, at = Date.now()) => (kept[PENDING_SAVE_KEY] = JSON.stringify({ book: bookId, at, mark: "back=save0a1b2c3d" }));
 
 describe("SaveButton", () => {
   it("says Save, or Saved, and whether it is pressed", () => {
@@ -350,8 +350,8 @@ describe("a guest", () => {
     const it = used({}, GUEST);
     it.press();
     expect(kept).toEqual({});
-    open.mock.calls[0][1]!.onLeave!();
-    expect(JSON.parse(kept[PENDING_SAVE_KEY])).toEqual({ book: it.bookId, at: expect.any(Number) });
+    open.mock.calls[0][1]!.onLeave!("back=save0a1b2c3d");
+    expect(JSON.parse(kept[PENDING_SAVE_KEY])).toEqual({ book: it.bookId, at: expect.any(Number), mark: "back=save0a1b2c3d" });
   });
 });
 
@@ -380,6 +380,21 @@ describe("back from the sign-in", () => {
     for (const status of ["loading", "offline"] as const) used({ bookId: "back2" }, { ...GUEST, status });
     used({ bookId: "back2" }, GUEST);
     expect(server.asked).toEqual([]);
+  });
+
+  it("a press while the server does not say who this is ends what waited: taken off again, it does not come back when that is known", async () => {
+    leave("back9");
+    const it = used({ bookId: "back9" }, { ...ME, status: "offline", user: null });
+    it.press();
+    expect(kept).toEqual({});
+    await it.answer();
+    it.press();
+    await it.answer();
+    site.later(0);
+    expect(site.location.search).toBe("?book=b1&page=3");
+    it.again({}, ME);
+    await it.settle();
+    expect([server.asked, it.pressed()]).toEqual([["back9:true", "back9:false"], false]);
   });
 
   it("not by a card that only waits beside the one on the screen: that one decides", async () => {
