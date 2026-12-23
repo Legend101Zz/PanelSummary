@@ -1,0 +1,114 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { policy } from "@/lib/csp";
+import { PAIRS } from "@/lib/ownKey/pairs";
+
+const N = "bm9uY2U=";
+/** The directives of a policy, each with its sources. A directive that stands there twice fails: a browser reads only the first one. */
+function read(text: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const part of text.split("; ")) {
+    const [name, ...sources] = part.split(" ");
+    expect(out, name).not.toHaveProperty(name);
+    out[name] = sources;
+  }
+  return out;
+}
+
+describe("the policy in production", () => {
+  it("is exactly this, with the API on an address of its own", () => {
+    expect(policy({ nonce: N, api: "https://api.example.test/v1", dev: false })).toBe(
+      "default-src 'none'; " +
+        `script-src 'self' 'nonce-${N}' 'strict-dynamic'; ` +
+        "style-src 'self' 'unsafe-inline'; " +
+        "img-src 'self' https://api.example.test blob: data:; " +
+        "font-src 'self'; " +
+        "connect-src 'self' https://api.example.test wss://api.example.test https://api.minimax.io; " +
+        "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
+    );
+  });
+
+  it("names no address of the API when the API is a path of the page's own: 'self' is that address, its socket too", () => {
+    for (const api of ["/api", "/", ""]) {
+      expect(policy({ nonce: N, api, dev: false })).toBe(
+        "default-src 'none'; " +
+          `script-src 'self' 'nonce-${N}' 'strict-dynamic'; ` +
+          "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; " +
+          "connect-src 'self' https://api.minimax.io; " +
+          "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
+      );
+    }
+  });
+
+  it("allows the API's origin and never a path, a name or a password in its address", () => {
+    const { "connect-src": connect, "img-src": img } = read(policy({ nonce: N, api: "https://name:word@site.example.test:8443/api?x=1#y", dev: false }));
+    expect(connect).toEqual(["'self'", "https://site.example.test:8443", "wss://site.example.test:8443", "https://api.minimax.io"]);
+    expect(img).toEqual(["'self'", "https://site.example.test:8443", "blob:", "data:"]);
+  });
+
+  it("gives a plain http API a plain socket", () => {
+    expect(read(policy({ nonce: N, api: "http://localhost:8000", dev: false }))["connect-src"]).toEqual(["'self'", "http://localhost:8000", "ws://localhost:8000", "https://api.minimax.io"]);
+  });
+
+  it("refuses an address that is none, instead of a policy with a hole in it", () => {
+    for (const api of ["https://a.example.test; script-src *", "https://*", "https://a.example.test *", "ftp://a.example.test", "a.example.test", "//a.example.test"]) {
+      expect(() => policy({ nonce: N, api, dev: false }), api).toThrow();
+    }
+  });
+
+  it("holds the host of every pair a person can draw with, and no other host", () => {
+    const connect = read(policy({ nonce: N, api: "/api", dev: false }))["connect-src"];
+    const hosts = Object.values(PAIRS).map((p) => new URL(p.url).origin);
+    expect(hosts.length).toBeGreaterThan(0);
+    expect(connect).toEqual(["'self'", ...new Set(hosts)]);
+  });
+
+  it("has no word that lets any script or any address in", () => {
+    const text = policy({ nonce: N, api: "https://api.example.test", dev: false });
+    expect(text).not.toMatch(/\*|'unsafe-eval'|'unsafe-hashes'|'wasm-unsafe-eval'|http:|ws:|https:(?!\/\/)|wss:(?!\/\/)/);
+    expect(read(text)["script-src"]).not.toContain("'unsafe-inline'");
+  });
+});
+
+describe("the policy in development", () => {
+  it("adds eval and the dev server's socket, and nothing else", () => {
+    const at = { nonce: N, api: "http://localhost:8000" };
+    const live = read(policy({ ...at, dev: false }));
+    const dev = read(policy({ ...at, dev: true }));
+    expect(Object.keys(dev)).toEqual(Object.keys(live));
+    for (const name of Object.keys(live)) {
+      const more = dev[name].filter((s) => !live[name].includes(s));
+      expect(live[name].filter((s) => !dev[name].includes(s)), name).toEqual([]);
+      expect(more, name).toEqual(name === "script-src" ? ["'unsafe-eval'"] : name === "connect-src" ? ["ws://localhost:*", "ws://127.0.0.1:*"] : []);
+    }
+  });
+});
+
+// A script that wraps fetch, or a service worker, would see the request that carries a person's key. The policy cannot stop either one when it is
+// our own code. scripts/look/csp-check.mjs asks the same of what a browser gets from a production build.
+describe("nothing stands between the key and the provider", () => {
+  const frontend = resolve(__dirname, "..");
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const path = join(dir, e.name);
+      if (e.isDirectory()) return ["node_modules", ".next", "scripts", "testing"].includes(e.name) ? [] : files(path);
+      return /\.([cm]?[jt]sx?|html)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) ? [path] : [];
+    });
+  const WRAPS_FETCH = /\b(?:window|globalThis|self|global|top|parent)\s*(?:as\s+\w+\s*\)?\s*)?(?:\.\s*fetch|\[\s*["'`]fetch["'`]\s*\])\s*=(?!=)|(?<![\w.$])fetch\s*=(?![=>])|(?:defineProperty|defineProperties|assign|set)\(\s*(?:window|globalThis|self|global)\b[^)]*\bfetch\b|\b(?:Request|Headers|Response|XMLHttpRequest)\.prototype\b[^;\n]*=(?!=)/;
+  const WORKER = /\bserviceWorker\b|\bimportScripts\b|\bnew\s+(?:Shared)?Worker\b|\bFetchEvent\b|workbox/;
+
+  it("in the source of the site", () => {
+    const all = files(frontend);
+    expect(all.length).toBeGreaterThan(100);
+    const hits = (re: RegExp) => all.filter((f) => re.test(readFileSync(f, "utf8"))).map((f) => relative(frontend, f));
+    expect(hits(WRAPS_FETCH)).toEqual([]);
+    expect(hits(WORKER)).toEqual([]);
+  });
+
+  it("and the search knows the ways to do it", () => {
+    for (const bad of ["window.fetch = mine", "globalThis.fetch=async()=>{}", 'window["fetch"] = f', "(window as any).fetch = f", "fetch = wrap(fetch)", 'Object.defineProperty(window, "fetch", {})', "Object.assign(globalThis, { fetch: f })", "XMLHttpRequest.prototype.send = f"]) expect(bad).toMatch(WRAPS_FETCH);
+    for (const bad of ['navigator.serviceWorker.register("/sw.js")', "new Worker(url)", "new SharedWorker(url)", 'importScripts("a.js")']) expect(bad).toMatch(WORKER);
+    for (const fine of ["const fetchImpl = fetch;", "fetchImpl = (...request) => fetch(...request)", "if (window.fetch === native)", "const response = await fetch(url)", "refetch = () => {}"]) expect(fine).not.toMatch(WRAPS_FETCH);
+  });
+});

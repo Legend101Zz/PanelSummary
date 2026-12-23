@@ -1,0 +1,44 @@
+import { PAIRS } from "@/lib/ownKey/pairs";
+
+/**
+ * The Content Security Policy of every page (middleware.ts sends it). A person's own model key lies in this browser: this policy is why no
+ * foreign script can read it, and why a script that got in could not send it to an address that is not in the list.
+ *
+ * - `script-src`: only a script that carries this request's nonce runs, and what it loads itself. (A browser that knows 'strict-dynamic' ignores
+ *   'self'; an old one goes by 'self' and the nonce.)
+ * - `connect-src`: our own address, the API with its socket, and the hosts of PAIRS, so that a new pair can't be forgotten here.
+ * - `img-src`: pages of a PDF come from the API, the band on a spine is a blob: picture.
+ *
+ * `api` is API_URL (lib/api.ts): in development another origin than the page's, on the live site the page's own, written in full or as a path.
+ * Then 'self' says it all: for a page on https it also means the socket (wss) on the same host.
+ */
+export function policy({ nonce, api, dev }: { nonce: string; api: string; dev: boolean }): string {
+  const origins = apiOrigins(api);
+  const pairs = new Set(Object.values(PAIRS).map((pair) => new URL(pair.url).origin));
+  // next dev builds its modules with eval and tells the page of a change over a socket.
+  const devScript = dev ? ["'unsafe-eval'"] : [];
+  const devSocket = dev ? ["ws://localhost:*", "ws://127.0.0.1:*"] : [];
+  return [
+    ["default-src", "'none'"],
+    ["script-src", "'self'", `'nonce-${nonce}'`, "'strict-dynamic'", ...devScript],
+    ["style-src", "'self'", "'unsafe-inline'"],
+    ["img-src", "'self'", ...origins.slice(0, 1), "blob:", "data:"],
+    ["font-src", "'self'"],
+    ["connect-src", "'self'", ...origins, ...pairs, ...devSocket],
+    ["base-uri", "'none'"],
+    ["object-src", "'none'"],
+    ["frame-ancestors", "'none'"],
+    ["form-action", "'self'"],
+  ]
+    .map((directive) => directive.join(" "))
+    .join("; ");
+}
+
+/** The API's origin and that of its socket; nothing when the API is a path of the page's own address. */
+function apiOrigins(api: string): string[] {
+  if (api === "" || /^\/(?!\/)/.test(api)) return [];
+  const { protocol, host } = new URL(api);
+  // "https://*" is a valid address for URL, and would let every host in.
+  if (!/^https?:$/.test(protocol) || !/^[\w.-]+(:\d+)?$/.test(host)) throw new Error("NEXT_PUBLIC_API_URL must be a full http(s) address, or a path that begins with one slash.");
+  return [`${protocol}//${host}`, `${protocol === "https:" ? "wss" : "ws"}://${host}`];
+}

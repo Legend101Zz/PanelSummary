@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import "./globals.css";
 import "./tokens.css";
 import { SignInProvider } from "@/components/account/SignInProvider";
@@ -36,12 +37,15 @@ const PRELOAD = [
   { href: "/fonts/Bangers-Regular.ttf", type: "font/ttf" },
 ];
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // Reading the request here makes every page, the 404 too, one that is rendered for each request. It has to be: a page from the build has no
+  // nonce on its scripts, and the policy (middleware.ts) would block them all.
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     // suppressHydrationWarning: the head script marks <html> with the theme and the remembered view before React runs.
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT + ";" + VIEW_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_SCRIPT + ";" + VIEW_SCRIPT }} />
         {PRELOAD.map((f) => (
           <link key={f.href} rel="preload" href={f.href} as="font" type={f.type} crossOrigin="anonymous" />
         ))}
