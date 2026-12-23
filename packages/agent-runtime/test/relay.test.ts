@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GoalRunError, relayAddress, relayProblem, runGoal, THINKING_LEVELS, type GoalRunRequest, type GoalTrace } from "../src/index.js";
 import { MAX_LETTERS } from "../src/relay.js";
-import { answerOf, frame, goal, OUR_KEY, plainError, relayError, submits, submitTool, ticketFor, twoServers, type Answer, type Got, type Reply } from "./two-servers.js";
+import { answerOf, frame, goal, OUR_KEY, plainError, relayError, submits, submitTool, ticketFor, twoServers, type Answer, type Reply } from "./two-servers.js";
 
 let two: Awaited<ReturnType<typeof twoServers>>;
 beforeEach(async () => void (two = await twoServers()));
@@ -29,8 +29,6 @@ const withoutWaits = () => {
   const real = globalThis.setTimeout;
   vi.stubGlobal("setTimeout", Object.assign((run: () => void, ms?: number, ...rest: []) => real(run, ms === 2000 || ms === 4000 ? 1 : ms, ...rest), real));
 };
-/** On our key the library sometimes begins one more call after the accepted answer, before the goal stops it: without that one. */
-const toAcceptance = (all: Got[]) => all.filter((got) => !JSON.stringify(got.body.messages).includes("ACCEPTED"));
 const nothingSent = () => expect([two.minimax.length, two.relay.length]).toEqual([0, 0]);
 
 describe("a run on a person's own key never uses ours", () => {
@@ -137,7 +135,7 @@ describe("a run on a person's own key never uses ours", () => {
     const own = (n: number) => relayed({ runId: `own-${n}`, userPrompt: `on an own key, number ${n};`, relay: { pair: "minimax-flash", ticket: ticketFor(n) } });
     const traces = await Promise.all(Array.from({ length: 40 }, (_, i) => runGoal(i % 2 ? ours(i) : own(i)).then((run) => run.trace)));
     expect(traces.map((trace) => trace.submits)).toEqual(Array(40).fill(2));
-    expect([toAcceptance(two.minimax).length, two.relay.length]).toEqual([40, 40]);
+    expect([two.minimax.length, two.relay.length]).toEqual([40, 40]);
     for (const got of two.minimax) {
       expect(got.text).toContain("on our key, number");
       expect(got.headers["x-api-key"]).toBe(OUR_KEY);
@@ -158,7 +156,7 @@ describe("what a run on an own key sends", () => {
     two.answers.minimax = answer;
     const ours = await runGoal(goal(overrides));
     const own = await runGoal(relayed(overrides));
-    expect(two.relay.map((got) => got.text)).toEqual(toAcceptance(two.minimax).map((got) => got.text));
+    expect(two.relay.map((got) => got.text)).toEqual(two.minimax.map((got) => got.text));
     const same = (trace: GoalTrace) => ({ ...trace, session_id: "", latency_ms: 0, tool_calls: trace.tool_calls.map((call) => ({ ...call, ms: 0 })) });
     expect(same(own.trace)).toEqual(same(ours.trace));
     return own.trace;
