@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { Socket } from "node:net";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -265,6 +266,21 @@ describe("the key is in the field, and nowhere in what React keeps", () => {
   });
 });
 
+describe("the file that has the field", () => {
+  const source = readFileSync(new URL("./OwnKeyForm.tsx", import.meta.url), "utf8");
+  it.each(["console", "localStorage", "sessionStorage", "cookie", "history", "location", "fetch", "sendBeacon", "postMessage", "@/lib/api", "useSyncExternalStore", "createContext", "dangerously"])("has no %s", (word) => {
+    expect(source).not.toContain(word);
+  });
+  it("reads the field in the test alone: the other reads only ask whether it is empty", () => {
+    expect(source.match(/[^\n]*\.value\b[^\n]*/g)!.map((l) => l.trim())).toEqual([
+      expect.stringContaining("<select"),
+      expect.stringContaining('field.current.value = ""'),
+      expect.stringContaining("const typed = hasField ? (field.current?.value.trim()"),
+      expect.stringContaining('typed: e.target.value.trim() !== ""'),
+    ]);
+  });
+});
+
 describe("a browser that can't keep a key", () => {
   const NO = "This browser can't keep a key. Private windows often can't. Use a normal window.";
   it("says so when the panel opens, and a test there sends no request", async () => {
@@ -438,6 +454,7 @@ describe("a key that goes while it is being tested is not saved after it", () =>
   it("the person has left the panel: nobody sees the answer, so nothing is saved", async () => {
     const { p, done } = await testing();
     p.leave();
+    expect(p.field.value).toBe("");
     done();
     await p.settle();
     expect(store.did).not.toContain("save");

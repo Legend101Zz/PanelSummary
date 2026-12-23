@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { forgetKeys, onKeyGoing } from "@/lib/forgetKey";
 import { keyState, markTested, readKey, removeKeys, saveKey } from "@/lib/ownKey/keyStore";
 import { PAIRS, type PairId } from "@/lib/ownKey/pairs";
@@ -106,6 +106,8 @@ export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
       end();
     };
   }, [person, pair]);
+
+  useLayoutEffect(() => empty, []); // the person leaves with a key in the field: it does not stay behind in an element that is off the page
 
   const hasField = view.saved !== true || view.another;
   const testing = view.said === "testing";
