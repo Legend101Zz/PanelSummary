@@ -702,7 +702,8 @@ export default function BookPage() {
   const removeBook = <RemoveBook book={book} editionId={edition?.id} onOpen={setRemoving} reload={loadBook} />;
   const keepPrivate = <KeepPrivate book={book} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} onGone={loadBook} />;
   if (kind !== "maker") {
-    const waits = book.mine ? { onStop: stop, stopping, stopError: stopErrorFor(stopError, edition) } : {};
+    // a run that waits or is being drawn may be stopped by its maker and by the site owner
+    const waits = book.can_edit ? { onStop: stop, stopping, stopError: stopErrorFor(stopError, edition) } : {};
     return <VisitorBook {...waits} bookId={bookId} book={book} edition={edition} coverSvg={coverSvg} lastRead={lastRead} parts={parts} keepPrivate={kind === "owner-no-make" ? keepPrivate : undefined} removeBook={removeBook} />;
   }
 

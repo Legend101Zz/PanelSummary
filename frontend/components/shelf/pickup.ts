@@ -4,8 +4,10 @@
  */
 import { actionErrorText } from "@/components/book/bookLogic";
 import { classifyFailure } from "@/components/book/startCheck";
-import { RESUME_UNSURE, VISITOR, failedReason, readButton, stageLine, withNextStep } from "@/lib/words";
-import { finishedShort, gettingReady, spineColour, spineState, type ShelfBook, type SpineColour } from "./spine";
+import { freeRefusal } from "@/components/book/freeLogic";
+import { backAt } from "@/lib/localTime";
+import { FREE_DAY_ENDED, FREE_NOT_WORKING, IN_LINE, RESUME_UNSURE, VISITOR, failedReason, freeBlockWords, queueLine, ranOutAfter, readButton, stageLine, withNextStep } from "@/lib/words";
+import { finishedShort, gettingReady, spineColour, spineState, waitsInLine, type ShelfBook, type SpineColour } from "./spine";
 import { bookView } from "./views";
 
 export interface PickupTimings {
@@ -214,11 +216,19 @@ export function volumeActions(book: ShelfBook, savedPage?: number | null): Volum
       ];
     }
     case "drawing":
+      if (waitsInLine(book) && !pageOneReady(book)) return [{ label: "Book page", kind: "primary", href: page }];
       return [
         { label: "See progress", kind: "primary", href: page },
         ...(pageOneReady(book) ? [{ label: "Read page 1", kind: "secondary" as const, href: readHref(book, 1) }] : []),
       ];
     case "stopped":
+      // the server would refuse it: no Resume. The book page says why, and has the drawn pages
+      if (book.latest_edition?.go_on?.can_start === false) {
+        return [
+          { label: "Book page", kind: "primary", href: page },
+          ...(drawn(book) > 0 && pageOneReady(book) ? [{ label: "Read the drawn pages", kind: "secondary" as const, href: readHref(book, 1) }] : []),
+        ];
+      }
       return [
         { label: "Resume drawing", kind: "primary", action: "resume" },
         ...(drawn(book) > 0 ? [{ label: "Read the drawn pages", kind: "secondary" as const, href: pageOneReady(book) ? readHref(book, 1) : page }] : []),
@@ -258,9 +268,10 @@ const countLine = (a: number, t: number) => (t > 0 ? `${a} of ${t} pages drawn.`
 
 /**
  * Why a provider stopped the drawing, as a sentence: the frame's words for a used-up plan, and a refused key. Any other code
- * gets the neutral words: the cause may not be MiniMax.
+ * gets the neutral words: the cause may not be MiniMax. A free manga stopped for a reason of the free pages: nothing about our account.
  */
 function providerSentence(code: string | null | undefined): string {
+  if (code?.startsWith("FREE_")) return code === "FREE_PAGES_OUT" ? ranOutAfter(0) : code === "FREE_DAY_CAP" ? FREE_DAY_ENDED : FREE_NOT_WORKING.title;
   switch (code) {
     case "PROVIDER_LIMIT":
       return "The MiniMax plan ran out.";
@@ -280,6 +291,8 @@ export function volumeLine(book: ShelfBook): string {
   const e = book.latest_edition;
   const a = e?.pages_accepted ?? 0;
   const t = e?.page_total ?? 0;
+  // in line: where it stands (also while making is closed, for the person whose manga it is), then the count only if there is one
+  if (waitsInLine(book)) return `${e?.queue ? queueLine(e.queue) : `${IN_LINE}.`}${t > 0 ? ` ${countLine(a, t)}` : ""}`;
   if (bookView(book) !== "maker") {
     switch (spineState(book)) {
       case "stopped":
@@ -333,18 +346,25 @@ export function coverColour(book: ShelfBook): SpineColour | "blank" {
 
 /**
  * Resume drawing: resumeEdition, then the book page. Returns null when it went, or the words for a Notice when it did not
- * (the dialog stays): a refusal keeps the server's sentence; no clear answer (no server, a time-out, a server error) may still have
+ * (the dialog stays): a refusal keeps the server's sentence (one about the free pages in the book page's words, with the time it ends;
+ * `limit` is the account's free pages, when known); no clear answer (no server, a time-out, a server error) may still have
  * resumed the run, so it says only that we could not confirm it. It starts a paid run: never press it while checking.
  */
 export async function resumeAndOpen(
   book: ShelfBook,
-  deps: { resume: (editionId: string) => Promise<unknown>; go: (href: string) => void },
+  deps: { resume: (editionId: string) => Promise<unknown>; go: (href: string) => void; limit?: number | null; now?: number },
 ): Promise<string | null> {
   const editionId = book.latest_edition?.id;
   if (!editionId) return actionErrorText("resume", "", null);
   try {
     await deps.resume(editionId);
   } catch (e) {
+    const now = deps.now ?? Date.now();
+    const free = freeRefusal(e, "resume", "", now);
+    if (free) {
+      const words = freeBlockWords(free.block, { limit: deps.limit, when: free.block.resetsAt ? backAt(free.block.resetsAt, new Date(now)) || null : null });
+      return [words.title, ...words.more].join(" ");
+    }
     const failure = classifyFailure(e);
     return failure.kind === "refused" ? actionErrorText("resume", failure.reason, failure.status) : RESUME_UNSURE;
   }

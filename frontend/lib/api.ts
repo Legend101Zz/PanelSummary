@@ -37,6 +37,8 @@ export interface EditionSummary {
   pages_failed?: number;
   /** Set when the model provider refused the work (D11). Only the code is on the shelf. */
   provider_stop?: { code: string } | null;
+  /** May a stopped free manga go on now. null: nothing to say (the site owner, someone else's book, a manga that has nothing left to draw). */
+  go_on?: GoOn | null;
 }
 
 export interface Book {

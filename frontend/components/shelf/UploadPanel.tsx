@@ -124,7 +124,8 @@ export function UploadPanel({ flow, limits, limitsLine = true, className, title 
           <DropZone
             className={className}
             title={title}
-            buttonLabel={problem ? "Choose another PDF" : undefined}
+            // a refusal that is not about this PDF asks for no other one: the chooser keeps its own words
+            buttonLabel={problem && !(phase.kind === "error" && phase.notThisPdf) ? "Choose another PDF" : undefined}
             onFile={(file) => flow.start(file)}
             // the offline sentence is shown once, by the OfflineGate banner of the screen
             error={problem ? <DropZoneError title={problem.title} what={problem.what} todo={problem.todo} /> : undefined}

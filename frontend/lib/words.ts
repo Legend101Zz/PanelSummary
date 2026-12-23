@@ -490,12 +490,31 @@ export function whatWorks(limits: LimitValues = FALLBACK_LIMITS): { icon: WorksI
   ];
 }
 
-/** "What happens next" (desktop only). */
-export const WHAT_HAPPENS_NEXT: { bold: string; soft: string }[] = [
-  { bold: "We read your PDF", soft: "Takes a few seconds. The book page opens by itself." },
-  { bold: "You check the estimate", soft: "Pages, time and cost, before anything is drawn." },
-  { bold: "We draw it", soft: "You can read page 1 while the rest is drawn." },
-];
+/** "What happens next" (desktop only). A member pays nothing, so their estimate has no cost; with no free page left nothing is estimated or drawn. */
+export function whatHappensNext(member: boolean, usedUp: boolean): { bold: string; soft: string }[] {
+  const read = { bold: "We read your PDF", soft: "Takes a few seconds. The book page opens by itself." };
+  if (usedUp) return [read];
+  return [
+    read,
+    { bold: "You check the estimate", soft: member ? "Pages and time, before anything is drawn." : "Pages, time and cost, before anything is drawn." },
+    { bold: "We draw it", soft: "You can read page 1 while the rest is drawn." },
+  ];
+}
+
+/** Before a member chooses a PDF: what is sent and when, and what is kept. The Privacy page says the same at length; both must stay true. */
+export const UPLOAD_TOLD = {
+  sent: "Nothing goes to anyone else until you press Generate. Then the text of your PDF and pictures of its drawn pages go to MiniMax, an AI service.",
+  kept: "If you remove a book after MiniMax has made reading notes from it, we keep it without your account on it. Nobody can open it on the site.",
+} as const;
+/** In place of the lede of /upload, for a member with no free page left. `limit` is the server's number. */
+export const usedUpLine = (limit: number): string => `You used your ${plural(limit, "free page")}, so a new book can't be drawn.`;
+
+/** Settings, "Model and key": whose key draws. `own` only while people can add a key of their own. */
+export const MODEL_KEY = {
+  title: "Model and key",
+  ours: "Free pages are drawn with our key.",
+  own: "When they run out, add your own key to keep drawing.",
+} as const;
 
 /** Reading your PDF: the steps after "Uploaded". */
 export const READING_STEP_NOW = "Finding the text…";
@@ -766,12 +785,15 @@ export const CHANGE_IN_SETTINGS = "Change in Settings";
 
 /** The line of a free manga that waits for its turn. */
 export const MAKING_CLOSED = "Making new manga is closed right now.";
-export const QUEUE_KEPT = "You can close this page. Your place is kept.";
-export function queueLine(q: RunQueue): string {
+/** `mine`: the person reading made the manga. The site owner reads the same line on a member's book, where nothing is "yours". */
+export const queueKept = (mine = true): string => (mine ? "You can close this page. Your place is kept." : "Its place is kept.");
+export function queueLine(q: RunQueue, mine = true): string {
   if (q.closed) return MAKING_CLOSED;
-  if (q.ahead <= 0) return "In line. Yours is next.";
-  return `In line: ${plural(q.ahead, "book")} ahead of yours.`;
+  if (q.ahead <= 0) return mine ? "In line. Yours is next." : "In line. This one is next.";
+  return `In line: ${plural(q.ahead, "book")} ahead of ${mine ? "yours" : "it"}.`;
 }
+/** A manga that waits, in two words: its spine on the shelf. */
+export const IN_LINE = "In line";
 
 /** What stays of a manga that cannot go on: nothing to say when no page is drawn. `counted` says how many. */
 export function pagesStay(drawn: number, counted = false): string {
@@ -941,6 +963,26 @@ export const SIGN_IN = {
   failed: "Sign-in did not work. Try again.",
 } as const;
 
+/** The free pages a new account gets, for a guest: nobody has a number of their own before they sign in. The server's setting is `free_pages_per_account`
+ * (backend/app/settings.py); a test keeps the two the same. A signed-in person's number is always the server's. */
+export const GUEST_FREE_PAGES = 10;
+
+/**
+ * The title and the sentence of the sign-in dialog and of Settings, Account for a guest. `making` is what the server said (makingKnown), null while
+ * nobody has: only a server that says "open" promises free pages and making. `f`: Save and Share are named only when they are on.
+ */
+export function signInWords(making: "owner" | "open" | null, f: Pick<Features, "feed" | "share">): { title: string; body: string; free: string | null } {
+  if (making !== "open") return { title: SIGN_IN.title, body: SIGN_IN.body, free: null };
+  const keep = f.feed ? "save manga to your shelf" : "keep your own shelf";
+  const share = f.feed ? "share them" : "share your manga";
+  const make = f.feed || f.share ? "make your own" : "make your own manga";
+  return {
+    title: "Sign in to make your own manga",
+    body: `Sign in to ${f.share ? `${keep}, ${share}` : keep} and ${make}.`,
+    free: `You get ${plural(GUEST_FREE_PAGES, "free manga page")}.`,
+  };
+}
+
 /** The handle dialog, the Account and Privacy chapters of Settings, and signing out. */
 export const ACCOUNT = {
   /** The two sentences the server uses for a handle (backend/app/accounts.py); a test keeps them the same. */
@@ -1040,6 +1082,10 @@ export const VISITOR = {
   /** The reading line for a book that has no page to read yet. */
   nothingToRead: "No pages to read yet.",
 } as const;
+
+/** What a person who cannot make manga reads where the making would be. `making` is what the server said, null while nobody has: closed only when it says so. */
+export const makeLater = (making: "owner" | "open" | null): { title: string; line: string } =>
+  making === "owner" ? { title: MAKING_CLOSED, line: "Until it opens, read the public manga." } : { title: VISITOR.soon, line: VISITOR.soonLine };
 
 /** Why a PDF could not be read: the server's own reason (`book.error`). It tells only those who may edit the book, and an old row may have none. */
 export const failedReason = (error: string | null | undefined): string => error?.trim() || "This PDF could not be read.";

@@ -218,6 +218,9 @@
   /* the strip wraps onto two rows instead of scrolling sideways, so no chapter is ever off the screen */
   .tocList { flex-wrap: wrap; overflow-x: visible; }
   .tocLink { flex: 0 0 auto; }
+  /* seven chapters (a member who can make manga): the links stand closer, so 390 px still holds them in two rows */
+  .tocList:has(li:nth-child(7)) { padding-inline: calc(var(--pad) - 5px); }
+  .tocList:has(li:nth-child(7)) .tocLink { padding: 0 5px; }
   .h1 { font-size: 30px; }
   .top { padding-top: 12px; padding-bottom: 0; }
   .chapters { gap: 20px; }
@@ -227,6 +230,11 @@
   .table { font-size: 16px; }
   .table tbody th { min-width: 6.5em; }
   .table th, .table td { padding-right: 8px; }
+}
+
+/* a narrower phone wraps seven chapters onto a third row (44 px more) */
+@media (max-width: 374px) {
+  :global(html):has(.main .tocList li:nth-child(7)) { scroll-padding-top: 217px; }
 }
 
 /* Sign-out: the place of the problem is always there. On a phone the button has the row to itself, so the empty line below it is held one line

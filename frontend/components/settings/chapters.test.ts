@@ -30,10 +30,10 @@ describe("settingsChapters", () => {
     expect(five.map((c) => c.id)).toEqual(["reading", "look", "drawing", "account", "about"]);
   });
 
-  it("lists six chapters, in order and renumbered, for a signed-in person", () => {
-    const six = settingsChapters(FEATURES, SIGNED_IN);
-    expect(line(six)).toEqual(["01 Reading", "02 Look", "03 Privacy", "04 Drawing", "05 Account", "06 About"]);
-    expect(six.map((c) => c.id)).toEqual(["reading", "look", "privacy", "drawing", "account", "about"]);
+  it("lists seven chapters, in order and renumbered, for a member who can make: Model and key comes after Drawing", () => {
+    const seven = settingsChapters(FEATURES, SIGNED_IN);
+    expect(line(seven)).toEqual(["01 Reading", "02 Look", "03 Privacy", "04 Drawing", "05 Model and key", "06 Account", "07 About"]);
+    expect(seven.map((c) => c.id)).toEqual(["reading", "look", "privacy", "drawing", "model", "account", "about"]);
   });
 
   it("does not change with the feed or share switches", () => {
@@ -56,6 +56,11 @@ describe("the Drawing chapter belongs to the person who can make manga", () => {
 
   it("the owner is, in its place after Privacy", () => {
     expect(line(settingsChapters(FEATURES, OWNER_YES))).toEqual(["01 Reading", "02 Look", "03 Privacy", "04 Drawing", "05 Account", "06 About"]);
+  });
+
+  it("Model and key is a member's who can make: not a guest's, not a member's while making is closed, and not the site owner's (they have no free pages)", () => {
+    for (const me of [GUEST_NO, MEMBER_NO, OWNER_YES]) expect(ids(me)).not.toContain("model");
+    expect(ids({ user: person, canMake: true })).toContain("model");
   });
 
   it("is also dropped from what the screen draws, with no gap in the numbers", () => {

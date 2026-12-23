@@ -167,6 +167,47 @@ describe("visitorState: only what a reader may know", () => {
   });
 });
 
+describe("the site owner on a member's book", () => {
+  const THEIRS: BookDetail = { ...BOOK, mine: false, can_edit: true, can_make: false, can_see_source: true };
+  const waits = (over: Partial<EditionDetail> = {}, pages: PageStatus[] = []) => edition("queued", pages, { lane: "free", queue: { ahead: 2, closed: false }, reduced: false, ...over } as Partial<EditionDetail>);
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+
+  it("a manga that waits says so, in words about the book and not about 'yours', with Stop drawing and nothing else to press", () => {
+    const html = unescape(render(waits(), { onStop: () => undefined }, THEIRS));
+    expect(html).toContain('data-state="queued"');
+    expect(html).toContain("In line: 2 books ahead of it.");
+    expect(html).toContain("Its place is kept.");
+    expect(html).not.toMatch(/of yours|Yours is|Your place/);
+    expect(html).not.toMatch(/being drawn/i);
+    expect(buttons(html)).toEqual(["Stop drawing"]);
+  });
+  it("also while making is closed", () => {
+    const html = unescape(render(waits({ queue: { ahead: 0, closed: true } }), { onStop: () => undefined }, THEIRS));
+    expect(html).toContain("Making new manga is closed right now.");
+    expect(buttons(html)).toEqual(["Stop drawing"]);
+  });
+  it("a manga being drawn has Stop drawing too, over the read button; pressed, it says Stopping, and a failure is said", () => {
+    const drawing = edition("drawing", [A, D, P], { lane: "free", reduced: false } as Partial<EditionDetail>);
+    const html = render(drawing, { onStop: () => undefined }, THEIRS);
+    expect(html).toContain('data-state="drawing"');
+    expect(buttons(html)).toEqual(["Stop drawing"]);
+    expect(html.indexOf("Stop drawing")).toBeLessThan(html.indexOf("/read?edition="));
+    const stopping = render(drawing, { onStop: () => undefined, stopping: true }, THEIRS);
+    expect(buttons(stopping)).toEqual(["Stopping"]);
+    expect(stopping).toMatch(/<button[^>]*disabled/);
+    expect(render(drawing, { onStop: () => undefined, stopError: "The drawing could not be stopped." }, THEIRS)).toMatch(/role="alert"[\s\S]*The drawing could not be stopped\./);
+  });
+  it("a manga at rest, or one that waits for its maker's approval, has nothing to stop", () => {
+    for (const e of [null, edition("complete", [A, A]), edition("cancelled", [A, P]), edition("failed", [A, F]), edition("awaiting_plan_review", [])]) expect(render(e, { onStop: () => undefined }, THEIRS)).not.toContain("Stop drawing");
+  });
+  it("a reader who may not edit the book reads that it is being drawn, and has no Stop", () => {
+    const html = render(waits({ queue: null, lane: null, reduced: true }));
+    expect(html).toContain('data-state="drawing"');
+    expect(html).not.toContain("Stop drawing");
+    expect(visitorState({ status: "parsed", mine: false, can_edit: false }, waits())).toBe("drawing");
+  });
+});
+
 describe("the reduced views of an edition, when a screen is handed one", () => {
   it("the run summary has no cost line: not 'About $0', not 'The cost was not recorded'", () => {
     const e = edition("complete", [A, A], { finished_at: "2026-12-18T00:12:00Z" });

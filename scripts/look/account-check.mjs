@@ -67,7 +67,8 @@ const W = {
   handleLength: "A handle has 3 to 20 characters: letters a to z, numbers and _.",
   handleTitle: "This is your handle",
   signInToMake: "Sign in to make your own manga.",
-  soon: "Making your own manga opens soon.",
+  // what a person who cannot make manga reads while the server says making is the site owner's (MAKING=owner, the fixture's stack)
+  soon: "Making new manga is closed right now.",
   deleteButton: "Delete account…",
   ownerCantDelete: "The owner account can't be deleted here.",
   deleteTitle: "Delete your account?",

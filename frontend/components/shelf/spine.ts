@@ -1,5 +1,5 @@
-import type { EditionSummary, LibraryBook } from "@/lib/api";
-import { VISITOR } from "@/lib/words";
+import { isActive, type EditionDetail, type EditionSummary, type LibraryBook } from "@/lib/api";
+import { IN_LINE, VISITOR } from "@/lib/words";
 
 /**
  * The shelf's own view of an edition: the API summary, plus what the shelf reads from a running edition's page list
@@ -8,6 +8,9 @@ import { VISITOR } from "@/lib/words";
 export type ShelfEdition = EditionSummary & {
   /** Page 1 itself is drawn. Known only while the edition runs (the shelf reads its pages); undefined otherwise. */
   page_one_ready?: boolean;
+  /** Whose key draws it, and its place in the line of free manga: from the running edition itself, for whoever may edit the book. */
+  lane?: EditionDetail["lane"];
+  queue?: EditionDetail["queue"];
 };
 
 /** A book on the shelf, with the shelf's view of its latest edition. A LibraryBook is one (the extra field is optional). */
@@ -53,6 +56,39 @@ export function spineState(book: LibraryBook): SpineState {
   }
 }
 
+/**
+ * What the shelf shows of a book: the shelf's own answer, and for an edition that still runs what the edition itself says now (`detail`; null: it
+ * did not answer), so the spine inks up with the pages drawn so far. `member`: the person looking has free pages. Their own manga that waits
+ * is in line even when only the shelf's answer is there; its place in the line is then not known.
+ */
+export function liveBook(b: LibraryBook, detail: EditionDetail | null, member: boolean): ShelfBook {
+  const e = b.latest_edition;
+  if (!e || !isActive(e.status)) return b;
+  if (!detail) return member && b.mine ? { ...b, latest_edition: { ...e, lane: "free" } } : b;
+  return {
+    ...b,
+    latest_edition: {
+      ...e,
+      status: detail.status,
+      page_total: detail.page_total || detail.pages.length,
+      pages_accepted: detail.pages.filter((p) => p.status === "accepted").length,
+      // four pages draw at once, so pages 2 to 4 often finish before page 1: say page 1 is ready only when it is
+      page_one_ready: detail.pages.some((p) => p.page_number === 1 && p.status === "accepted"),
+      lane: detail.lane,
+      queue: detail.queue,
+      // it may have stopped since the shelf's answer: why, and whether it may go on
+      provider_stop: detail.provider_stop,
+      go_on: detail.go_on,
+    },
+  };
+}
+
+/** A free manga that waits for its turn (or was cut when making closed, and keeps its place). The site owner's own is not in this line. */
+export function waitsInLine(book: ShelfBook): boolean {
+  const e = book.latest_edition;
+  return spineState(book) === "drawing" && e?.lane === "free" && (!!e.queue || e.status === "queued");
+}
+
 const READY_STAGES: ReadonlySet<string> = new Set(["queued", "understanding", "planning"]);
 
 /**
@@ -72,7 +108,7 @@ export function finishedShort(book: LibraryBook): boolean {
 }
 
 /** The tip shown when a spine is lifted. */
-export function spineWord(book: LibraryBook): string {
+export function spineWord(book: ShelfBook): string {
   const edition = book.latest_edition;
   switch (spineState(book)) {
     case "finished":
@@ -80,6 +116,7 @@ export function spineWord(book: LibraryBook): string {
       if (finishedShort(book)) return `Finished · ${edition!.pages_accepted} of ${edition!.page_total} pages`;
       return `Finished · ${edition!.page_total} ${edition!.page_total === 1 ? "page" : "pages"}`;
     case "drawing":
+      if (waitsInLine(book)) return IN_LINE;
       if (gettingReady(book)) return "Getting ready to draw";
       return `Drawing now · ${edition!.pages_accepted} of ${edition!.page_total}`;
     case "stopped":
@@ -114,7 +151,7 @@ export function surname(author: string): string {
   return words.length ? words[words.length - 1].toLocaleUpperCase("en") : "";
 }
 
-export function spineLabel(book: LibraryBook): string {
+export function spineLabel(book: ShelfBook): string {
   // the author as the spine shows it (no bracket): a screen reader hears what a sighted reader sees
   const author = authorLine(book.author ?? "");
   const who = author ? `${book.title}, ${author}` : book.title;

@@ -13,7 +13,6 @@ import {
   MAKING_CLOSED,
   NEW_MANGA_PUBLIC,
   OUT_OF_INK,
-  QUEUE_KEPT,
   SEE_MY_SHELF,
   SENT_TO_AI,
   freeBlockWords,
@@ -23,6 +22,7 @@ import {
   pagesStay,
   pagesWait,
   plural,
+  queueKept,
   queueLine,
   ranOutAfter,
   withOwnKey,
@@ -45,7 +45,8 @@ export interface FreeView {
 }
 
 const when = (iso: string | null | undefined, now: number): string | null => (iso ? backAt(iso, new Date(now)) || null : null);
-const wordsOf = (b: FreeBlock, v: Pick<FreeView, "state" | "now" | "ownKey">, drawn = 0) =>
+/** The words of a reason, with the numbers and the time the page knows. */
+export const wordsOf = (b: FreeBlock, v: Pick<FreeView, "state" | "now" | "ownKey">, drawn = 0) =>
   freeBlockWords(b, { left: v.state?.left, limit: v.state?.limit, when: when(b.resetsAt, v.now), drawn, ownKey: v.ownKey ?? FEATURES.ownKey });
 
 // ---- before drawing: the estimate, who pays, what is sent -------------------------------------------------------------------
@@ -200,20 +201,20 @@ export function OutOfInk({ block, view, narrow, drawn = 0, ownKey }: { block: Fr
 
 // ---- the line -----------------------------------------------------------------------------------------------------------------------------
 
-/** The words of a manga that waits. Its line changes as the books ahead are drawn: the longest ones stand invisibly in the same place, so nothing under it moves. */
-export function InLine({ queue, stopping = false }: { queue: RunQueue; stopping?: boolean }) {
+/** The words of a manga that waits (`mine`: for the person who made it, else for the site owner). Its line changes as the books ahead are drawn: the longest ones stand invisibly in the same place, so nothing under it moves. */
+export function InLine({ queue, stopping = false, mine = true }: { queue: RunQueue; stopping?: boolean; mine?: boolean }) {
   return (
     <div className={styles.line}>
       <div className={styles.lineSlot}>
-        <h2 className={styles.lineHead}>{stopping ? "Stopping" : queueLine(queue)}</h2>
-        {[MAKING_CLOSED, queueLine({ ahead: 88, closed: false })].map((t) => (
+        <h2 className={styles.lineHead}>{stopping ? "Stopping" : queueLine(queue, mine)}</h2>
+        {[MAKING_CLOSED, queueLine({ ahead: 88, closed: false }, mine)].map((t) => (
           <span key={t} className={cx(styles.lineHead, styles.hidden)} aria-hidden="true" data-reserve="queue-line">
             {t}
           </span>
         ))}
       </div>
       <p className={cx(styles.lineKept, stopping && styles.hidden)} aria-hidden={stopping || undefined}>
-        {QUEUE_KEPT}
+        {queueKept(mine)}
       </p>
     </div>
   );
@@ -249,19 +250,28 @@ export function freeStopTitle(e: StoppedEdition, view: FreeView | null | undefin
   return s.kind === "day-ended" ? FREE_DAY_ENDED : FREE_NOT_WORKING.title;
 }
 
+/** What stands under the title of a stop: the pages that stay and wait. For `ink` the words are the reason's own (wordsOf). */
+export function freeStopRest(stop: FreeStop, edition: Pick<EditionDetail, "pages" | "page_total">): string {
+  const count = (s: string) => edition.pages.filter((p) => p.status === s).length;
+  const drawn = count("accepted");
+  const failed = count("failed");
+  if (stop.kind === "ran-out") {
+    const waiting = Math.max(edition.page_total, edition.pages.length) - drawn - failed;
+    return [pagesStay(drawn, true), failed > 0 ? `${plural(failed, "page")} could not be drawn.` : "", pagesWait(waiting)].filter(Boolean).join(" ");
+  }
+  if (stop.kind === "not-working") return [pagesStay(drawn), FREE_NOT_WORKING.next].filter(Boolean).join(" ");
+  return pagesStay(drawn, true);
+}
+
 /** The note says already why the manga cannot go on: no second box says it again. */
 export const stopSaysWhy = (s: FreeStop | null, block: FreeBlock | null): boolean =>
   !!s && !!block && ((s.kind === "ran-out" && block.code === "FREE_PAGES_OUT") || (s.kind === "ink" && s.block.code === block.code));
 
 /** The note of a stopped free run: what ran out, what stays and what waits. */
 export function FreeStopNote({ stop, edition, view, narrow }: { stop: FreeStop; edition: StoppedEdition & Pick<EditionDetail, "page_total">; view: FreeView; narrow: boolean }) {
-  const count = (s: string) => edition.pages.filter((p) => p.status === s).length;
-  const drawn = count("accepted");
-  const failed = count("failed");
-  if (stop.kind === "ink") return <OutOfInk block={stop.block} view={view} narrow={narrow} drawn={drawn} />;
+  if (stop.kind === "ink") return <OutOfInk block={stop.block} view={view} narrow={narrow} drawn={edition.pages.filter((p) => p.status === "accepted").length} />;
+  const rest = freeStopRest(stop, edition);
   if (stop.kind === "ran-out") {
-    const waiting = Math.max(edition.page_total, edition.pages.length) - drawn - failed;
-    const rest = [pagesStay(drawn, true), failed > 0 ? `${plural(failed, "page")} could not be drawn.` : "", pagesWait(waiting)].filter(Boolean).join(" ");
     return (
       <>
         <RunNote icon={<TicketIcon />} title={ranOutAfter(stop.page)} inline>
@@ -274,13 +284,13 @@ export function FreeStopNote({ stop, edition, view, narrow }: { stop: FreeStop; 
   if (stop.kind === "day-ended") {
     return (
       <RunNote icon={<PauseIcon />} title={FREE_DAY_ENDED} inline>
-        {pagesStay(drawn, true)}
+        {rest}
       </RunNote>
     );
   }
   return (
     <RunNote icon={<ProblemIcon />} title={FREE_NOT_WORKING.title} inline>
-      {[pagesStay(drawn), FREE_NOT_WORKING.next].filter(Boolean).join(" ")}
+      {rest}
     </RunNote>
   );
 }

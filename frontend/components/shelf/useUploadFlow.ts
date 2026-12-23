@@ -14,7 +14,7 @@ export type UploadPhase =
   | { kind: "uploading"; file: File; fraction: number }
   | { kind: "reading"; file: File; bookId: string; jobId: string; job?: Job; since: number; /** The id of the person who added it. */ by?: string | null }
   | { kind: "done"; file: File; bookId: string; summary: string; already: boolean }
-  | { kind: "error"; file?: File; message: string; /** The next step, when the text has one. */ next: string | null; offline: boolean; /** The limit this file failed, for its chip. */ failed: FailedLimit | null; /** A server problem that may pass by itself: "Try again" shows beside "Choose a PDF". */ retry: boolean; /** Not a plain "not added". */ about?: UploadAbout };
+  | { kind: "error"; file?: File; message: string; /** The next step, when the text has one. */ next: string | null; offline: boolean; /** The limit this file failed, for its chip. */ failed: FailedLimit | null; /** A server problem that may pass by itself: "Try again" shows beside "Choose a PDF". */ retry: boolean; /** Not a plain "not added". */ about?: UploadAbout; /** The refusal is about the day, the room or the person: another PDF would not help. */ notThisPdf?: boolean };
 
 /** The PDF is there and could not be read. */
 function unread(file: File, why: string | null): UploadPhase {

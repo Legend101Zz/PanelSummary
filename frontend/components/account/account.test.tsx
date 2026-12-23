@@ -115,6 +115,25 @@ describe("the sign-in dialog", () => {
   });
 });
 
+describe("the sign-in dialog when making is open", () => {
+  const dialog = (me: Partial<MeState>) => renderToStaticMarkup(createElement(MeContext.Provider, { value: { ...base, ...me } }, createElement(SignInDialog, { next: "/upload", onClose: () => {} })));
+
+  it("says what a member can do and the free pages, as the one bold line", () => {
+    const html = dialog({ making: "open" });
+    expect(html).toMatch(/<h2[^>]*>Sign in to make your own manga<\/h2>/);
+    expect(html).toContain("Sign in to keep your own shelf and make your own manga. <b>You get 10 free manga pages.</b>");
+    expect(html).not.toMatch(/\b[Ss]ave\b|\b[Ss]hare\b/);
+  });
+  it("keeps today's words while making is closed, while we ask, and when the server did not answer: no free pages are promised", () => {
+    for (const me of [{ making: "owner" as const }, { status: "loading" as const, making: "open" as const }, { status: "offline" as const, making: "open" as const }]) {
+      const html = dialog(me);
+      expect(html).toContain("Sign in to keep your shelf");
+      expect(html).toContain("Sign in to keep your own shelf of manga.");
+      expect(html).not.toMatch(/free/i);
+    }
+  });
+});
+
 describe("a dialog that is leaving", () => {
   const modal = (closing: boolean) => renderToStaticMarkup(createElement(Modal, { label: "Sign in", onClose: () => {}, closing, children: createElement("p", null, "x") }));
 

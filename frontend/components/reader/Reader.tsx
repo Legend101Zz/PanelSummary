@@ -15,12 +15,16 @@ import {
   type EditionDetail,
   type EditionPage,
 } from "@/lib/api";
-import { useMedia, usePoll, useReducedMotion } from "@/lib/hooks";
+import { useMedia, useNow, usePoll, useReducedMotion } from "@/lib/hooks";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
-import { PAID_AGAIN, plainReason, plural, providerStopLines, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
-import { useCanMake } from "@/lib/me";
+import { PAID_AGAIN, freeRetryNote, freeStoppedNote, memberReason, plainReason, plural, providerStopLines, queueLine, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
+import { isSiteOwner, useCanMake, useMe } from "@/lib/me";
+import { freeStop, freeStopRest, freeStopTitle, stopSaysWhy, wordsOf, type FreeView } from "@/components/book/FreePages";
+import { FREE_ASK_MS, freeRefusal, goOnBlock, isFreeMember, mayEnd, refusalAfter, type FreeRefusal } from "@/components/book/freeLogic";
+import { inLine } from "@/components/book/pageState";
+import { useFree } from "@/components/book/useFree";
 import {
   RUN_LOAD_MS,
   RUN_LOOK_MS,
@@ -107,6 +111,8 @@ export function Reader({ bookId }: { bookId: string }) {
   const [retrying, setRetrying] = useState(false);
   const [retryCheck, setRetryCheck] = useState<StartCheck | null>(null);
   const [retryRefusal, setRetryRefusal] = useState<string | null>(null);
+  // a member's press that the free pages refused, with its code: its reason stands where the button was (freeLogic.ts, as on the book page)
+  const [freeRefused, setFreeRefused] = useState<FreeRefusal | null>(null);
   // the end of a finished manga, shown over the last page; the address bar does not change
   const [finOpen, setFinOpen] = useState(false);
 
@@ -161,18 +167,24 @@ export function Reader({ bookId }: { bookId: string }) {
       .catch((e) => setFatal(e instanceof ApiError && e.status === 404 ? "missing" : "load"));
   }, [bookId, editionId]);
 
+  /** Every answer about the edition comes in here: a refusal of the free pages ends when the server no longer gives its reason. */
+  const takeEdition = useCallback((next: EditionDetail) => {
+    setEdition(next);
+    setFreeRefused((r) => (r ? refusalAfter(r, next.go_on, Date.now()) : r));
+  }, []);
+
   const loadEdition = useCallback(async () => {
     if (!editionId) return;
     try {
       const found = await getEdition(editionId);
       // an edition of another book (the address was made by hand) is not here, even if this person may read it
       if (wrongBook(found, bookId)) setFatal("missing");
-      else setEdition(found);
+      else takeEdition(found);
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setFatal("missing");
       else throw e;
     }
-  }, [editionId, bookId]);
+  }, [editionId, bookId, takeEdition]);
 
   useEffect(() => {
     loadEdition().catch(() => setFatal("load"));
@@ -190,6 +202,17 @@ export function Reader({ bookId }: { bookId: string }) {
   // keep polling while anything could still change under the reader
   const waiting = !!edition && (isActive(edition.status) || (!!summary && summary.status !== "accepted" && summary.status !== "failed"));
   usePoll(loadEdition, 3000, waiting);
+
+  // ---- a member's free pages. The site owner and a reader have none of this: `member` is false, and nothing more is asked
+  const me = useMe();
+  const running = isActive(edition?.status);
+  const member = book?.can_make === true && isFreeMember({ ready: me.status === "ready", siteOwner: isSiteOwner(me) }, undefined, edition?.lane) === true;
+  const { state: freeState, ask: askFree } = useFree(member, running);
+  const now = useNow(30_000, member);
+  const freeBlock = member && edition && !running ? goOnBlock({ kind: "again", goOn: edition.go_on, refused: freeRefused }) : null;
+  // a reason that may have ended (the day is over, the other manga is done) is asked again, so the button comes back by itself
+  usePoll(loadEdition, FREE_ASK_MS, mayEnd(freeBlock, now));
+  const free: FreeView | null = member ? { state: freeState, block: freeBlock, now, said: freeBlock !== null && freeRefused?.block === freeBlock } : null;
 
   // clamp an out-of-range ?page= once the page count is known
   useEffect(() => {
@@ -542,7 +565,10 @@ export function Reader({ bookId }: { bookId: string }) {
   const changeCheck = useCallback((next: StartCheck | null) => {
     checkRef.current = next;
     setRetryCheck(next);
-    if (runFound(next)) setRetryRefusal(null);
+    if (runFound(next)) {
+      setRetryRefusal(null);
+      setFreeRefused(null);
+    }
   }, []);
   // The person opened another book or edition: nothing from an earlier press may reach the page.
   useEffect(() => {
@@ -551,6 +577,7 @@ export function Reader({ bookId }: { bookId: string }) {
     setRetrying(false);
     changeCheck(null);
     setRetryRefusal(null);
+    setFreeRefused(null);
     return () => {
       epoch.current += 1;
     };
@@ -562,12 +589,12 @@ export function Reader({ bookId }: { bookId: string }) {
       return {
         fetch: (id) => getEdition(id),
         apply: (next) => {
-          if (!wrongBook(next, bookId)) setEdition(next);
+          if (!wrongBook(next, bookId)) takeEdition(next);
         },
         stale: () => epoch.current !== mine || (checkId !== null && checkRef.current?.id !== checkId),
       };
     },
-    [bookId],
+    [bookId, takeEdition],
   );
   const lookNow = useCallback(async () => {
     const c = checkRef.current;
@@ -609,12 +636,26 @@ export function Reader({ bookId }: { bookId: string }) {
     sendingRef.current = true;
     setRetrying(true);
     setRetryRefusal(null);
+    setFreeRefused(null);
     lastCountedLook.current = 0;
     const mine = epoch.current;
     const id = ++checkCount.current;
     try {
-      const done = await runRetry(kind, beforeFor(kind, edition), id, { ...flowFor(null), send: () => resumeEdition(editionId) });
+      // the code of a refusal is on the error itself; the check knows its status and its words
+      let coded: FreeRefusal | null = null;
+      const send = () =>
+        resumeEdition(editionId).catch((e: unknown) => {
+          if (member) coded = freeRefusal(e, kind, "", Date.now());
+          throw e;
+        });
+      const done = await runRetry(kind, beforeFor(kind, edition), id, { ...flowFor(null), send });
       if (done.stale || epoch.current !== mine) return;
+      // it says why this press started nothing: there is no run to look for, whether or not the read after it answered
+      if (coded && (done.refusal || done.check?.phase === "looking")) {
+        setFreeRefused(coded);
+        askFree();
+        return;
+      }
       // first the check: one that shows the run takes the refusal of an earlier press with it, and this press's own is set after it
       if (done.check !== undefined) changeCheck(done.check);
       if (done.refusal) setRetryRefusal(done.refusal);
@@ -751,6 +792,8 @@ export function Reader({ bookId }: { bookId: string }) {
               retryNote={retryState.note}
               retryError={retryState.refusal}
               onRetry={retry}
+              free={free}
+              mine={book?.mine === true}
             />
           )}
 
@@ -930,6 +973,17 @@ export function wrongBook(edition: Pick<EditionDetail, "book_id">, bookId: strin
   return edition.book_id !== bookId;
 }
 
+/** Why a free manga cannot go on, in the sheet's own text: the book page's words. The answer to a press just now is read out. */
+function FreeWhy({ view, block }: { view: FreeView; block: NonNullable<FreeView["block"]> }) {
+  const w = wordsOf(block, view);
+  return (
+    <div className={styles.why} role={view.said ? "alert" : undefined}>
+      <p className={styles.reason}>{[w.title, ...w.more].join(" ")}</p>
+      {w.soft.length > 0 ? <p>{w.soft.join(" ")}</p> : null}
+    </div>
+  );
+}
+
 export function PageState({
   canMake,
   bookId,
@@ -944,6 +998,8 @@ export function PageState({
   retryNote,
   retryError,
   onRetry,
+  free = null,
+  mine = true,
 }: {
   /** Drawing costs money: only the person who may make this manga is offered Retry or Resume. */
   canMake: boolean;
@@ -963,11 +1019,21 @@ export function PageState({
   /** The server's own sentence about a refused press, or null. */
   retryError: string | null;
   onRetry: (kind: RetryKind) => void;
+  /** The free pages of a member who may make this manga (the book page's words are said here too); null for everyone else. */
+  free?: FreeView | null;
+  /** The person made this manga: the line of a manga that waits speaks of "yours". */
+  mine?: boolean;
 }) {
   const hints = useOperatorHints();
   const active = isActive(edition.status);
-  const canResume = canMake && !active && edition.status !== "complete";
+  const block = free?.block ?? null;
+  // a button the server would refuse is not there: its reason stands in its place
+  const canResume = canMake && !active && edition.status !== "complete" && !block;
   const failedCount = edition.pages.filter((p) => p.status === "failed").length;
+  // a free manga that waits for its turn (or was cut when making closed): nothing of it is being drawn or planned now
+  const line = inLine(edition) && edition.queue ? queueLine(edition.queue, mine) : null;
+  const reasonOf = (raw: string | null | undefined) => (free ? memberReason(raw) : plainReason(raw));
+  const why = free && block && !active && edition.status !== "complete" ? <FreeWhy view={free} block={block} /> : null;
   let tone: "pencil" | "redpen" = "pencil";
   let title: string;
   let body: React.ReactNode = null;
@@ -988,8 +1054,8 @@ export function PageState({
       </button>
     );
   } else if (missing || !page) {
-    title = total ? `Page ${pageNumber} is not planned` : "The pages are still being planned";
-    body = <p>{active ? `${stageLine(edition.status, edition.pages, total)}. This view refreshes on its own.` : "This edition has no such page."}</p>;
+    title = total ? `Page ${pageNumber} is not planned` : (line ?? "The pages are still being planned");
+    body = line ? <p>This view refreshes on its own.</p> : <p>{active ? `${stageLine(edition.status, edition.pages, total)}. This view refreshes on its own.` : "This edition has no such page."}</p>;
   } else if (page.status === "failed") {
     tone = "redpen";
     title = "This page could not be drawn";
@@ -998,16 +1064,19 @@ export function PageState({
       <>{failedCount > 1 ? <p>{plural(failedCount, "page")} in this book could not be drawn.</p> : null}</>
     ) : (
       <>
-        <p className={styles.reason}>{plainReason(page.error?.message).plain}</p>
-        {plainReason(page.error?.message).detail ? <p className={styles.detail}>Technical detail: {plainReason(page.error?.message).detail}</p> : null}
+        <p className={styles.reason}>{reasonOf(page.error?.message).plain}</p>
+        {reasonOf(page.error?.message).detail ? <p className={styles.detail}>Technical detail: {reasonOf(page.error?.message).detail}</p> : null}
         {failedCount > 1 ? <p>{plural(failedCount, "page")} in this book could not be drawn.</p> : null}
         {active ? (
           <p>
-            {edition.status === "drawing"
-              ? "The rest of the book is still being drawn. You can retry this page when it finishes."
-              : "Drawing is starting again, and this page will be tried again."}
+            {line ??
+              (edition.status === "drawing"
+                ? "The rest of the book is still being drawn. You can retry this page when it finishes."
+                : "Drawing is starting again, and this page will be tried again.")}
           </p>
         ) : null}
+        {why}
+        {free && canResume ? <p>{freeRetryNote(failedCount, free.state?.left ?? null)}</p> : null}
       </>
     );
     if (canResume) {
@@ -1026,10 +1095,29 @@ export function PageState({
       );
     }
   } else {
-    title = page.status === "drawing" ? `Page ${pageNumber} is being drawn` : `Page ${pageNumber} is waiting to be drawn`;
-    const stopLines = !active && edition.status === "failed" && edition.provider_stop ? providerStopLines(edition.provider_stop, 0, hints) : null;
-    body = active ? (
+    title = page.status === "drawing" && !line ? `Page ${pageNumber} is being drawn` : `Page ${pageNumber} is waiting to be drawn`;
+    const ranOut = free ? freeStop(edition, free) : null;
+    const stopLines = !ranOut && !active && edition.status === "failed" && edition.provider_stop ? providerStopLines(edition.provider_stop, 0, hints) : null;
+    const drawn = edition.pages.filter((p) => p.status === "accepted").length;
+    body = line ? (
+      <>
+        <p className={styles.reason}>{line}</p>
+        <p>It will appear here as soon as it is ready. This view refreshes on its own.</p>
+      </>
+    ) : active ? (
       <p>It will appear here as soon as it is ready. This view refreshes on its own.</p>
+    ) : ranOut && free ? (
+      <>
+        {/* out of ink: the reason itself, with the time it ends. Else what happened, and the reason only when that does not say it already */}
+        {ranOut.kind === "ink" ? why : <p className={styles.reason}>{freeStopTitle(edition, free)}</p>}
+        {freeStopRest(ranOut, edition) ? <p>{freeStopRest(ranOut, edition)}</p> : null}
+        {ranOut.kind === "ink" || stopSaysWhy(ranOut, block) ? null : why}
+      </>
+    ) : free ? (
+      <>
+        <p>Drawing stopped before this page.</p>
+        {why ?? <p>{freeStoppedNote(drawn, total, free.state?.left ?? null, true)}</p>}
+      </>
     ) : stopLines ? (
       <>
         <p className={styles.reason}>{stopLines.title}. Nothing was sent for this page.</p>
