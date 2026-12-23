@@ -114,7 +114,7 @@
 .counter { display: flex; align-items: baseline; gap: 12px; margin: 0; padding: 8px 0 6px; border: solid var(--app-line); border-width: var(--app-border) 0; font-family: var(--app-font-num); font-size: 30px; line-height: 1; color: var(--app-ink2); }
 .counter > :first-child { font-family: var(--app-font-ui); font-size: 14px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
 .counter > b { font-size: 64px; font-weight: 400; color: var(--app-ink); }
-.actions { display: flex; flex-direction: column; gap: 14px; }
+.actions { position: relative; display: flex; flex-direction: column; gap: 14px; }
 .more { display: flex; gap: 12px; }
 .more > * { flex: 1 1 0; }
 .upNext { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 0 0; border: 0; border-top: var(--app-border) dashed var(--app-line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -193,7 +193,8 @@
   .writer { display: block; flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .made { display: block; flex: none; }
   .made::first-letter { text-transform: lowercase; }
-  .actions { flex-direction: row; gap: 8px; }
+  /* the last row of the card: "SAVED!" opens upwards */
+  .actions { flex-direction: row; gap: 8px; --save-burst: auto 0 calc(100% - 14px) auto; --save-burst-shift: 0; }
   .actions .read { flex: 1 1 0; min-height: 48px; }
   .more { flex: none; gap: 8px; }
   .more > * { flex: none; }

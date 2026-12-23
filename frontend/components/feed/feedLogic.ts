@@ -27,9 +27,15 @@ export const turned = (pages: number[], page: number, by: -1 | 1): number | null
 /** The address of a place in the feed. */
 export const feedHref = (bookId: string, page?: number): string => `/feed?${new URLSearchParams({ book: bookId, ...(page ? { page: String(page) } : {}) })}`;
 
-/** The place an address names. */
-export function readFeedPlace(search: string): { book: string | null; page: number } {
+/** The manga after this one, as the feed has it. */
+export const nextMangaHref = (bookId: string): string => `${feedHref(bookId)}&after=1`;
+
+/** The place an address names. `after`: not this manga but the one after it. */
+export function readFeedPlace(search: string): { book: string | null; page: number; after: boolean } {
   const query = new URLSearchParams(search);
   const page = Number(query.get("page"));
-  return { book: query.get("book") || null, page: Number.isInteger(page) && page > 0 ? page : 1 };
+  return { book: query.get("book") || null, page: Number.isInteger(page) && page > 0 ? page : 1, after: query.get("after") === "1" };
 }
+
+/** The card after this book in a list that was opened at it. The list is the top of the feed when the book is not in it: then it is the first card. */
+export const cardAfter = (items: FeedItem[], bookId: string): 0 | 1 => (items[0]?.book_id === bookId ? 1 : 0);

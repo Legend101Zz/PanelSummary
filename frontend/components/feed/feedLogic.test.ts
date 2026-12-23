@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FeedItem } from "@/lib/api";
-import { append, dragTurns, feedHref, holdsArt, pageShown, readFeedPlace, turned, wantsMore } from "./feedLogic";
+import { append, cardAfter, dragTurns, feedHref, holdsArt, nextMangaHref, pageShown, readFeedPlace, turned, wantsMore } from "./feedLogic";
 
 const item = (id: string, over: Partial<FeedItem> = {}): FeedItem => ({ book_id: id, edition_id: `e-${id}`, title: id, author: "", owner_handle: "sample", pages: [1, 2, 3], drawing: false, mine: false, saved: false, ...over });
 const ids = (items: FeedItem[]) => items.map((i) => i.book_id);
@@ -72,14 +72,25 @@ describe("the address", () => {
     expect(feedHref("1299c0bd0f84fc7722eeb820")).toBe("/feed?book=1299c0bd0f84fc7722eeb820");
     expect(feedHref("a&b=c", 2)).toBe("/feed?book=a%26b%3Dc&page=2");
   });
+  it("can ask for the manga after a book", () => {
+    expect(nextMangaHref("a&b=c")).toBe("/feed?book=a%26b%3Dc&after=1");
+    expect(readFeedPlace("?book=b&after=1")).toEqual({ book: "b", page: 1, after: true });
+    for (const after of ["0", "", "2", "true"]) expect(readFeedPlace(`?book=b&after=${after}`).after).toBe(false);
+  });
+  it("after a book: on the second card when that book is the first, on the first one when it is not in the feed", () => {
+    const [a, b] = [item("a"), item("b")];
+    expect(cardAfter([a, b], "a")).toBe(1);
+    expect(cardAfter([a], "a")).toBe(1); // the end: there is nothing after it
+    expect(cardAfter([b, a], "a")).toBe(0);
+  });
   it("is read back", () => {
-    expect(readFeedPlace("?book=1299c0bd0f84fc7722eeb820&page=3")).toEqual({ book: "1299c0bd0f84fc7722eeb820", page: 3 });
+    expect(readFeedPlace("?book=1299c0bd0f84fc7722eeb820&page=3")).toEqual({ book: "1299c0bd0f84fc7722eeb820", page: 3, after: false });
     const href = feedHref("a&b=c", 2);
-    expect(readFeedPlace(href.slice(href.indexOf("?")))).toEqual({ book: "a&b=c", page: 2 });
+    expect(readFeedPlace(href.slice(href.indexOf("?")))).toEqual({ book: "a&b=c", page: 2, after: false });
   });
   it("is the top of the feed and page 1 when it says nothing or nonsense", () => {
-    expect(readFeedPlace("")).toEqual({ book: null, page: 1 });
-    expect(readFeedPlace("?book=&page=0")).toEqual({ book: null, page: 1 });
-    for (const page of ["-2", "x", "2.5", "1e3x", ""]) expect(readFeedPlace(`?book=b&page=${page}`)).toEqual({ book: "b", page: 1 });
+    expect(readFeedPlace("")).toEqual({ book: null, page: 1, after: false });
+    expect(readFeedPlace("?book=&page=0")).toEqual({ book: null, page: 1, after: false });
+    for (const page of ["-2", "x", "2.5", "1e3x", ""]) expect(readFeedPlace(`?book=b&page=${page}`)).toEqual({ book: "b", page: 1, after: false });
   });
 });

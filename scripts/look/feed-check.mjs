@@ -20,10 +20,15 @@
 //   place    the address follows the card and the page; Read, then Back, comes to the same card and page; "Previous manga" on a card that
 //            was opened by its address goes to the top of the feed
 //   reach    Tab never enters a card that is not on the screen; focus is never lost when the card changes; the keys rest while a dialog is open
+//   save     Save beside Read, "SAVED!" and the words of a save that did not work: at every size, light and dark, inside the card and off the page,
+//            and nothing moves; a guest saves the second card on page 3, signs in, and is back there with it saved, once; nothing is saved after
+//            a sign-in that failed, was refused, was left by Back or by closing the dialog, nor for another manga; the same from the reader's end;
+//            /feed?book=...&after=1 opens on the manga after that one
 //   motion   280 ms and 220 ms; with reduced motion a 120 ms fade and no movement
 //   server   GET /feed of the real server holds the fixture's finished book, and the screen shows it
 //
-// Every request that is not a GET or a HEAD is aborted before it leaves the browser and counted. No case expects one.
+// Every request that is not a GET or a HEAD is aborted before it leaves the browser and counted. No case expects one. In `save` the script answers
+// POST /books/<id>/save itself, and it stands in for Google: the link to /auth/google/start is answered with the redirect that a sign-in ends with.
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -112,6 +117,7 @@ async function open(size, server, { path = "/feed", theme = "light", reduced = f
   page.on("pageerror", (e) => errors.push(String(e).slice(0, 200)));
   await page.route("**/*", async (route) => {
     const req = route.request();
+    if (server.saving && req.method() === "POST" && /^\/books\/[^/]+\/save$/.test(new URL(req.url()).pathname)) return server.saving(route, new URL(req.url()).pathname.split("/")[2], req.postDataJSON().saved);
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method())) {
       writes.push(`${req.method()} ${new URL(req.url()).pathname}`);
       return route.abort();
@@ -122,7 +128,12 @@ async function open(size, server, { path = "/feed", theme = "light", reduced = f
     const say = (json, status = 200) => route.fulfill({ status, json, headers: CORS }).catch(() => {});
     if (url.pathname === "/auth/me") {
       await sleep(server.meDelay ?? 0);
-      return say(me);
+      return say(server.me ?? me);
+    }
+    if (url.pathname === "/auth/google/start" && server.google) {
+      const to = await server.google(url.searchParams.get("next"));
+      if (to === null) return route.fulfill({ contentType: "text/html", body: "<title>Google</title>" });
+      return route.fulfill({ status: 302, headers: { location: WEB + to } });
     }
     if (url.pathname === "/feed") {
       await sleep(server.feedDelay ?? 0);
@@ -622,6 +633,8 @@ await part("reach", async () => {
     await page.keyboard.press("Enter");
     await drawn(page, 2);
     check((await page.evaluate(() => document.activeElement.getAttribute("aria-label"))) === "Next manga", "reach: Next manga keeps the focus, to be pressed again");
+    // once the slide is over: focus() on a card that still slides scrolls the list after it (Tab, the way of a person, ends the slide first)
+    await page.waitForFunction(() => !document.querySelector('[data-slot="2"] > *').getAnimations().length);
     await page.locator('[data-slot="2"] a').first().focus();
     await page.keyboard.press("ArrowDown");
     await drawn(page, 3);
@@ -640,6 +653,265 @@ await part("reach", async () => {
     const now = await look(page);
     check(now.slot === 3 && /Page 2 of 6/.test(now.page), `reach: with the sign-in dialog open the keys do nothing (slot ${now.slot}, ${now.page})`);
     await s.end("reach");
+  }
+});
+
+/** A server that keeps what is saved, for the one person who can sign in here. `heard`: the saves it was asked for. */
+function saving(over = {}) {
+  const heard = [];
+  const server = {
+    items: [manga(0), manga(1, { title: "Four Tales", author: "Hans Christian Andersen", pages: upTo(18) }), manga(2)],
+    heard,
+    google: (next) => ((server.me = MEMBER), next),
+    saving: async (route, book, saved) => {
+      heard.push(`${book} ${saved}`);
+      await sleep(server.saveDelay ?? 0);
+      if (server.refuse) return route.fulfill({ status: server.refuse, json: { detail: "No." }, headers: CORS });
+      if (!server.me?.user) return route.fulfill({ status: 401, json: { detail: "Sign in first." }, headers: CORS });
+      server.items = server.items.map((i) => (i.book_id === book ? { ...i, saved } : i));
+      return route.fulfill({ json: { saved }, headers: CORS });
+    },
+    ...over,
+  };
+  return server;
+}
+const MEMBER = { ...GUEST, can_delete: true, user: { ...MAKER.user, id: "u2", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" } };
+const saveButton = (page) => page.locator("main [data-slot] > :not([inert]) button[aria-pressed], section[aria-labelledby=fin-heading] button[aria-pressed]");
+const says = (page) => saveButton(page).evaluate((b) => ({ pressed: b.getAttribute("aria-pressed"), text: b.innerText.trim(), told: b.parentElement.parentElement.querySelector("[role=status]").textContent }));
+const waits = (page) => page.evaluate(() => sessionStorage.getItem("ps:pending-save"));
+const google = (page) => page.locator("[data-account-modal]").getByRole("link", { name: "Continue with Google" });
+/** Where Save stands and what opens from it, and whether that lies on the page's drawing or is cut off by the card. */
+const opens = (page) =>
+  page.evaluate(() => {
+    const b = [...document.querySelectorAll("button[aria-pressed]")].find((e) => !e.closest("[inert]") && e.closest("[data-slot],section[aria-labelledby=fin-heading]"));
+    const rect = (e) => e && (({ x, y, width, height }) => [x, y, width, height].map((n) => Math.round(n * 10) / 10))(e.getBoundingClientRect());
+    const around = b.closest("article,section").getBoundingClientRect();
+    const art = b.closest("article")?.querySelector("[data-focus][role=group]").getBoundingClientRect();
+    const over = (r, q) => q && Math.min(r.right, q.right) - Math.max(r.left, q.left) > 0.5 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 0.5;
+    const open = [b.parentElement.querySelector('[class*="burst"] > *'), b.parentElement.parentElement.querySelector("[role=alert]")].find((e) => e && getComputedStyle(e).visibility === "visible");
+    const r = open?.getBoundingClientRect();
+    const row = [...b.closest("article,section").querySelectorAll("a,button,h1,p")].filter((e) => e !== open && !e.matches(".sr-only,[role=status]"));
+    return {
+      button: rect(b),
+      icon: rect(b.querySelector("svg")),
+      word: rect([...b.querySelectorAll("[class*=words] > *")].find((e) => getComputedStyle(e).visibility === "visible")).slice(0, 2),
+      others: JSON.stringify(row.map(rect)),
+      what: open?.textContent ?? null,
+      cut: !!r && (r.left < around.left || r.right > Math.min(around.right, innerWidth) || r.top < around.top || r.bottom > Math.min(around.bottom, innerHeight)),
+      onPage: !!r && over(r, art),
+      onControl: r ? [...b.closest("article,section").querySelectorAll("a,button")].filter((e) => e.getClientRects().length && over(r, e.getBoundingClientRect())).map((e) => e.textContent.trim() || e.getAttribute("aria-label")).join(", ") : "",
+    };
+  });
+
+await part("save", async () => {
+  // ---- how it looks, and that nothing moves
+  for (const size of SIZES) {
+    for (const theme of ["light", "dark"]) {
+      const tag = `save, ${size.join("x")} ${theme}`;
+      const server = saving({ me: MEMBER });
+      const s = await open(size, server, { theme, path: "/feed?book=b001&page=3" });
+      const { page } = s;
+      await drawn(page);
+      await sleep(300);
+      const before = await opens(page);
+      await saveButton(page).click();
+      await page.locator('[class*="burst"] > [aria-hidden]').first().waitFor();
+      await sleep(320);
+      const now = await opens(page);
+      await page.screenshot({ path: `${OUT}saved-${size.join("x")}-${theme}.png` });
+      check(now.what === "SAVED!" && !now.cut && !now.onPage, `${tag}: "SAVED!" opens inside the card and not on the page (${now.what}${now.cut ? ", cut off" : ""}${now.onPage ? ", on the page" : ""})`);
+      check(["button", "icon", "word"].every((k) => now[k].join() === before[k].join()) && now.others === before.others, `${tag}: Save, Saved: the button, its icon, its word and everything else stay (${before.button} and ${now.button})`);
+      check(before.button[3] >= 44 && before.button[2] >= 44, `${tag}: the button is ${before.button[2]}x${before.button[3]}`);
+      const said = await says(page);
+      check(said.pressed === "true" && said.text === "Saved" && said.told === "Saved to your shelf.", `${tag}: it says ${JSON.stringify(said)}`);
+      await sleep(1100);
+      check((await opens(page)).what === null, `${tag}: "SAVED!" is gone`);
+      await checkFit(page, `${tag}, saved`, size, { sheet: true });
+      checkAll(await lookChecks(page, `${tag}, saved`));
+      server.refuse = 404;
+      await saveButton(page).click();
+      await page.locator("main [data-slot] > :not([inert]) [role=alert]").waitFor();
+      const no = await opens(page);
+      await page.screenshot({ path: `${OUT}save-refused-${size.join("x")}-${theme}.png` });
+      check(no.what === "Saving did not work. Try again." && !no.cut && !no.onPage && !no.onControl && no.others === before.others, `${tag}: a refusal says so inside the card, off the page and off every control, and moves nothing (${no.what}${no.cut ? ", cut off" : ""}${no.onPage ? ", on the page" : ""}${no.onControl ? `, on ${no.onControl}` : ""})`);
+      check((await says(page)).text === "Saved", `${tag}: and the button is back at Saved`);
+      await s.end(tag);
+    }
+  }
+  {
+    const server = saving({ me: MEMBER });
+    const s = await open(PHONE, server, { reduced: true });
+    await drawn(s.page);
+    await saveButton(s.page).click();
+    await sleep(300);
+    check((await opens(s.page)).what === null && (await says(s.page)).text === "Saved", "save: with reduced motion there is no burst, and it says Saved");
+    server.saveDelay = 250;
+    for (let i = 0; i < 5; i++) await saveButton(s.page).click();
+    await sleep(900);
+    check((await says(s.page)).text === "Save" && !server.items[0].saved && server.heard.length <= 3, `save: five fast presses end in the last one, here and on the server (${server.heard.join(", ")})`);
+    await s.end("save, reduced motion");
+  }
+
+  // ---- through a sign-in
+  for (const size of [PHONE, DESKTOP]) {
+    const sz = size.join("x");
+    const start = async (over) => {
+      const server = saving(over);
+      const s = await open(size, server);
+      await drawn(s.page);
+      await s.page.keyboard.press("ArrowDown");
+      await drawn(s.page, 1);
+      await s.page.keyboard.press("ArrowRight");
+      await s.page.keyboard.press("ArrowRight");
+      await until(s.page, (x) => x.page === "Page 3 of 18");
+      await saveButton(s.page).click();
+      await google(s.page).waitFor();
+      return { ...s, server };
+    };
+    const back = async (page, who) => {
+      const now = await until(page, (x) => x.title === "Four Tales" && x.page === "Page 3 of 18" && x.art);
+      check(now.title === "Four Tales" && now.page === "Page 3 of 18", `save, ${sz}: ${who} is back on the same card and page (${now.title}, ${now.page})`);
+    };
+    {
+      const s = await start();
+      const { page, server } = s;
+      const title = await page.locator("[data-account-modal] h2").innerText();
+      const next = new URL(await google(page).getAttribute("href")).searchParams.get("next");
+      check(title === "Sign in to save" && next === "/feed?book=b001&page=3", `save, ${sz}: a guest is asked to sign in ("${title}"), to come back to ${next}`);
+      check((await waits(page)) === null && (await says(page)).text === "Save", `save, ${sz}: nothing is kept yet, and nothing is claimed`);
+      await sleep(300);
+      await page.screenshot({ path: `${OUT}save-sign-in-${sz}.png` });
+      server.meDelay = 400;
+      await google(page).click();
+      await back(page, "the person");
+      await until(page, () => server.heard.length > 0);
+      await sleep(400);
+      await page.screenshot({ path: `${OUT}save-back-${sz}.png` });
+      const said = await says(page);
+      check(said.text === "Saved" && said.told === "Saved to your shelf." && server.heard.join() === "b001 true", `save, ${sz}: it is saved, once (${server.heard.join(", ")}; ${JSON.stringify(said)})`);
+      check((await waits(page)) === null, `save, ${sz}: and nothing is kept any more`);
+      await page.reload();
+      await back(page, "after a reload the person");
+      await sleep(600);
+      check((await says(page)).text === "Saved" && server.heard.length === 1, `save, ${sz}: a reload finds it saved and sends nothing`);
+      // off again, then Back over the sign-in and on to the feed: it does not come back by itself
+      await saveButton(page).click();
+      await until(page, () => server.heard.length === 2);
+      await page.goBack();
+      await sleep(1200);
+      await page.reload();
+      await back(page, "after Back the person");
+      await sleep(900);
+      check((await says(page)).text === "Save" && server.heard.join() === "b001 true,b001 false", `save, ${sz}: taken off, it stays off after Back and a reload (${server.heard.join(", ")})`);
+      await s.end(`save, ${sz}, signed in`);
+    }
+    {
+      // loaded again before anybody has said who this is
+      const s = await start();
+      s.server.meDelay = 1500;
+      await google(s.page).click();
+      await until(s.page, (x) => x.title === "Four Tales" && x.art);
+      const [before, kept] = [s.server.heard.length, await waits(s.page)];
+      await s.page.reload();
+      await back(s.page, "loaded again in the middle, the person");
+      await until(s.page, () => s.server.heard.length > 0, 4000);
+      await sleep(500);
+      check(before === 0 && /^\{"book":"b001","at":\d+\}$/.test(kept ?? "") && s.server.heard.join() === "b001 true" && (await says(s.page)).text === "Saved", `save, ${sz}: a reload in the middle of it: saved, once (${s.server.heard.join(", ")}; it waited as ${kept})`);
+      await s.end(`save, ${sz}, a reload in the middle`);
+    }
+    for (const [how, over, words] of [
+      ["failed", { google: (next) => `${next}&signin=failed` }, "Sign-in did not work. Try again."],
+      ["is closed to them", { google: (next) => `${next}&signin=closed` }, "Sign-in for everyone opens soon."],
+      ["was left by Back", { google: () => null }, null],
+      ["was left by closing the dialog", {}, null],
+    ]) {
+      const s = await start(over);
+      const { page, server } = s;
+      const tag = `save, ${sz}, the sign-in ${how}`;
+      if (how.includes("closing")) await page.keyboard.press("Escape");
+      else await google(page).click();
+      if (how.includes("Back")) {
+        await page.waitForURL(/google/);
+        await page.goBack();
+      }
+      if (words) await page.getByText(words).first().waitFor();
+      await back(page, "the guest");
+      await sleep(500);
+      check((await waits(page)) === null && (await says(page)).text === "Save" && server.heard.length === 0, `${tag}: nothing is saved and nothing is kept`);
+      // a normal sign-in later, to this very card
+      server.google = (next) => ((server.me = MEMBER), next);
+      server.me = MEMBER;
+      await page.goto(`${WEB}/feed?book=b001&page=3`);
+      await back(page, "signed in later, the person");
+      await sleep(600);
+      check((await says(page)).text === "Save" && server.heard.length === 0, `${tag}: nor after a later sign-in`);
+      await s.end(tag);
+    }
+    {
+      // the manga is not there any more when the person is back: another card is on the screen
+      const s = await start();
+      s.server.google = (next) => ((s.server.me = MEMBER), (s.server.items = [manga(0), manga(2)]), next);
+      await google(s.page).click();
+      await until(s.page, (x) => x.title === "Manga number 0" && x.art);
+      await sleep(600);
+      check(s.server.heard.length === 0 && (await waits(s.page)) === null, `save, ${sz}: another manga is on the screen after the sign-in: nothing is saved, nothing waits`);
+      await s.end(`save, ${sz}, another manga`);
+    }
+  }
+
+  // ---- the reader's end, of the fixture's finished book, read by a guest
+  for (const [size, theme] of [[PHONE, "light"], [PHONE, "dark"], [DESKTOP, "light"], [DESKTOP, "dark"]]) {
+    const tag = `save, FIN, ${size.join("x")} ${theme}`;
+    const server = saving({ items: [REAL, manga(1)] });
+    const s = await open(size, server, { theme, path: `/books/${HAPPY}/read?edition=${EDITION}&page=8` });
+    const { page } = s;
+    const fin = page.locator("section[aria-labelledby=fin-heading]");
+    const toEnd = async () => {
+      const next = page.getByRole("button", { name: /^Next (page|panel)$/ });
+      await next.waitFor();
+      for (let i = 0; i < 12 && !(await fin.count()); i++) {
+        await sleep(250);
+        if (await next.isEnabled()) await next.click();
+      }
+      await sleep(400);
+    };
+    await toEnd();
+    const controls = await fin.locator("a,button").allInnerTexts();
+    check(controls.map((t) => t.trim()).slice(0, 2).join() === "Next manga,Save", `${tag}: ${controls.map((t) => t.trim()).join(", ")}`);
+    check((await fin.getByRole("link", { name: "Next manga" }).getAttribute("href")) === `/feed?book=${HAPPY}&after=1`, `${tag}: Next manga goes on in the feed after this one`);
+    await page.screenshot({ path: `${OUT}fin-${size.join("x")}-${theme}.png` });
+    const before = await opens(page);
+    await saveButton(page).click();
+    await google(page).click();
+    await page.waitForURL(/\/read/);
+    await page.locator("section[aria-labelledby=fin-heading] [class*=burst] > [aria-hidden]").nth(0).waitFor({ timeout: 15_000 });
+    await sleep(350);
+    const now = await opens(page);
+    await page.screenshot({ path: `${OUT}fin-saved-${size.join("x")}-${theme}.png` });
+    check((await says(page)).text === "Saved" && server.heard.join() === `${HAPPY} true`, `${tag}: after the sign-in FIN is there again, with it saved, once (${server.heard.join(", ")})`);
+    check(now.what === "SAVED!" && !now.cut && now.button.join() === before.button.join() && now.button[3] >= 44, `${tag}: "SAVED!" is not cut off and the button is where it was (${now.what}, ${before.button} and ${now.button})`);
+    server.refuse = 404;
+    await saveButton(page).click();
+    await fin.locator("[role=alert]").waitFor();
+    await page.screenshot({ path: `${OUT}fin-refused-${size.join("x")}-${theme}.png` });
+    const no = await opens(page);
+    check(no.what && !no.cut && !no.onControl, `${tag}: the words of a refusal are not cut off and cover no control (${no.what}${no.onControl ? `, on ${no.onControl}` : ""})`);
+    await fin.getByRole("link", { name: "Next manga" }).click();
+    const card = await drawn(page, 1);
+    check(card.title === "Manga number 1", `${tag}: Next manga opens the feed on the manga after this one (${card.title})`);
+    await sleep(500);
+    check((await place(page)) === "/feed?book=b001&page=1", `${tag}: with its address (${await place(page)})`);
+    await s.end(tag);
+  }
+  {
+    const s = await open(DESKTOP, saving({ items: [REAL] }), { path: `/feed?book=${HAPPY}&after=1` });
+    const now = await until(s.page, (x) => x.title === "You’re caught up.");
+    check(now.slot === 1 && now.off < 1, `save: after the last manga comes the end (${now.title})`);
+    await s.end("save, after the last");
+    const top = await open(DESKTOP, saving(), { path: "/feed?book=nothing&after=1" });
+    const first = await drawn(top.page);
+    check(first.title === "Manga number 0", `save: after a manga that is not in the feed comes its top (${first.title})`);
+    await top.end("save, after an unknown one");
   }
 });
 

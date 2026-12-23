@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useCanMake } from "@/lib/me";
-import { shelfLabel } from "@/lib/words";
+import { FEED, shelfLabel } from "@/lib/words";
 import { SvgPage } from "@/components/SvgPage";
-import { BookIcon, Burst, Button, ShelfIcon } from "@/components/ui";
+import { ArrowRightIcon, BookIcon, Burst, Button, ShelfIcon } from "@/components/ui";
 import { finLine, finSentence } from "./fin";
 import styles from "./fin.module.css";
 
@@ -16,19 +16,23 @@ export interface FinProps {
   missing: number;
   /** The last page as drawn (its persisted SVG), or null when that page was not drawn. */
   lastPageSvg: string | null;
-  /** The book page: the one main action. */
+  /** The book page: the one main action on the reader's own manga. */
   bookHref: string;
+  /** The manga after this one: the one main action on somebody else's. */
+  nextHref: string;
+  /** Save, on somebody else's manga that can be saved. */
+  save?: ReactNode;
   /** Who made the book, as the server says it for this reader. Null until the book is known. */
   madeBy?: { mine: boolean; owner_handle: string | null } | null;
 }
 
 /**
- * The end of a finished manga ("FIN on your own manga", design B): the last page beside the word FIN, the line,
- * and the way on. Share and "Next manga" wait for later steps. No paid control lives here.
+ * The end of a finished manga (design B, B3ReaderEnd and "FIN on your own manga"): the last page beside the word FIN, the line,
+ * and the way on. Share waits for a later step. No paid control lives here.
  * It fills the reading area and sits over the page, which stays where it was. A screen reader hears the heading:
  * focus moves to it when FIN opens (it is not a button, so nothing can be pressed by mistake).
  */
-export function Fin({ title, pages, missing, lastPageSvg, bookHref, madeBy = null }: FinProps) {
+export function Fin({ title, pages, missing, lastPageSvg, bookHref, nextHref, save, madeBy = null }: FinProps) {
   // the last page of the plan, drawn or not
   const lastPage = pages + missing;
   const canMake = useCanMake();
@@ -55,9 +59,18 @@ export function Fin({ title, pages, missing, lastPageSvg, bookHref, madeBy = nul
         <p className={styles.line}>{finLine(title, pages, madeBy)}</p>
         <p className={styles.read}>{finSentence(pages, missing)}</p>
         <div className={styles.actions}>
-          <Button variant="primary" size="lg" href={bookHref} iconStart={<BookIcon size={22} />} className={styles.main}>
-            Book page
-          </Button>
+          {madeBy && !madeBy.mine ? (
+            <>
+              <Button variant="primary" size="lg" href={nextHref} iconEnd={<ArrowRightIcon size={22} />} className={styles.main}>
+                {FEED.next}
+              </Button>
+              {save}
+            </>
+          ) : (
+            <Button variant="primary" size="lg" href={bookHref} iconStart={<BookIcon size={22} />} className={styles.main}>
+              Book page
+            </Button>
+          )}
         </div>
         <Button variant="quiet" size="sm" href="/" iconStart={<ShelfIcon size={20} />} className={styles.shelf}>
           {shelfLabel(canMake)}

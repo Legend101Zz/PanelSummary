@@ -12,9 +12,10 @@ import { ArrowDownIcon, ArrowUpIcon, Button, IconButton, RetryIcon } from "@/com
 import { translateOf } from "@/components/ui/paidGuard";
 import { FeedCard } from "./FeedCard";
 import { FeedEmpty, FeedEnd, FeedNote } from "./FeedEnd";
-import { feedHref, holdsArt, pageShown, readFeedPlace, wantsMore } from "./feedLogic";
+import { cardAfter, feedHref, holdsArt, pageShown, readFeedPlace, wantsMore } from "./feedLogic";
 import { FeedSkeleton } from "./FeedSkeleton";
 import { FeedTop } from "./FeedTop";
+import { SaveButton } from "./SaveButton";
 import { useFeed } from "./useFeed";
 import { useKeys } from "./useKeys";
 import { FADE_MS } from "./usePageDrag";
@@ -38,6 +39,7 @@ export function FeedScreen() {
   const [current, setCurrent] = useState(0);
   // both live as long as this screen: nothing about what a person reads is stored or sent
   const [pages, setPages] = useState<Record<string, number>>({});
+  const [saves, setSaves] = useState<Record<string, boolean>>({}); // what changed since the list was asked for
   const [seen, setSeen] = useState<FeedItem[]>([]);
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const main = useRef<HTMLElement>(null);
@@ -50,12 +52,15 @@ export function FeedScreen() {
 
   // ---- the address: read when it changes from outside (the first load, Back, a link to the feed), written when the card or the page has rested
   const address = useRef<string | null>(null);
+  const after = useRef<string | null>(null);
   const openAt = useCallback(
     (from: string) => {
       address.current = from;
-      const { book, page } = readFeedPlace(from);
+      const { book, page, after: past } = readFeedPlace(from);
+      after.current = past ? book : null;
       if (book) setPages((p) => ({ ...p, [book]: page }));
       setGone(new Set());
+      setSaves({});
       setCurrent(0);
       open(book);
     },
@@ -64,6 +69,15 @@ export function FeedScreen() {
   useEffect(() => {
     if (window.location.search !== address.current) openAt(window.location.search);
   }, [search, openAt]);
+
+  // the address asked for the manga after a book: the list starts with that book, and stands on the next one
+  useLayoutEffect(() => {
+    if (!after.current || !items.length) return;
+    const to = cardAfter(items, after.current);
+    after.current = null;
+    list.current!.scrollTop = list.current!.querySelector<HTMLElement>(`[data-slot="${to}"]`)!.offsetTop;
+    setCurrent(to);
+  }, [items]);
 
   const href = card && feedHref(card.book_id, pageOf(card));
   const write = () => {
@@ -226,6 +240,17 @@ export function FeedScreen() {
                   current={i === current}
                   page={pageOf(item)}
                   onPage={(page) => setPages((p) => ({ ...p, [item.book_id]: page }))}
+                  save={
+                    <SaveButton
+                      bookId={item.book_id}
+                      saved={saves[item.book_id] ?? item.saved}
+                      mine={item.mine}
+                      bookHref={`/books/${item.book_id}`}
+                      next={feedHref(item.book_id, pageOf(item))}
+                      current={i === current}
+                      onChange={(saved) => setSaves((s) => ({ ...s, [item.book_id]: saved }))}
+                    />
+                  }
                   next={items[i + 1] && !isGone(items[i + 1]) ? items[i + 1] : null}
                   onNext={next}
                   onGone={() => setGone((g) => new Set(g).add(item.book_id))}

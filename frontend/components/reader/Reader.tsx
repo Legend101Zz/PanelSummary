@@ -16,6 +16,7 @@ import {
   type EditionPage,
 } from "@/lib/api";
 import { useMedia, useNow, usePoll, useReducedMotion } from "@/lib/hooks";
+import { leftSave } from "@/lib/pendingSave";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
@@ -41,6 +42,8 @@ import {
   type FlowDeps,
   type StartCheck,
 } from "@/components/book/startCheck";
+import { SaveButton } from "@/components/feed/SaveButton";
+import { nextMangaHref } from "@/components/feed/feedLogic";
 import { SvgPage } from "@/components/SvgPage";
 import { Sheet } from "@/components/Paper";
 import { PageIcon, ZoomReset } from "@/components/Icons";
@@ -54,7 +57,7 @@ import {
   SourcesIcon,
 } from "@/components/ui";
 import { PAGE, chipBesidePage, maxZoom, overflows, panelCam, restScale, scrollStep, toPage, useCameraRig, zoomCam, type PageView, type Size } from "./camera";
-import { canShowFin } from "./fin";
+import { canSave, canShowFin } from "./fin";
 import { retryView, runRetry, type RetryKind } from "./retryCheck";
 import { Fin } from "./FinView";
 import { PagePicker } from "./PagePicker";
@@ -395,6 +398,10 @@ export function Reader({ bookId }: { bookId: string }) {
   useEffect(() => {
     if (!finReady) setFinOpen(false);
   }, [finReady]);
+  // back from a sign-in that began with Save on FIN, which the address does not name: FIN is there again, and its button does the save
+  useEffect(() => {
+    if (finReady && canSave(book) && leftSave(Date.now()) === bookId) setFinOpen(true);
+  }, [finReady, book, bookId]);
   const finWas = useRef(false);
   useEffect(() => {
     if (finWas.current && !finOpen) {
@@ -828,7 +835,16 @@ export function Reader({ bookId }: { bookId: string }) {
         </div>
 
         {finOpen ? (
-          <Fin title={bookTitle || "This manga"} pages={drawnPages} missing={Math.max(0, total - drawnPages)} lastPageSvg={accepted && page ? page.svg : null} bookHref={bookHref} madeBy={book ? { mine: book.mine, owner_handle: book.owner_handle } : null} />
+          <Fin
+            title={bookTitle || "This manga"}
+            pages={drawnPages}
+            missing={Math.max(0, total - drawnPages)}
+            lastPageSvg={accepted && page ? page.svg : null}
+            bookHref={bookHref}
+            nextHref={nextMangaHref(bookId)}
+            save={canSave(book) ? <SaveButton bookId={bookId} saved={book.saved === true} mine={false} bookHref={bookHref} onChange={(saved) => setBook((b) => (b?.id === bookId ? { ...b, saved } : b))} /> : null}
+            madeBy={book ? { mine: book.mine, owner_handle: book.owner_handle } : null}
+          />
         ) : null}
 
         {drawerOpen ? (
