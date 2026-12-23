@@ -217,14 +217,14 @@ const art = (tab) => tab.waitForFunction(() => [...document.querySelectorAll("di
 const PAGES = [
   { name: "the shelf", path: "/", done: [picture('img[src^="blob:"]')] },
   { name: "the shelf of a guest", path: "/", world: { guest: true }, done: [picture('img[src^="blob:"]')] },
-  { name: "the landing page", path: "/welcome", world: { guest: true }, done: [art, picture(`img[src^="${API}/samples/"]`)] },
+  { name: "the landing page", path: "/welcome", world: { guest: true }, done: [art, picture(`img[src^="${API_SAID}/samples/"]`)] },
   { name: "the feed", path: "/feed", done: [(tab) => tab.waitForSelector("main h1")], status: null }, // no such page yet: then it is the 404
   { name: "Add a book", path: "/upload", done: [heading("Add a book")] },
   { name: "Settings", path: "/settings", done: [(tab) => tab.waitForSelector("section#reading")] },
   { name: "Privacy", path: "/privacy", done: [(tab) => tab.waitForSelector("main h1")] },
   { name: "a book", path: `/books/${B}`, done: [(tab) => tab.waitForSelector("main[data-state]"), art] },
   { name: "the reader", path: `/books/${B}/read?page=1`, done: [art] },
-  { name: "the PDF viewer", path: `/books/${B}/source?page=3`, done: [picture(`img[src^="${API}/books/"]`)] },
+  { name: "the PDF viewer", path: `/books/${B}/source?page=3`, done: [picture(`img[src^="${API_SAID}/books/"]`)] },
   { name: "a book that is not there", path: `/books/${"0".repeat(24)}`, done: [heading("This manga is not here.")] },
   { name: "the 404", path: "/nope", status: 404, done: [heading("This page is not here.")] },
   { name: "the 404 of a deep address", path: "/a/b/c", status: 404, done: [heading("This page is not here.")] },
@@ -493,11 +493,13 @@ const parts = {
     await tab.waitForSelector("section#reading");
     const answered = await tab.evaluate(async (host) => (await fetch(`${host}/anthropic/v1/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer made-up-for-the-test" }, body: "{}", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store" })).status, MINIMAX).catch(String);
     check(answered === 200 && seen.minimax.some((c) => c.startsWith("POST ")), `a call to MiniMax goes out, and is answered here (${answered})`);
-    // Nothing may listen there; only whether the browser tries is of interest. A blocked one is a violation.
+    // Only whether the browser tries is of interest: a blocked one is a violation at once. Nothing listens there, or (with the API on the page's own
+    // address) a web server that never answers, so there is an end to the waiting.
     await tab.evaluate((url) => new Promise((done) => {
       const socket = new WebSocket(url);
-      socket.onerror = socket.onopen = () => done();
-    }), `${API.replace(/^http/, "ws")}/relay`);
+      socket.onerror = socket.onopen = done;
+      setTimeout(done, 3000);
+    }).then(() => {}), `${API.replace(/^http/, "ws")}/relay`);
     check(seen.violations.length === 0, `the API's socket is allowed${list(seen.violations)}`);
     const elsewhere = `${new URL(API).protocol === "https:" ? "wss" : "ws"}://localhost:1/relay`;
     await tab.evaluate((url) => new Promise((done) => {
