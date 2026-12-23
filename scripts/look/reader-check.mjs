@@ -677,6 +677,21 @@ async function strangerRun(w, h, theme) {
       await shot(page, `${w}x${h}-${theme}-8-fin`);
     }
     check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
+    if (await openReader(page, 2, tag)) {
+      // it goes away under the person who reads it: what the browser says of a 404 is no error here
+      await ctx.route((url) => url.href.startsWith(`${API}/`) && /^\/(books|editions)\//.test(url.pathname), (route) => route.fulfill({ status: 404, json: { detail: "Not found" }, headers: { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" } }));
+      await dots.click();
+      await page.getByRole("menuitem").click();
+      await dialog.getByText("Something else").click();
+      await dialog.getByRole("button", { name: "Send report" }).click();
+      await dialog.getByText("This manga is not here any more.").waitFor();
+      await page.keyboard.press("Escape");
+      await page.getByRole("link", { name: "Back to the book" }).or(page.getByRole("link", { name: /shelf/i })).first().waitFor();
+      await page.waitForTimeout(500);
+      const on = await focused();
+      check(on === "This manga is not here.", `${tag}: the screen that takes its place takes the focus (${on})`);
+      await shot(page, `${w}x${h}-${theme}-9-gone`);
+    }
   } catch (e) {
     fail(`${tag}: the script stopped: ${String(e).slice(0, 300)}`);
   } finally {
