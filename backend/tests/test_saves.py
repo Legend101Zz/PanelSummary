@@ -526,6 +526,8 @@ def test_a_save_and_a_deletion_in_every_order(monkeypatch, tmp_path, what):
         from app.documents import Edition, EditionArtifact, LibraryBook, Save, User, utcnow
         from app.writes import RowGone
 
+        # The second try of a press whose row went is a press like the first, and doubles the orders again and again.
+        monkeypatch.setattr(saves, "_TRIES", 1)
         writer, in_order, seen = await _maker("writer"), _InOrder(monkeypatch), Counter()
         another = str((await _insert_book(writer)).id)
         orders = [""]
@@ -581,21 +583,76 @@ def test_a_save_and_a_deletion_in_every_order(monkeypatch, tmp_path, what):
 @needs_mongo
 def test_a_press_is_sure_only_of_the_row_that_it_saw(monkeypatch, tmp_path):
     """Two presses of one person. The deletion takes the row of "a" away, "b" makes a new one, and "b" is cut off: "a"
-    looked for the person before the deletion and must not vouch for that new row."""
+    looked for the person before the deletion and must not vouch for that new row. It begins again, and finds nobody."""
 
     async def scenario():
         from app import deletion, saves
         from app.documents import User
+        from app.writes import RowGone
 
         reader, book = await _maker("reader"), await _manga(await _maker("writer"))
         press = functools.partial(saves.set_saved, str(reader.id), str(book.id), True)
 
         async def look(tasks):
-            assert tasks["a"].done() and tasks["d"].done() and await User.get(reader.id) is None
-            assert [row for row in await _rows() if "expires_at" not in row] == []
+            assert tasks["d"].done() and await User.get(reader.id) is None
+            assert isinstance(tasks["a"].exception(), RowGone) and await _rows() == []
 
         works = {"a": press, "b": press, "d": lambda: deletion.delete_account(reader)}
-        await _InOrder(monkeypatch).run("daaddddabad", works, look)
+        await _InOrder(monkeypatch).run("daaddddabad" + "aaa", works, look)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("times, want", [(1, (200, {"saved": True})), (100, (404, NOT_FOUND))])
+def test_a_press_whose_row_goes_before_it_is_sure(monkeypatch, tmp_path, times, want):
+    """The row of an earlier press, which was cut off, comes to its end between the marks and the last write. Saved is only
+    said when it is; and a press whose row is taken away each time gives up."""
+
+    async def scenario():
+        from app import saves
+        from app.documents import LibraryBook, Save
+
+        reader, book, gone = await _maker("reader"), await _manga(await _maker("writer")), []
+        real = saves.mark
+
+        async def then_its_row_ends(model, object_id):
+            await real(model, object_id)
+            if model is LibraryBook and len(gone) < times:
+                gone.append((await Save.get_motor_collection().delete_many({})).deleted_count)
+
+        monkeypatch.setattr(saves, "mark", then_its_row_ends)
+        async with await _as(reader) as api:
+            answer = await _press(api, book)
+            assert (answer.status_code, answer.json()) == want
+            assert set(gone) == {1} and len(gone) <= 5
+            assert [sorted(row) for row in await _rows()] == [["_id", "book_id", "created_at", "user_id"]] * (times == 1)
+            assert len(await _shelf(api)) == (times == 1)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_save_of_a_book_that_goes_at_that_moment(monkeypatch, tmp_path):
+    """After the request has read it. The answer is that to an id that nobody has."""
+
+    async def scenario():
+        from app import access
+
+        reader, book = await _maker("reader"), await _manga(await _maker("writer"))
+        real = access.book_for_read
+
+        async def then_removed(book_id, user):
+            found = await real(book_id, user)
+            await found.delete()
+            return found
+
+        async with await _as(reader) as api:
+            nobodys = await _press(api, "f" * 24)
+            monkeypatch.setattr(access, "book_for_read", then_removed)
+            answer = await _press(api, book)
+        assert (answer.status_code, answer.content, answer.headers) == (404, nobodys.content, nobodys.headers)
+        assert answer.json() == NOT_FOUND and await _rows() == []
 
     _run(monkeypatch, tmp_path, scenario)
 

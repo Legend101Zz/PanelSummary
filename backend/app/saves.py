@@ -26,6 +26,7 @@ from app.documents import LibraryBook, Save, User, utcnow
 from app.writes import RowGone
 
 _TO_BE_SURE = timedelta(minutes=5)  # it takes some milliseconds
+_TRIES = 3
 
 
 async def mark(model: type[User] | type[LibraryBook], object_id: str) -> None:
@@ -37,23 +38,30 @@ async def mark(model: type[User] | type[LibraryBook], object_id: str) -> None:
 
 async def set_saved(user_id: str, book_id: str, saved: bool) -> None:
     """Whether the person may save the book is not looked at here (``access.can_save``). Raises ``RowGone`` when the person
-    or the book is gone by now: then nothing is saved. To take a save away, neither has to be there."""
+    or the book is gone by now: then nothing is saved. To take a save away, neither has to be there.
+
+    The row can go before the last write: it was that of an earlier press, which was cut off, and its end came; or a
+    deletion or another press took it. Then all is done again. When it goes each time, somebody is taking the person or the
+    book away, and that is the answer."""
     saves, this = Save.get_motor_collection(), {"user_id": user_id, "book_id": book_id}
     if not saved:
         await saves.delete_one(this)
         return
-    now = utcnow()
-    # The row that is there already, or a new one: of several presses at once, one makes it.
-    new = {"$setOnInsert": {"created_at": now, "expires_at": now + _TO_BE_SURE}}
-    row = await saves.find_one_and_update(this, new, {"_id": 1}, upsert=True, return_document=ReturnDocument.AFTER)
-    try:
-        await mark(User, user_id)
-        await mark(LibraryBook, book_id)
-    except RowGone:
-        await saves.delete_one(row)
-        raise
-    # By its id: a deletion may have removed that row since, and another press made one that is not to be trusted yet.
-    await saves.update_one(row, {"$unset": {"expires_at": ""}})
+    for _ in range(_TRIES):
+        now = utcnow()
+        # The row that is there already, or a new one: of several presses at once, one makes it.
+        new = {"$setOnInsert": {"created_at": now, "expires_at": now + _TO_BE_SURE}}
+        row = await saves.find_one_and_update(this, new, {"_id": 1}, upsert=True, return_document=ReturnDocument.AFTER)
+        try:
+            await mark(User, user_id)
+            await mark(LibraryBook, book_id)
+        except RowGone:
+            await saves.delete_one(row)
+            raise
+        # By its id: a deletion may have removed that row since, and another press made one that is not to be trusted yet.
+        if (await saves.update_one(row, {"$unset": {"expires_at": ""}})).matched_count:
+            return
+    raise RowGone()
 
 
 async def saved_among(user: Optional[User], book_ids: list[str]) -> set[str]:
