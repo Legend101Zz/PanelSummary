@@ -12,6 +12,7 @@
 .show { min-width: 96px; }
 
 .saved { display: flex; flex-direction: column; gap: 10px; }
+.saved + label { margin-top: 10px; }
 .savedLine { display: flex; align-items: center; gap: 8px; font-weight: 700; }
 .savedLine svg { flex: none; }
 

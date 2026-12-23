@@ -131,6 +131,16 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       strays.push(`${req.method()} ${url.origin}${url.pathname}`);
       return route.abort().catch(() => undefined);
     });
+    // the site has no WebSocket; a development server has one of its own, for its reloads
+    await ctx.routeWebSocket(/./, (ws) => {
+      ours.push(ws.url());
+      if (new URL(ws.url()).host !== new URL(webOrigin).host) return void strays.push(`a WebSocket to ${ws.url()}`);
+      const server = ws.connectToServer();
+      ws.onMessage((message) => {
+        ours.push(message.toString("latin1"));
+        server.send(message);
+      });
+    });
     await ctx.addInitScript((t) => {
       try {
         localStorage.setItem("ps-theme", t);
@@ -145,9 +155,6 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       page.on("pageerror", (e) => {
         lines.push(String(e));
         errors.push(String(e));
-      });
-      page.on("websocket", (ws) => {
-        if (new URL(ws.url()).host !== new URL(webOrigin).host) strays.push(`a WebSocket to ${ws.url()}`);
       });
       await load(page);
       return on(page);

@@ -436,6 +436,7 @@ describe("a key that goes while it is being tested is not saved after it", () =>
     expect(p.box()).toBeNull();
     done();
     await p.settle();
+    expect(store.did).not.toContain("save"); // not for a moment either
     expect(store.keys.size).toBe(0);
     expect(p.box()).toBeNull();
     expect(p.says()).not.toContain("A key is saved");
