@@ -4,6 +4,7 @@
  * only uploads, asks for generation, and reads.
  */
 
+import { setDrawWith } from "@/lib/prefs";
 import { forgetView } from "@/lib/view";
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
@@ -499,10 +500,12 @@ export const deleteAccount = async (handle: string): Promise<void> => {
   // longer than other writes: there can be many books to go through
   await post<{ ok: boolean }>("/auth/delete", { handle }, 120_000);
   forgetView();
+  setDrawWith("ours");
 };
 export const signOut = async (): Promise<void> => {
   await post<{ ok: boolean }>("/auth/signout");
   forgetView();
+  setDrawWith("ours");
 };
 /** Where the browser goes to sign in with Google; `next` is the page to come back to (a path on this site). */
 export const signInUrl = (next: string) => `${API_URL}/auth/google/start?next=${encodeURIComponent(next)}`;
