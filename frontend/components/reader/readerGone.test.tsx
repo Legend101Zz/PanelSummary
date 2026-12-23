@@ -26,10 +26,12 @@ const EDITION = { id: "e1", book_id: "b1", status: "complete", page_total: 2, pa
 const ME: MeState = { status: "ready", user: { id: "u1", role: "member" } as MeUser, signup: "open", google: true, canMake: false, making: "owner", canDelete: true, refresh: async () => {} };
 
 const read = async (person: MeState = ME) => {
-  const s = stage(Reader, { bookId: "b1" }, [[MeContext, person]]);
+  const focused: unknown[] = [];
+  const s = stage(Reader, { bookId: "b1" }, [[MeContext, person]], (el) => (el.type === "p" ? { focus: () => focused.push(el.props.children) } : null));
   await s.settle();
   return {
     ...s,
+    focused,
     menu: () => s.props(CardMenu),
     words: () => s.all("p").map((p) => p.props.children).flat().filter((x) => typeof x === "string"),
     way: () => s.all(Link)[0].props,
@@ -71,9 +73,11 @@ describe("a manga that goes away while it is open", () => {
   it("the next page says that it is not here, with the way to the shelf", async () => {
     const s = await read();
     Object.assign(server, { book: gone(), edition: gone(), pages: { 2: gone() } });
+    expect(s.focused).toEqual([]);
     await s.next();
     expect(s.words()).toContain("This manga is not here.");
     expect(s.way()).toMatchObject({ href: "/shelf" });
+    expect(s.focused).toEqual(["This manga is not here."]); // the button that was pressed is gone
   });
   it("so does the report of it", async () => {
     const s = await read();
