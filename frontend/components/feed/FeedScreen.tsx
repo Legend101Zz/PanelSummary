@@ -83,8 +83,14 @@ export function FeedScreen() {
       const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
       if (link && link.target !== "_blank" && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) leaving.current = link.pathname !== window.location.pathname;
     };
+    // back from another site the browser may bring this page back as it was left
+    const onShow = () => void (leaving.current = false);
     document.addEventListener("click", onClick, true);
-    return () => document.removeEventListener("click", onClick, true);
+    window.addEventListener("pageshow", onShow);
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      window.removeEventListener("pageshow", onShow);
+    };
   }, []);
 
   const go = useSlots(list, items.length, current, setCurrent, reduced);

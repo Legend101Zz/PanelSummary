@@ -18,7 +18,8 @@
 //            used, its name and the address are the ones of the slot on the screen
 //   low      low windows: the page has a size to look at, and the end scrolls where it does not fit
 //   turn     the same after the phone was turned and turned back on a late card, and when the height changes at rest or under a finger
-//   long     after more pages of one manga than the tab keeps, the next manga still has its page
+//   long     after more pages of one manga than the tab keeps, the next manga still has its page; and at the end of the list a window that
+//            gets higher does not lead back to the last manga
 //   still    nothing moves when a page comes, when the next manga come, and when we learn who this is (layout shift 0)
 //   states   gone (404), not loaded, the next ones not loaded, five answers with nothing in them, empty, the end: the words and the way on
 //   place    the address follows the card and the page; Read, then Back, comes to the same card and page; "Previous manga" on a card that
@@ -127,6 +128,7 @@ async function open(size, server, { path = "/feed", theme = "light", reduced = f
     const url = new URL(req.url());
     asked.push(url.pathname + url.search);
     const say = (json, status = 200) => route.fulfill({ status, json, headers: CORS }).catch(() => {});
+    if (url.pathname === "/auth/google/start") return route.abort("aborted"); // the page stays
     if (url.pathname === "/auth/me") {
       await sleep(server.meDelay ?? 0);
       return say(me);
@@ -569,22 +571,56 @@ await part("turn", async () => {
     await s.end("turn, the end");
   }
   if (WEBKIT) return; // it takes no finger from a script
+  /** The slots are as high as the list, or two cut cards are on the screen. */
+  const tall = async (page) => {
+    const [slot, list] = await page.evaluate(() => { const e = document.querySelector("main [data-slot]"); return [e, e.parentElement].map((x) => Math.round(x.getBoundingClientRect().height)); });
+    return slot !== list && `slots of ${slot} px in a list of ${list} px`;
+  };
   {
-    // a finger that turned the page lifts from a drawing that is no longer there
+    // a finger that turned the page lifts from a drawing that is no longer there. From the second page on only the drawing goes, not what holds it
     const s = await open(PHONE, { items: six(10) });
     const { page } = s;
     const bad = [await goTo(page, 6)];
-    await finger(page, [300, 300], [120, 300]);
-    const turned = await until(page, (x) => x.page === "Page 2 of 6");
-    await sleep(600);
+    for (const n of [2, 3]) {
+      await finger(page, [300, 300], [120, 300]);
+      const turned = await until(page, (x) => x.page === `Page ${n} of 6` && x.art);
+      bad.push(turned.page !== `Page ${n} of 6` && `${turned.page} in place of ${n}`);
+      await sleep(600);
+    }
+    for (const [width, height] of [[844, 390], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await sleep(500);
+      bad.push(await stands(page, 6), await tall(page));
+    }
     await page.keyboard.press("ArrowDown");
-    bad.push(await stands(page, 7), turned.page !== "Page 2 of 6" && turned.page);
+    bad.push(await stands(page, 7));
     await page.setViewportSize({ width: 390, height: 640 });
     await sleep(500);
-    bad.push(await stands(page, 7));
-    const [slot, list] = await page.evaluate(() => { const e = document.querySelector("main [data-slot]"); return [e, e.parentElement].map((x) => Math.round(x.getBoundingClientRect().height)); });
-    check(!bad.some(Boolean) && slot === list, `turn: the height changes after a finger turned a page and a key moved the list (${bad.filter(Boolean).join("; ") || `slots of ${slot} px in a list of ${list} px`})`);
+    bad.push(await stands(page, 7), await tall(page));
+    check(!bad.some(Boolean), `turn: two pages turned by finger, then the phone turned and turned back, then a key and a lower window (${bad.filter(Boolean).join("; ") || "it stays"})`);
     await s.end("turn, after a finger");
+  }
+  {
+    // a thumb that rests on the tab bar is not on the list
+    const s = await open(PHONE, { items: six(10) });
+    const { page } = s;
+    const bad = [await goTo(page, 6)];
+    // the events of the standard, sent by hand: Chrome's protocol lifts all fingers or none
+    await page.evaluate(() => {
+      const sheet = document.elementFromPoint(190, 300);
+      const thumb = new Touch({ identifier: 1, target: document.body, clientX: 30, clientY: 820 });
+      const finger = new Touch({ identifier: 2, target: sheet, clientX: 190, clientY: 300 });
+      const send = (type, touches) => sheet.dispatchEvent(new TouchEvent(type, { bubbles: true, composed: true, touches, targetTouches: touches.filter((t) => t === finger), changedTouches: [finger] }));
+      send("touchstart", [thumb, finger]);
+      send("touchend", [thumb]);
+    });
+    await page.keyboard.press("ArrowDown");
+    bad.push(await stands(page, 7));
+    await page.setViewportSize({ width: 390, height: 640 });
+    await sleep(500);
+    bad.push(await stands(page, 7), await tall(page));
+    check(!bad.some(Boolean), `turn: the height changes while a thumb rests on the tab bar (${bad.filter(Boolean).join("; ") || "it stays"})`);
+    await s.end("turn, a thumb");
   }
   for (const [first, then, low, wait] of [[110, 100, 720, 80], [110, 0, 780, 80], [260, 0, 700, 600], [420, 20, 660, 600]]) {
     const s = await open(PHONE, { items: six(50), per: 50 });
@@ -623,6 +659,25 @@ await part("long", async () => {
   const back = await drawn(s.page, 0);
   check(back.page === "Page 72 of 80" && back.art, `long: and the long one its own (${back.page})`);
   await s.end("long");
+
+  // At the end, the last of the slots: a list that gets higher can no longer be scrolled that far until its slots are higher too. That is no way back.
+  for (const [what, size, heights, rest = 600] of [
+    ["a window made higher in the very moment of the last key", [1440, 420], [900], 0],
+    ["a window pulled higher", [1440, 420], [440, 470, 510, 560, 620, 690, 770, 860, 960]],
+    ["a window made low and high again", [1440, 900], [420, 900]],
+    ["three quick changes", [1440, 900], [420, 700, 520]],
+  ]) {
+    const e = await open(size, { items: fifty.slice(0, 5) });
+    await drawn(e.page);
+    for (let i = 0; i < 5; i++) await sleep(40).then(() => e.page.keyboard.press("ArrowDown"));
+    const at = rest ? [await settled(e.page, 5)] : [];
+    await sleep(rest);
+    for (const height of heights) await e.page.setViewportSize({ width: 1440, height }).then(() => sleep(60));
+    await sleep(600);
+    at.push(await look(e.page));
+    check(at.every((x) => x.slot === 5 && x.off < 1 && x.live), `long: ${what} at the end of the list leaves the end there, and it can be used (${at.map((x) => `slot ${x.slot}, ${Math.round(x.off)} px off${x.live ? "" : ", dead"}`).join("; ")})`);
+    await e.end(`long, ${what}`);
+  }
 });
 
 await part("still", async () => {
@@ -804,6 +859,23 @@ await part("place", async () => {
       check(now.title === REAL.title, `place: and Back comes to the card where it was pressed (${now.title})`);
     }
     await slow.end("place, slow line");
+
+    // Back from Google: the browser may bring this page back as it was left (`pageshow`). No page is kept here, so the way there is cut off and the
+    // event is sent by hand. The address must follow the list again.
+    const away = await open(DESKTOP, { items });
+    await drawn(away.page);
+    await sleep(500);
+    await away.page.getByRole("button", { name: "Sign in", exact: true }).first().click();
+    await away.page.locator('[data-account-modal] a[href*="/auth/google/start"]').click();
+    await sleep(300);
+    await away.page.keyboard.press("Escape");
+    await away.page.locator("[data-account-modal]").waitFor({ state: "detached" }); // until then the keys rest
+    await away.page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await away.page.keyboard.press("ArrowDown");
+    const again = await settled(away.page, 1);
+    await sleep(600);
+    check(again.slot === 1 && (await place(away.page)) === `/feed?book=${HAPPY}&page=1`, `place: back from Google the address follows the list again (slot ${again.slot}, ${await place(away.page)})`);
+    await away.end("place, back from Google");
   }
 });
 

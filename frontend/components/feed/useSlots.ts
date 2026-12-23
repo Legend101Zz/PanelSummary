@@ -13,22 +13,19 @@ const SLIDE_MS = 280;
 const REST_MS = 200;
 
 const inSlots = (box: HTMLElement) => box.querySelectorAll("[data-slot] > *");
-/** The exact height of a slot: clientHeight is a whole number, and many slots further that is another card. */
-const slotHeight = (box: HTMLElement) => box.querySelector("[data-slot]")!.getBoundingClientRect().height;
 
 /**
  * The list and its slots, which are all as high as the list: which one is on the screen (`show`), and the way to another one (the answer:
  * `go(slot)`). `count`: how many there are, `current`: the one that is shown.
  */
 export function useSlots(list: RefObject<HTMLElement | null>, count: number, current: number, show: (slot: number) => void, reduced: boolean): (to: number) => void {
-  // ---- which one is on the screen
+  /** The slot on the screen. The pixels alone don't tell it: while the height changes they belong to another slot. */
+  const at = useRef(0);
+
+  // ---- tell which one is on the screen
   useEffect(() => {
     const box = list.current!;
-    const seenBy = new IntersectionObserver(
-      // the place of the list now: what the observer saw can be a frame old, and a key may have moved the list since
-      (entries) => entries.some((e) => e.intersectionRatio >= 0.6) && show(Math.round(box.scrollTop / slotHeight(box))),
-      { root: box, threshold: 0.6 },
-    );
+    const seenBy = new IntersectionObserver((entries) => entries.some((e) => e.intersectionRatio >= 0.6) && show(at.current), { root: box, threshold: 0.6 });
     box.querySelectorAll("[data-slot]").forEach((slot) => seenBy.observe(slot));
     return () => seenBy.disconnect();
   }, [list, count, show]);
@@ -38,39 +35,46 @@ export function useSlots(list: RefObject<HTMLElement | null>, count: number, cur
   // momentum moves the list: a script must not touch it then. It waits until the list rests.
   useEffect(() => {
     const box = list.current!;
+    /** Exact: clientHeight is a whole number, and many slots further that is another card. */
+    const listHeight = () => box.getBoundingClientRect().height;
+    const fingers = new Set<number>();
     let height = 0;
-    let at = 0;
-    let fingers = 0;
+    let placed = 0;
     let moving = false;
     let timer = 0;
     const fit = () => {
-      const now = box.getBoundingClientRect().height;
-      if (moving || now === height) return;
-      height = now;
+      if (moving || listHeight() === height) return;
+      height = listHeight();
       box.style.setProperty("--slot", `${height}px`);
-      box.scrollTop = at * height;
+      box.scrollTop = at.current * height;
+      placed = box.scrollTop;
+      show(at.current);
     };
     const restSoon = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        moving = fingers > 0;
+        moving = fingers.size > 0;
         fit();
       }, REST_MS);
     };
     const onScroll = () => {
-      fit(); // a higher list has a smaller way to scroll, and near the end the browser corrects the place by itself: that is no movement
-      at = Math.round(box.scrollTop / height);
+      const top = box.scrollTop;
+      const most = box.scrollHeight - box.clientHeight;
+      // a list that is higher than its slots can't be scrolled as far as before, and the browser takes the place back: nobody moved it
+      const cut = listHeight() > height && top >= most - 1 && at.current * height > most;
+      if (!cut) at.current = Math.round(top / height);
+      if (cut || Math.abs(top - placed) < 1) return fit();
       moving = true;
       restSoon();
     };
     const onLift = (e: TouchEvent) => {
-      fingers = e.touches.length;
+      for (const touch of e.changedTouches) fingers.delete(touch.identifier);
       if (moving) restSoon();
     };
     const onTouch = (e: TouchEvent) => {
-      fingers = e.touches.length;
-      // on what was touched: a turned page is taken out of the list, and the list never hears of the finger that lifts from it
-      for (const type of ["touchend", "touchcancel"]) e.target!.addEventListener(type, onLift as (e: Event) => void);
+      for (const touch of e.changedTouches) fingers.add(touch.identifier);
+      // on the very thing that was touched: a turned page takes it out of the list, and then nothing else hears of the finger that lifts from it
+      for (const type of ["touchend", "touchcancel"]) e.composedPath()[0].addEventListener(type, onLift as (e: Event) => void);
     };
     const sized = new ResizeObserver(fit);
     fit();
@@ -83,7 +87,7 @@ export function useSlots(list: RefObject<HTMLElement | null>, count: number, cur
       box.removeEventListener("touchstart", onTouch);
       window.clearTimeout(timer);
     };
-  }, [list]);
+  }, [list, show]);
 
   // ---- by a key or a button: the list is there at once, and what is in it slides into place
   const go = (to: number) => {
@@ -92,6 +96,7 @@ export function useSlots(list: RefObject<HTMLElement | null>, count: number, cur
     if (!slot) return;
     const moving = box.querySelector(`[data-slot="${current}"] > *`);
     const from = slot.offsetTop - box.scrollTop + (moving ? translateOf(getComputedStyle(moving).transform).y : 0);
+    at.current = to;
     box.scrollTop = slot.offsetTop;
     flushSync(() => show(to));
     // pressed again and again: never further away than the next card, which is all that is drawn
