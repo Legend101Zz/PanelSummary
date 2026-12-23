@@ -55,7 +55,7 @@ import { bookView } from "@/components/shelf/views";
 import { BookNotFound } from "@/components/shelf/NotFoundScreen";
 import { phoneBar } from "@/components/book/phoneBar";
 import { editionReads } from "@/components/book/editionReads";
-import { EDITIONS_STALL_MS, PARTS_WAIT_MS, afterFailedLoad, bookGate, bookPageState, bookReady, partsReady, type LoadError } from "@/components/book/pageState";
+import { EDITIONS_STALL_MS, PARTS_WAIT_MS, afterFailedLoad, bookGate, bookPageState, bookReady, inLine, partsReady, type LoadError } from "@/components/book/pageState";
 import {
   actionErrorText,
   afterStop,
@@ -198,12 +198,18 @@ export default function BookPage() {
     if (readerOnly !== null) rememberLast("book", readerOnly ? "other" : null);
   }, [readerOnly]);
   const gone = loadError?.kind === "notfound";
-  // A 404 to anything about the book may mean that the book went (removed in another tab): the book itself is asked.
+  const me = useMe();
+  // A 404 to anything about the book may mean that the book went (removed in another tab): the book itself is asked. A 401 or 403 means that the
+  // person signed out, or may not do this any more: the app asks who is here as well, and the page turns into what they may see.
+  const refreshMe = me.refresh;
   const askIfGone = useCallback(
     (e: unknown) => {
-      if (e instanceof ApiError && e.status === 404) void loadBook();
+      if (!(e instanceof ApiError)) return;
+      const notAllowed = e.status === 401 || e.status === 403;
+      if (notAllowed) void refreshMe();
+      if (notAllowed || e.status === 404) void loadBook();
     },
-    [loadBook],
+    [loadBook, refreshMe],
   );
   const editionsNow = useCallback(
     () =>
@@ -378,7 +384,6 @@ export default function BookPage() {
     return () => window.removeEventListener("focus", on);
   }, [watchForRun, lookForRun]);
   // ---- a member's free pages (step 3b). The site owner has none of this: `member` is false, and nothing more is asked ---------------------
-  const me = useMe();
   const start = lastFreeStart(whole, scoped);
   const siteOwner = me.status === "ready" && isSiteOwner(me);
   const memberKnown = isFreeMember({ ready: me.status === "ready", siteOwner }, start, edition?.lane, provenMember);
@@ -649,7 +654,7 @@ export default function BookPage() {
       if (epoch.current !== mine) return;
       let outcome: PressOutcome = sent;
       if (sent.kind === "refused") {
-        if (sent.status === 404) void loadBook();
+        askIfGone(refusedBy);
         // a 409 proves only that THIS press started nothing: read once, and draw a run that is going instead of calling the press a failure
         const settled = await settleRefusal(sent.status, before, { ...flowFor(null), list: editionsNow });
         if (epoch.current !== mine || settled.kind === "stale") return;
@@ -740,7 +745,8 @@ export default function BookPage() {
   // Only the maker has the making controls. A reader gets the reader's page, and a person who may edit but not make (the site
   // owner on a member's book) that page plus Keep private.
   const kind = bookView(book);
-  const removeBook = <RemoveBook book={book} editionId={edition?.id} onOpen={setRemoving} reload={loadBook} />;
+  const pagesAtWork = edition?.lane === "free" && edition.status === "drawing" && !inLine(edition);
+  const removeBook = <RemoveBook book={book} editionId={edition?.id} pagesAtWork={pagesAtWork} onOpen={setRemoving} reload={loadBook} />;
   // the book is not read again when page 1 of the run on this page is drawn, but from then on others see it
   const undrawn = !!book.undrawn && !edition?.pages.some((p) => p.page_number === 1 && p.status === "accepted");
   const keepPrivate = <KeepPrivate book={{ ...book, undrawn }} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} onGone={loadBook} />;
@@ -973,8 +979,8 @@ export default function BookPage() {
       <StatusRegions run={liveLine} note={saidByCheck(checkNote, refusalOnScreen)} />
       <BookHero book={book} edition={edition} state={pageState} coverSvg={coverSvg} madeBy={heroMadeBy(book)}>
         {body}
-        {/* Keep private sits where the frames put it: under Generate (before, choose: EstimateCard) and right after the read button, before the run summary (finished: RunPanel). Partial has it last, after the retry estimate. Not while drawing, in the plan review, stopped or failed. */}
-        {pageState === "partial" ? keepPrivate : null}
+        {/* Keep private sits where the frames put it: under Generate (before, choose: EstimateCard) and right after the read button, before the run summary (finished: RunPanel). In every other state it is last, after all that the state shows (partial: the retry estimate), so that no button makes way for it. */}
+        {showEstimate || pageState === "finished" ? null : keepPrivate}
         {edition && !awaiting && parts && showParts(parts.parts) ? <PartsList bookId={bookId} parts={parts} /> : null}
         {showContinue && parts ? (
           <ContinueNext bookId={bookId} parts={parts} pending={continuing} refusal={shownContinueRefusal} held={held} note={noteFor("continue")} narrow={narrow} onContinue={continueWith} free={goView ? { ...goView, refused, shown: runState !== "finished" || goView.said ? goBlock : null, onStart: heardStart } : null} />

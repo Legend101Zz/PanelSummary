@@ -6,6 +6,9 @@ import { elementsWith, emptyPage, stage } from "@/lib/testing/stage";
 import BookPage from "@/app/(app)/books/[id]/page";
 import { EstimateCard } from "./EstimateCard";
 import { ContinueNext } from "./Parts";
+import { BookHero } from "./BookHero";
+import { KeepPrivate } from "./KeepPrivate";
+import { RemoveBook } from "./RemoveBook";
 import { RunPanel } from "./RunPanel";
 import { StatusRegions } from "./StatusRegions";
 import { VisitorBook, type VisitorBookProps } from "./VisitorBook";
@@ -292,5 +295,164 @@ describe("a press that is refused with a code this page does not know says the s
     s.props(ContinueNext)!.onContinue("e1", ["s2"]);
     await s.settle();
     expect(s.props(ContinueNext)!.refusal).toBe(`${SAID}.`);
+  });
+});
+
+describe("Keep private: the maker may switch it in every state of the book", () => {
+  const at = (status: string, over: object = {}) => ({ ...running, status, ...over }) as unknown as EditionDetail;
+  const done = (n: number) => Array.from({ length: n }, (_, i) => ({ page_number: i + 1, status: "accepted" }));
+  const STATES: Record<string, [Partial<BookDetail>, EditionDetail | null, object?]> = {
+    reading: [{ status: "parsing" }, null],
+    unreadable: [{ status: "failed" }, null],
+    before: [{}, null],
+    ink: [{}, null, { ...FREE, used: 10, left: 0 }],
+    queued: [{}, at("queued", { pages: [], page_total: 0, queue: { ahead: 1, closed: false } })],
+    drawing: [{}, at("drawing")],
+    review: [{}, at("awaiting_plan_review", { plan: null })],
+    stopped: [{}, at("cancelled")],
+    "run-failed": [{}, at("failed", { pages: [], page_total: 0 })],
+    partial: [{}, at("completed_with_failures", { pages: [...done(3), { page_number: 4, status: "failed" }], pages_failed: 1 })],
+    finished: [{}, at("complete", { pages: done(4) })],
+  };
+
+  it.each(Object.keys(STATES))("%s: one switch, and nothing moves for it", async (state) => {
+    const [over, edition, free = FREE] = STATES[state];
+    Object.assign(server, { book: mine(over), edition, me: { user: { id: "u1", role: "member" }, free } });
+    const cannot = { can_start: false, code: "FREE_PAGES_OUT", message: "", resets_at: null };
+    server.estimate = async () => (state === "ink" ? ({ ...estimate(0), free: { pages: 0, ...cannot } } as Preflight) : estimate(10));
+    const s = stage(BookPage, {}, [[MeContext, { ...me("member"), canMake: true, making: "open", free }]]);
+    await s.settle();
+    expect(elementsWith(s.tree(), "data-state")[0].props["data-state"]).toBe(state);
+
+    const [body, under] = s.props(BookHero)!.children as { type: unknown; props: object }[];
+    const isSwitch = (x: unknown) => (x as { type?: unknown } | null)?.type === KeepPrivate;
+    const inTheBody = elementsWith(body, "onGone").filter(isSwitch).length;
+    // the run panel is handed the switch in every state, and has a place for it (right after the read button) in one
+    const drawn = body.type === RunPanel && state !== "finished" ? 0 : inTheBody;
+    expect(drawn + (isSwitch(under) ? 1 : 0)).toBe(1);
+    // where it is not a part of what the state shows, it comes after all of it: no button makes way
+    expect(isSwitch(under)).toBe(!["before", "ink", "finished"].includes(state));
+  });
+});
+
+describe("a press that is refused because the person signed out, or may not make any more", () => {
+  it.each([
+    [401, "Sign in first."],
+    [403, "Making manga is only open to the site owner right now."],
+  ])("%i: the page asks who is here and what the book is now, and does not say to try again", async (status, said) => {
+    const refresh = vi.fn(async () => {});
+    server.estimate = async () => estimate(10);
+    server.me = { user: { id: "u1", role: "member" }, free: FREE };
+    server.paid = async () => Promise.reject(new ApiError(said, status));
+    const open = async (edition: object | null) => {
+      refresh.mockClear();
+      Object.assign(server, { book: mine(), edition });
+      const s = stage(BookPage, {}, [[MeContext, { ...me("member"), canMake: true, making: "open", free: FREE, refresh }]]);
+      await s.settle();
+      expect(refresh).not.toHaveBeenCalled();
+      return s;
+    };
+    const go_on = { can_start: true, code: null, message: null, resets_at: null };
+
+    let s = await open(null);
+    (s.props(EstimateCard)!.button as { props: { onClick: () => void } }).props.onClick();
+    await s.settle();
+    expect(s.props(EstimateCard)!.refusal).toBe(said);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    s = await open({ ...running, status: "cancelled", go_on });
+    s.props(RunPanel)!.onResume();
+    await s.settle();
+    expect(s.props(RunPanel)!.actionError).toBe(`Drawing could not be resumed. ${said}`);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    server.parts = { can_continue: true, continue_from: "e1", remaining: [{ id: "s2", title: "Two", word_count: 100, page_start: 1, page_end: 2 }], parts: [] };
+    s = await open({ ...running, status: "complete", page_total: 1, pages: [{ page_number: 1, status: "accepted" }], go_on });
+    s.props(ContinueNext)!.onContinue("e1", ["s2"]);
+    await s.settle();
+    expect(s.props(ContinueNext)!.refusal).toBe(said);
+
+    // what the book is now: a reader's page, with no button to make
+    server.book = book({});
+    s.props(ContinueNext)!.onContinue("e1", ["s2"]);
+    await s.settle();
+    expect(s.props(VisitorBook)).toBeDefined();
+    expect(s.props(ContinueNext)).toBeUndefined();
+  });
+});
+
+describe("one press, one request", () => {
+  const stopped = { ...running, status: "cancelled", go_on: { can_start: true, code: null, message: null, resets_at: null } };
+  const open = async (edition: object | null) => {
+    Object.assign(server, { book: mine(), edition, me: { user: { id: "u1", role: "member" }, free: FREE }, estimate: async () => estimate(10) });
+    const refuse: ((e: ApiError) => void)[] = [];
+    server.paid = () => new Promise((_, no) => refuse.push(no));
+    const s = stage(BookPage, {}, [[MeContext, { ...me("member"), canMake: true, making: "open", free: FREE }]]);
+    await s.settle();
+    return { s, refuse };
+  };
+
+  it("Generate manga pressed three times at once, and again while the answer is out, is sent once", async () => {
+    const { s, refuse } = await open(null);
+    // the same handler, as a double click has it: nothing was drawn between the presses
+    const press = (s.props(EstimateCard)!.button as { props: { onClick: () => void } }).props.onClick;
+    press();
+    press();
+    press();
+    await s.settle();
+    (s.props(EstimateCard)!.button as { props: { onClick: () => void } }).props.onClick();
+    await s.settle();
+    expect(refuse).toHaveLength(1);
+  });
+  it("no other paid button goes out beside it, and after a refusal the next press does", async () => {
+    const { s, refuse } = await open(stopped);
+    const { onResume, onRetry } = s.props(RunPanel)!;
+    onResume();
+    onRetry();
+    await s.settle();
+    s.props(RunPanel)!.onRetry();
+    expect(refuse).toHaveLength(1);
+    refuse[0](new ApiError("Not now.", 422));
+    await s.settle();
+    s.props(RunPanel)!.onResume();
+    expect(refuse).toHaveLength(2);
+  });
+});
+
+describe("what the run panel knows of a person's free pages", () => {
+  const OUT = { can_start: false, code: "FREE_PAGES_OUT", message: "Your free pages are used up.", resets_at: null };
+  const panel = async (person: "owner" | "member", edition: object, free = FREE) => {
+    const lane = person === "owner" ? "owner" : "free";
+    Object.assign(server, { book: mine(), edition: { ...running, lane, ...edition }, me: { user: { id: "u1", role: person }, free: person === "owner" ? null : free } });
+    const s = stage(BookPage, {}, [[MeContext, { ...me(person), canMake: true, making: "open", free: person === "owner" ? null : free }]]);
+    await s.settle();
+    return s.props(RunPanel)!.free;
+  };
+
+  it("a member's stopped manga: the pages left, and why it can't go on", async () => {
+    expect(await panel("member", { status: "cancelled", go_on: { ...OUT, can_start: true, code: null, message: null } })).toMatchObject({ state: { left: 10, limit: 10 }, block: null, said: false });
+    const none = { ...FREE, used: 10, left: 0 };
+    expect(await panel("member", { status: "cancelled", go_on: OUT }, none)).toMatchObject({ state: { left: 0, limit: 10 }, block: { code: "FREE_PAGES_OUT" }, said: false });
+  });
+  it("while it is being drawn there is nothing to go on with, so no reason either", async () => {
+    expect(await panel("member", { status: "drawing", go_on: OUT })).toMatchObject({ state: { left: 10 }, block: null });
+  });
+  it("the site owner has no free pages: the panel is told nothing of them", async () => {
+    expect(await panel("owner", { status: "cancelled", go_on: null })).toBeNull();
+  });
+});
+
+describe("Remove this book: the dialog is told when pages are being drawn with free pages", () => {
+  it.each([
+    ["a page is at work", { status: "drawing" }, true],
+    ["the site owner's own", { status: "drawing", lane: "owner" }, false],
+    ["it waits in line", { status: "drawing", queue: { ahead: 1, closed: false } }, false],
+    ["the book is still being read", { status: "understanding", pages: [] }, false],
+    ["it was stopped", { status: "cancelled" }, false],
+  ])("%s", async (_what, over, told) => {
+    Object.assign(server, { book: mine({ can_remove: true }), edition: { ...running, ...over } });
+    const s = stage(BookPage, {}, [[MeContext, { ...me("member"), canMake: true, making: "open", free: FREE }]]);
+    await s.settle();
+    expect(s.props(RemoveBook)!.pagesAtWork).toBe(told);
   });
 });

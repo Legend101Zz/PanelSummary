@@ -303,8 +303,13 @@ describe("Keep private on the picked-up volume", () => {
     expect(actions).not.toContain('role="switch"');
   });
 
-  it("is not offered while drawing, when stopped, when unreadable, or when not drawn", () => {
-    for (const key of ["drawing", "stopped", "unreadable", "notDrawn"]) expect(render(BOOKS[key])).not.toContain("Keep private");
+  it("is offered to the maker in every other state too, under the actions, and to no reader", () => {
+    for (const key of ["drawing", "stopped", "unreadable", "notDrawn"]) {
+      const html = unescape(render(BOOKS[key]));
+      expect(keepLine(html), key).toBe("Public, anyone can find it on this site and read it");
+      expect(html.indexOf("data-actions"), key).toBeLessThan(html.indexOf("data-keep-private"));
+      expect(render(asReader(BOOKS[key])), key).not.toContain("Keep private");
+    }
   });
 });
 

@@ -99,10 +99,12 @@ export interface RemoveBookDialogProps {
   onClose: (stranger: boolean) => void;
   returnFocusTo?: HTMLElement | null;
   closing?: boolean;
+  /** Pages of this book are being drawn with free pages as the dialog opens: they count, though nobody will see them. */
+  pagesAtWork?: boolean;
 }
 
 /** "Remove this book?": what goes and what stays, Cancel and one press on "Remove it". Then the shelf, loaded again. */
-export function RemoveBookDialog({ bookId, person, editions, refresh, onClose, returnFocusTo = null, closing = false }: RemoveBookDialogProps) {
+export function RemoveBookDialog({ bookId, person, editions, refresh, onClose, returnFocusTo = null, closing = false, pagesAtWork = false }: RemoveBookDialogProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [stranger, setStranger] = useState(false);
@@ -130,7 +132,7 @@ export function RemoveBookDialog({ bookId, person, editions, refresh, onClose, r
     <Modal label={REMOVE_BOOK.title} describedBy={saidId} busy={busy} onClose={close} returnFocusTo={returnFocusTo} closing={closing}>
       <h2 className={`${modal.title} ${styles.title}`}>{REMOVE_BOOK.title}</h2>
       <div id={saidId} className={styles.said}>
-        <p>{goes}</p>
+        <p>{pagesAtWork ? `${goes} ${REMOVE_BOOK.pagesAtWork}` : goes}</p>
         <Notice tone="note" className={styles.stays}>
           {stays}
         </Notice>
@@ -155,6 +157,8 @@ export function RemoveBookDialog({ bookId, person, editions, refresh, onClose, r
 export interface RemoveBookProps {
   book: { id: string; can_remove?: boolean; owner_handle?: string | null };
   editionId?: string;
+  /** Pages of it are being drawn with the person's free pages. */
+  pagesAtWork?: boolean;
   /** The dialog opens or closes: while it is open the page keeps what is behind it. */
   onOpen?: (open: boolean) => void;
   /** Load the book again: another person is signed in now, and the dialog that said so was closed. */
@@ -165,7 +169,7 @@ export interface RemoveBookProps {
  * The quiet "Remove this book…" at the end of a book's page, and its dialog. Shown only when the server says the book can be removed
  * (`can_remove`: the person who has the book, and never the installed sample).
  */
-export function RemoveBook({ book, editionId, onOpen, reload }: RemoveBookProps) {
+export function RemoveBook({ book, editionId, pagesAtWork = false, onOpen, reload }: RemoveBookProps) {
   const { user, refresh } = useMe();
   const handle = book.owner_handle ?? null;
   // Both live as long as the page, not as long as a dialog. Who the book was given to is recorded once: when another account signs in later,
@@ -179,6 +183,8 @@ export function RemoveBook({ book, editionId, onOpen, reload }: RemoveBookProps)
   const [open, setOpen] = useState(false);
   // each opening is a new dialog, with no old error
   const [opening, setOpening] = useState(0);
+  // what it says is settled as it opens: a page that is done meanwhile changes no word under the person's eyes
+  const [saysAtWork, setSaysAtWork] = useState(false);
   const { mounted, closing } = usePresence(open);
   // an open dialog stays, whatever the page behind it learns meanwhile: it has something to say
   if (!book.can_remove && !mounted) return null;
@@ -193,6 +199,7 @@ export function RemoveBook({ book, editionId, onOpen, reload }: RemoveBookProps)
           setOpener(e.currentTarget);
           if (editionId) editions.current.add(editionId);
           setOpening((n) => n + 1);
+          setSaysAtWork(pagesAtWork);
           setOpen(true);
           onOpen?.(true);
         }}
@@ -214,6 +221,7 @@ export function RemoveBook({ book, editionId, onOpen, reload }: RemoveBookProps)
               }}
               returnFocusTo={opener}
               closing={closing}
+              pagesAtWork={saysAtWork}
             />,
             document.body,
           )
