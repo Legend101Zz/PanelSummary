@@ -1,7 +1,8 @@
 /** Plain-language wording for statuses, shared by the shelf, book page and reader. */
 import type { Features } from "./features";
 import type { ResolvedTheme } from "./theme";
-import type { Book, EditionScope, EditionPageSummary, EditionStatus, Fidelity, FreeCode, FreeState, Preflight, ProviderStop, Range, RunQueue, TextKind } from "./api";
+import type { Book, EditionScope, EditionPageSummary, EditionStatus, Fidelity, FreeCode, FreeState, OwnKeyStop, Preflight, ProviderStop, Range, RunQueue, TextKind } from "./api";
+import { PAIRS } from "./ownKey/pairs";
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -1255,6 +1256,62 @@ export const ownKeyWords = (provider: string) =>
       notRemoved: ["The key could not be removed.", `Try again. To be sure, delete the key at ${provider}.`],
     },
   }) as const;
+
+/** The words of a stop on the person's own key: what happened, what to do, and what the press says. The server's sentences for the same stops are in own_key_run.py (OWN_KEY_STOPS). */
+export interface OwnKeyStopWords {
+  title: string;
+  next: string;
+  press: string;
+}
+
+/** A manga that a person draws with a model key of their own. `label` is the model by its name (lib/ownKey/pairs.ts). */
+export const ownKeyDrawing = (provider: string, label: string) => {
+  const KEEP = "Keep drawing";
+  const stay = (drawn: number) => (drawn > 0 ? "The pages drawn so far stay." : "");
+  const and = (...sentences: string[]) => sentences.filter(Boolean).join(" ");
+  const bills = (r: Range) => `Your provider bills you about ${moneyRange(r).replace(/^about /, "")}.`;
+  return {
+    estimate: {
+      title: `Draws with your own key (${label}).`,
+      bills,
+      foot: "Estimates, not a bill.",
+      data: (mb: number) => `Drawing uses about ${mb.toLocaleString()} MB of your internet connection.`,
+    },
+    who: `My own key, ${label}`,
+    here: { title: "Keep this tab open.", line: "Your key draws from this browser." },
+    calls: `Calls to ${provider}:`,
+    cost: "your cost so far about",
+    elsewhere: { title: "This manga draws with the key in another browser.", line: "Keep that tab open." },
+    noKey: "There is no key in this browser.",
+    addKey: "Add my key",
+    checkKey: "Check my key",
+    keep: KEEP,
+    keepOwn: "Keep drawing with my key",
+    /** Under "Keep drawing" after a pause: why it paused. */
+    why: "Your key draws from this browser, so drawing pauses when the tab closes. Keep it open this time.",
+    notConnected: "This browser could not connect to PanelSummary, so nothing was started. Try again in a moment.",
+    stopped(code: OwnKeyStop, drawn: number, total: number): OwnKeyStopWords {
+      switch (code) {
+        case "OWN_KEY_AWAY":
+          return { title: "Paused while you were away.", next: total > 0 ? `${drawn.toLocaleString()} of ${total.toLocaleString()} ${total === 1 ? "page is" : "pages are"} drawn.` : "", press: KEEP };
+        case "OWN_KEY_WRONG":
+          return { title: `${provider} said your key is wrong.`, next: stay(drawn), press: "Check my key" };
+        case "OWN_KEY_NO_CREDIT":
+          return { title: `Your ${provider} account has no credit left.`, next: `Add credit at ${provider}, then keep drawing.`, press: KEEP };
+        case "OWN_KEY_LIMIT":
+          return { title: `Your ${provider} key reached its limit.`, next: and(stay(drawn), "Try again later."), press: KEEP };
+        case "OWN_KEY_UNAVAILABLE":
+          return { title: `${provider} did not answer.`, next: stay(drawn), press: KEEP };
+        case "OWN_KEY_BAD_ANSWER":
+          return { title: `The answers from ${provider} could not be used.`, next: "Try again later.", press: KEEP };
+        case "OWN_KEY_CLOSED":
+          return { title: "PanelSummary stopped drawing with your own key.", next: and(stay(drawn), "Try again later."), press: KEEP };
+      }
+    },
+  };
+};
+/** The words for the model that is there. */
+export const OWN_KEY = ownKeyDrawing(PAIRS["minimax-flash"].provider, PAIRS["minimax-flash"].label);
 
 // ---------------------------------------------------------------------------
 // The Privacy page (/privacy), linked from the rail foot and from Settings, About. Every sentence must stay true of the

@@ -66,6 +66,14 @@ describe("own_key: whether this person may draw with a key of their own, as the 
   });
 });
 
+describe("own_key_run: their run on a key of their own", () => {
+  it("is carried, also while no new one may start", async () => {
+    const run = { edition_id: "a".repeat(24), book_id: "b".repeat(24) };
+    getMeMock.mockResolvedValueOnce({ ...ownerAnswer, own_key: false, own_key_run: run });
+    expect((await loadMe()).ownKeyRun).toEqual(run);
+  });
+});
+
 describe("making: who may make manga on this site, as the server says", () => {
   it('is "owner" while the server does not say', async () => {
     getMeMock.mockResolvedValueOnce(ownerAnswer);

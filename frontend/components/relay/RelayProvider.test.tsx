@@ -1,0 +1,245 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MeUser, OwnKeyRun } from "@/lib/api";
+import type { MeState } from "@/lib/me";
+import type { RelayState } from "@/lib/ownKey/relayTab";
+
+vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
+const path = vi.hoisted(() => ({ now: "/shelf" }));
+vi.mock("next/navigation", () => ({ usePathname: () => path.now }));
+vi.mock("@/lib/ownKey/relayTab", () => ({ connectRelay: vi.fn() }));
+vi.mock("@/lib/ownKey/keyStore", () => ({ keyState: vi.fn(), readKey: vi.fn(), removeKeys: vi.fn() }));
+
+import { forgetKeys } from "@/lib/forgetKey";
+import { MeContext } from "@/lib/me";
+import { keyState, readKey, removeKeys } from "@/lib/ownKey/keyStore";
+import { connectRelay } from "@/lib/ownKey/relayTab";
+import { emptyPage, stage } from "@/lib/testing/stage";
+import { RelayContext, RelayProvider, relayUrl, type Relay } from "./RelayProvider";
+
+const RUN: OwnKeyRun = { edition_id: "a".repeat(24), book_id: "b".repeat(24) };
+const PERSON: MeUser = { id: "u1", name: "Sample Writer", handle: "writer", email: "writer@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null };
+const refresh = vi.fn(async () => undefined);
+const me = (over: Partial<MeState> = {}): MeState => ({ status: "ready", user: PERSON, signup: "open", google: true, canMake: true, making: "open", canDelete: true, ownKey: true, ownKeyRun: null, refresh, ...over });
+
+type Made = { url: string; person: string; getKey(pair: string): Promise<string | null>; onState(s: RelayState): void; onRun(run: OwnKeyRun | null): void; onCall(n: { calls: number }): void; close: ReturnType<typeof vi.fn> };
+let made: Made[];
+const heard = new Map<string, ((e: unknown) => void)[]>();
+const ring = (name: string, event: unknown = {}) => heard.get(name)?.forEach((hear) => hear(event));
+let lock: { asked: number; released: number };
+
+beforeEach(() => {
+  made = [];
+  heard.clear();
+  path.now = "/shelf";
+  refresh.mockClear();
+  vi.mocked(connectRelay).mockReset().mockImplementation((given) => {
+    const close = vi.fn();
+    made.push({ ...(given as unknown as Made), close });
+    given.onState("connecting");
+    return { close };
+  });
+  vi.mocked(keyState).mockReset().mockResolvedValue({ saved: true, tested_at: "2026-12-23T10:00:00Z" });
+  vi.mocked(readKey).mockReset().mockResolvedValue("a key");
+  vi.mocked(removeKeys).mockReset().mockResolvedValue();
+  const hears = {
+    addEventListener: (name: string, hear: (e: unknown) => void) => void heard.set(name, [...(heard.get(name) ?? []), hear]),
+    removeEventListener: (name: string, hear: (e: unknown) => void) => void heard.set(name, (heard.get(name) ?? []).filter((h) => h !== hear)),
+  };
+  const page = emptyPage({ window: { ...hears, setInterval: (run: () => void, ms: number) => setInterval(run, ms), clearInterval: (id: never) => clearInterval(id) }, document: hears });
+  vi.stubGlobal("window", page.window);
+  vi.stubGlobal("document", page.document);
+  vi.stubGlobal("location", { href: "http://site.test/shelf" });
+  lock = { asked: 0, released: 0 };
+  vi.stubGlobal("navigator", { wakeLock: { request: async () => (lock.asked++, { release: async () => void lock.released++ }) } });
+});
+afterEach(() => void vi.unstubAllGlobals());
+
+const on = (value: MeState) => stage(RelayProvider, { children: null }, [[MeContext, value]]);
+type OnStage = ReturnType<typeof on>;
+const relay = (s: OnStage) => (s.all(RelayContext.Provider)[0].props as { value: Relay }).value;
+async function opened(value = me({ ownKeyRun: RUN })) {
+  const s = on(value);
+  await s.settle();
+  made[0].onState("open");
+  made[0].onRun(RUN);
+  await s.settle();
+  return s;
+}
+
+describe("when there is a socket", () => {
+  it("none for a guest, for a person with no run on their own key, and without a key in this browser", async () => {
+    for (const value of [me({ status: "loading", user: null, ownKeyRun: RUN }), me({ user: null, ownKey: false }), me()]) {
+      const s = on(value);
+      await s.settle();
+      expect(relay(s).state).toBe("off");
+    }
+    vi.mocked(keyState).mockResolvedValue({ saved: false, tested_at: null });
+    const s = on(me({ ownKeyRun: RUN }));
+    await s.settle();
+    expect(relay(s)).toMatchObject({ state: "off", key: { saved: false } });
+    expect(connectRelay).not.toHaveBeenCalled();
+  });
+
+  it("one for a run at work, for the person that the page was loaded for, and with their key", async () => {
+    const s = await opened();
+    expect(made).toHaveLength(1);
+    expect(made[0].person).toBe("u1");
+    await made[0].getKey("minimax-flash");
+    expect(readKey).toHaveBeenCalledWith("u1", "minimax-flash");
+    expect(relay(s)).toMatchObject({ state: "open", run: RUN, key: { saved: true } });
+  });
+
+  it("also while making is closed: the run at work goes on", async () => {
+    await opened(me({ ownKeyRun: RUN, ownKey: false }));
+    expect(made).toHaveLength(1);
+  });
+
+  it("the same one on the next screen", async () => {
+    const s = await opened();
+    path.now = "/book/x";
+    s.draw();
+    await s.settle();
+    expect([made.length, made[0].close.mock.calls.length, relay(s).state]).toEqual([1, 0, "open"]);
+  });
+
+  it("one as soon as the key is there: it was added in Settings", async () => {
+    vi.mocked(keyState).mockResolvedValue({ saved: false, tested_at: null });
+    const s = on(me({ ownKeyRun: RUN }));
+    await s.settle();
+    vi.mocked(keyState).mockResolvedValue({ saved: true, tested_at: null });
+    path.now = "/shelf/again";
+    s.draw();
+    await s.settle();
+    expect(made).toHaveLength(1);
+  });
+
+  it("goes to our own address, as a socket", () => {
+    expect(relayUrl("http://localhost:8000", "http://localhost:3000/shelf")).toBe("ws://localhost:8000/relay");
+    expect(relayUrl("https://site.test/api", "https://site.test/shelf")).toBe("wss://site.test/api/relay");
+    expect(relayUrl("/api", "https://site.test/shelf")).toBe("wss://site.test/api/relay");
+  });
+});
+
+describe("what ends it", () => {
+  it("the end of the run", async () => {
+    const s = await opened();
+    made[0].onRun(null);
+    await s.settle();
+    expect([made[0].close.mock.calls.length, relay(s).state, refresh.mock.calls.length]).toEqual([1, "off", 1]);
+  });
+
+  it("the key goes (sign-out, Remove key, another tab): before anything else happens, and it does not open again", async () => {
+    const s = await opened();
+    let closedFirst = false;
+    vi.mocked(removeKeys).mockImplementation(async () => void (closedFirst = made[0].close.mock.calls.length === 1));
+    await forgetKeys();
+    expect(closedFirst).toBe(true);
+    s.again({ children: null }, [[MeContext, me({ ownKeyRun: RUN })]]);
+    await s.settle();
+    expect([made.length, relay(s).state, relay(s).key.saved]).toEqual([1, "off", false]);
+  });
+
+  it("another person, or nobody, is signed in now", async () => {
+    for (const user of [null, { ...PERSON, id: "u2" }]) {
+      made = [];
+      const s = await opened();
+      s.again({ children: null }, [[MeContext, me({ user, ownKeyRun: user ? RUN : null })]]);
+      await s.settle();
+      expect([made.length, made[0].close.mock.calls.length, relay(s).state]).toEqual([1, 1, "off"]);
+      await expect(relay(s).ready()).resolves.toBe("no-line");
+      expect(made).toHaveLength(1);
+    }
+  });
+
+  it("not an answer that did not come", async () => {
+    const s = await opened();
+    s.again({ children: null }, [[MeContext, me({ status: "offline", user: null, ownKeyRun: undefined })]]);
+    await s.settle();
+    expect([made[0].close.mock.calls.length, relay(s).state]).toEqual([0, "open"]);
+  });
+
+  it("own keys were switched off: after some failed tries the page asks, and hears of no run", async () => {
+    const s = await opened();
+    for (let n = 0; n < 3; n++) made[0].onState("closed");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    s.again({ children: null }, [[MeContext, me({ ownKey: false })]]);
+    await s.settle();
+    expect([made[0].close.mock.calls.length, relay(s).state]).toEqual([1, "off"]);
+  });
+
+  it("the page goes", async () => {
+    const s = await opened();
+    s.leave();
+    expect(made[0].close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a paid press", () => {
+  it("waits for the socket, and is told when there is no key", async () => {
+    const s = on(me());
+    await s.settle();
+    const waits = relay(s).ready();
+    await s.settle();
+    expect(made).toHaveLength(1);
+    made[0].onState("open");
+    await expect(waits).resolves.toBe("open");
+    vi.mocked(keyState).mockResolvedValue({ saved: false, tested_at: null });
+    await expect(relay(s).ready()).resolves.toBe("no-key");
+    vi.mocked(keyState).mockRejectedValue(new Error("no store"));
+    await expect(relay(s).ready()).resolves.toBe("no-key");
+  });
+});
+
+describe("while it draws", () => {
+  it("keeps the screen on, and asks again when the tab is shown again", async () => {
+    const s = await opened();
+    expect(lock).toEqual({ asked: 1, released: 0 });
+    ring("visibilitychange");
+    await s.settle();
+    expect(lock.asked).toBe(2);
+    made[0].onRun(null);
+    await s.settle();
+    expect(lock.released).toBeGreaterThan(0);
+  });
+
+  it("a browser without that, or one that refuses, draws all the same", async () => {
+    vi.stubGlobal("navigator", {});
+    expect(relay(await opened()).state).toBe("open");
+    made = [];
+    vi.stubGlobal("navigator", { wakeLock: { request: async () => Promise.reject(new Error("battery")) } });
+    expect(relay(await opened()).state).toBe("open");
+  });
+
+  it("closing the tab asks first, and only then", async () => {
+    const asks = () => {
+      const event = { preventDefault: vi.fn(), returnValue: undefined as unknown };
+      ring("beforeunload", event);
+      return event.preventDefault.mock.calls.length === 1;
+    };
+    const idle = on(me());
+    await idle.settle();
+    expect(asks()).toBe(false);
+    const s = await opened();
+    expect(asks()).toBe(true);
+    void forgetKeys(); // signing out leaves the page at once
+    expect(asks()).toBe(false);
+    await s.settle();
+  });
+
+  it("makes a new connection when the computer wakes up", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      const s = await opened();
+      vi.advanceTimersByTime(60_000);
+      expect(made).toHaveLength(1);
+      vi.setSystemTime(Date.now() + 10 * 60_000);
+      vi.advanceTimersByTime(60_000);
+      expect([made.length, made[0].close.mock.calls.length]).toEqual([2, 1]);
+      ring("resume");
+      expect(made).toHaveLength(3);
+      s.leave();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

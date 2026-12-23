@@ -152,6 +152,9 @@ const REASON: Record<FreeBlock["code"], { tone: "needs" | "wait"; icon: ReactNod
   FREE_RUN_TODAY: { tone: "wait", icon: <ClockIcon size={24} /> },
   FREE_AGAIN_TODAY: { tone: "wait", icon: <ClockIcon size={24} /> },
   ONE_RUN: { tone: "wait", icon: <PencilIcon size={24} /> },
+  OWN_KEY_TODAY: { tone: "wait", icon: <ClockIcon size={24} /> },
+  OWN_KEY_NOT_OPEN: { tone: "wait", icon: <PauseIcon size={24} /> },
+  OWN_KEY_NEEDED: { tone: "wait", icon: <PauseIcon size={24} /> },
   CLOSED: { tone: "wait", icon: <PauseIcon size={24} /> },
 };
 /** A code that this page does not know. */

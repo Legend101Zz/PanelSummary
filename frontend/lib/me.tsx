@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { getMe, type FreeState, type MeUser } from "@/lib/api";
+import { getMe, type FreeState, type MeUser, type OwnKeyRun } from "@/lib/api";
 import { FEATURES } from "@/lib/features";
 import { rememberView } from "@/lib/view";
 
@@ -21,6 +21,8 @@ export type MeData = {
   free?: FreeState;
   /** What the server says about a model key of their own. Ask `mayUseOwnKey`. */
   ownKey?: boolean;
+  /** Their run on a key of their own, at work when this was asked. */
+  ownKeyRun?: OwnKeyRun | null;
 };
 export type MeState = MeData & { refresh: () => Promise<void> };
 
@@ -30,7 +32,7 @@ const LOADING: MeData = { status: "loading", user: null, signup: "owner", google
 export async function loadMe(): Promise<MeData> {
   try {
     const me = await getMe();
-    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make, making: me.making ?? "owner", canDelete: me.can_delete === true, free: me.free ?? undefined, ownKey: me.own_key };
+    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make, making: me.making ?? "owner", canDelete: me.can_delete === true, free: me.free ?? undefined, ownKey: me.own_key, ownKeyRun: me.own_key_run };
   } catch {
     return { ...LOADING, status: "offline" };
   }
