@@ -1,8 +1,7 @@
 "use client";
 
 import type { FreeState } from "@/lib/api";
-import { FEATURES } from "@/lib/features";
-import { isMember, useMe } from "@/lib/me";
+import { isMember, mayUseOwnKey, useMe } from "@/lib/me";
 import { MODEL_KEY } from "@/lib/words";
 import { useFree } from "@/components/book/useFree";
 import { TickMeter } from "@/components/ui";
@@ -10,12 +9,13 @@ import styles from "./ModelPanel.module.css";
 
 /** Settings, "Model and key" (a member who can make manga): the free pages as the server counts them now, and whose key draws with them. */
 export function ModelPanel() {
-  const { state } = useFree(isMember(useMe()), false);
-  return <ModelPanelView state={state} />;
+  const me = useMe();
+  const { state } = useFree(isMember(me), false);
+  return <ModelPanelView state={state} ownKey={mayUseOwnKey(me)} />;
 }
 
 /** `state` null: the numbers are not known (they are asked again when the page opens). Then the meter's place is held and no number is shown. */
-export function ModelPanelView({ state, ownKey = FEATURES.ownKey }: { state: FreeState | null; ownKey?: boolean }) {
+export function ModelPanelView({ state, ownKey = false }: { state: FreeState | null; ownKey?: boolean }) {
   return (
     <div className={styles.root}>
       <p>

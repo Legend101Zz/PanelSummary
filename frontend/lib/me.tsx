@@ -2,6 +2,7 @@
 
 import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getMe, type FreeState, type MeUser } from "@/lib/api";
+import { FEATURES } from "@/lib/features";
 import { rememberView } from "@/lib/view";
 
 /** What the browser knows about who is signed in. `offline`: the server did not answer; then nobody is shown as signed in. */
@@ -18,6 +19,8 @@ export type MeData = {
   canDelete: boolean;
   /** The free pages of a member as they were when this was asked (a run uses them up: the book page asks again). Not set for anyone else. */
   free?: FreeState;
+  /** What the server says about a model key of their own. Ask `mayUseOwnKey`. */
+  ownKey?: boolean;
 };
 export type MeState = MeData & { refresh: () => Promise<void> };
 
@@ -27,7 +30,7 @@ const LOADING: MeData = { status: "loading", user: null, signup: "owner", google
 export async function loadMe(): Promise<MeData> {
   try {
     const me = await getMe();
-    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make, making: me.making ?? "owner", canDelete: me.can_delete === true, free: me.free ?? undefined };
+    return { status: "ready", user: me.user, signup: me.signup, google: me.google, canMake: me.can_make, making: me.making ?? "owner", canDelete: me.can_delete === true, free: me.free ?? undefined, ownKey: me.own_key };
   } catch {
     return { ...LOADING, status: "offline" };
   }
@@ -89,6 +92,9 @@ export const isSiteOwner = (me: Pick<MeData, "user">): boolean => me.user?.role 
 
 /** A signed-in person who does not run the site. Whether they may make manga is `canMake`. */
 export const isMember = (me: Pick<MeData, "status" | "user">): boolean => me.status === "ready" && !!me.user && !isSiteOwner(me);
+
+/** Whether to offer this person a model key of their own. The site can have own keys switched off (OWN_KEY), so nothing speaks of one without the server's yes. */
+export const mayUseOwnKey = (me: Pick<MeData, "status" | "ownKey">): boolean => FEATURES.ownKey && me.status === "ready" && me.ownKey === true;
 
 /** Who may make manga here, as the server said it. null while nobody has: `making` is "owner" then, and that is not an answer. */
 export const makingKnown = (me: Pick<MeData, "status" | "making">): "owner" | "open" | null => (me.status === "ready" ? me.making : null);

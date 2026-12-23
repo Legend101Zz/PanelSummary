@@ -20,7 +20,7 @@ import { isReachedPage, readPreference, savePosition, savePreference } from "@/l
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
 import { PAID_AGAIN, freeRetryNote, freeStoppedNote, memberReason, plainReason, plural, providerStopLines, queueLine, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
-import { isSiteOwner, useCanMake, useMe } from "@/lib/me";
+import { isSiteOwner, mayUseOwnKey, useCanMake, useMe } from "@/lib/me";
 import { freeStop, freeStopRest, freeStopTitle, stopSaysWhy, useTakesFocus, wordsOf, type FreeView } from "@/components/book/FreePages";
 import { FREE_ASK_MS, freeRefusal, goOnBlock, isFreeMember, mayEnd, refusalAfter, type FreeRefusal } from "@/components/book/freeLogic";
 import { inLine } from "@/components/book/pageState";
@@ -215,7 +215,7 @@ export function Reader({ bookId }: { bookId: string }) {
   const freeBlock = member && edition && !running ? goOnBlock({ kind: "again", goOn: edition.go_on, refused: freeRefused }) : null;
   // a reason that may have ended (the day is over, the other manga is done) is asked again, so the button comes back by itself
   usePoll(loadEdition, FREE_ASK_MS, mayEnd(freeBlock, now));
-  const free: FreeView | null = member ? { state: freeState, block: freeBlock, now, said: answered && freeBlock !== null && freeRefused?.block === freeBlock } : null;
+  const free: FreeView | null = member ? { state: freeState, block: freeBlock, now, said: answered && freeBlock !== null && freeRefused?.block === freeBlock, ownKey: mayUseOwnKey(me) } : null;
 
   // clamp an out-of-range ?page= once the page count is known
   useEffect(() => {

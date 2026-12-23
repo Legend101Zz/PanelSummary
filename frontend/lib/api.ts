@@ -484,6 +484,8 @@ export interface Me {
   making?: "owner" | "open";
   /** The free pages of a member; null for a guest and for the site owner. */
   free?: FreeState | null;
+  /** Whether the person can start a manga on a model key of their own. An older server does not say. */
+  own_key?: boolean;
   /** Whether the person may delete their own account here: not the owner account. */
   can_delete: boolean;
 }

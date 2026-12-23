@@ -6,7 +6,7 @@ import type { Me, MeUser } from "@/lib/api";
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), getMe: vi.fn() }));
 
 import { getMe } from "@/lib/api";
-import { MeProvider, isSiteOwner, loadMe, loadsOnMount, meLoader, reportMe, startOnce, useMe, type MeData, type MeState } from "@/lib/me";
+import { MeProvider, isSiteOwner, loadMe, loadsOnMount, mayUseOwnKey, meLoader, reportMe, startOnce, useMe, type MeData, type MeState } from "@/lib/me";
 
 const getMeMock = vi.mocked(getMe);
 
@@ -51,6 +51,18 @@ describe("loadMe", () => {
   it("a rejected load is offline, with no user, and says nothing it did not learn", async () => {
     getMeMock.mockRejectedValue(new Error("down"));
     expect(await loadMe()).toEqual({ status: "offline", user: null, signup: "owner", google: false, canMake: false, making: "owner", canDelete: false });
+  });
+});
+
+describe("own_key: whether this person may draw with a key of their own, as the server says", () => {
+  it("only a ready answer that says yes counts: not a no, not an older server, not no answer", async () => {
+    for (const [own_key, may] of [[true, true], [false, false], [undefined, false]] as const) {
+      getMeMock.mockResolvedValueOnce({ ...ownerAnswer, own_key });
+      expect(mayUseOwnKey(await loadMe())).toBe(may);
+    }
+    getMeMock.mockRejectedValueOnce(new Error("down"));
+    expect(mayUseOwnKey(await loadMe())).toBe(false);
+    expect(mayUseOwnKey({ status: "loading", ownKey: true })).toBe(false);
   });
 });
 

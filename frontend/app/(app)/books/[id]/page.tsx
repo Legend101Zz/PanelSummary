@@ -30,7 +30,7 @@ import { useComeBack, useMedia, useNow, usePoll } from "@/lib/hooks";
 import { continuePage, readPosition } from "@/lib/position";
 import { readReviewPlan } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
-import { isSiteOwner, useCanMake, useMe } from "@/lib/me";
+import { isSiteOwner, mayUseOwnKey, useCanMake, useMe } from "@/lib/me";
 import { OUT_OF_INK_SAID, PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton, shelfLabel } from "@/lib/words";
 import { BottomBar, Button, Notice, PaidButton, PencilIcon, StepList, TextLink } from "@/components/ui";
 import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero";
@@ -769,7 +769,7 @@ export default function BookPage() {
   const firstPageJustArrived = initialReady.current === false && page1Ready;
   // OUT OF INK!: no page is left, or the day's shared budget is used. A person who chooses a part keeps the chooser for the budget: a smaller part may fit.
   const ink = startBlock?.code === "FREE_PAGES_OUT" || (startBlock?.code === "FREE_DAY_BUDGET" && !chooserOpen && !wholeBlocked);
-  const freeView = (block: FreeView["block"]): FreeView => ({ state: free, block, now, said: block !== null && refused?.block === block });
+  const freeView = (block: FreeView["block"]): FreeView => ({ state: free, block, now, said: block !== null && refused?.block === block, ownKey: mayUseOwnKey(me) });
   const startView = member ? freeView(startBlock) : null;
   const goView = member ? freeView(goBlock) : null;
   const pageState: HeroState = reading

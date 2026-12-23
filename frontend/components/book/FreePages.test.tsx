@@ -9,7 +9,7 @@ import { MeProvider, type MeState } from "@/lib/me";
 import { BookHero } from "./BookHero";
 import { ContinueNext } from "./Parts";
 import { EstimateCard } from "./EstimateCard";
-import { BeforeGenerate, FreeReason, InLine, OutOfInk, WhoPays, type FreeView } from "./FreePages";
+import { BeforeGenerate, FreeReason, InLine, OutOfInk, WhoPays, wordsOf, type FreeView } from "./FreePages";
 import type { FreeBlock } from "./freeLogic";
 import { PagesGrid } from "./PagesGrid";
 import { PlanReview } from "./PlanReview";
@@ -157,8 +157,11 @@ describe("before Generate, a member", () => {
     // the number is not known (no answer): no number is made up
     expect(said(draw(createElement(WhoPays, { state: null })))).toBe("Draw with Free pages");
   });
-  it("own keys are off in this step", () => {
-    expect(FEATURES.ownKey).toBe(false);
+  it("no own key is offered where nobody says that the person may use one", () => {
+    expect(FEATURES.ownKey).toBe(true);
+    expect(said(before({ free: { ...view(), door: "open" } }))).not.toMatch(/own key/);
+    expect(said(draw(createElement(WhoPays, { state: free() })))).not.toContain("Change in Settings");
+    expect(wordsOf(block("FREE_PAGES_OUT"), view()).more).toEqual([]);
   });
 });
 
