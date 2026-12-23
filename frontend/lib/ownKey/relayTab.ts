@@ -2,6 +2,27 @@
  * The browser's side of the relay. Our server sends a finished request body to this tab; the tab adds the person's key, calls the provider
  * itself and sends the answer back. The key goes to the provider only. Our server gets whole frames that this file understood, or a status
  * and an error type from a fixed list: never a header, an address or a word of the provider's error text.
+ *
+ * The messages on the socket, each a JSON text:
+ *
+ *   from the server              when                                      what the tab does
+ *   {t:"call", id, pair}         the worker wants an answer of the model   says ack or fail at once: is the pair known, is a place free, is there a key
+ *   {t:"body", id, body}         after the ack, within 2 minutes           checks the body, reads the key, calls the provider
+ *   {t:"abort", id}              any time after the call                   stops, and says nothing more about this id
+ *   {t:"run", run}               a run begins or ends                      tells the page; run is {edition_id, book_id} or null
+ *
+ *   from the tab                 when
+ *   {t:"hello", pairs}           once for each socket, when it is open: the pairs that have a key in this browser
+ *   {t:"ack", id}                the call can be made: send the body now
+ *   {t:"data", id, b}            at each frame of the provider: b is a whole SSE frame, the one that came 100 frames ago or, until then, a ping.
+ *                                When the answer is whole, the last 100 follow at once
+ *   {t:"end", id}                the answer is whole
+ *   {t:"fail", id, status, type} the call is over, before the ack or at any time after it
+ *
+ * An id is 1 to 64 letters, digits, "_" or "-". A body is the request as a text, 8 MB at most. A call ends with end or fail, or with nothing
+ * more after an abort, after 2 minutes without a body, and when the socket is lost. The tab ignores what is not in this table, a call with an
+ * id that is at work, and a body that no call waits for. The server ends the socket for good with the code 4401 or 4403.
+ *
  * This file and pairs.ts also run in Node as they are, so that a test can put them against real servers: they import nothing from outside this folder.
  */
 // @ts-expect-error TS5097: Node finds the file only by its full name, and the site's tsconfig does not allow the ending. The types are still checked.
@@ -24,7 +45,8 @@ const AT_ONCE = 6;
 const A_DAY = 24 * 60 * 60 * 1000;
 const CALLS_A_DAY = 1500;
 // Milliseconds.
-const KEY_WITHIN = 4000; // our server waits 5 seconds for the first answer to a call
+const KEY_WITHIN = 4000; // our server waits 5 seconds for the ack
+const BODY_WITHIN = 2 * 60 * 1000;
 const OPEN_WITHIN = 10_000;
 const STEADY_AFTER = 5000;
 
@@ -215,6 +237,12 @@ async function passOn(body: ReadableStream<Uint8Array>, key: string, send: (fram
   return [502, "stream_ended_early"];
 }
 
+/** A call at work: how to stop it, and who takes its body. */
+interface Call {
+  stop: AbortController;
+  take(body: unknown): void;
+}
+
 export function connectRelay({
   url,
   getKey,
@@ -226,7 +254,7 @@ export function connectRelay({
   WebSocketImpl = WebSocket,
 }: {
   url: string;
-  /** Asked when the socket opens (is there a key for this pair?) and again at each call. */
+  /** Asked whether there is a key when the socket opens and when a call comes, and for the key itself when the request is made. */
   getKey: (pair: PairId) => Promise<string | null>;
   onState: (s: RelayState) => void;
   /** How many calls of this connection went to the provider. */
@@ -255,27 +283,39 @@ export function connectRelay({
       Promise.resolve(pair as PairId).then(getKey).then(usableKey).then(settle, () => settle(null));
     });
 
-  /** One call of the server. `running` holds the calls of its own socket; `say` sends on that socket only. */
-  async function call(message: any, running: Map<string, AbortController>, say: (message: object) => void) {
-    const { id, pair, body } = message; // nothing else in the message is read
+  /** One call of the server, from its first message to its end. `running` holds the calls of its own socket; `say` sends on that socket only. */
+  async function call(message: any, running: Map<string, Call>, say: (message: object) => void) {
+    const { id, pair } = message; // nothing else in the message is read
     if (typeof id !== "string" || !/^[\w-]{1,64}$/.test(id) || running.has(id)) return;
     const stop = new AbortController();
     const answer = (t: string, more?: object) => {
       if (!stop.signal.aborted) say({ t, id, ...more });
     };
     const fail = (status: number, type: string) => answer("fail", { status, type });
-    answer("ack");
-    if (typeof body === "string" && body.length > MAX_BODY) return fail(413, "invalid_request_error");
     const target = typeof pair === "string" && Object.hasOwn(pairs, pair) ? pairs[pair] : null;
-    const request = target && readRequest(body, target.model);
-    if (!request) return fail(400, "invalid_request_error");
+    if (!target) return fail(400, "invalid_request_error");
     const now = Date.now();
     started = started.filter((at) => now - at < A_DAY);
     if (atWork >= AT_ONCE || started.length >= CALLS_A_DAY) return fail(429, "tab_limit");
     atWork++;
     started.push(now);
-    running.set(id, stop);
+    const work: Call = { stop, take() {} };
+    running.set(id, work);
     try {
+      // Only whether there is one: the key is not kept while the body is on its way.
+      if (!(await readKey(pair, stop.signal))) return fail(401, "key_missing");
+      if (stop.signal.aborted) return;
+      const late = setTimeout(() => stop.abort(), BODY_WITHIN);
+      const body = await new Promise<unknown>((resolve) => {
+        work.take = resolve;
+        stop.signal.addEventListener("abort", resolve);
+        answer("ack");
+      });
+      clearTimeout(late);
+      if (stop.signal.aborted) return;
+      if (typeof body === "string" && body.length > MAX_BODY) return fail(413, "invalid_request_error");
+      const request = readRequest(body, target.model);
+      if (!request) return fail(400, "invalid_request_error");
       const key = await readKey(pair, stop.signal);
       if (stop.signal.aborted) return;
       if (!key) return fail(401, "key_missing");
@@ -315,11 +355,11 @@ export function connectRelay({
     } catch {
       return again();
     }
-    const running = new Map<string, AbortController>();
+    const running = new Map<string, Call>();
     const say = (message: object) => {
       if (ws.readyState === 1) quietly(() => ws.send(JSON.stringify(message)));
     };
-    const stopAll = () => running.forEach((stop) => stop.abort());
+    const stopAll = () => running.forEach((work) => work.stop.abort());
     leave = () => {
       stopAll();
       ws.close();
@@ -354,7 +394,8 @@ export function connectRelay({
       if (closed || typeof data !== "string" || data.length > 3 * MAX_BODY + 1000) return;
       const message = parse(data);
       if (message?.t === "call") void call(message, running, say);
-      else if (message?.t === "abort") running.get(message.id)?.abort();
+      else if (message?.t === "body") running.get(message.id)?.take(message.body);
+      else if (message?.t === "abort") running.get(message.id)?.stop.abort();
       else if (message?.t === "run") {
         const run = readRun(message.run);
         if (run !== undefined) quietly(() => onRun?.(run));

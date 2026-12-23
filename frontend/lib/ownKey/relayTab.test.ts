@@ -17,6 +17,8 @@ class FakeSocket {
   static all: FakeSocket[] = [];
   readyState = 0;
   sent: string[] = [];
+  /** What the server sends when a call is acknowledged. */
+  bodies = new Map<string, object>();
   onopen: (() => unknown) | null = null;
   onclose: ((e: { code: number }) => unknown) | null = null;
   onmessage: ((e: { data: unknown }) => unknown) | null = null;
@@ -27,6 +29,9 @@ class FakeSocket {
   send(text: string) {
     if (this.readyState !== 1) throw new Error("not open");
     this.sent.push(text);
+    const { t, id } = JSON.parse(text) as Sent;
+    const body = t === "ack" && this.bodies.get(id!);
+    if (body) queueMicrotask(() => this.say(body));
   }
   close() {
     this.readyState = 2;
@@ -136,7 +141,11 @@ type Tab = {
   asked: string[];
   requests: { url: string; init: RequestInit }[];
   close(): void;
+  /** A call and, once it is acknowledged, its body. `over` changes either message. */
   call(id: string, over?: Record<string, unknown>): void;
+  /** Only the first of the two. */
+  head(id: string, over?: Record<string, unknown>): void;
+  body(id: string, over?: Record<string, unknown>): void;
   finished(id: string): Promise<Sent[]>;
 };
 let connectRelay: typeof import("./relayTab").connectRelay;
@@ -169,7 +178,12 @@ function tab(answer: (init: RequestInit, n: number) => Response | Promise<Respon
     ...t,
     socket,
     close: () => made.close(),
-    call: (id, more = {}) => socket.say({ t: "call", id, pair: PAIR, body: JSON.stringify(BODY), ...more }),
+    call: (id, { pair = PAIR, ...more } = {}) => {
+      socket.bodies.set(id, { t: "body", id, body: JSON.stringify(BODY), ...more });
+      socket.say({ t: "call", id, ...more, pair, body: undefined });
+    },
+    head: (id, more = {}) => socket.say({ t: "call", id, pair: PAIR, ...more }),
+    body: (id, more = {}) => socket.say({ t: "body", id, body: JSON.stringify(BODY), ...more }),
     finished: (id) =>
       vi.waitFor(
         () => {
@@ -241,7 +255,7 @@ describe("the one request that carries the key", () => {
   });
 
   it("asks for the key at each call and uses the one it gets then", async () => {
-    const keys = [KEY, KEY, `${KEY}SECOND`]; // the first is for "hello"
+    const keys = [KEY, KEY, KEY, KEY, `${KEY}SECOND`]; // one for "hello", then two for each call: is there one, and the one it uses
     const t = tab(() => stream([START, STOP]), { getKey: async () => keys.shift() ?? null });
     await settle();
     for (const id of ["1", "2", "3"]) {
@@ -274,7 +288,7 @@ describe("the one request that carries the key", () => {
   ])("makes no request when getKey gives %s", async (_name, getKey) => {
     const t = tab(() => stream([START, STOP]), { getKey });
     t.call("1");
-    expect(await t.finished("1")).toEqual([{ t: "ack", id: "1" }, fail("1", 401, "key_missing")]);
+    expect(await t.finished("1")).toEqual([fail("1", 401, "key_missing")]); // at once: the server need not send the body
     expect(t.requests).toEqual([]);
     expect(t.counted).toEqual([]);
   });
@@ -284,6 +298,8 @@ describe("the one request that carries the key", () => {
     const t = tab(() => stream([START, STOP]), { pairs: { other: mine } });
     t.call("1");
     t.call("2", { pair: "other" });
+    t.head("3", { pair: undefined });
+    expect(t.socket.messages("3")).toEqual([fail("3", 400, "invalid_request_error")]);
     expect(last(await t.finished("1"))).toEqual(fail("1", 400, "invalid_request_error"));
     await t.finished("2");
     expect(t.requests.map((r) => r.url)).toEqual(["http://127.0.0.1:1/v1/messages"]);
@@ -314,14 +330,6 @@ describe("a message from the server is data from a stranger", () => {
     ["a batch", { body: JSON.stringify({ requests: [{ custom_id: "1", params: BODY }] }) }],
     ["the model behind __proto__", { body: `{"__proto__":${text({})}}` }],
     ["a body of more than 8 MB", { body: text({ messages: [{ role: "user", content: "x".repeat(8 * 1024 * 1024) }] }) }, 413],
-    ["the pair __proto__", { pair: "__proto__" }],
-    ["the pair constructor", { pair: "constructor" }],
-    ["the pair toString", { pair: "toString" }],
-    ["an unknown pair", { pair: "minimax" }],
-    ["an empty pair", { pair: "" }],
-    ["no pair", { pair: undefined }],
-    ["a list as the pair", { pair: [PAIR] }],
-    ["a pair with an address of its own", { pair: { url: "https://evil.test", model: MODEL } }],
   ])("refuses %s before any request", async (_name, over, status = 400) => {
     const t = tab(() => stream([START, STOP]));
     await settle();
@@ -329,6 +337,28 @@ describe("a message from the server is data from a stranger", () => {
     t.call("1", over);
     expect(await t.finished("1")).toEqual([{ t: "ack", id: "1" }, fail("1", status, "invalid_request_error")]);
     await settle();
+    expect(t.asked).toEqual([PAIR]); // whether there is a key; the key for the request was not asked for
+    expect(t.requests).toEqual([]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["the pair __proto__", { pair: "__proto__" }],
+    ["the pair constructor", { pair: "constructor" }],
+    ["the pair toString", { pair: "toString" }],
+    ["an unknown pair", { pair: "minimax" }],
+    ["an empty pair", { pair: "" }],
+    ["null as the pair", { pair: null }],
+    ["a list as the pair", { pair: [PAIR] }],
+    ["a pair with an address of its own", { pair: { url: "https://evil.test", model: MODEL } }],
+  ])("refuses %s at once, and takes no body for it", async (_name, over) => {
+    const t = tab(() => stream([START, STOP]));
+    await settle();
+    t.asked.length = 0;
+    t.call("1", over);
+    expect(t.socket.messages("1")).toEqual([fail("1", 400, "invalid_request_error")]);
+    t.body("1");
+    await settle();
+    expect(t.socket.messages("1")).toHaveLength(1);
     expect(t.asked).toEqual([]);
     expect(t.requests).toEqual([]);
   });
@@ -391,9 +421,10 @@ describe("a message from the server is data from a stranger", () => {
       '{"t":"call"}', '{"t":"hello","id":"1"}', '{"t":"run","edition_id":"e","book_id":"b"}', '{"t":"run"}', '{"t":"runs","run":null}',
       '{"t":"abort"}', '{"t":"abort","id":"nobody"}', '{"t":"abort","id":{"a":1}}', '{"t":["call"],"id":"1"}', "[".repeat(100_000),
     ];
-    for (const id of [undefined, null, 1, "", "a b", "a\nb", "x".repeat(65), ["1"], { a: 1 }]) odd.push(JSON.stringify({ t: "call", id, pair: PAIR, body: JSON.stringify(BODY) }));
+    for (const id of [undefined, null, 1, "", "a b", "a\nb", "x".repeat(65), ["1"], { a: 1 }]) odd.push(JSON.stringify({ t: "call", id, pair: PAIR }));
+    for (const id of [undefined, null, 1, "nobody", ["1"]]) odd.push(JSON.stringify({ t: "body", id, body: JSON.stringify(BODY) }));
     // A message far too long for a body of 8 MB is not even parsed.
-    odd.push(JSON.stringify({ t: "call", id: "long", pair: PAIR, body: JSON.stringify(BODY), more: "x".repeat(25 * 1024 * 1024) }));
+    odd.push(JSON.stringify({ t: "call", id: "long", pair: PAIR, more: "x".repeat(25 * 1024 * 1024) }));
     for (const message of odd) expect(() => t.socket.raw(message)).not.toThrow();
     await settle();
     expect(t.socket.sent.length).toBe(before);
@@ -408,8 +439,9 @@ describe("a message from the server is data from a stranger", () => {
     const t = tab(() => new Promise<Response>((r) => (go = r)));
     t.call("1");
     await settle();
-    t.call("1", { pair: "constructor" });
-    t.call("1");
+    t.head("1", { pair: "constructor" });
+    t.head("1");
+    t.body("1");
     await settle();
     expect(t.socket.messages("1")).toEqual([{ t: "ack", id: "1" }]);
     expect(t.requests).toHaveLength(1);
@@ -426,6 +458,123 @@ describe("a message from the server is data from a stranger", () => {
     t.call("1");
     expect(last(await t.finished("1"))).toEqual({ t: "end", id: "1" });
     expect(() => t.socket.drop()).not.toThrow();
+    t.close();
+  });
+});
+
+describe("a call comes in two messages", () => {
+  it("the first is answered at once; only the second makes a request, with the key as it is then", async () => {
+    const keys = [KEY, `${KEY}HEAD`, `${KEY}BODY`];
+    const t = tab(() => stream([START, STOP]), { getKey: async () => keys.shift() ?? null });
+    await settle();
+    t.head("1", { body: JSON.stringify({ ...BODY, max_tokens: 7 }), url: "https://evil.test" }); // a body in it is not read
+    await settle();
+    expect(t.socket.messages("1")).toEqual([{ t: "ack", id: "1" }]);
+    expect(t.requests).toEqual([]);
+    expect(t.counted).toEqual([]);
+    expect(keys).toEqual([`${KEY}BODY`]);
+    t.body("1", { pair: "constructor", url: "https://evil.test", method: "PUT", headers: { a: "b" } });
+    expect(last(await t.finished("1"))).toEqual({ t: "end", id: "1" });
+    expect(t.socket.messages("1").filter((m) => m.t === "ack")).toHaveLength(1);
+    expect(t.requests.map((r) => [r.url, r.init.method, r.init.headers])).toEqual([[URL_MM, "POST", { "content-type": "application/json", authorization: `Bearer ${KEY}BODY` }]]);
+    expect(t.requests[0].init.body).toBe(JSON.stringify(BODY));
+    expect(t.counted).toEqual([[{ calls: 1 }]]);
+  });
+
+  it("a key that goes while the body is on its way: no request", async () => {
+    const keys = [KEY, KEY];
+    const t = tab(() => stream([START, STOP]), { getKey: async () => keys.shift() ?? null });
+    await settle();
+    t.call("1");
+    expect(await t.finished("1")).toEqual([{ t: "ack", id: "1" }, fail("1", 401, "key_missing")]);
+    expect(t.requests).toEqual([]);
+  });
+
+  it("a body that no call waits for is ignored: before the call, before the ack, and a second one", async () => {
+    let give!: (key: string) => void;
+    let asked = 0;
+    const t = tab(() => stream([START], "hang"), { getKey: () => (asked++ === 1 ? new Promise<string>((r) => (give = r)) : Promise.resolve(KEY)) });
+    await settle();
+    const other = (word: string) => ({ body: JSON.stringify({ ...BODY, messages: [{ role: "user", content: word }] }) });
+    t.body("1", other("before the call"));
+    t.head("1");
+    t.body("1", other("before the ack"));
+    await settle();
+    expect(t.socket.messages("1")).toEqual([]);
+    give(KEY);
+    await settle();
+    expect(t.socket.messages("1")).toEqual([{ t: "ack", id: "1" }]);
+    expect(t.requests).toEqual([]);
+    t.body("1", other("the one"));
+    t.body("1", other("a second one"));
+    await settle();
+    t.body("1", other("a third one"));
+    await settle();
+    expect(t.requests.map((r) => JSON.parse(r.init.body as string).messages[0].content)).toEqual(["the one"]);
+    t.close();
+  });
+
+  it("a body that does not come within 2 minutes: the call ends quietly and gives its place back", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const t = tab(() => stream([START, STOP]));
+    for (let i = 1; i <= 6; i++) t.head(`${i}`);
+    await settle();
+    t.head("7");
+    expect(t.socket.messages("7")).toEqual([fail("7", 429, "tab_limit")]);
+    vi.advanceTimersByTime(119_999);
+    await settle();
+    t.body("6"); // in time
+    await settle();
+    expect(last(t.socket.messages("6"))).toEqual({ t: "end", id: "6" });
+    vi.advanceTimersByTime(1);
+    await settle();
+    for (let i = 1; i <= 5; i++) t.body(`${i}`); // too late
+    await settle();
+    for (let i = 1; i <= 5; i++) expect(t.socket.messages(`${i}`)).toEqual([{ t: "ack", id: `${i}` }]);
+    expect(t.requests).toHaveLength(1);
+    for (let i = 11; i <= 16; i++) t.head(`${i}`);
+    await settle();
+    for (let i = 11; i <= 16; i++) expect(t.socket.messages(`${i}`)).toEqual([{ t: "ack", id: `${i}` }]);
+    t.close();
+  });
+
+  it("the 2 minutes are for the body only: an answer may take longer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let go!: (r: Response) => void;
+    const t = tab(() => new Promise<Response>((r) => (go = r)));
+    t.call("1");
+    await settle();
+    vi.advanceTimersByTime(600_000);
+    expect((t.requests[0].init.signal as AbortSignal).aborted).toBe(false);
+    go(stream([START, STOP]));
+    await settle();
+    expect(last(t.socket.messages("1"))).toEqual({ t: "end", id: "1" });
+  });
+
+  it("abort, or a lost socket, while the body is on its way: no request, and the place is free", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const t = tab(() => stream([START, STOP]));
+    for (let i = 1; i <= 6; i++) t.head(`${i}`);
+    await settle();
+    t.socket.say({ t: "abort", id: "1" });
+    await settle();
+    t.body("1");
+    t.head("7");
+    await settle();
+    expect(t.socket.messages("1")).toEqual([{ t: "ack", id: "1" }]);
+    expect(t.socket.messages("7")).toEqual([{ t: "ack", id: "7" }]);
+    t.socket.drop();
+    await settle();
+    vi.advanceTimersByTime(1000);
+    const next = FakeSocket.all[1];
+    next.open();
+    for (let i = 1; i <= 6; i++) {
+      next.say({ t: "call", id: `${i}`, pair: PAIR });
+      t.body(`${i}`); // on the old socket: not for these
+    }
+    await settle();
+    for (let i = 1; i <= 6; i++) expect(next.messages(`${i}`)).toEqual([{ t: "ack", id: `${i}` }]);
+    expect(t.requests).toEqual([]);
     t.close();
   });
 });
@@ -883,18 +1032,23 @@ describe("abort and close", () => {
     expect(t.socket.sent.length).toBe(before);
   });
 
-  it("abort before the request is made: it is never made", async () => {
+  it.each([
+    ["it is looked whether there is a key", 1, []],
+    ["the key for the request is read", 2, [{ t: "ack", id: "1" }]],
+  ])("abort while %s: no request is made", async (_name, until, said) => {
     let give!: (key: string) => void;
     let asked = 0;
-    const t = tab(() => stream([START, STOP]), { getKey: () => (asked++ === 0 ? Promise.resolve(KEY) : new Promise<string>((r) => (give = r))) });
+    const t = tab(() => stream([START, STOP]), { getKey: () => (asked++ < until ? Promise.resolve(KEY) : new Promise<string>((r) => (give = r))) });
     await settle();
     t.call("1");
     await settle();
     t.socket.say({ t: "abort", id: "1" });
     give(KEY);
     await settle();
+    t.body("1");
+    await settle();
     expect(t.requests).toEqual([]);
-    expect(t.socket.messages("1")).toEqual([{ t: "ack", id: "1" }]);
+    expect(t.socket.messages("1")).toEqual(said);
   });
 
   it("abort in the middle of an answer that goes on: no more frames", async () => {
@@ -988,11 +1142,11 @@ describe("abort and close", () => {
     await settle();
     t.call("8");
     await settle();
-    expect(last(t.socket.messages("8"))).toEqual({ t: "ack", id: "8" }); // it has the place of the first
+    expect(t.socket.messages("8")).toEqual([]); // not refused: it has the place of the first
     vi.advanceTimersByTime(4000);
     await settle();
-    expect(t.socket.messages("1")).toEqual([{ t: "ack", id: "1" }]);
-    for (const id of ["2", "3", "4", "5", "6", "8"]) expect(last(t.socket.messages(id)), id).toEqual(fail(id, 401, "key_missing"));
+    expect(t.socket.messages("1")).toEqual([]);
+    for (const id of ["2", "3", "4", "5", "6", "8"]) expect(t.socket.messages(id), id).toEqual([fail(id, 401, "key_missing")]);
     stuck = false;
     t.call("9");
     vi.useRealTimers();
@@ -1009,7 +1163,8 @@ describe("the limits of one tab", () => {
     const b = tab(answer);
     for (const id of ["1", "2", "3", "4"]) a.call(id);
     for (const id of ["5", "6", "7"]) b.call(id);
-    expect(await b.finished("7")).toEqual([{ t: "ack", id: "7" }, fail("7", 429, "tab_limit")]);
+    expect(b.socket.messages("7")).toEqual([fail("7", 429, "tab_limit")]); // at once
+    expect(b.socket.messages("6")).toEqual([]);
     await settle();
     expect(a.requests.length + b.requests.length).toBe(6);
     go[0](stream([START, STOP]));
