@@ -17,7 +17,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 from pymongo.errors import DuplicateKeyError
 
-from app import access, deletion, free_pages, samples, starts, uploads
+from app import access, deletion, free_pages, samples, saves, starts, uploads
 from app.access import current_user
 from app.api.editions import go_on_view, standing_of, told_stop_code
 from app.pdf_pages import (
@@ -48,10 +48,10 @@ _OBJECT_ID = re.compile(r"^[0-9a-f]{24}$")
 _BEING_ADDED = timedelta(minutes=1)
 
 
-def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User]) -> dict:
+def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User], *, saved: bool = False) -> dict:
     """The book as the shelf and the book page show it. `viewer` is who asks (None: a guest) and `owner` the
     person who owns the book (None: nobody, or not loaded; see `owners_of`). An `owner` who is not the book's
-    owner is ignored."""
+    owner is ignored. `saved`: whether the viewer saved it (`saves.saved_among`), which nobody can do with their own."""
     if owner is not None and str(owner.id) != book.owner_id:
         owner = None
     is_sample = access.is_sample_book(book, owner)
@@ -74,6 +74,7 @@ def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User]) 
         # Why a book that its owner made public is private all the same. Only for the people who may edit the book.
         "hidden": book.hidden_at is not None and access.can_edit(book, viewer),
         "mine": access.owns(book, viewer),
+        "saved": saved,
         "can_edit": access.can_edit(book, viewer),
         "can_make": access.can_start_run(book, viewer),
         "can_see_source": access.can_see_source(book, viewer, is_sample=is_sample),
@@ -199,18 +200,27 @@ async def _add_book(user: User, file: UploadFile) -> dict:
     return {"book": book_view(existing, user, user), "job_id": str(job.id), "cached": False}
 
 
+async def _is_saved(book: LibraryBook, user: Optional[User]) -> bool:
+    return not access.owns(book, user) and bool(await saves.saved_among(user, [str(book.id)]))
+
+
 @router.get("/books")
 async def list_books(
-    scope: Literal["mine", "public"] = "mine", user: Optional[User] = Depends(current_user)
+    scope: Literal["mine", "public", "saved"] = "mine", user: Optional[User] = Depends(current_user)
 ) -> list[dict]:
-    books = await access.books_for(user, scope)
+    if scope == "saved":
+        books = await saves.saved_books(access.require_user(user))
+        saved = {str(book.id) for book in books}
+    else:
+        books = await access.books_for(user, scope)
+        saved = await saves.saved_among(user, [str(book.id) for book in books if not access.owns(book, user)])
     owners = await owners_of(books)
     standing = standing_of(user) if user is not None else None
     out = []
     for book in books:
         if book.owner_id and book.owner_id not in owners:  # the owner's row is gone (see access.owner_missing)
             continue
-        view = book_view(book, user, owners.get(book.owner_id or ""))
+        view = book_view(book, user, owners.get(book.owner_id or ""), saved=str(book.id) in saved)
         latest = await Edition.find(Edition.book_id == str(book.id)).sort("-created_at").first_or_none()
         view["latest_edition"] = (
             {
@@ -239,7 +249,8 @@ async def list_books(
 @router.get("/books/{book_id}")
 async def get_book(book_id: str, user: Optional[User] = Depends(current_user)) -> dict:
     book = await access.book_for_read(book_id, user)
-    view = book_view(book, user, (await owners_of([book])).get(book.owner_id or ""))
+    owner = (await owners_of([book])).get(book.owner_id or "")
+    view = book_view(book, user, owner, saved=await _is_saved(book, user))
     source = await BookSource.find_one(BookSource.book_id == str(book.id))
     view["sections"] = (
         [
@@ -441,7 +452,32 @@ async def set_visibility(book_id: str, body: VisibilityBody, user: Optional[User
         await write_fields(book, visibility=body.visibility, updated_at=utcnow())
     except RowGone:
         raise HTTPException(status_code=404, detail="Book not found") from None
-    return book_view(book, user, (await owners_of([book])).get(book.owner_id or ""))
+    owner = (await owners_of([book])).get(book.owner_id or "")
+    return book_view(book, user, owner, saved=await _is_saved(book, user))
+
+
+class SaveBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    saved: bool
+
+
+@router.post("/books/{book_id}/save")
+async def save_book(book_id: str, body: SaveBody, user: Optional[User] = Depends(current_user)) -> dict:
+    """Put somebody else's public manga on one's own shelf, or take it off. Taking it off looks at no book and is always
+    answered the same: a person can do it when the book was hidden meanwhile, and is not told that it was."""
+    user = access.require_user(user)
+    if body.saved:
+        book = await access.book_for_read(book_id, user)
+        if access.owns(book, user):
+            raise HTTPException(status_code=409, detail="This manga is already on your shelf.")
+        if not access.can_save(book, user):
+            raise HTTPException(status_code=404, detail="Book not found")
+    try:
+        await saves.set_saved(str(user.id), book_id, body.saved)
+    except RowGone:
+        raise HTTPException(status_code=404, detail="Book not found") from None
+    return {"saved": body.saved}
 
 
 @router.post("/books/{book_id}/remove")

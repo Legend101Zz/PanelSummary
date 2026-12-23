@@ -36,6 +36,9 @@ OWNER = "owner@example.test"
 #   install no book: a guest 401, a member and the writer 404 (the site owner installs the sample), the site owner is let in
 #   own     the person who has the book and nobody else: the writer is let in; a guest 401 and a member 403 on a public
 #           book, both 404 on a private one; the site owner is 403 on the writer's book
+#   save    a guest 401; the writer 409, it is their own; a public book for everybody else; 404 on a private one, also for
+#           the site owner, who can read it
+#   signed in  whatever the book: a guest 401, everybody else 200
 # The row that removes the book is the last one: a removed book answers no other row.
 ROWS = [
     ("GET", "/health", "open"),
@@ -47,6 +50,7 @@ ROWS = [
     ("POST", "/upload", "upload"),
     ("GET", "/feed", "open"),
     ("GET", "/books", "open"),
+    ("GET", "/books?scope=saved", "signed in"),
     ("GET", "/books/{book_id}", "read"),
     ("GET", "/books/{book_id}/preflight", "source"),
     ("GET", "/books/{book_id}/pdf/info", "source"),
@@ -62,12 +66,16 @@ ROWS = [
     ("POST", "/editions/{edition_id}/approve-plan", "paid"),
     ("POST", "/editions/{edition_id}/pages/{page_number}/redraw", "paid"),
     ("POST", "/editions/{edition_id}/cancel", "write"),
+    ("POST", "/books/{book_id}/save", "save"),
+    ("POST", "/books/{book_id}/save?away", "signed in"),
     ("POST", "/books/{book_id}/visibility", "write"),  # "private": the site owner may hide a member's book
     ("POST", "/books/{book_id}/visibility?public", "own"),  # "public"
     ("POST", "/books/{book_id}/remove", "own"),
 ]
 
 BODIES = {
+    "/books/{book_id}/save": {"json": {"saved": True}},
+    "/books/{book_id}/save?away": {"json": {"saved": False}},
     "/books/{book_id}/visibility": {"json": {"visibility": "private"}},
     "/books/{book_id}/visibility?public": {"json": {"visibility": "public"}},
 }
@@ -90,6 +98,10 @@ def _expected(rule: str, viewer: str, book: str, making: str):
         return {"guest": 401, "member": member_starts, "writer": member_starts, "owner": "in"}[viewer]
     if rule == "install":
         return {"guest": 401, "member": 404, "writer": 404, "owner": "in"}[viewer]
+    if rule == "signed in":
+        return 401 if viewer == "guest" else 200
+    if rule == "save":
+        return {"guest": 401, "writer": 409}.get(viewer, 404 if book in CLOSED else 200)
     if rule == "own":
         if viewer == "writer":
             return "in"
@@ -128,12 +140,12 @@ def test_every_route_has_a_row():
 
     rows = [(method, path) for method, path, _ in ROWS]
     assert len(rows) == len(set(rows)), "a route has two rows"
-    # what follows a "?" names the body of a second row: who may send it differs
+    # what follows a "?" is the query, or names the body, of a second row: who may ask that differs
     assert {(method, path.split("?")[0]) for method, path in rows} == _routes_of(app), "the table and the app's routes differ"
 
 
 def test_every_row_has_a_rule_and_a_body_for_a_route_that_takes_one():
-    assert {rule for *_, rule in ROWS} <= {"open", "read", "source", "write", "paid", "upload", "install", "own"}
+    assert {rule for *_, rule in ROWS} <= {"open", "read", "source", "write", "paid", "upload", "install", "own", "save", "signed in"}
     assert set(BODIES) <= {path for _, path, _ in ROWS}
 
 

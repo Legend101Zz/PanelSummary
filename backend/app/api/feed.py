@@ -14,7 +14,7 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Response
 
-from app import access
+from app import access, saves
 from app.access import current_user
 from app.api.library import owners_of
 from app.documents import ACTIVE_EDITION_STATUSES, Edition, EditionPage, LibraryBook, User
@@ -119,7 +119,7 @@ async def _one(book_id: str) -> Optional[_Manga]:
     return next(iter(await _drawn(books, await owners_of(books))), None) if books else None
 
 
-def _item(manga: _Manga, viewer: Optional[User]) -> dict:
+def _item(manga: _Manga, viewer: Optional[User], saved: set[str]) -> dict:
     book = manga.book
     return {
         "book_id": str(book.id),
@@ -130,7 +130,7 @@ def _item(manga: _Manga, viewer: Optional[User]) -> dict:
         "pages": manga.pages,  # the numbers of those that are drawn
         "drawing": manga.drawing,
         "mine": access.owns(book, viewer),
-        "saved": False,
+        "saved": str(book.id) in saved,
     }
 
 
@@ -163,8 +163,9 @@ async def read_feed(
         has_newer = bool(newest) and newest[0].place > first.place
         found, go_on = await _read(first.place, PAGE_SIZE - 1)
         shown = [first, *mix(found, _maker, before=_maker(first))]
+    saved = await saves.saved_among(user, [str(manga.book.id) for manga in shown])
     return {
-        "items": [_item(manga, user) for manga in shown],
+        "items": [_item(manga, user, saved) for manga in shown],
         "next_cursor": write_cursor(*go_on) if go_on else None,
         "has_newer": has_newer,
     }

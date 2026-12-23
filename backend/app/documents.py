@@ -16,6 +16,7 @@ Collections (new names, so an older database's v1 documents never collide):
 - free_pages_records — free pages a deleted account had used, under a one-way code of its Google id
 - free_spend_days    — one row per UTC day: what each free run may spend and has spent
 - free_starts        — free runs a person started, and went on with, on a UTC day, under the same one-way code; expires
+- saves              — a manga of somebody else that a person saved, and when; unique (user_id, book_id)
 """
 
 from __future__ import annotations
@@ -90,6 +91,8 @@ class LibraryBook(Document):
     # The place in the feed: with which edition, and since when (app/feed.py). Private and hidden books have one too.
     feed_at: Optional[datetime] = None
     feed_edition_id: Optional[str] = None
+    # A random text, new with each save: it tells a deletion that one came in between (app/saves.py), and nothing else.
+    save_mark: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -313,6 +316,7 @@ class User(Document):
     free_pages_used: int = 0
     upload_day: Optional[str] = None  # the UTC day (YYYY-MM-DD) that uploads_that_day counts
     uploads_that_day: int = 0
+    save_mark: Optional[str] = None  # as on a book
     created_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
@@ -412,6 +416,24 @@ class FreeStart(Document):
         indexes = [pymongo.IndexModel([("expires_at", 1)], expireAfterSeconds=0)]
 
 
+class Save(Document):
+    """A person saved a book (``app/saves.py``). It stays until they take it away, or the book or their account goes."""
+
+    user_id: str
+    book_id: str
+    created_at: datetime = Field(default_factory=utcnow)
+    # Only while it is being made: with this it is no save yet, and it goes by itself.
+    expires_at: Optional[datetime] = None
+
+    class Settings:
+        name = "saves"
+        indexes = [
+            pymongo.IndexModel([("user_id", 1), ("book_id", 1)], unique=True),
+            pymongo.IndexModel([("book_id", 1)]),
+            pymongo.IndexModel([("expires_at", 1)], expireAfterSeconds=0),
+        ]
+
+
 DOCUMENTS = [
     LibraryBook,
     BookSource,
@@ -428,4 +450,5 @@ DOCUMENTS = [
     FreePagesRecord,
     SpendDay,
     FreeStart,
+    Save,
 ]
