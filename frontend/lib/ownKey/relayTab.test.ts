@@ -133,16 +133,26 @@ const spoken = (sent: Sent[]) =>
     .map((d) => JSON.parse(d) as { delta?: { text?: string; partial_json?: string }; content_block?: { text?: string } })
     .map((d) => d.delta?.text ?? d.delta?.partial_json ?? d.content_block?.text ?? "")
     .join("");
-/** The longest run of the key's own characters (or of an encoding of it) in what went over the socket. */
+/**
+ * The longest run of the key's own characters (or of an encoding of it) in what went over the socket. It looks closer only where
+ * four letters of a form begin: a shorter run counts as none, and one walk over a text is enough for all forms.
+ */
 function longestRun(sent: Sent[]): number {
-  const texts = [sent.map((m) => JSON.stringify(m)).join("\n"), spoken(sent)];
-  let longest = 0;
+  const FEWEST = 4;
+  const starts = new Map<string, { form: string; at: number; perCharacter: number }[]>();
   for (const [name, form] of Object.entries(encoded(KEY))) {
     const perCharacter = name.startsWith("base64") ? 4 / 3 : form.length / KEY.length;
-    for (const text of texts) {
-      for (let i = 0; i < form.length; i++) {
-        let n = 0;
-        while (i + n < form.length && text.includes(form.slice(i, i + n + 1))) n++;
+    for (let at = 0; at + FEWEST <= form.length; at++) {
+      const letters = form.slice(at, at + FEWEST);
+      starts.set(letters, [...(starts.get(letters) ?? []), { form, at, perCharacter }]);
+    }
+  }
+  let longest = 0;
+  for (const text of [sent.map((m) => JSON.stringify(m)).join("\n"), spoken(sent)]) {
+    for (let i = 0; i + FEWEST <= text.length; i++) {
+      for (const { form, at, perCharacter } of starts.get(text.slice(i, i + FEWEST)) ?? []) {
+        let n = FEWEST;
+        while (at + n < form.length && text[i + n] === form[at + n]) n++;
         longest = Math.max(longest, Math.floor(n / perCharacter));
       }
     }
