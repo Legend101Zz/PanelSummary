@@ -27,6 +27,7 @@ Find these before you start and write them down for yourself. Not in this file.
 | `<new backend folder>` | The folder `backend` of the new release on the server | step 6, item 1 |
 | `<storage folder>` | The value of `STORAGE_DIR`. It holds `pdfs` and `cache` | in the `<env file>`. If it is not there: the folder `storage` beside the `backend` that runs now |
 | `<backup folder>` | A new folder on a disk with room, that only you can read (`chmod 700`) | you make it |
+| `<nightly backups>` | The folder that the nightly backups go to | the script that makes them: `systemctl list-timers`, or `sudo crontab -l` |
 | `<upstream>` | The API's address in the proxy, as in step 2 | the site file of nginx |
 
 LOOK: if the services run in containers and not under systemd, the commands with `systemctl` do not fit. The things to check
@@ -290,6 +291,8 @@ The database first, then the files. The other way round, a book could be in the 
 **Do**
 
 1. Make the file `<backup folder>/db.yaml` with one line, `uri: <the service's MONGODB_URL>`. Then `chmod 600 <backup folder>/db.yaml`
+   LOOK: if the address ends in the name of a database, such as `/admin`, `mongodump` stops with "Cannot specify different database". In this
+   file, write `/?authSource=admin` in the place of `/admin` (and a `&` in the place of a `?` that came after it).
 2. The database:
 
    ```sh
@@ -316,7 +319,8 @@ The database first, then the files. The other way round, a book could be in the 
 
 **If not** Look at the free disk (`df -h <backup folder>`), and make the backup again. Do not go on without it.
 
-**Undo** Nothing has changed. Keep the backup until two weeks after step 12. Then delete it: it holds secrets and people's data.
+**Undo** Nothing has changed. Keep the backup until two weeks after step 8, also when step 12 comes later: the Privacy page names that time. Then
+delete it: it holds secrets and people's data.
 
 ## Step 6: Count what stands in the way
 
@@ -501,6 +505,12 @@ If a deploy script writes this file, change the script too.
 
    **Delete nothing today.** Give the list to the person who knows the code. If `pdf_files_that_no_row_names` is nearly as high as `pdf_files`, the
    program looks at the wrong database or the wrong folder.
+6. **The times that the Privacy page names.** If one of them is not so, put it right before step 12:
+   - Logs stay for 14 days: `sudo journalctl -o short-iso | head -n 2` shows no day before that, and `sudo find /var/log/nginx -type f -mtime +14` prints
+     nothing. If not: `MaxRetentionSec=14day` in `/etc/systemd/journald.conf`, `daily` and `rotate 14` in `/etc/logrotate.d/nginx`.
+   - Nightly backups stay for 7 days, on this server: `sudo find <nightly backups> -type f -mtime +7` prints nothing, and with `-mtime -1` it
+     prints the one of last night.
+   - The backup of step 5 goes two weeks after step 8: write that day into your calendar now.
 
 **Undo** Nothing to undo.
 
@@ -541,7 +551,8 @@ If a deploy script writes this file, change the script too.
 >
 > **Ask the owner today: "May I make one real free manga, for up to $4.30?"** Without a yes, stop here.
 
-Why this test: a free manga has 10 pages at most. Nobody has seen yet how the real model puts a long book into 10 pages. It may fail.
+Why this test: a free manga has 10 pages at most, and a short text gets fewer. Nobody has seen yet how the real model puts a long book into 10
+pages, or a short text that is full of facts into 5. It may fail.
 
 There is no way to open making for one person only. During the test **every signed-in person can make manga**. So choose a quiet hour, and
 make the day's limit small. **Do not start within an hour before 00:00 UTC** (05:30 in India): a new day begins then with a new limit, and the
@@ -549,29 +560,32 @@ test could cost up to about $8.60.
 
 Only when step 3 (the proxy), step 4 (the disk alert), step 9 item 1 (PDFs have their limit) and step 10 (the new key) are done.
 
-**Do** Stay at it until item 6 is done. If you have to leave earlier, do item 6 first.
+**Do** Stay at it until item 7 is done. If you have to leave earlier, do item 7 first.
 
 1. In the `<env file>` of the API **and** of the runner: `MAKING=open` and `FREE_DAILY_USD=1`. If a deploy script writes these files, change
-   the script too, here and in item 6.
+   the script too, here and in item 7.
 2. `sudo systemctl restart <runner service>`, then `sudo systemctl restart <api service>`
 3. Run the loop with `/proc` of step 8. Both services must say `MAKING=open` and `FREE_DAILY_USD=1`.
 4. Sign in with the second Google account, **not** the owner's: the owner's manga are not free ones and would test nothing. Add a long
    English book as a PDF, of 12,000 to 17,000 words and at most 75 pages, that is free of copyright. Start the manga.
 5. Wait until it is done, about 5 to 20 minutes. Meanwhile the owner looks at `/api/status`: under `free_today`, `held_usd` is about 0.7, and
    `spent_usd` grows. Write the last `spent_usd` down: the day ends at 00:00 UTC, and then it begins at 0 again.
-6. **Close again, whatever came out:** `MAKING=owner` and `FREE_DAILY_USD=10` in **both** files, then restart the runner, then the API. Run the loop
+6. Then a **short** text with very many facts: 1,000 to 1,500 words in which nearly every sentence says something new, such as an article of an
+   old encyclopedia. It gets 5 or 6 pages, and its plan must leave facts out. Take a third Google account: an account can start one free manga
+   a day. If the site says "Free pages are used up for today.", the $1 is used: do this item on another day, with a new yes.
+7. **Close again, whatever came out:** `MAKING=owner` and `FREE_DAILY_USD=10` in **both** files, then restart the runner, then the API. Run the loop
    with `/proc` again.
 
 **Check**
 
-- The manga is complete, with 10 pages or fewer. Read it: does it tell the book?
-- The account has as many free pages less as the manga has pages (`/api/auth/me` of that account, under `free`).
+- Both manga are complete, with 10 pages or fewer. Read them: do they tell the book? Does the short one keep the facts that matter most?
+- Each account has as many free pages less as its manga has pages (`/api/auth/me` of that account, under `free`).
 - `spent_usd` fits what MiniMax itself shows for this hour. If MiniMax shows much more, do not open.
 
 **If not**
 
-- "Free pages are used up for today." right at the start: somebody else has used the $1. Close (item 6), and try again on another day.
-- The manga stops or fails, or pages are missing: close (item 6). **Do not open making.** Tell the person who knows the code, with the
+- "Free pages are used up for today." right at the start: somebody else has used the $1. Close (item 7), and try again on another day.
+- The manga stops or fails, or pages are missing: close (item 7). **Do not open making.** Tell the person who knows the code, with the
   lines of the runner's log. A second try costs money again, so it needs a new yes. An account can start one free manga a day.
 - The manga waits and nothing happens: the runner still has `MAKING=owner`, or a manga of the owner is at work.
 
@@ -684,6 +698,9 @@ the account: it may delete a PDF file that such a book still needs. So keep this
    The settings, the proxy and the service lines of steps 2, 3 and 7 may stay.
 8. Check `/api/health`, the public shelf (it holds fewer books now, because of item 6), and one manga.
 
+The new indexes stay in the database. In the release before, one press then fails with an error (500): the owner's "Resume drawing", while another
+manga of the same book waits or is being drawn. Nothing is lost: wait until that one is done, or stop it.
+
 > **[PLACE FOR 3c, THE FEED. To be filled in with that part.]** The release before does not know hidden manga and would show them again. Make
 > them private before item 3.
 
@@ -700,6 +717,50 @@ The first line puts back only the PDF files that are missing. It changes none th
 
 **After a restore, do items 4, 5 and 6 again before any service starts.** A backup is older than those items: it brings back the free manga that
 waited, and the runner of the release before would draw them with no limit on the money. It brings back the public titles from file names, too.
+
+**Then, still before any service starts, delete again what people have deleted since the backup.** It is all back: their accounts, their books and
+their PDF files. The API's log names each of them by its id, for 14 days:
+
+```sh
+sudo journalctl -u <api service> --since "<day of the backup>" | grep -E 'account deleted user=|/books/[0-9a-f]+/(remove|visibility) HTTP[^ ]* 200'
+```
+
+(`200` means that it was done. A line with another number was a press that the site refused: leave that book alone.) Take the id of each account
+(after `user=`) and of each book with `remove`, and write them all in the place of `<id> <id>`:
+
+```sh
+sudo systemd-run --pipe --wait --collect \
+  -p EnvironmentFile=<env file> -p User=<service user> -p WorkingDirectory=<new backend folder> \
+  <service python> - <id> <id> <<'EOF'
+import asyncio, sys
+from app import deletion
+from app.db import init_db
+from app.documents import LibraryBook, User
+
+async def delete_again(one):
+    if user := await User.get(one):
+        return await deletion.delete_account(user)
+    if book := await LibraryBook.get(one):
+        return await deletion.let_go(book)
+    return "is not there"
+
+async def main():
+    await init_db()
+    for one in sys.argv[1:]:
+        print(one, await delete_again(one))
+
+asyncio.run(main())
+EOF
+```
+
+It prints a line for each id. The second time, each line says `is not there`. A book with `visibility` in the log may have been made private since
+the backup, and is public again: write `private` into it, and its person can change it back.
+
+```js
+db.library_books.updateOne({ _id: ObjectId("<its id>") }, { $set: { visibility: "private" } })
+```
+
+The free pages that people have used since the backup are forgotten: they get them once more.
 
 **To go forward again later**, start at step 5, with two differences:
 
