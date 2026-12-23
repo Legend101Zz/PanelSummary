@@ -148,10 +148,11 @@ describe("places", () => {
 const folder = mkdtempSync(path.join(tmpdir(), "relay-runs-"));
 afterAll(() => rmSync(folder, { recursive: true }));
 let files = 0;
-/** A program to run in place of relay-child.mjs. */
+const watch = pathToFileURL(path.resolve(import.meta.dirname, "../src/relay-watch.mjs"));
+/** A program to run in place of relay-child.mjs. Like that, it has the watch, so nothing is left of it when a test fails. */
 function child(code: string): URL {
   const file = path.join(folder, `${(files += 1)}.mjs`);
-  writeFileSync(file, code);
+  writeFileSync(file, `import { Worker } from "node:worker_threads"; const watch = new Worker(new URL("${watch}")); ${code}`);
   return pathToFileURL(file);
 }
 const request = { ...body("t"), relay } as unknown as GoalRequest;
@@ -196,13 +197,13 @@ describe("the process of an own-key run", { timeout: 60_000 }, () => {
   });
 
   it("is gone when its outcome is there", async () => {
-    const { pid } = (await executeRelayGoal(request, undefined, child("process.send({ outcome: { pid: process.pid } }); setInterval(() => {}, 1000);"))) as unknown as { pid: number };
+    const { pid } = (await executeRelayGoal(request, undefined, child("process.send({ outcome: { pid: process.pid } });"))) as unknown as { pid: number };
     expect(isThere(pid)).toBe(false);
   });
 
   it("is ended when it says nothing for a minute, and the worker works on meanwhile", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const run = executeRelayGoal(request, undefined, child('process.send({ asked: "busy" }, () => { for (;;) {} })'));
+    const run = executeRelayGoal(request, undefined, child('watch.on("online", () => process.send({ asked: "busy" }, () => { for (;;) {} }))'));
     await until(() => heard("busy") === 1);
     await vi.advanceTimersByTimeAsync(59_900);
     expect(await Promise.race([run, "still running"])).toBe("still running");
@@ -210,10 +211,9 @@ describe("the process of an own-key run", { timeout: 60_000 }, () => {
     expect(await run).toMatchObject({ state: "FAILED", error: { code: "OWN_KEY_BAD_ANSWER" } });
   });
 
-  const watch = pathToFileURL(path.resolve(import.meta.dirname, "../src/relay-watch.mjs"));
   it.each([
     ["in JavaScript, bit by bit", "const all = []; for (;;) all.push(new Array(1e5).fill(1.5));"],
-    ["outside JavaScript, as pictures do", `import { Worker } from "node:worker_threads"; new Worker(new URL("${watch}")).on("online", () => { const all = []; for (;;) all.push(Buffer.alloc(2e7, 1)); });`],
+    ["outside JavaScript, as pictures do", "watch.on('online', () => { const all = []; for (;;) all.push(Buffer.alloc(2e7, 1)); })"],
   ])("is ended when it takes too much memory %s", async (_name, code) => {
     expect(await executeRelayGoal(request, undefined, child(code))).toEqual(TOO_MUCH);
   });
@@ -248,7 +248,7 @@ describe("the process of an own-key run", { timeout: 60_000 }, () => {
     const stop = new AbortController();
     const polite = executeRelayGoal(request, stop.signal, child('process.on("message", (message) => message === "stop" && process.send({ outcome: { state: "CANCELLED", said: 1 } }))'));
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const deaf = executeRelayGoal(request, stop.signal, child("for (;;) {}"));
+    const deaf = executeRelayGoal(request, stop.signal, child("watch.on('online', () => { for (;;) {} })"));
     stop.abort();
     expect(await polite).toMatchObject({ state: "CANCELLED", said: 1 });
     await vi.advanceTimersByTimeAsync(10_000);
@@ -332,7 +332,7 @@ describe("a real goal through the relay", () => {
   it.each([
     // The schema refuses it, and the library puts it into its error text, each number on a line of its own behind 4,000 spaces.
     ["lists in lists", undefined, `{"candidate_json":${"[".repeat(2000)}${"1,".repeat(120_000)}1${"]".repeat(2000)}}`],
-    ["memory that is filled in one step", "globalThis.all = [...new Uint8Array(1.5e8)]; setInterval(() => {}, 1000);", ""],
+    ["memory that is filled in one step", "globalThis.all = [...new Uint8Array(1.5e8)];", ""],
   ])("dies alone of %s: the worker and the run on our key beside it live on", async (_name, code, args) => {
     two.answers.relay = () => ({ text: answerOf([{ tool: "submit_understanding", args }], { piece: 10_000 }) });
     let answered!: () => void;
