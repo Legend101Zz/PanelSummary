@@ -45,10 +45,12 @@ OWN_KEY_STOPS: dict[str, tuple[str, str]] = {
     ),
 }  # fmt: skip
 
-# The worker has two places for such calls, for all people together (apps/agent-worker): more pages would only wait there.
+# The worker has four places for such calls (RELAY_MAX_CONCURRENCY), and two runs of this lane are at work at once
+# (``app/jobs/runner.py``): more pages of one would only wait there, or take the places of the other person's.
 PAGES_AT_ONCE = 2
 
-UNUSABLE = "UNUSABLE_ANSWER"
+# An answer that cannot be used. The worker finds some and says this of them, and ``checked`` finds others.
+UNUSABLE = "OWN_KEY_BAD_ANSWER"
 _NOT_USABLE = "The answer could not be used."
 _TOO_MANY_PAGES = "The plan has more pages than this book can have."
 
@@ -161,6 +163,8 @@ class OwnKeyRun:
             code = "OWN_KEY_UNAVAILABLE"
         if code in OWN_KEY_STOPS:
             return {"code": code, "message": _words(code, self.pair.provider, drawn=False)}
+        if code == UNUSABLE:
+            return {"code": code, "message": _NOT_USABLE}
         if code in ("NO_SUBMISSION", "LIMIT"):  # about the model's work on the book
             return {"code": code, "message": _text(error.get("message"), 300) or "failed"}
         return {"code": code, "message": "Something went wrong on our side."}

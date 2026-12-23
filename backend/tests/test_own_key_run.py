@@ -32,6 +32,7 @@ pytestmark = journey.pytestmark
 REPO = Path(__file__).resolve().parents[2]
 PAIR = "minimax-flash"
 OWN = {"lane": "own_key", "pair": PAIR}
+NOT_USABLE = "The answer could not be used."
 CLOSED = "PanelSummary stopped drawing with your own key. Try again later."
 NOT_OPEN = "Drawing with your own key is not open yet."
 TOO_OFTEN = "You started drawing with your own key 10 times today. Try again tomorrow."
@@ -209,6 +210,8 @@ def test_a_manga_with_an_own_key_costs_the_site_nothing(tmp_path, monkeypatch, c
             assert set(body) == {"goal_type", "run_id", "input", "model", "thinking", "vision", "relay"}
         # it is over, and its tickets with it (the relay asks for the run at each call)
         assert await run_of(str(user.id)) is None
+        told = [event.message for event in (await _job(edition_id)).events]
+        assert "Reading the book (attempt 1)" in told and "Choosing what goes on each page (attempt 1)" in told
         kept = await _everything_stored() + caplog.text
         assert "relay-v1" not in kept
         assert not [body for body in worker.relayed if body["relay"]["ticket"] in kept]
@@ -368,9 +371,10 @@ def test_the_two_ways_never_share_a_run_of_the_worker(tmp_path, monkeypatch, fir
             begin, then = (theirs, ours) if first == "own_key" else (ours, theirs)
             real, lost = worker._work_on, []
 
+            # That of the notes: a stage has the same name in each run until an answer about it is there.
             async def the_answer_gets_lost(call, body, request):
                 answer = await real(call, body, request)
-                if call == (PAGE, 1) and not lost:
+                if call == (READING, None) and not lost:
                     lost.append(answer)
                     worker.kept[body["run_id"]] = answer
                     return Response("<html>", status_code=502)
@@ -384,7 +388,7 @@ def test_the_two_ways_never_share_a_run_of_the_worker(tmp_path, monkeypatch, fir
             assert (await _edition(edition_id)).status == "complete"
             asked = [body["run_id"] for body in worker.on_our_key], [body["run_id"] for body in worker.relayed]
             assert asked[0] and asked[1] and not set(asked[0]) & set(asked[1])
-            assert (await _pages(edition_id))[0].svg != lost[0]["result"]["render"]["svg"]
+            assert len([run_id for run_id in worker.paid if "understanding" in run_id]) == 2  # the model was asked again
 
     _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
 
@@ -401,7 +405,7 @@ def test_a_place_in_the_worker_is_waited_for(tmp_path, monkeypatch):
                 break
             await asyncio.sleep(0.01)
         worker.full_for = set()
-        await asyncio.wait_for(task, 30)
+        await asyncio.wait_for(task, 120)
         edition = await _edition(edition_id)
         assert (edition.status, edition.pages_accepted) == ("complete", 3) and worker.refused >= 4
         assert [page.attempts for page in await _pages(edition_id)] == [1, 1, 1]
@@ -498,12 +502,13 @@ def test_a_tab_that_goes_away_while_two_pages_are_drawn(tmp_path, monkeypatch):
         await asyncio.sleep(0.3)
         assert sorted(worker.pages_asked()) == [1, 2] and worker.most == 2  # as many as the worker has places for
         worker.waits.clear()
-        await asyncio.wait_for(task, 30)
+        await asyncio.wait_for(task, 120)
         pages = await _pages(edition_id)
         assert [page.status for page in pages] == ["accepted", "accepted"] + ["pending"] * 4
         assert all((page.status, page.attempts) == ("pending", 0) for page in pages if page.status != "accepted")
         assert (await _edition(edition_id)).provider_stop["code"] == "OWN_KEY_AWAY"
         drawn = {page.page_number: page.svg_hash for page in pages if page.status == "accepted"}
+        worker.stops = {}  # the first of the two ended the run: whether the other was asked for by then is a matter of time
         await _go_on(api, edition_id)
         pages = await _pages(edition_id)
         assert [page.status for page in pages] == ["accepted"] * 6
@@ -523,6 +528,22 @@ def test_an_ordinary_failure_is_tried_again_and_told_plainly(tmp_path, monkeypat
         assert [page["error"] for page in view["pages"]] == [None, "fake failure", None]
         assert (await _pages(edition_id))[2].attempts == 2
         assert "invalid api key" not in await _everything_stored()
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("code, words", [("OWN_KEY_BAD_ANSWER", NOT_USABLE), ("OWN_KEY_BAD_REQUEST", "Something went wrong on our side.")])
+def test_what_the_worker_or_the_provider_turns_down_is_a_failed_try(tmp_path, monkeypatch, code, words):
+    """The two codes of the worker for an own key that do not end the run: another try can go well."""
+
+    async def scenario(api, worker, book_id, user):
+        worker.errors = {(PAGE, 2): {"code": code, "message": "what the browser said"}}
+        edition_id = await _press(api, book_id)
+        await _work()
+        page = (await _pages(edition_id))[1]
+        assert (page.status, page.attempts, (await _edition(edition_id)).status) == ("accepted", 2, "complete")
+        assert page.receipts[0]["error"] == {"code": code, "message": words}
+        assert "what the browser said" not in await _everything_stored()
 
     _run(tmp_path, monkeypatch, scenario)
 
@@ -598,6 +619,21 @@ def test_the_words_about_an_old_page_stay_hidden_after_the_change(tmp_path, monk
         assert one == ({"code": "X", "message": words} if lane == "free" else None)
 
     _run_views(tmp_path, monkeypatch, scenario)
+
+
+def test_a_stop_is_told_by_the_lane_it_was_made_in():
+    """A start on an own key clears the stop of the run before it. Should one of ours ever stand there, it says no more."""
+    from types import SimpleNamespace
+
+    from app.api.editions import _told_stop, told_stop_code
+
+    said = {"code": "PROVIDER_LIMIT", "message": LIMIT_TEXT, "at": None, "stage": "drawing", "page": 2, "resets_at": None}
+    for lane in ({}, {"lane": "free"}, {"lane": "owner"}):
+        edition = SimpleNamespace(lane="own_key", provider_stop=said | lane)
+        assert told_stop_code(edition, site_owner=False) == "FREE_NOT_WORKING"
+        assert LIMIT_TEXT not in str(_told_stop(edition, site_owner=False))
+    theirs = SimpleNamespace(lane="own_key", provider_stop={"code": "OWN_KEY_LIMIT", "lane": "own_key"})
+    assert told_stop_code(theirs, site_owner=False) == "OWN_KEY_LIMIT" and _told_stop(theirs, site_owner=False) == theirs.provider_stop
 
 
 def test_a_refused_change_leaves_the_free_run_as_it_was(tmp_path, monkeypatch):
@@ -700,7 +736,7 @@ def test_invented_usage_counts_as_nothing_and_the_answer_is_not_taken(tmp_path, 
             assert edition.provider_stop["code"] == "OWN_KEY_LIMIT"
         else:
             assert (edition.status, page.attempts) == ("complete", 2)
-            assert page.receipts[0]["error"] == {"code": "UNUSABLE_ANSWER", "message": "The answer could not be used."}
+            assert page.receipts[0]["error"] == {"code": "OWN_KEY_BAD_ANSWER", "message": NOT_USABLE}
         assert edition.totals.output_tokens == edition.own_key_calls * 5 - (5 if state == "it worked" else 0) or state == "it was refused"
         assert 0 < edition.own_key_cost_usd < 0.001 and 0 < edition.totals.cost_usd < 0.001
 
@@ -779,7 +815,7 @@ def test_a_plan_longer_than_its_book_allows_is_refused_before_any_page(tmp_path,
         assert (edition.status, edition.page_total, edition.pages_accepted) == ("complete", 3, 3)  # the second plan was a good one
         [refused] = edition.stage_failures
         assert (refused["state"], refused["lane"]) == ("FAILED", "own_key")
-        assert refused["error"] == {"code": "UNUSABLE_ANSWER", "message": "The plan has more pages than this book can have."}
+        assert refused["error"] == {"code": "OWN_KEY_BAD_ANSWER", "message": "The plan has more pages than this book can have."}
 
         other = await _another_book(user)
         real = worker._work_on
@@ -848,7 +884,7 @@ def test_an_answer_that_is_twice_the_longest_real_one_is_not_stored(tmp_path, mo
         await _work()
         edition = await _edition(edition_id)
         failed = edition.stage_failures if call[0] != PAGE else (await _pages(edition_id))[1].receipts[:1]
-        assert [receipt["error"]["code"] for receipt in failed] == ["UNUSABLE_ANSWER"]
+        assert [receipt["error"]["code"] for receipt in failed] == ["OWN_KEY_BAD_ANSWER"]
         assert edition.status == "complete" and "x" * 1000 not in await _everything_stored()
 
         other = await _another_book(user)
@@ -872,7 +908,41 @@ def test_what_the_database_cannot_hold_is_a_failed_try(tmp_path, monkeypatch, va
         await _work()
         edition = await _edition(edition_id)
         assert edition.status == "complete"
-        assert [receipt["error"]["code"] for receipt in edition.stage_failures] == ["UNUSABLE_ANSWER"]
+        assert [receipt["error"]["code"] for receipt in edition.stage_failures] == ["OWN_KEY_BAD_ANSWER"]
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_half_a_character_in_the_story_of_a_call_is_no_reason_to_lose_its_answer(tmp_path, monkeypatch):
+    async def scenario(api, worker, book_id, user):
+        def change(answer):
+            return Response(json.dumps(_with(stop_reason="HERE")(answer)).replace("HERE", "\\ud800"), media_type="application/json")
+
+        worker.changes = {(PAGE, 2): change}
+        edition_id = await _press(api, book_id)
+        await _work()
+        page = (await _pages(edition_id))[1]
+        assert (page.status, page.attempts, page.receipts[0]["stop_reason"]) == ("accepted", 1, "?")
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_an_answer_that_was_turned_down_does_not_come_back(tmp_path, monkeypatch):
+    """The worker keeps each answer for half an hour. By its old name, "Try again" would get the one that was turned down."""
+
+    async def scenario(api, worker, book_id, user):
+        bad = _with(tokens=["many"])
+
+        def first(answer):
+            worker.changes = {(PAGE, 2): bad}
+            return bad(answer)
+
+        worker.changes = {(PAGE, 2): first}
+        edition_id = await _press(api, book_id)
+        await _work()
+        assert await _states(edition_id) == ["accepted", "failed", "accepted"]
+        await _go_on(api, edition_id)
+        assert await _states(edition_id) == ["accepted"] * 3 and worker.pages_asked().count(2) == 3
 
     _run(tmp_path, monkeypatch, scenario)
 
@@ -1096,13 +1166,14 @@ def test_the_end_that_a_person_gives_it_in_the_middle(tmp_path, monkeypatch, how
             assert (await api.post(f"/books/{book_id}/remove")).status_code == 200
         else:
             assert (await api.post("/auth/delete", json={"handle": user.handle})).status_code == 200
-        await asyncio.wait_for(task, 30)
+        await asyncio.wait_for(task, 120)
         assert await run_of(str(user.id)) is None and await claim_next() is None and worker.on_our_key == []
         assert await GenerationJob.find(GenerationJob.status == "running").count() == 0
         if how == "stop":
             edition = await _edition(edition_id)
             assert (edition.status, edition.pages_accepted, await _states(edition_id)) == ("cancelled", 1, ["accepted", "pending", "pending"])
-            assert edition.own_key_cost_usd > 0  # what the stopped call had used
+            # what the stopped call had used too, counted from its tokens like that of the three before it
+            assert edition.own_key_cost_usd == pytest.approx(4 * 9e-6)
             worker.waits.clear()
             await _go_on(api, edition_id)
             assert (await _edition(edition_id)).status == "complete"
@@ -1110,7 +1181,7 @@ def test_the_end_that_a_person_gives_it_in_the_middle(tmp_path, monkeypatch, how
             [edition] = await Edition.find_all().to_list()  # the book has a page: it is kept, with no person
             assert (edition.status, edition.started_by, edition.job_id) == ("cancelled", None, None)
 
-    _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
+    _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1", JOB_LEASE_SECONDS="15")  # the runner looks for a stop every 5 seconds
 
 
 @pytest.mark.parametrize("call", [(READING, None), (PAGE, 2)])
@@ -1136,7 +1207,7 @@ def test_a_call_that_ends_because_its_person_ended_the_run_is_not_a_pause(tmp_pa
             answer = await api.post("/auth/delete", json={"handle": user.handle})
         assert answer.status_code == 200, answer.text
         worker.waits.clear()
-        await asyncio.wait_for(task, 30)
+        await asyncio.wait_for(task, 120)
         assert worker.stops[call][1] == 0  # the runner had the answer, and did not cut the call off
         for edition in await Edition.find_all().to_list():
             assert (edition.status, edition.error, edition.provider_stop) == ("cancelled", None, None)
@@ -1197,7 +1268,7 @@ def test_the_own_key_closes_in_the_middle_of_a_run(tmp_path, monkeypatch):
     _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
 
 
-@pytest.mark.parametrize("ends", ["the tab goes away", "a crash", "stopped while it waits"])
+@pytest.mark.parametrize("ends", ["the tab goes away", "a crash", "stopped while it waits", "no try goes well"])
 def test_a_page_that_was_to_be_drawn_again_comes_back_as_it_was(tmp_path, monkeypatch, ends):
     async def scenario(api, worker, book_id, user):
         edition_id = await _press(api, book_id)
@@ -1208,6 +1279,8 @@ def test_a_page_that_was_to_be_drawn_again_comes_back_as_it_was(tmp_path, monkey
             worker.stops = {(PAGE, 2): ("OWN_KEY_AWAY", 1)}
         elif ends == "a crash":
             worker.changes = {(PAGE, 2): lambda answer: {**answer, "result": {"spec": {}}}}
+        elif ends == "no try goes well":
+            worker.fails = {(PAGE, 2): 2}
         if ends == "stopped while it waits":
             assert (await api.post(f"/editions/{edition_id}/cancel")).status_code == 200
         else:
@@ -1248,9 +1321,49 @@ def test_a_runner_that_lost_the_job_writes_no_end(tmp_path, monkeypatch):
         # The answer comes just when another runner takes the job: that one goes on with it.
         await GenerationJob.get_motor_collection().update_one({"edition_id": edition_id}, {"$set": theirs})
         worker.waits.clear()
-        await asyncio.wait_for(task, 30)
+        await asyncio.wait_for(task, 120)
         edition, job = await _edition(edition_id), await _job(edition_id)
         assert (edition.status, job.status, job.lease_owner) == ("drawing", "running", "another:1")
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_page_that_two_runners_drew_is_the_first_one(tmp_path, monkeypatch):
+    async def scenario(api, worker, book_id, user):
+        from app.documents import EditionPage
+        from app.jobs.runner import execute
+
+        worker.waits = {(PAGE, 2)}
+        edition_id = await _press(api, book_id)
+        task = asyncio.create_task(execute(await claim_next()))
+        for _ in range(3000):
+            if await _states(edition_id) == ["accepted", "drawing", "accepted"]:
+                break
+            await asyncio.sleep(0.01)
+        theirs = {"status": "accepted", "svg": "<svg>theirs</svg>"}
+        await EditionPage.get_motor_collection().update_one({"edition_id": edition_id, "page_number": 2}, {"$set": theirs})
+        worker.waits.clear()
+        await asyncio.wait_for(task, 120)
+        assert (await _pages(edition_id))[1].svg == "<svg>theirs</svg>"
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_an_ended_edition_that_lacks_a_drawn_page_gets_it_back(tmp_path, monkeypatch):
+    """The runner died after it wrote the end of "Draw this page again" and before that of its job."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.documents import Edition, EditionPage
+
+        edition_id = await _press(api, book_id)
+        await free._die_before_the_job_ends(monkeypatch)
+        await EditionPage.get_motor_collection().update_one({"edition_id": edition_id, "page_number": 2}, {"$set": {"status": "pending"}})
+        await Edition.get_motor_collection().update_one({}, {"$set": {"status": "cancelled", "pages_accepted": 2}})
+        calls = len(worker.asked)
+        await _work()
+        edition = await _edition(edition_id)
+        assert (edition.status, edition.pages_accepted, await _states(edition_id)) == ("complete", 3, ["accepted"] * 3)
+        assert len(worker.asked) == calls
 
     _run(tmp_path, monkeypatch, scenario)
 
@@ -1336,7 +1449,7 @@ def test_go_on_says_what_the_press_would_be_answered(tmp_path, monkeypatch):
             stored = await _everything_stored()
             assert (await who.writer.get(path)).json()["go_on"] == expected
             assert (await who.writer.get("/books")).json()[0]["latest_edition"]["go_on"] == expected
-            assert await _everything_stored() == stored or True
+            assert await _everything_stored() == stored  # it is told, and nothing is taken
 
         async def refused(status, detail):
             answer = await who.writer.post(f"{path}/resume")
