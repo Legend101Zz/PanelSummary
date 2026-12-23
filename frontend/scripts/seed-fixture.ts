@@ -833,6 +833,8 @@ function main() {
           understanding_id: understandingId2,
           plan_id: planId2,
           ...lane,
+          // what the job runner notes of every run now: the page says how long it took, and when page 1 was ready
+          ...(whose ? { active_seconds: 21 * 60, timings: { generate_started_at: minutes(22), drawing_started_at: minutes(19), first_page_at: minutes(17), page_1_at: minutes(17) } } : {}),
           ...(stop ? { status: "failed", error: stop.error, coverage: {}, pages_failed: 0, finished_at: minutes(1), provider_stop: stop.provider_stop } : {}),
         },
         artifacts: artifacts.map((a) => ({ ...structuredClone(a), _id: a.kind === "plan" ? planId2 : understandingId2, edition_id: editionId })),
