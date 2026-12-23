@@ -727,7 +727,8 @@ The last line matters: until its restart the API still has `MAKING=open`, and pe
 
 The release before knows no free pages and no daily limit. **Its runner would draw every free manga that waits or was at work, with no limit
 on the money.** It also shows everybody the titles that were made from file names (they can hold a person's name), and it does not know the books that are kept when a person removes them or deletes
-the account: it may delete a PDF file that such a book still needs. It knows no hidden manga either, and would show them to everybody.
+the account: it may delete a PDF file that such a book still needs. It knows no hidden manga either, and would show them to everybody, and so it would
+the public books of members whose first page is not drawn: the site has told their makers that nobody else sees them yet.
 So keep this order:
 
 1. **Close making** (the full stop, above).
@@ -747,13 +748,15 @@ So keep this order:
    db.generation_jobs.countDocuments({ lane: { $in: ["free", "own_key"] }, status: { $in: ["queued", "running"] } })
    ```
 
-6. Still before the old release starts: make the public books private whose title was made from a file name, and those that the owner has hidden.
+6. Still before the old release starts: make the public books private whose title was made from a file name, those that the owner has hidden, and
+   those of the members whose first page was never drawn.
    First note which ones are hidden: copy the output of the first line into a file in the `<backup folder>`. In mongosh:
 
    ```js
    db.library_books.find({ hidden_at: { $ne: null } }, { title: 1, visibility: 1, hidden_at: 1 }).toArray()
-   db.library_books.updateMany({ $or: [{ title_from_file: true }, { hidden_at: { $ne: null } }], visibility: { $ne: "private" } }, [{ $set: { visibility: "private", hidden_for_going_back: "$$NOW" } }])
-   db.library_books.countDocuments({ $or: [{ title_from_file: true }, { hidden_at: { $ne: null } }], visibility: { $ne: "private" } })
+   const owners = db.users.find({ role: "owner" }).toArray().map(u => String(u._id))
+   db.library_books.updateMany({ $or: [{ title_from_file: true }, { hidden_at: { $ne: null } }, { feed_at: null, owner_id: { $nin: owners } }], visibility: { $ne: "private" } }, [{ $set: { visibility: "private", hidden_for_going_back: "$$NOW" } }])
+   db.library_books.countDocuments({ $or: [{ title_from_file: true }, { hidden_at: { $ne: null } }, { feed_at: null, owner_id: { $nin: owners } }], visibility: { $ne: "private" } })
    ```
 
    The last line must say `0`. **What this cannot do:** the maker of a hidden manga can make it public again in the release before, or remove it and
@@ -763,8 +766,8 @@ So keep this order:
    The settings, the proxy and the service lines of steps 2, 3 and 7 may stay.
 8. Check `/api/health`, the public shelf (none of the books of item 6 is on it), and one manga.
 
-Public books whose first page was never drawn are on the public shelf again, as they were before step 8. The feed, the saves and the reports are
-gone from the screens. They stay in the database.
+The owner's own public books whose first page was never drawn are on the public shelf again, as they were before step 8. The feed, the saves and the
+reports are gone from the screens. They stay in the database.
 
 The new indexes stay in the database. In the release before, one press then fails with an error (500): the owner's "Resume drawing", while another
 manga of the same book waits or is being drawn. Nothing is lost: wait until that one is done, or stop it.
