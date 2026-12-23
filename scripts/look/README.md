@@ -379,9 +379,11 @@ LOOK_URL=http://localhost:3150 LOOK_API=http://localhost:8150 node scripts/look/
 `LOOK_API` must be exactly the `NEXT_PUBLIC_API_URL` of the build. Run it a second time with a build for `/api`: there the API has the page's own address, as
 on the live site. Run it after every change to the policy, the middleware, `next.config.ts` or the root layout, and after every update of Next.
 
-- `headers`: a page has its two policies in one header and a new nonce that stands on all its scripts, a file of the site the one that runs nothing.
+- `headers`: a page has its two policies in one header and a new nonce that stands on all its scripts, a file of the site the one that runs nothing. `/` is
+  no page: it answers 307 to the feed, or with a session cookie to the shelf, with no body and nothing of the cookie.
 - `pages`, `moves`: every page and the moves between them, light and dark, wide and phone, with no violation; React started; `fetch` is the browser's own
-  and no script wraps it; no service worker.
+  and no script wraps it; no service worker; no other host is asked. In the feed a page is turned and a manga saved, and in Settings a made-up model key is
+  tested: it goes to the pair's address, once, and nowhere else.
 - `strangers`: what a hole in a page would let in (a script tag, an `onerror`, a frame, a form, ...) is blocked. Each case is shown twice: without the policy
   it must work, else the check proves nothing. The list `OPEN` in the script names what this policy lets through, and the check fails when that changes.
   A call to the pair's own address at MiniMax gets through, one to any other address there does not.
