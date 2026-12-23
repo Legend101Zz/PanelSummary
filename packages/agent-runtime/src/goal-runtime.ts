@@ -557,7 +557,7 @@ export async function runGoal(request: GoalRunRequest): Promise<GoalRunResult> {
   const stillOpen = () => accepted === undefined && !limitHit && !timedOut && !request.signal?.aborted;
 
   try {
-    if (relay) request.signal?.throwIfAborted(); // stopped while its thread was loading
+    if (relay) request.signal?.throwIfAborted(); // stopped while its process was loading
     try {
       await session.prompt(request.userPrompt, { expandPromptTemplates: false, source: "rpc" });
       await session.waitForIdle();

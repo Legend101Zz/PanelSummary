@@ -26,7 +26,7 @@ export interface Reply {
   type?: string;
   headers?: Record<string, string>;
   /** An answer in one piece, or in several, as they come. */
-  text: string | AsyncIterable<string>;
+  text: string | AsyncIterable<string | Buffer>;
 }
 export type Answer = (got: Got, all: Got[]) => Reply;
 
