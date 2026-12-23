@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { inspect } from "node:util";
 
-import { forms, search } from "./scan.mjs";
+import { forms, search, searchSignatures } from "./scan.mjs";
 
 const folder = mkdtempSync(path.join(tmpdir(), "own-key-scan-"));
 after(() => rmSync(folder, { recursive: true }));
@@ -168,4 +168,15 @@ test("forms() gives each way of writing the key once", () => {
       assert.ok(all.some((bytes) => written.includes(bytes.toString("latin1"))), `${form} after ${before.length} bytes`);
     }
   }
+});
+
+test("the signature of a ticket is found, whole, cut in two or inside another text, and no other hex text is", () => {
+  const ticket = randomBytes(32).toString("hex");
+  const parts = [ticket.slice(0, 32), ticket.slice(32)];
+  for (const text of [ticket, `relay-v1%7Cabc%7C${ticket}"`, ticket.slice(10, 26), `${parts[0]}\n${parts[1]}`]) {
+    const file = fileWith({ text, at: 300_000 });
+    const hits = searchSignatures([file], [randomBytes(32).toString("hex"), ticket]);
+    assert.ok(hits.length >= 1 && hits[0].at >= 300_000 && hits[0].at < 300_020, text);
+  }
+  assert.deepEqual(searchSignatures([fileWith({ text: randomBytes(100_000).toString("hex"), at: 0 }), fileWith({ text: ticket.slice(0, 15), at: 9 })], [ticket]), []);
 });

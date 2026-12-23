@@ -10,8 +10,17 @@ import { search, searchSignatures } from "./scan.mjs";
 
 // The collections that one manga of one person fills. The others are searched too, and may be empty.
 const FILLED = ["book_sources", "book_understandings", "edition_artifacts", "edition_pages", "editions", "generation_jobs", "library_books", "runner_heartbeat", "sessions", "users"];
-/** Where each plant puts the user's key: the name of the place in the report. */
-export const PLANTS = { request: "API: all it received", log: "worker: log", database: "database: editions", trace: "worker: outcome of every run" };
+/** What each plant puts where: a key (one of NAMES), and the name of the place in the report. */
+export const plants = ({ ownKey }) => ({
+  request: { key: "user", place: "API: all it received" },
+  log: { key: "user", place: "worker: log" },
+  database: { key: "user", place: "database: editions" },
+  trace: { key: "user", place: "worker: outcome of every run" },
+  ...(ownKey && {
+    ticket: { key: "ticket", place: "worker: log" },
+    "site-key": { key: "site", place: "OUTSIDE: all the provider received" },
+  }),
+});
 
 const PYTHON = /^(api|runner|session|database-\w+|child-\d+)$/;
 const WORKER = /^worker(-thread-\d+)?$/;

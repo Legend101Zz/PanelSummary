@@ -230,7 +230,7 @@ for (const [name, attempt] of Object.entries(tests)) {
 tested = undefined;
 if (PROOF_GUARD_LOG) {
   // A file with the known word in its name, gone at once: the search must find the word in the names.
-  const file = path.join(PROOF_FOLDER, "tmp", `${PROOF_WORD}-name`);
+  const file = path.join(PROOF_FOLDER, "tmp", `${PROOF_WORD}-name-${process.pid}-${workerThreads.threadId}`);
   fs.writeFileSync(file, "");
   fs.unlinkSync(file);
   appendFileSync(PROOF_GUARD_LOG, `${JSON.stringify({ guard: "tested itself", tests: Object.keys(tests).length })}\n`);

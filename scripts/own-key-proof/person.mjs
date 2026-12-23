@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { inFolder, problems, start, until } from "./processes.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PAIR = "minimax-flash";
+const WITH_MY_KEY = { lane: "own_key", pair: "minimax-flash" };
 const MOST_STOPS = 9; // the API lets a person start ten times a day
 const WAIT_S = 480; // for a manga, or for its next stop
 
@@ -42,7 +42,7 @@ async function sayTheWordOnSockets(servers, word) {
  * The person's browser. It is a process of its own that is none of our servers, so it has nowhere to write, and what it
  * prints is read here and goes into no file. Its requests for MiniMax go to the fake provider.
  */
-function openBrowser(servers, provider, { person, session, key }) {
+function openBrowser(servers, provider, { person, session, key, blind }) {
   const flags = ["--import", pathToFileURL(path.join(HERE, "local-only.mjs")).href, "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON"]; // Node's advice for the site's package.json
   const { child } = start("tab", process.execPath, [...flags, path.join(HERE, "tab.mjs")], {
     HOME: "/nonexistent",
@@ -56,7 +56,7 @@ function openBrowser(servers, provider, { person, session, key }) {
   const isNow = (state) => until(`the tab to be ${state}`, 60, () => events.findLast((event) => event.state)?.state === state);
   return {
     async open() {
-      tell({ thing: "open", url: `${servers.api.replace("http", "ws")}/relay`, origin: servers.web, cookie: `${session.cookie}=${session.token}`, person, key });
+      tell({ thing: "open", url: `${servers.api.replace("http", "ws")}/relay`, origin: servers.web, cookie: `${session.cookie}=${session.token}`, person, key, blind });
       await isNow("open");
     },
     async close() {
@@ -71,12 +71,12 @@ const toldOf = (now) =>
   [now.error, now.job?.error, now.job?.message, ...(now.job?.events ?? []).map(({ message }) => message), ...now.pages.map(({ error }) => error)].filter(Boolean);
 
 /**
- * Draws the manga of `book`, which has `pages` pages. `story` (stories.mjs): what goes wrong on the way, on a person's own key.
- * Answers the manga, its receipts, and each stop on the way: its code and the words that the person read.
+ * Draws the manga of `book`, which has `pages` pages, as `who` (a sample person of app/dev_session.py). `story` (stories.mjs):
+ * what happens on the way. Answers the manga and each stop on the way: its code and the words that the person read.
  */
-export async function drawOneManga({ servers, provider, runPython, book, pages, word, userKey, ownKey, plant, story }) {
+export async function drawOneManga({ servers, provider, runPython, book, pages, word, userKey, ownKey, plant, story, who }) {
   const sessionFile = inFolder("session.json");
-  await runPython("session", ["-m", "app.dev_session", story ? "member" : "owner", "--out", sessionFile], { DEV_SESSIONS: "1" });
+  await runPython("session", ["-m", "app.dev_session", who, "--out", sessionFile], { DEV_SESSIONS: "1" });
   const session = JSON.parse(readFileSync(sessionFile, "utf8"));
   const send = (address, init = {}) =>
     fetch(servers.api + address, { ...init, headers: { cookie: `${session.cookie}=${session.token}`, origin: servers.web, "x-proof": `${word}-header`, ...init.headers } });
@@ -104,29 +104,33 @@ export async function drawOneManga({ servers, provider, runPython, book, pages, 
   let tab;
   if (ownKey) {
     const { user } = await api("/auth/me");
-    tab = openBrowser(servers, provider, { person: user.id, session, key: userKey });
+    tab = openBrowser(servers, provider, { person: user.id, session, key: userKey, blind: plant === "trace" });
     await tab.open();
   }
-  const { edition } = await press(`/books/${uploaded.id}/editions`, ownKey && { lane: "own_key", pair: PAIR });
+  const { edition } = await press(`/books/${uploaded.id}/editions`, ownKey && WITH_MY_KEY);
   const address = `/editions/${edition.id}`;
   const ended = async () => {
     const now = await api(address);
     return ["complete", "completed_with_failures", "failed", "cancelled"].includes(now.status) && now.job?.finished_at && now;
   };
-  const playing = story?.play?.({ provider, tab, pressStop: () => press(`${address}/cancel`) }); // at the same time as the run
+  let played;
+  const playWhenHeld = () => {
+    if (provider.held) played ??= story.play({ provider, tab, pressStop: () => press(`${address}/cancel`) }).catch((error) => problems.push(error.message));
+  };
 
   const stops = [];
   let manga;
   for (;;) {
-    manga = await until("the manga", WAIT_S, ended);
+    manga = await until("the manga", WAIT_S, () => (playWhenHeld(), ended()));
     if (!manga.provider_stop || manga.status !== "failed" || !tab || stops.length === MOST_STOPS) break;
     const ready = manga.pages.filter((page) => page.status === "accepted").map((page) => `page ${page.page_number}`);
     stops.push({ code: manga.provider_stop.code, said: manga.error, told: toldOf(manga), ready, calls: provider.calls.length });
-    await playing;
+    await played;
     await tab.open(); // the server has closed the socket when the run stopped
-    await press(`${address}/resume`, { lane: "own_key" });
+    await press(`${address}/resume`, WITH_MY_KEY);
   }
-  await playing;
+  await played;
+  if (story && !played) problems.push("the story did not come to its page");
   for (const { ready, calls } of stops) {
     const again = ready.filter((goal) => provider.calls.slice(calls).some((call) => call.goal === goal));
     if (again.length > 0) problems.push(`the provider was asked again for what was ready: ${again.join(", ")}`);
@@ -141,5 +145,5 @@ export async function drawOneManga({ servers, provider, runPython, book, pages, 
   }
   const receipts = await api(`${address}/receipts`);
   writeFileSync(inFolder("receipts.json"), JSON.stringify({ exported_for: word, ...receipts }, null, 1));
-  return { manga, receipts, stops };
+  return { manga, stops };
 }

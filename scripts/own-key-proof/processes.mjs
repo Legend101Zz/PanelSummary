@@ -136,13 +136,13 @@ function signalGroup(pid, signal) {
   }
 }
 
-/** Other runs of this script that are at work (--plant all), each with the promise of its end. */
-export const plantRuns = new Map();
+/** Other runs of this script that are at work (`--plant all`), each with the promise of its end. */
+export const otherRuns = new Map();
 export let interrupted = false;
 export async function interrupt(why) {
   interrupted = true;
-  for (const run of plantRuns.keys()) run.kill("SIGTERM"); // each clears up its own
-  await Promise.all(plantRuns.values());
+  for (const run of otherRuns.keys()) run.kill("SIGTERM"); // each clears up its own
+  await Promise.all(otherRuns.values());
   await clearUp().catch((error) => console.log(`PROBLEM: ${error.message}`));
   console.log(`Stopped by ${why}.\nFAIL`);
   process.exit(1);

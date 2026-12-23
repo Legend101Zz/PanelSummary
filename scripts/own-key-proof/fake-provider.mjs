@@ -69,14 +69,13 @@ export function once(goal, change) {
  * `held: true`, which sends one half of the frames and then nothing more.
  *
  * `calls` has one entry for each request: its path, its status, the key it carried, its goal, a hash of what was asked (without
- * `word`, which is another in each run), and whether the connection is `over`. `held` is there when a held call has its half.
+ * `word`, which is another in each run), and whether the connection is `over`. `held` is the held call, once it has its half.
  */
 export async function startProvider({ replay, record, word, trouble = () => undefined }) {
   const saved = (file) => JSON.parse(readFileSync(path.join(replay, file), "utf8"));
   const file = openSync(record, "a", 0o600);
   const calls = [];
-  let isHeld;
-  const held = new Promise((done) => (isHeld = done));
+  let theHeldOne;
   const server = createServer(async (request, response) => {
     const call = { path: request.url, status: 0, key: request.headers["x-api-key"] ?? request.headers.authorization?.replace(/^Bearer /, ""), over: false };
     calls.push(call);
@@ -85,7 +84,7 @@ export async function startProvider({ replay, record, word, trouble = () => unde
       call.status = status;
       response.writeHead(status, reason, headers);
       if (!held) return response.end(content);
-      response.write(frames.slice(0, frames.length / 2).map(written).join(""), () => isHeld(call));
+      response.write(frames.slice(0, frames.length / 2).map(written).join(""), () => (theHeldOne = call));
     };
     try {
       const parts = [];
@@ -108,7 +107,9 @@ export async function startProvider({ replay, record, word, trouble = () => unde
   return {
     port: server.address().port,
     calls,
-    held,
+    get held() {
+      return theHeldOne;
+    },
     close: () =>
       new Promise((closed) => {
         server.close(() => (closeSync(file), closed()));

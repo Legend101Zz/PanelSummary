@@ -19,10 +19,12 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { once, refusal, startProvider } from "./fake-provider.mjs";
+import { framesOf, refusal, startProvider } from "./fake-provider.mjs";
 import { drawOneManga, WAYS } from "./person.mjs";
-import { clearUp, freePorts, inFolder, interrupt, interrupted, openFolder, plantRuns, problems, runTool, setLastTask, start, stop, until } from "./processes.mjs";
-import { look, NAMES, places, PLANTS, printHits, printTable, readGuards } from "./report.mjs";
+import { clearUp, freePorts, inFolder, interrupt, interrupted, openFolder, otherRuns, problems, runTool, setLastTask, start, stop, until } from "./processes.mjs";
+import { look, NAMES, places, plants, printHits, printTable, readGuards } from "./report.mjs";
+import { areTheSame, whatIsLeft } from "./same.mjs";
+import { stopAt, STORIES } from "./stories.mjs";
 import { recordWire } from "./wire.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -31,12 +33,16 @@ const REPLAY = path.join(ROOT, "scripts/fixtures/replays/happy-prince-two-tales"
 const BOOK = path.join(ROOT, "scripts/acceptance/books/happy-prince-two-tales.pdf");
 const PAGES = JSON.parse(readFileSync(path.join(REPLAY, "plan.json"), "utf8")).pages.length;
 const TIME_LIMIT_S = 540; // on a busy machine a run has taken 231 s
+const PLANT_ENDS_AT = "page 6"; // a planted key is found in a part of a manga too
 const CAUGHT = "The planted key was found where it was put";
 
 const { values: options } = parseArgs({
   options: {
     mode: { type: "string", default: "direct" },
+    "pages-at-once": { type: "string" },
     plant: { type: "string" },
+    story: { type: "string" },
+    "provider-echoes": { type: "boolean", default: false },
     "mongo-url": { type: "string" },
     python: { type: "string", default: path.join(ROOT, "backend/.venv/bin/python") },
     keep: { type: "boolean", default: false },
@@ -50,6 +56,8 @@ const word = randomText(18); // the harmless word that must be found everywhere
 const siteKey = randomText(36);
 const userKey = randomText(36);
 const ownKey = options.mode === "own-key";
+const PLANTS = plants({ ownKey });
+if (options["provider-echoes"]) options.story = "echoes"; // its short name
 const started = Date.now();
 
 // ---------------------------------------------------------------- the servers
@@ -95,7 +103,8 @@ function findProgram(name) {
   return found;
 }
 
-async function startServers(provider) {
+/** `open`: every signed-in person may make manga, and draw with a key of their own. Else the site owner only. */
+async function startServers(provider, { open, pagesAtOnce }) {
   const [mongoPort, workerPort, apiPort] = await freePorts(3);
   await startDatabase(mongoPort);
   const token = randomBytes(32).toString("hex"); // between our servers
@@ -120,7 +129,7 @@ async function startServers(provider) {
   // The API and the runner do not talk to the worker itself, but to the recorder of the wire.
   wire = await recordWire({ to: workerPort, asked: inFolder("wire-asked.txt"), answered: inFolder("wire-answered.txt") });
   servers.wire = `http://127.0.0.1:${wire.port}`;
-  const backend = { AGENT_WORKER_URL: servers.wire, AGENT_WORKER_TOKEN: token, STORAGE_DIR: inFolder("storage"), CORS_ORIGINS: servers.web, MAKING: "owner", OWN_KEY: ownKey ? "owner" : "off" };
+  const backend = { AGENT_WORKER_URL: servers.wire, AGENT_WORKER_TOKEN: token, STORAGE_DIR: inFolder("storage"), CORS_ORIGINS: servers.web, MAKING: open ? "open" : "owner", OWN_KEY: !ownKey ? "off" : open ? "open" : "owner" };
   start("api", options.python, ["-m", "app.serve", "recording_app:app", "--host", "127.0.0.1", "--port", String(apiPort)], {
     ...pythonEnvironment("api", [wire.port]),
     ...backend,
@@ -135,6 +144,7 @@ async function startServers(provider) {
     ...pythonEnvironment("runner", [wire.port]),
     ...backend,
     PROOF_DB_COMMANDS: inFolder("commands-runner.json"),
+    ...(pagesAtOnce && { PAGE_CONCURRENCY: String(pagesAtOnce) }),
   });
   return servers;
 }
@@ -160,8 +170,15 @@ async function readOutcomes(servers) {
   // A run without a book: the worker refuses it before any call and keeps it like the others, with the word in its id.
   // It goes the runner's way, so the word is on the wire too.
   await worker("runs", { method: "POST", body: JSON.stringify({ run_id: word, goal_type: "MANGA_PAGE", input: {} }) }, servers.wire);
-  if (options.plant === "log") await worker(`runs/${userKey}`); // its address goes into the log line of the request
   const ids = new Set(Array.from(onTheWire.matchAll(/"run_id": ?"([^"]+)"/g), (match) => match[1])).add(word);
+  if (options.plant === "log") await worker(`runs/${userKey}`); // its address goes into the log line of the request
+  if (options.plant === "ticket") await worker(`runs/${encodeURIComponent(/relay-v1\|[^"]+/.exec(onTheWire)[0])}`);
+  if (options.plant === "site-key") {
+    // The first goal once more, as if the runner had forgotten that it is on a person's own key.
+    const { relay: _none, ...goal } = JSON.parse(Buffer.from(/ \/internal\/v2\/relay-runs [^]*?\r\n\r\n([^]*?)(\n>>> |$)/.exec(onTheWire)[1], "latin1"));
+    await worker("runs", { method: "POST", body: JSON.stringify({ ...goal, run_id: `${word}-again` }) }, servers.wire);
+    ids.add(`${word}-again`);
+  }
   const outcomes = [];
   for (const id of ids) outcomes.push(await worker(`runs/${id}`));
   writeFileSync(inFolder("outcomes.json"), outcomes.map((outcome) => `${JSON.stringify(outcome)}\n`).join(""));
@@ -178,27 +195,30 @@ function ticketsOnTheWire() {
   return signatures;
 }
 
-async function prove() {
+async function prove(story) {
   openFolder(word, { keep: options.keep });
-  const plantedInAnError = once("page 5", () => refusal(400, "invalid_request_error", `invalid request: ${userKey} cannot be used here`));
-  const provider = await startProvider({ replay: REPLAY, record: inFolder("provider-received.txt"), word, trouble: options.plant === "trace" ? plantedInAnError : undefined });
-  const servers = await startServers(provider);
-  const { manga } = await drawOneManga({ servers, provider, runPython, book: BOOK, pages: PAGES, word, userKey, ownKey, plant: options.plant });
+  const provider = await startProvider({ replay: REPLAY, record: inFolder("provider-received.txt"), word, trouble: story?.trouble });
+  const servers = await startServers(provider, { open: Boolean(options.story), pagesAtOnce: options["pages-at-once"] ?? story?.pagesAtOnce });
+  const who = options.story ? "member" : "owner";
+  const { manga, stops } = await drawOneManga({ servers, provider, runPython, book: BOOK, pages: PAGES, word, userKey, ownKey, plant: options.plant, story, who });
   await readOutcomes(servers);
   await stop("tab");
   await stop("runner", "worker", "api");
   await provider.close();
   await wire.close();
-  const plant = options.plant === "database" ? [`--plant=${userKey}`] : [];
-  const dumped = await runPython("database-dump", [path.join(HERE, "database.py"), "dump", "--url", mongo.url, "--db", mongo.db, "--out", inFolder("dump"), "--word", word, ...plant]);
+  const inTheDatabase = options.plant === "database" ? [`--plant=${userKey}`] : [];
+  const dumped = await runPython("database-dump", [path.join(HERE, "database.py"), "dump", "--url", mongo.url, "--db", mongo.db, "--out", inFolder("dump"), "--word", word, ...inTheDatabase]);
   const rowsInDatabase = JSON.parse(dumped.split("\n").at(-1));
   await stop("mongo");
 
   const recording = readFileSync(inFolder("api-received.txt"));
   for (const way of WAYS) if (!recording.includes(`${word}-${way}`)) problems.push(`the recording of the API has no ${way}`);
-  const rightKey = ownKey ? userKey : siteKey;
-  const strangers = provider.calls.filter((call) => call.key !== rightKey).length;
-  if (strangers) problems.push(`${strangers} calls came to the provider without the ${ownKey ? NAMES.user : NAMES.site}`);
+  const strangers = provider.calls.filter(({ key }) => ![userKey, siteKey].includes(key)).length; // which of the two it may have is in places()
+  if (strangers) problems.push(`${strangers} calls came to the provider without a key of this run`);
+  const asTold = stops.map(({ code, said }) => [code, said]);
+  if (JSON.stringify(asTold) !== JSON.stringify(story?.stops ?? [])) problems.push("the run did not stop where it should, or with other words");
+  const amiss = story?.check?.();
+  if (amiss) problems.push(amiss);
   const { pdfProcesses, threads, known } = readGuards({ ownKey });
 
   const texts = { word, user: userKey, site: siteKey, ...(ownKey && { ticket: ticketsOnTheWire() }) };
@@ -206,52 +226,77 @@ async function prove() {
   printTable(results);
   printHits(results);
   console.log(`\nThe manga: ${manga.status}, ${manga.pages_accepted} of ${PAGES} pages, ${provider.calls.length} calls to the fake provider.`);
+  for (const [code, said] of asTold) console.log(`It stopped on the way with ${code}. The person read: ${said}`);
   console.log(`The guards in the API, the runner, the worker, ${threads} threads of it and ${pdfProcesses} PDF processes noted these known things, and what is a PROBLEM below:`);
   for (const line of known) console.log(`  ${line}`);
   for (const problem of problems) console.log(`PROBLEM: ${problem}`);
 
   const wrong = results.filter((result) => result.wrong.length > 0);
   if (options.plant) {
-    const there = results.find((result) => result.name === PLANTS[options.plant])?.hits.user.length > 0;
-    const onlyThePlant = problems.length === 0 && wrong.every((result) => result.wrong.join() === NAMES.user);
-    if (there && onlyThePlant) console.log(`${CAUGHT} (${PLANTS[options.plant]}), and nothing else is wrong.`);
+    const { key, place } = PLANTS[options.plant];
+    const there = results.find((result) => result.name === place)?.hits[key].length > 0;
+    const onlyThePlant = problems.length === 0 && wrong.every((result) => result.wrong.join() === NAMES[key]);
+    if (there && onlyThePlant) console.log(`${CAUGHT} (${place}), and nothing else is wrong.`);
     else console.log(there ? "The planted key was found, but something else is wrong too." : "The planted key was NOT found where it was put.");
   }
+  process.send?.(whatIsLeft({ word, calls: provider.calls })); // to `--mode both`
   return wrong.length === 0 && problems.length === 0;
 }
 
-/** The four plants, two at a time, each a run of its own that must fail, and only for its plant. */
-async function proveThatItCanFail() {
-  const args = process.argv.slice(1).filter((arg) => !/^(--plant(=.*)?|all)$/.test(arg));
-  const waiting = Object.keys(PLANTS);
-  const missed = [];
+/**
+ * The plant `trace`: the provider repeats the key, and the worker keeps it. On the site's key in an error. On a person's own key in
+ * a page, and the tab is one that does not see it (tab.mjs, `blind`).
+ */
+const repeatsTheKey = ({ goal }) => {
+  if (goal !== "page 2") return undefined;
+  if (!ownKey) return () => refusal(400, "invalid_request_error", `invalid request: ${userKey} cannot be used here`);
+  const inThePage = (next) => ({ ...next, answer: { ...next.answer, purpose: `${next.answer.purpose} ${userKey}` } });
+  return (good, { body, next, bytes }) => ({ frames: framesOf(body, inThePage(next), bytes, 1e9) }); // in one frame
+};
+
+/** Several runs of this script, two at a time, each with one more pair of arguments. `isRight` looks at the exit code, the output and the message of each. */
+async function proveEach(option, values, isRight, more = []) {
+  const args = [...process.argv.slice(1).filter((arg, i, all) => arg !== option && all[i - 1] !== option && !arg.startsWith(`${option}=`)), ...more];
+  const waiting = [...values];
+  const wrong = [];
   const oneAfterTheOther = async () => {
-    for (let plant = waiting.shift(); plant && !interrupted; plant = waiting.shift()) {
-      const child = spawn(process.execPath, [...args, "--plant", plant], { stdio: ["ignore", "pipe", "inherit"] });
+    for (let value = waiting.shift(); value && !interrupted; value = waiting.shift()) {
+      const child = spawn(process.execPath, [...args, option, value], { stdio: ["ignore", "pipe", "inherit", "ipc"] });
       const closed = new Promise((done) => child.once("close", done));
-      plantRuns.set(child, closed);
+      otherRuns.set(child, closed);
       let output = "";
+      let message;
+      child.once("message", (sent) => (message = sent));
       child.stdout.setEncoding("utf8").on("data", (text) => (output += text));
       const code = await closed;
-      plantRuns.delete(child);
+      otherRuns.delete(child);
       console.log(output);
-      if (code !== 1 || !output.includes(CAUGHT)) missed.push(plant);
+      if (!isRight({ value, code, output, message })) wrong.push(value);
     }
   };
   await Promise.all([oneAfterTheOther(), oneAfterTheOther()]);
   if (interrupted) return false;
-  const caught = Object.keys(PLANTS).length - missed.length;
-  console.log(`Planted keys that made the proof fail, and nothing else did: ${caught} of ${Object.keys(PLANTS).length}.${missed.length ? ` Not: ${missed.join(", ")}.` : ""}`);
-  return missed.length === 0;
+  console.log(`${option}: ${values.length - wrong.length} of ${values.length} runs ended as they must.${wrong.length ? ` Not: ${wrong.join(", ")}.` : ""}`);
+  return wrong.length === 0;
 }
 
 async function main() {
-  if (!["direct", "own-key"].includes(options.mode)) throw new Error("--mode is direct or own-key");
-  if (options.plant !== undefined && options.plant !== "all" && !(options.plant in PLANTS)) throw new Error(`--plant is one of ${Object.keys(PLANTS).join(", ")}, all`);
-  if (options.plant === "all") return proveThatItCanFail();
+  if (!["direct", "own-key", "both"].includes(options.mode)) throw new Error("--mode is direct, own-key or both");
+  for (const [name, all] of [["plant", PLANTS], ["story", STORIES]]) {
+    if (![undefined, "all", ...Object.keys(all)].includes(options[name])) throw new Error(`--${name} is one of ${Object.keys(all).join(", ")}, all`);
+  }
+  if (options.story && (!ownKey || options.plant)) throw new Error("--story is for --mode own-key, without a plant");
+  if (options.plant === "all") return proveEach("--plant", Object.keys(PLANTS), ({ code, output }) => code === 1 && output.includes(CAUGHT));
+  if (options.story === "all") return proveEach("--story", Object.keys(STORIES), ({ code }) => code === 0);
+  if (options.mode === "both") {
+    const left = {};
+    const passed = await proveEach("--mode", ["direct", "own-key"], ({ value, code, message }) => (left[value] = message) && code === 0, ["--pages-at-once", "1"]);
+    return passed && areTheSame(left.direct, left["own-key"]);
+  }
   setTimeout(() => interrupt(`its time limit of ${TIME_LIMIT_S} s`), TIME_LIMIT_S * 1000).unref();
-  console.log(`own-key proof: mode ${options.mode}${options.plant ? `, with a planted ${options.plant}` : ""}\n`);
-  return prove();
+  const story = options.plant ? stopAt(PLANT_ENDS_AT, options.plant === "trace" ? repeatsTheKey : undefined) : STORIES[options.story]?.(userKey);
+  console.log(`own-key proof: mode ${options.mode}${options.plant ? `, with a planted ${options.plant}` : ""}${story?.what ? `. The story: ${story.what}` : ""}\n`);
+  return prove(story);
 }
 
 let passed = false;
