@@ -133,6 +133,8 @@ async function open(size, server, { path = "/feed", theme = "light", reduced = f
     if (url.pathname === "/auth/google/start" && server.google) {
       const to = await server.google(url.searchParams.get("next"));
       if (to === null) return route.fulfill({ contentType: "text/html", body: "<title>Google</title>" });
+      // Playwright's WebKit refuses a redirect that is played: there a page that goes on by itself stands in for it
+      if (WEBKIT) return route.fulfill({ contentType: "text/html", body: `<script>location.replace(${JSON.stringify(WEB + to)})</script>` });
       return route.fulfill({ status: 302, headers: { location: WEB + to } });
     }
     if (url.pathname === "/feed") {
@@ -264,7 +266,7 @@ const onlyAt = argv.indexOf("--only");
 const only = onlyAt >= 0 ? (argv[onlyAt + 1] ?? "").split(",") : null;
 async function part(name, run) {
   if (only && !only.includes(name)) return;
-  if (WEBKIT && !["sizes", "states", "place", "reach", "motion"].includes(name)) return;
+  if (WEBKIT && !["sizes", "states", "place", "reach", "motion", "save"].includes(name)) return;
   const from = Date.now();
   await run().catch((e) => check(false, `${name}: the case broke off: ${String(e).split("\n")[0]}`));
   console.log(`     (${name}: ${Math.round((Date.now() - from) / 1000)} s)`);
@@ -751,6 +753,30 @@ await part("save", async () => {
     check((await says(s.page)).text === "Save" && !server.items[0].saved && server.heard.length <= 3, `save: five fast presses end in the last one, here and on the server (${server.heard.join(", ")})`);
     await s.end("save, reduced motion");
   }
+  {
+    // a phone whose text is set to twice its size: the letters stay in the star, whose box does not grow
+    const s = await open(PHONE, saving({ me: MEMBER }));
+    await drawn(s.page);
+    await s.page.addStyleTag({ content: "html{-webkit-text-size-adjust:200%;text-size-adjust:200%}" });
+    await saveButton(s.page).click();
+    const star = s.page.locator('[class*="burst"] > [aria-hidden]').first();
+    await star.waitFor();
+    await sleep(320);
+    const [word, box] = await star.evaluate((e) => [e.lastElementChild.offsetWidth, e.offsetWidth]);
+    check(word < box * 0.75, `save: with doubled text "SAVED!" stays in its star (${word} of ${box} px)`);
+    await s.end("save, doubled text");
+  }
+  {
+    // the session has ended, and the page does not know it yet
+    const server = saving({ me: MEMBER });
+    const s = await open(DESKTOP, server);
+    await drawn(s.page);
+    server.me = GUEST;
+    await saveButton(s.page).click();
+    await google(s.page).waitFor();
+    check((await says(s.page)).text === "Save" && (await s.page.locator("main [role=alert]").count()) === 0, `save: after the session has ended the press asks to sign in (${await s.page.locator("[data-account-modal] h2").innerText()})`);
+    await s.end("save, the session has ended");
+  }
 
   // ---- through a sign-in
   for (const size of [PHONE, DESKTOP]) {
@@ -777,7 +803,7 @@ await part("save", async () => {
       const { page, server } = s;
       const title = await page.locator("[data-account-modal] h2").innerText();
       const next = new URL(await google(page).getAttribute("href")).searchParams.get("next");
-      check(title === "Sign in to save" && next === "/feed?book=b001&page=3", `save, ${sz}: a guest is asked to sign in ("${title}"), to come back to ${next}`);
+      check(title === "Sign in to save" && /^\/feed\?book=b001&page=3&back=save[0-9a-z]{8}$/.test(next), `save, ${sz}: a guest is asked to sign in ("${title}"), to come back to ${next}`);
       check((await waits(page)) === null && (await says(page)).text === "Save", `save, ${sz}: nothing is kept yet, and nothing is claimed`);
       await sleep(300);
       await page.screenshot({ path: `${OUT}save-sign-in-${sz}.png` });
@@ -789,7 +815,7 @@ await part("save", async () => {
       await page.screenshot({ path: `${OUT}save-back-${sz}.png` });
       const said = await says(page);
       check(said.text === "Saved" && said.told === "Saved to your shelf." && server.heard.join() === "b001 true", `save, ${sz}: it is saved, once (${server.heard.join(", ")}; ${JSON.stringify(said)})`);
-      check((await waits(page)) === null, `save, ${sz}: and nothing is kept any more`);
+      check((await waits(page)) === null && (await place(page)) === "/feed?book=b001&page=3", `save, ${sz}: and nothing is kept any more, nor in the address (${await place(page)})`);
       await page.reload();
       await back(page, "after a reload the person");
       await sleep(600);
@@ -811,18 +837,19 @@ await part("save", async () => {
       s.server.meDelay = 1500;
       await google(s.page).click();
       await until(s.page, (x) => x.title === "Four Tales" && x.art);
-      const [before, kept] = [s.server.heard.length, await waits(s.page)];
+      const [before, kept, there] = [s.server.heard.length, await waits(s.page), await place(s.page)];
       await s.page.reload();
       await back(s.page, "loaded again in the middle, the person");
       await until(s.page, () => s.server.heard.length > 0, 4000);
       await sleep(500);
-      check(before === 0 && /^\{"book":"b001","at":\d+\}$/.test(kept ?? "") && s.server.heard.join() === "b001 true" && (await says(s.page)).text === "Saved", `save, ${sz}: a reload in the middle of it: saved, once (${s.server.heard.join(", ")}; it waited as ${kept})`);
+      check(before === 0 && there.startsWith("/feed?book=b001&page=3&back=save") && (await place(s.page)) === "/feed?book=b001&page=3" && /^\{"book":"b001","at":\d+,"mark":"back=save[0-9a-z]{8}"\}$/.test(kept ?? "") && s.server.heard.join() === "b001 true" && (await says(s.page)).text === "Saved", `save, ${sz}: a reload in the middle of it: saved, once (${s.server.heard.join(", ")}; it waited as ${kept} at ${there})`);
       await s.end(`save, ${sz}, a reload in the middle`);
     }
     for (const [how, over, words] of [
       ["failed", { google: (next) => `${next}&signin=failed` }, "Sign-in did not work. Try again."],
       ["is closed to them", { google: (next) => `${next}&signin=closed` }, "Sign-in for everyone opens soon."],
       ["was left by Back", { google: () => null }, null],
+      ["was left, somebody else signed in in another tab, and the address was typed", { google: () => null }, null],
       ["was left by closing the dialog", {}, null],
     ]) {
       const s = await start(over);
@@ -833,6 +860,11 @@ await part("save", async () => {
       if (how.includes("Back")) {
         await page.waitForURL(/google/);
         await page.goBack();
+      }
+      if (how.includes("typed")) {
+        await page.waitForURL(/google/);
+        server.me = MEMBER;
+        await page.goto(`${WEB}/feed?book=b001&page=3`);
       }
       if (words) await page.getByText(words).first().waitFor();
       await back(page, "the guest");
