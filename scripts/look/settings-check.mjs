@@ -27,6 +27,10 @@
 // press is under way every other button looks off. A double press closes one report, a newer one is not closed unread, and coming back to the tab
 // asks for the list again. There the script answers GET /reports, POST /reports/<id>/close and POST /books/<id>/hidden itself.
 //
+// Then the contents and Back: from "07 Reports" to a manga and Back, from "02 Look" to the feed and Back, and Forward: the page of the address is
+// there, at that chapter. A press in the contents asks no server anything, also hours after the page was opened, and leaves the focus where the
+// browser puts it.
+//
 // Never presses anything that draws. Every other request that is not a GET or a HEAD, to any host, is aborted before it leaves the
 // browser, counted, and fails the run. The route is on the context before any page exists.
 import { createRequire } from "node:module";
@@ -764,6 +768,74 @@ for (const [w, h] of SIZES) {
     }
     await ctx.close();
   }
+}
+
+// ---------------------------------------------------------------------------- 7. the contents, and Back
+for (const [w, h] of [[1440, 900], [390, 844]]) {
+  const tag = `contents and Back ${w}x${h}`;
+  const { ctx, page, errors } = await openContext(w, h, { answers: desk().answers });
+  await page.addInitScript(() => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + (window.__later ?? 0);
+  });
+  if (await load(page, tag)) {
+    await card(page, "Four Tales").waitFor();
+    const asked = [];
+    // the tab's icon is Chrome's own question
+    page.on("request", (r) => /\/icon\.svg/.test(r.url()) || asked.push(r.url().replace(/^https?:\/\/[^/]+/, "")));
+    const at = () => page.evaluate(() => ({ url: location.pathname + location.hash, h1: document.querySelector("main h1")?.textContent ?? null, y: Math.round(scrollY), focus: document.activeElement?.tagName, steps: history.length }));
+    const press = (id) => page.locator(`nav[aria-label="Contents"] a[href="#${id}"]`).click();
+    /** Whether the page is Settings, with this chapter's heading in view. */
+    const shows = async (id) => {
+      await page.waitForFunction(() => document.querySelector("main h1")?.textContent === "Settings", null, { timeout: 4000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      const now = await at();
+      const l = now.h1 === "Settings" ? await landing(page, id) : null;
+      return { ok: now.url === `/settings#${id}` && !!l?.inView && l.uncovered, now };
+    };
+    const { steps } = await at();
+    await page.evaluate(() => (window.__later = 3 * 3600e3)); // what the browser keeps of the site's pages is old by now
+    await press("look");
+    const soon = await at();
+    await page.waitForTimeout(700);
+    const rest = await at();
+    check(asked.length === 0, `${tag}: a press in the contents asks nobody anything, hours after the page was opened (${asked.join(", ") || "no request"})`);
+    check(rest.url === "/settings#look" && rest.y === soon.y && rest.focus === soon.focus && rest.steps === steps + 1, `${tag}: the place on the page and the focus stay as the browser puts them (${JSON.stringify(rest)})`);
+    await page.keyboard.press("Tab");
+    check(await page.evaluate(() => !!document.activeElement.closest("#look")), `${tag}: and Tab goes on in that chapter`);
+
+    await press("reports");
+    await page.waitForTimeout(300);
+    await page.goBack();
+    let s = await shows("look");
+    check(s.ok, `${tag}: Back within the page leads to the chapter before (${JSON.stringify(s.now)})`);
+    await page.goForward();
+    await page.waitForTimeout(300);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await press("reports"); // once more, from the address it has already
+    await page.waitForTimeout(300);
+    await card(page, "Four Tales").getByRole("link", { name: "Four Tales" }).click();
+    await page.waitForURL(/\/books\//);
+    await page.waitForTimeout(800);
+    await page.goBack();
+    s = await shows("reports");
+    check(s.ok, `${tag}: from Reports to a manga and Back: Settings is there, at Reports (${JSON.stringify(s.now)})`);
+    await page.goForward();
+    await page.waitForFunction(() => document.querySelector("main h1")?.textContent !== "Settings", null, { timeout: 4000 }).catch(() => {});
+    let now = await at();
+    check(now.url.startsWith("/books/") && now.h1 !== "Settings", `${tag}: and Forward leads to the manga (${JSON.stringify(now)})`);
+    await load(page, tag);
+    await press("look");
+    await page.waitForTimeout(300);
+    await page.locator('nav a[href="/feed"]').locator("visible=true").first().click();
+    await page.waitForURL(/\/feed/);
+    await page.waitForTimeout(800);
+    await page.goBack();
+    s = await shows("look");
+    check(s.ok, `${tag}: from Look to the feed and Back: Settings is there, at Look (${JSON.stringify(s.now)})`);
+    check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
+  }
+  await ctx.close();
 }
 
 check(attempts.length === 0, `the run attempted ${attempts.length} unexpected request(s) that are not GET or HEAD${attempts.length ? ": " + attempts.join("; ") : ""}`);

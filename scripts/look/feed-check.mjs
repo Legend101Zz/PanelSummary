@@ -25,7 +25,7 @@
 //   states   gone (404), not loaded, the next ones not loaded, five answers with nothing in them, empty, the end: the words and the way on
 //   place    the address follows the card and the page; Read, then Back, comes to the same card and page; "Previous manga" on a card that
 //            was opened by its address goes to the top of the feed; the tab Feed on a later card goes there too, however soon the answer comes;
-//            Read says that it is at work while the reader does not come
+//            Read says that it is at work while the reader does not come; after a press on "Skip to content" Back still leads back
 //   reach    Tab never enters a card that is not on the screen; focus is never lost when the card changes; the keys rest while a dialog is open
 //   save     Save beside Read, "SAVED!" and the words of a save that did not work: at every size, light and dark, inside the card and off the page,
 //            and nothing moves; a guest saves the second card on page 3, signs in, and is back there with it saved, once; nothing is saved after
@@ -961,6 +961,25 @@ await part("place", async () => {
     const there = await page.waitForURL(/\/read/, { timeout: 12000 }).then(() => true, () => false);
     check(there, "place: and then the reader is there");
     await s.end("place, a slow reader");
+  }
+  {
+    // a plain link within the page ("Skip to content") makes a step in the history too: Back must lead back to it from the next page
+    const s = await open(DESKTOP, { items: [manga(0), REAL] }, { path: `/feed?book=${HAPPY}&page=2` });
+    const { page } = s;
+    await drawn(page, 0).catch(() => {});
+    await sleep(500);
+    const skip = page.getByRole("link", { name: "Skip to content" });
+    await skip.focus();
+    await page.keyboard.press("Enter");
+    await sleep(600);
+    check(await page.evaluate(() => document.activeElement?.id === "main"), "place: after Skip to content the focus is in the page");
+    await page.getByRole("link", { name: "Read from page 2", exact: true }).click();
+    await page.waitForURL(/\/read/);
+    await sleep(800);
+    await page.goBack();
+    const now = await until(page, (x) => x.title === REAL.title && x.art, 5000);
+    check(now.title === REAL.title && (await place(page)) === `/feed?book=${HAPPY}&page=2`, `place: and Back from the reader comes to the feed (${now.title ?? "the feed is not there"}, ${await place(page)})`);
+    await s.end("place, Skip to content");
   }
 });
 
