@@ -184,6 +184,8 @@ So a key that is cut over two log lines or two stream frames is found when one p
   the PDF reader and some Python packages. A new one makes the run fail until somebody has looked at it.
 - What happens in the thread of tsx, which makes JavaScript of the worker's TypeScript and has no guard.
 - What the API answers, except the receipts.
+- What a goal's process and the worker tell each other. What the worker keeps of it, the outcome of the run, is searched.
+- A goal's process that lives on when the worker has ended: a run ends both together. `apps/agent-worker` has tests for that.
 - A request that is so broken that the web server refuses it before the API sees it.
 - MongoDB's log, with `--mongo-url`.
 - What is not started here: a real browser and its storage, the Next.js server, nginx and its logs, backups, the real
