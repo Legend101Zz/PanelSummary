@@ -33,6 +33,9 @@ REPO = Path(__file__).resolve().parents[2]
 PAIR = "minimax-flash"
 OWN = {"lane": "own_key", "pair": PAIR}
 NOT_USABLE = "The answer could not be used."
+NONE_USABLE = "The answers from MiniMax could not be used. Try again later."
+ONLY_OWN = "This manga is drawn with your own key, so it goes on with your own key."
+PART_BEFORE = "The part before was drawn with your own key, so this one needs your own key too."
 CLOSED = "PanelSummary stopped drawing with your own key. Try again later."
 NOT_OPEN = "Drawing with your own key is not open yet."
 TOO_OFTEN = "You started drawing with your own key 10 times today. Try again tomorrow."
@@ -683,7 +686,7 @@ def test_a_manga_on_an_own_key_never_goes_back_to_ours_by_itself(tmp_path, monke
         for body in ({"lane": "free"}, {"lane": "owner"}):
             answer = await api.post(path, json=body)
             assert (answer.status_code, answer.json()["detail"]) == (
-                422, "This manga is drawn with your own key, so it goes on with your own key." if body["lane"] == "free" else "This lane is not open to you.",
+                422, ONLY_OWN if body["lane"] == "free" else "This lane is not open to you.",
             )  # fmt: skip
         _setting(monkeypatch, "OWN_KEY", "off")
         answer = await api.post(path)
@@ -691,6 +694,335 @@ def test_a_manga_on_an_own_key_never_goes_back_to_ours_by_itself(tmp_path, monke
         _setting(monkeypatch, "OWN_KEY", "open")
         await _go_on(api, edition_id, route)  # nothing said: the key it had
         assert ((await _edition(edition_id)).lane, worker.on_our_key) == ("own_key", [])
+
+    _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
+
+
+# --- what a person's browser has answered never reaches a goal on our key ---
+
+
+async def _first_part(worker, api, book_id, by=OWN) -> str:
+    """The manga of the first chapter, complete."""
+    worker.planned = 1
+    edition_id = await free._press(api, book_id, section_ids=["s1"], **by)
+    await _work()
+    assert (await _edition(edition_id)).status == "complete"
+    return edition_id
+
+
+async def _view(api, edition_id) -> dict:
+    return (await api.get(f"/editions/{edition_id}")).json()
+
+
+async def _offer(api, book_id) -> tuple:
+    parts = (await api.get(f"/books/{book_id}/parts")).json()
+    return parts["can_continue"], parts["continue_from"], parts["needs_own_key"]
+
+
+def test_the_part_after_one_on_an_own_key_needs_an_own_key_too(tmp_path, monkeypatch):
+    """The notes of the first part are the beginning of the second, and the first person's browser wrote them."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.documents import Edition
+        from app.main import app
+
+        part = await _first_part(worker, api, book_id)
+        path, body = f"/books/{book_id}/editions", {"section_ids": ["s2"], "continue_from": part}
+        before = await _starts("count"), await _money_of_the_site()
+        for more in ({}, {"lane": "free"}):
+            answer = await api.post(path, json={**body, **more})
+            assert (answer.status_code, answer.json()["detail"]) == (422, PART_BEFORE), more
+        assert (await Edition.find_all().count(), (await _starts("count"), await _money_of_the_site())) == (1, before)
+
+        # what is offered agrees with that
+        assert await _offer(api, book_id) == (True, part, True)
+        estimate = f"/books/{book_id}/preflight?section_ids=s2"
+        told = (await api.get(f"{estimate}&continue_from={part}")).json()
+        assert (told["free"]["can_start"], told["free"]["code"], told["free"]["message"]) == (False, "OWN_KEY_NEEDED", PART_BEFORE)
+        assert told["own_key"]["pair"] == PAIR
+        assert (await api.get(estimate)).json()["free"]["can_start"] is True  # the same chapter as a manga of its own
+        for other in ("f" * 24, "nothing"):
+            assert (await api.get(f"{estimate}&continue_from={other}")).json()["free"]["can_start"] is True
+        elsewhere = f"/books/{await _another_book(user)}/preflight?section_ids=s2&continue_from={part}"
+        assert (await api.get(elsewhere)).json()["free"]["can_start"] is True  # it is no part of that book
+        async with api_client(app) as guest:
+            assert await _offer(guest, book_id) == (True, part, False)
+        _setting(monkeypatch, "OWN_KEY", "off")
+        assert await _offer(api, book_id) == (False, None, True)  # no way on is open
+        _setting(monkeypatch, "OWN_KEY", "open")
+
+        second = await _press(api, book_id, **body)
+        await _work()
+        assert (await _edition(second)).status == "complete" and worker.on_our_key == []
+        assert [request["input"]["prior"]["edition_id"] for request in worker.relayed if request["input"].get("prior")] == [part]
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_the_part_after_notes_of_ours_may_be_a_free_one(tmp_path, monkeypatch):
+    """Only the notes go into the next part, not the pages."""
+
+    async def scenario(api, worker, book_id, user):
+        worker.planned, worker.refuses = 1, {(PLAN, None): ("PROVIDER_LIMIT", 1)}
+        part = await free._press(api, book_id, section_ids=["s1"])
+        await _work()
+        await _go_on(api, part, **OWN)
+        assert (await _edition(part)).status == "complete"
+        assert await _offer(api, book_id) == (True, part, False)
+        told = (await api.get(f"/books/{book_id}/preflight?section_ids=s2&continue_from={part}")).json()
+        assert told["free"]["can_start"] is True
+        second = await free._press(api, book_id, section_ids=["s2"], continue_from=part)
+        await _work()
+        assert ((await _edition(second)).status, (await _edition(second)).lane) == ("complete", "free")
+
+    _run(tmp_path, monkeypatch, scenario, FREE_RUNS_PER_DAY="9")
+
+
+def test_the_site_owner_may_go_on_from_a_part_on_their_own_key(tmp_path, monkeypatch):
+    async def scenario(api, worker, book_id, user):
+        from app.main import app
+
+        owner = await _the_owner()
+        await _give(book_id, owner)
+        async with api_client(app, token=await sign_in(owner)) as owners:
+            part = await _first_part(worker, owners, book_id)
+            assert await _offer(owners, book_id) == (True, part, False)
+            await free._press(owners, book_id, section_ids=["s2"], continue_from=part)
+            await _work()
+            assert len(worker.on_our_key) == 3 and worker.on_our_key[0]["input"]["prior"]["edition_id"] == part
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("what", ["the notes", "the plan", "a page", "the notes of the part before"])
+def test_the_runner_sends_nothing_on_our_key_that_a_browser_wrote(tmp_path, monkeypatch, caplog, what):
+    """The door refuses such a start. This is the second lock: an answer that a runner which had lost its job wrote late."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.documents import Edition, EditionArtifact, EditionPage
+
+        theirs = {"lane": "own_key", "state": "SUCCEEDED"}
+        if what == "the notes of the part before":
+            part = await _first_part(worker, api, book_id, by={"lane": "free"})
+            edition_id = await free._press(api, book_id, section_ids=["s2"], continue_from=part)
+            await EditionArtifact.get_motor_collection().update_one({"edition_id": part, "kind": "understanding"}, {"$set": {"receipt": theirs}})
+        else:
+            worker.refuses = {(PAGE, 2): ("PROVIDER_LIMIT", 1)}
+            edition_id = await free._press(api, book_id)
+            await _work()
+            answer = await api.post(f"/editions/{edition_id}/resume")
+            assert answer.status_code == 200, answer.text
+            if what == "a page":
+                await EditionPage.get_motor_collection().update_one({"edition_id": edition_id, "page_number": 1}, {"$push": {"receipts": theirs}})
+            else:
+                kind = "understanding" if what == "the notes" else "plan"
+                await EditionArtifact.get_motor_collection().update_one({"edition_id": edition_id, "kind": kind}, {"$set": {"receipt": theirs}})
+        sent = len(worker.on_our_key)
+        await _work()
+        edition = await _edition(edition_id)
+        assert (len(worker.on_our_key), edition.status) == (sent, "failed")
+        assert edition.error == (OUR_FAULT_NO_PAGES if what == "the notes of the part before" else OUR_FAULT)
+        assert await _open_holds() == [] and "own key" in caplog.text
+        # and the door is closed from now on
+        answer = await api.post(f"/editions/{edition_id}/resume", json={"lane": "free"})
+        assert (answer.status_code, answer.json()["detail"]) == (422, ONLY_OWN)
+        assert await Edition.find_all().count() == (2 if what == "the notes of the part before" else 1)
+
+    _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1", FREE_RUNS_PER_DAY="9")
+
+
+# --- a try with an own key that came to nothing ---
+
+
+@pytest.mark.parametrize("said", [None, "free"])
+@pytest.mark.parametrize("own_key", ["open", "off"])
+@pytest.mark.parametrize("ends", ["the key is wrong", "stopped before a runner had it", "it could not be used"])
+def test_a_try_that_came_to_nothing_leaves_the_free_manga_its_free_pages(tmp_path, monkeypatch, ends, own_key, said):
+    async def scenario(who, worker, book_id, user):
+        api = who.writer
+        worker.refuses = {(PAGE, 2): ("PROVIDER_LIMIT", 1)}
+        edition_id = await free._press(api, book_id)
+        await _work()
+        assert (await _view(api, edition_id))["go_on_lanes"] == ["free", "own_key"]
+        if ends == "the key is wrong":
+            worker.stops = {(PAGE, 2): ("OWN_KEY_WRONG", 1)}
+        elif ends == "it could not be used":
+            worker.changes = {(PAGE, 2): _with(tokens=["many"])}
+            worker.stops = {(PAGE, 3): ("OWN_KEY_AWAY", 1)}
+        assert (await api.post(f"/editions/{edition_id}/resume", json=OWN)).status_code == 200
+        if ends == "stopped before a runner had it":
+            assert (await api.post(f"/editions/{edition_id}/cancel")).status_code == 200
+        elif ends == "the key is wrong":
+            await _work()
+        else:  # the first answer was no answer, and then the tab went
+            real = worker._work_on
+
+            async def once(call, body, request):
+                answer = await real(call, body, request)
+                worker.stops[(PAGE, 2)] = ("OWN_KEY_AWAY", 1)
+                return answer
+
+            monkeypatch.setattr(worker, "_work_on", once)
+            await _work()
+            monkeypatch.setattr(worker, "_work_on", real)
+            worker.stops = {}
+
+        _setting(monkeypatch, "OWN_KEY", own_key)
+        # What happened is still told, and what the next press would be answered is about free pages again.
+        view = await _view(api, edition_id)
+        stop = {"the key is wrong": "OWN_KEY_WRONG", "it could not be used": "OWN_KEY_AWAY"}.get(ends)
+        assert (view["provider_stop"] or {}).get("code") == stop
+        assert view["error"] == (WORDS[stop][1] if stop else None)
+        assert view["go_on_lanes"] == (["free", "own_key"] if own_key == "open" else ["free"])
+        yes = {"can_start": True, "code": None, "message": None, "resets_at": None}
+        assert view["go_on"] == yes
+        shelf = (await api.get("/books")).json()[0]["latest_edition"]
+        assert (shelf["go_on"], shelf["go_on_lanes"]) == (yes, view["go_on_lanes"])
+        await free._set_used(user, 10)
+        assert (await _view(api, edition_id))["go_on"]["code"] == "FREE_PAGES_OUT"
+        answer = await api.post(f"/editions/{edition_id}/resume", json={"lane": said} if said else None)
+        assert (answer.status_code, answer.json()["detail"]["code"]) == (409, "FREE_PAGES_OUT")
+        await free._set_used(user, 1)
+
+        await _go_on(api, edition_id, **({"lane": said} if said else {}))
+        edition = await _edition(edition_id)
+        assert (edition.status, edition.lane, edition.pair, edition.provider_stop) == ("complete", "free", None, None)
+        assert [body["input"]["page_number"] for body in worker.on_our_key if body["goal_type"] == PAGE] == [1, 2, 2, 3]
+        # one start and one "go on" of the free ones, as if there had been no try in between
+        assert (await _used(user), await _starts("count"), await _starts("again"), await _open_holds()) == (3, 1, 1, [])
+
+    _run_views(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
+
+
+def test_a_manga_that_began_on_an_own_key_may_become_a_free_one_when_that_is_said(tmp_path, monkeypatch):
+    """Nothing came of the key. The free pages are taken only when the person asks for them, and it is a free start of the
+    day like any other: a wrong key is no way to a second one."""
+
+    async def scenario(who, worker, book_id, user):
+        api = who.writer
+        worker.stops = {(READING, None): ("OWN_KEY_WRONG", 2)}
+        first = await _press(api, book_id)
+        await _work()
+        assert (await _view(api, first))["go_on_lanes"] == ["own_key", "free"]
+        await _go_on(api, first)  # nothing said
+        assert ((await _edition(first)).lane, worker.on_our_key) == ("own_key", [])
+        _setting(monkeypatch, "OWN_KEY", "off")
+        view = await _view(api, first)
+        assert (view["go_on"]["code"], view["go_on_lanes"]) == ("OWN_KEY_NOT_OPEN", ["free"])
+        answer = await api.post(f"/editions/{first}/resume")
+        assert (answer.status_code, answer.json()["detail"]) == (403, NOT_OPEN)
+        _setting(monkeypatch, "OWN_KEY", "open")
+
+        worker.refuses = {(PAGE, 2): ("PROVIDER_LIMIT", 1)}
+        await _go_on(api, first, lane="free")
+        assert (await _starts("count"), await _starts("again"), await _used(user)) == (1, 0, 1)
+        # From here on it is a free manga like any other, also after one more try with the key.
+        worker.stops = {(PAGE, 2): ("OWN_KEY_WRONG", 1)}
+        await _go_on(api, first, **OWN)
+        assert (await _view(api, first))["go_on_lanes"] == ["free", "own_key"]
+        await _go_on(api, first)
+        edition = await _edition(first)
+        assert (edition.status, edition.lane, edition.pair) == ("complete", "free", None)
+        assert {body["model"] for body in worker.on_our_key} == {"MiniMax-M3"}  # the site's own, not that of the pair
+        assert (await _starts("count"), await _starts("again"), await _used(user)) == (1, 1, 3)
+
+        worker.stops = {(READING, None): ("OWN_KEY_WRONG", 1)}
+        second = await _press(api, await _another_book(user))
+        await _work()
+        before = (await _edition(second)).model_dump()
+        answer = await api.post(f"/editions/{second}/resume", json={"lane": "free"})
+        assert (answer.status_code, answer.json()["detail"]["code"]) == (409, "FREE_RUN_TODAY")
+        assert (await _edition(second)).model_dump() == before
+        assert (await _starts("count"), await _starts("again"), await _open_holds()) == (1, 1, [])
+
+    models = {f"{goal}_MODEL": "MiniMax-M3" for goal in ("UNDERSTANDING", "PLAN", "PAGE")}
+    _run_views(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1", **models)
+
+
+@pytest.mark.parametrize("made", ["the notes", "a page", "the notes of the part before"])
+def test_one_answer_of_the_browser_is_enough(tmp_path, monkeypatch, made):
+    async def scenario(who, worker, book_id, user):
+        api = who.writer
+        if made == "a page":  # of a manga that had begun with free pages
+            worker.refuses, worker.stops = {(PAGE, 2): ("PROVIDER_LIMIT", 1)}, {(PAGE, 3): ("OWN_KEY_WRONG", 1)}
+            edition_id = await free._press(api, book_id)
+            await _work()
+            await _go_on(api, edition_id, **OWN)
+        elif made == "the notes":
+            worker.stops = {(PLAN, None): ("OWN_KEY_WRONG", 1)}
+            edition_id = await _press(api, book_id)
+            await _work()
+        else:  # nothing was made of this part, but it begins with them
+            part = await _first_part(worker, api, book_id)
+            worker.stops = {(READING, None): ("OWN_KEY_WRONG", 1)}
+            edition_id = await _press(api, book_id, section_ids=["s2"], continue_from=part)
+            await _work()
+        assert (await _edition(edition_id)).provider_stop["code"] == "OWN_KEY_WRONG"
+        ours = len(worker.on_our_key)
+        view = await _view(api, edition_id)
+        assert (view["go_on"]["can_start"], view["go_on_lanes"]) == (True, ["own_key"])
+        answer = await api.post(f"/editions/{edition_id}/resume", json={"lane": "free"})
+        assert (answer.status_code, answer.json()["detail"]) == (422, ONLY_OWN)
+        _setting(monkeypatch, "OWN_KEY", "off")
+        view = await _view(api, edition_id)
+        assert (view["go_on"]["code"], view["go_on_lanes"]) == ("OWN_KEY_NOT_OPEN", [])
+        _setting(monkeypatch, "OWN_KEY", "open")
+        await _go_on(api, edition_id)
+        assert (await _edition(edition_id)).status == "complete" and len(worker.on_our_key) == ours
+
+    _run_views(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
+
+
+def test_the_lanes_of_a_manga_are_told_to_the_one_who_may_press(tmp_path, monkeypatch):
+    async def scenario(who, worker, book_id, user):
+        worker.stops = {(READING, None): ("OWN_KEY_WRONG", 1)}
+        edition_id = await _press(who.writer, book_id)
+        assert (await _view(who.writer, edition_id))["go_on_lanes"] is None  # it is at work
+        await _work()
+        for api in (who.guest, who.other, who.owner):
+            assert (await _view(api, edition_id))["go_on_lanes"] is None
+        views._making(monkeypatch, "owner")
+        assert (await _view(who.writer, edition_id))["go_on_lanes"] == []
+
+        # the site owner: a manga of theirs that began on the site's key goes back to it, and one on their key may
+        owner = await _the_owner()
+        worker.refuses = {(READING, None): ("PROVIDER_LIMIT", 1)}
+        theirs = await free._press(who.owner, await _another_book(owner, owner_id=str(owner.id)))
+        await _work()
+        assert (await _view(who.owner, theirs))["go_on_lanes"] == ["owner", "own_key"]
+        worker.stops = {(READING, None): ("OWN_KEY_WRONG", 1)}
+        await _go_on(who.owner, theirs, **OWN)
+        assert ((await _edition(theirs)).lane, (await _view(who.owner, theirs))["go_on_lanes"]) == ("own_key", ["owner", "own_key"])
+        assert (await _view(who.owner, theirs))["go_on"] is None
+        worker.stops = {(PLAN, None): ("OWN_KEY_WRONG", 1)}
+        await _go_on(who.owner, theirs, **OWN)
+        assert (await _view(who.owner, theirs))["go_on_lanes"] == ["own_key", "owner"]
+        await _go_on(who.owner, theirs, lane="owner")
+        assert ((await _edition(theirs)).lane, (await _edition(theirs)).status) == ("owner", "complete")
+
+    _run_views(tmp_path, monkeypatch, scenario)
+
+
+def test_a_press_that_was_read_in_another_lane_starts_nothing(tmp_path, monkeypatch):
+    """It was read while a start on an own key was under way. That one was refused and undone, so what this press was told of
+    the lane is no longer so."""
+
+    async def scenario(api, worker, book_id, user):
+        from app import starts
+        from app.documents import GenerationJob, LibraryBook
+
+        worker.refuses = {(PAGE, 2): ("PROVIDER_LIMIT", 1)}
+        edition_id = await free._press(api, book_id)
+        await _work()
+        now, book = await _edition(edition_id), await LibraryBook.get(ObjectId(book_id))
+        seen = now.model_copy(update={"status": "queued", "job_id": str(ObjectId()), "lane": "own_key", "pair": PAIR})
+        with pytest.raises(starts.Stopped):
+            await starts.start_again(seen, book, user, "own_key", "Resuming", pair=PAIR)
+        assert (await _edition(edition_id)).model_dump() == now.model_dump()
+        assert (await GenerationJob.find(GenerationJob.kind == "generate").count(), await _starts()) == (1, 0)
+        # in the same lane the press asks for itself, as before
+        again = await starts.start_again(seen.model_copy(update={"lane": "free", "pair": None}), book, user, "free", "Resuming")
+        assert not again.already_running
 
     _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
 
@@ -828,7 +1160,7 @@ def test_a_plan_longer_than_its_book_allows_is_refused_before_any_page(tmp_path,
         edition_id = await _press(api, other)
         await _work()
         edition = await _edition(edition_id)
-        assert (edition.status, edition.error, edition.page_total) == ("failed", OUR_FAULT_NO_PAGES, 0)
+        assert (edition.status, edition.error, edition.page_total) == ("failed", NONE_USABLE, 0)
         assert await _pages(edition_id) == [] and edition.plan_id is None
 
     _run(tmp_path, monkeypatch, scenario)
@@ -943,6 +1275,54 @@ def test_an_answer_that_was_turned_down_does_not_come_back(tmp_path, monkeypatch
         assert await _states(edition_id) == ["accepted", "failed", "accepted"]
         await _go_on(api, edition_id)
         assert await _states(edition_id) == ["accepted"] * 3 and worker.pages_asked().count(2) == 3
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("how", ["made up", "nothing handed in"])
+@pytest.mark.parametrize("call, stage", [((READING, None), "understanding"), ((PLAN, None), "plan")])
+def test_two_answers_that_could_not_be_used_are_told_as_that(tmp_path, monkeypatch, call, stage, how):
+    """The person has paid for both: it was no fault of ours."""
+
+    async def scenario(api, worker, book_id, user):
+        def nothing(answer):
+            return answer | {"state": "FAILED", "result": None, "error": {"code": "NO_SUBMISSION", "message": "Nothing was handed in."}}
+
+        bad = _with(tokens=["many"]) if how == "made up" else nothing
+
+        def first(answer):
+            worker.changes = {call: bad}
+            return bad(answer)
+
+        worker.changes = {call: first}
+        edition_id = await _press(api, book_id)
+        await _work()
+        view = await _view(api, edition_id)
+        assert (view["status"], view["error"], view["failed_stage"]) == ("failed", NONE_USABLE, stage)
+        assert (view["provider_stop"]["code"], view["provider_stop"]["stage"]) == ("OWN_KEY_BAD_ANSWER", stage)
+        assert (await _job(edition_id)).error == NONE_USABLE and worker.asked.count(call) == 2
+        await _go_on(api, edition_id)
+        assert (await _edition(edition_id)).status == "complete"
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("levels, fits", [(28, True), (31, False), (100, False), (190, False), (3000, False)])
+def test_an_answer_that_is_nested_too_deep_is_a_failed_try(tmp_path, monkeypatch, levels, fits):
+    """The deepest real one has 10 levels. The database refuses some more than a hundred, in the middle of the run."""
+
+    async def scenario(api, worker, book_id, user):
+        def change(answer):
+            answer["result"]["understanding"]["made_up"] = "HERE"  # inside two levels already
+            nested = "[" * (levels - 2) + "]" * (levels - 2)
+            return Response(json.dumps(answer).replace('"HERE"', nested), media_type="application/json")
+
+        worker.changes = {(READING, None): change}
+        edition_id = await _press(api, book_id)
+        await _work()
+        edition = await _edition(edition_id)
+        assert edition.status == "complete"
+        assert [receipt["error"]["code"] for receipt in edition.stage_failures] == ([] if fits else ["OWN_KEY_BAD_ANSWER"])
 
     _run(tmp_path, monkeypatch, scenario)
 
@@ -1401,6 +1781,11 @@ def test_me_says_whether_own_keys_are_open_and_which_run_is_at_work(tmp_path, mo
         _setting(monkeypatch, "OWN_KEY", "off")
         assert (await own(who.writer), await own(who.owner)) == ((False, None), (False, None))
         _setting(monkeypatch, "OWN_KEY", "open")
+        # Making is closed: no start is open to them, but the run at work still needs its page.
+        views._making(monkeypatch, "owner")
+        assert await own(who.writer) == (False, {"edition_id": edition_id, "book_id": book_id})
+        assert (await own(who.other), await own(who.owner)) == ((False, None), (True, None))
+        views._making(monkeypatch, "open")
         await _work()
         assert await own(who.writer) == (True, None)
 
@@ -1500,6 +1885,39 @@ def test_go_on_says_what_the_press_would_be_answered(tmp_path, monkeypatch):
         assert (await who.writer.post(f"{path}/resume")).status_code == 200
 
     _run_views(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
+
+
+def test_go_on_looks_past_the_run_of_the_same_book_and_the_count_for_an_approval(tmp_path, monkeypatch):
+    async def scenario(who, worker, book_id, user):
+        from app.documents import FreeStart, GenerationJob
+
+        edition_id = await _press(who.writer, book_id, review_plan=True)
+        await _work()
+        yes = {"can_start": True, "code": None, "message": None, "resets_at": None}
+        await FreeStart.get_motor_collection().update_many({}, {"$set": {"own_key": 10}})
+        assert (await _view(who.writer, edition_id))["go_on"] == yes  # its run was counted when it began
+        assert (await who.writer.post(f"/editions/{edition_id}/cancel")).status_code == 200
+        assert (await _view(who.writer, edition_id))["go_on"]["code"] == "OWN_KEY_TODAY"
+        await FreeStart.get_motor_collection().update_many({}, {"$set": {"own_key": 1}})
+        # a run on this same book is what the press would be answered with
+        await GenerationJob(kind="generate", book_id=book_id, edition_id="e" * 24, lane="own_key", started_by=str(user.id)).insert()
+        assert (await _view(who.writer, edition_id))["go_on"] == yes
+
+    _run_views(tmp_path, monkeypatch, scenario)
+
+
+def test_a_run_that_a_dead_runner_left_waits_in_its_line(tmp_path, monkeypatch):
+    async def scenario(who, worker, book_id, user):
+        from app.documents import GenerationJob
+
+        edition_id = await _press(who.writer, book_id)
+        soon, gone = (datetime.now(timezone.utc) + timedelta(minutes=minutes) for minutes in (5, -5))
+        for lease, queue in ((soon, None), (gone, {"ahead": 0, "closed": False})):
+            at_work = {"status": "running", "lease_owner": "gone:1", "lease_expires_at": lease}
+            await GenerationJob.get_motor_collection().update_one({"edition_id": edition_id}, {"$set": at_work})
+            assert (await _view(who.writer, edition_id))["queue"] == queue
+
+    _run_views(tmp_path, monkeypatch, scenario)
 
 
 def test_the_site_s_day_knows_nothing_of_own_keys(tmp_path, monkeypatch):
