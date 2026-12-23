@@ -581,6 +581,22 @@ describe("a key that goes while it is being tested is not saved after it", () =>
     expect(store.keys.size).toBe(0);
     expect(p.says()).not.toContain("A key is saved");
   });
+  it.each<[string, (p: Panel) => void]>([
+    ["the key goes", () => going.stops.forEach((stop) => stop())],
+    ["the person leaves the panel", (p) => p.leave()],
+  ])("%s while our server is asked again who is here, just before the save: it is not saved, not for a moment either", async (_, happens) => {
+    const p = await open();
+    site.here = () => {
+      if (site.asked === 2) happens(p);
+      return ME;
+    };
+    await testTyped(p);
+    expect(site.asked).toBe(2);
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(store.did).not.toContain("save");
+    expect(store.did).not.toContain("remove");
+    expect(p.field.value).toBe("");
+  });
   it("and when it can't be taken out again, the panel says so and keeps the button", async () => {
     const p = await open();
     store.before.mark = () => {
