@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type LibraryBook, type MeUser } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
-import { emptyPage, stage } from "@/lib/testing/stage";
+import { elementsWith, emptyPage, stage } from "@/lib/testing/stage";
 import { Button, Notice } from "@/components/ui";
 import { PickedVolume } from "./PickedVolume";
 import { SavedRow } from "./SavedRow";
@@ -466,6 +466,34 @@ describe("Remove from my shelf on a picked-up volume", () => {
     expect(count(html, />Saved from the feed</g)).toBe(2);
     expect(html).not.toContain("data-room");
     expect(html).not.toContain("Keep private");
+  });
+});
+
+describe("the room of the line under Resume drawing", () => {
+  const spineEl = { isConnected: true, closest: () => null, querySelector: () => null } as unknown as HTMLElement;
+  const GO = { can_start: true, code: null, message: null, resets_at: null };
+  const STATES = { drawing: book("drawing"), stopped: book("failed", { provider_stop: { code: "FREE_NOT_WORKING" }, go_on: GO }), finished: book("complete") };
+  const THEIRS = { mine: false, can_edit: false, can_make: false };
+  const rooms = (first: LibraryBook, ...then: LibraryBook[]) => {
+    const props = { spineEl, onClose: () => undefined };
+    const s = stage(PickedVolume, { ...props, book: first as ShelfBook }, [[MeContext, me()]]);
+    const room = () => elementsWith(s.tree(), "data-status-box").map((e) => e.props["data-room"] !== undefined);
+    return [room(), ...then.map((b) => (s.again({ ...props, book: b as ShelfBook }), room()))].flat();
+  };
+
+  // on a phone the sheet stands on its lower edge: room that comes or goes under the buttons moves them away from the finger
+  it.each([
+    ["it stops", STATES.stopped],
+    ["it is finished", STATES.finished],
+  ])("is there from the start on a volume that is being drawn, and stays when %s", (_, then) => {
+    expect(rooms(STATES.drawing, then)).toEqual([true, true]);
+  });
+  it("stays when the drawing goes on", () => {
+    expect(rooms(STATES.stopped, STATES.drawing)).toEqual([true, true]);
+  });
+  it("is not there on a finished volume, nor for a reader, who never has Resume drawing", () => {
+    expect(rooms(STATES.finished)).toEqual([false]);
+    expect(rooms({ ...STATES.drawing, ...THEIRS }, { ...STATES.stopped, ...THEIRS })).toEqual([false, false]);
   });
 });
 
