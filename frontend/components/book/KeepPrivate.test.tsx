@@ -73,7 +73,7 @@ describe("KeepPrivate", () => {
     const body = (held: boolean) => renderToStaticMarkup(createElement(KeepPrivateBody, { lineId: "l", visibility: "private", error: null, onLine: KEEP_PRIVATE.onMembersBook, locked: true, held, onChoose: () => undefined }));
     expect(body(true)).not.toMatch(/<input|role="switch"/);
     expect(body(true)).toMatch(/<div [^>]*aria-hidden="true"[^>]*data-reserve="keep-private-switch"/);
-    expect(body(true).match(/data-reserve="keep-private-line"/g)).toHaveLength(4);
+    expect(body(true).match(/data-reserve="keep-private-line"/g)).toHaveLength(3);
     expect(body(true)).toMatch(/<p [^>]*tabindex="-1"/i);
     expect(body(false)).not.toContain("data-reserve");
   });
@@ -149,15 +149,16 @@ describe("KeepPrivateBody: the line in each state", () => {
     expect(lineOf(later)).toContain('id="line-1"');
   });
 
-  it("the place of the line is held by invisible copies of the two hints, the refusal and the longer line that we could not tell: hidden, not read, nothing to press, and not the line", () => {
+  it("the place of the line is held by invisible copies of the two hints and the refusal: hidden, not read, nothing to press, and not the line", () => {
     for (const html of [body("public", null), body("private", ACCOUNT.saveFailed)]) {
       const copies = [...html.matchAll(/<span [^>]*data-reserve="keep-private-line"[^>]*>[\s\S]*?<\/span>/g)].map((m) => m[0]);
-      expect(copies).toHaveLength(4);
+      expect(copies).toHaveLength(3);
       for (const c of copies) expect(c).toContain('aria-hidden="true"');
       expect(copies.join("")).toContain(KEEP_PRIVATE.on);
       expect(copies.join("")).toContain(KEEP_PRIVATE.off);
       expect(copies.join("")).toContain(ACCOUNT.saveFailed);
-      expect(copies.join("")).toContain("We could not tell whether this was saved. Load this page again to see.");
+      // no room for the sentence that almost nobody sees: it is a line longer on a phone, and every private book would show that line empty
+      expect(copies.join("")).not.toContain(ACCOUNT.saveUnclear);
       // nothing in a copy can be reached, named or described
       expect(copies.join("")).not.toMatch(/<(a|button|input)\b|\sid=|role=|tabindex/);
       // the copies come after the line in the same box, so the line is the one the switch points at

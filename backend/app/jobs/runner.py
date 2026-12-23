@@ -252,8 +252,9 @@ async def execute(job: GenerationJob) -> None:
 
 
 async def _execute(job: GenerationJob) -> None:
-    from app.jobs.free_run import OUR_FAULT, settle_run
-    from app.jobs.generate import ended_before, mark_cancelled, mark_failed, put_back_drawing_pages, run_generate_job
+    from app.free_pages import our_fault
+    from app.jobs.free_run import settle_run
+    from app.jobs.generate import any_page_drawn, ended_before, mark_cancelled, mark_failed, put_back_drawing_pages, run_generate_job
     from app.jobs.parse import NOT_NOW, end_reading, run_parse_job
 
     # Before anything else, a late Stop too: it would turn a manga that is complete into a cancelled one.
@@ -302,8 +303,9 @@ async def _execute(job: GenerationJob) -> None:
             text = f": {error}" if isinstance(error, (RuntimeError, PyMongoError)) else ""
             where = "".join(traceback.format_tb(error.__traceback__))
             logger.error("job %s failed: %s%s\n%s", job.id, type(error).__name__, text[:2000], where)
-            outcome = ("failed", "Failed", OUR_FAULT)
-            await mark_failed(job, OUR_FAULT)
+            told = our_fault(await any_page_drawn(job.edition_id))
+            outcome = ("failed", "Failed", told)
+            await mark_failed(job, told)
         elif job.kind == "generate":
             logger.exception("job %s failed", job.id)
             outcome = ("failed", "Failed", detail)

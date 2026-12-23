@@ -9,7 +9,8 @@
 //             closed; while the server is asked the field is read-only and Close is off, and neither loses focus; after a deletion the
 //             shelf says once that the account was deleted
 //   switch    Keep private and "New manga are public" when the answer is lost or a 504: the server is asked again, and the switch shows what
-//             it says; when that fails too the line says so, and nothing on the page moves
+//             it says; when that fails too the line says so. Nothing on the page moves, but for that last line under Keep private: no
+//             room is held for it, and the page may grow by one line
 //   account   the display name and the handle, the same way
 //   remove    another account signs in while the dialog is open: a second dialog says the same as the first, and the page loads its book
 //             again when the dialog is closed; when nobody knew who was signed in as the page opened, that is asked before anything is sent
@@ -55,7 +56,7 @@ const W = {
   deleteButton: "Delete account…",
   deleteTitle: "Delete your account?",
   deleteConfirm: "Delete my account",
-  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your account opens, it was not deleted.",
+  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.",
   deleted: "Your account was deleted.",
   saveFailed: "Saving did not work. Try again.",
   saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
@@ -253,14 +254,16 @@ const cases = {
     const keep = page.locator("[data-keep-private]");
     const sw = page.getByRole("switch", { name: "Keep private" });
     const line = keep.locator("p");
-    const height = () => page.evaluate(() => [document.querySelector("[data-keep-private]").getBoundingClientRect().height, document.documentElement.scrollHeight].map(Math.round).join("/"));
+    const heights = () => page.evaluate(() => [document.querySelector("[data-keep-private]").getBoundingClientRect().height, document.documentElement.scrollHeight].map(Math.round));
+    const height = async () => (await heights()).join("/");
     const state = async () => `${await sw.isChecked()} ${await text(line)}`;
     const press = async () => {
       await sw.click({ force: true });
       await page.waitForTimeout(900);
     };
     await go(page, `/books/${HAPPY}`);
-    const before = await height();
+    const first = await heights();
+    const before = first.join("/");
     // saved, but the answer was lost: the book is private now
     answers[get] = (b) => ({ ...b, visibility: "private" });
     await press();
@@ -279,7 +282,9 @@ const cases = {
     answers[get] = lost;
     await press();
     check((await text(line)) === W.saveUnclear && (await keep.getByRole("alert").count()) === 1, t(`the second look fails too: ${W.saveUnclear} (is ${await text(line)})`));
-    check((await height()) === before, t(`nothing moved for the longer line (${before} to ${await height()})`));
+    // no room is held for this line (every private book would show it empty): the block and the page may grow by one line of 16 px text, no more
+    const grown = (await heights()).map((now, i) => now - first[i]);
+    check(grown.every((px) => px >= 0 && px <= 24), t(`the longer line adds one line at most (the block ${grown[0]} px, the page ${grown[1]} px, of ${before})`));
     await keep.scrollIntoViewIfNeeded();
     await look(page, t("the book page, not known"), `switch-unclear-${w}-${theme}`);
     check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 from app.settings import Settings
 
@@ -144,21 +144,31 @@ BASIS_MEASURED_MODEL = _M3  # kept for older readers
 MEASURED_POLICIES = frozenset(run.policy for run in FIT_RUNS)
 
 
-def _budget(words: float, sections: int, core_claims: int = 0) -> tuple[int, int]:
+def page_budget(words: float, sections: int, core_claims: int = 0) -> tuple[int, int]:
     """The page budget the plan goal enforces (adaptation-plan.ts pageBudget). An estimate knows no claims yet."""
     minimum = max(sections * 2, math.ceil(core_claims / 3), round(words / 650), 3)
     maximum = max(minimum + 2, min(140, round(words / 260)))
     return minimum, maximum
 
 
-def free_plan_pages(words: int, sections: int, left: int, *, core_claims: int = 0) -> Optional[dict[str, int]]:
-    """The page budget for the plan of somebody with ``left`` pages left. None when the largest plan the goal would
-    make for such a text fits: then the goal is told nothing and uses its own budget."""
-    # The goal rounds a half up and Python to the even number: the thousandth takes every half up here too.
-    minimum, maximum = _budget(words + 0.001, sections, core_claims)
-    if left >= maximum:
-        return None
-    return {"min": min(minimum, left), "max": left, "target": left}
+# The goal rounds a half up and Python to the even number: with this thousandth every half goes up here too.
+_AS_THE_GOAL_ROUNDS = 0.001
+
+
+def most_pages(words: int, sections: int, left: int) -> int:
+    """The most pages that a free manga of such a text gets, for somebody with ``left`` pages left. One number for what
+    the person is told, what the day holds the money for and what the plan may have."""
+    return min(left, page_budget(words + _AS_THE_GOAL_ROUNDS, sections)[1])
+
+
+def free_plan_pages(words: int, sections: int, left: int, *, core_claims: int = 0) -> dict[str, int]:
+    """What the plan goal is told of its page budget in a free run. Many core claims would give it more pages than were
+    promised: the maximum stays. The rest is the goal's own when its own maximum fits."""
+    most = most_pages(words, sections, left)
+    minimum, maximum = page_budget(words + _AS_THE_GOAL_ROUNDS, sections, core_claims)
+    if maximum <= most:
+        return {"max": most}
+    return {"min": min(minimum, most), "max": most, "target": most}
 
 
 def check_limits(
@@ -197,7 +207,7 @@ def high_cost(source_words: int, pages: int, *, reading: bool = True) -> float:
 def estimate(source_words: int, sections: int) -> dict[str, Any]:
     """Ranges for manga pages, cost and time. Pure function of the parsed size."""
     kwords = source_words / 1000
-    budget_min, budget_max = _budget(source_words, sections)
+    budget_min, budget_max = page_budget(source_words, sections)
     pages_low = min(budget_max, max(budget_min, math.floor(PAGES_PER_KWORD_LOW * kwords)))
     pages_high = min(budget_max, math.ceil(PAGES_PER_KWORD_HIGH * kwords))
     pages_high = max(pages_high, pages_low)

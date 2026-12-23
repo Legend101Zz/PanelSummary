@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, ApiError, READ_LIMIT_MS, WRITE_LIMIT_MS, deleteAccount, getMe, listBooks, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
+import { API_URL, ApiError, READ_LIMIT_MS, WRITE_LIMIT_MS, deleteAccount, getMe, getPreflight, listBooks, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -140,6 +140,16 @@ describe("no request waits for ever", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(seen.end).toBeInstanceOf(ApiError);
     expect(seen.end).toMatchObject({ status: 0, message: OFFLINE });
+  });
+
+  it("an estimate that never answers ends as one that failed (null) at the limit of a read: the page then says what it knows", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", silent());
+    const seen = watch(getPreflight("b1", { section_ids: ["s1"] }));
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS - 1);
+    expect(seen.end).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(seen.end).toEqual({ value: null });
   });
 
   /** An answer whose headers came and whose body never does. */

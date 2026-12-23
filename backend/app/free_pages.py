@@ -51,6 +51,20 @@ class Refusal(Exception):
         self.resets_at = resets_at
 
 
+_THEY_STAY = "The pages drawn so far stay. "
+
+
+def our_fault(drawn: bool) -> str:
+    """What a member reads when an error of ours ended their run. What it was is in the server's log. ``drawn``: the
+    manga has a page already."""
+    return f"Something went wrong on our side. {_THEY_STAY if drawn else ''}Try again later."
+
+
+def not_now(drawn: bool) -> str:
+    """And when the model provider refused a call. Its own words are about the site's account with it."""
+    return f"PanelSummary could not draw right now. {_THEY_STAY if drawn else ''}Try again later."
+
+
 def refusal(code: RefusalCode, now: datetime) -> Refusal:
     settings = get_settings()
     message = _SENTENCES[code].format(pages=settings.free_pages_per_account, goes_on=settings.free_goes_on_per_day)

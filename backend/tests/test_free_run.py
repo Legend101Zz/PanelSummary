@@ -8,6 +8,7 @@ skipped if none is reachable.
 from __future__ import annotations
 
 import asyncio
+import math
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -23,6 +24,9 @@ pytestmark = journey.pytestmark
 
 WORDS = 3 * 60 * 7  # in the three chapters of the test book, without their titles: its page budget is 6 to 8
 NOT_NOW = "PanelSummary could not draw right now. The pages drawn so far stay. Try again later."
+NOT_NOW_NO_PAGES = "PanelSummary could not draw right now. Try again later."
+OUR_FAULT = "Something went wrong on our side. The pages drawn so far stay. Try again later."
+OUR_FAULT_NO_PAGES = "Something went wrong on our side. Try again later."
 READING, PLAN, PAGE = "BOOK_UNDERSTANDING", "ADAPTATION_PLAN", "MANGA_PAGE"
 
 
@@ -247,7 +251,7 @@ def test_a_free_plan_is_cut_to_the_pages_left(tmp_path, monkeypatch, used, pages
         await _work()
         [asked] = worker.plan_inputs
         if pages is None:  # the largest plan such a book can get fits
-            assert set(asked) == {"book", "understanding"}
+            assert asked["pages"] == {"max": 8}
         else:
             assert asked["pages"] == {"min": min(6, pages), "max": pages, "target": pages}
         edition = await _edition(edition_id)
@@ -260,14 +264,40 @@ def test_a_free_plan_is_cut_to_the_pages_left(tmp_path, monkeypatch, used, pages
 def test_the_cut_of_the_plan():
     from app.preflight import free_plan_pages
 
-    assert free_plan_pages(WORDS, 3, 8) is None  # the budget of such a book is 6 to 8
+    assert free_plan_pages(WORDS, 3, 8) == {"max": 8}  # the budget of such a book is 6 to 8
     assert free_plan_pages(WORDS, 3, 7) == {"min": 6, "max": 7, "target": 7}
     assert free_plan_pages(5794, 2, 10) == {"min": 9, "max": 10, "target": 10}
-    assert free_plan_pages(5794, 2, 22) is None
-    # What the plan goal does and an estimate cannot: a page for every three core claims, and halves rounded up.
-    assert free_plan_pages(WORDS, 3, 10, core_claims=24) is None
-    assert free_plan_pages(WORDS, 3, 10, core_claims=25) == {"min": 9, "max": 10, "target": 10}
+    assert free_plan_pages(5794, 2, 22) == {"max": 22}
+    # The goal rounds halves up.
     assert free_plan_pages(2730, 2, 10) == {"min": 4, "max": 10, "target": 10}
+    assert free_plan_pages(2730, 2, 11) == {"max": 11}
+    # It would give a page for every three core claims, and more pages with them. Nobody was told of those.
+    assert free_plan_pages(WORDS, 3, 10, core_claims=18) == {"max": 8}
+    assert free_plan_pages(WORDS, 3, 10, core_claims=19) == {"min": 7, "max": 8, "target": 8}
+    assert free_plan_pages(WORDS, 3, 10, core_claims=60) == {"min": 8, "max": 8, "target": 8}
+    assert free_plan_pages(500, 1, 10, core_claims=30) == {"min": 5, "max": 5, "target": 5}
+
+
+def _goal_budget(words, sections, core_claims):
+    """``pageBudget`` of the plan goal (apps/agent-worker/src/goals/adaptation-plan.ts), with its rounding."""
+    least = max(sections * 2, -(-core_claims // 3), math.floor(words / 650 + 0.5), 3)
+    most = max(least + 2, min(140, math.floor(words / 260 + 0.5)))
+    return {"min": least, "max": most, "target": min(most, max(least, math.floor(words / 400 + 0.5)))}
+
+
+def test_the_plan_the_promise_and_the_hold_are_one_number():
+    from app import starts
+    from app.preflight import free_plan_pages, high_cost, most_pages
+
+    for words in [*range(1, 3200, 7), 390, 650, 1300, 1625, 2210, 2730, 3250, 40_000]:
+        for sections in (1, 2, 3, 5, 9):
+            for left in (1, 2, 4, 5, 9, 10):
+                promised = most_pages(words, sections, left)
+                assert 1 <= promised <= left
+                assert starts.cost_of_all(words, sections, left) == high_cost(words, promised)
+                for core_claims in (0, 1, 10, 25, 200):
+                    told = _goal_budget(words, sections, core_claims) | free_plan_pages(words, sections, left, core_claims=core_claims)
+                    assert 1 <= told["min"] <= told["target"] <= told["max"] == promised, (words, sections, left, core_claims, told)
 
 
 def test_a_book_with_many_core_claims_is_cut_too(tmp_path, monkeypatch):
@@ -275,8 +305,8 @@ def test_a_book_with_many_core_claims_is_cut_too(tmp_path, monkeypatch):
         worker.core_claims = 40
         await _press(api, book_id)
         await _work()
-        # by its words alone this book gets 8 pages at most, and 10 are left; with 40 core claims the goal asks for 14
-        assert worker.plan_inputs[0]["pages"] == {"min": 10, "max": 10, "target": 10}
+        # by its words this book gets 8 pages at most, and that was said; with 40 core claims the goal would ask for 14
+        assert worker.plan_inputs[0]["pages"] == {"min": 8, "max": 8, "target": 8}
 
     _run(tmp_path, monkeypatch, scenario)
 
@@ -1228,6 +1258,46 @@ def test_a_page_that_another_runner_drew_is_not_written_over(tmp_path, monkeypat
     _run(tmp_path, monkeypatch, scenario, JOB_LEASE_SECONDS="2", PAGE_ATTEMPTS="1" if answer == "the last try failed" else "2")
 
 
+@pytest.mark.parametrize("status", ["drawing", "failed"])
+def test_a_page_that_comes_just_before_a_write_is_not_written_over(tmp_path, monkeypatch, status):
+    """The runner that has the job now stores the page between the last look of the old one and its write: that of a new
+    try, or that of the end of the last one."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.documents import EditionPage
+        from app.jobs import generate
+
+        pages = EditionPage.get_motor_collection()
+        this = {"page_number": 2}
+        theirs = {"status": "accepted", "svg": "<svg>theirs</svg>", "error": None, "spec": {"claims": ["k2"]}}
+        came = []
+
+        def meets(name):
+            real = getattr(generate, name)
+
+            async def write(page, *args, **kwargs):
+                if (page.page_number, page.status) == (2, status) and not came:
+                    came.append(await pages.update_one({**this, "edition_id": page.edition_id}, {"$set": theirs}))
+                return await real(page, *args, **kwargs)
+
+            monkeypatch.setattr(generate, name, write)
+
+        meets("_store_free_page")
+        meets("_save_page")
+        worker.fails = {(PAGE, 2): 1} if status == "failed" else {}
+        edition_id = await _press(api, book_id)
+        await _work()
+        assert len(came) == 1
+        page = (await _pages(edition_id))[1]
+        assert (page.status, page.svg, page.error) == ("accepted", "<svg>theirs</svg>", None)
+        assert worker.pages_asked().count(2) == (1 if status == "failed" else 0)
+        assert await _used(user) == 2  # theirs is counted by the runner that stored it
+        edition = await _edition(edition_id)
+        assert (edition.status, edition.pages_accepted, edition.pages_failed) == ("complete", 3, 0)
+
+    _run(tmp_path, monkeypatch, scenario, PAGE_ATTEMPTS="1")
+
+
 def test_storing_a_free_page(tmp_path, monkeypatch):
     async def scenario(api, worker, book_id, user):
         from app.documents import EditionPage
@@ -1578,7 +1648,8 @@ def test_our_account_is_never_named_to_a_member(tmp_path, monkeypatch, how):
         edition_id = await _press(api, book_id)
         await _work()
         edition, job = await _edition(edition_id), await _job(edition_id)
-        assert (edition.status, edition.error, job.status, job.error) == ("failed", NOT_NOW, "failed", NOT_NOW)
+        told = NOT_NOW if "accepted" in await _states(edition_id) else NOT_NOW_NO_PAGES
+        assert (edition.status, edition.error, job.status, job.error) == ("failed", told, "failed", told)
         [(code, _)] = refuses.values()
         assert (edition.provider_stop["code"], edition.provider_stop["stage"]) == (code, stage)
         said = [job.message, job.error, edition.error, *(e.message for e in job.events)]
@@ -1590,6 +1661,32 @@ def test_our_account_is_never_named_to_a_member(tmp_path, monkeypatch, how):
             assert edition.provider_stop["message"] == LIMIT_TEXT
 
     _run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("drawn", [False, True])
+def test_the_pages_that_stay_are_named_only_when_there_are_any(tmp_path, monkeypatch, drawn):
+    """Page 1 is still being drawn when page 2 is refused: what is said at the end is about the end."""
+
+    async def scenario(api, worker, book_id, user):
+        worker.waits, worker.refuses = {(PAGE, 1)}, {(PAGE, 2): ("PROVIDER_AUTH", 1)}
+        if not drawn:
+            worker.refuses[(PAGE, 1)] = ("PROVIDER_AUTH", 1)
+        edition_id = await _press(api, book_id)
+        work = asyncio.create_task(_work())
+
+        for _ in range(500):
+            if any("could not draw" in event.message for event in (await _job(edition_id)).events):
+                break
+            await asyncio.sleep(0.01)
+        worker.waits.clear()
+        await asyncio.wait_for(work, 10)
+        edition, job = await _edition(edition_id), await _job(edition_id)
+        told = NOT_NOW if drawn else NOT_NOW_NO_PAGES
+        assert await _states(edition_id) == ["accepted" if drawn else "pending", "pending", "pending"]
+        assert (edition.error, job.error, job.message, edition.provider_stop["page"]) == (told, told, told, 2)
+        assert [e.message for e in job.events if "could not draw" in e.message][0] == f"Page 2: {NOT_NOW_NO_PAGES}"
+
+    _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="2")
 
 
 @pytest.mark.parametrize("call", [(READING, None), (PLAN, None), (PAGE, 1)], ids=lambda call: call[0])
@@ -1613,7 +1710,6 @@ def test_a_failed_attempt_does_not_name_it_either(tmp_path, monkeypatch, call, c
     _run(tmp_path, monkeypatch, scenario)
 
 
-OUR_FAULT = "Something went wrong on our side. The pages drawn so far stay. Try again later."
 INSIDE = ("minimax", "token", "mongo", "e11000", "error", "http", "worker", "database", "27017", "attempt")
 
 
@@ -1660,7 +1756,7 @@ def test_a_member_never_reads_what_went_wrong_inside(tmp_path, monkeypatch, capl
         if lane == "owner":  # as it always was
             assert edition.error == job.error and detail in job.error
             return
-        assert (edition.error, job.error) == (OUR_FAULT, OUR_FAULT)
+        assert (edition.error, job.error) == (OUR_FAULT_NO_PAGES, OUR_FAULT_NO_PAGES)
         for text in [job.message, *(e.message for e in job.events)]:
             assert not [word for word in INSIDE if word in text.lower().replace("(attempt", "").replace(": attempt", "")], text
 
@@ -1733,7 +1829,7 @@ def test_a_worker_that_does_not_know_us_costs_nothing(tmp_path, monkeypatch, goa
         edition_id = await _press(api, book_id)
         await _work()
         edition, before = await _edition(edition_id), {READING: 0, PLAN: 1, PAGE: 2}[goal]
-        assert (edition.status, edition.error) == ("failed", OUR_FAULT)
+        assert (edition.status, edition.error) == ("failed", OUR_FAULT_NO_PAGES)
         assert len([call for call in worker.asked if call[0] == goal]) > 1 and len(worker.paid) == before
         assert (round(await _spent(), 4), await _used(user), await _open_holds()) == (0.01 * before, 0, [])
         assert goal != PAGE or [(p.status, p.attempts) for p in await _pages(edition_id)] == [("pending", 0)] * 3

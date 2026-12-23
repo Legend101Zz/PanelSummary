@@ -21,11 +21,15 @@ describe("uploadFailure: what an upload that did not come back as done means", (
   it("a 401: nobody is signed in", () => {
     expect(failure(new ApiError("Sign in first.", 401))).toMatchObject({ message: "Sign in first.", retry: false, about: "signed-out" });
   });
+  // The server's two 429 sentences, letter for letter: STILL_OPEN and _none_left() in backend/app/uploads.py. The screen tells them apart by
+  // the word "tomorrow" (uploadFailure in uploadOutcome.ts). Whoever changes one of them there changes it here, and looks at that word.
+  const STILL_OPEN = "Your other PDF is still being added. Try again when that is done.";
+  const DAY_IS_FULL = "You can add 5 books a day. Try again tomorrow.";
   it("a 429 that passes by itself (their other PDF is still being added) can be tried again with the same file; the day's limit cannot", () => {
-    const open = failure(new ApiError("Your other PDF is still being added. Try again when that is done.", 429));
-    expect(open).toMatchObject({ file: FILE, message: "Your other PDF is still being added. Try again when that is done.", retry: true });
-    const day = failure(new ApiError("You can add 5 books a day. Try again tomorrow.", 429));
-    expect(day).toMatchObject({ message: "You can add 5 books a day. Try again tomorrow.", retry: false });
+    const open = failure(new ApiError(STILL_OPEN, 429));
+    expect(open).toMatchObject({ file: FILE, message: STILL_OPEN, retry: true });
+    const day = failure(new ApiError(DAY_IS_FULL, 429));
+    expect(day).toMatchObject({ message: DAY_IS_FULL, retry: false });
     // both were refused before the PDF was read: nothing says that it may be there
     for (const e of [open, day]) expect(e.about).toBeUndefined();
   });

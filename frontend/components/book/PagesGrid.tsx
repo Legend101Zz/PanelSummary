@@ -153,7 +153,7 @@ export function BeatRow({
         {!drawn && !failed ? <p className={styles.beatState}>{page.status === "drawing" ? "Drawing now." : "Not drawn yet."}</p> : null}
         {failed ? <p className={styles.beatState}>This page could not be drawn.</p> : null}
         {drawn && canRedraw && free?.block ? (
-          <p className={styles.beatState}>{blockRow(free.block, free.state?.limit)}</p>
+          <p className={styles.beatState}>{blockRow(free.block, free.state?.limit, free.now)}</p>
         ) : drawn && canRedraw ? (
           <div className={styles.redraw}>
             {/* a refused press shows its line in the note's place; the note comes back when the line clears */}

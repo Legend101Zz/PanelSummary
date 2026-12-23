@@ -6,7 +6,7 @@
 .line:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; border-radius: var(--app-radius); }
 /* The place of a switch that went while the page was open: as high as the switch (Switch.module.css), so nothing under it moves. */
 .switchRoom { height: 44px; }
-/* The line and its four invisible copies share one grid cell: the cell is as tall as the tallest, at any width. */
+/* The line and its three invisible copies share one grid cell: the cell is as tall as the tallest, at any width. Only the line that nobody can tell whether it was saved (it has no copy) and a longer refusal from the server may make it taller. */
 .slot { display: grid; min-width: 0; }
 .slot > * { grid-area: 1 / 1; min-width: 0; align-self: start; }
 .reserve { visibility: hidden; pointer-events: none; }

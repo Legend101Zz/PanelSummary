@@ -55,6 +55,7 @@ ACTIVE_EDITION_STATUSES = ("queued", "understanding", "planning", "drawing")
 # A book has one edition at a time that is at work or waits for the review of its plan, and a person has one run at a
 # time in each of the lanes below. Each of the two filters is that of a unique index (``$in`` in one needs MongoDB 6):
 # the indexes are what holds when several requests come at once (app/starts.py).
+ONE_OPEN_EDITION, ONE_RUN = "one_open_edition_per_book", "one_run_per_person_and_lane"  # the names of the two
 OPEN_EDITION_STATUSES = (*ACTIVE_EDITION_STATUSES, "awaiting_plan_review")
 OPEN_EDITION = {"status": {"$in": list(OPEN_EDITION_STATUSES)}}
 LIVE_RUN = {"status": {"$in": ["queued", "running"]}, "lane": {"$in": ["free", "own_key"]}}
@@ -169,7 +170,7 @@ class Edition(Document):
         indexes = [
             pymongo.IndexModel([("book_id", 1), ("created_at", -1)]),
             pymongo.IndexModel(
-                [("book_id", 1)], name="one_open_edition_per_book", unique=True, partialFilterExpression=OPEN_EDITION
+                [("book_id", 1)], name=ONE_OPEN_EDITION, unique=True, partialFilterExpression=OPEN_EDITION
             ),
         ]
 
@@ -270,7 +271,7 @@ class GenerationJob(Document):
             pymongo.IndexModel([("lane", 1), ("status", 1), ("created_at", 1)]),
             pymongo.IndexModel([("edition_id", 1)]),
             pymongo.IndexModel(
-                [("started_by", 1), ("lane", 1)], name="one_run_per_person_and_lane", unique=True, partialFilterExpression=LIVE_RUN
+                [("started_by", 1), ("lane", 1)], name=ONE_RUN, unique=True, partialFilterExpression=LIVE_RUN
             ),
         ]
 

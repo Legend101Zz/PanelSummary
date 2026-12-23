@@ -770,6 +770,8 @@ export const withOwnKey = (r: Range): string => `With your own key it gets about
 /** The time counts from the start of the drawing: a free manga may wait in line first. */
 export const freeFirstPage = (time: string): string => `Page 1 in ${time} once the drawing starts.`;
 export const FREE_COSTS_NOTHING = "Free pages cost you nothing.";
+/** Continue is off until the server has said whether a new manga may start. */
+export const FREE_CHECKING = "Checking your free pages.";
 /** What one more drawing of a page uses. */
 export const FREE_REDRAW = "Uses 1 of your free pages.";
 /** Beside Retry failed pages: what it uses, and how far the pages go (`left` null: not known). */
@@ -817,7 +819,10 @@ export interface FreeWords {
   soft: string[];
 }
 
-/** Why a free manga cannot start or go on, in words. CLOSED: making was closed while the page was open. */
+/**
+ * Why a free manga cannot start or go on, in words. CLOSED: making was closed while the page was open. `when` is what backAt says ("today at 4:00 pm").
+ * A code that this page does not know (a later server, and a tab from before it) has the server's own sentence.
+ */
 export function freeBlockWords(
   b: { code: FreeCode | "CLOSED"; message: string | null; times: number | null },
   o: { left?: number | null; limit?: number | null; when?: string | null; drawn?: number; ownKey?: boolean } = {},
@@ -829,7 +834,8 @@ export function freeBlockWords(
       return words(o.limit ? `You used your ${plural(o.limit, "free page")}.` : "You used all your free pages.", [o.ownKey && "Add your own key to keep drawing."]);
     case "FREE_DAY_BUDGET":
       return words(
-        "Free pages are used up for today.",
+        // the day is the server's: for some readers it ends on their own today, and then the pages are not used up for today
+        `Free pages are used up for ${o.when?.startsWith("today") ? "now" : "today"}.`,
         [o.when && `They come back ${o.when}.`],
         [`${o.left ? `You still have ${plural(o.left, "free page")}. ` : ""}We share a daily limit across everyone, and today's is gone.`],
       );
@@ -842,6 +848,8 @@ export function freeBlockWords(
       return words(b.message ?? "You already have a manga being drawn.");
     case "CLOSED":
       return words(MAKING_CLOSED);
+    default:
+      return words(b.message?.trim() || "This manga can't be drawn right now.");
   }
 }
 
@@ -1019,7 +1027,7 @@ export const ACCOUNT = {
   /** What goes and what stays, before the person presses. The second paragraph is set apart. Each sentence must stay true of app/deletion.py. */
   deleteBody: [
     "This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.",
-    "Books that MiniMax, the AI service, may have read, because you pressed Generate for them, stay with us, private ones too: the PDF, its text, the reading notes, the plans and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
+    "When you press Generate for a book, MiniMax, the AI service, reads it and makes reading notes. Books with reading notes stay with us, private ones too: the PDF, its text, the notes, the plans and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
     "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
   ],
   deleteField: (handle: string): string => `Type @${handle} to confirm`,
@@ -1031,7 +1039,7 @@ export const ACCOUNT = {
   /** The account may be deleted: no answer, an error of 500 or more or an answer that could not be read. The server deletes the books first, one by one. */
   deleteUnclear: "We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.",
   /** A 401: the session is gone, with the account (an earlier press that worked) or without it (signed out in another tab). */
-  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your account opens, it was not deleted.",
+  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.",
   /** Said once on the page that opens after the deletion. */
   deleted: "Your account was deleted.",
   ownerOnly: "For now only the owner of this site can sign in.",
@@ -1047,7 +1055,7 @@ export const REMOVE_BOOK = {
   title: "Remove this book?",
   body: [
     "It leaves your shelf and the site. You can't undo this.",
-    "If you pressed Generate for this book, MiniMax, the AI service that reads it, may have read it. Then we keep the PDF, its text, the reading notes, the plans and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
+    "If you pressed Generate for this book, MiniMax, the AI service that reads it, may have read it and made reading notes. If there are reading notes, we keep them with the PDF, its text, the plans and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
   ],
   cancel: "Cancel",
   confirm: "Remove it",
@@ -1216,7 +1224,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     paragraphs: [
       ["Google, when you sign in: your browser goes to Google's sign-in page, and our server then asks Google who you are."],
       [
-        "MiniMax, the AI model service that reads a book and plans its manga pages. When manga is made from a book, MiniMax receives the book's text and can look at pictures of the pages it plans. We never send it your name, email address or anything else from your Google account. But it gets everything written in the PDF, with its title and author, so if your name is in there, MiniMax gets it. We can't delete what MiniMax has already received. Today only the site owner can make manga.",
+        "MiniMax, the AI model service that reads a book and plans its manga pages. When manga is made from a book, MiniMax receives the book's text and can look at pictures of the pages it plans. We never send it your name, email address or anything else from your Google account. But it gets what is written in the PDF, with the title and author. When you draw only a part, it gets that part, and sometimes some text just before and after it. So if your name is in there, MiniMax gets it. We can't delete what MiniMax has already received. Today only the site owner can make manga.",
       ],
       ["No other outside service is part of the app. Its fonts and pictures come from this site, and it loads no scripts from anywhere else."],
     ],
@@ -1235,13 +1243,13 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Deleting your account",
     paragraphs: [
       [
-        `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has not read yet are deleted too, with their PDF file, unless another book we hold uses the very same file.`,
+        `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has made no reading notes for are deleted too, with their PDF file, unless another book we hold uses the very same file.`,
       ],
       [
-        "Books that MiniMax has already read stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. With each of these books we also note the date it was taken off your account. We keep them because reading and drawing a book costs money, and we may use that work again if someone adds the same PDF. The site does not do that yet.",
+        "Books that MiniMax has read and made reading notes for stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. With each of these books we also note the date it was taken off your account. We keep them because reading and drawing a book costs money, and we may use that work again if someone adds the same PDF. The site does not do that yet.",
       ],
       [
-        "You can also remove one book, from its page. The same happens to it: if MiniMax has already read it, it stays with no owner; if not, it is deleted.",
+        "You can also remove one book, from its page. The same happens to it: if MiniMax has read it and made reading notes for it, it stays with no owner; if not, it is deleted.",
       ],
       [
         "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id.",
