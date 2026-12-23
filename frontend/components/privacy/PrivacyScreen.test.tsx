@@ -97,7 +97,7 @@ describe("the Privacy page says what stays after an account is deleted", () => {
 
   it("does not say the Google id is only used to sign in and to know whose books are whose: the codes of the free pages and of a day's starts are made from it", () => {
     expect(section("google")[1]).toContain(
-      "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and to count your free pages and the manga you start in a day, so that deleting an account does not start these counts again.",
+      "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and to count your free pages and the manga you start in a day, so that deleting an account does not start these counts again. We may also write to your email address if your account, your books or a model key of yours could be in danger, and for nothing else.",
     );
   });
 
