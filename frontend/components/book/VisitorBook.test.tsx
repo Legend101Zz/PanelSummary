@@ -200,11 +200,16 @@ describe("the site owner on a member's book", () => {
   it("a manga at rest, or one that waits for its maker's approval, has nothing to stop", () => {
     for (const e of [null, edition("complete", [A, A]), edition("cancelled", [A, P]), edition("failed", [A, F]), edition("awaiting_plan_review", [])]) expect(render(e, { onStop: () => undefined }, THEIRS)).not.toContain("Stop drawing");
   });
-  it("a reader who may not edit the book reads that it is being drawn, and has no Stop", () => {
+  it("a reader who may not edit the book is not told that it waits: it is not drawn yet, and has no Stop", () => {
     const html = render(waits({ queue: null, lane: null, reduced: true }));
-    expect(html).toContain('data-state="drawing"');
-    expect(html).not.toContain("Stop drawing");
-    expect(visitorState({ status: "parsed", mine: false, can_edit: false }, waits())).toBe("drawing");
+    expect(html).toContain('data-state="before"');
+    expect(html).toContain("Not drawn yet");
+    expect(html).not.toMatch(/Stop drawing|Drawing now|In line/);
+    const others = { status: "parsed", mine: false, can_edit: false } as const;
+    expect(visitorState(others, waits({}, [P, P]))).toBe("before");
+    // one that has pages already, and waits to go on, or was cut in the middle
+    expect(visitorState(others, waits({}, [A, P]))).toBe("drawing");
+    expect(visitorState(others, waits({ status: "drawing" }, [P, P]))).toBe("drawing");
   });
 });
 

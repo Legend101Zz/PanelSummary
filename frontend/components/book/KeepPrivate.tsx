@@ -104,6 +104,7 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
   const lineId = useId();
   const me = useMe();
   const [asked, setAsked] = useState<"public" | "private" | null>(null); // null: what the book says
+  useEffect(() => setAsked(null), [book.visibility]); // the page has caught up with the answer
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(0);
   const visibility = asked ?? book.visibility;
@@ -127,7 +128,7 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
     /** What the server says it is now, after a save that worked and one that did not. */
     const show = (now: "public" | "private") => {
       focused.current = document.activeElement?.getAttribute("aria-describedby") === lineId;
-      setAsked(null);
+      setAsked(now); // the page may look at the book a while later
       onChanged?.(now);
     };
     try {

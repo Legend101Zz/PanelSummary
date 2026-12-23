@@ -106,6 +106,24 @@ describe("Keep private says who sees the book now", () => {
   });
 });
 
+describe("a book that was asked for before its Keep private was saved, and is answered after", () => {
+  it("does not take the saved choice back; the next answer has the word again", async () => {
+    const s = await page(book({ mine: true, can_edit: true, visibility: "public", status: "parsing" }), "member");
+    const keep = () => (s.visitor().keepPrivate as ReactElement<{ book: BookDetail; onChanged: (now: string) => void; onGone: () => void }>).props;
+    let come = (_: unknown) => {};
+    server.book = new Promise((r) => (come = r));
+    keep().onGone(); // looks again, as the page does every 2 s while the PDF is read
+    keep().onChanged("private");
+    come(book({ mine: true, can_edit: true, visibility: "public", status: "parsed" }));
+    await s.settle();
+    expect([keep().book.visibility, keep().book.status]).toEqual(["private", "parsed"]);
+    server.book = book({ mine: true, can_edit: true, visibility: "public" });
+    keep().onGone();
+    await s.settle();
+    expect(keep().book.visibility).toBe("public");
+  });
+});
+
 describe("after the Stop: where the button was it says how far the drawing got", () => {
   const start = (over: Partial<VisitorBookProps> = {}) => {
     const props: VisitorBookProps = { bookId: "b1", book: book({ can_edit: true }), edition: running, coverSvg: null, lastRead: null, onStop: () => undefined, ...over };
