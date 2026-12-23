@@ -33,6 +33,8 @@ FREE_STOPS = ("FREE_PAGES_OUT", "FREE_DAY_CAP")
 
 # What a member is told when the model provider refuses a call. Its own words are about the site's account with it.
 NOT_NOW = "PanelSummary could not draw right now. The pages drawn so far stay. Try again later."
+# And when an error of ours ended the run. What it was is in the server's log.
+OUR_FAULT = "Something went wrong on our side. The pages drawn so far stay. Try again later."
 
 
 class FreeRun:
@@ -86,7 +88,9 @@ class FreeRun:
         await spend(self.edition_id, float(receipt.get("cost_usd") or 0.0), utcnow())
 
     async def no_answer(self, page: Optional[int] = None) -> str:
-        """Count a call that went out and got no answer, and say so for the job's events."""
+        """Count a call that went out and got no answer, and say so for the job's events. When it is asked for again, the
+        worker may still have its answer: then the cost of that receipt is counted on top of this estimate. That is
+        accepted: the day can be counted too high by it, never too low."""
         dear = high_cost(self.words, 0) if page is None else high_cost(self.words, 1, reading=False)
         await spend(self.edition_id, dear, utcnow())
         return f"No answer came to a call. It counts as ${dear:.2f} today, which is an estimate."

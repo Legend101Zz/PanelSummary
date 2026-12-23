@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from bson import ObjectId
 from pymongo import ReturnDocument
+from pymongo.errors import PyMongoError
 
 from app.db import init_db
 from app.deletion import sweep_leftovers
@@ -230,8 +231,8 @@ async def execute(job: GenerationJob) -> None:
 
 
 async def _execute(job: GenerationJob) -> None:
-    from app.jobs.free_run import settle_run
-    from app.jobs.generate import ended_before, mark_cancelled, mark_failed, run_generate_job
+    from app.jobs.free_run import OUR_FAULT, settle_run
+    from app.jobs.generate import ended_before, mark_cancelled, mark_failed, put_back_drawing_pages, run_generate_job
     from app.jobs.parse import NOT_NOW, end_reading, run_parse_job
 
     # Before anything else, a late Stop too: it would turn a manga that is complete into a cancelled one.
@@ -253,7 +254,8 @@ async def _execute(job: GenerationJob) -> None:
         outcome = (status, message, None)
     except BookGone:
         outcome = ("cancelled", "The book was deleted.", None)
-        await settle_run(job)
+        if await settle_run(job) and job.lane == "free":
+            await put_back_drawing_pages(job.edition_id)  # its edition may be kept
     except JobCancelled:
         if ctx.lost and await GenerationJob.get_motor_collection().count_documents({"_id": job.id}, limit=1):
             outcome = None  # nobody stopped it: it is lost to this run, which writes no end. It is claimed again
@@ -271,7 +273,14 @@ async def _execute(job: GenerationJob) -> None:
             await mark_failed(job, str(refused), refused.detail | {"code": refused.code})
     except Exception as error:  # noqa: BLE001 — a job failure must be recorded, not lost
         detail = f"{error.__class__.__name__}: {error}"[:2000]
-        if job.kind == "generate":
+        if job.kind == "generate" and job.lane == "free":  # its person reads one sentence, the log has the rest
+            # the text of an error that is not ours or the database's can hold a part of the book
+            text = f": {error}" if isinstance(error, (RuntimeError, PyMongoError)) else ""
+            where = "".join(traceback.format_tb(error.__traceback__))
+            logger.error("job %s failed: %s%s\n%s", job.id, type(error).__name__, text[:2000], where)
+            outcome = ("failed", "Failed", OUR_FAULT)
+            await mark_failed(job, OUR_FAULT)
+        elif job.kind == "generate":
             logger.exception("job %s failed", job.id)
             outcome = ("failed", "Failed", detail)
             await mark_failed(job, detail)

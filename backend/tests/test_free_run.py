@@ -28,7 +28,10 @@ READING, PLAN, PAGE = "BOOK_UNDERSTANDING", "ADAPTATION_PLAN", "MANGA_PAGE"
 
 class Worker(Places):
     """The fake worker with a plan of ``planned`` pages (never more than it was told), a price for each call, and calls
-    that wait, fail, are refused or get no answer when a test says so. A call is named (goal, page)."""
+    that wait, fail, are refused or get no answer when a test says so. A call is named (goal, page).
+
+    Like the real one (apps/agent-worker/src/server.ts) it keeps a run that SUCCEEDED: asked for the same run id again,
+    it answers with that run and pays for nothing."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -43,18 +46,50 @@ class Worker(Places):
         self.silent: dict = {}  # call -> how its first answer gets lost: "late", "cut" or "unreadable"
         self.waits: set = set()  # calls that stay at work while they are in here
         self.asked: list = []
+        self.kept: dict[str, dict] = {}  # run id -> the answer of a run that worked
+        self.paid: list = []  # the run ids that the model worked on, in the order they came
+        self.at_work: set[str] = set()
+        self.stop_cost = None  # what a stopped call says it cost; None: it never answers
+        self.stopped_runs: set[str] = set()
+        self.refusal_cost = 0.0
+        self.http: dict = {}  # call -> (status, body) of its first answer
+
+    async def cancel(self, run_id: str):
+        self.stopped_runs.add(run_id)
+        return await super().cancel(run_id)
 
     async def runs(self, request: Request):
         body = await request.json()
-        goal, page = body["goal_type"], body["input"].get("page_number")
-        call = (goal, page)
-        if goal in self.full_for or self.active >= self.places:
+        call, run_id = (body["goal_type"], body["input"].get("page_number")), body["run_id"]
+        if call[0] in self.full_for or self.active >= self.places:
             return await super().runs(request)
         self.asked.append(call)
+        while run_id in self.at_work:
+            await asyncio.sleep(0.01)
+        if run_id in self.kept:
+            return self.kept[run_id]
+        self.at_work.add(run_id)
+        try:
+            answer = await self._work_on(call, body, request)
+        finally:
+            self.at_work.discard(run_id)
+        if isinstance(answer, dict) and answer["state"] == "SUCCEEDED":
+            self.kept[run_id] = answer
+        return answer
+
+    async def _work_on(self, call, body, request: Request):
+        goal, _ = call
+        self.paid.append(body["run_id"])
         if goal == PLAN:
             self.plan_inputs.append(body["input"])
         while call in self.waits:
             await asyncio.sleep(0.01)
+            if self.stop_cost is not None and body["run_id"] in self.stopped_runs:
+                trace = {"tokens": {"input": 10, "output": 5}, "cost_usd": self.stop_cost}
+                return {"run_id": body["run_id"], "state": "CANCELLED", "error": {"code": "CANCELLED"}, "trace": trace}
+        if call in self.http:
+            status, answer = self.http.pop(call)
+            return JSONResponse(answer, status_code=status)
         lost = self.silent.pop(call, None)
         if lost == "late":
             await asyncio.sleep(1.2)
@@ -65,10 +100,16 @@ class Worker(Places):
         code, times = self.refuses.get(call, ("", 0))
         if times:
             self.refuses[call] = (code, times - 1)
-            return _refusal(code, body["run_id"], {"provider": "minimax"})
+            refusal = _refusal(code, body["run_id"], {"provider": "minimax"})
+            refusal["trace"]["cost_usd"] = self.refusal_cost
+            return refusal
         if call in self.errors:
             return {"run_id": body["run_id"], "state": "FAILED", "error": self.errors.pop(call)}
         answer = await super().runs(request)
+        if goal == PAGE and answer["state"] == "SUCCEEDED":  # each picture is another one
+            render = answer["result"]["render"]
+            render["svg"] = render["svg"].replace("</svg>", f"<!-- {len(self.paid)} --></svg>")
+            render["svg_hash"] = f"hash {len(self.paid)}"
         if self.fails.get(call):
             self.fails[call] -= 1
             answer = {**answer, "state": "FAILED", "result": None, "error": {"code": "NO_SUBMISSION", "message": "fake failure"}}
@@ -713,8 +754,8 @@ def test_a_receipt_without_a_cost(tmp_path, monkeypatch, call, error):
 # --- the end of a run ---
 
 
-def _watch_the_ends(monkeypatch) -> list:
-    """The open holds at each write that takes an edition out of its "at work" status."""
+def _watch_the_ends(monkeypatch, look=None) -> list:
+    """What ``look`` sees (the open holds) at each write that takes an edition out of its "at work" status."""
     from motor.motor_asyncio import AsyncIOMotorCollection
 
     from app.documents import ACTIVE_EDITION_STATUSES
@@ -724,7 +765,7 @@ def _watch_the_ends(monkeypatch) -> list:
     async def update_one(self, which, update, *args, **kwargs):
         status = update.get("$set", {}).get("status") if isinstance(update, dict) else None
         if self.name == "editions" and status is not None and status not in ACTIVE_EDITION_STATUSES:
-            seen.append((status, await _open_holds()))
+            seen.append((status, await (look or _open_holds)()))
         return await real(self, which, update, *args, **kwargs)
 
     monkeypatch.setattr(AsyncIOMotorCollection, "update_one", update_one)
@@ -892,6 +933,434 @@ def test_a_member_whose_account_is_gone_pays_for_no_call(tmp_path, monkeypatch):
     _run(tmp_path, monkeypatch, scenario)
 
 
+# --- a page that is drawn again ---
+
+
+async def _redraw(api, edition_id, page) -> None:
+    answer = await api.post(f"/editions/{edition_id}/pages/{page}/redraw")
+    assert answer.status_code == 200, answer.text
+
+
+@pytest.mark.parametrize("lane", ["owner", "free"])
+def test_a_redraw_gets_a_new_picture(tmp_path, monkeypatch, lane):
+    """The worker keeps its finished runs for half an hour: the first picture may not come back as the new one."""
+
+    async def scenario(api, worker, book_id, user):
+        edition_id = await _press(api, book_id)
+        await _work()
+        pictures = {(await _pages(edition_id))[1].svg}
+        for again in (1, 2):
+            paid = len(worker.paid)
+            await _redraw(api, edition_id, 2)
+            await _work()
+            page = (await _pages(edition_id))[1]
+            pictures.add(page.svg)
+            assert (len(pictures), len(worker.paid)) == (again + 1, paid + 1)
+            assert (page.status, len(page.receipts), len({r["run_id"] for r in page.receipts})) == ("accepted", again + 1, again + 1)
+        assert await _used(user) == (5 if lane == "free" else 0)
+
+    _run_in(lane, tmp_path, monkeypatch, scenario)
+
+
+def test_a_plan_for_more_pages_than_are_left_is_not_taken(tmp_path, monkeypatch):
+    """The runner died while the worker made the plan. By the time the plan is asked for again, fewer pages are left."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.jobs.runner import execute
+
+        worker.planned, worker.waits = 8, {(PLAN, None)}
+        edition_id = await _press(api, book_id)
+        await _set_used(user, 6)
+        task = asyncio.create_task(execute(await claim_next()))
+        await _until(lambda: worker.plan_inputs)
+        await _die(task)
+        worker.waits.clear()
+        await _until(lambda: any("-plan-" in run_id for run_id in worker.kept))
+        await _set_used(user, 8)
+        await _work()
+        assert [asked["pages"]["max"] for asked in worker.plan_inputs] == [4, 2]
+        assert ((await _edition(edition_id)).status, await _states(edition_id)) == ("complete", ["accepted"] * 2)
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_plan_that_got_lost_is_taken_when_it_still_fits(tmp_path, monkeypatch):
+    async def scenario(api, worker, book_id, user):
+        worker.silent = {(PLAN, None): "late"}
+        await _press(api, book_id)
+        await _work()
+        assert (worker.asked.count((PLAN, None)), len([r for r in worker.paid if "-plan-" in r])) == (2, 1)
+
+    _run(tmp_path, monkeypatch, scenario, used=6, AGENT_CALL_TIMEOUT_SECONDS="0.8")
+
+
+REDRAWN_NOT = ["refused", "day used up", "failed twice", "stopped", "stopped while it waited", "a bug", "stopped after a restart"]
+
+
+@pytest.mark.parametrize("missing", [False, True], ids=["nothing else is missing", "page 4 is missing"])
+@pytest.mark.parametrize("how", REDRAWN_NOT)
+def test_a_page_that_was_not_drawn_again_comes_back_as_it_was(tmp_path, monkeypatch, how, missing):
+    """It was drawn and counted. Shown again, it is not counted again, and the manga is as complete as it was."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.jobs import generate
+        from app.jobs.runner import execute
+
+        worker.planned = 4
+        if missing:
+            worker.fails = {(PAGE, 4): 2}
+        edition_id = await _press(api, book_id)
+        await _work()
+        before = (await _pages(edition_id))[1]
+        used, spent = await _used(user), await _spent()
+        if missing:
+            worker.waits = {(PAGE, 4)}  # and page 4 gets no answer in this run either
+        await _redraw(api, edition_id, 2)
+
+        async def shown():
+            return [page.status for page in await _pages(edition_id) if page.svg]
+
+        ends = _watch_the_ends(monkeypatch, shown)
+        if how == "refused":
+            worker.refuses = {(PAGE, 2): ("PROVIDER_LIMIT", 1)}
+        elif how == "day used up":
+            await _others_spend(10)
+        elif how == "failed twice":
+            worker.fails = {(PAGE, 2): 2, (PAGE, 4): 2}
+            worker.waits.clear()
+        elif how == "a bug":
+            worker.fails = {(PAGE, 4): 2}
+            worker.waits.clear()
+            real = generate.receipt_from
+
+            def broken(goal, run_id, outcome):
+                if "-page2-" in run_id:
+                    raise KeyError("a bug")
+                return real(goal, run_id, outcome)
+
+            monkeypatch.setattr(generate, "receipt_from", broken)
+        elif how in ("stopped", "stopped after a restart"):
+            worker.waits |= {(PAGE, 2)}
+        if how == "stopped while it waited":
+            await api.post(f"/editions/{edition_id}/cancel")
+            assert await claim_next() is None
+        else:
+            asked = len(worker.asked)
+            task = asyncio.create_task(execute(await claim_next()))
+            if how in ("stopped", "stopped after a restart"):
+                await _until(lambda: len(worker.asked) > asked)
+                if how == "stopped after a restart":
+                    await _die(task)
+                await api.post(f"/editions/{edition_id}/cancel")
+            if how == "refused":
+                await _until(lambda: not worker.refuses[(PAGE, 2)][1])
+                worker.waits.clear()
+                worker.fails = {(PAGE, 4): 1}
+            await (_work() if how == "stopped after a restart" else asyncio.wait_for(task, 15))
+        worker.waits.clear()
+
+        after, edition = (await _pages(edition_id))[1], await _edition(edition_id)
+        assert (after.status, after.svg, after.error) == ("accepted", before.svg, None)
+        assert (await _used(user), await _open_holds()) == (used, []) and await _spent() >= spent
+        assert (edition.pages_accepted, await _states(edition_id)) == (3 if missing else 4, ["accepted"] * 3 + [(await _states(edition_id))[3]])
+        assert ends and all(seen == ["accepted"] * (3 if missing else 4) for _, seen in ends)
+        if not missing:
+            assert (edition.status, edition.pages_failed, edition.error, edition.provider_stop) == ("complete", 0, None, None)
+            assert edition.coverage["core_not_conveyed"] == []
+        else:
+            ended = {"failed twice": "completed_with_failures", "stopped": "cancelled", "stopped while it waited": "cancelled", "stopped after a restart": "cancelled"}
+            assert edition.status == ended.get(how, "failed")
+            assert edition.pages_failed == (await _states(edition_id)).count("failed")
+        assert await claim_next() is None
+
+    _run(tmp_path, monkeypatch, scenario, JOB_LEASE_SECONDS="2", PAGE_ATTEMPTS="2")
+
+
+@pytest.mark.parametrize("how", ["stopped", "a bug"])
+def test_the_numbers_count_the_page_that_came_back(tmp_path, monkeypatch, how):
+    """Pages 3 and 4 are missing and page 2 is to be drawn again. Page 4 gets drawn, then the run ends."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.jobs import generate
+        from app.jobs.runner import execute
+
+        worker.planned = 4
+        worker.fails = {(PAGE, 3): 2, (PAGE, 4): 2}
+        edition_id = await _press(api, book_id)
+        await _work()
+        assert (await _states(edition_id), await _used(user)) == (["accepted", "accepted", "failed", "failed"], 2)
+        worker.fails = {(PAGE, 3): 2}
+        worker.waits = {(PAGE, 2), (PAGE, 3)}
+        await _redraw(api, edition_id, 2)
+        real = generate.receipt_from
+
+        def broken(goal, run_id, outcome):
+            if how == "a bug" and "-page2-" in run_id:
+                raise KeyError("a bug")
+            return real(goal, run_id, outcome)
+
+        monkeypatch.setattr(generate, "receipt_from", broken)
+        task = asyncio.create_task(execute(await claim_next()))
+        for _ in range(1000):
+            if (await _states(edition_id))[3] == "accepted" and (await _edition(edition_id)).pages_accepted == 2:
+                break
+            await asyncio.sleep(0.01)
+        if how == "stopped":
+            await api.post(f"/editions/{edition_id}/cancel")
+        else:
+            worker.waits.clear()
+        await asyncio.wait_for(task, 15)
+        worker.waits.clear()
+        edition, states = await _edition(edition_id), await _states(edition_id)
+        assert (edition.status, edition.pages_accepted) == ("cancelled" if how == "stopped" else "failed", 3)
+        assert (states[:2], states[3], edition.pages_failed) == (["accepted"] * 2, "accepted", states.count("failed"))
+        assert await _used(user) == 3
+
+    _run(tmp_path, monkeypatch, scenario, JOB_LEASE_SECONDS="2", PAGE_ATTEMPTS="2")
+
+
+def test_the_last_page_left_goes_to_another_page_than_the_redrawn_one(tmp_path, monkeypatch):
+    async def scenario(api, worker, book_id, user):
+        worker.fails = {(PAGE, 1): 2}
+        edition_id = await _press(api, book_id)
+        await _work()
+        old = (await _pages(edition_id))[2].svg
+        await _set_used(user, 9)
+        await _redraw(api, edition_id, 3)
+        await _work()
+        edition, job = await _edition(edition_id), await _job(edition_id)
+        assert (await _states(edition_id), (await _pages(edition_id))[2].svg) == (["accepted"] * 3, old)
+        assert (edition.status, edition.pages_accepted, edition.pages_failed, await _used(user)) == ("complete", 3, 0, 10)
+        assert (job.status, job.error) == ("failed", "You used your 10 free pages.")  # why there is no new picture
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_an_ended_edition_that_lacks_a_drawn_page_gets_it_back(tmp_path, monkeypatch):
+    async def scenario(api, worker, book_id, user):
+        from app.documents import Edition, EditionPage
+
+        edition_id = await _press(api, book_id)
+        await _die_before_the_job_ends(monkeypatch)
+        await EditionPage.get_motor_collection().update_one({"edition_id": edition_id, "page_number": 2}, {"$set": {"status": "pending"}})
+        await Edition.get_motor_collection().update_one({}, {"$set": {"status": "cancelled", "pages_accepted": 2}})
+        calls = len(worker.asked)
+        await _work()
+        edition = await _edition(edition_id)
+        assert (edition.status, edition.pages_accepted, await _states(edition_id)) == ("complete", 3, ["accepted"] * 3)
+        assert (len(worker.asked), await _used(user), (await _job(edition_id)).status) == (calls, 3, "succeeded")
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_kept_book_does_not_lose_the_page_that_was_to_be_drawn_again(tmp_path, monkeypatch):
+    """The account went when a runner had just taken the redraw. The manga stays for those who read it."""
+
+    async def scenario(api, worker, book_id, user):
+        from bson import ObjectId
+
+        from app.documents import KeptBook, LibraryBook
+        from app.jobs.runner import execute
+
+        edition_id = await _press(api, book_id)
+        await _work()
+        await _redraw(api, edition_id, 2)
+        job, paid = await claim_next(), len(worker.paid)
+        await KeptBook.get_motor_collection().insert_one({"_id": ObjectId(book_id)})
+        await LibraryBook.get_motor_collection().delete_one({"_id": ObjectId(book_id)})
+        await execute(job)
+        assert (await _states(edition_id), (await _edition(edition_id)).status) == (["accepted"] * 3, "complete")
+        assert (len(worker.paid), await _open_holds()) == (paid, [])
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_the_owners_redraw_that_fails_stays_as_it_was(tmp_path, monkeypatch):
+    async def scenario(api, worker, book_id, user):
+        edition_id = await _press(api, book_id)
+        await _work()
+        worker.refuses = {(PAGE, 2): ("PROVIDER_LIMIT", 1)}
+        await _redraw(api, edition_id, 2)
+        await _work()
+        edition = await _edition(edition_id)
+        assert (edition.status, edition.pages_accepted, await _states(edition_id)) == ("failed", 2, ["accepted", "pending", "accepted"])
+
+    _run_in("owner", tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("answer", ["failed", "refused", "stopped", "the last try failed"])
+def test_a_page_that_another_runner_drew_is_not_written_over(tmp_path, monkeypatch, answer):
+    async def scenario(api, worker, book_id, user):
+        from app.documents import EditionPage
+        from app.jobs.runner import execute
+
+        worker.waits, call = {(PAGE, 2)}, (PAGE, 2)
+        if answer == "refused":
+            worker.refuses = {call: ("PROVIDER_UNAVAILABLE", 2)}
+        elif answer == "stopped":
+            worker.stop_cost = 0.01
+        else:
+            worker.fails = {call: 2}
+        edition_id = await _press(api, book_id)
+        task = asyncio.create_task(execute(await claim_next()))
+        for _ in range(500):
+            if await _used(user) == 2:
+                break
+            await asyncio.sleep(0.01)
+        theirs = {"status": "accepted", "svg": "<svg>theirs</svg>", "error": None, "spec": {"claims": ["k2"]}}
+        await EditionPage.get_motor_collection().update_one({"edition_id": edition_id, "page_number": 2}, {"$set": theirs})
+        await _set_used(user, 3)
+        if answer == "stopped":
+            await api.post(f"/editions/{edition_id}/cancel")
+        else:
+            worker.waits.clear()
+        await asyncio.wait_for(task, 10)
+        worker.waits.clear()
+        page = (await _pages(edition_id))[1]
+        assert (page.status, page.svg, page.error, await _used(user)) == ("accepted", "<svg>theirs</svg>", None, 3)
+        assert worker.pages_asked().count(2) == 1  # and it is not asked for again
+        assert (await _edition(edition_id)).status == "complete"
+
+    _run(tmp_path, monkeypatch, scenario, JOB_LEASE_SECONDS="2", PAGE_ATTEMPTS="1" if answer == "the last try failed" else "2")
+
+
+def test_storing_a_free_page(tmp_path, monkeypatch):
+    async def scenario(api, worker, book_id, user):
+        from app.documents import EditionPage
+        from app.jobs.generate import _store_free_page
+        from app.jobs.runner import BookGone
+
+        page = EditionPage(edition_id="1" * 24, page_number=1, section_id="s1", status="drawing")
+        await page.insert()
+        page.status = "accepted"
+        assert await _store_free_page(page) is True
+        assert await _store_free_page(page) is False  # it is there already
+        await EditionPage.get_motor_collection().delete_one({"_id": page.id})
+        with pytest.raises(BookGone):  # deleted with its book: it is not made again
+            await _store_free_page(page)
+        assert await EditionPage.find_all().count() == 0
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+# --- nothing is sent after Stop (every lane) ---
+
+GONE = {
+    "stopped": {"$set": {"cancel_requested": True}},
+    "taken by another runner": {"$set": {"lease_owner": "other:1"}},
+    "deleted": None,
+}
+
+
+@pytest.mark.parametrize("lane", ["owner", "free"])
+@pytest.mark.parametrize("what", GONE)
+@pytest.mark.parametrize("during", ["the reading", "the plan", "a page", "the wait after a lost answer"])
+def test_nothing_is_sent_once_the_run_was_stopped(tmp_path, monkeypatch, during, what, lane):
+    """The heartbeat looks every 30 seconds: each call looks for itself."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.documents import GenerationJob
+        from app.jobs import generate
+        from app.jobs.runner import execute
+
+        call = {"the reading": (READING, None), "the plan": (PLAN, None)}.get(during, (PAGE, 1))
+        if during == "the wait after a lost answer":
+            monkeypatch.setattr(generate, "WORKER_RETRY_DELAYS", [0.5] * 4)
+            worker.silent = {call: "cut"}
+        else:
+            worker.waits = {call}
+        edition_id = await _press(api, book_id)
+        job = await claim_next()
+        task = asyncio.create_task(execute(job))
+        await _until(lambda: call in worker.asked)
+        jobs = GenerationJob.get_motor_collection()
+        await (jobs.delete_one({"_id": job.id}) if GONE[what] is None else jobs.update_one({"_id": job.id}, GONE[what]))
+        asked = len(worker.asked)
+        worker.waits.clear()
+        await asyncio.wait_for(task, 10)
+        assert len(worker.asked) == asked
+        if what == "taken by another runner":
+            assert (await _edition(edition_id)).status in ("understanding", "planning", "drawing")
+        else:
+            assert (await _edition(edition_id)).status == "cancelled"
+
+    _run_in(lane, tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
+
+
+@pytest.mark.parametrize("lane", ["owner", "free"])
+@pytest.mark.parametrize("what", ["the look for Stop", "the budget"])
+def test_a_database_that_is_away_for_a_moment_does_not_end_the_run(tmp_path, monkeypatch, what, lane):
+    async def scenario(api, worker, book_id, user):
+        from pymongo.errors import AutoReconnect
+
+        from app.jobs import free_run, generate
+
+        where, name = (generate, "taken_by_another") if what == "the look for Stop" else (free_run, "spent_on")
+        real, failed = getattr(where, name), []
+
+        async def away(*args):
+            if len(failed) < 4:
+                failed.append(len(worker.asked))
+                raise AutoReconnect("mongo.internal:27017 is away")
+            return await real(*args)
+
+        monkeypatch.setattr(where, name, away)
+        edition_id = await _press(api, book_id)
+        await _work()
+        assert (await _edition(edition_id)).status == "complete"
+        if what == "the look for Stop" or lane == "free":
+            assert failed == [0] * 4  # nothing was sent while nobody knew whether it may be
+
+    _run_in(lane, tmp_path, monkeypatch, scenario)
+
+
+def test_a_fault_of_ours_in_the_look_ends_the_run(tmp_path, monkeypatch):
+    """It is no database that comes back: waiting for it would never end."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.jobs import generate
+
+        async def broken(_job_id):
+            raise TypeError("a bug")
+
+        edition_id = await _press(api, book_id)
+        monkeypatch.setattr(generate, "taken_by_another", broken)
+        await _work()
+        assert (worker.asked, (await _edition(edition_id)).status) == ([], "failed")
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("call", [(READING, None), (PLAN, None), (PAGE, 1)], ids=lambda call: call[0])
+def test_a_stopped_call_with_its_receipt_is_counted(tmp_path, monkeypatch, call):
+    async def scenario(api, worker, book_id, user):
+        from app.jobs.runner import execute
+
+        worker.waits, worker.stop_cost = {call}, 0.07
+        edition_id = await _press(api, book_id)
+        task = asyncio.create_task(execute(await claim_next()))
+        await _until(lambda: call in worker.asked)
+        before = {READING: 0, PLAN: 1, PAGE: 2}[call[0]]
+        await api.post(f"/editions/{edition_id}/cancel")
+        await asyncio.wait_for(task, 10)
+        assert (await _edition(edition_id)).status == "cancelled"
+        assert await _spent() == pytest.approx(0.01 * before + 0.07)
+
+    _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1", JOB_LEASE_SECONDS="2")
+
+
+@pytest.mark.parametrize("call", [(READING, None), (PLAN, None), (PAGE, 1)], ids=lambda call: call[0])
+def test_a_refused_call_that_cost_something_is_counted(tmp_path, monkeypatch, call):
+    async def scenario(api, worker, book_id, user):
+        worker.refuses, worker.refusal_cost = {call: ("PROVIDER_LIMIT", 1)}, 0.07
+        edition_id = await _press(api, book_id)
+        await _work()
+        before = {READING: 0, PLAN: 1, PAGE: 2}[call[0]]
+        assert await _spent() == pytest.approx(0.01 * before + 0.07) == (await _edition(edition_id)).totals.cost_usd
+
+    _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
+
+
 # --- a job that is claimed again after its edition ended (every lane) ---
 
 
@@ -1005,10 +1474,11 @@ def test_a_job_claimed_again_while_a_new_run_of_the_book_goes_on(tmp_path, monke
         new = await _press(api, book_id)
         assert new != old
         worker.asked.clear()
-        worker.waits = {(PAGE, 1)} if at_work else set()
+        pages = {(PAGE, 1), (PAGE, 2), (PAGE, 3)}
+        worker.waits = set(pages) if at_work else set()
         task = asyncio.create_task(execute(await claim_next())) if at_work else None
-        if at_work:
-            await _until(lambda: (PAGE, 1) in worker.asked)
+        if at_work:  # until the new run stands still: every call it can make is asked for, and held
+            await _until(lambda: pages <= set(worker.asked))
         calls = len(worker.asked)
         await asyncio.wait_for(execute(old_job), 10)
         assert (await _raw(old), (await _job(old)).status, len(worker.asked)) == (before, "succeeded", calls)
@@ -1135,6 +1605,80 @@ def test_a_failed_attempt_does_not_name_it_either(tmp_path, monkeypatch, call, c
         if call[0] == PAGE:
             assert "Page 1 attempt 1 failed: Something went wrong on our side." in said
             assert "Page 1 attempt 2 failed: fake failure" in said
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+OUR_FAULT = "Something went wrong on our side. The pages drawn so far stay. Try again later."
+INSIDE = ("minimax", "token", "mongo", "e11000", "error", "http", "worker", "database", "27017", "attempt")
+
+
+@pytest.mark.parametrize("lane", ["owner", "free"])
+@pytest.mark.parametrize("how", ["no token", "the worker's own text", "the database", "a duplicate key", "the plan failed", "unreadable"])
+def test_a_member_never_reads_what_went_wrong_inside(tmp_path, monkeypatch, caplog, how, lane):
+    detail = {
+        "no token": "AGENT_WORKER_TOKEN is not configured",
+        "the worker's own text": "HTTP 500",
+        "the database": "ServerSelectionTimeoutError: mongo.internal:27017",
+        "a duplicate key": "DuplicateKeyError: E11000",
+        "the plan failed": "plan failed after 2 attempts",
+        "unreadable": "JSONDecodeError",
+    }[how]
+    jobs = []
+
+    async def scenario(api, worker, book_id, user):
+        from pymongo.errors import DuplicateKeyError, ServerSelectionTimeoutError
+
+        from app.jobs import generate
+        from app.settings import get_settings
+
+        edition_id = await _press(api, book_id)
+        raised = {"the database": ServerSelectionTimeoutError("mongo.internal:27017"), "a duplicate key": DuplicateKeyError("E11000 key")}.get(how)
+        if raised is not None:
+
+            async def broken(*args, **kwargs):
+                raise raised
+
+            monkeypatch.setattr(generate, "store_understanding", broken)
+        elif how == "no token":
+            monkeypatch.setattr(get_settings(), "agent_worker_token", "")
+        elif how == "the worker's own text":
+            monkeypatch.setattr(generate, "WORKER_RETRY_DELAYS", [])
+            worker.http = {(READING, None): (500, {"error": "Internal Server Error", "message": "MiniMax said: your token plan"})}
+        elif how == "the plan failed":
+            worker.fails = {(PLAN, None): 2}
+        else:
+            worker.silent = {(READING, None): "unreadable"}
+        await _work()
+        edition, job = await _edition(edition_id), await _job(edition_id)
+        jobs.append(str(job.id))
+        assert (edition.status, job.status) == ("failed", "failed")
+        if lane == "owner":  # as it always was
+            assert edition.error == job.error and detail in job.error
+            return
+        assert (edition.error, job.error) == (OUR_FAULT, OUR_FAULT)
+        for text in [job.message, *(e.message for e in job.events)]:
+            assert not [word for word in INSIDE if word in text.lower().replace("(attempt", "").replace(": attempt", "")], text
+
+    with caplog.at_level("INFO"):
+        _run_in(lane, tmp_path, monkeypatch, scenario)
+    said = [r.getMessage() + (r.exc_text or "") for r in caplog.records if r.name == "panelsummary.runner" and "failed" in r.getMessage()]
+    assert [text for text in said if jobs[0] in text and detail in text]
+    if lane == "free":
+        assert not [text for text in said if "theirs" in text or "Chapter" in text]
+
+
+@pytest.mark.parametrize("call", [(READING, None), (PLAN, None), (PAGE, 1)], ids=lambda call: call[0])
+def test_a_timeout_is_told_in_our_words(tmp_path, monkeypatch, call):
+    """Its text can be the last error of the provider."""
+
+    async def scenario(api, worker, book_id, user):
+        worker.errors = {call: {"code": "TIMEOUT", "message": f"529 {LIMIT_TEXT}"}}
+        edition_id = await _press(api, book_id)
+        await _work()
+        said = [e.message for e in (await _job(edition_id)).events]
+        assert [text for text in said if text.endswith("failed: The model took too long to answer.")]
+        assert not [text for text in said if "529" in text or "Token" in text]
 
     _run(tmp_path, monkeypatch, scenario)
 
