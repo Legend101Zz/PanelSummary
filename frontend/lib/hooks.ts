@@ -98,6 +98,23 @@ export function useComeBack(task: () => Promise<unknown> | unknown, active: bool
   }, [active]);
 }
 
+/**
+ * Answers to one question that is asked again and again, and that can overtake each other. Call it when the question goes out; what it gives is called when
+ * the answer is here, and is false when the answer to a later question was taken already: an old answer never takes the place of a newer one.
+ */
+export function createInOrder(): () => () => boolean {
+  let asked = 0;
+  let taken = 0;
+  return () => {
+    const mine = ++asked;
+    return () => {
+      if (mine < taken) return false;
+      taken = mine;
+      return true;
+    };
+  };
+}
+
 /** matchMedia as state; `initial` is used for the first (server) render. */
 export function useMedia(query: string, initial = false): boolean {
   const [matches, setMatches] = useState(initial);

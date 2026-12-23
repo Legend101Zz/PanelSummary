@@ -26,7 +26,7 @@ import {
   type Preflight,
   type ServerStatus,
 } from "@/lib/api";
-import { useComeBack, useMedia, useNow, usePoll } from "@/lib/hooks";
+import { createInOrder, useComeBack, useMedia, useNow, usePoll } from "@/lib/hooks";
 import { continuePage, readPosition } from "@/lib/position";
 import { readReviewPlan } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
@@ -58,6 +58,7 @@ import { EDITIONS_STALL_MS, PARTS_WAIT_MS, afterFailedLoad, bookGate, bookPageSt
 import {
   actionErrorText,
   afterStop,
+  codedSentence,
   continueBody,
   continueRefusalText,
   estimateFor,
@@ -393,14 +394,18 @@ export default function BookPage() {
   // ---- estimate (A) and scope (6A) ------------------------------------------------
   // The estimate is the maker's: nobody who may not edit the book asks for it (the server answers them 404).
   const needsPreflight = book?.status === "parsed" && book.can_edit && editionsLoaded && !edition;
+  // the whole book's estimate and the chosen part's are each asked for again (a member who comes back, a reason that may have ended)
+  const [askWhole] = useState(createInOrder);
+  const [askPart] = useState(createInOrder);
   useEffect(() => {
     if (!needsPreflight || whole !== undefined) return;
     let live = true;
-    getPreflight(bookId).then((p) => live && setWhole(p));
+    const take = askWhole();
+    getPreflight(bookId).then((p) => live && take() && setWhole(p));
     return () => {
       live = false;
     };
-  }, [needsPreflight, whole, bookId]);
+  }, [needsPreflight, whole, bookId, askWhole]);
 
   const limits = whole?.limits ?? status?.limits ?? null;
   const wholeUsage = book ? usageOf(book, null) : null;
@@ -423,7 +428,8 @@ export default function BookPage() {
     if (!needsPreflight || scope === undefined || scope === null) return;
     let live = true;
     const t = setTimeout(() => {
-      getPreflight(bookId, scope).then((p) => live && setScoped({ key: scopeKey, estimate: p }));
+      const take = askPart();
+      getPreflight(bookId, scope).then((p) => live && take() && setScoped({ key: scopeKey, estimate: p }));
     }, 250);
     return () => {
       live = false;
@@ -444,8 +450,9 @@ export default function BookPage() {
   pickNow.current = pick;
   const askStart = async () => {
     const mine = epoch.current;
+    const take = (scope ? askPart : askWhole)();
     const p = await getPreflight(bookId, scope ?? undefined);
-    if (!p || epoch.current !== mine || pickNow.current !== pick) return;
+    if (!p || epoch.current !== mine || pickNow.current !== pick || !take()) return;
     if (scope) setScoped({ key: scopeKey, estimate: p });
     else {
       setWhole(p);
@@ -463,8 +470,11 @@ export default function BookPage() {
       askFree();
       if (edition) return loadEdition(edition.id).catch(askIfGone);
       // a part is chosen: the whole book's estimate is as old, and the person may choose it next
-      const mine = epoch.current;
-      if (scope) void getPreflight(bookId).then((p) => p && epoch.current === mine && setWhole(p));
+      if (scope) {
+        const mine = epoch.current;
+        const take = askWhole();
+        void getPreflight(bookId).then((p) => p && epoch.current === mine && take() && setWhole(p));
+      }
       return askStart();
     },
     member && !!book?.can_edit && !active && (needsPreflight || !!edition),
@@ -620,10 +630,12 @@ export default function BookPage() {
     try {
       // the code of a refusal is on the error itself; the start check knows its status and its words
       let refusedWith: FreeRefusal | null = null;
+      let refusedBy: unknown = null;
       const sent = await startRun({
         ...flowFor(null),
         send: () =>
           send().catch((e: unknown) => {
+            refusedBy = e;
             if (!siteOwner) refusedWith = freeRefusal(e, kind, choiceKey, Date.now());
             throw e;
           }),
@@ -650,9 +662,10 @@ export default function BookPage() {
       if (after.check !== undefined) changeCheck(after.check);
       if (after.refusal) {
         const { status, reason, newerShown } = after.refusal;
-        if (kind === "generate") setRefusal(actionErrorText("generate", reason, status).replace(/^Generate did not start\.\s*/, ""));
-        else if (kind === "continue") setContinueRefusal(continueRefusalText(status, reason, !!newerShown));
-        else setActionError(actionErrorText(kind, reason, status, page));
+        const said = codedSentence(reason, refusedBy);
+        if (kind === "generate") setRefusal(said ?? actionErrorText("generate", reason, status).replace(/^Generate did not start\.\s*/, ""));
+        else if (kind === "continue") setContinueRefusal(said !== null && !newerShown ? said : continueRefusalText(status, reason, !!newerShown));
+        else setActionError(said ?? actionErrorText(kind, reason, status, page));
       }
       // no answer: look at once, then at the page's own pace (usePoll above)
       if (after.check?.phase === "looking") void lookNow();

@@ -1,23 +1,38 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { BookDetail, EditionDetail, MeUser } from "@/lib/api";
+import { ApiError, type BookDetail, type EditionDetail, type MeUser, type Preflight } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
 import { elementsWith, emptyPage, stage } from "@/lib/testing/stage";
 import BookPage from "@/app/(app)/books/[id]/page";
+import { EstimateCard } from "./EstimateCard";
+import { ContinueNext } from "./Parts";
+import { RunPanel } from "./RunPanel";
 import { StatusRegions } from "./StatusRegions";
 import { VisitorBook, type VisitorBookProps } from "./VisitorBook";
 
 // The book page on a stage, for a person who may not make on the book: whether they may stop its run.
-const server = vi.hoisted(() => ({ book: {} as unknown, edition: {} as unknown, cancelled: [] as string[] }));
+const server = vi.hoisted(() => ({
+  book: {} as unknown,
+  edition: {} as unknown,
+  parts: null as unknown,
+  cancelled: [] as string[],
+  estimate: async (): Promise<unknown> => null,
+  me: { free: null } as unknown,
+  paid: async (): Promise<unknown> => ({}),
+}));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("next/navigation", () => ({ useParams: () => ({ id: "b1" }), useRouter: () => ({ push: () => undefined }) }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   getBook: async () => server.book,
-  listEditions: async () => [server.edition],
+  listEditions: async () => (server.edition ? [server.edition] : []),
   getEdition: async () => server.edition,
-  getBookParts: async () => null,
+  getBookParts: async () => server.parts,
+  getPreflight: () => server.estimate(),
+  generateEdition: () => server.paid(),
+  continueEdition: () => server.paid(),
+  resumeEdition: () => server.paid(),
   getStatus: async () => null,
-  getMe: async () => ({ free: null }),
+  getMe: async () => server.me,
   loadPage: async () => ({ status: "pending" }),
   cancelEdition: async (id: string) => {
     server.cancelled.push(id);
@@ -37,7 +52,7 @@ const page = async (b: BookDetail, role: "owner" | "member" | null) => {
 };
 
 beforeEach(() => {
-  Object.assign(server, { edition: running, cancelled: [] });
+  Object.assign(server, { edition: running, parts: null, cancelled: [], estimate: async () => null, me: { free: null }, paid: async () => ({}) });
   const empty = emptyPage();
   vi.stubGlobal("window", empty.window);
   vi.stubGlobal("document", empty.document);
@@ -107,5 +122,148 @@ describe("after the Stop: where the button was it says how far the drawing got",
     const { words, next, line } = start({ book: book({}), onStop: undefined });
     next({ edition: at("cancelled") });
     expect([words(), line()]).toEqual([undefined, []]);
+  });
+});
+
+// ---- the page of a member who may make on the book
+const FREE = { limit: 10, used: 0, left: 10, goes_on_left: 5, resets_at: "2099-01-01T00:00:00Z" };
+const estimate = (pages: number | null): Preflight =>
+  ({ book_id: "b1", scope: null, pdf_pages: 26, source_words: 5794, sections: 2, within_limits: true, blocking_reasons: [], estimated_manga_pages: { low: 16, high: 22 }, estimated_cost_usd: { low: 0.5, high: 1.2, basis: "", basis_short: "" }, estimated_minutes: { first_page: { low: 1, high: 8 }, total: { low: 3, high: 21 } }, limits: { max_pdf_pages: 75, max_source_words: 17000 }, free: pages === null ? null : { pages, can_start: true, code: null, message: null, resets_at: null } }) as unknown as Preflight;
+const mine = (over: Partial<BookDetail> = {}) => book({ mine: true, can_edit: true, can_make: true, page_count: 26, word_count: 5794, sections: [{ id: "s1", title: "One" }, { id: "s2", title: "Two" }] as BookDetail["sections"], ...over });
+/** A tab that can be left and come back to. */
+const tab = () => {
+  const heard = new Set<() => void>();
+  (window as { addEventListener: unknown }).addEventListener = (type: string, run: () => void) => void (type === "focus" && heard.add(run));
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  return {
+    async back(s: { settle: () => Promise<void> }) {
+      now += 6000; // the page asks at most once in 5 s
+      heard.forEach((run) => run());
+      await s.settle();
+    },
+    over: () => clock.mockRestore(),
+  };
+};
+
+describe("a member comes back to the tab", () => {
+  it("twice, and the first answer comes last: the newer estimate stays", async () => {
+    const t = tab();
+    server.edition = null;
+    server.me = { user: { id: "u1", role: "member" }, free: FREE };
+    server.estimate = async () => estimate(10);
+    server.book = mine();
+    const s = stage(BookPage, {}, [[MeContext, { ...me("member"), canMake: true, making: "open", free: FREE }]]);
+    await s.settle();
+    const shown = () => s.props(EstimateCard)?.preflight?.free?.pages;
+    expect(shown()).toBe(10);
+    const answers: ((p: Preflight) => void)[] = [];
+    server.estimate = () => new Promise((answer) => answers.push(answer as (p: Preflight) => void));
+    await t.back(s);
+    await t.back(s);
+    expect(answers).toHaveLength(2);
+    answers[1](estimate(3));
+    await s.settle();
+    expect(shown()).toBe(3);
+    answers[0](estimate(7));
+    await s.settle();
+    expect(shown()).toBe(3);
+    t.over();
+  });
+  it("and the site owner has signed in meanwhile: the page asks who is here, and says nothing about closed making to them", async () => {
+    const t = tab();
+    server.edition = null;
+    server.me = { user: { id: "u1", role: "member" }, free: FREE };
+    server.estimate = async () => estimate(10);
+    server.book = mine();
+    const owner = { ...me("owner"), user: { id: "u9", role: "owner" } as MeUser, canMake: true, making: "open" as const };
+    const refresh = vi.fn(async () => {});
+    const s = stage(BookPage, {}, [[MeContext, { ...me("member"), canMake: true, making: "open", free: FREE, refresh }]]);
+    await s.settle();
+    expect(refresh).not.toHaveBeenCalled();
+    server.me = { user: owner.user, free: null };
+    server.estimate = async () => estimate(null);
+    await t.back(s);
+    expect(refresh).toHaveBeenCalled();
+    s.again({}, [[MeContext, owner]]); // what the refresh brings
+    await s.settle();
+    expect(s.props(EstimateCard)?.free).toBeNull();
+    t.over();
+  });
+});
+
+describe("Continue with the next section: a member comes back twice, and the first answer comes last", () => {
+  it("the newer estimate stays", async () => {
+    const t = tab();
+    server.estimate = async () => estimate(10);
+    const told: (number | undefined)[] = [];
+    const next = [{ id: "s2", title: "Two", word_count: 100, page_start: 1, page_end: 2 }];
+    const props = {
+      bookId: "b1",
+      parts: { parts: [], remaining: next, can_continue: true, continue_from: "e1" } as unknown as Parameters<typeof ContinueNext>[0]["parts"],
+      pending: false,
+      refusal: null,
+      narrow: false,
+      onContinue: () => undefined,
+      free: { state: null, block: null, now: 0, said: false, onStart: (f: { pages?: number } | null | undefined) => void told.push(f?.pages) },
+    };
+    const s = stage(ContinueNext, props as Parameters<typeof ContinueNext>[0]);
+    await new Promise((r) => setTimeout(r, 250)); // the card asks 0.2 s after a choice
+    await s.settle();
+    const answers: ((p: Preflight) => void)[] = [];
+    server.estimate = () => new Promise((answer) => answers.push(answer as (p: Preflight) => void));
+    await t.back(s);
+    await t.back(s);
+    expect(answers).toHaveLength(2);
+    answers[1](estimate(3));
+    await s.settle();
+    answers[0](estimate(7));
+    await s.settle();
+    expect(told).toEqual([10, 3]);
+    t.over();
+  });
+});
+
+describe("a press that is refused with a code this page does not know says the server's sentence and nothing after it", () => {
+  const SAID = "Free manga rest on Sundays";
+  const refuse = (code?: string) => (server.paid = async () => Promise.reject(new ApiError(SAID, 409, { code })));
+  const open = async (person: "owner" | "member" = "member") => {
+    server.book = mine();
+    server.estimate = async () => estimate(person === "member" ? 10 : null);
+    const s = stage(BookPage, {}, [[MeContext, { ...me(person), canMake: true, making: "open" }]]);
+    await s.settle();
+    return s;
+  };
+  const stopped = { ...running, status: "cancelled", go_on: { can_start: true, code: null, message: null, resets_at: null } };
+
+  it("Resume drawing", async () => {
+    server.edition = stopped;
+    const s = await open();
+    for (const [code, said] of [["FREE_LATER_RULE", `${SAID}.`], [undefined, `Drawing could not be resumed. ${SAID}. Try again in a moment.`]] as const) {
+      refuse(code);
+      s.props(RunPanel)!.onResume();
+      await s.settle();
+      expect(s.props(RunPanel)!.actionError).toBe(said);
+    }
+  });
+  it("Generate manga: nor that another book should be chosen", async () => {
+    server.edition = null;
+    const s = await open();
+    for (const [code, said] of [["FREE_LATER_RULE", `${SAID}.`], [undefined, `${SAID}. Nothing was started and nothing was spent. Choose a different book, or change the book and try again.`]] as const) {
+      refuse(code);
+      const press = (s.props(EstimateCard)!.button as { props: { onClick: () => void } }).props.onClick;
+      press();
+      await s.settle();
+      expect(s.props(EstimateCard)!.refusal).toBe(said);
+    }
+  });
+  it("Continue with the next section", async () => {
+    server.edition = { ...stopped, status: "complete", page_total: 1, pages: [{ page_number: 1, status: "accepted" }] };
+    server.parts = { can_continue: true, continue_from: "e1", remaining: [{ id: "s2", title: "Two", word_count: 100, page_start: 1, page_end: 2 }], parts: [] };
+    const s = await open();
+    server.paid = async () => Promise.reject(new ApiError(SAID, 422, { code: "FREE_LATER_RULE" }));
+    s.props(ContinueNext)!.onContinue("e1", ["s2"]);
+    await s.settle();
+    expect(s.props(ContinueNext)!.refusal).toBe(`${SAID}.`);
   });
 });
