@@ -78,12 +78,13 @@ def _why_not_read(ctx: JobContext, error: Exception) -> str:
         return TOO_HEAVY
     if isinstance(error, PdfProcessDown):  # logged where it happened; the PDF was never opened
         return NOT_NOW
-    if isinstance(error, OSError):  # its text and its traceback name the file
+    our_fault = isinstance(error, OSError)  # the stored file is gone or cannot be read: an upload writes a missing one again
+    if our_fault:  # its text and its traceback name the file
         technical = f"{type(error).__name__}: {error.strerror}"
     else:
         technical = "\n".join([f"{type(error).__name__}: {error}", *getattr(error, "__notes__", [])])
     logger.warning("[parse %s] the PDF could not be read: %s", ctx.job.id, technical)
-    return DAMAGED
+    return NOT_NOW if our_fault else DAMAGED
 
 
 async def _fail(book: LibraryBook, why: str) -> tuple[str, str]:

@@ -228,6 +228,56 @@ def test_a_book_has_at_most_a_thousand_sections_and_loses_no_text(tmp_path, name
     )
 
 
+# --- half of a character: an emoji takes two places in some PDFs, and what cut it in two left one that nobody can store ---
+
+HALVES = pytest.mark.parametrize(
+    "utf_16, told", [("0041D83D", "A???"), ("0041DE00", "A???"), ("0041D83DDE00", "A\U0001f600")], ids=["first", "second", "both"]
+)
+
+
+@HALVES
+def test_half_a_character_in_the_title_the_author_or_the_outline_is_replaced(tmp_path, utf_16, told):
+    """PyMuPDF gives its three bytes one by one. A whole emoji stays."""
+    import bson
+
+    from helpers import pdf_that_says
+
+    for where in ("Title", "Author", "toc"):
+        (tmp_path / "book.pdf").write_bytes(pdf_that_says(where, utf_16))
+        parsed = parse_pdf(tmp_path / "book.pdf")
+        assert {"Title": parsed.title, "Author": parsed.author, "toc": parsed.sections[0].title}[where] == told
+        bson.encode(parsed.to_dict())
+
+
+def test_the_names_of_sections_that_become_text_have_no_half_characters(tmp_path):
+    """After the last section that is made, the names in the outline are text of that one."""
+    import bson
+
+    from app.sources import pdf_source
+    from helpers import pdf_that_says
+
+    (tmp_path / "book.pdf").write_bytes(pdf_that_says("toc", "0041D83D", sections=3))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pdf_source, "MAX_SECTIONS", 1)
+        patch.setattr(pdf_source, "UNIT_MIN_WORDS", 0)
+        patch.setattr(pdf_source, "_apply_toc", lambda items, toc: items + [("heading", title, page) for _, title, page in toc])
+        parsed = pdf_source.parse_pdf(tmp_path / "book.pdf")
+    assert parsed.units[-1].text.endswith("line 15\n\nA??? A??? A???")
+    bson.encode(parsed.to_dict())
+
+
+def test_the_text_of_a_page_has_no_half_characters():
+    """PyMuPDF puts U+FFFD there today. The database must not depend on it."""
+    from app.sources.pdf_source import _page_lines
+
+    class Page:
+        def get_text(self, _kind):
+            spans = [{"text": "the \ud83d", "size": 11.0}, {"text": " mill \U0001f600", "size": 11.0}]
+            return {"blocks": [{"type": 0, "lines": [{"spans": spans}]}]}
+
+    assert _page_lines(Page())[0] == ("the ? mill \U0001f600", 11.0, True)
+
+
 def test_a_pdf_with_more_than_3000_pages_is_not_read(tmp_path):
     from app.sources.pdf_source import TooManyPagesError
 

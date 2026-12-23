@@ -90,11 +90,12 @@ async def upload_pdf(request: Request, user: Optional[User] = Depends(current_us
     # No `File(...)` parameter: FastAPI would read the whole body before knowing who sends it, and with no limit.
     user = access.require_maker(user)
     try:
-        file = await uploads.read_upload_form(request, get_settings().max_pdf_size_mb * 1024 * 1024)
-        try:
-            return await _add_book(user, file)
-        finally:
-            await file.close()
+        with uploads.open_upload(user, utcnow()):  # what costs nothing to know is refused before the body is read
+            file = await uploads.read_upload_form(request, get_settings().max_pdf_size_mb * 1024 * 1024)
+            try:
+                return await _add_book(user, file)
+            finally:
+                await file.close()
     except uploads.UploadRefused as refused:
         raise HTTPException(status_code=refused.status_code, detail=refused.message) from None
 
@@ -130,8 +131,7 @@ async def _add_book(user: User, file: UploadFile) -> dict:
     if existing is not None and existing.status in ("parsed", "parsing", "uploaded"):
         return _cached(existing, user)
 
-    if not uploads.room_on_disk(settings.pdf_dir):
-        raise HTTPException(status_code=503, detail=uploads.NO_ROOM)
+    uploads.require_room()
     taken_at = utcnow()
     await uploads.take_upload(user, taken_at)  # given back when another send of the same file got there first
     pdf_path = settings.pdf_dir / f"{pdf_hash}.pdf"
@@ -391,7 +391,7 @@ async def pdf_page(book_id: str, page_num: int, request: Request, user: Optional
         async with own_turn(user, request):
             png = await asyncio.to_thread(kept_picture, cache)  # a request before this one may have drawn it
             if png is None:
-                pdf, keep_free = _pdf_path(book), uploads.keep_free()
+                pdf, keep_free = _pdf_path(book), uploads.keep_free_of_pictures()
                 png = await _from_the_pdf(book, marker, draw_page, pdf, cache, page_num, keep_free)
     if png is None:
         raise HTTPException(status_code=404, detail="Page out of range")
@@ -408,6 +408,8 @@ class VisibilityBody(BaseModel):
 @router.post("/books/{book_id}/visibility")
 async def set_visibility(book_id: str, body: VisibilityBody, user: Optional[User] = Depends(current_user)) -> dict:
     book = await access.book_for_write(book_id, user)
+    if body.visibility == "public" and not access.owns(book, user):  # the site owner may hide a member's book, not show it
+        raise HTTPException(status_code=403, detail="Only the person who made this book can make it public.")
     try:
         await write_fields(book, visibility=body.visibility, updated_at=utcnow())
     except RowGone:
