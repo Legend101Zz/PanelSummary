@@ -1,5 +1,5 @@
 // Opens every page of a PRODUCTION build and checks its Content Security Policy (frontend/lib/csp.ts, frontend/middleware.ts): each page works under
-// it, and what a stranger puts in does not. A person's own model key lies in this browser, and the policy is what keeps it there. It needs ONLY the
+// it, and what a stranger puts in does not. A person's own model key lies in this browser, and the policy keeps foreign scripts away from it. It needs ONLY the
 // web server (no API, no database, no seed, no model): every answer of the API is made here, with the real page art of backend/samples.
 //
 //   cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8150 npx next build && npx next start -p 3150
@@ -15,8 +15,9 @@
 //   moves       from page to page by the links, with no violation; and no script that a page got wraps fetch or starts a service worker
 //   strangers   scripts, handlers, frames, forms and pictures put into a page's HTML, and a running script that calls another host: nothing runs and nothing
 //               arrives. The other host is a real server of this script. The same page WITHOUT the policy must fail each of them, else the check is worth nothing
-//               What this policy is known to let through stands in the list OPEN, and the check fails when that is not true any more
-//   ways-out    the two addresses that must work: MiniMax (answered here, nothing is sent there) and the API's socket. And what no policy stops, as `info`
+//               What this policy is known to let through stands in the list OPEN, and the check fails when that is not true any more. At MiniMax only
+//               the pair's own address may be called (answered here, nothing is sent there)
+//   ways-out    the two addresses that must work: the pair's and the API's socket. And the ways that stay open to a script that already runs, as `info`
 //
 // Last line: PASSED|FAILED: N ok, M failed. Pictures: <dir>
 import { createSocket } from "node:dgram";
@@ -45,6 +46,16 @@ const API_SAID = (process.env.LOOK_API ?? "http://localhost:8150").replace(/\/+$
 const API_IS_OWN = API_SAID.startsWith("/");
 const API = API_IS_OWN ? WEB + API_SAID : API_SAID;
 const MINIMAX = "https://api.minimax.io";
+/** The one address of MiniMax that a person's own key goes to (frontend/lib/ownKey/pairs.ts), and others of the same host. */
+const PAIR = `${MINIMAX}/anthropic/v1/messages`;
+const NOT_THE_PAIR = ["/v1/files/upload", "/anthropic/v1/messages/batches", "/anthropic/v1/messages/", "/anthropic/v1/models", "/anthropic/v1", "/"].map((path) => MINIMAX + path);
+/** Calls each address as the site calls the pair's; what came of it, in the same order: a status, or "blocked". For page.evaluate. */
+const callAll = (addresses) =>
+  Promise.all(
+    addresses.map((address) =>
+      fetch(address, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer made-up-for-the-test" }, body: "{}", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store" }).then((r) => r.status, () => "blocked"),
+    ),
+  );
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), "csp");
 mkdirSync(OUT, { recursive: true });
 
@@ -64,7 +75,7 @@ const pagePolicy = (nonce) =>
     "style-src 'self' 'unsafe-inline'",
     ["img-src 'self'", ...apiOrigins.slice(0, 1), "blob: data:"].join(" "),
     "font-src 'self'",
-    ["connect-src 'self'", ...apiOrigins, MINIMAX].join(" "),
+    ["connect-src 'self'", ...apiOrigins, PAIR].join(" "),
     "base-uri 'none'",
     "object-src 'none'",
     "frame-ancestors 'none'",
@@ -447,7 +458,8 @@ const parts = {
       const { ctx, page: tab, seen } = await open({ naked, rewrite: (_html, nonce) => `<!DOCTYPE html><html><head><title>x</title></head><body>${put}${inside(nonce)}</body></html>` });
       await tab.goto(`${WEB}/privacy`, { waitUntil: "load" });
       await tab.waitForTimeout(2000);
-      outcome[naked] = { in: new Set(await tab.evaluate(() => window.__in)), arrived: new Set(arrived), connections, violations: seen.violations };
+      const minimax = await tab.evaluate(callAll, [PAIR, ...NOT_THE_PAIR]);
+      outcome[naked] = { minimax, called: seen.minimax, in: new Set(await tab.evaluate(() => window.__in)), arrived: new Set(arrived), connections, violations: seen.violations };
       await ctx.close();
     }
     const [open_, shut] = [outcome[true], outcome[false]];
@@ -460,6 +472,14 @@ const parts = {
       else if (OPEN.has(name)) check(under, under ? `a request to another host, ${name}: it arrives, as the list OPEN says` : `a request to another host, ${name}: blocked now. Take it out of the list OPEN`);
       else check(!under, `a request to another host, ${name}: ${under ? "it ARRIVED" : "blocked; it arrives without the policy"}`);
     }
+    // The same script calls MiniMax. With a key of the stranger's own, any address there but the pair's would take what it is sent.
+    const reached = (o, address) => o.called.includes(`POST ${address}`);
+    [PAIR, ...NOT_THE_PAIR].forEach((address, i) => {
+      const [without, under] = [open_.minimax[i] === 200 && reached(open_, address), shut.minimax[i] === 200 && reached(shut, address)];
+      if (!without) check(false, `a call to ${address}: NOT PROVED, it does not get through without the policy either`);
+      else if (address === PAIR) check(under, `a call to ${address}: ${under ? "it gets through (and is answered here)" : "BLOCKED: nobody could draw with a key of their own"}`);
+      else check(!under && !reached(shut, address) && shut.violations.some((v) => v.startsWith(`connect-src ${address} `)), `a call to ${address}: ${reached(shut, address) ? "it ARRIVED" : "blocked by connect-src; it gets through without the policy"}`);
+    });
     const loaded = [...shut.in].filter((name) => !OPEN.has(name));
     check(loaded.length === 0, `nothing foreign ran but what a running script loaded by itself${list(loaded)}`);
     check(shut.violations.length >= scripts.length, `the browser named ${shut.violations.length} violations`);
@@ -491,8 +511,8 @@ const parts = {
     const { ctx, page: tab, seen } = await open();
     await tab.goto(`${WEB}/settings`, { waitUntil: "load" });
     await tab.waitForSelector("section#reading");
-    const answered = await tab.evaluate(async (host) => (await fetch(`${host}/anthropic/v1/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer made-up-for-the-test" }, body: "{}", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store" })).status, MINIMAX).catch(String);
-    check(answered === 200 && seen.minimax.some((c) => c.startsWith("POST ")), `a call to MiniMax goes out, and is answered here (${answered})`);
+    const [answered] = await tab.evaluate(callAll, [PAIR]);
+    check(answered === 200 && seen.minimax.includes(`POST ${PAIR}`), `a call to MiniMax goes out, and is answered here (${answered})`);
     // Only whether the browser tries is of interest: a blocked one is a violation at once. Nothing listens there, or (with the API on the page's own
     // address) a web server that never answers, so there is an end to the waiting.
     await tab.evaluate((url) => new Promise((done) => {
@@ -509,7 +529,7 @@ const parts = {
     await tab.waitForTimeout(200);
     check(seen.violations.some((v) => v.startsWith("connect-src ")), "a socket to another port of the same computer is not");
 
-    // ---- what a policy can't stop, looked at on purpose: a script that is already in can still leave the page with what it knows
+    // ---- what stays open, looked at on purpose: a script that is already in can still send out what it knows. Two of these ways show nothing on the page.
     const udp = createSocket("udp4");
     let stun = 0;
     udp.on("message", () => stun++);
@@ -517,7 +537,8 @@ const parts = {
     const gone = [];
     const host = createServer((req, res) => {
       gone.push(req.url);
-      res.end("x");
+      if (req.url === "/no-content") res.statusCode = 204;
+      res.end(req.url === "/no-content" ? "" : "x");
     });
     await new Promise((ready) => host.listen(0, "127.0.0.1", ready));
     await tab.evaluate(async (port) => {
@@ -526,9 +547,20 @@ const parts = {
       await pc.setLocalDescription(await pc.createOffer());
     }, udp.address().port).catch(() => {});
     await tab.waitForTimeout(1000);
-    await tab.evaluate((url) => void (location.href = url), `http://127.0.0.1:${host.address().port}/navigation`).catch(() => {});
+    const Y = `http://127.0.0.1:${host.address().port}`;
+    const go = (path) => tab.evaluate((url) => void (location.href = url), Y + path).catch(() => {}).then(() => tab.waitForTimeout(1000));
+    const here = () => tab.evaluate(() => location.pathname === "/settings" && !!document.querySelector("section#reading")).catch(() => false);
+    await tab.evaluate((url) => {
+      const rules = Object.assign(document.createElement("script"), { type: "speculationrules", nonce: document.querySelector("script[nonce]").nonce });
+      rules.textContent = JSON.stringify({ prefetch: [{ source: "list", urls: [url], eagerness: "immediate" }] });
+      document.head.append(rules);
+    }, `${Y}/fetched-ahead`);
     await tab.waitForTimeout(1000);
-    info(`not stopped by the policy: leaving the page for another address ${gone.includes("/navigation") ? "(it arrived)" : "(it did NOT arrive this time)"}; WebRTC (${stun} packets arrived)`);
+    await go("/no-content");
+    const stayed = await here();
+    await go("/navigation");
+    const came = (path) => (gone.includes(path) ? "it arrived" : "it did NOT arrive this time");
+    info(`not stopped by the policy: leaving the page for another address (${came("/navigation")}); going to one that answers 204 (${came("/no-content")}, and the page ${stayed ? "stayed as it was" : "did not stay"}); an address fetched ahead by speculation rules (${came("/fetched-ahead")}); WebRTC (${stun} packets arrived)`);
     udp.close();
     host.closeAllConnections();
     host.close();

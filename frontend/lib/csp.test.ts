@@ -24,7 +24,7 @@ describe("the policy in production", () => {
         "style-src 'self' 'unsafe-inline'; " +
         "img-src 'self' https://api.example.test blob: data:; " +
         "font-src 'self'; " +
-        "connect-src 'self' https://api.example.test wss://api.example.test https://api.minimax.io; " +
+        "connect-src 'self' https://api.example.test wss://api.example.test https://api.minimax.io/anthropic/v1/messages; " +
         "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
     );
   });
@@ -35,7 +35,7 @@ describe("the policy in production", () => {
         "default-src 'none'; " +
           `script-src 'self' 'nonce-${N}' 'strict-dynamic'; ` +
           "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; " +
-          "connect-src 'self' https://api.minimax.io; " +
+          "connect-src 'self' https://api.minimax.io/anthropic/v1/messages; " +
           "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
       );
     }
@@ -43,12 +43,12 @@ describe("the policy in production", () => {
 
   it("allows the API's origin and never a path, a name or a password in its address", () => {
     const { "connect-src": connect, "img-src": img } = read(policy({ nonce: N, api: "https://name:word@site.example.test:8443/api?x=1#y", dev: false }));
-    expect(connect).toEqual(["'self'", "https://site.example.test:8443", "wss://site.example.test:8443", "https://api.minimax.io"]);
+    expect(connect).toEqual(["'self'", "https://site.example.test:8443", "wss://site.example.test:8443", "https://api.minimax.io/anthropic/v1/messages"]);
     expect(img).toEqual(["'self'", "https://site.example.test:8443", "blob:", "data:"]);
   });
 
   it("gives a plain http API a plain socket", () => {
-    expect(read(policy({ nonce: N, api: "http://localhost:8000", dev: false }))["connect-src"]).toEqual(["'self'", "http://localhost:8000", "ws://localhost:8000", "https://api.minimax.io"]);
+    expect(read(policy({ nonce: N, api: "http://localhost:8000", dev: false }))["connect-src"]).toEqual(["'self'", "http://localhost:8000", "ws://localhost:8000", "https://api.minimax.io/anthropic/v1/messages"]);
   });
 
   it("refuses an address that is none, instead of a policy with a hole in it", () => {
@@ -57,11 +57,13 @@ describe("the policy in production", () => {
     }
   });
 
-  it("holds the host of every pair a person can draw with, and no other host", () => {
+  it("holds the exact address of every pair a person can draw with, and nothing else of its host", () => {
     const connect = read(policy({ nonce: N, api: "/api", dev: false }))["connect-src"];
-    const hosts = Object.values(PAIRS).map((p) => new URL(p.url).origin);
-    expect(hosts.length).toBeGreaterThan(0);
-    expect(connect).toEqual(["'self'", ...new Set(hosts)]);
+    const addresses = Object.values(PAIRS).map((p) => p.url);
+    expect(addresses.length).toBeGreaterThan(0);
+    expect(connect).toEqual(["'self'", ...new Set(addresses)]);
+    // Only such an address is one address: without a path it is the whole host, with a slash at its end all that lies under it, and a browser drops one with a "?".
+    for (const address of addresses) expect(address).toMatch(/^https:\/\/[\w.-]+(?:\/[\w.-]+)+$/);
   });
 
   it("has no word that lets any script or any address in", () => {
