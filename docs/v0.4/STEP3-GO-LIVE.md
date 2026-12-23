@@ -80,6 +80,9 @@ free manga starts only when the owner has none waiting or at work. The places ar
 - The owner's own manga are not in it: they have no limit.
 - One free manga of 10 pages costs about $0.30 to $0.70. So $10 is 13 or more free manga a day.
 - With another `FREE_DAILY_USD`, put that number in the place of the $10.
+- A restart of the runner (each deploy, each change of a setting) cuts off the calls that are at work for a free manga: up to 4 pages,
+  or the reading of the book or its plan. They are paid for, and made again. The day's sum counts them too, with an estimate: $0.05 for
+  a page, up to $0.24 for a reading or a plan. It does so when the runner takes the manga up again.
 
 ---
 
@@ -619,7 +622,8 @@ Only when all of these are true:
 3. Check with the loop of step 8: `MAKING=owner` twice. The owner's `/api/status`: `spent_usd` does not grow any more.
 
 What happens: nobody but the owner can add a book or start a manga. A free manga that was being drawn stops and keeps its pages. It
-waits, and goes on by itself when making opens again. Up to 4 calls that were already on their way may still be paid.
+waits, and goes on by itself when making opens again. Up to 4 calls that were already on their way may still be paid. They come into the
+day's sum when the manga goes on, or when its person stops it.
 
 **The small stop.** `FREE_DAILY_USD=0` in both files (and in the deploy script), and a restart in the same order. People can still add books, but nobody gets a free
 page: the site says "Free pages are used up for today." A free manga that was being drawn ends with that sentence and keeps its pages. It

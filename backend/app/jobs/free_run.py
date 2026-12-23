@@ -1,13 +1,14 @@
 """A free run while it is at work: a member's manga on the site's own key (the limits themselves are in
 ``app/free_pages.py``).
 
-The drawing job asks here in three places only:
+The drawing job asks here in four places only:
 
 - before every call to the worker (``before_call``): nothing is sent once the day's budget is used up, or when there is
   no page left to read a book for;
 - after every call: what its receipt says it cost (``after_call``), or the dear end of what such a call costs when no
   answer came (``no_answer``): it may have been paid for;
-- after every accepted page (``page_accepted``).
+- after every accepted page (``page_accepted``);
+- when it is taken up again after its runner died: the calls that were at work then (``count_cut_off``).
 
 While pages are drawn, each one takes a ticket first (``Tickets``), so that no more are paid for than are left.
 
@@ -22,14 +23,20 @@ from typing import Any, Optional
 
 from bson import ObjectId
 
-from app.documents import GenerationJob, User, utcnow
+from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, User, utcnow
 from app.free_pages import count_page, pages_left, refusal, settle, spend, spent_on, utc_day
-from app.jobs.runner import JobCancelled, ProviderStop, taken_by_another
+from app.jobs.runner import JobCancelled, JobContext, ProviderStop, taken_by_another
 from app.preflight import free_plan_pages, high_cost
+from app.scope import resolve_scope, scope_of
 from app.settings import get_settings
 
 FREE_STOPS = ("FREE_PAGES_OUT", "FREE_DAY_CAP")
 """Why a free run stops in the middle. ``Edition.provider_stop`` holds ``{code, at, stage, page, resets_at}``."""
+
+
+def words_of(source: BookSource, scope: Optional[dict[str, Any]]) -> int:
+    """The words that the run reads, by the count that its person was told and its money was held for."""
+    return resolve_scope(source.sections, source.units, source.page_count, **scope_of(scope)).words
 
 
 class FreeRun:
@@ -39,14 +46,14 @@ class FreeRun:
         self.words = words
 
     @classmethod
-    async def of(cls, job: GenerationJob, units: list[dict[str, Any]]) -> Optional["FreeRun"]:
-        """None for a job of another lane. ``units`` are the parts of the text that the run reads."""
+    async def of(cls, job: GenerationJob, words: int) -> Optional["FreeRun"]:
+        """None for a job of another lane. ``words``: ``words_of`` the text that the run reads."""
         if job.lane != "free":
             return None
         user = await User.get(job.started_by) if ObjectId.is_valid(job.started_by or "") else None
         if user is None:  # the account was deleted: nobody's pages could be counted
             raise JobCancelled()
-        return cls(job, user, sum(len(unit["text"].split()) for unit in units))
+        return cls(job, user, words)
 
     # --- pages ---
 
@@ -65,7 +72,7 @@ class FreeRun:
     async def page_accepted(self) -> None:
         """The page is stored. A runner that dies before this line has given a page away: one too few is counted, never
         one too many. That is no way to draw for nothing: nobody but us can end the runner, it is a matter of
-        milliseconds, and every call of the run is in the day's budget either way."""
+        milliseconds, and the page's call is in the day's budget by then."""
         await count_page(self.user)
 
     # --- money ---
@@ -86,15 +93,43 @@ class FreeRun:
         """Count a call that went out and got no answer, and say so for the job's events. When it is asked for again, the
         worker may still have its answer: then the cost of that receipt is counted on top of this estimate. That is
         accepted: the day can be counted too high by it, never too low."""
-        dear = high_cost(self.words, 0) if page is None else high_cost(self.words, 1, reading=False)
-        await spend(self.edition_id, dear, utcnow())
-        return f"No answer came to a call. It counts as ${dear:.2f} today, which is an estimate."
+        return await _count_without_answer(self.edition_id, self.words, page)
 
     def stop(self, code: str, stage: str, page: Optional[int] = None) -> ProviderStop:
         now = utcnow()
         why = refusal("FREE_DAY_BUDGET" if code == "FREE_DAY_CAP" else "FREE_PAGES_OUT", now)
         resets_at = why.resets_at.isoformat() if why.resets_at else None
         return ProviderStop(code, why.message, {"code": code, "at": now.isoformat(), "stage": stage, "page": page, "resets_at": resets_at})
+
+
+async def _count_without_answer(edition_id: str, words: int, page: Optional[int]) -> str:
+    dear = high_cost(words, 0) if page is None else high_cost(words, 1, reading=False)
+    await spend(edition_id, dear, utcnow())
+    return f"No answer came to a call. It counts as ${dear:.2f} today, which is an estimate."
+
+
+async def count_cut_off(ctx: JobContext) -> None:
+    """The runner of this free run died, as at every deploy, and the job is taken up again. The calls that were at work
+    then got no answer: up to four pages, or the reading or the plan. They are counted as ``FreeRun.no_answer`` counts.
+
+    Before anything else is done with the job, a Stop too: what was at work can be seen only until the pages are put
+    back and the status of the edition is written again. A page that waited to be sent looks the same and is counted."""
+    job = ctx.job
+    if job.lane != "free" or not ObjectId.is_valid(job.edition_id or ""):
+        return
+    edition = await Edition.get(job.edition_id)
+    if edition is None:
+        return
+    of_it = {"edition_id": job.edition_id}
+    drawn = EditionPage.get_motor_collection().find({**of_it, "status": "drawing"}, {"page_number": 1}).sort("page_number", 1)
+    for page in await drawn.to_list(None):
+        await ctx.event("drawing", await _count_without_answer(job.edition_id, 0, page["page_number"]))
+    stage = {"understanding": "understanding", "planning": "plan"}.get(edition.status)
+    if stage is None or await EditionArtifact.get_motor_collection().count_documents({**of_it, "kind": stage}, limit=1):
+        return
+    source = await BookSource.find_one(BookSource.book_id == edition.book_id)
+    if source is not None:
+        await ctx.event(stage, await _count_without_answer(job.edition_id, words_of(source, edition.scope), None))
 
 
 @dataclass

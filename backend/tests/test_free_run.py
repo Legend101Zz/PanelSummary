@@ -642,6 +642,138 @@ def test_a_call_with_no_answer_is_counted_at_its_dear_price(tmp_path, monkeypatc
     _run(tmp_path, monkeypatch, scenario, AGENT_CALL_TIMEOUT_SECONDS="0.8")
 
 
+def _dear(calls: int, *, reading: bool = False) -> float:
+    """What this many calls without an answer count: pages, or a reading or a plan of the test book."""
+    from app.preflight import high_cost
+
+    return calls * round(high_cost(WORDS, 0) if reading else high_cost(0, 1), 6)
+
+
+async def _told_of_no_answer(edition_id) -> list[str]:
+    return [event.stage for event in (await _job(edition_id)).events if "No answer came to a call" in event.message]
+
+
+@pytest.mark.parametrize("then", ["it goes on", "it dies again", "it was stopped"])
+def test_the_pages_at_work_when_the_runner_died_are_counted(tmp_path, monkeypatch, then):
+    """Their answers reached nobody and the calls were paid for: four at once, at every restart of the runner."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.jobs.runner import execute
+
+        worker.planned, worker.waits = 6, {(PAGE, number) for number in (2, 3, 4, 5, 6)}
+        edition_id = await _press(api, book_id)
+
+        async def dies_with_four_at_work(calls):
+            task = asyncio.create_task(execute(await claim_next()))
+            await _until(lambda: len(worker.pages_asked()) == calls)
+            await _die(task)
+
+        await dies_with_four_at_work(5)
+        assert await _states(edition_id) == ["accepted", *["drawing"] * 4, "pending"]
+        assert await _spent() == pytest.approx(0.03)  # the reading, the plan and page 1: all that is known so far
+        lost = 4
+        if then == "it dies again":
+            await dies_with_four_at_work(9)
+            assert await _spent() == pytest.approx(0.03 + _dear(4))
+            lost = 8
+        elif then == "it was stopped":
+            assert (await api.post(f"/editions/{edition_id}/cancel")).status_code == 200
+        worker.waits.clear()
+        await _work()
+        edition = await _edition(edition_id)
+        assert edition.status == ("cancelled" if then == "it was stopped" else "complete")
+        assert edition.totals.cost_usd == pytest.approx(0.03 if then == "it was stopped" else 0.08)
+        assert await _spent() == pytest.approx(edition.totals.cost_usd + _dear(lost))
+        assert await _told_of_no_answer(edition_id) == ["drawing"] * lost
+        assert await _open_holds() == []
+
+    _run(tmp_path, monkeypatch, scenario, PAGE_ATTEMPTS="3")
+
+
+@pytest.mark.parametrize("then", ["it goes on", "it was stopped", "its account is gone"])
+@pytest.mark.parametrize("goal, stage", [(READING, "understanding"), (PLAN, "plan")])
+def test_a_reading_or_a_plan_at_work_when_the_runner_died_is_counted(tmp_path, monkeypatch, goal, stage, then):
+    async def scenario(api, worker, book_id, user):
+        from app.documents import User
+        from app.jobs.runner import execute
+
+        worker.waits = {(goal, None)}
+        edition_id = await _press(api, book_id)
+        task = asyncio.create_task(execute(await claim_next()))
+        await _until(lambda: (goal, None) in worker.asked)
+        await _die(task)
+        before = 0.01 if goal == PLAN else 0.0
+        assert await _spent() == pytest.approx(before)
+        if then == "it was stopped":
+            assert (await api.post(f"/editions/{edition_id}/cancel")).status_code == 200
+        elif then == "its account is gone":
+            await User.get_motor_collection().delete_one({"_id": user.id})
+        worker.waits.clear()
+        await _work()
+        edition = await _edition(edition_id)
+        assert edition.status == ("complete" if then == "it goes on" else "cancelled")
+        assert await _spent() == pytest.approx((0.05 if then == "it goes on" else before) + _dear(1, reading=True))
+        assert await _told_of_no_answer(edition_id) == [stage]
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("at", ["before the reading", "between the reading and the plan", "between the plan and the pages"])
+def test_a_runner_that_died_with_no_call_at_work_adds_nothing(tmp_path, monkeypatch, at):
+    async def scenario(api, worker, book_id, user):
+        from app.jobs import generate
+        from app.jobs.runner import execute
+
+        real, reached = generate._set_edition, asyncio.Event()
+        last = {"before the reading": "understanding", "between the reading and the plan": "planning"}.get(at, "drawing")
+
+        async def dies(edition, **fields):
+            if fields.get("status") == last:
+                reached.set()
+                await asyncio.sleep(60)
+            await real(edition, **fields)
+
+        monkeypatch.setattr(generate, "_set_edition", dies)
+        edition_id = await _press(api, book_id)
+        task = asyncio.create_task(execute(await claim_next()))
+        await asyncio.wait_for(reached.wait(), 10)
+        await _die(task)
+        monkeypatch.setattr(generate, "_set_edition", real)
+        await _work()
+        edition = await _edition(edition_id)
+        assert (edition.status, await _told_of_no_answer(edition_id)) == ("complete", [])
+        assert await _spent() == edition.totals.cost_usd == 0.05
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_run_counts_the_words_of_its_text_as_its_person_was_told(tmp_path, monkeypatch):
+    """A text with few spaces has more words than one can split it into (app/sources/pdf_source.py): the promise, the
+    hold, the plan and the price of a lost call go by the same number."""
+
+    async def scenario(api, worker, book_id, user):
+        from bson import ObjectId
+
+        from app.documents import BookSource, LibraryBook, SpendDay
+        from app.preflight import high_cost
+
+        counted = 5100
+        units = (await BookSource.find_one(BookSource.book_id == book_id)).units
+        for unit in units:
+            unit["word_count"] = counted // len(units)
+        await BookSource.get_motor_collection().update_one({"book_id": book_id}, {"$set": {"units": units}})
+        await LibraryBook.get_motor_collection().update_one({"_id": ObjectId(book_id)}, {"$set": {"word_count": counted}})
+        worker.silent = {(READING, None): "cut"}
+        edition_id = await _press(api, book_id)
+        [day] = await SpendDay.find_all().to_list()
+        assert day.runs[edition_id].estimate == pytest.approx(high_cost(counted, 10), abs=1e-6)
+        await _work()
+        assert worker.plan_inputs[0]["pages"] == {"min": 8, "max": 10, "target": 10}
+        assert await _spent() == pytest.approx(0.05 + high_cost(counted, 0), abs=1e-6)
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
 def test_a_stopped_call_without_its_receipt_is_counted_too(tmp_path, monkeypatch):
     async def scenario(api, worker, book_id, user):
         from app.jobs.runner import execute

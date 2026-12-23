@@ -38,7 +38,7 @@ from app.documents import (
     utcnow,
 )
 from app.free_pages import not_now
-from app.jobs.free_run import FreeRun, Ticket, Tickets, settle_run
+from app.jobs.free_run import FreeRun, Ticket, Tickets, settle_run, words_of
 from app.jobs.runner import BookGone, JobCancelled, JobContext, NotOpenYet, ProviderStop, taken_by_another
 from app.scope import resolve_scope, scope_of
 from app.settings import get_settings
@@ -526,7 +526,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     # 1. Book understanding (whole text, one MiniMax session).
     await _set_edition(edition, status="understanding", error=None)
     book_payload = _book_payload(book, source, edition.scope)
-    ctx.free = await FreeRun.of(job, book_payload["units"])
+    ctx.free = await FreeRun.of(job, words_of(source, edition.scope))
     understanding_input: dict[str, Any] = {"book": book_payload}
     if edition.continues_edition_id:
         # Continue with the next section (D38): the understanding that the earlier part produced goes in as
