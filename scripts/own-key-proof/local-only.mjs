@@ -13,8 +13,9 @@
  *    which notes are known; any other fails the run. Every path that the program gives to node:fs goes into a second file
  *    (names-*.txt), so a name is searched too when its file is gone.
  *
- * A thread of the program loads this file too. It gets files of its own for its notes and names, and of the ports only those
- * in PROOF_THREADS_MAY_REACH. It does not get PROOF_PROVIDER: a thread that asks the provider is refused.
+ * A goal on a person's own key runs in a Node process of its own, which the worker starts. That process and its threads load this
+ * file too, with files of their own for their notes and names. The process may reach only the ports in PROOF_GOALS_MAY_REACH, a
+ * thread none. They do not get PROOF_PROVIDER: a goal that asks the provider itself is refused.
  */
 import childProcess from "node:child_process";
 import dgram from "node:dgram";
@@ -28,7 +29,7 @@ import v8 from "node:v8";
 import workerThreads from "node:worker_threads";
 
 const { appendFileSync } = fs; // as it is now, for the guard's own files
-const { PROOF_FOLDER, PROOF_MAY_REACH, PROOF_THREADS_MAY_REACH = "", PROOF_PROVIDER, PROOF_GUARD_LOG, PROOF_WORD } = process.env;
+const { PROOF_FOLDER, PROOF_MAY_REACH, PROOF_GOALS_MAY_REACH = "", PROOF_PROVIDER, PROOF_GUARD_LOG, PROOF_WORD } = process.env;
 const PROVIDER = "https://api.minimax.io";
 const LOCAL = new Set(["127.0.0.1", "localhost", "::1"]);
 const ports = PROOF_MAY_REACH?.split(",").map(Number);
@@ -94,11 +95,36 @@ if (PROOF_PROVIDER) {
 
 // ---------------------------------------------------------------- 3. what is noted
 
+/** What another guard, for a process or a thread of this program, is told. `name`: of its files. */
+const forAnother = (name, mayReach) => ({ PROOF_FOLDER, PROOF_WORD, PROOF_GUARD_LOG: path.join(PROOF_FOLDER, `guard-${name}.json`), PROOF_MAY_REACH: mayReach });
+const withoutOurs = (environment) => Object.fromEntries(Object.entries(environment).filter(([name]) => !name.startsWith("PROOF_")));
+
+/**
+ * Another Node program that this one starts gets a guard too. (Node itself hands the rules of its permission system on.) Its
+ * command, its environment and what it prints go into files, to be searched. Answers the name of its files.
+ */
+let goals = 0;
+function guardTheProgram(options) {
+  const name = `goal-${(goals += 1)}`;
+  const given = Object.fromEntries(options.envPairs.map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]));
+  const environment = { ...withoutOurs(given), ...forAnother(name, PROOF_GOALS_MAY_REACH) };
+  options.envPairs = Object.entries(environment).map(([key, value]) => `${key}=${value}`);
+  appendFileSync(path.join(PROOF_FOLDER, `environment-${name}.json`), JSON.stringify({ command: [options.file, ...options.args.slice(1)], environment }));
+  options.args = [options.args[0], "--import", import.meta.url, ...options.args.slice(1)];
+  return name;
+}
+
 function noteThreadsAndProcesses() {
   const { spawn } = childProcess.ChildProcess.prototype; // spawn, exec, execFile, fork and cluster all come here
   childProcess.ChildProcess.prototype.spawn = function (options) {
-    note("process", [options.file, ...(options.args ?? []).slice(1)].join(" "));
-    return spawn.call(this, options);
+    const command = [options.file, ...(options.args ?? []).slice(1)].join(" ");
+    const name = options.file === process.execPath ? guardTheProgram(options) : undefined;
+    try {
+      return spawn.call(this, options);
+    } finally {
+      note("process", command, name && { guard: `guard-${name}.json` });
+      if (name) for (const output of [this.stdout, this.stderr]) output?.on("data", (text) => appendFileSync(path.join(PROOF_FOLDER, `output-${name}.txt`), text));
+    }
   };
   for (const [owner, name] of [[childProcess, "spawnSync"], [childProcess, "execSync"], [childProcess, "execFileSync"], [process, "execve"]]) {
     const original = owner[name];
@@ -109,15 +135,14 @@ function noteThreadsAndProcesses() {
     };
   }
   const { SHARE_ENV } = workerThreads;
+  const ourName = path.basename(PROOF_GUARD_LOG).slice("guard-".length, -".json".length);
   let threads = 0;
   workerThreads.Worker = class Worker extends workerThreads.Worker {
     constructor(program, options) {
-      const log = PROOF_GUARD_LOG.replace(/\.json$/, `-thread-${(threads += 1)}.json`);
-      note("thread", program, { guard: path.basename(log) });
+      const name = `${ourName}-thread-${(threads += 1)}`;
+      note("thread", program, { guard: `guard-${name}.json` });
       const given = !options?.env || options.env === SHARE_ENV ? process.env : options.env;
-      const env = { ...given, PROOF_FOLDER, PROOF_WORD, PROOF_GUARD_LOG: log, PROOF_MAY_REACH: PROOF_THREADS_MAY_REACH };
-      delete env.PROOF_PROVIDER;
-      super(program, { ...options, env });
+      super(program, { ...options, env: { ...withoutOurs(given), ...forAnother(name, "") } });
     }
   };
   const { register } = module; // its hooks run in a thread

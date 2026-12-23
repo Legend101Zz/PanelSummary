@@ -12,6 +12,7 @@ import { inFolder, problems, start, until } from "./processes.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WITH_MY_KEY = { lane: "own_key", pair: "minimax-flash" };
 const MOST_STOPS = 9; // the API lets a person start ten times a day
+const ON_THE_WAY_MS = 3000; // a call that the tab had already when Stop was pressed
 const WAIT_S = 840; // for a manga, or for its next stop
 
 /** The word through every way a request can carry something: the recording must have each. */
@@ -113,9 +114,19 @@ export async function drawOneManga({ servers, provider, runPython, book, pages, 
     const now = await api(address);
     return ["complete", "completed_with_failures", "failed", "cancelled"].includes(now.status) && now.job?.finished_at && now;
   };
+  let stoppedAt = Infinity;
+  const pressStop = async () => {
+    await press(`${address}/cancel`);
+    stoppedAt = Date.now();
+  };
+  /** One more call with the ticket of the run, as the worker would send it. Answers the status. */
+  const askAsTheWorker = async () => {
+    const ticket = readFileSync(inFolder("wire-asked.txt"), "latin1").match(/relay-v1\|[^"]+/g).at(-1);
+    return (await fetch(`${servers.api}/internal/relay/v1/messages`, { method: "POST", headers: { "x-api-key": ticket }, body: "{}" })).status;
+  };
   let played;
   const playWhenHeld = () => {
-    if (provider.held) played ??= story.play({ provider, tab, pressStop: () => press(`${address}/cancel`) }).catch((error) => problems.push(error.message));
+    if (provider.held) played ??= story.play({ provider, tab, pressStop, askAsTheWorker }).catch((error) => problems.push(error.message));
   };
 
   const stops = [];
@@ -135,6 +146,8 @@ export async function drawOneManga({ servers, provider, runPython, book, pages, 
     const again = ready.filter((goal) => provider.calls.slice(calls).some((call) => call.goal === goal));
     if (again.length > 0) problems.push(`the provider was asked again for what was ready: ${again.join(", ")}`);
   }
+  const afterStop = provider.calls.filter(({ at }) => at > stoppedAt + ON_THE_WAY_MS).length;
+  if (ownKey && afterStop > 0) problems.push(`${afterStop} calls came to the provider after Stop`);
   const blamed = [...stops.flatMap(({ told }) => told), ...toldOf(manga)].filter((words) => /our side/i.test(words));
   if (ownKey && blamed.length > 0) problems.push(`the person read of a fault of ours: ${[...new Set(blamed)].join(" | ")}`);
 

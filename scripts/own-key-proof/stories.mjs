@@ -2,12 +2,12 @@
  * What can go wrong while a manga is drawn on a person's own key (`--story`). The key must be nowhere on our side all the same.
  * A member draws it, with own keys open to all.
  *
- * A story has `trouble` for the fake provider (fake-provider.mjs), and `play`, which the person does when a call is held. It may
+ * A story has `trouble` for the fake provider (fake-provider.mjs), and `play`, which happens when a call is held. It may
  * have `stops`, the code and the words of each stop on the way, `ends`, how the manga is at the end, and `check`, which answers
  * what is wrong afterwards.
  */
 import { framesOf, once, refusal } from "./fake-provider.mjs";
-import { until } from "./processes.mjs";
+import { hold, until } from "./processes.mjs";
 
 const EVENT_STREAM = { "content-type": "text/event-stream" };
 const thinking = (text) => ["content_block_delta", { index: 0, delta: { type: "thinking_delta", thinking: text } }];
@@ -106,5 +106,21 @@ export const STORIES = {
     },
     stops: [["OWN_KEY_AWAY", "Paused while you were away."]],
   }),
-  stop: () => ({ what: "the person presses Stop in the middle of a page", ...stopAt("page 3") }),
+  /** The runner is held meanwhile, as if it were dead. So it is the server alone that lets no call through after Stop. */
+  stop() {
+    const { play, ...rest } = stopAt("page 3");
+    return {
+      what: "the person presses Stop in the middle of a page, and the runner does not notice",
+      ...rest,
+      play: ({ askAsTheWorker, pressStop, ...run }) =>
+        hold("runner", async () => {
+          const stopAndAsk = async () => {
+            await pressStop();
+            const status = await askAsTheWorker();
+            if (status !== 404) throw new Error(`after Stop the server answered a call of the worker with ${status}, not 404`);
+          };
+          await play({ ...run, pressStop: stopAndAsk });
+        }),
+    };
+  },
 };

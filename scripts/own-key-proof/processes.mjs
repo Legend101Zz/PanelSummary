@@ -69,6 +69,17 @@ const lastLines = (name) => {
   return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").slice(-15).join("\n") : "(it has no log)";
 };
 
+/** Holds a server, so that it does nothing until the promise of `meanwhile` is settled. */
+export async function hold(name, meanwhile) {
+  const { pid } = children.get(name).child;
+  signalGroup(pid, "SIGSTOP");
+  try {
+    return await meanwhile();
+  } finally {
+    signalGroup(pid, "SIGCONT");
+  }
+}
+
 /** A tool that has to end well by itself. Answers its output. */
 export async function runTool(name, command, args, env) {
   const entry = start(name, command, args, env);

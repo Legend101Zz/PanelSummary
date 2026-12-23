@@ -68,7 +68,7 @@ export function once(goal, change) {
  * that changes the good answer `{ status, reason, headers, frames }`; it can also give `content` in the place of the frames, or
  * `held: true`, which sends one half of the frames and then nothing more.
  *
- * `calls` has one entry for each request: its path, its status, the key it carried, its goal, a hash of what was asked (without
+ * `calls` has one entry for each request: when it came, its path, its status, the key it carried, its goal, a hash of what was asked (without
  * `word`, which is another in each run), and whether the connection is `over`. `held` is the held call, once it has its half.
  * On the site's key the agent library sometimes begins one more call when the answer is accepted, and the worker cuts it off at once.
  * No provider is quicker than that, so such a call is `tooLate` and gets no answer.
@@ -79,7 +79,7 @@ export async function startProvider({ replay, record, word, trouble = () => unde
   const calls = [];
   let theHeldOne;
   const server = createServer(async (request, response) => {
-    const call = { path: request.url, status: 0, key: request.headers["x-api-key"] ?? request.headers.authorization?.replace(/^Bearer /, ""), over: false };
+    const call = { at: Date.now(), path: request.url, status: 0, key: request.headers["x-api-key"] ?? request.headers.authorization?.replace(/^Bearer /, ""), over: false };
     calls.push(call);
     response.once("close", () => (call.over = true));
     const send = ({ status, reason, headers, frames, content = frames.map(written).join(""), held }) => {

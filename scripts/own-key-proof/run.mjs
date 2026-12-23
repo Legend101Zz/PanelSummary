@@ -110,14 +110,15 @@ async function startServers(provider, { open, pagesAtOnce }) {
   const servers = { worker: `http://127.0.0.1:${workerPort}`, api: `http://127.0.0.1:${apiPort}`, token, web: "http://localhost:9" };
 
   // As start.sh starts them. Added: the guards, the recorder, and that Node itself refuses the worker any file outside our folder.
+  // (The one in /proc is Linux's own: a goal's process says there that it is the first to end when the memory is full.)
   const worker = path.join(ROOT, "apps/agent-worker");
   const tsx = createRequire(path.join(worker, "package.json")).resolve("tsx");
-  const permission = ["--permission", "--allow-fs-read=*", `--allow-fs-write=${inFolder()}`, "--allow-addons", "--allow-worker", "--allow-child-process"];
+  const permission = ["--permission", "--allow-fs-read=*", `--allow-fs-write=${inFolder()}`, "--allow-fs-write=/proc/self/oom_score_adj", "--allow-addons", "--allow-worker", "--allow-child-process"];
   const loadedFirst = ["--import", pathToFileURL(path.join(HERE, "local-only.mjs")).href, "--import", pathToFileURL(tsx).href];
   start("worker", process.execPath, [...permission, ...loadedFirst, path.join(worker, "src/index.ts")], {
     ...guard("worker", [provider.port]),
     PROOF_PROVIDER: `http://127.0.0.1:${provider.port}`,
-    PROOF_THREADS_MAY_REACH: String(apiPort), // a goal on a person's own key runs in one, and asks only our API
+    PROOF_GOALS_MAY_REACH: String(apiPort), // a goal on a person's own key asks only our API
     MINIMAX_API_KEY: siteKey,
     AGENT_WORKER_TOKEN: token,
     AGENT_WORKER_PORT: String(workerPort),
@@ -218,7 +219,7 @@ async function prove(story) {
   if (JSON.stringify(asTold) !== JSON.stringify(story?.stops ?? [])) problems.push("the run did not stop where it should, or with other words");
   const amiss = story?.check?.();
   if (amiss) problems.push(amiss);
-  const { pdfProcesses, threads, known } = readGuards({ ownKey });
+  const { pdfProcesses, goals, known } = readGuards({ ownKey });
 
   const texts = { word, user: userKey, site: siteKey, ...(ownKey && { ticket: ticketsOnTheWire() }) };
   const results = places({ rowsInDatabase, ownDatabase: !options["mongo-url"], ownKey }).map((place) => look(place, texts));
@@ -226,7 +227,7 @@ async function prove(story) {
   printHits(results);
   console.log(`\nThe manga: ${manga.status}, ${manga.pages_accepted} of ${PAGES} pages, ${provider.calls.length} calls to the fake provider.`);
   for (const [code, said] of asTold) console.log(`It stopped on the way with ${code}. The person read: ${said}`);
-  console.log(`The guards in the API, the runner, the worker, ${threads} threads of it and ${pdfProcesses} PDF processes noted these known things, and what is a PROBLEM below:`);
+  console.log(`The guards in the API, the runner, the worker, ${goals} processes of goals and ${pdfProcesses} PDF processes noted these known things, and what is a PROBLEM below:`);
   for (const line of known) console.log(`  ${line}`);
   for (const problem of problems) console.log(`PROBLEM: ${problem}`);
 

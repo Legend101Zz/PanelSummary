@@ -23,7 +23,7 @@ export const plants = ({ ownKey }) => ({
 });
 
 const PYTHON = /^(api|runner|session|database-\w+|child-\d+)$/;
-const WORKER = /^worker(-thread-\d+)?$/;
+const WORKER = /^(worker|goal-\d+)$/;
 /**
  * What the unchanged product does that the guards refuse or cannot see into, and why that is no way out for a key.
  * Everything else that a guard notes fails the run.
@@ -38,9 +38,15 @@ const KNOWN = [
   },
   {
     server: /^worker$/,
-    what: "the thread of a goal on a person's own key",
-    note: /^thread: file:\/\/\/.*\/apps\/agent-worker\/src\/relay-thread\.mjs$/,
+    what: "the process of a goal on a person's own key",
+    note: /^process: \S.* --max-old-space-size=\d+ \/.*\/apps\/agent-worker\/src\/relay-child\.mjs$/,
     why: "the worker's own code, with a guard of its own",
+  },
+  {
+    server: /^goal-\d+$/,
+    what: "the thread that watches over it",
+    note: /^thread: file:\/\/\/.*\/apps\/agent-worker\/src\/relay-watch\.mjs$/,
+    why: "it ends the process when the worker is gone, and has a guard of its own",
   },
   { server: WORKER, what: "the thread of tsx", note: /^thread: file:\/\/\/.*\/node_modules\/tsx\/dist\/esm\/index\.mjs\?\d+$/, why: "tsx makes JavaScript of the worker's TypeScript in it" },
   { server: WORKER, what: "native code, resvg", note: /^native code: .*\/node_modules\/@resvg\/resvg-js-[^/]+\/[^/]+\.node$/, why: "makes the pictures of the pages" },
@@ -97,6 +103,9 @@ export function places({ rowsInDatabase, ownDatabase, ownKey }) {
     place("runner: its environment", "environment-runner.json", "AGENT_WORKER_TOKEN"),
     place("worker: its environment", "environment-worker.json", "AGENT_WORKER_TOKEN", { expected: ["site"] }),
   ];
+  // The process of each goal on a person's own key: its command, its environment and what it printed.
+  const goals = readdirSync(inFolder()).filter((name) => /^(environment|output)-goal-\d+\./.test(name)).map((name) => inFolder(name));
+  if (ownKey) list.push({ name: "goals: environment and output", files: goals, count: () => goals.length, shows: "relay-child.mjs", expected: [] });
   if (ownDatabase) list.push(place("database: log", "logs/mongo.log", "Connection accepted"));
   const all = walk(inFolder());
   writeFileSync(inFolder("names-at-the-end.txt"), all.map((file) => `${path.relative(inFolder(), file)}\n`).join(""));
@@ -163,8 +172,8 @@ export function printHits(results) {
 }
 
 /**
- * Reads what the guards noted. Each server, each PDF process and each thread of the worker must have had a guard that tested
- * itself. A note that is not in KNOWN is a problem. Answers the known ones, for the report.
+ * Reads what the guards noted. Each server, each PDF process, and each goal's process and its thread must have had a guard that
+ * tested itself. A note that is not in KNOWN is a problem. Answers the known ones, for the report.
  */
 export function readGuards({ ownKey }) {
   const linesOf = (file) => readFileSync(inFolder(file), "utf8").trim().split("\n").map((line) => JSON.parse(line));
@@ -172,7 +181,7 @@ export function readGuards({ ownKey }) {
   for (const name of SERVERS) if (!files.has(`guard-${name}.json`)) problems.push(`the ${name} had no guard`);
   const known = new Map(); // each entry of KNOWN that was noted, with the server of each note
   let pdfProcesses = 0;
-  let threads = 0;
+  let goals = 0;
   for (const file of files) {
     const [first, ...rest] = linesOf(file);
     const server = file.slice("guard-".length, -".json".length);
@@ -181,18 +190,16 @@ export function readGuards({ ownKey }) {
     for (const { note, from = "", pid, guard } of rest.filter((line) => line.note)) {
       const entry = KNOWN.find((one) => one.server.test(server) && one.note.test(note) && (!one.from || one.from.test(from)));
       if (!entry) problems.push(`${server}: the guard noted ${note}${from && `, asked by ${from}`}`);
-      else known.set(entry, [...(known.get(entry) ?? []), server.replace(/^worker-thread-\d+$/, "its threads").replace(/^child-\d+$/, "a PDF process")]);
+      else known.set(entry, [...(known.get(entry) ?? []), server.replace(/^goal-\d+$/, "a goal").replace(/^child-\d+$/, "a PDF process")]);
       if (/ -m app\.pdf_child /.test(note)) {
         pdfProcesses += 1;
         if (!files.has(`guard-child-${pid}.json`)) problems.push(`${server}: the PDF process ${pid} had no guard`);
       }
-      if (guard) {
-        threads += 1;
-        if (!files.has(guard)) problems.push(`${server}: a thread had no guard (${guard})`);
-      }
+      if (guard && !files.has(guard)) problems.push(`${server}: no guard for ${note} (${guard})`);
+      if (/^guard-goal-\d+\.json$/.test(guard)) goals += 1;
     }
   }
   if (pdfProcesses === 0) problems.push("no PDF process was seen");
-  if (threads > 0 !== ownKey) problems.push(`the worker started ${threads} threads for goals`);
-  return { pdfProcesses, threads, known: [...known].map(([entry, servers]) => `${entry.what} (${[...new Set(servers)].map((server) => `${server} ${servers.filter((one) => one === server).length}x`).join(", ")}): ${entry.why}`) };
+  if (goals > 0 !== ownKey) problems.push(`the worker started ${goals} processes for goals`);
+  return { pdfProcesses, goals, known: [...known].map(([entry, servers]) => `${entry.what} (${[...new Set(servers)].map((server) => `${server} ${servers.filter((one) => one === server).length}x`).join(", ")}): ${entry.why}`) };
 }

@@ -68,10 +68,10 @@ It is not the whole site: the field for the key and the browser's own storage ha
 | `echoes` | The provider sends the key back in 17 ways: in headers, errors, the model's words, whole and in pieces, in base64 and hex, in a tool's arguments, in ids and names | One stop, "MiniMax did not answer." After "Keep drawing" the pages go on |
 | `refusals` | The provider refuses calls with 401, 402 and 429, and says the key each time | Four stops, each with its own words |
 | `away` | The tab is closed in the middle of a page | "Paused while you were away." After "Keep drawing" the manga is complete |
-| `stop` | The person presses Stop in the middle of a page | The call at the provider ends too, and the manga is cancelled |
+| `stop` | The person presses Stop in the middle of a page, and the runner is held, as if it were dead | The server alone refuses the next call with 404, the call at the provider ends, and later the manga is cancelled |
 
-The key must be nowhere on our side in each. Also: no page that is ready is asked for again, and the person never reads
-that something went wrong on our side. `echoes` and `refusals` end early, with Stop.
+The key must be nowhere on our side in each. Also: no page that is ready is asked for again, the person never reads that
+something went wrong on our side, and no call comes to the provider after Stop. `echoes` and `refusals` end early, with Stop.
 
 ## The same manga in both modes
 
@@ -95,6 +95,7 @@ Both draw one page at a time. With more, a page may or may not be told of the pa
 | receipts, as exported | The answer of `/editions/{id}/receipts` |
 | database: each collection | Every row at the end, as JSON |
 | its environment | The command and the environment that the server was started with |
+| goals: environment and output | The same of the process of each goal on a person's own key, and what it printed. Only in mode `own-key` |
 | database: log | MongoDB's log (not with `--mongo-url`) |
 | names of files, opened or left | Each path that Python was given to open, move or link, or to make a folder, and each path that `node:fs` was given. Also when the file is gone at the end. And the path of everything in the run's folder |
 | every other file they wrote | All other files that are in the run's folder at the end: the stored PDF, temporary files, the guards' notes. Not MongoDB's own files |
@@ -119,8 +120,9 @@ A server that ends before it is asked to makes the run fail too.
 
 **What they refuse.** Each connection, name lookup and datagram that Python or Node makes to another machine, and
 Python's lines for the system's log. On this machine the worker can reach only the fake provider, and the API and the
-runner only MongoDB and the recorder in front of the worker. In mode `own-key` a goal may reach only the API. The worker also runs with Node's own permission system:
-its JavaScript can write only in the run's folder.
+runner only MongoDB and the recorder in front of the worker. The worker also runs with Node's own permission system: its
+JavaScript can write only in the run's folder (and in Linux's own `/proc/self/oom_score_adj`, where a goal's process says
+that it is the first to end when the memory is full).
 
 **What they note.** Each thing that they refuse, each call of `node:fs` that Node's permission system refuses (and
 the few others that write a file, such as a heap snapshot), and each file that Python makes or writes outside the run's
@@ -128,11 +130,15 @@ folder. Also what they cannot see into: another program or process, a thread of 
 Python's or Node's own. A note makes the run fail, unless it is in the list `KNOWN` in `report.mjs`, with its exact name
 and the reason. The report prints the ones that it met.
 
-So a thread or another program is noted, but not held back. With such a fault something can leave this machine before
-the run fails. The keys in it are false ones.
+So another program is noted, but not held back. With such a fault something can leave this machine before the run fails. The
+keys in it are false ones.
 
 Each guard tests itself first. If it does not see one of its tests, the program does not start. Each PDF process has a
 guard with notes of its own.
+
+In mode `own-key` each goal runs in a Node process of its own, which the worker starts. The worker's guard gives that process
+and its thread a guard too. The process can reach only the API, and never the provider: only the person's tab asks that. Its
+command, its environment and what it prints are searched as well.
 
 The worker's code has the provider's address in it, and no setting for it. So `local-only.mjs` sends requests for
 `https://api.minimax.io` to the fake provider. The product code has no switch for this proof.
