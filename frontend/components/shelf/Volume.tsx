@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { CSSProperties, FocusEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFirstPage } from "@/components/CoverArt";
+import { fetchAhead } from "@/lib/fetchAhead";
 import { useMedia } from "@/lib/hooks";
 import { Badge, CheckIcon, ClockIcon, CloseIcon, LockIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
 import { authorLine, surname, finishedShort, inkedFraction, pageOneKey, pageOneWanted, spineColour, spineLabel, spineState, spineTitleFit, spineWidth, spineWord, waitsInLine, type ShelfBook, type SpineState } from "./spine";
@@ -272,6 +273,7 @@ export function AddSlot({ tabIndex }: { tabIndex?: number }) {
   return (
     <Link
       href="/upload"
+      prefetch={fetchAhead("/upload")}
       className={styles.vol}
       data-stop={ADD_STOP}
       tabIndex={tabIndex}

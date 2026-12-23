@@ -22,7 +22,7 @@ function Paragraph({ parts }: { parts: readonly PrivacyPart[] }) {
 }
 
 /**
- * /privacy: what the site keeps, sends and shows, in plain words (lib/words.ts). A static page that anyone can read, signed in
+ * /privacy: what the site keeps, sends and shows, in plain words (lib/words.ts). A page that anyone can read, signed in
  * or not: it asks the server for nothing. The sections are set like the landing's: the heading beside the text, under a rule.
  */
 export function PrivacyScreen() {

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect } from "react";
+import { fetchAhead } from "@/lib/fetchAhead";
 import { usePoll } from "@/lib/hooks";
 import type { FreeState } from "@/lib/api";
 import { isMember, useCanMake, useMe } from "@/lib/me";
@@ -144,7 +145,7 @@ export function AddBookView({ flow, limits, offline, onRetry, member = false, fr
       </ChapterLabel>
       <div className={styles.title}>
         <header className={styles.head}>
-          <Link href="/" className={styles.back} aria-label="Back to My shelf">
+          <Link href="/" prefetch={fetchAhead("/")} className={styles.back} aria-label="Back to My shelf">
             <ArrowLeftIcon size={24} />
           </Link>
           <h1 className={styles.h1}>Add a book</h1>

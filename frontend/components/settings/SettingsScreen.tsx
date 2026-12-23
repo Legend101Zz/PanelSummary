@@ -8,6 +8,7 @@ import { useMe } from "@/lib/me";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
 import { useServerStatus } from "@/components/shelf/useServerStatus";
 import { FEATURES } from "@/lib/features";
+import { fetchAhead } from "@/lib/fetchAhead";
 import type { Features } from "@/lib/features";
 import { READER_MODE_PREF, readReviewPlan, resolveReaderMode, writeReviewPlan } from "@/lib/prefs";
 import type { ReaderMode } from "@/lib/prefs";
@@ -269,7 +270,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
             {GITHUB_URL.replace(/^https:\/\//, "")}
             <ExternalIcon size={18} />
           </a>
-          <Link className={styles.ext} href="/privacy">
+          <Link className={styles.ext} href="/privacy" prefetch={fetchAhead("/privacy")}>
             {PRIVACY_LINK}
           </Link>
         </div>

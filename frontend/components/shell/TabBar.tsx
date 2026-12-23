@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Features } from "@/lib/features";
+import { fetchAhead } from "@/lib/fetchAhead";
 import { useMe } from "@/lib/me";
 import { FeedIcon, PersonIcon, PlusIcon, ShelfIcon } from "@/components/ui";
 import type { NavId } from "./nav";
@@ -29,7 +30,7 @@ export function TabBar({ features }: { features: Features }) {
         const current = cur === item.id ? "page" : undefined;
         if (item.id === "make") {
           return (
-            <Link key={item.id} href={item.href} className={styles.tabmake} aria-label="Make your own manga" aria-current={current}>
+            <Link key={item.id} href={item.href} prefetch={fetchAhead(item.href)} className={styles.tabmake} aria-label="Make your own manga" aria-current={current}>
               <span className={styles.circle}>
                 <PlusIcon size={26} strokeWidth={3} />
               </span>
@@ -39,7 +40,7 @@ export function TabBar({ features }: { features: Features }) {
         }
         const Icon = ICONS[item.id] ?? ShelfIcon;
         return (
-          <Link key={item.id} href={item.href} className={styles.tab} aria-current={current}>
+          <Link key={item.id} href={item.href} prefetch={fetchAhead(item.href)} className={styles.tab} aria-current={current}>
             <span className={styles.ico}>
               <Icon size={22} />
             </span>

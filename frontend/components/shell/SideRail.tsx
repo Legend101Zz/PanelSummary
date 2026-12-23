@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Features } from "@/lib/features";
+import { fetchAhead } from "@/lib/fetchAhead";
 import { useMe } from "@/lib/me";
 import { APP_VERSION } from "@/lib/version";
 import { PRIVACY_LINK, SIGN_IN } from "@/lib/words";
@@ -34,7 +35,7 @@ export function SideRail({ features }: { features: Features }) {
   const guest = features.accounts && me.status === "ready" && !me.user && me.signup === "open" && me.google;
   return (
     <aside className={styles.rail}>
-      <Link href="/" className={styles.home} aria-label="PanelSummary, home">
+      <Link href="/" prefetch={fetchAhead("/")} className={styles.home} aria-label="PanelSummary, home">
         <Mark size={32} />
         {/* Frame value is 15 px, but with the real Dela Gothic One it measures 180 px wide (PANEL block 76 + gap 3 + SUMMARY 102): 32 + 10 + 180 = 222 px, more than the 205 px inside the rail's padding. 12 px measures about 144 px and fits. */}
         <Wordmark size={12} />
@@ -43,7 +44,7 @@ export function SideRail({ features }: { features: Features }) {
         {railItems(features, canMake).map((item) => {
           const Icon = ICONS[item.id];
           return (
-            <Link key={item.id} href={item.href} className={styles.nav} aria-current={cur === item.id ? "page" : undefined}>
+            <Link key={item.id} href={item.href} prefetch={fetchAhead(item.href)} className={styles.nav} aria-current={cur === item.id ? "page" : undefined}>
               <Icon size={20} />
               {item.label}
             </Link>

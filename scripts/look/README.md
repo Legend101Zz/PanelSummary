@@ -328,6 +328,27 @@ every check that runs `book-check.mjs` (the guard and scroll runs, the `bc-*` an
   `RUN-SET END fail`. The exit code is 1 on any FAIL. Each check keeps its own abort rule for requests that write, so nothing here writes
   through the app.
 
+## The policy check: `csp-check.mjs`
+
+Opens every page of a **production build** and checks its Content Security Policy (`frontend/lib/csp.ts`, sent by `frontend/middleware.ts`). It needs only the
+web server: it answers for the API itself, with the page art of `backend/samples`, and for MiniMax, so nothing is sent there. A development server is
+refused, because its policy allows `eval`. It is not in `run-set.mjs`, which runs against the development server.
+
+```zsh
+cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8150 npx next build && npx next start -p 3150        # nothing listens on 8150
+LOOK_URL=http://localhost:3150 LOOK_API=http://localhost:8150 node scripts/look/csp-check.mjs [--only headers,pages,moves,strangers,ways-out]
+```
+
+`LOOK_API` must be exactly the `NEXT_PUBLIC_API_URL` of the build. Run it a second time with a build for `/api`: there the API has the page's own address, as
+on the live site. Run it after every change to the policy, the middleware, `next.config.ts` or the root layout, and after every update of Next.
+
+- `headers`: a page has its two policies in one header and a new nonce that stands on all its scripts, a file of the site the one that runs nothing.
+- `pages`, `moves`: every page and the moves between them, light and dark, wide and phone, with no violation; React started; `fetch` is the browser's own
+  and no script wraps it; no service worker.
+- `strangers`: what a hole in a page would let in (a script tag, an `onerror`, a frame, a form, ...) is blocked. Each case is shown twice: without the policy
+  it must work, else the check proves nothing. The list `OPEN` in the script names what this policy lets through, and the check fails when that changes.
+- `ways-out`: MiniMax and the API's socket are allowed. Its `info` line says what no policy stops.
+
 ## The press check: `press-check.mjs`
 
 Presses every paid button of the book page and gets no answer, a refusal or a late answer, and checks that the page never says something false
