@@ -9,14 +9,14 @@ from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, FailFast
 
-from app import access, starts
+from app import access, free_pages, starts
 from app.access import current_user
 from app.continuation import ContinuationError, NewerPartError, check_continue, parts_view
 from app.documents import ACTIVE_EDITION_STATUSES, BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, Totals, User, as_utc, utcnow
 from app.free_pages import Refusal
 from app.jobs.generate import PROVIDER_CODES
 from app.lanes import queue_ahead
-from app.preflight import check_limits, draw_cost_range
+from app.preflight import check_limits, draw_cost_range, high_cost
 from app.scope import ScopeError, resolve_scope
 from app.settings import get_settings
 from app.stand_ins import stand_ins
@@ -76,26 +76,51 @@ async def _reload(edition: Edition) -> Edition:
 
 # What a member reads of a free run that stopped. The provider's codes and words are about the site's account with it.
 FREE_NOT_WORKING = "FREE_NOT_WORKING"
-# What of a free run's receipt is for the site owner only: the provider's words, its name and its rates.
-_OF_THE_PROVIDER = ("provider_error", "error", "last_output_excerpt", "cost_basis", "provider", "model")
+# What a member reads instead of the text of a crash. The job runner stores the same sentence.
+CRASHED = "Something went wrong on our side. The pages drawn so far stay. Try again later."
+# The fields of a receipt that a member gets. A new one is hidden until it is put here. Not ``stop_reason``: it says
+# when the provider refused.
+_TOLD_OF_A_CALL = frozenset(
+    {"goal_type", "run_id", "state", "thinking", "thinking_sent", "skill", "tokens", "cost_usd", "latency_ms", "turns",
+     "submits", "tool_calls", "text_fallback_used", "truncated_turns", "nudges", "at", "artifact", "page_number"}
+)
 # The runner records a crash as "<ExceptionClass>: <message>". One word and a colon: no sentence of ours begins so.
-_CLASS_NAME = re.compile(r"^\w+:\s*")
+_CLASS_NAME = re.compile(r"^\w+:")
+# The one RuntimeError of a run whose text is a sentence for people (jobs/generate.py, ``_artifact_stage``).
+_OURS = re.compile(r"^RuntimeError: ((?:understanding|plan) failed after 2 attempts: .*)", re.DOTALL)
 
 
-def _told_error(error: Optional[str], *, site_owner: bool) -> Optional[str]:
+def _on_the_sites_account(lane: Optional[str], *, site_owner: bool) -> bool:
+    """Whether what the provider said of this run is kept from this person. All but a run on their own key, so also the
+    runs from before lanes."""
+    return not site_owner and lane != "own_key"
+
+
+def _from_before(lane: Optional[str], *, site_owner: bool) -> bool:
+    """A run whose stored texts were written for the site owner: they can hold the provider's words."""
+    return _on_the_sites_account(lane, site_owner=site_owner) and lane != "free"
+
+
+def _told_error(error: Optional[str], *, site_owner: bool, lane: Optional[str]) -> Optional[str]:
     if site_owner or error is None:
         return error
-    return _CLASS_NAME.sub("", error)
+    if _from_before(lane, site_owner=site_owner):
+        return CRASHED
+    ours = _OURS.match(error)
+    if ours:
+        return ours.group(1)
+    return CRASHED if not error or _CLASS_NAME.match(error) else error
 
 
 def told_stop_code(edition: Edition, *, site_owner: bool) -> Optional[str]:
     code = (edition.provider_stop or {}).get("code")
-    return FREE_NOT_WORKING if not site_owner and edition.lane == "free" and code in PROVIDER_CODES else code
+    hidden = _on_the_sites_account(edition.lane, site_owner=site_owner)
+    return FREE_NOT_WORKING if hidden and code in PROVIDER_CODES else code
 
 
 def _told_stop(edition: Edition, *, site_owner: bool) -> Optional[dict]:
     stop = edition.provider_stop
-    if stop is None or site_owner or edition.lane != "free":
+    if stop is None or not _on_the_sites_account(edition.lane, site_owner=site_owner):
         return stop
     kept = {key: stop.get(key) for key in ("at", "stage", "page", "resets_at")}
     return {"code": told_stop_code(edition, site_owner=site_owner), **kept}
@@ -115,6 +140,9 @@ def _failed_stage(edition: Edition) -> Optional[str]:
 
 def _job_dict(job: GenerationJob, *, full: bool, site_owner: bool = False) -> dict:
     """A job as the pages show it. Someone who may not edit the book sees the progress only: no events, no error, no message."""
+    before = job.kind == "generate" and _from_before(job.lane, site_owner=site_owner)
+    told = full and not before  # the texts of an old run are not for a member
+    lane = "free" if job.kind == "parse" else job.lane  # a reading calls no model: its error is only a crash or ours
     return {
         "id": str(job.id),
         "kind": job.kind,
@@ -124,10 +152,10 @@ def _job_dict(job: GenerationJob, *, full: bool, site_owner: bool = False) -> di
         "total": job.total,
         # The runner writes the text of every event here too, failures included, so a reader gets progress from
         # stage, done and total and an empty string (the field stays a string).
-        "message": job.message if full else "",
-        "error": _told_error(job.error, site_owner=site_owner) if full else None,
+        "message": job.message if told else "",
+        "error": _told_error(job.error, site_owner=site_owner, lane=lane) if full else None,
         "cancel_requested": job.cancel_requested,
-        "events": [{"at": e.at.isoformat(), "stage": e.stage, "message": e.message} for e in job.events[-30:]] if full else [],
+        "events": [{"at": e.at.isoformat(), "stage": e.stage, "message": e.message} for e in job.events[-30:]] if told else [],
         "created_at": job.created_at.isoformat(),
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,
         "reduced": not full,
@@ -142,17 +170,55 @@ async def _job_of(job_id: str | None) -> Optional[GenerationJob]:
 
 
 async def _queue(job: Optional[GenerationJob]) -> Optional[dict]:
-    """Where the run waits in its lane. ``closed``: a free run is not taken up while making is closed, so it must not
-    be shown as drawing, also not one that a restart cut and left on "running"."""
+    """Where the run waits in its lane. A free run left on "running" by a runner that died waits too: nobody draws it.
+    ``closed``: no free run is taken up while making is closed."""
     if job is None:
         return None
-    closed = job.lane == "free" and get_settings().making != "open"
-    if job.status == "queued":
-        return {"ahead": await queue_ahead(job), "closed": closed}
     lease = job.lease_expires_at
-    if closed and job.status == "running" and (lease is None or as_utc(lease) < utcnow()):
-        return {"ahead": 0, "closed": True}
-    return None
+    left_behind = job.lane == "free" and job.status == "running" and (lease is None or as_utc(lease) < utcnow())
+    if job.status != "queued" and not left_behind:
+        return None
+    ahead = await queue_ahead(job.model_copy(update={"status": "queued"}))
+    return {"ahead": ahead, "closed": job.lane == "free" and get_settings().making != "open"}
+
+
+async def go_on_view(
+    edition: Edition, book: LibraryBook, user: User, standing: Callable[[], Awaitable[free_pages.Standing]]
+) -> Optional[dict]:
+    """What "Resume drawing", or "Draw this page again" on a complete manga, would be answered, for a member who may
+    edit a free edition that is not at work. The order and the amounts are those of ``starts.start_again``. It decides
+    nothing. ``standing()`` reads the person's facts, so that a shelf reads them once."""
+    if access.is_site_owner(user) or not access.owns(book, user) or edition.lane != "free" or edition.status in ACTIVE:
+        return None
+    if not access.can_make(user):
+        return {"can_start": False, "code": None, "message": None, "resets_at": None}
+    now = utcnow()
+    person = await standing()
+    no = free_pages.why_not_go_on(person, str(book.id), approval=edition.status in WAITING, now=now)
+    if no is None:
+        usd = await starts._cost_of_the_rest(edition, book, person.pages_left)
+        if edition.status == "complete":  # nothing is left to draw until the press puts a page back
+            usd = max(usd, high_cost(book.word_count, 1, reading=False))
+        if not free_pages.would_hold(person, str(edition.id), usd):
+            no = free_pages.refusal("FREE_DAY_BUDGET", now)
+    return {
+        "can_start": no is None,
+        "code": no.code if no else None,
+        "message": no.message if no else None,
+        "resets_at": no.resets_at.isoformat() if no and no.resets_at else None,
+    }
+
+
+def standing_of(user: User) -> Callable[[], Awaitable[free_pages.Standing]]:
+    """The person's facts, read when they are first asked for and then kept."""
+    kept: list[free_pages.Standing] = []
+
+    async def read() -> free_pages.Standing:
+        if not kept:
+            kept.append(await free_pages.standing(user, utcnow()))
+        return kept[0]
+
+    return read
 
 
 def _iso(value) -> str:
@@ -181,7 +247,7 @@ def edition_view(edition: Edition, *, full: bool, site_owner: bool = False) -> d
         "understanding_version_produced": edition.understanding_version_produced,
         "totals": edition.totals.model_dump() if full else Totals().model_dump(),
         "policy": edition.policy if full else {},
-        "error": _told_error(edition.error, site_owner=site_owner) if full else None,
+        "error": _told_error(edition.error, site_owner=site_owner, lane=edition.lane) if full else None,
         "provider_stop": _told_stop(edition, site_owner=site_owner) if full else None,
         "failed_stage": _failed_stage(edition) if full else None,
         "job_id": edition.job_id,
@@ -210,10 +276,10 @@ async def _through_the_door(start: Awaitable[starts.Started], gone: str, stopped
         raise HTTPException(status_code=404, detail=gone) from None
 
 
-def _started_view(started: starts.Started) -> dict:
+def _started_view(started: starts.Started, *, site_owner: bool = False) -> dict:
     return {
-        "edition": edition_view(started.edition, full=True),
-        "job": _job_dict(started.job, full=True) if started.job is not None else None,
+        "edition": edition_view(started.edition, full=True, site_owner=site_owner),
+        "job": _job_dict(started.job, full=True, site_owner=site_owner) if started.job is not None else None,
         "already_running": started.already_running,
     }
 
@@ -320,6 +386,7 @@ async def get_edition(edition_id: str, user: Optional[User] = Depends(current_us
     job = await _job_of(edition.job_id)
     view["job"] = None if job is None else _job_dict(job, full=full, site_owner=site_owner)
     view["queue"] = await _queue(job) if full else None
+    view["go_on"] = await go_on_view(edition, book, user, standing_of(user)) if user is not None else None
     view["pages"] = [
         {
             "page_number": p.page_number,
@@ -328,7 +395,9 @@ async def get_edition(edition_id: str, user: Optional[User] = Depends(current_us
             "attempts": p.attempts,
             "beat": p.beat,
             # the reason can carry provider and plan messages: only those who may edit the book read it
-            "error": (p.error or {}).get("message") if p.status == "failed" and full else None,
+            "error": (p.error or {}).get("message")
+            if p.status == "failed" and full and not _from_before(edition.lane, site_owner=site_owner)
+            else None,
         }
         for p in pages
     ]
@@ -367,7 +436,7 @@ async def get_edition(edition_id: str, user: Optional[User] = Depends(current_us
 
 @router.get("/editions/{edition_id}/pages/{page_number}")
 async def get_page(edition_id: str, page_number: int, user: Optional[User] = Depends(current_user)) -> dict:
-    _, book = await access.edition_for_read(edition_id, user)
+    edition, book = await access.edition_for_read(edition_id, user)
     full = access.can_edit(book, user)
     page = await EditionPage.find_one(EditionPage.edition_id == edition_id, EditionPage.page_number == page_number)
     if page is None:
@@ -396,7 +465,9 @@ async def get_page(edition_id: str, page_number: int, user: Optional[User] = Dep
         "sources": [
             {"panel": panel.get("id"), "source": panel.get("source", [])} for panel in (page.spec or {}).get("panels", [])
         ],
-        "error": page.error if page.status == "failed" and full else None,
+        "error": page.error
+        if page.status == "failed" and full and not _from_before(edition.lane, site_owner=access.is_site_owner(user))
+        else None,
     }
 
 
@@ -414,12 +485,12 @@ async def cancel(edition_id: str, user: Optional[User] = Depends(current_user)) 
             if edition.status in (*ACTIVE, *WAITING):
                 # An approve won the race: the drawing job is being made. Do not report a stop that did not happen.
                 raise HTTPException(status_code=409, detail=_APPROVED_MEANWHILE)
-            return edition_view(edition, full=True)  # stopped or finished meanwhile: nothing is left to stop
-        return edition_view(await _reload(edition), full=True)
+            return edition_view(edition, full=True, site_owner=access.is_site_owner(user))  # stopped or finished meanwhile: nothing is left to stop
+        return edition_view(await _reload(edition), full=True, site_owner=access.is_site_owner(user))
     at_work = await starts.stop_jobs(edition)
     if edition.status in ACTIVE and not at_work:  # else the runner that has the job ends the edition with it
         edition = await _stop_without_a_job(edition)
-    return edition_view(edition, full=True)
+    return edition_view(edition, full=True, site_owner=access.is_site_owner(user))
 
 
 async def _stop_without_a_job(seen: Edition) -> Edition:
@@ -450,7 +521,8 @@ async def resume(edition_id: str, user: Optional[User] = Depends(current_user)) 
     user = access.require_runner(book, user)
     if edition.status in WAITING:
         raise HTTPException(status_code=409, detail="The plan waits for review. Approve it to start drawing, or stop the edition.")
-    return _started_view(await _go_on(edition, book, user, "Resuming"))
+    started = await _go_on(edition, book, user, "Resuming")
+    return _started_view(started, site_owner=access.is_site_owner(user))
 
 
 @router.post("/editions/{edition_id}/approve-plan")
@@ -471,7 +543,7 @@ async def approve_plan(edition_id: str, user: Optional[User] = Depends(current_u
     if edition.status in WAITING:
         started = await _go_on(edition, book, user, "Drawing the approved plan", approve, stopped=_NOT_WAITING)
         if not started.already_running:
-            return _started_view(started)
+            return _started_view(started, site_owner=access.is_site_owner(user))
     raise HTTPException(status_code=409, detail=_NOT_WAITING)
 
 
@@ -501,7 +573,7 @@ async def redraw_page(edition_id: str, page_number: int, user: Optional[User] = 
     started = await _go_on(edition, book, user, "Resuming", reset)
     if started.already_running:
         raise HTTPException(status_code=409, detail=_STILL_GENERATING)
-    return _started_view(started)
+    return _started_view(started, site_owner=access.is_site_owner(user))
 
 
 @router.get("/jobs/{job_id}")
@@ -515,7 +587,7 @@ async def get_job(job_id: str, user: Optional[User] = Depends(current_user)) -> 
 async def receipts(edition_id: str, user: Optional[User] = Depends(current_user)) -> dict:
     """Every model call behind this edition, for audit. Only for those who may edit the book: nobody else gets
     even a call to the worker. What left the worker is about the whole server, so it is for the site owner only, and so
-    is what a free run's receipts say about the provider."""
+    is what the receipts of a run on the site's account say about the provider."""
     edition, book = await access.edition_for_read(edition_id, user)
     if not access.can_edit(book, user):
         raise HTTPException(status_code=404, detail="Not found")
@@ -524,8 +596,8 @@ async def receipts(edition_id: str, user: Optional[User] = Depends(current_user)
     calls = [a.receipt | {"artifact": a.kind} for a in artifacts] + list(edition.stage_failures)
     for page in pages:
         calls.extend(r | {"page_number": page.page_number} for r in page.receipts)
-    if edition.lane == "free" and not access.is_site_owner(user):
-        calls = [{key: value for key, value in call.items() if key not in _OF_THE_PROVIDER} for call in calls]
+    if _on_the_sites_account(edition.lane, site_owner=access.is_site_owner(user)):
+        calls = [{key: value for key, value in call.items() if key in _TOLD_OF_A_CALL} for call in calls]
     answer = {"edition_id": edition_id, "totals": edition.totals.model_dump(), "calls": calls}
     if access.is_site_owner(user):
         try:

@@ -17,9 +17,9 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 from pymongo.errors import DuplicateKeyError
 
-from app import access, deletion, free_pages, samples, uploads
+from app import access, deletion, free_pages, samples, starts, uploads
 from app.access import current_user
-from app.api.editions import told_stop_code
+from app.api.editions import go_on_view, standing_of, told_stop_code
 from app.pdf_pages import (
     TriedBefore,
     count_pages,
@@ -31,7 +31,7 @@ from app.pdf_pages import (
     unless_tried,
 )
 from app.pdf_process import PAGE_LIMIT_S, PdfProcessDied, PdfTooHeavy, in_pdf_process
-from app.preflight import build_preflight, high_cost
+from app.preflight import build_preflight
 from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, as_utc, utcnow
 from app.jobs.parse import end_reading
 from app.scope import ScopeError, page_words, resolve_scope
@@ -202,6 +202,7 @@ async def list_books(
 ) -> list[dict]:
     books = await access.books_for(user, scope)
     owners = await owners_of(books)
+    standing = standing_of(user) if user is not None else None
     out = []
     for book in books:
         if book.owner_id and book.owner_id not in owners:  # the owner's row is gone (see access.owner_missing)
@@ -219,6 +220,10 @@ async def list_books(
                 # the book: the reader views carry no provider text, and neither does the shelf.
                 "provider_stop": {"code": told_stop_code(latest, site_owner=access.is_site_owner(user))}
                 if latest.provider_stop and access.can_edit(book, user)
+                else None,
+                # A complete manga has no press on its card: what "Draw this page again" would be told is on its edition.
+                "go_on": await go_on_view(latest, book, user, standing)
+                if user is not None and latest.status != "complete"
                 else None,
             }
             if latest
@@ -296,7 +301,7 @@ async def _free_start(book: LibraryBook, user: Optional[User], estimate: dict) -
     if user is None or access.is_site_owner(user) or not access.can_start_run(book, user):
         return None
     pages = min(free_pages.pages_left(user), estimate["estimated_manga_pages"]["high"])
-    usd = high_cost(estimate["source_words"], pages)  # what the door sets aside
+    usd = starts._cost_of_all(estimate["source_words"], estimate["sections"], free_pages.pages_left(user))  # the door's own
     no = await free_pages.why_not(user, str(book.id), usd, utcnow())
     return {
         "pages": pages,

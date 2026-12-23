@@ -18,6 +18,7 @@ members' day.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, Literal, Optional
 
@@ -241,11 +242,55 @@ async def day_totals(day: str) -> dict:
 
 
 # --- what a press would say ---
+#
+# All of this only reads: the press asks everything again (app/starts.py).
+
+
+@dataclass
+class Standing:
+    """What a press of this person is checked against: read once, however many manga are asked about."""
+
+    pages_left: int
+    books_at_work: set[str]  # where a free run of theirs waits or runs
+    goes_on_left: int
+    day: dict[str, Any]  # the runs of today's row
+
+
+async def standing(user: User, now: datetime) -> Standing:
+    at_work = {**LIVE_RUN, "started_by": str(user.id), "lane": "free"}
+    jobs = await GenerationJob.get_motor_collection().find(at_work, {"book_id": 1}).to_list(None)
+    row = await SpendDay.get_motor_collection().find_one({"_id": utc_day(now)}) or {}
+    _, goes_on_left = await left_today(user, now)
+    return Standing(pages_left(user), {job["book_id"] for job in jobs}, goes_on_left, row.get("runs", {}))
+
+
+def why_not_go_on(person: Standing, book_id: str, *, approval: bool, now: datetime) -> Optional[Refusal]:
+    """Why going on with a manga of this book would be refused before its money is asked for. An approval is a part of
+    the run that made the plan, and is not one of the times a day."""
+    if not person.pages_left:
+        return refusal("FREE_PAGES_OUT", now)
+    if person.books_at_work - {book_id}:
+        return refusal("ONE_RUN", now)
+    if not approval and not person.goes_on_left:
+        return refusal("FREE_AGAIN_TODAY", now)
+    return None
+
+
+def would_hold(person: Standing, edition_id: str, usd: float) -> bool:
+    """What ``hold`` would answer, from the day as it was read."""
+    cap = get_settings().free_daily_usd
+    others = sum(
+        max(run.get("estimate", 0.0), run.get("spent", 0.0)) if run.get("open") else run.get("spent", 0.0)
+        for key, run in person.day.items()
+        if key != edition_id
+    )
+    mine = round(person.day.get(edition_id, {}).get("spent", 0.0) + _amount(usd), _PLACES)
+    return cap > 0 and round(round(others, _PLACES) + mine, _PLACES) <= round(cap, _PLACES)
 
 
 async def why_not(user: User, book_id: str, usd: float, now: datetime) -> Optional[Refusal]:
     """Why a new free run of this book, at this cost, would be refused now, in the order in which ``app/starts.py``
-    asks; None when it would not be. Only read: the press asks everything again."""
+    asks; None when it would not be."""
     if not pages_left(user):
         return refusal("FREE_PAGES_OUT", now)
     elsewhere = {**LIVE_RUN, "started_by": str(user.id), "lane": "free", "book_id": {"$ne": book_id}}

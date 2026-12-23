@@ -21,7 +21,13 @@ from test_free_run import OUR_FAULT, PAGE, PLAN, READING, Worker, _edition, _oth
 pytestmark = journey.pytestmark
 
 NOT_NOW = "PanelSummary could not draw right now. The pages drawn so far stay. Try again later."
-PROVIDER_WORDS = ("MiniMax", "Token Plan", "credits", "invalid api key")
+PROVIDER_WORDS = ("MiniMax", "Token Plan", "credits", "invalid api key", "Overloaded", "provider_error")
+CRASHED = "Something went wrong on our side. The pages drawn so far stay. Try again later."
+# The fields of a receipt that a member gets. A new one is hidden until it is put on the list.
+TOLD = {
+    "goal_type", "run_id", "state", "thinking", "thinking_sent", "skill", "tokens", "cost_usd", "latency_ms", "turns",
+    "submits", "tool_calls", "text_fallback_used", "truncated_turns", "nudges", "at", "artifact", "page_number",
+}
 
 
 def _run(tmp_path, monkeypatch, scenario, **env):
@@ -202,9 +208,13 @@ def test_an_edition_says_how_many_are_ahead_and_whether_free_drawing_is_closed(t
         await lease(60)  # at work, as far as anybody can tell
         await queue(None)
         await lease(-60)
-        await queue({"ahead": 0, "closed": True})
+        await queue({"ahead": 1, "closed": True})
         _making(monkeypatch, "open")
-        await queue(None)  # the next runner takes it up
+        await queue({"ahead": 1, "closed": False})  # nobody draws it until a runner takes it up
+        await owners.delete()
+        await queue({"ahead": 0, "closed": False})
+        await lease(60)
+        await queue(None)
 
         await GenerationJob.get_motor_collection().update_one({"edition_id": edition_id}, {"$set": {"status": "cancelled"}})
         await queue(None)
@@ -244,28 +254,25 @@ def _walk(value, path=()):
 
 
 async def _every_answer(api, book_id, edition_id) -> dict:
-    """Every GET that says something about this run, for this person. What they may not see is a 404 and is left out."""
+    """What every GET route of the app answers this person about this run. A new route is asked without being listed."""
+    from fastapi.routing import APIRoute
+
+    from app.main import app
+
     job_id = (await _edition(edition_id)).job_id
-    paths = [
-        "/auth/me",
-        "/status",
-        "/books",
-        "/books?scope=public",
-        f"/books/{book_id}",
-        f"/books/{book_id}/preflight",
-        f"/books/{book_id}/parts",
-        f"/books/{book_id}/editions",
-        f"/editions/{edition_id}",
-        f"/editions/{edition_id}/pages/1",
-        f"/editions/{edition_id}/pages/2",
-        f"/editions/{edition_id}/receipts",
-        f"/jobs/{job_id}",
-    ]
+    known = {"book_id": book_id, "edition_id": edition_id, "job_id": job_id, "sample_id": "happy-prince", "page_num": "1"}
+    templates = [route.path for route in app.routes if isinstance(route, APIRoute) and "GET" in route.methods]
+    assert {"/editions/{edition_id}", "/editions/{edition_id}/receipts", "/books", "/jobs/{job_id}"} <= set(templates)
+    paths = ["/books?scope=public"]
+    for template in templates:
+        numbers = (1, 2) if "{page_number}" in template else (None,)
+        paths.extend(template.format(**known, page_number=number) for number in numbers)
     answers = {}
     for path in paths:
         answer = await api.get(path)
-        assert answer.status_code in (200, 404), f"{path}: {answer.status_code}"
-        answers[path] = answer.json()
+        assert answer.status_code < 500 or answer.status_code == 503, f"{path}: {answer.status_code}"
+        is_json = answer.headers.get("content-type", "").startswith("application/json")
+        answers[path] = answer.json() if is_json else None
     return answers
 
 
@@ -295,8 +302,7 @@ def test_no_answer_to_a_member_holds_the_provider_s_words(tmp_path, monkeypatch,
         assert answers["/books"][0]["latest_edition"]["provider_stop"] == {"code": "FREE_NOT_WORKING"}
         calls = answers[f"/editions/{edition_id}/receipts"]["calls"]
         assert calls
-        hidden = {"provider_error", "error", "last_output_excerpt", "cost_basis", "provider", "model"}
-        assert all(not hidden & set(receipt) and "cost_usd" in receipt for receipt in calls)
+        assert all(set(receipt) <= TOLD and "cost_usd" in receipt for receipt in calls)
 
         for api in (who.guest, who.other):
             seen = await _get(api, f"/editions/{edition_id}")
@@ -312,6 +318,20 @@ def test_no_answer_to_a_member_holds_the_provider_s_words(tmp_path, monkeypatch,
         assert refused["provider"] == "minimax" and {"model", "cost_basis"} <= set(refused)
         shelf = await _get(who.owner, "/books", scope="public")
         assert shelf[0]["latest_edition"]["provider_stop"] == {"code": code}
+
+        # the answers of the presses: Stop, a Generate and a Resume that find the run at work, and a refused Resume
+        stopped = await who.writer.post(f"/editions/{edition_id}/cancel")
+        assert stopped.status_code == 200 and _found({"cancel": stopped.json()}) == []
+        assert (await who.owner.post(f"/editions/{edition_id}/cancel")).json()["provider_stop"] == stored
+        await _rewrite(edition_id, edition={"status": "queued", "updated_at": _now()}, job={"status": "queued"})
+        for path in (f"/books/{book_id}/editions", f"/editions/{edition_id}/resume"):
+            answer = await who.writer.post(path, json={})
+            assert answer.status_code == 200 and answer.json()["already_running"], answer.text
+            assert _found({path: answer.json()}) == []
+        await _rewrite(edition_id, edition={"status": "failed"}, job={"status": "failed"})
+        await _set_used(user, 10)
+        refused = await who.writer.post(f"/editions/{edition_id}/resume")
+        assert refused.status_code == 409 and _found({"resume": refused.json()}) == []
 
     _run(tmp_path, monkeypatch, scenario)
 
@@ -348,14 +368,6 @@ def test_a_member_reads_one_plain_sentence_and_the_stage(tmp_path, monkeypatch, 
     _run(tmp_path, monkeypatch, scenario)
 
 
-@pytest.mark.parametrize("stored, told", [("RuntimeError: it broke", "it broke"), (OUR_FAULT, OUR_FAULT), (None, None)])
-def test_an_older_error_is_told_without_its_class_name(stored, told):
-    """Runs from before free pages have the class in it. The site owner reads all of it."""
-    from app.api.editions import _told_error
-
-    assert (_told_error(stored, site_owner=False), _told_error(stored, site_owner=True)) == (told, stored)
-
-
 def test_a_crash_while_drawing_names_its_stage_and_a_run_that_did_not_fail_names_none(tmp_path, monkeypatch):
     async def scenario(who, worker, book_id, user):
         from app.jobs import generate
@@ -368,6 +380,293 @@ def test_a_crash_while_drawing_names_its_stage_and_a_run_that_did_not_fail_names
         assert (await _get(who.writer, f"/editions/{edition_id}"))["failed_stage"] is None
         await _work()
         view = await _get(who.writer, f"/editions/{edition_id}")
-        assert (view["status"], view["error"], view["failed_stage"]) == ("failed", OUR_FAULT, "drawing")
+        assert (view["status"], view["error"], view["failed_stage"]) == ("failed", CRASHED, "drawing")
+        assert view["job"]["error"] == CRASHED
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+async def _rewrite(edition_id, *, edition=None, job=None) -> None:
+    """Write fields of the stored rows of a run, as an older version or a crash would have left them."""
+    from bson import ObjectId
+
+    from app.documents import Edition, GenerationJob
+
+    if edition:
+        await Edition.get_motor_collection().update_one({"_id": ObjectId(edition_id)}, {"$set": edition})
+    if job:
+        await GenerationJob.get_motor_collection().update_many({"edition_id": edition_id}, {"$set": job})
+
+
+@pytest.mark.parametrize(
+    "stored, told",
+    [
+        ("RuntimeError: plan failed after 2 attempts: the page count is off", "plan failed after 2 attempts: the page count is off"),
+        ("RuntimeError: understanding failed after 2 attempts: x", "understanding failed after 2 attempts: x"),
+        ("RuntimeError: the parsed source is missing", None),
+        ("RuntimeError: Event loop is closed", None),
+        ("ServerSelectionTimeoutError: db.internal:27017: connection refused", None),
+        ("WorkerNotSent: AGENT_WORKER_TOKEN is not configured for the backend", None),
+        ("JSONDecodeError: Expecting value: line 1 column 1 (char 0)", None),
+        ("KeyError: 'render'", None),
+        ("TimeoutError: ", None),
+        ("", None),
+        (NOT_NOW, NOT_NOW),
+    ],
+)
+def test_a_member_never_reads_crash_text(tmp_path, monkeypatch, stored, told):
+    async def scenario(who, worker, book_id, user):
+        told_ = CRASHED if told is None else told
+        edition_id = await _press(who.writer, book_id)
+        await _rewrite(edition_id, edition={"status": "failed", "error": stored}, job={"status": "failed", "error": stored})
+        view = await _get(who.writer, f"/editions/{edition_id}")
+        assert (view["error"], view["job"]["error"]) == (told_, told_)
+        view = await _get(who.owner, f"/editions/{edition_id}")
+        assert (view["error"], view["job"]["error"]) == (stored, stored)
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("lane", [None, "owner"])
+def test_a_member_reads_nothing_of_the_provider_in_an_old_run(tmp_path, monkeypatch, lane):
+    async def scenario(who, worker, book_id, user):
+        from app.documents import EditionPage
+
+        worker.refuses = {(PAGE, 2): ("PROVIDER_AUTH", 9)}
+        edition_id = await _press(who.writer, book_id)
+        await _work()
+        words = "MiniMax did not accept the key or the plan: invalid api key."
+        events = [{"at": _now(), "stage": "drawing", "message": words}]
+        await _rewrite(edition_id, edition={"lane": lane, "error": words}, job={"lane": lane, "error": words, "message": words, "events": events})
+        failed = {"status": "failed", "error": {"code": "X", "message": words}}
+        await EditionPage.get_motor_collection().update_one({"edition_id": edition_id, "page_number": 2}, {"$set": failed})
+
+        answers = await _every_answer(who.writer, book_id, edition_id)
+        stopped = await who.writer.post(f"/editions/{edition_id}/cancel")
+        assert _found(answers | {"cancel": stopped.json()}) == []
+        view = answers[f"/editions/{edition_id}"]
+        assert view["provider_stop"]["code"] == "FREE_NOT_WORKING" and view["error"] == CRASHED
+        assert all(set(receipt) <= TOLD for receipt in answers[f"/editions/{edition_id}/receipts"]["calls"])
+        assert (await _get(who.owner, f"/editions/{edition_id}"))["error"] == words
+
+    _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
+
+
+def test_a_receipt_field_that_nobody_allowed_is_hidden(tmp_path, monkeypatch):
+    async def scenario(who, worker, book_id, user):
+        edition_id = await _press(who.writer, book_id)
+        await _work()
+        receipt = {"goal_type": PAGE, "state": "FAILED", "stop_reason": "provider_error", "something_new": "x"}
+        await _rewrite(edition_id, edition={"stage_failures": [receipt]})
+        calls = (await _get(who.writer, f"/editions/{edition_id}/receipts"))["calls"]
+        assert {"goal_type": PAGE, "state": "FAILED"} in calls and all(set(call) <= TOLD for call in calls)
+        calls = (await _get(who.owner, f"/editions/{edition_id}/receipts"))["calls"]
+        assert receipt in calls
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_the_site_owner_reads_the_stored_words_after_a_press(tmp_path, monkeypatch):
+    async def scenario(who, worker, book_id, user):
+        pdf = tmp_path / "own.pdf"
+        journey._make_three_chapter_pdf(pdf)
+        up = (await who.owner.post("/upload", files={"file": ("own.pdf", pdf.read_bytes(), "application/pdf")})).json()
+        await _work()
+        edition_id = await _press(who.owner, up["book"]["id"])
+        stored = "KeyError: 'render'"
+        await _rewrite(edition_id, edition={"error": stored}, job={"error": stored})
+        answer = (await who.owner.post(f"/editions/{edition_id}/resume")).json()
+        assert (answer["edition"]["error"], answer["job"]["error"]) == (stored, stored)
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_job_taken_while_it_is_counted_does_not_count_itself(tmp_path, monkeypatch):
+    async def scenario(who, worker, book_id, user):
+        from app.lanes import queue_ahead
+
+        edition_id = await _press(who.writer, book_id)
+        read = await _job(edition_id)
+        await _rewrite(edition_id, job={"status": "running"})  # a runner claims it between the read and the count
+        assert await queue_ahead(read) == 0
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+# --- what a press would be answered ---
+
+
+def test_preflight_and_the_press_agree_at_the_edges(tmp_path, monkeypatch):
+    async def scenario(who, worker, book_id, user):
+        from app.documents import FreeStart, GenerationJob
+        from app.preflight import high_cost
+
+        path = f"/books/{book_id}/preflight"
+        estimate = await _get(who.writer, path)
+        usd = high_cost(estimate["source_words"], estimate["free"]["pages"])
+
+        edition_id = await _press(who.writer, book_id)  # today's start is used
+        assert (await who.writer.post(f"/editions/{edition_id}/cancel")).status_code == 200
+        busy = GenerationJob(kind="generate", book_id="b" * 24, edition_id="e" * 24, lane="free", started_by=str(user.id))
+        await busy.insert()
+        assert (await _get(who.writer, path))["free"]["code"] == "ONE_RUN"
+        press = await who.writer.post(f"/books/{book_id}/editions", json={})
+        assert press.json()["detail"]["code"] == "ONE_RUN"
+        await busy.delete()
+        await FreeStart.get_motor_collection().delete_many({})
+
+        others = round(10.0 - round(usd, 6), 6)
+        await _others_spend(round(others + 0.01, 6))
+        assert (await _get(who.writer, path))["free"]["code"] == "FREE_DAY_BUDGET"
+        press = await who.writer.post(f"/books/{book_id}/editions", json={})
+        assert press.json()["detail"]["code"] == "FREE_DAY_BUDGET"
+        await _day(others)
+        assert (await _get(who.writer, path))["free"]["can_start"] is True
+        await _press(who.writer, book_id)
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+YES = {"can_start": True, "code": None, "message": None, "resets_at": None}
+
+
+async def _day(others: float) -> None:
+    """What other free runs spent today, set anew."""
+    from app.documents import SpendDay
+
+    mine = {f"runs.{'a' * 24}": {"estimate": 0.0, "spent": round(others, 6), "open": False}}
+    await SpendDay.get_motor_collection().update_one({"_id": _now().date().isoformat()}, {"$set": mine}, upsert=True)
+
+
+async def _spent_by(edition_id) -> float:
+    from app.documents import SpendDay
+
+    row = await SpendDay.get_motor_collection().find_one({"_id": _now().date().isoformat()})
+    return row["runs"][edition_id]["spent"]
+
+
+async def _rows() -> list:
+    from app.documents import Edition, EditionPage, FreeStart, GenerationJob, SpendDay
+
+    models = (Edition, EditionPage, FreeStart, GenerationJob, SpendDay)
+    return [await model.get_motor_collection().find({}).to_list(None) for model in models]
+
+
+def test_go_on_says_what_resume_would_be_answered(tmp_path, monkeypatch):
+    async def scenario(who, worker, book_id, user):
+        from app import starts
+        from app.documents import FreeStart, GenerationJob, LibraryBook
+
+        worker.refuses = {(PAGE, 2): ("PROVIDER_LIMIT", 1)}
+        edition_id = await _press(who.writer, book_id)
+        path = f"/editions/{edition_id}"
+        assert (await _get(who.writer, path))["go_on"] is None  # at work
+        await _work()
+
+        async def says(expected):
+            before = await _rows()
+            assert (await _get(who.writer, path))["go_on"] == expected
+            assert (await _get(who.writer, "/books"))[0]["latest_edition"]["go_on"] == expected
+            assert await _rows() == before  # asking writes nothing
+
+        async def refused(code, message, resets_at=None):
+            await says({"can_start": False, "code": code, "message": message, "resets_at": resets_at})
+            press = await who.writer.post(f"{path}/resume")
+            assert press.status_code == 409, press.text
+            assert press.json()["detail"] == {"code": code, "message": message, "resets_at": resets_at}
+
+        await says(YES)
+        for api in (who.owner, who.other, who.guest):
+            assert (await _get(api, path))["go_on"] is None
+        assert (await _get(who.owner, "/books", scope="public"))[0]["latest_edition"]["go_on"] is None
+
+        await _set_used(user, 10)
+        await refused("FREE_PAGES_OUT", "You used your 10 free pages.")
+        await _set_used(user, 1)
+
+        busy = GenerationJob(kind="generate", book_id="b" * 24, edition_id="e" * 24, lane="free", started_by=str(user.id))
+        await busy.insert()
+        await refused("ONE_RUN", "You already have a manga being drawn. Wait until it is done, or stop it.")
+        await busy.delete()
+
+        await FreeStart.get_motor_collection().update_many({}, {"$set": {"again": 5}})
+        await refused("FREE_AGAIN_TODAY", "You continued a free manga 5 times today. Try again tomorrow.", _tomorrow())
+        await FreeStart.get_motor_collection().update_many({}, {"$set": {"again": 0}})
+
+        book = await LibraryBook.find_one({})
+        usd = await starts._cost_of_the_rest(await _edition(edition_id), book, 9)
+        fits = round(10.0 - round(usd, 6) - await _spent_by(edition_id), 6)
+        await _day(fits + 0.01)
+        await refused("FREE_DAY_BUDGET", "Free pages are used up for today.", _tomorrow())
+
+        _making(monkeypatch, "owner")
+        await says({"can_start": False, "code": None, "message": None, "resets_at": None})
+        _making(monkeypatch, "open")
+
+        await _day(fits)
+        await says(YES)
+        assert (await who.writer.post(f"{path}/resume")).status_code == 200
+
+    _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
+
+
+def test_go_on_of_a_complete_manga_is_about_one_page_drawn_again(tmp_path, monkeypatch):
+    async def scenario(who, worker, book_id, user):
+        from app.documents import LibraryBook
+        from app.preflight import high_cost
+
+        edition_id = await _press(who.writer, book_id)
+        await _work()
+        path = f"/editions/{edition_id}"
+        assert (await _get(who.writer, path))["status"] == "complete"
+        assert (await _get(who.writer, path))["go_on"] == YES
+        assert (await _get(who.writer, "/books"))[0]["latest_edition"]["go_on"] is None  # its card has no such press
+
+        book = await LibraryBook.find_one({})
+        fits = round(10.0 - round(high_cost(book.word_count, 1, reading=False), 6) - await _spent_by(edition_id), 6)
+        await _day(fits + 0.01)
+        assert (await _get(who.writer, path))["go_on"]["code"] == "FREE_DAY_BUDGET"
+        press = await who.writer.post(f"{path}/pages/1/redraw")
+        assert press.json()["detail"]["code"] == "FREE_DAY_BUDGET", press.text
+        await _day(fits)
+        assert (await _get(who.writer, path))["go_on"] == YES
+        assert (await who.writer.post(f"{path}/pages/1/redraw")).status_code == 200
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_an_approval_is_not_one_of_the_times_a_day(tmp_path, monkeypatch):
+    async def scenario(who, worker, book_id, user):
+        from app.documents import FreeStart
+
+        edition_id = await _press(who.writer, book_id, review_plan=True)
+        await _work()
+        await FreeStart.get_motor_collection().update_many({}, {"$set": {"again": 5}})
+        assert (await _get(who.writer, f"/editions/{edition_id}"))["go_on"] == YES
+        assert (await who.writer.post(f"/editions/{edition_id}/approve-plan")).status_code == 200
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_shelf_with_nothing_stopped_reads_no_more_than_before(tmp_path, monkeypatch):
+    async def scenario(who, worker, book_id, user):
+        from app.documents import Edition, LibraryBook
+
+        for n in range(50):
+            book = LibraryBook(title=f"Book {n}", pdf_hash=f"h{n}", pdf_path="x", status="parsed", owner_id=str(user.id))
+            await book.insert()
+            await Edition(book_id=str(book.id), status="complete", lane="free", started_by=str(user.id)).insert()
+        db = LibraryBook.get_motor_collection().database
+        await db.command("profile", 2)
+        shelf = await _get(who.writer, "/books")
+        await db.command("profile", 0)
+        assert len(shelf) == 51
+        seen = {row["ns"].split(".", 1)[1] for row in await db["system.profile"].find({}).to_list(None)}
+        assert {"library_books", "editions"} <= seen
+        assert seen <= {"library_books", "editions", "users", "sessions", "system.profile"}, seen
 
     _run(tmp_path, monkeypatch, scenario)
