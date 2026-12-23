@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FocusEvent, ReactNode } from "react";
 import { Badge, Button, ChapterLabel, CheckIcon, ExternalIcon, ProblemIcon, RadioList, RetryIcon, Switch, cx } from "@/components/ui";
 import { isSiteOwner, mayUseOwnKey, useMe } from "@/lib/me";
@@ -47,6 +47,7 @@ import { AccountPanel } from "./AccountPanel";
 import { useKeyLeft } from "./KeyLeft";
 import { ModelPanel } from "./ModelPanel";
 import { PrivacyPanel } from "./PrivacyPanel";
+import { LetGo } from "./RemoveKey";
 import { ReportsPanel } from "./ReportsPanel";
 import { SettingsSkeleton } from "./SettingsSkeleton";
 import { Saved } from "./Saved";
@@ -130,7 +131,10 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
   const canMake = me.status === "ready" && me.canMake;
   const ownKey = mayUseOwnKey(me);
   const keyLeft = useKeyLeft(user && !ownKey ? user.id : null);
-  const chapters = shownChapters(features, BUILT, { user, canMake, ownKey, keyLeft: keyLeft !== null });
+  // the key panel held a key of somebody who is not signed in here any more: said until the page is left, whoever is here now
+  const [letGo, setLetGo] = useState<{ typed: boolean } | null>(null);
+  const onLetGo = useCallback((typed: boolean) => setLetGo({ typed }), []);
+  const chapters = shownChapters(features, BUILT, { user, canMake, ownKey, keyLeft: keyLeft !== null, keyLetGo: letGo !== null });
   // the server's own facts, costs included, are the owner role's; for anyone else the Drawing chapter is the plan-review choice alone
   const serverFacts = showsServerFacts({ user, canMake });
 
@@ -173,7 +177,11 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
     ),
     privacy: user ? <PrivacyPanel key={user.id} user={user} refresh={me.refresh} /> : null,
     account: <AccountPanel me={me} />,
-    model: <ModelPanel keyLeft={keyLeft} />,
+    model: (
+      <LetGo.Provider value={onLetGo}>
+        <ModelPanel keyLeft={keyLeft} letGo={letGo} />
+      </LetGo.Provider>
+    ),
     reports: user ? <ReportsPanel {...reported} handle={user.handle} /> : null,
     drawing: (
       <>

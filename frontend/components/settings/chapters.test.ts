@@ -80,6 +80,11 @@ describe("the Drawing chapter belongs to the person who can make manga", () => {
     expect(settingsChapters(OFF, { ...MEMBER_NO, keyLeft: true }).map((c) => c.id)).not.toContain("model");
   });
 
+  it("Model and key stays for whoever is here when it held a key of the person before: it says why that key is gone", () => {
+    for (const me of [GUEST_NO, MEMBER_NO, OWNER_YES]) expect(ids({ ...me, keyLetGo: true })).toContain("model");
+    expect(settingsChapters(OFF, { ...GUEST_NO, keyLetGo: true }).map((c) => c.id)).not.toContain("model");
+  });
+
   it("is also dropped from what the screen draws, with no gap in the numbers", () => {
     const BUILT = ["reading", "look", "drawing", "privacy", "account", "about"] as const;
     expect(line(shownChapters(FEATURES, BUILT, MEMBER_NO))).toEqual(["01 Reading", "02 Look", "03 Privacy", "04 Account", "05 About"]);

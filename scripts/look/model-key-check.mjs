@@ -57,6 +57,7 @@ const W = {
   removed: "The key is gone from this browser.",
   stayed: "If you saved a key in this browser, it could not be removed.",
   stayedNext: "To be sure, delete the key at MiniMax.",
+  letGo: "You are no longer signed in to the account this page was opened with, so the key you typed was cleared and not saved.",
   left: "You can't use your own key right now. Your key is still in this browser.",
   notRemoved: "The key could not be removed. Try again. To be sure, delete the key at MiniMax.",
 };
@@ -549,11 +550,13 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       return { requests: 4, picture: false };
     },
     stranger: async (s) => {
-      // somebody else signs in, in another tab, while a key is typed here; then again while MiniMax is asked
+      // somebody else signs in, in another tab, while a key is typed here; then again while MiniMax is asked; and the person is only signed out
       const isTheirs = async (when) => {
         await s.page.locator("#account").getByText("writer@example.test").waitFor({ timeout: 8000 }).catch(() => undefined);
         s.said((await s.page.locator("#account").innerText()).includes("writer@example.test"), `${when}: the page turns into theirs`);
         s.said((await s.stored())?.length === 0, `${when}: nothing is saved`);
+        await s.says(W.letGo, "alert");
+        await s.focusOn(W.letGo);
       };
       await s.own();
       await s.type(KEY);
@@ -575,7 +578,16 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       s.world.answer(HELLO);
       await isTheirs("during the test");
       s.said((await field.evaluate((e) => e.value + e._valueTracker?.getValue())) === "", "the field is empty");
-      return { requests: 1, picture: false };
+      s.world.me = MEMBER;
+      await s.reload();
+      s.said((await s.chapter.getByText(W.letGo).count()) === 0, "a reload takes the sentence away");
+      await s.own();
+      await s.type(KEY);
+      s.world.me = GUEST;
+      await s.press("Test key");
+      await s.says(W.letGo, "alert");
+      s.said((await s.text()) === `03 Model and key ${W.letGo}`, `with nobody here the chapter says that and nothing else (${JSON.stringify(await s.text())})`);
+      return { requests: 1 };
     },
     signout: async (s) => {
       await withSaved(s);

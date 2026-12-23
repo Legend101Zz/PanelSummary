@@ -8,7 +8,7 @@ import { MeContext } from "@/lib/me";
 import { emptyPage, stage } from "@/lib/testing/stage";
 import { Button, Notice } from "@/components/ui";
 import { KeyOfPair, OwnKeyForm } from "./OwnKeyForm";
-import { RemoveKey } from "./RemoveKey";
+import { LetGo, RemoveKey } from "./RemoveKey";
 
 // The key of one pair, on a stage, with the real test of a key: this file is the provider, and nothing may reach the network.
 const KEY = "mmfake-Q7xK2vN9bT4mW8zR1cY6hD3pL5gJ0sF7uE2aZ9kXw3";
@@ -57,7 +57,7 @@ vi.mock("@/lib/ownKey/keyStore", () => {
   };
 });
 /** Our own server, asked who is signed in here: an account id, null for nobody, or "silent". `asked`: how often. */
-const site = vi.hoisted(() => ({ here: (): string | null | Promise<string | null> => "u1", asked: 0, refresh: 0 }));
+const site = vi.hoisted(() => ({ here: (): string | null | Promise<string | null> => "u1", asked: 0, refresh: 0, letGo: [] as boolean[] }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   getMe: async (...given: unknown[]) => {
@@ -91,7 +91,7 @@ const refuses = (status: number, type: string, message = "no") => answer(status,
 
 beforeEach(() => {
   Object.assign(store, { keys: new Map(), did: [], saving: "good", usable: true, removable: true, before: {} });
-  Object.assign(site, { here: () => ME, asked: 0, refresh: 0 });
+  Object.assign(site, { here: () => ME, asked: 0, refresh: 0, letGo: [] });
   provider.mockReset().mockImplementation(HELLO);
   vi.stubGlobal("fetch", provider);
   vi.spyOn(Socket.prototype, "connect").mockImplementation(connect as never);
@@ -118,7 +118,7 @@ const words = (el: unknown): string => {
 /** The panel, with a field of its own that holds what a person typed. */
 async function open(person = ME) {
   const field = { value: "" };
-  const s = stage(KeyOfPair, { person, pair: "minimax-flash" }, [[MeContext, { refresh: async () => void site.refresh++ }]], (el) => (el.type === "input" ? field : null));
+  const s = stage(KeyOfPair, { person, pair: "minimax-flash" }, [[MeContext, { refresh: async () => void site.refresh++ }], [LetGo, (typed: boolean) => void site.letGo.push(typed)]], (el) => (el.type === "input" ? field : null));
   await s.settle();
   // the removal is a part of its own: what it draws now stands on a stage of its own
   const removal = () => stage(RemoveKey, s.props(RemoveKey)!);
@@ -291,6 +291,7 @@ describe("another tab has signed this person out, or signed somebody else in", (
     expect(p.field.value).toBe("");
     expect(p.box()).toBeNull();
     expect(site.refresh).toBe(1);
+    expect(site.letGo).toEqual([true]); // the page says why the typed key is gone
   });
   it.each([["nobody", null], ["another account", "u2"]])("it happens while MiniMax is asked (then %s is here): the key works, and is saved under no account", async (_, id) => {
     answers(ME, id);
@@ -301,6 +302,7 @@ describe("another tab has signed this person out, or signed somebody else in", (
     expect(p.field.value).toBe("");
     expect(p.box()).toBeNull();
     expect(site.refresh).toBe(1);
+    expect(site.letGo).toEqual([true]); // the page says why the typed key is gone
   });
   it("our server does not say who is here: the key does not go out, and stays in the field to try again", async () => {
     answers("silent");
@@ -337,6 +339,7 @@ describe("another tab has signed this person out, or signed somebody else in", (
     expect(store.did).not.toContain("read");
     expect(provider).not.toHaveBeenCalled();
     expect(site.refresh).toBe(1);
+    expect(site.letGo).toEqual([false]);
   });
   it("a removal says that the key is gone to the person whose key it is. Without an answer it says so too: that is about this browser", async () => {
     store.keys.set("u1 minimax-flash", { key: OTHER, tested: null });
@@ -347,6 +350,7 @@ describe("another tab has signed this person out, or signed somebody else in", (
     expect(store.keys.size).toBe(0);
     expect(p.says()).not.toContain("The key is gone");
     expect(site.refresh).toBe(1);
+    expect(site.letGo).toEqual([false]);
     store.keys.set("u1 minimax-flash", { key: OTHER, tested: null });
     const q = await open();
     answers("silent");

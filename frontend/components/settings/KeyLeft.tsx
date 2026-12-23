@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { onKeyGoing } from "@/lib/forgetKey";
 import { useMe } from "@/lib/me";
 import { keyState } from "@/lib/ownKey/keyStore";
 import { PAIRS, type PairId } from "@/lib/ownKey/pairs";
 import { OWN_KEYS_OFF } from "@/lib/words";
-import { LOOK_AGAIN, RemoveKey, takeKeyOut, type Removal } from "./RemoveKey";
+import { LetGo, LOOK_AGAIN, RemoveKey, takeKeyOut, type Removal } from "./RemoveKey";
 import styles from "./OwnKeyForm.module.css";
 
 /**
@@ -28,6 +28,7 @@ export function useKeyLeft(person: string | null): PairId | null {
 /** A key that its person can't use now, because own keys are switched off or making is closed: it is still theirs to remove. */
 export function KeyLeft({ person, pair }: { person: string; pair: PairId }) {
   const { refresh } = useMe();
+  const letGo = useContext(LetGo);
   const [removal, setRemoval] = useState<Removal>(null);
   // Another tab can take it out too. Then this page says that it is gone; the chapter stays, so nothing under it moves.
   useEffect(() => {
@@ -46,7 +47,9 @@ export function KeyLeft({ person, pair }: { person: string; pair: PairId }) {
     setRemoval("running");
     const { gone, here } = await takeKeyOut(person, pair);
     setRemoval(gone ? "gone" : "failed");
-    if (!here) await refresh();
+    if (here) return;
+    await refresh();
+    letGo(false);
   }
   return (
     <div className={styles.lives}>

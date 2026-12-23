@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { onKeyGoing } from "@/lib/forgetKey";
 import { stillHere, useMe } from "@/lib/me";
 import { keyState, markTested, readKey, removeKeys, saveKey } from "@/lib/ownKey/keyStore";
@@ -9,7 +9,7 @@ import { testKey } from "@/lib/ownKey/testKey";
 import { ownKeyWords, type KeySaid } from "@/lib/words";
 import { useTakesFocus } from "@/components/book/FreePages";
 import { BoltIcon, Button, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CoinsIcon, EyeIcon, LockIcon, Notice, ProblemIcon, cx } from "@/components/ui";
-import { LOOK_AGAIN, RemoveKey, takeKeyOut, type Removal } from "./RemoveKey";
+import { LetGo, LOOK_AGAIN, RemoveKey, takeKeyOut, type Removal } from "./RemoveKey";
 import settings from "./settings.module.css";
 import styles from "./OwnKeyForm.module.css";
 
@@ -87,6 +87,7 @@ export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
   const w = ownKeyWords(PAIRS[pair].provider);
   const id = useId();
   const { refresh } = useMe();
+  const letGo = useContext(LetGo);
   const field = useRef<HTMLInputElement>(null);
   const onPage = useRef(true);
   const [view, setView] = useState(START);
@@ -176,11 +177,13 @@ export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
     return answer;
   }
 
-  /** Somebody else is signed in now, or nobody: nothing of this person's key stays here, and the page turns into theirs. */
+  /** Somebody else is signed in now, or nobody: nothing of this person's key stays here, and the page turns into theirs and says why. */
   async function notHere() {
+    const { typed } = view;
     empty();
     change({ saved: false, another: false, typed: false, shown: false, said: null, removal: null });
     await refresh();
+    letGo(typed);
   }
 
   async function remove() {

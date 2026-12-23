@@ -1308,6 +1308,9 @@ export const KEY_STAYED = {
 /** Settings, for a person who may not use a key of their own now (own keys are off, or making is closed) and still has one in this browser. */
 export const OWN_KEYS_OFF = "You can't use your own key right now. Your key is still in this browser.";
 
+/** Settings, when the key panel finds another account here, or none, and has let go of the key it held. `typed`: that one was in the field. */
+export const keyLetGo = (typed: boolean): string => `You are no longer signed in to the account this page was opened with${typed ? ", so the key you typed was cleared and not saved" : ""}.`;
+
 export const ownKeyWords = (provider: string) =>
   ({
     model: "Model",

@@ -1,3 +1,4 @@
+import { createContext } from "react";
 import { forgetKeys } from "@/lib/forgetKey";
 import { stillHere } from "@/lib/me";
 import { keyState } from "@/lib/ownKey/keyStore";
@@ -6,6 +7,9 @@ import { ownKeyWords } from "@/lib/words";
 import { useTakesFocus } from "@/components/book/FreePages";
 import { BinIcon, Button, CheckIcon, Notice } from "@/components/ui";
 import styles from "./OwnKeyForm.module.css";
+
+/** Told by a panel that held a key of the person before when it finds another account here, or none, after the page has turned into theirs. `typed`: there was one in the field. The panel itself is gone by then, so the page says why (LetGoNotice). */
+export const LetGo = createContext<(typed: boolean) => void>(() => undefined);
 
 export type Removal = "running" | "gone" | "failed" | null;
 

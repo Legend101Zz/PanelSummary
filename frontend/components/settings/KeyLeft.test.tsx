@@ -4,14 +4,14 @@ import type { MeUser } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
 import { elementsWith, emptyPage, stage } from "@/lib/testing/stage";
 import { KeyLeft } from "./KeyLeft";
-import { ModelPanel, ModelPanelView } from "./ModelPanel";
+import { LetGoNotice, ModelPanel, ModelPanelView } from "./ModelPanel";
 import { OwnKeyForm } from "./OwnKeyForm";
-import { RemoveKey } from "./RemoveKey";
+import { LetGo, RemoveKey } from "./RemoveKey";
 import { SettingsScreen } from "./SettingsScreen";
 
 // Own keys are switched off, or making is closed, and this person still has a key in this browser: Settings offers to remove it.
 const PAIR = "minimax-flash";
-const store = vi.hoisted(() => ({ saved: new Set<string>(), usable: true, removable: true, here: "u1" as string | null | undefined, refreshed: 0 }));
+const store = vi.hoisted(() => ({ saved: new Set<string>(), usable: true, removable: true, here: "u1" as string | null | undefined, refreshed: 0, letGo: [] as boolean[] }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 /** Everybody who listens for a key that goes, so that a test can play the message of another tab. */
 const going = vi.hoisted(() => ({ stops: new Set<() => void>() }));
@@ -58,7 +58,7 @@ const words = (el: unknown): string => {
 };
 
 beforeEach(() => {
-  Object.assign(store, { saved: new Set([`u1 ${PAIR}`]), usable: true, removable: true, here: "u1", refreshed: 0 });
+  Object.assign(store, { saved: new Set([`u1 ${PAIR}`]), usable: true, removable: true, here: "u1", refreshed: 0, letGo: [] });
   going.stops.clear();
   const page = emptyPage();
   vi.stubGlobal("window", page.window);
@@ -104,7 +104,7 @@ describe("the chapter is there while a key is", () => {
 });
 
 describe("removing it", () => {
-  const open = () => stage(KeyLeft, { person: "u1", pair: PAIR }, [[MeContext, me("member")]]);
+  const open = () => stage(KeyLeft, { person: "u1", pair: PAIR }, [[MeContext, me("member")], [LetGo, (typed: boolean) => void store.letGo.push(typed)]]);
   const press = async (s: ReturnType<typeof open>) => {
     (s.props(RemoveKey)!.onRemove as () => void)();
     await s.settle();
@@ -156,5 +156,29 @@ describe("removing it", () => {
     await press(open());
     expect(store.saved.size).toBe(0);
     expect(store.refreshed).toBe(1);
+    expect(store.letGo).toEqual([false]);
+  });
+});
+
+describe("another account is here, or none, while the panel held a key of the person before", () => {
+  const WHY = "You are no longer signed in to the account this page was opened with";
+  const other = { id: "u2", role: "member", handle: "other", default_visibility: "public" } as MeUser;
+  it.each<[string, MeState]>([
+    ["nobody", me(null, { canMake: false })],
+    ["another member", me("member", { user: other, ownKey: true })],
+    ["the site owner, who may not use a key here", me("owner", { user: { ...other, role: "owner" } })],
+  ])("%s: the chapter is there and says why, once, until the page is left", async (_, now) => {
+    store.saved.clear();
+    const s = await chapter(me("member", { ownKey: true }));
+    expect(s.panel).toEqual({ keyLeft: null, letGo: null });
+    const says = (typed: boolean) => {
+      (elementsWith(s.tree(), "value").find((e) => (e.type as unknown) === LetGo.Provider)!.props.value as (typed: boolean) => void)(typed);
+      s.again({}, [[MeContext, now]]);
+      expect(elementsWith(s.tree(), "id").some((e) => e.type === "section" && e.props.id === "model")).toBe(true);
+      const panel = stage(ModelPanel, s.props(ModelPanel)!, [[MeContext, now]]);
+      return words(stage(LetGoNotice, panel.props(LetGoNotice)!).tree());
+    };
+    expect(says(true)).toBe(`${WHY}, so the key you typed was cleared and not saved.`);
+    expect(says(false)).toBe(`${WHY}.`);
   });
 });
