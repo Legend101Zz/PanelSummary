@@ -28,6 +28,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Coroutine, Optional
 
 import httpx
@@ -1329,6 +1330,44 @@ def test_the_tab_is_told_of_the_run_and_the_socket_ends_with_it(serve):
             await waiting.run(edition=str(ObjectId()))  # the next one right after it: the socket stays
             assert await early.next("run", 10) == {"run": {"edition_id": waiting.edition, "book_id": waiting.book}}
             assert early.ws.close_code is None
+
+    play(api, scenario)
+
+
+@needs_mongo
+def test_after_stop_no_call_begins_and_the_one_at_work_ends(serve):
+    from app.documents import GenerationJob
+    from app.starts import stop_jobs
+
+    api = serve()
+
+    async def scenario():
+        person, other = await a_person(), await a_person()
+        # A job from before there was such a field: that is no Stop.
+        await GenerationJob.get_motor_collection().update_one({"started_by": other.id}, {"$unset": {"cancel_requested": ""}})
+        async with tab_of(api, person) as tab, tab_of(api, other) as another:
+            assert await tab.next("run", 4) == {"run": {"edition_id": person.edition, "book_id": person.book}}
+            before = asyncio.create_task(ask(api, person.ticket()))
+            await tab.answer((await tab.take())[0])
+            assert (await before).status_code == 200
+            at_work = asyncio.create_task(ask(api, person.ticket()))
+            await tab.take()
+
+            # The runner looks every 30 seconds, and a dead one never: the job stays "running" all the time here.
+            assert await stop_jobs(SimpleNamespace(id=person.edition)) is True
+            nowhere = _same(await ask(api, None))
+            assert [_same(await ask(api, person.ticket())) for _ in range(5)] == [nowhere] * 5
+            assert tab.got["call"].empty()
+
+            assert await tab.next("run", 10) == {"run": None}
+            assert await tab.ended() == 4403
+            assert _error_in((await at_work).text) == (503, "relay_tab_lost")  # and what the worker tries then finds no route
+            async with tab_of(api, person) as again:  # the page was loaded again
+                assert _same(await ask(api, person.ticket())) == nowhere and again.got["call"].empty()
+
+            theirs = asyncio.create_task(ask(api, other.ticket()))  # nobody else is stopped
+            await another.answer((await another.take())[0])
+            assert (await theirs).status_code == 200
 
     play(api, scenario)
 

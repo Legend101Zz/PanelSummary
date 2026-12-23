@@ -105,9 +105,11 @@ def read_ticket(text: str, now: datetime) -> Optional[Ticket]:
 
 
 async def run_of(user_id: str) -> Optional[dict[str, str]]:
-    """The run that is drawn, or waits to be, on this person's own key. They have one at a time (an index holds that)."""
+    """The run that is drawn, or waits to be, on this person's own key. They have one at a time (an index holds that).
+    After Stop there is none, also while the runner has not looked yet or is dead: each further call would cost them money."""
     row = await GenerationJob.get_motor_collection().find_one(
-        {"started_by": user_id, "lane": "own_key", "status": LIVE_RUN["status"]}, {"edition_id": 1, "book_id": 1}
+        {"started_by": user_id, "lane": "own_key", "status": LIVE_RUN["status"], "cancel_requested": {"$ne": True}},
+        {"edition_id": 1, "book_id": 1},
     )
     return {"edition_id": row["edition_id"], "book_id": row["book_id"]} if row else None
 
