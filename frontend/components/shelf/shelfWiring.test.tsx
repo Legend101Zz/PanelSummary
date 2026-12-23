@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type LibraryBook, type MeUser } from "@/lib/api";
 import { MeContext, meLoader, type MeState } from "@/lib/me";
 import { emptyPage, stage } from "@/lib/testing/stage";
+import { sendSave } from "@/components/feed/sendSave";
 import { Button, Notice } from "@/components/ui";
 import { PickedVolume } from "./PickedVolume";
 import { SavedRow } from "./SavedRow";
@@ -177,6 +178,22 @@ describe("the two rows of a shelf", () => {
     (s.all(SavedRow)[0].props.onPick as (b: object, el: object) => void)(JUST, { isConnected: true });
     s.draw();
     expect(s.all(PickedVolume)).toHaveLength(1);
+  });
+
+  it("Save in the feed, then the shelf before that is answered: the row is asked once more when the save ends", async () => {
+    let end = (_: object) => {};
+    server.save = () => new Promise((r) => (end = r));
+    const pressed = sendSave("justso", true, () => {});
+    Object.assign(server, { books: [DONE], saved: [] });
+    const { s, html } = await open(me());
+    expect(html()).not.toContain('data-stop="justso"');
+    server.saved = [JUST];
+    end({ saved: true });
+    await pressed;
+    await s.settle();
+    expect(html()).toContain('data-stop="justso"');
+    expect(server.asked.filter((x) => x === "saved")).toHaveLength(2);
+    expect(server.asked.filter((x) => x === "mine")).toHaveLength(1);
   });
 
   it("a guest has the stand of public manga, and nothing is asked about saves", async () => {

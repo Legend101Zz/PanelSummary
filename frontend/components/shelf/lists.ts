@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, getEdition, isActive, listBooks, type LibraryBook } from "@/lib/api";
 import { SHELF_LOAD_ERROR } from "@/lib/words";
+import { savesOut } from "@/components/feed/sendSave";
 import { liveBook, type ShelfBook } from "./spine";
 import type { LoadError } from "./views";
 
@@ -43,7 +44,9 @@ export function useList(scope: "mine" | "public" | "saved", who: string | null, 
   }, [scope, who, member, signedOut]);
   useEffect(() => {
     void load();
-  }, [load]);
+    // Save was pressed on the page before, and the server has not answered yet: this list can be from before it
+    if (scope === "saved" && who) savesOut(() => void load());
+  }, [load, scope, who]);
   /** It is off the shelf: at once, and as the server has it. */
   const drop = useCallback(
     (bookId: string) => {
