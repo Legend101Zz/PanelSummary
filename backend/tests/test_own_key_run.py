@@ -1184,6 +1184,21 @@ def test_the_end_that_a_person_gives_it_in_the_middle(tmp_path, monkeypatch, how
     _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1", JOB_LEASE_SECONDS="15")  # the runner looks for a stop every 5 seconds
 
 
+def test_a_run_whose_person_is_gone_is_not_a_pause(tmp_path, monkeypatch):
+    """Nobody is there who could go on with it."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.documents import User
+
+        edition_id = await _press(api, book_id)
+        await User.get_motor_collection().delete_one({"_id": user.id})
+        await _work()
+        edition = await _edition(edition_id)
+        assert (worker.asked, edition.status, edition.provider_stop) == ([], "cancelled", None)
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
 @pytest.mark.parametrize("call", [(READING, None), (PAGE, 2)])
 @pytest.mark.parametrize("how", ["stop", "the account is deleted"])
 def test_a_call_that_ends_because_its_person_ended_the_run_is_not_a_pause(tmp_path, monkeypatch, how, call):
