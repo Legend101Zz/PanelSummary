@@ -1391,7 +1391,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Server logs and backups",
     paragraphs: [
       [
-        "The web server's log and the app's own log hold IP addresses and the pages asked for. The web server's log also holds the browser name, and the app's log notes each sign-in and each account deletion by account id, each report of a manga and its reason, and the steps of each reading and each drawing by its number. Both are kept for 14 days. So for 14 days the logs can show which IP address reported which manga, and when. Nightly backups of the database and the stored files are kept for 7 days, on the same server. Before a large change of the site we also make a backup by hand, and keep it until about two weeks after that change. Logs and backups are not sent anywhere else.",
+        "The web server's log and the app's own log hold IP addresses and the pages asked for. The web server's log also holds the browser name, and the app's log notes each sign-in and each account deletion by account id, each report of a manga and its reason, each time the site owner hides a manga or shows it again, by the manga's number, and the steps of each reading and each drawing by its number. Both are kept for 14 days. So for 14 days the logs can show which IP address reported which manga, and when. Nightly backups of the database and the stored files are kept for 7 days, on the same server. Before a large change of the site we also make a backup by hand, and keep it until about two weeks after that change. Logs and backups are not sent anywhere else.",
       ],
     ],
   },
