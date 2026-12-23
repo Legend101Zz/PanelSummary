@@ -109,6 +109,11 @@ describe("PageState: Retry says nothing false about a paid run", () => {
     expect(html).not.toContain("Could not start again");
   });
 
+  it("a refusal can take the focus: the button it was pressed on is gone, or was off meanwhile", () => {
+    const html = render(true, edition("completed_with_failures"), page("failed"), { refusal: "This edition has no failed pages." });
+    expect(html).toMatch(/<[a-z]+ (?=[^>]*role="alert")(?=[^>]*tabindex="-1")[^>]*>(?:<p[^>]*>)?This edition has no failed pages\./);
+  });
+
   it("a refusal shows the server's sentence as given, as an alert, and never the old 'Could not start again. <raw error>'", () => {
     const html = render(true, edition("completed_with_failures"), page("failed"), { refusal: "Drawing could not be resumed. This edition has no failed pages. Try again in a moment." });
     expect(html).toContain("This edition has no failed pages.");
@@ -213,6 +218,16 @@ describe("PageState: a member's free manga has the book page's words", () => {
     const no = draw(ed, bad, view({ block: block("FREE_PAGES_OUT") }));
     expect(no).toContain("You used your 10 free pages.");
     expect(no).not.toContain("Retry failed pages");
+  });
+  it("a member does not read the engine's own text about a failed page; the site owner does", () => {
+    const bad = { page_number: 5, status: "failed", error: { message: "panel 3 overlaps panel 4 by 12 units" } } as unknown as EditionPage;
+    const ed = stopped(null, { status: "completed_with_failures", pages: [{ page_number: 5, status: "failed" }] as unknown as EditionDetail["pages"] });
+    const member = draw(ed, bad, view());
+    expect(member).toContain("This page could not be drawn");
+    expect(member).not.toMatch(/Technical detail|overlaps/);
+    // without it the reason would only say the title again
+    expect(member.match(/This page could not be drawn/g)).toHaveLength(1);
+    expect(draw(ed, bad, null)).toContain("Technical detail: panel 3 overlaps panel 4 by 12 units");
   });
   it("in line: the page waits and says where the manga stands, never that it is being drawn", () => {
     const line = stopped(null, { status: "queued", queue: { ahead: 2, closed: false } });

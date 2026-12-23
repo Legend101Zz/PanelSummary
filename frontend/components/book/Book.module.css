@@ -35,6 +35,9 @@
 /* the big orange buttons of the frames: Generate manga, Read it now */
 .cta { min-height: 60px; padding: 0 30px; font-size: 19px; }
 .cta svg { width: 22px; height: 22px; }
+/* what became of a Stop, as high as the button it stands for: the read button under it stays where it is */
+.stopAnswer { display: flex; align-items: center; width: fit-content; min-height: 44px; margin: 0; font-size: 18px; font-weight: 700; line-height: 1.35; }
+.stopAnswer:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
 .soft { margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); max-width: 40em; }
 .note { margin: 0; font-size: 16px; line-height: 1.5; color: var(--app-ink2); max-width: 40em; }
 .kick { margin: 0; font-size: 14px; font-weight: 700; line-height: 20px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--app-ink2); }

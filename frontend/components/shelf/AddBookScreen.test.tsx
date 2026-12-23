@@ -38,13 +38,20 @@ describe("/upload for a person who cannot make manga", () => {
   });
 
   it("a guest where anyone may sign in gets the line under the sign-in dialog, a Sign in button and the way back, and no upload control", () => {
-    const html = screenFor(ME({ signup: "open" }));
+    const html = screenFor(ME({ signup: "open", making: "open" }));
     expect(html).toContain(`>${VISITOR.signInToMake}</h1>`);
     expect(html).toContain(SIGN_IN.railButton);
     expect(html).toContain("Go to the shelf");
     expect(html).not.toContain("my shelf");
     expect(inputs(html)).toHaveLength(0);
     expect(html).not.toContain("Choose a PDF");
+  });
+
+  it("while making is closed a guest reads what a member reads, and is not asked to sign in for it", () => {
+    const guest = screenFor(ME({ signup: "open", making: "owner" }));
+    expect(guest).toBe(screenFor(ME({ user: MEMBER })));
+    expect(guest).toContain("Until it opens, read the public manga.");
+    expect(guest).not.toMatch(/Sign in/);
   });
 
   it("a guest where only the owner may sign in is told that making is closed (or, should it be open, that it opens soon)", () => {
@@ -296,9 +303,9 @@ describe("Add a book, when nobody can say whether the PDF was added, or it is no
 
 describe("Add a book for a member with free pages", () => {
   const FREE: FreeState = { limit: 10, used: 4, left: 6, goes_on_left: 5, resets_at: "2026-12-23T00:00:00Z" };
-  const page = (over: { member?: boolean; free?: FreeState | null }, phase: UploadPhase = { kind: "idle" }) =>
+  const page = (over: { member?: boolean; free?: FreeState | null; startsPublic?: boolean }, phase: UploadPhase = { kind: "idle" }) =>
     unescape(renderToStaticMarkup(createElement(AddBookView, { flow: flowOf(phase), limits: FALLBACK_LIMITS, offline: false, onRetry: () => undefined, ...over })));
-  const SENT = "Nothing goes to anyone else until you press Generate. Then the text of your PDF and pictures of its drawn pages go to MiniMax, an AI service.";
+  const SENT = "Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.";
   const KEPT = "If you remove a book after MiniMax has made reading notes from it, we keep it without your account on it. Nobody can open it on the site.";
   const OUT = "You used your 10 free pages, so a new book can't be drawn.";
 
@@ -311,6 +318,14 @@ describe("Add a book for a member with free pages", () => {
     // a member pays nothing: no cost is promised
     expect(html).toContain("Pages and time, before anything is drawn.");
     expect(html).not.toMatch(/\bcost\b/);
+  });
+  it("says that a new manga is public before a PDF is chosen, unless this person's new manga start private", () => {
+    const PUBLIC = 'New manga are public: anyone can find them on this site. "Keep private" changes that.';
+    expect(page({ member: true, free: FREE })).toContain(PUBLIC);
+    const may = { canMake: true, making: "open" as const, free: FREE };
+    expect(screenFor(ME({ user: { ...MEMBER, default_visibility: "public" }, ...may }))).toContain(PUBLIC);
+    expect(screenFor(ME({ user: { ...MEMBER, default_visibility: "private" }, ...may }))).not.toContain(PUBLIC);
+    expect(page({})).not.toContain(PUBLIC);
   });
   it("no page left: that is said before the chooser, in place of the promise to draw it, and a book can still be added", () => {
     const html = page({ member: true, free: { ...FREE, used: 10, left: 0 } });

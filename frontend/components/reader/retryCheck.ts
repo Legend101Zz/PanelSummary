@@ -1,7 +1,7 @@
 // What the reader says after "Retry failed pages" (or "Resume drawing") was pressed: never that a paid run did not start, unless the server
 // refused the request. The engine is the book page's (components/book/startCheck.ts); this file only joins it to the reader's one button.
 // No React, no DOM, no fetch: the reader passes in what it can ask.
-import { actionErrorText } from "@/components/book/bookLogic";
+import { resumeRefusedText } from "@/components/book/bookLogic";
 import {
   afterStart,
   holdsPaidButtons,
@@ -32,7 +32,13 @@ export type RetryResult = { stale: true } | { stale: false; check: StartCheck | 
  * request whose reload failed gives a check that loads the run. Neither says that a drawing did not start.
  */
 export async function runRetry(kind: RetryKind, before: Before, checkId: number, d: RetryDeps): Promise<RetryResult> {
-  const sent = await startRun(d);
+  let error: unknown = null;
+  const send = () =>
+    d.send().catch((e: unknown) => {
+      error = e;
+      throw e;
+    });
+  const sent = await startRun({ ...d, send });
   if (sent.kind === "stale") return { stale: true };
   let outcome: PressOutcome = sent;
   if (sent.kind === "refused") {
@@ -42,7 +48,7 @@ export async function runRetry(kind: RetryKind, before: Before, checkId: number,
     outcome = settled.kind === "refusal" ? { ...sent, newerShown: settled.newerShown } : settled;
   }
   const after = afterStart(outcome, kind, before, checkId);
-  return { stale: false, check: after.check, refusal: after.refusal ? actionErrorText("resume", after.refusal.reason, after.refusal.status) : null };
+  return { stale: false, check: after.check, refusal: after.refusal ? resumeRefusedText(after.refusal, error) : null };
 }
 
 export interface RetryView {

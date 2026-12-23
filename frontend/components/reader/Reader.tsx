@@ -21,7 +21,7 @@ import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
 import { PAID_AGAIN, freeRetryNote, freeStoppedNote, memberReason, plainReason, plural, providerStopLines, queueLine, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
 import { isSiteOwner, useCanMake, useMe } from "@/lib/me";
-import { freeStop, freeStopRest, freeStopTitle, stopSaysWhy, wordsOf, type FreeView } from "@/components/book/FreePages";
+import { freeStop, freeStopRest, freeStopTitle, stopSaysWhy, useTakesFocus, wordsOf, type FreeView } from "@/components/book/FreePages";
 import { FREE_ASK_MS, freeRefusal, goOnBlock, isFreeMember, mayEnd, refusalAfter, type FreeRefusal } from "@/components/book/freeLogic";
 import { inLine } from "@/components/book/pageState";
 import { useFree } from "@/components/book/useFree";
@@ -113,6 +113,9 @@ export function Reader({ bookId }: { bookId: string }) {
   const [retryRefusal, setRetryRefusal] = useState<string | null>(null);
   // a member's press that the free pages refused, with its code: its reason stands where the button was (freeLogic.ts, as on the book page)
   const [freeRefused, setFreeRefused] = useState<FreeRefusal | null>(null);
+  // the refusal on the sheet is the answer to a press on this very page: it is read out and takes the focus once, not again on every page after it
+  const [answered, setAnswered] = useState(false);
+  useEffect(() => setAnswered(false), [pos.page]);
   // the end of a finished manga, shown over the last page; the address bar does not change
   const [finOpen, setFinOpen] = useState(false);
 
@@ -212,7 +215,7 @@ export function Reader({ bookId }: { bookId: string }) {
   const freeBlock = member && edition && !running ? goOnBlock({ kind: "again", goOn: edition.go_on, refused: freeRefused }) : null;
   // a reason that may have ended (the day is over, the other manga is done) is asked again, so the button comes back by itself
   usePoll(loadEdition, FREE_ASK_MS, mayEnd(freeBlock, now));
-  const free: FreeView | null = member ? { state: freeState, block: freeBlock, now, said: freeBlock !== null && freeRefused?.block === freeBlock } : null;
+  const free: FreeView | null = member ? { state: freeState, block: freeBlock, now, said: answered && freeBlock !== null && freeRefused?.block === freeBlock } : null;
 
   // clamp an out-of-range ?page= once the page count is known
   useEffect(() => {
@@ -637,6 +640,7 @@ export function Reader({ bookId }: { bookId: string }) {
     setRetrying(true);
     setRetryRefusal(null);
     setFreeRefused(null);
+    setAnswered(false);
     lastCountedLook.current = 0;
     const mine = epoch.current;
     const id = ++checkCount.current;
@@ -653,12 +657,16 @@ export function Reader({ bookId }: { bookId: string }) {
       // it says why this press started nothing: there is no run to look for, whether or not the read after it answered
       if (coded && (done.refusal || done.check?.phase === "looking")) {
         setFreeRefused(coded);
+        setAnswered(true);
         askFree();
         return;
       }
       // first the check: one that shows the run takes the refusal of an earlier press with it, and this press's own is set after it
       if (done.check !== undefined) changeCheck(done.check);
-      if (done.refusal) setRetryRefusal(done.refusal);
+      if (done.refusal) {
+        setRetryRefusal(done.refusal);
+        setAnswered(true);
+      }
       // no answer: look at once, then at the reader's own pace (usePoll above)
       if (done.check?.phase === "looking") void lookNow();
     } finally {
@@ -791,6 +799,7 @@ export function Reader({ bookId }: { bookId: string }) {
               retryHeld={retryState.held}
               retryNote={retryState.note}
               retryError={retryState.refusal}
+              answered={answered}
               onRetry={retry}
               free={free}
               mine={book?.mine === true}
@@ -973,14 +982,24 @@ export function wrongBook(edition: Pick<EditionDetail, "book_id">, bookId: strin
   return edition.book_id !== bookId;
 }
 
-/** Why a free manga cannot go on, in the sheet's own text: the book page's words. The answer to a press just now is read out. */
+/** What a refused press is told (`now`: just now): read out, and it takes the focus of the button, which is gone or was off while the server was asked. */
+export function Answer({ now, children }: { now: boolean; children: React.ReactNode }) {
+  const box = useTakesFocus(now);
+  return (
+    <div ref={box} tabIndex={-1} className={styles.why} role={now ? "alert" : undefined}>
+      {children}
+    </div>
+  );
+}
+
+/** Why a free manga cannot go on, in the sheet's own text: the book page's words. */
 function FreeWhy({ view, block }: { view: FreeView; block: NonNullable<FreeView["block"]> }) {
   const w = wordsOf(block, view);
   return (
-    <div className={styles.why} role={view.said ? "alert" : undefined}>
+    <Answer now={view.said}>
       <p className={styles.reason}>{[w.title, ...w.more].join(" ")}</p>
       {w.soft.length > 0 ? <p>{w.soft.join(" ")}</p> : null}
-    </div>
+    </Answer>
   );
 }
 
@@ -997,6 +1016,7 @@ export function PageState({
   retryHeld,
   retryNote,
   retryError,
+  answered = true,
   onRetry,
   free = null,
   mine = true,
@@ -1018,6 +1038,8 @@ export function PageState({
   retryNote: string | null;
   /** The server's own sentence about a refused press, or null. */
   retryError: string | null;
+  /** That refusal is the answer to a press on this page just now. */
+  answered?: boolean;
   onRetry: (kind: RetryKind) => void;
   /** The free pages of a member who may make this manga (the book page's words are said here too); null for everyone else. */
   free?: FreeView | null;
@@ -1059,13 +1081,15 @@ export function PageState({
   } else if (page.status === "failed") {
     tone = "redpen";
     title = "This page could not be drawn";
+    const reason = reasonOf(page.error?.message);
     // a visitor is told the title and the count only: the reason is hidden from them, and the way on is the maker's
     body = !canMake ? (
       <>{failedCount > 1 ? <p>{plural(failedCount, "page")} in this book could not be drawn.</p> : null}</>
     ) : (
       <>
-        <p className={styles.reason}>{reasonOf(page.error?.message).plain}</p>
-        {reasonOf(page.error?.message).detail ? <p className={styles.detail}>Technical detail: {reasonOf(page.error?.message).detail}</p> : null}
+        {reason.plain !== `${title}.` ? <p className={styles.reason}>{reason.plain}</p> : null}
+        {/* the engine's own text is for the person who runs the site */}
+        {!free && reason.detail ? <p className={styles.detail}>Technical detail: {reason.detail}</p> : null}
         {failedCount > 1 ? <p>{plural(failedCount, "page")} in this book could not be drawn.</p> : null}
         {active ? (
           <p>
@@ -1157,9 +1181,9 @@ export function PageState({
               </p>
             ) : null}
             {canMake && retryError ? (
-              <p className={styles.reason} role="alert">
-                {retryError}
-              </p>
+              <Answer now={answered}>
+                <p className={styles.reason}>{retryError}</p>
+              </Answer>
             ) : null}
             <Link href={`/books/${bookId}`} className={styles.stateBack}>
               Back to the book

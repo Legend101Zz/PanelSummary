@@ -1,15 +1,16 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { BookDetail, BookParts, EditionDetail } from "@/lib/api";
 import { isActive } from "@/lib/api";
-import { failedReason, readButton } from "@/lib/words";
+import { failedReason, readButton, stageLine, stoppedLine } from "@/lib/words";
 import { BookIcon, Button, Notice, StopIcon } from "@/components/ui";
 import { BookHero, type HeroState } from "./BookHero";
 import { Contents } from "./ContentsAbout";
-import { InLine } from "./FreePages";
+import { InLine, useTakesFocus } from "./FreePages";
 import { PagesGrid } from "./PagesGrid";
 import { bookPageState, type BookPageState } from "./pageState";
+import { StatusRegions } from "./StatusRegions";
 import styles from "./Book.module.css";
 
 /**
@@ -23,6 +24,19 @@ export function visitorState(book: Pick<BookDetail, "status"> & Partial<Pick<Boo
   // that a run waits is for the person whose run it is, and for the site owner
   if (state === "queued" && !book.mine && !book.can_edit) return "drawing";
   return state === "review" || state === "run-failed" || state === "choose" ? "before" : state;
+}
+
+/**
+ * What became of a Stop that was asked for while this page was open, once the run is over: how far the drawing got, or that it was done first.
+ * null: none was, or it did not go through (then `stopError` says so), or the book is drawn again.
+ */
+function useStopAnswer(stoppable: boolean, stopping: boolean, edition: EditionDetail | null): string | null {
+  const [asked, setAsked] = useState(false);
+  if (stoppable && asked !== stopping) setAsked(stopping);
+  if (!asked || stoppable || !edition) return null;
+  const total = edition.page_total || edition.pages.length;
+  if (edition.status === "complete" || edition.status === "completed_with_failures") return stageLine(edition.status, edition.pages, total);
+  return stoppedLine(edition.pages.filter((p) => p.status === "accepted").length, total);
 }
 
 export interface VisitorBookProps {
@@ -59,16 +73,27 @@ export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, 
   const href = edition ? `/books/${bookId}/read?edition=${edition.id}&page=${lastRead ?? 1}` : "#";
   const sectionTitles = Object.fromEntries(book.sections.map((s) => [s.id, s.title]));
   const stoppable = state === "queued" || state === "drawing";
+  const mayStop = !!onStop && book.can_edit;
+  const stopAnswer = useStopAnswer(stoppable, stopping, edition);
+  const answerRef = useTakesFocus<HTMLParagraphElement>(mayStop && stopAnswer !== null);
   const gridState: BookPageState = state === "reading" || state === "loading" ? "drawing" : state;
   return (
     <main id="main" className={styles.main} data-state={state} data-page="visitor">
+      {/* always there for who may stop the run: a live region must be in the page before it speaks */}
+      {mayStop ? <StatusRegions run={stoppable && stopping ? "Stopping" : (stopAnswer ?? "")} note={null} /> : null}
       <BookHero book={book} edition={edition} state={state} coverSvg={coverSvg} madeBy={{ handle: book.owner_handle }}>
         {state === "queued" && edition?.queue ? (
           <div className={styles.panel}>
             <InLine queue={edition.queue} stopping={stopping} mine={book.mine} />
           </div>
         ) : null}
-        {stoppable && onStop && book.can_edit ? (
+        {/* the button is gone with the run: the answer stands in its place and takes the focus it had */}
+        {mayStop && stopAnswer ? (
+          <p ref={answerRef} tabIndex={-1} className={styles.stopAnswer} data-stop-answer="">
+            {stopAnswer}
+          </p>
+        ) : null}
+        {stoppable && mayStop ? (
           <div className={styles.actions}>
             <Button variant="secondary" size="sm" className={styles.keepSize} iconStart={<StopIcon size={18} />} onClick={onStop} disabled={stopping}>
               {stopping ? "Stopping" : "Stop drawing"}

@@ -917,7 +917,8 @@ for (const theme of THEMES) {
   /** The phone sheet, at 390 with motion on, opened from the Sign in button of /welcome (the phone has no rail). */
   async function sheetWithMotion(theme) {
     const tg = (what) => `exit with motion 390x844 ${theme}: ${what}`;
-    const { ctx, page, errors } = await openContext(390, 844, theme, "guest", null, true);
+    // with making open: while it is closed (the fixture) /welcome has no Sign in button of its own
+    const { ctx, page, errors } = await openContext(390, 844, theme, "guest", (b) => ({ ...b, making: "open" }), true);
     const hits = [];
     page.on("request", (r) => {
       if (/\/auth\/google/.test(r.url())) hits.push(r.url());
@@ -1220,8 +1221,9 @@ for (const theme of THEMES) {
           await page.waitForTimeout(500);
           check((await page.locator('main input[type="file"]').count()) === 0, tg("/welcome has no file input (no drop zone)"));
           check(!(await pageText(page)).includes("Choose a PDF"), tg('/welcome has no "Choose a PDF"'));
-          const line = who === "guest" ? W.signInToMake : W.soon;
-          check((await page.locator("main", { hasText: line }).count()) >= 1, tg(`/welcome says "${line}" where the drop zone was`));
+          // the fixture's stack is closed: a guest is not asked to sign in for what they could not do then
+          check((await page.locator("main", { hasText: W.soon }).count()) >= 1, tg(`/welcome says "${W.soon}" where the drop zone was`));
+          check(!(await page.locator("main").innerText()).includes(W.signInToMake), tg(`/welcome does not say "${W.signInToMake}" while making is closed`));
           check((await page.getByRole("button", { name: /read (a|the) sample/i }).count()) === 0 && (await page.getByRole("link", { name: /^read a sample$/i }).count()) === 0, tg('/welcome has no "Read a sample" control when no public copy is installed'));
           await expectWrites(page, tg("clicking around /welcome (nothing to press)"), [], async () => {});
           await go(page, "/");
