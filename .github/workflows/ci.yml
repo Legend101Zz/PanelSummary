@@ -98,6 +98,21 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
           NEXT_TELEMETRY_DISABLED: "1"
+      # The Content Security Policy of that build, in the runner's own Chrome. The script answers for the API and for MiniMax: no provider is asked.
+      - uses: pnpm/action-setup@v4
+      - name: Install playwright-core (the root package alone)
+        working-directory: .
+        run: pnpm install --frozen-lockfile --filter panelsummary
+      - name: The policy on every page, and what a stranger would try
+        working-directory: .
+        run: |
+          (cd frontend && exec npx next start -p 3150 -H 127.0.0.1 </dev/null) &
+          curl -s -o /dev/null --retry 30 --retry-delay 1 --retry-connrefused "$LOOK_URL/"
+          node scripts/look/csp-check.mjs --only headers,strangers
+        env:
+          LOOK_URL: http://127.0.0.1:3150
+          LOOK_API: http://127.0.0.1:8000
+          LOOK_CHROME: /usr/bin/google-chrome
 
   own-key-proof:
     name: own-key proof
