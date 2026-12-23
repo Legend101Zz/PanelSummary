@@ -12,7 +12,7 @@ Without ``--apply`` nothing is written and no lock is taken: the counts say what
 run holds the row ``{_id: "step2"}`` in the collection ``migration_locks`` while it works and removes it at the end,
 also when it fails. A second applied run changes nothing.
 
-step3 has two parts. It counts what stands in the way of two new unique indexes. With a count above 0 the API and the
+step3 has three parts. It counts what stands in the way of two new unique indexes. With a count above 0 the API and the
 job runner cannot start, because they build the indexes first; neither can step2, so step3 comes before it:
 
 - ``books_with_two_open_editions``: books with more than one edition that is at work or waits for the review of its plan;
@@ -20,16 +20,20 @@ job runner cannot start, because they build the indexes first; neither can step2
 
 It names each of them in the log (ids only) and changes none of them: which edition to stop is for a person to decide.
 
-And it puts the books from before in the feed (``app/feed.py``), each with its newest edition whose page 1 is accepted
-and the time at which that one ended (or was made, when it has not ended): ``books_put_in_feed``. A book with no such
+It puts the books from before in the feed (``app/feed.py``), each with its newest edition whose page 1 is accepted and the
+time at which that one ended (or its page 1 was drawn, when it has not ended): ``books_put_in_feed``. A book with no such
 edition goes in with the newest one whose page 1 was accepted once, and is being drawn again or failed since. Without
 ``--apply`` that is a count as well. With it the books are written, unless one of the two counts above is not 0: then
 nothing is.
 
+And it counts the public books that guests see today and will not see any more, because no first page of them was ever drawn:
+``public_books_without_a_first_page``, and how many of them have other pages that are drawn: ``of_these_with_other_pages``.
+The log names them (ids only). They stay as they are, for their makers to go on with, and do not hold ``--apply`` up.
+
 Run ``step3 --apply`` BEFORE the new release starts: to the new release a book that is not in the feed is one whose first
 page was never drawn, and nobody but its maker and the site owner finds it. Until it has run, guests miss the public books
 from before, the sample among them. The old release does not know the feed: for its guests nothing changes. Run it once
-more after the new release has started, for what the old one drew in between.
+more after the new release has started, for what the old one drew in between (each start of the new job runner does that too).
 
 step3 reads and writes the database directly and builds no index, so it can run beside either release. It never replaces a
 newer edition in the feed, so a second run changes only what the old release drew in between.
@@ -44,16 +48,17 @@ import argparse
 import asyncio
 import logging
 import sys
-from datetime import datetime
 from typing import Optional
 
+from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo.errors import DuplicateKeyError, OperationFailure
 
+from app.access import OPEN_TO_ALL
 from app.accounts import free_handle
 from app.db import close_db, init_db
 from app.documents import LIVE_RUN, OPEN_EDITION, Edition, EditionPage, GenerationJob, LibraryBook, User
-from app.feed import entry
+from app.feed import missing, put_in_the_feed
 from app.samples import sample_hashes
 from app.settings import get_settings
 
@@ -163,13 +168,12 @@ async def step3(*, apply: bool = False) -> dict:
         if apply and any(in_the_way.values()):
             counts = ", ".join(f"{key}: {value}" for key, value in in_the_way.items())
             raise Refused(f"Nothing was written. Both of these must be 0 first ({counts}); the log names the rows.")
-        entries = await _for_the_feed(database)
+        entries = await missing(database)
         put = len(entries)
         if apply:
-            books = database[LibraryBook.Settings.name]
-            put = sum([(await books.update_one(*entry(*one))).modified_count for one in entries])
+            put = await put_in_the_feed(database, entries)
             log.info("migration step3 applied books_put_in_feed=%d", put)
-        return {**in_the_way, "books_put_in_feed": put}
+        return {**in_the_way, "books_put_in_feed": put, **await _not_seen_any_more(database, {book_id for book_id, *_ in entries})}
     finally:
         client.close()
 
@@ -189,29 +193,20 @@ async def _in_the_way(database) -> dict[str, int]:
     return {"books_with_two_open_editions": len(books), "people_with_two_open_runs": len(people)}
 
 
-async def _for_the_feed(database) -> list[tuple[str, str, datetime]]:
-    """The books that are not in the feed with their newest edition whose page 1 is accepted: the book, that edition and
-    its time. For a book that is not in the feed at all, one whose page 1 was accepted once will do. Reads only."""
+async def _not_seen_any_more(database, get_a_place: set[str]) -> dict[str, int]:
+    """The books that are open to all but for their first page (``access.OPEN_TO_ALL``), without those that get a place now."""
     editions, pages = database[Edition.Settings.name], database[EditionPage.Settings.name]
-
-    async def newest(those: list[dict], **page_1) -> Optional[dict]:
-        for edition in those:
-            if await pages.count_documents({"edition_id": str(edition["_id"]), "page_number": 1, **page_1}, limit=1):
-                return edition
-        return None
-
-    found = []
-    for book in await database[LibraryBook.Settings.name].find({}, {"feed_edition_id": 1}).to_list(None):
-        of_the_book = editions.find({"book_id": str(book["_id"])}, {"finished_at": 1, "created_at": 1}).sort("_id", -1)
-        in_the_feed = book.get("feed_edition_id") or ""
-        newer = [edition for edition in await of_the_book.to_list(None) if str(edition["_id"]) > in_the_feed]
-        edition = await newest(newer, status="accepted")
-        if edition is None and not in_the_feed:
-            edition = await newest(newer, svg={"$nin": [None, ""]})  # only a page that was accepted once has a picture
-        if edition is not None:
-            at = edition.get("finished_at") or edition.get("created_at") or edition["_id"].generation_time
-            found.append((str(book["_id"]), str(edition["_id"]), at))
-    return found
+    undrawn = database[LibraryBook.Settings.name].find({**OPEN_TO_ALL, "feed_at": None}, {"owner_id": 1})
+    owner_of = {str(book["_id"]): book["owner_id"] async for book in undrawn if str(book["_id"]) not in get_a_place}
+    there = {"_id": {"$in": [ObjectId(one) for one in set(owner_of.values())]}}
+    owners = {str(user["_id"]) async for user in database[User.Settings.name].find(there, {"_id": 1})}
+    books = sorted(book for book, owner in owner_of.items() if owner in owners)  # of the others nobody sees a thing today
+    book_of = {str(one["_id"]): one["book_id"] async for one in editions.find({"book_id": {"$in": books}}, {"book_id": 1})}
+    drawn = await pages.distinct("edition_id", {"edition_id": {"$in": list(book_of)}, "status": "accepted"})
+    others = {book_of[edition_id] for edition_id in drawn}
+    for book in books:
+        log.warning("public book without a first page: book=%s other_pages=%s", book, "yes" if book in others else "no")
+    return {"public_books_without_a_first_page": len(books), "of_these_with_other_pages": len(others)}
 
 
 async def _run(apply: bool) -> dict:
