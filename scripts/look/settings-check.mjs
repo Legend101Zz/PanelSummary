@@ -19,7 +19,8 @@
 // colour, or for "Use the system setting" the browser's own); the reading choice writes the
 // reader's own key (ps:pref:reader-mode) and the reader opens in that mode; the plan-review switch writes only to this browser
 // (localStorage "ps-review-plan"; it sends no request); a saved change is confirmed in words (a role="status" line); the offline
-// state (GET /status aborted) keeps the contents and the chapters.
+// state (GET /status aborted) keeps the contents and the chapters. Last, "Model and key" with a key of the person's own
+// (model-key-check.mjs, in a browser of its own with every answer made by the script): the key reaches no address of ours.
 //
 // Never presses anything that draws. Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the
 // browser, counted, and fails the run. The route is on the context before any page exists.
@@ -29,6 +30,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { errorBlock, launchChrome } from "./kit.mjs";
+import { modelKeyChecks } from "./model-key-check.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -578,6 +580,9 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
 
 check(attempts.length === 0, `the run attempted ${attempts.length} unexpected request(s) that are not GET or HEAD${attempts.length ? ": " + attempts.join("; ") : ""}`);
 await browser.close();
+
+// ---------------------------------------------------------------------------- 6. a model key of the person's own
+await modelKeyChecks({ web: WEB, api: API, out: join(OUT, "model-key"), check });
 
 const bad = results.filter((r) => r.startsWith("FAIL"));
 console.log(results.join("\n"));
