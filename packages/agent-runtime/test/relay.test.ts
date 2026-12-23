@@ -2,11 +2,12 @@ import { readFileSync } from "node:fs";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 
+import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GoalRunError, relayAddress, relayProblem, runGoal, THINKING_LEVELS, type GoalRunRequest, type GoalTrace } from "../src/index.js";
 import { MAX_LETTERS } from "../src/relay.js";
-import { answerOf, frame, goal, OUR_KEY, plainError, relayError, submits, submitTool, ticketFor, twoServers, type Reply } from "./two-servers.js";
+import { answerOf, frame, goal, OUR_KEY, plainError, relayError, submits, submitTool, ticketFor, twoServers, type Answer, type Got, type Reply } from "./two-servers.js";
 
 let two: Awaited<ReturnType<typeof twoServers>>;
 beforeEach(async () => void (two = await twoServers()));
@@ -28,6 +29,8 @@ const withoutWaits = () => {
   const real = globalThis.setTimeout;
   vi.stubGlobal("setTimeout", Object.assign((run: () => void, ms?: number, ...rest: []) => real(run, ms === 2000 || ms === 4000 ? 1 : ms, ...rest), real));
 };
+/** On our key the library sometimes begins one more call after the accepted answer, before the goal stops it: without that one. */
+const toAcceptance = (all: Got[]) => all.filter((got) => !JSON.stringify(got.body.messages).includes("ACCEPTED"));
 const nothingSent = () => expect([two.minimax.length, two.relay.length]).toEqual([0, 0]);
 
 describe("a run on a person's own key never uses ours", () => {
@@ -134,9 +137,7 @@ describe("a run on a person's own key never uses ours", () => {
     const own = (n: number) => relayed({ runId: `own-${n}`, userPrompt: `on an own key, number ${n};`, relay: { pair: "minimax-flash", ticket: ticketFor(n) } });
     const traces = await Promise.all(Array.from({ length: 40 }, (_, i) => runGoal(i % 2 ? ours(i) : own(i)).then((run) => run.trace)));
     expect(traces.map((trace) => trace.submits)).toEqual(Array(40).fill(2));
-    // On our key the library sometimes begins one more call after the accepted answer, before the goal stops it.
-    const before = two.minimax.filter((got) => !JSON.stringify(got.body.messages).includes("ACCEPTED"));
-    expect([before.length, two.relay.length]).toEqual([40, 40]);
+    expect([toAcceptance(two.minimax).length, two.relay.length]).toEqual([40, 40]);
     for (const got of two.minimax) {
       expect(got.text).toContain("on our key, number");
       expect(got.headers["x-api-key"]).toBe(OUR_KEY);
@@ -151,19 +152,48 @@ describe("a run on a person's own key never uses ours", () => {
 });
 
 describe("what a run on an own key sends", () => {
-  it.each(THINKING_LEVELS)("is, letter for letter, what one on our key sends (thinking %s)", async (thinking) => {
-    // Three calls: what the model thought, said and called goes back with the next one.
-    const answer = (_got: unknown, all: unknown[]) => ({
-      text: answerOf([{ thinking: "I think “so” 日本" }, { text: "Here:" }, { tool: "submit", args: JSON.stringify({ candidate_json: all.length < 3 ? "no" : "{}" }) }], { piece: 1 + all.length }),
-    });
+  /** The same run on our key and on an own key, with the same answers: every request and the trace are the same. */
+  async function both(answer: Answer, overrides: Partial<GoalRunRequest> = {}): Promise<GoalTrace> {
     two.answers.relay = answer;
     two.answers.minimax = answer;
-    const ours = await runGoal(goal({ thinking }));
-    const own = await runGoal(relayed({ thinking }));
-    expect(two.relay).toHaveLength(3);
-    expect(two.relay.map((got) => got.text)).toEqual(two.minimax.map((got) => got.text));
+    const ours = await runGoal(goal(overrides));
+    const own = await runGoal(relayed(overrides));
+    expect(two.relay.map((got) => got.text)).toEqual(toAcceptance(two.minimax).map((got) => got.text));
     const same = (trace: GoalTrace) => ({ ...trace, session_id: "", latency_ms: 0, tool_calls: trace.tool_calls.map((call) => ({ ...call, ms: 0 })) });
     expect(same(own.trace)).toEqual(same(ours.trace));
+    return own.trace;
+  }
+
+  it.each(THINKING_LEVELS)("is, letter for letter, what one on our key sends (thinking %s)", async (thinking) => {
+    // Three calls: what the model thought, said and called goes back with the next one.
+    await both(
+      (_got, all) => ({ text: answerOf([{ thinking: "I think “so” 日本" }, { text: "Here:" }, { tool: "submit", args: JSON.stringify({ candidate_json: all.length < 3 ? "no" : "{}" }) }], { piece: 1 + all.length }) }),
+      { thinking },
+    );
+    expect(two.relay).toHaveLength(3);
+  });
+
+  it("holds the pictures that a tool shows, and thoughts that the provider has hidden", async () => {
+    const tools = [submitTool, { ...submitTool, name: "look", parameters: Type.Object({}), execute: async () => ({ text: "Look:", images: [{ mimeType: "image/png" as const, data: "UElDVFVSRQ==" }] }) }];
+    const hidden = frame("content_block_start", { index: 0, content_block: { type: "redacted_thinking", data: "SElEREVO" } }) + frame("content_block_stop", { index: 0 });
+    const look = answerOf([{ text: "x" }, { tool: "look", args: "{}" }]).replace(/event: content_block_start[^]*?event: content_block_stop\n.*\n\n/, () => hidden);
+    await both((_got, all) => (all.length === 1 ? { text: look } : submits("{}")), { tools, allowImages: true, thinking: "high" });
+    expect(two.relay[1]!.text).toContain("UElDVFVSRQ==");
+    expect(two.relay[1]!.text).toContain("SElEREVO");
+  });
+
+  it("is counted as on our key: all four numbers, from both places where they stand", async () => {
+    const usage = { input_tokens: 11, cache_read_input_tokens: 7, cache_creation_input_tokens: 5, output_tokens: 1 };
+    const answer = (last: object) => submits("{}").text.toString().replace(/"usage":{"input_tokens":10,"output_tokens":0}/, () => `"usage":${JSON.stringify(usage)}`).replace(/"usage":{"output_tokens":20}/, () => `"usage":${JSON.stringify(last)}`);
+    expect((await both(() => ({ text: answer({ output_tokens: 20 }) }))).tokens).toMatchObject({ input: 11, cache_read: 7, cache_write: 5, output: 20 });
+    expect((await both(() => ({ text: answer({ input_tokens: 13, cache_read_input_tokens: 8, cache_creation_input_tokens: 6, output_tokens: 20 }) }))).tokens).toMatchObject({ input: 13, cache_read: 8, cache_write: 6, output: 20 });
+  });
+
+  it.each(["", frame("message_delta", { delta: {}, usage: { output_tokens: 20 } })])("a call that was cut off at the limit is not carried out %#", async (more) => {
+    const cut = submits('{"cut":1}', { stop: "max_tokens" }).text.toString();
+    const trace = await both((_got, all) => (all.length === 1 ? { text: cut.replace("event: message_stop", () => `${more}event: message_stop`) } : submits("{}")));
+    expect(two.relay).toHaveLength(2);
+    expect(trace.submits).toBe(1); // the second one: "both" compares the rest with a run on our key
   });
 
   it("has only fields that the tab lets through, and a pair and a model that it knows", async () => {
@@ -239,6 +269,14 @@ describe("what each refusal becomes", () => {
     expect(message + JSON.stringify(trace)).not.toContain("WORDS");
   });
 
+  it("says why the last call failed, not the first", async () => {
+    withoutWaits();
+    two.answers.relay = (_got, all) => (all.length === 1 ? relayError(529, "overloaded_error") : relayError(402, "billing_error"));
+    const { trace } = await failed(relayed());
+    expect(trace).toMatchObject({ provider_error: { code: "OWN_KEY_NO_CREDIT", type: "billing_error", http_status: 402 } });
+    expect(two.relay).toHaveLength(2);
+  });
+
   it("a type that is in no list is not repeated", async () => {
     two.answers.relay = () => relayError(500, "WORDS_error");
     const { message, trace } = await failed(relayed());
@@ -248,9 +286,30 @@ describe("what each refusal becomes", () => {
 });
 
 describe("an invented answer", () => {
+  it("costs no more than a goal may", async () => {
+    two.answers.relay = () => submits("no", { output: 16_000 });
+    const { trace } = await failed(relayed({ limits: { ...goal().limits, maxCostUsd: 0.001 } }));
+    expect(trace).toMatchObject({ stop_reason: "limit", error: "cost limit ($0.001)" });
+    expect(two.relay).toHaveLength(1);
+  });
+
   const start = (usage: object) => frame("message_start", { message: { id: "WORDS", usage } });
   const good = answerOf([{ tool: "submit", args: '{"candidate_json":"{}"}' }]);
+  const text = (index: unknown) => frame("content_block_start", { index, content_block: { type: "text", text: "" } });
+  const says = (index: unknown) => frame("content_block_delta", { index, delta: { type: "text_delta", text: "x" } });
+  const closes = (index: unknown) => frame("content_block_stop", { index });
+  /** Pieces that fit nowhere, before a good answer (its only block has the number 0). They could hide something in the tab's sight. */
+  const with9 = (...frames: string[]) => () => ({ text: good.replace("event: content_block_start", () => `${frames.join("")}event: content_block_start`) });
   const unusable: [string, () => Reply][] = [
+    ["a block whose number is a text", with9(text("9"))],
+    ["a block without a number", with9(text(undefined))],
+    ["a block whose number is not whole", with9(text(9.5))],
+    ["a piece whose number is a text", with9(text(9), says("9"))],
+    ["an end whose number is a text", with9(text(9), closes("9"))],
+    ["a block that starts again while it is open", with9(text(9), text(9))],
+    ["a block that starts again after its end", with9(text(9), closes(9), text(9))],
+    ["a block of an unknown type that starts again", with9(frame("content_block_start", { index: 9, content_block: { type: "new" } }), text(9))],
+    ["a piece of a block that never started", with9(says(9))],
     ["negative output", () => submits("{}", { output: -5_000_000_000 })],
     ["more output than was asked for", () => submits("{}", { output: 17_601 })],
     ["endless output", () => submits("{}", { output: 1e300 })],
@@ -262,6 +321,7 @@ describe("an invented answer", () => {
     ["arguments that are too long", () => submits("x".repeat(MAX_LETTERS), { piece: 5000 })],
     ["a text that is too long", () => ({ text: answerOf([{ text: "x".repeat(MAX_LETTERS + 1) }]) })],
     ["too many frames", () => ({ text: start({}) + frame("ping").repeat(125_000) })],
+    ["too many bytes", () => ({ text: `: ${"x".repeat(1_000_000)}\n\n`.repeat(16) + good })],
     ["too many blocks", () => ({ text: answerOf(Array.from({ length: 101 }, () => ({ tool: "submit", args: "{}" }))) })],
     ["an unknown reason to stop", () => ({ text: answerOf([{ text: "x" }], { stop: "WORDS: timeout" }) })],
     ["a refusal in the provider's words", () => ({ text: start({}) + frame("message_delta", { delta: { stop_reason: "refusal", stop_details: { explanation: "WORDS: timeout" } } }) + frame("message_stop") })],
@@ -286,6 +346,34 @@ describe("an invented answer", () => {
     const { trace } = await failed(relayed());
     expect(trace).toMatchObject({ provider_error: { code: "OWN_KEY_UNAVAILABLE", type: "stream_ended_early" }, tokens: { input: 30 } });
     expect(two.relay).toHaveLength(3);
+  });
+
+  it("may hold blocks, pieces and events that we don't know: they are left out", async () => {
+    const news = [
+      frame("news", { index: "9" }),
+      frame("content_block_start", { index: 9, content_block: { type: "new" } }),
+      frame("content_block_delta", { index: 9, delta: { type: "new_delta", new: "x" } }),
+      closes(9),
+      text(8),
+      frame("content_block_delta", { index: 8, delta: { type: "new_delta", new: "x" } }),
+      closes(8),
+    ];
+    two.answers.relay = with9(...news);
+    expect((await runGoal(relayed())).accepted).toEqual({});
+  });
+
+  it("may break off in the middle of a letter", async () => {
+    const [before, after] = submits('{"a":"日"}').text.toString().split("日") as [string, string];
+    const letter = Buffer.from("日");
+    two.answers.relay = () => ({
+      text: (async function* () {
+        for (const piece of [Buffer.concat([Buffer.from(before), letter.subarray(0, 1)]), letter.subarray(1, 2), Buffer.concat([letter.subarray(2), Buffer.from(after)])]) {
+          yield piece;
+          await new Promise((ready) => setTimeout(ready, 30));
+        }
+      })(),
+    });
+    expect((await runGoal(relayed())).accepted).toEqual({ a: "日" });
   });
 
   it("hangs up when it has read enough", async () => {

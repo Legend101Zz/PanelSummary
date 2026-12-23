@@ -95,3 +95,11 @@ def test_the_real_worker_alone_is_told_the_way_to_the_relay_on_this_machine():
     assert line == 'RELAY_URL="http://127.0.0.1:$API_PORT/internal/relay" \\'
     command = text[text.rindex("start_service", 0, text.index(line)) : text.index(line)]
     assert "agent-worker/src/index.ts" in command and "env -i" in command
+
+
+def test_the_real_worker_gets_the_number_of_runs_on_own_keys():
+    text = START.read_text(encoding="utf-8")
+    start = text.index('start_service worker "agent-worker/src/index.ts"')
+    command = text[start : text.index("\nfi", start)]
+    assert 'RELAY_MAX_CONCURRENCY="${RELAY_MAX_CONCURRENCY:-4}"' in command
+    assert text.count("RELAY_MAX_CONCURRENCY=") == 1  # the replay has no such runs

@@ -23,7 +23,7 @@ from bson.errors import BSONError
 
 from app import relay
 from app.access import can_use_own_key
-from app.documents import Edition, GenerationJob, User, utcnow
+from app.documents import Edition, EditionArtifact, EditionPage, GenerationJob, User, utcnow
 from app.free_pages import THEY_STAY
 from app.jobs.runner import JobCancelled, ProviderStop
 from app.pairs import PAIRS, Pair
@@ -51,11 +51,14 @@ PAGES_AT_ONCE = 2
 
 # An answer that cannot be used. The worker finds some and says this of them, and ``checked`` finds others.
 UNUSABLE = "OWN_KEY_BAD_ANSWER"
+# What a stop says, with the one after two such answers to the same question: the person has paid for both.
+_SAID = OWN_KEY_STOPS | {UNUSABLE: ("The answers from {provider} could not be used. Try again later.",) * 2}
 _NOT_USABLE = "The answer could not be used."
 _TOO_MANY_PAGES = "The plan has more pages than this book can have."
 
 # About twice the longest real answers as they are stored: 84,898, 30,768 and 560,708 bytes.
 _MOST_BYTES = {"BOOK_UNDERSTANDING": 170_000, "ADAPTATION_PLAN": 62_000, "MANGA_PAGE": 1_200_000}
+_MOST_LEVELS = 30  # one thing in another; the deepest real answer has 10, and the database takes no more than about 180
 _CAP_OF = {"BOOK_UNDERSTANDING": "understanding", "ADAPTATION_PLAN": "plan", "MANGA_PAGE": "page"}
 _KINDS = ("input", "output", "cache_read", "cache_write")
 _MOST_TOKENS = 20_000_000  # of one kind in one goal; the most that a real one used of all kinds was 1.2 million
@@ -72,12 +75,36 @@ def _text(value: Any, most: int) -> Optional[str]:
     return " ".join(value[:most].encode("utf-8", "replace").decode("utf-8").split()) if isinstance(value, str) else None
 
 
+def _too_deep(value: Any) -> bool:
+    level = [[value]]
+    for _ in range(_MOST_LEVELS + 1):
+        level = [inner for outer in level for inner in (outer.values() if isinstance(outer, dict) else outer) if isinstance(inner, (dict, list))]
+        if not level:
+            return False
+    return True
+
+
 def _too_big(value: Any, most: int) -> bool:
     """Whether this may not be stored: it is longer than ``most``, or the database cannot hold it at all."""
+    if _too_deep(value):
+        return True
     try:
         return len(bson.encode({"answer": value})) > most
     except (BSONError, OverflowError, UnicodeError, RecursionError):
         return True
+
+
+async def from_a_browser(*, of: Optional[str] = None, after: Optional[str] = None) -> bool:
+    """Whether a request for this manga would hold something that a person's own browser has answered: notes, a plan or a
+    page of the edition ``of``, or the notes of the part that it comes ``after``. Such a request never goes out on the
+    site's key for a member: whoever writes the answers writes what the site would pay for. A call that failed on an own
+    key has left nothing."""
+    theirs = {"receipt.lane": "own_key"}
+    notes = [{"edition_id": of}, {"edition_id": after, "kind": "understanding"}]
+    if await EditionArtifact.get_motor_collection().find_one({**theirs, "$or": notes}, {"_id": 1}):
+        return True
+    page = {"edition_id": of, "receipts": {"$elemMatch": {"lane": "own_key", "state": "SUCCEEDED"}}}
+    return await EditionPage.get_motor_collection().find_one(page, {"_id": 1}) is not None
 
 
 class OwnKeyRun:
@@ -171,7 +198,7 @@ class OwnKeyRun:
 
 
 def _words(code: str, provider: str, *, drawn: bool) -> str:
-    return OWN_KEY_STOPS[code][drawn].format(provider=provider, stay=THEY_STAY.strip())
+    return _SAID[code][drawn].format(provider=provider, stay=THEY_STAY.strip())
 
 
 def _stop(code: str, provider: str, stage: Optional[str], page: Optional[int], *, drawn: bool) -> ProviderStop:

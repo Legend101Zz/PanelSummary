@@ -62,6 +62,7 @@ GOODBYE_SECONDS = 5  # for the last message before a socket is closed
 COMMENT_EVERY = 15  # seconds between two signs of life to the worker, whose library gives up after 300 without a byte
 BYTES_A_SECOND = 100_000  # the slowest connection that is not taken for a tab that is gone
 _PAUSE = 0.1
+SLOW_ACK = 1  # seconds after which the run is looked up again before the body goes to the tab
 
 
 # --- the ticket ---
@@ -105,11 +106,19 @@ def read_ticket(text: str, now: datetime) -> Optional[Ticket]:
 
 
 async def run_of(user_id: str) -> Optional[dict[str, str]]:
-    """The run that is drawn, or waits to be, on this person's own key. They have one at a time (an index holds that)."""
+    """The run that is drawn, or waits to be, on this person's own key. They have one at a time (an index holds that).
+    After Stop there is none, also while the runner has not looked yet or is dead: each further call would cost them money."""
     row = await GenerationJob.get_motor_collection().find_one(
-        {"started_by": user_id, "lane": "own_key", "status": LIVE_RUN["status"]}, {"edition_id": 1, "book_id": 1}
+        {"started_by": user_id, "lane": "own_key", "status": LIVE_RUN["status"], "cancel_requested": {"$ne": True}},
+        {"edition_id": 1, "book_id": 1},
     )
     return {"edition_id": row["edition_id"], "book_id": row["book_id"]} if row else None
+
+
+async def is_at_work(ticket: Ticket) -> bool:
+    """Whether the ticket's person has a run at work and it is the ticket's: a ticket ends with its run."""
+    run = await run_of(ticket.user_id)
+    return run is not None and run["edition_id"] == ticket.edition_id
 
 
 async def standing(token: Optional[str]) -> tuple[Optional[str], Optional[int]]:
@@ -416,9 +425,13 @@ class Tabs:
         return None
 
     async def call(self, ticket: Ticket, body: str) -> AsyncIterator[bytes]:
-        """The answer to one request of the worker, as a stream of events. It ends with the last frame, or with an error."""
+        """The answer to one request of the worker, as a stream of events. It ends with the last frame, or with an error.
+
+        The door looked the run up a moment ago. Whenever the call had to wait since then, it is looked up again before a tab gets
+        anything: after Stop nothing may cost the person money. When the run is over the stream ends without a single piece."""
         settings, now = get_settings(), asyncio.get_running_loop().time
         alone_since = now()
+        waited = False
         while True:
             tab = self.pick(ticket.user_id, ticket.pair)
             if tab is None:
@@ -429,22 +442,32 @@ class Tabs:
                     yield _error(ticket, 599, "relay_tab_gone")
                     return
                 await asyncio.sleep(_PAUSE)
+                waited = True
                 continue
+            if waited:
+                if not await is_at_work(ticket):
+                    return
+                waited = False
+                continue  # the tab may have gone meanwhile
             if len(tab.calls) >= CALLS_PER_TAB or self._bodies() > MAX_BODIES:
                 yield _error(ticket, 429, "tab_limit")
                 return
-            within = tab.ack_within()
+            within, begun = tab.ack_within(), now()
             call = tab.begin(ticket.pair)
             try:
                 said = await call.next(within)
                 if said is None:
                     tab.miss(call)  # another tab is asked, if there is one
+                    waited = True
                     continue
                 if said == "lost":
                     alone_since = now()  # nothing was asked of the provider yet: the next tab gets the call
+                    waited = True
                     continue
                 if said != "ack":
                     yield _error(ticket, *said)
+                    return
+                if now() - begun > SLOW_ACK and not await is_at_work(ticket):
                     return
                 tab.send_body(call, body)
                 body = ""  # a call can last 25 minutes, and nobody needs it any more
