@@ -16,11 +16,12 @@ import {
   type EditionPage,
 } from "@/lib/api";
 import { useMedia, useNow, usePoll, useReducedMotion } from "@/lib/hooks";
+import { dropSave, leftSave } from "@/lib/pendingSave";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
 import { PAID_AGAIN, freeRetryNote, freeStoppedNote, memberReason, plainReason, plural, providerStopLines, queueLine, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
-import { isSiteOwner, mayUseOwnKey, useCanMake, useMe } from "@/lib/me";
+import { isSiteOwner, mayUseOwnKey, useMe, useSignedIn } from "@/lib/me";
 import { freeStop, freeStopRest, freeStopTitle, stopSaysWhy, useTakesFocus, wordsOf, type FreeView } from "@/components/book/FreePages";
 import { FREE_ASK_MS, freeRefusal, goOnBlock, isFreeMember, mayEnd, refusalAfter, type FreeRefusal } from "@/components/book/freeLogic";
 import { inLine } from "@/components/book/pageState";
@@ -41,6 +42,9 @@ import {
   type FlowDeps,
   type StartCheck,
 } from "@/components/book/startCheck";
+import { SaveButton } from "@/components/feed/SaveButton";
+import { feedHref, nextMangaHref } from "@/components/feed/feedLogic";
+import { useSaves } from "@/components/feed/useSaves";
 import { SvgPage } from "@/components/SvgPage";
 import { Sheet } from "@/components/Paper";
 import { PageIcon, ZoomReset } from "@/components/Icons";
@@ -54,7 +58,7 @@ import {
   SourcesIcon,
 } from "@/components/ui";
 import { PAGE, chipBesidePage, maxZoom, overflows, panelCam, restScale, scrollStep, toPage, useCameraRig, zoomCam, type PageView, type Size } from "./camera";
-import { canShowFin } from "./fin";
+import { canSave, canShowFin } from "./fin";
 import { retryView, runRetry, type RetryKind } from "./retryCheck";
 import { Fin } from "./FinView";
 import { PagePicker } from "./PagePicker";
@@ -128,7 +132,7 @@ export function Reader({ bookId }: { bookId: string }) {
   const rig = useCameraRig();
   const reduced = useReducedMotion();
   const wide = useMedia("(min-width: 1024px)", true);
-  const canMake = useCanMake(); // the dead end's way back is "my shelf" for the maker only
+  const signedIn = useSignedIn(); // the dead end's way back is "my shelf" for a signed-in person
 
   // After a client navigation Next.js focuses the first element, the "Skip to content" link. Move that focus to the main region. A direct load is left alone, so Tab from the top still reaches the skip link.
   const mainRef = useRef<HTMLDivElement>(null);
@@ -154,11 +158,13 @@ export function Reader({ bookId }: { bookId: string }) {
 
   // ---------------------------------------------------------------- data
 
+  const { saves, keep: keepSave, anew: savesAnew } = useSaves();
   useEffect(() => {
+    savesAnew();
     getBook(bookId)
       .then((b) => setBook(b))
       .catch(() => undefined);
-  }, [bookId]);
+  }, [bookId, savesAnew]);
 
   useEffect(() => {
     if (editionId) return;
@@ -395,6 +401,13 @@ export function Reader({ bookId }: { bookId: string }) {
   useEffect(() => {
     if (!finReady) setFinOpen(false);
   }, [finReady]);
+  // back from a sign-in that began with Save on FIN, which the address does not name: FIN is there again, and its button does the save. Where there is
+  // no button for this person (it is their own, it is not public or not there any more, it has no end now), what waited is over
+  const noSave = fatal === "missing" || (!!edition && !finReady) || (!!book && !canSave(book));
+  useEffect(() => {
+    if (noSave) dropSave();
+    else if (finReady && book && leftSave(Date.now()) === bookId) setFinOpen(true);
+  }, [noSave, finReady, book, bookId]);
   const finWas = useRef(false);
   useEffect(() => {
     if (finWas.current && !finOpen) {
@@ -687,7 +700,7 @@ export function Reader({ bookId }: { bookId: string }) {
 
   if (fatal) {
     const mayMake = book?.can_make === true;
-    const end = readerEnd(fatal, mayMake, hints, canMake);
+    const end = readerEnd(fatal, mayMake, hints, signedIn);
     // "Back to the book" only where the book page is there for this person: the maker's, or a book that loaded
     const backToBook = mayMake || !!book || fatal === "load";
     return (
@@ -696,8 +709,8 @@ export function Reader({ bookId }: { bookId: string }) {
           {end.lines.map((line) => (
             <p key={line}>{line}</p>
           ))}
-          <Link href={backToBook ? bookHref : "/"} className="btn btn-ink">
-            {backToBook ? "Back to the book" : shelfButton(canMake)}
+          <Link href={backToBook ? bookHref : "/shelf"} className="btn btn-ink">
+            {backToBook ? "Back to the book" : shelfButton(signedIn)}
           </Link>
         </div>
       </div>
@@ -828,7 +841,17 @@ export function Reader({ bookId }: { bookId: string }) {
         </div>
 
         {finOpen ? (
-          <Fin title={bookTitle || "This manga"} pages={drawnPages} missing={Math.max(0, total - drawnPages)} lastPageSvg={accepted && page ? page.svg : null} bookHref={bookHref} madeBy={book ? { mine: book.mine, owner_handle: book.owner_handle } : null} />
+          <Fin
+            title={bookTitle || "This manga"}
+            pages={drawnPages}
+            missing={Math.max(0, total - drawnPages)}
+            lastPageSvg={accepted && page ? page.svg : null}
+            bookHref={bookHref}
+            nextHref={nextMangaHref(bookId)}
+            feedHref={feedHref(bookId)}
+            save={canSave(book) ? <SaveButton bookId={bookId} saved={saves[bookId] ?? book.saved === true} mine={false} bookHref={bookHref} onChange={(saved) => keepSave(bookId, saved)} /> : null}
+            madeBy={book ? { mine: book.mine, owner_handle: book.owner_handle } : null}
+          />
         ) : null}
 
         {drawerOpen ? (

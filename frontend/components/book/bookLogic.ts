@@ -248,6 +248,9 @@ export function generateOffReason(args: { bookStatus: string; blocked: boolean; 
 
 export type ActionKind = "generate" | "cancel" | "resume" | "retry" | "approve" | "redraw";
 
+/** The person signed out, or may not do this (any more): trying again or another choice does not help, and the server's reason says all. */
+const NOT_ALLOWED = [401, 403];
+
 /** The text of an action error: what failed, the server reason, then the next step. Shape is the same for every action. */
 export function actionErrorText(kind: ActionKind, reason: string, status: number | null, page?: number): string {
   const what =
@@ -263,22 +266,27 @@ export function actionErrorText(kind: ActionKind, reason: string, status: number
   const next =
     status === 0
       ? " Check that the server is running, then try again."
-      : kind === "generate" && (status === 422 || status === 400 || status === 409)
-        ? " Nothing was started and nothing was spent. Choose a different book, or change the book and try again."
-        : " Try again in a moment.";
+      : NOT_ALLOWED.includes(status ?? 0)
+        ? ""
+        : kind === "generate" && (status === 422 || status === 400 || status === 409)
+          ? " Nothing was started and nothing was spent. Choose a different book, or change the book and try again."
+          : " Try again in a moment.";
   // No connection: the next step already says what is wrong, so the raw reason is not repeated.
   const why = status !== 0 && reason.trim() ? ` ${reason.trim().replace(/\.?$/, ".")}` : "";
   return `${what}${why}${next}`.replace(/\s+/g, " ");
 }
 
 /**
- * What a refused Resume or Retry says on the shelf and in the reader. `error`: what the request threw. With a code, also one this page does not know, it
- * is the server's sentence and nothing after it: it says why and what to do, and "Try again in a moment." may be false.
+ * What a refusal with a code says, also with one that this page does not know: the server's sentence and nothing after it. It says why and what to do, and
+ * "Try again in a moment." or "Choose a different book" may be false. `error`: what the request threw. null: no code, or no sentence.
  */
-export function resumeRefusedText(r: { reason: string; status: number }, error: unknown): string {
-  const said = r.reason.trim();
-  return error instanceof ApiError && error.code && said ? said.replace(/([^.!?])$/, "$1.") : actionErrorText("resume", r.reason, r.status);
+export function codedSentence(reason: string, error: unknown): string | null {
+  const said = reason.trim();
+  return error instanceof ApiError && error.code && said ? said.replace(/([^.!?])$/, "$1.") : null;
 }
+
+/** What a refused Resume or Retry says on the shelf and in the reader. `error`: what the request threw. */
+export const resumeRefusedText = (r: { reason: string; status: number }, error: unknown): string => codedSentence(r.reason, error) ?? actionErrorText("resume", r.reason, r.status);
 
 // ---------------------------------------------------------------------------
 // Continue with the next section (D38, D39)
@@ -300,12 +308,12 @@ export function continueBody(continueFrom: string, sectionIds: readonly string[]
 
 /**
  * What a refused Continue says. A 409 is about the page, not the choice (it is behind: the book has a newer part), so it is the server's
- * sentence, or, once the page shows that part, that it does. Any other refusal is about the choice: the reason, then what to do.
+ * sentence, or, once the page shows that part, that it does. Nor is a 401 or 403 about the choice. Any other refusal is: the reason, then what to do.
  */
 export function continueRefusalText(status: number, reason: string, newerShown: boolean): string {
   if (newerShown) return NEWER_PART_SHOWN;
   const said = reason.trim() ? reason.trim().replace(/\.?$/, ".") : "";
-  return status === 409 && said ? said : `${said} Nothing was started and nothing was spent. Choose other sections and try again.`.trim();
+  return (status === 409 || NOT_ALLOWED.includes(status)) && said ? said : `${said} Nothing was started and nothing was spent. Choose other sections and try again.`.trim();
 }
 
 /** Whether the parts list is worth showing: two parts or more. One part is the edition the page already shows. */

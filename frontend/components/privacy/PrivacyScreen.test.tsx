@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Page, { metadata } from "@/app/(app)/privacy/page";
 import { metadata as rootMetadata } from "@/app/layout";
-import { GITHUB_URL, GOOGLE_USER_DATA_POLICY_URL, ISSUES_URL, PRIVACY_SECTIONS } from "@/lib/words";
+import { GITHUB_URL, GOOGLE_USER_DATA_POLICY_URL, ISSUES_URL, NEW_MANGA_PUBLIC, PRIVACY_SECTIONS, UPLOAD_TOLD } from "@/lib/words";
 import { PrivacyScreen } from "./PrivacyScreen";
 
 const source = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -69,7 +69,7 @@ describe("the Privacy page", () => {
     expect(text).toContain("Delete account…");
     expect(text).toContain("app's own log");
     expect(text).toContain("Both are kept for 14 days.");
-    expect(text).toContain("server logs for up to 14 days");
+    expect(text).toContain("Server logs stay for up to 14 days.");
   });
 });
 
@@ -85,57 +85,71 @@ describe("the Privacy page says what stays after an account is deleted", () => {
       'In Settings, under Account, press "Delete account…" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has made no reading notes for are deleted too, with their PDF file, unless another book we hold uses the very same file.',
       "Books that MiniMax has read and made reading notes for stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. With each of these books we also note the date it was taken off your account. We keep them because reading and drawing a book costs money, and we may use that work again if someone adds the same PDF. The site does not do that yet.",
       "You can also remove one book, from its page. The same happens to it: if MiniMax has read it and made reading notes for it, it stays with no owner; if not, it is deleted.",
-      "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id.",
-      "Backups made before that still hold all of it for up to 7 days, and server logs for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
+      "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id. The record of a day on which you started a free manga stays for up to two days, and what each free manga cost us stays in the list of its day. Both are described above.",
+      "Backups made before that still hold all of it: a nightly one for up to 7 days, one made by hand before a large change of the site until about two weeks after that change. Server logs stay for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
     ]);
   });
 
   it("says where the first handle comes from", () => {
-    expect(section("google")[1]).toContain("written in the PDF. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo.");
+    expect(section("google")[1]).toContain("the names of its sections. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo.");
   });
 
-  it("does not say the Google id is only used to sign in and to know whose books are whose: the free-page code is made from it", () => {
+  it("does not say the Google id is only used to sign in and to know whose books are whose: the codes of the free pages and of a day's starts are made from it", () => {
     expect(section("google")[1]).toContain(
-      "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and so that deleting an account does not bring back free pages.",
+      "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and to count your free pages and free manga, so that deleting an account does not bring them back.",
     );
   });
 
-  it("says what is kept of a person's books, the reading notes and the record of each run too", () => {
-    expect(section("keep")[2]).toBe(
-      "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each run: who started it, when, which model was used and what it cost. We also store pictures of your PDF's pages with the book, and they go with it. Today only the site owner can add books and make manga. Public manga can be read by anyone. Private ones only by their maker and the site owner.",
-    );
+  it("the whole of What we keep about you", () => {
+    expect(section("keep")).toEqual([
+      "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; how many free pages you used, the last day you added books and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
+      "Your sessions, one for each time you sign in. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself. While you sign in, we also keep a short record of that sign-in, for about 10 minutes.",
+      "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each reading and each drawing: who started it and when, and for a drawing also whether it used free pages, which model was used and what it cost. We also store pictures of your PDF's pages with the book, and they go with it.",
+      "Public manga can be read by anyone. Private ones only by their maker and the site owner. A book that you add is public, unless you chose in Settings that new manga start private, but other people see it only once its first page is drawn. Until then only you and the site owner see it. You can make it private on its page. The PDF itself can be opened only by you and the site owner. Only the PDF of the site's own sample is open to everyone.",
+      "On a day you start a free manga, go on with one or have a page of one drawn again, we also keep a one-way code made from your Google account id, with that date and how often you did so. A start that was refused can leave this record too. It stays when you delete your account, so that a new account does not get more that day. It is deleted after two days at the most.",
+      "For each day we also keep how much we set aside for each free manga and how much it cost us, by the manga's number, not by your name. This list stays when the manga or the account is deleted.",
+    ]);
   });
 
-  it("says what MiniMax gets: nothing from the Google account, but what is written in the PDF, and around a part that is drawn", () => {
+  it("does not say any more that nobody but the site owner can make manga, or that everyone's count is zero", () => {
+    expect(text).not.toMatch(/only the site owner can|zero for everyone/i);
+  });
+
+  it("says what MiniMax gets, and when: nothing from the Google account, but what is written in the PDF, around a part that is drawn, and the notes from the part before", () => {
     expect(section("others")[1]).toBe(
-      "MiniMax, the AI model service that reads a book and plans its manga pages. When manga is made from a book, MiniMax receives the book's text and can look at pictures of the pages it plans. We never send it your name, email address or anything else from your Google account. But it gets what is written in the PDF, with the title and author. When you draw only a part, it gets that part, and sometimes some text just before and after it. So if your name is in there, MiniMax gets it. We can't delete what MiniMax has already received. Today only the site owner can make manga.",
+      "MiniMax, the AI model service that reads a book and plans its manga pages. Nothing goes to MiniMax until you press Generate. When you make a manga, PanelSummary sends the text of your book and pictures of its drawn pages to MiniMax. We never send it your name, email address or anything else from your Google account. But it gets what is written in the PDF, with the title and author: if your name is in there, MiniMax gets it. When you draw only a part, it gets that part, and sometimes some text just before and after it. When you continue a book, it also gets its notes from the part before. We can't delete what MiniMax has already received.",
     );
   });
 
-  it("says that a public manga shows the title and the author written in the PDF", () => {
-    expect(section("google")[1]).toContain("Other people see only your handle, next to the manga you make. A public manga also shows the title and the author that are written in the PDF. We try to make");
+  it("and the upload page says the same facts: nothing before Generate, then the text and pictures of the drawn pages; public once the first page is drawn", () => {
+    expect(UPLOAD_TOLD.sent).toBe("Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.");
+    expect(NEW_MANGA_PUBLIC).toMatch(/^New manga are public: once the first page is drawn, anyone can find them on this site\./);
+  });
+
+  it("says that a public book shows the handle, the title and the author written in the PDF, and its sections", () => {
+    expect(section("google")[1]).toContain(
+      "Other people see only your handle, next to your public books. A public book also shows the title and the author that are written in the PDF, its length and the names of its sections. We try to make",
+    );
   });
 
   it("says that a sign-in on its way leaves a short record", () => {
     expect(section("keep")[1]).toContain("While you sign in, we also keep a short record of that sign-in, for about 10 minutes.");
   });
 
-  it("says that reading places outlive the account, in the browser", () => {
-    expect(section("cookies")[2]).toContain("These stay on your device. The last page you read in each manga stays there after your account is deleted too, until you clear this site's data in your browser.");
+  it("names everything the browser keeps, what of it goes to the server, and what of it outlives the account", () => {
+    expect(section("cookies")[2]).toBe(
+      "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga (so the page does not jump while it loads), whether this browser has seen books on your shelf before, and whether you want to review the plan before drawing, once you chose that in Settings. The last of them goes to the server when a drawing starts. When you read on in a manga, the number of that page is part of the address your browser asks for. The others stay on your device. After your account is deleted, your browser forgets whether you were signed in. All the rest stays there, until you clear this site's data in your browser.",
+    );
+  });
+
+  it("tells of the backup that is made by hand, too", () => {
+    expect(section("logs")[0]).toBe(
+      "The web server's log and the app's own log hold IP addresses and the pages asked for. The web server's log also holds the browser name, and the app's log notes each sign-in and each account deletion by account id, and the steps of each reading and each drawing by its number. Both are kept for 14 days. Nightly backups of the database and the stored files are kept for 7 days, on the same server. Before a large change of the site we also make a backup by hand, and keep it until about two weeks after that change. Logs and backups are not sent anywhere else.",
+    );
   });
 
   it("says a session is one sign-in, not one browser", () => {
     expect(section("keep")[1]).toMatch(/^Your sessions, one for each time you sign in\. A session holds your account id,/);
-  });
-
-  it("says the app's log notes account deletions too", () => {
-    expect(section("logs")[0]).toContain("and the app's log notes each sign-in and each account deletion by account id. Both are kept for 14 days.");
-  });
-
-  it("names the upload count among what is kept, and how long the account stays", () => {
-    expect(section("keep")[0]).toBe(
-      "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; a count of the free pages you used, which is zero for everyone for now; the day you last added a book and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
-    );
   });
 });
 

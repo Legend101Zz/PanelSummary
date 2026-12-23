@@ -16,7 +16,8 @@
   --lamp-w: 60px;
   --lamp-half: calc(var(--lamp-w) / 2);
   --lamp-x: 50%;
-  --plate-end: 314px; /* the end of "Public manga", the longest title, from the start of the stand */
+  --plate-end: 314px; /* the end of "Public manga", the longest title of a first shelf (but see "saved"), from the start of the stand */
+  --plate-end-saved: 408px;
   --bulb-y: calc(var(--lamp-w) * 58 / 60);
   --lamp-min: calc(var(--plate-end) + var(--lamp-half) + 12px);
   --lamp-at: clamp(var(--lamp-min), var(--lamp-x), calc(100% - var(--lamp-half) - 8px));
@@ -45,19 +46,36 @@
   overflow-x: clip;
 }
 
+/* the only shelf is "Saved from the feed": its plate is the longest. The loading view hangs its lamp there when it was so the last time */
+.stand[data-plate="saved"] { --plate-end: var(--plate-end-saved); }
+:global(html[data-view-shelf="saved"]) .skStand { --plate-end: var(--plate-end-saved); }
+
 /* The shelves on a tall wall: the FIRST row stands where a shelf of one row is in the middle, and further rows grow below it. So the
    part above the shelves must not depend on what is on them (the loading view does not know how many rows are coming). It is worked
-   out from the window: --drop is half of what a one-row shelf leaves free. --stand-chrome is what the page holds above and below the
+   out from the window: --drop is half of what a stand of one row of books and the saved row under it leaves free, --drop-one of what one
+   row alone does (the public stand, a member's saved row; the loading view goes by what this browser saw last). --stand-chrome is what the page holds above and below the
    stand (set by the page, shelf.module.css); a stand on a page that sets none (the dev gallery's) gets no --drop. --row-tall is the
    height of a row that is taller than --row-h (the first-run page's words). The part above is --drop and --lean tall and the shelves are pulled up by --lean: with
    no free wall they start at the very top, and with it the space above is --lean shorter than below. CSS alone: right at first paint. */
 .hang { position: relative; flex: none; height: calc(var(--drop, 0px) + var(--lean)); margin: 0 calc(-1 * var(--pad-x)); pointer-events: none; }
+.stand[data-plate="wide"] .hang,
+.stand[data-plate="saved"] .hang { height: calc(var(--drop-one, 0px) + var(--lean)); }
+:global(html[data-view-shelf="saved"]) .skHang { height: calc(var(--drop-one, 0px) + var(--lean)); }
+:global(html[data-view="guest"]) .skHang { height: calc(var(--drop-public, 0px) + var(--lean)); }
+:global(html[data-view-shelf="first"]) .skHang { height: calc(var(--drop-first, 0px) + var(--lean)); }
 @media (min-width: 821px) {
   .stand {
     /* a one-row shelf: the plate's row (18 px and the 38 px label), the row and its plank */
     --one-row: calc(56px + var(--row-tall, var(--row-h)) + var(--plank));
+    --saved-row: calc(56px + var(--saved-h, var(--row-h)) + var(--plank));
     /* the 6 px are the stand's two borders */
-    --drop: max(0px, (100dvh - var(--stand-chrome) - 6px - var(--pad-b) - var(--lean) - var(--one-row)) / 2);
+    --wall: calc(100dvh - 6px - var(--pad-b) - var(--lean));
+    --free: calc(var(--wall) - var(--stand-chrome) - var(--one-row));
+    --drop: max(0px, (var(--free) - var(--saved-row)) / 2);
+    --drop-one: max(0px, var(--free) / 2);
+    /* the loading view of the public shelf, and of one with nothing made yet: the same sums with those pages' own numbers */
+    --drop-public: max(0px, (var(--wall) - var(--public-chrome) - var(--one-row)) / 2);
+    --drop-first: max(0px, (var(--wall) - var(--first-chrome) - 112px - var(--first-tall) - var(--first-saved) - 2 * var(--plank)) / 2);
   }
 }
 /* The lamp's cord from the inner top edge down to the lamp. It is drawn in the lamp's own box (same place, width, shift and
@@ -238,6 +256,11 @@
   padding: 18px 0 18px 24px;
 }
 
+/* ---- the second shelf with no volumes on it: what belongs there, or that it could not be loaded. As high as a row of volumes, so nothing
+   moves when they come; a page may give it less (--saved-h: the first-run page, B2ShelfEmpty) ---- */
+.savedSays { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 8px 24px; min-height: var(--saved-h, var(--row-h)); padding: 0 22px 0 30px; font-size: 18px; line-height: 1.45; }
+.savedSays > p { margin: 0; }
+
 /* ---- the loading skeleton (B12): flat blocks with a sheen, the shelf's widths stepping down in height ---- */
 /* the blank plate: the width "·· Made by you" had (the type of the number and the title, 7.72em, and the 12 px gap between them), on the title's line.
    It sits in the real plate row (.labelWrap), so the plank under the skeleton is where the shelf's first plank will be (shift-check: shelf:skeleton) */
@@ -250,6 +273,16 @@
   padding: 0 10px;
 }
 .skSpine { flex: none; display: block; width: var(--w); height: var(--h); }
+.skSecond { display: none; }
+:global(html[data-view="maker"]) .skSecond,
+:global(html[data-view="member"]) .skSecond { display: block; }
+:global(html[data-view-shelf="saved"]) .skSecond { display: none; }
+/* nothing was made yet: the first run's one slot and its lower second row (its words make the first one taller, shelf.module.css) */
+:global(html[data-view-shelf="first"]) .skMore { display: none; }
+@media (min-width: 821px) {
+  :global(html[data-view-shelf="first"]) .skRowOne { height: var(--first-tall); }
+  :global(html[data-view-shelf="first"]) .skRowTwo { height: var(--first-saved); }
+}
 .skSpine > span { width: 100%; height: 100%; border-radius: 3px 3px 0 0; }
 /* the skeleton's spines stand in the middle too, so the books do not move sideways when they arrive */
 @media (min-width: 821px) {
@@ -278,6 +311,7 @@
   .stand {
     --lamp-x: 84%;
     --plate-end: 248px;
+    --plate-end-saved: 341px;
   }
   /* the public shelf shows no plate on a phone (its h1 says the same), so the lamp has nothing to keep clear of */
   .stand[data-plate="wide"] { --plate-end: 0px; }
@@ -286,12 +320,12 @@
   .labelWrap > * { font-size: 18px !important; }
   /* the public shelf: its h1 says "Public manga" right above, so on a phone the plate stays out (the section keeps its name through aria-labelledby) */
   .stand[data-plate="wide"] .labelWrap { display: none; }
-  /* the public shelf (a guest's, a member's) has no plate on a phone: the skeleton's plate stands only for the remembered maker view */
-  .skLabel { display: none; }
-  :global(html[data-view="maker"]) .skLabel { display: block; }
+  /* the public shelf has no plate on a phone: nor has the skeleton for a guest */
+  :global(html[data-view="guest"]) .skLabel { display: none; }
 
   /* the phone's "Made by you" row has no bookend (B2 phone: only the lower shelf has one) */
   .bookend { display: none; }
+  .bookend.lastEnd { display: block; }
   .room { flex: 1 1 0; display: flex; align-items: flex-end; min-width: 0; height: var(--spine-h); container-type: inline-size; }
 
   .emptyRow { gap: 6px; padding: 0 6px; }
@@ -299,12 +333,27 @@
   .firstPlus { font-size: 34px; }
   .firstWord { font-size: 14px; }
   .emptyText { padding: 0 0 0 10px; }
+  .savedSays { padding: 0 10px; font-size: 16px; }
 
   .skSpine { width: var(--w-phone); height: var(--h-phone); }
   .skSix { display: none; }
 
   .phoneOnly { display: revert; }
   .deskOnly { display: none; }
+}
+
+/* "Saved from the feed" as the only shelf: the longest plate and the lamp share a phone's width, so the plate is smaller (its row is not),
+   and on the narrowest ones a row that stands alone goes without its number */
+@media (max-width: 460px) {
+  .stand { --plate-end-saved: 295px; }
+  .stand[data-plate="saved"] .labelWrap { min-height: 48px; }
+  .stand[data-plate="saved"] .labelWrap > * { font-size: 15px !important; }
+}
+@media (max-width: 389px) {
+  /* one line for the longest plate, "02 Saved from the feed", too */
+  .labelWrap > * { font-size: 16px !important; }
+  .stand { --plate-end-saved: 265px; }
+  .stand[data-plate="saved"] .labelWrap span { display: none; }
 }
 
 /* A narrow phone: the lamp draws smaller, so it clears the plate and the upright (--lamp-w sets its width, --lamp-half follows). */

@@ -19,7 +19,7 @@ describe("after an account was deleted: the shelf, loaded anew, says so once", (
   it("puts the mark on the browser's own entry, takes the person to the shelf and loads it", () => {
     const b = browser();
     landAfterDelete(b.win);
-    expect(b.entry.url).toBe("/"); // nothing in the address: a link can't claim it
+    expect(b.entry.url).toBe("/shelf"); // nothing in the address: a link can't claim it
     expect(landedAfterDelete(b.entry.state)).toBe(true);
     expect(b.entry.state).toMatchObject({ __NA: true }); // Next's own part of the entry stays
     expect(b.reload).toHaveBeenCalledTimes(1);

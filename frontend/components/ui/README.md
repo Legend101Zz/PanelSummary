@@ -43,7 +43,7 @@ Each entry names the design board it comes from, where there is one. The boards 
 
 ### Button
 Board: `10-design-system/DS-components` (Button), `2-components/Comp-Parts`.
-- Props: `variant` (`primary` orange, `secondary` card, `quiet` underlined with no frame, `danger` = the secondary look), `size` (`lg` 56, `md` 48, `sm` 44), `children` (the visible label), `accessibleName`, `href` (renders a link that looks like the button), `iconStart`, `iconEnd`, `loading`, `disabled`, `why`, `fullWidth`, and all normal button attributes.
+- Props: `variant` (`primary` orange, `secondary` card, `quiet` underlined with no frame, `danger` = the secondary look), `size` (`lg` 56, `md` 48, `sm` 44), `children` (the visible label), `accessibleName`, `href` (renders a link that looks like the button), `prefetch={false}` (the page behind the link is not fetched before the press), `iconStart`, `iconEnd`, `loading`, `disabled`, `why`, `fullWidth`, and all normal button attributes.
 - States: default, pressed, focus, off, busy. No hover look.
 - Off: set `disabled` and `why` (the reason, in words, beside the button). An off button is `aria-disabled="true"`, not native `disabled`: it stays focusable (so a `Tooltip` works on it), it has no click handler and it is always `type="button"`. Dashed, soft ink, no shadow. An off button with `href` renders a button, not a link.
 - Busy: set `loading`. The button shows three still dots and the label. The label is a verb ("Starting"). Set `accessibleName` to "Generate manga: starting" so the hook name stays.

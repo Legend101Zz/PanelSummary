@@ -140,7 +140,7 @@ describe("Account chapter", () => {
 
   it("Account, a guest while making is open to all: what the sign-in dialog says, the free pages too", () => {
     const a = account(html(FEATURES, { ...GUEST, signup: "open", making: "open" }));
-    expect(a).toContain("Sign in to keep your own shelf and make your own manga. <b>You get 10 free manga pages.</b>");
+    expect(a).toContain("Sign in to save manga to your shelf and make your own. <b>You get 10 free manga pages.</b>");
     for (const me of [{ ...GUEST, signup: "open" as const }, { ...GUEST, signup: "owner" as const, making: "open" as const }]) expect(account(html(FEATURES, me))).not.toMatch(/free/i);
   });
   it("gives a guest in open mode the sign-in line and the Google button", () => {

@@ -1,5 +1,5 @@
 /** The pages with no book in their address. */
-const PAGES = new Set(["/", "/feed", "/settings", "/upload", "/privacy", "/welcome"]);
+const PAGES = new Set(["/shelf", "/feed", "/settings", "/upload", "/privacy", "/welcome"]);
 
 /**
  * `prefetch` for a link: true for these pages, so that a move to one shows at once. Every page is rendered per request (middleware.ts), and Next fetches

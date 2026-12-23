@@ -1,16 +1,16 @@
 // Run against the fixture stack, started as README.md in this folder says (sign-up open, test Google values) and seeded once with the
-// two visitor books (the seed's --with-visitor-books; `done` or `complete`). From the repo root:
+// two visitor books and what the people saved (the seed's --with-visitor-books --with-saves; `done` or `complete`). From the repo root:
 //   node scripts/look/visitor-check.mjs [--out <dir>]
 // Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (the folder that holds the
 // default screenshot folder; --out names the screenshot folder itself).
 //
 // What a person who did NOT make a book sees. As a guest and as a member (Sample Reader), at 1440x900 and 390x844, light and dark:
-//   the shelf (the "Public manga" stand), a volume picked up on it (the finished one and the STOPPED one), a public book page, the
-//   stopped book's page, the reader (a drawn page, the Sources drawer open, the stopped book's last drawn page, FIN), the address of
+//   the shelf (a guest's "Public manga" stand, a member's "Saved from the feed" with the same two manga on it, and never the public book
+//   that has no page drawn), a volume picked up on it (the finished one and the STOPPED one), a public book page, the stopped book's page, the reader (a drawn page, the Sources drawer open, the stopped book's last drawn page, FIN), the address of
 //   a PRIVATE book that has an edition and a job (its book page, reader and source viewer show the very screen an address that is not
-//   there shows, and nothing of the book), and /upload.
+//   there shows, and nothing of the book), the address of a PUBLIC book with no page drawn yet (the same screen), and /upload.
 //   And, once for each of the two people at the network: the private book's book, edition, page, PDF and job addresses answer 404
-//   (the owner's answers 200, so the 404 is the access rule and not a typo).
+//   (the owner's answers 200, so the 404 is the access rule and not a typo), and so does the public book with no page drawn.
 // As the owner (Sample Owner): the book page with Keep private in both positions (the switch is pressed, the POST is aborted, and
 //   the script answers the next GET in the browser, so the page shows the other position), the private book's own page (switch on),
 //   and the picked-up finished volume (its own Keep private and Read).
@@ -227,7 +227,7 @@ async function checkNotHere(page, tag, path, reference, name) {
   const body = await notHere(page, path);
   check(NOT_HERE_WORDS.some((w) => body.includes(w)), `${tag}: a "not here" screen`);
   check(body === reference, `${tag}: the same screen as an address that is not there${body === reference ? "" : ` (is ${JSON.stringify(body.slice(0, 120))})`}`);
-  const leaked = [PRIVATE_TITLE, "Happy Prince", "Fixture Tales"].filter((x) => body.includes(x));
+  const leaked = [PRIVATE_TITLE, "Happy Prince", "Fixture Tales", "Civil Disobedience"].filter((x) => body.includes(x));
   check(leaked.length === 0, `${tag}: says nothing of the book${leaked.length ? ` (found: ${leaked.join(", ")})` : ""}`);
   await noMaking(page, tag);
   // sizes of the screen's own words and controls (its starburst may reach past main, as on every 404; the page itself must not scroll sideways)
@@ -279,14 +279,20 @@ for (const who of ["guest", "member"]) {
       const t = (what) => `${who} ${w}x${h} ${theme}: ${what}`;
       const { ctx, page, errors } = await openContext(w, h, theme, who);
 
-      // ---- the shelf: one stand, "Public manga", the public books and none of the private one
-      await go(page, "/");
+      // ---- the shelf: a guest's one stand, "Public manga"; a member's one row, "Saved from the feed". None of the private book, nor the public one
+      // that has no page to read yet
+      const guest = who === "guest";
+      const title = guest ? "Public manga" : "Saved from the feed";
+      await go(page, "/shelf", vol(HAPPY));
       const shelf = await pageText(page);
-      check(shelf.includes("Public manga"), t('the shelf has the "Public manga" stand'));
-      for (const id of [HAPPY, CIVIL, S]) check((await page.locator(vol(id)).count()) === 1, t(`the public book ${id.slice(0, 6)} is a volume on the stand`));
+      check(shelf.includes(title), t(`the shelf has the "${title}" stand`));
+      check((await page.locator("[data-stand] section").count()) === 1, t("one shelf on it"));
+      for (const id of [HAPPY, S]) check((await page.locator(vol(id)).count()) === 1, t(`the public book ${id.slice(0, 6)} is a volume on the stand`));
+      check((await page.locator(vol(CIVIL)).count()) === 0 && !shelf.includes("Civil Disobedience"), t("the public book with no page drawn yet is not on the shelf"));
       check((await page.locator(vol(P)).count()) === 0 && !shelf.includes(PRIVATE_TITLE), t(`the private book is not on the shelf (${PRIVATE_TITLE})`));
+      check(((await page.locator("main h1").innerText()) === "My shelf") === !guest, t(`its heading is ${guest ? "Public manga" : "My shelf"}`));
       // "Public manga" shows once on a phone (the h1 says it; the stand's plate stays out) and its h1 is one line on a desktop
-      if (w === 390) {
+      if (guest && w === 390) {
         const shown = await page.evaluate(() =>
           [...document.querySelectorAll("body *")].filter(
             (e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim() === "Public manga",
@@ -295,7 +301,7 @@ for (const who of ["guest", "member"]) {
         check(shown === 1, t(`"Public manga" is visible once (is ${shown})`));
         check(!/\bMy shelf\b/.test(await pageText(page)), t('no "My shelf" anywhere on the shelf'));
       }
-      if (w === 1440) {
+      if (guest && w === 1440) {
         const h1 = await page.evaluate(() => {
           const el = document.querySelector("main h1");
           const cs = el ? getComputedStyle(el) : null;
@@ -356,6 +362,8 @@ for (const who of ["guest", "member"]) {
         const reference = await notHere(page, path(NOTHING_ID, NOTHING_ID));
         await checkNotHere(page, t(what), path(P, PE), reference, `private-404-${kind}-${sz}`);
       }
+      // ---- and the address of the public book that has no page drawn yet
+      await checkNotHere(page, t("the undrawn book's address"), `/books/${CIVIL}`, await notHere(page, `/books/${NOTHING_ID}`), `undrawn-404-${sz}`);
 
       // ---- /upload: no file input, no way to make
       await go(page, "/upload", "h1, main");
@@ -375,15 +383,15 @@ for (const who of ["guest", "member"]) {
     await signInAs(guestOrMember, who);
     const owner = await browser.newContext();
     await signInAs(owner, "owner");
-    for (const path of [`/books/${P}`, `/editions/${PE}`, `/editions/${PE}/pages/1`, `/jobs/${IDS.privJob}`, `/books/${P}/pdf/info`]) {
+    for (const path of [`/books/${P}`, `/editions/${PE}`, `/editions/${PE}/pages/1`, `/jobs/${IDS.privJob}`, `/books/${P}/pdf/info`, `/books/${CIVIL}`]) {
       const mine = await guestOrMember.request.get(`${API}${path}`);
       const theirs = await owner.request.get(`${API}${path}`);
-      check(mine.status() === 404, `${who} GET ${path.replace(P, "<private book>").replace(PE, "<its edition>").replace(IDS.privJob, "<its job>")}: 404 (is ${mine.status()})`);
+      check(mine.status() === 404, `${who} GET ${path.replace(P, "<private book>").replace(CIVIL, "<public book, nothing drawn>").replace(PE, "<its edition>").replace(IDS.privJob, "<its job>")}: 404 (is ${mine.status()})`);
       check(theirs.status() === 200, `owner GET the same address: 200 (is ${theirs.status()})`);
     }
     // the shelf list holds none of the private book's rows
     const list = await (await guestOrMember.request.get(`${API}/books`)).json();
-    check(Array.isArray(list) && !list.some((b) => b.id === P), `${who} GET /books: the private book is not in the list`);
+    check(Array.isArray(list) && !list.some((b) => b.id === P || b.id === CIVIL), `${who} GET /books: neither the private book nor the undrawn one is in the list`);
     await guestOrMember.close();
     await owner.close();
   }
@@ -448,7 +456,7 @@ for (const [w, h] of SIZES) {
     await shot(page, `owner-private-book-${sz}`);
 
     // ---- the shelf and the picked-up finished volume
-    await go(page, "/");
+    await go(page, "/shelf");
     check((await page.locator(vol(P)).count()) === 1 && (await page.locator(vol(HAPPY)).count()) === 1, t("the shelf has the owner's private book and the public ones"));
     {
       const problems = await shelfChecks(page, t("the shelf"));
@@ -575,7 +583,7 @@ for (const [w, h] of [...SIZES, [390, 700]]) {
       await page.evaluate((key) => localStorage.setItem(key, "3"), PLACE);
       await open();
       answer = { status, body };
-      const loaded = page.waitForURL(`${WEB}/`, { timeout: 20000 });
+      const loaded = page.waitForURL(`${WEB}/shelf`, { timeout: 20000 });
       await confirm().click();
       await loaded;
       await page.locator(vol(CIVIL)).waitFor({ timeout: 20000 });

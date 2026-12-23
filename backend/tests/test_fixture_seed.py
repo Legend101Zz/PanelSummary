@@ -14,7 +14,7 @@ import os
 import re
 import stat
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -489,6 +489,55 @@ def test_every_fixture_book_belongs_to_sample_owner_and_the_old_pdf_index_goes(s
 
 
 @needs_mongo
+def test_a_seed_can_give_the_writer_a_book_pages_a_start_and_a_day_and_the_next_one_takes_them_back(seed, monkeypatch, tmp_path, capsys):
+    """The states with free pages. What the seed writes is read back by the server's own code, and nothing of it stays."""
+
+    async def scenario():
+        from app.documents import FreeStart, KeptBook, LibraryBook, SpendDay, User, utcnow
+        from app.free_pages import committed_on, left_today, pages_left, utc_day
+
+        from test_preflight import MONGO_URL
+
+        name = os.environ["DB_NAME"]
+        monkeypatch.setattr(seed, "FIXTURE_URLS", (MONGO_URL,))
+        monkeypatch.setattr(seed, "FIXTURE_DB", name)
+        monkeypatch.setattr(seed, "SESSIONS_FILE", tmp_path / ".dev" / "fixture-sessions.json")
+        payload = _book_payload(tmp_path, private=False)
+        payload["books"][0]["doc"]["owner_id"] = seed.SAMPLE_IDS["writer"]
+        edition = "5a3b0000000000000000abcd"
+        payload["people"] = {"writer": {"free_pages_used": 6, "welcomed": False}}
+        payload["started_today"] = ["writer"]
+        payload["spent_today"] = {edition: 10}
+        seed.insert(payload)
+
+        writer = await User.find_one(User.handle == "writer")
+        member = await User.find_one(User.handle == "sample")
+        assert sorted([b.owner_id async for b in LibraryBook.find()]) == [seed.SAMPLE_OWNER_ID, str(writer.id)]
+        now = utcnow()
+        assert (pages_left(writer), pages_left(member)) == (4, 10) and not writer.welcomed and member.welcomed
+        assert await left_today(writer, now) == (0, 5) and await left_today(member, now) == (1, 5)
+        assert await committed_on(utc_day(now)) == 10
+        assert (await SpendDay.find_one()).runs[edition].open is False
+        start = await FreeStart.find_one()
+        assert timedelta(days=1) <= start.expires_at.replace(tzinfo=timezone.utc) - now <= timedelta(days=2)
+
+        await KeptBook.get_motor_collection().insert_one({"pdf_hash": "x"})  # left by a removed book of the last use
+        seed.insert({"storage_dir": str(tmp_path / "storage"), "books": []})
+        writer = await User.get(writer.id)
+        assert pages_left(writer) == 10 and writer.welcomed and await left_today(writer, now) == (1, 5)
+        assert await committed_on(utc_day(now)) == 0 and await KeptBook.find_one() is None
+
+        for wrong in ({"people": {"writer": {"role": "owner"}}}, {"people": {"nobody": {}}}, {"started_today": ["nobody"]}, {"books": _book_payload(tmp_path, private=False)["books"], "owner": "5a3b000000000000000000ff"}):
+            if stranger := wrong.pop("owner", None):
+                wrong["books"][1]["doc"]["owner_id"] = stranger
+            with pytest.raises(SystemExit):
+                seed.insert({"storage_dir": str(tmp_path / "storage"), "books": [], **wrong})
+            assert await LibraryBook.count() == 0 and await User.count() == 3  # it said no before it wrote anything
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_fixseed", COOKIE_SECURE="false", OWNER_EMAIL="owner@example.test")
+
+
+@needs_mongo
 def test_a_copy_of_a_pdf_with_extra_bytes_is_a_second_book_with_its_own_hash(seed, monkeypatch, tmp_path, capsys):
     import uuid
 
@@ -518,6 +567,83 @@ def test_a_copy_of_a_pdf_with_extra_bytes_is_a_second_book_with_its_own_hash(see
             client.close()
     finally:
         _drop(db_name)
+
+
+@needs_mongo
+def test_the_books_whose_first_page_is_drawn_are_in_the_feed_as_the_server_puts_them_there(seed, monkeypatch, tmp_path, capsys):
+    """Without the two fields others see none of the seeded books (backend/app/access.py). The server's own code is the judge."""
+
+    async def scenario():
+        from app import access
+        from app.documents import LibraryBook
+        from app.feed import missing
+
+        from test_preflight import MONGO_URL
+
+        monkeypatch.setattr(seed, "FIXTURE_URLS", (MONGO_URL,))
+        monkeypatch.setattr(seed, "FIXTURE_DB", os.environ["DB_NAME"])
+        monkeypatch.setattr(seed, "SESSIONS_FILE", tmp_path / ".dev" / "fixture-sessions.json")
+        payload = _book_payload(tmp_path, private=False)
+        drawn, bare = (book["doc"]["_id"] for book in payload["books"])
+        old, new, first = "5a3b0000000000000000000a", "5a3b0000000000000000000b", "5a3b0000000000000000000c"
+        # the drawn book: two editions with an accepted page 1, the newer one written first; the other book: only its page 2 is accepted
+        payload["editions"] = [{"_id": id, "book_id": book, "status": "complete"} for id, book in ((new, drawn), (old, drawn), (first, bare))]
+        pages = [(new, 1, "accepted", 60), (new, 2, "accepted", 30), (old, 1, "accepted", 600), (first, 1, "failed", 60), (first, 2, "accepted", 60)]
+        payload["edition_pages"] = [
+            {"_id": f"5a3b0000000000000000{n:04d}", "edition_id": id, "page_number": number, "status": status, "svg": "<svg/>" if status == "accepted" else None, "updated_at": {"$ago": ago}}
+            for n, (id, number, status, ago) in enumerate(pages, start=1)
+        ]
+        seed.insert(payload)
+        capsys.readouterr()
+
+        books = {str(book.id): book async for book in LibraryBook.find()}
+        assert (books[drawn].feed_edition_id, access.is_undrawn(books[drawn])) == (new, False)
+        rows = LibraryBook.get_motor_collection().database["edition_pages"]
+        page_1 = await rows.find_one({"edition_id": new, "page_number": 1})
+        assert books[drawn].feed_at == page_1["updated_at"]  # page 1's own time, not that of the seed
+        assert (books[bare].feed_edition_id, books[bare].feed_at, access.is_undrawn(books[bare])) == (None, None, True)
+        assert await missing(rows.database) == []  # `python -m app.migrate step3` has nothing left to write
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_fixseed", COOKIE_SECURE="false", OWNER_EMAIL="owner@example.test")
+
+
+@needs_mongo
+def test_a_seed_can_have_everybody_save_the_manga_of_the_others_and_the_next_one_takes_the_saves_back(seed, monkeypatch, tmp_path, capsys):
+    async def scenario():
+        from app.documents import Save, User
+        from app.saves import saved_books, set_saved
+
+        from test_preflight import MONGO_URL
+
+        monkeypatch.setattr(seed, "FIXTURE_URLS", (MONGO_URL,))
+        monkeypatch.setattr(seed, "FIXTURE_DB", os.environ["DB_NAME"])
+        monkeypatch.setattr(seed, "SESSIONS_FILE", tmp_path / ".dev" / "fixture-sessions.json")
+
+        def payload(**more):
+            books = [*_book_payload(tmp_path, private=False)["books"], *_book_payload(tmp_path, private=True)["books"]]
+            for number, book in enumerate(books):  # the owner's: drawn, not drawn, drawn and private; and the writer's: drawn
+                book["doc"].update(_id=f"5a3b0000000000000000b{number:03d}", title="ABCD"[number])
+                book["pdf_extra"] = str(number)
+            books[2]["doc"]["visibility"], books[3]["doc"]["visibility"] = "private", "public"
+            books[3]["doc"]["owner_id"] = seed.SAMPLE_IDS["writer"]
+            editions = [{"_id": f"5a3b0000000000000000e{n:03d}", "book_id": books[n]["doc"]["_id"], "status": "complete"} for n in (0, 2, 3)]
+            pages = [{"_id": one["_id"].replace("e", "f"), "edition_id": one["_id"], "page_number": 1, "status": "accepted", "updated_at": {"$ago": 60}} for one in editions]
+            return {"storage_dir": str(tmp_path / "storage"), "books": books, "editions": editions, "edition_pages": pages, **more}
+
+        async def on_the_shelf():
+            people = {who: await User.find_one(User.handle == handle) for who, handle in (("owner", "sample_owner"), ("member", "sample"), ("writer", "writer"))}
+            return {who: "".join([book.title for book in await saved_books(person)]) for who, person in people.items()}
+
+        seed.insert(payload(with_saves=True))
+        assert await on_the_shelf() == {"owner": "D", "member": "AD", "writer": "A"}  # never their own, a private one or one that is not drawn
+        await set_saved(seed.SAMPLE_IDS["member"], "5a3b0000000000000000b000", False)
+        await set_saved(seed.SAMPLE_IDS["member"], "5a3b0000000000000000b000", True)
+        assert (await on_the_shelf())["member"] == "AD"  # saved again it is the newest
+        seed.insert(payload())
+        capsys.readouterr()
+        assert await Save.count() == 0
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_fixseed", COOKIE_SECURE="false", OWNER_EMAIL="owner@example.test")
 
 
 # The repository is public: no committed file may name a path on somebody's own computer (it would carry a person's

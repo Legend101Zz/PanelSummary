@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, ApiError, READ_LIMIT_MS, WRITE_LIMIT_MS, deleteAccount, getMe, getPreflight, listBooks, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
+import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, deleteAccount, getFeed, getMe, getPreflight, listBooks, loadPage, loadedPage, saveBook, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -20,8 +20,9 @@ describe("the API client sends the session", () => {
     await listBooks();
     await listBooks("mine");
     await listBooks("public");
+    await listBooks("saved");
     const urls = fetchMock.mock.calls.map((c) => (c as unknown as [string])[0]);
-    expect(urls).toEqual([`${API_URL}/books`, `${API_URL}/books`, `${API_URL}/books?scope=public`]);
+    expect(urls).toEqual([`${API_URL}/books`, `${API_URL}/books`, `${API_URL}/books?scope=public`, `${API_URL}/books?scope=saved`]);
   });
 
   it("setVisibility posts the choice for one book", async () => {
@@ -66,11 +67,62 @@ describe("the API client sends the session", () => {
   });
 });
 
+describe("the feed", () => {
+  it("asks for the top, for a book, or for what comes after an answer", async () => {
+    const fetchMock = vi.fn(async () => answer({ items: [], next_cursor: null, has_newer: false }));
+    vi.stubGlobal("fetch", fetchMock);
+    await getFeed();
+    await getFeed({ start: "b1" });
+    await getFeed({ cursor: "a+b/c=" });
+    expect(fetchMock.mock.calls.map((c) => (c as unknown as [string])[0])).toEqual([`${API_URL}/feed`, `${API_URL}/feed?start=b1`, `${API_URL}/feed?cursor=a%2Bb%2Fc%3D`]);
+  });
+});
+
+describe("the pages that are kept", () => {
+  it("are asked for once, and only the last ones are kept: a long feed does not fill the memory", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => (asked.push(url), answer({ page_number: 1, status: "accepted", svg: "<svg/>" })));
+    for (let i = 0; i < PAGES_KEPT; i++) await loadPage(`e${i}`, 1);
+    await loadPage("e0", 1); // asked for again: it is the newest one now
+    expect(asked).toHaveLength(PAGES_KEPT);
+    expect(loadedPage("e0", 1)?.svg).toBe("<svg/>");
+    await loadPage("one more", 1);
+    expect([loadedPage("e0", 1) !== null, loadedPage("e1", 1), loadedPage("e2", 1) !== null]).toEqual([true, null, true]);
+    await loadPage("e1", 1);
+    expect(asked).toHaveLength(PAGES_KEPT + 2);
+  });
+  it("a page that is not drawn is asked for again", async () => {
+    vi.stubGlobal("fetch", async () => answer({ page_number: 1, status: "pending", svg: null }));
+    await loadPage("waiting", 1);
+    expect(loadedPage("waiting", 1)).toBeNull();
+  });
+});
+
 describe("signInUrl", () => {
   it("encodes the page to come back to", () => {
     expect(signInUrl("/books/a?x=1")).toBe(`${API_URL}/auth/google/start?next=%2Fbooks%2Fa%3Fx%3D1`);
     expect(signInUrl("/")).toBe(`${API_URL}/auth/google/start?next=%2F`);
     expect(signInUrl("/books/a?x=1").startsWith(`${API_URL}/auth/google/start?next=`)).toBe(true);
+  });
+});
+
+describe("saveBook", () => {
+  it.each([true, false])("tells the server what is wanted (%s) and gives what it says", async (saved) => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => answer({ saved }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(saveBook("b1", saved)).resolves.toEqual({ saved });
+    expect(fetchMock.mock.calls[0][0]).toBe(`${API_URL}/books/b1/save`);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST", body: JSON.stringify({ saved }) });
+  });
+});
+
+describe("leaving takes a save that waits with it", () => {
+  it.each([["signOut", () => signOut()], ["deleteAccount", () => deleteAccount("sample")]])("%s, also when its answer is lost", async (_name, leave) => {
+    const data: Record<string, string> = { "ps:pending-save": "x" };
+    vi.stubGlobal("sessionStorage", { removeItem: (k: string) => void delete data[k] });
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("no network"))));
+    await expect(leave()).rejects.toBeTruthy();
+    expect(data).toEqual({});
   });
 });
 

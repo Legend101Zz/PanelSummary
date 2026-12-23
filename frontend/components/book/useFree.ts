@@ -12,6 +12,9 @@ import { FREE_ASK_MS } from "./freeLogic";
  * that ended). Until an answer is here the numbers are not known (null) and no sentence has one: an old number is never shown. A question that
  * fails leaves them unknown, says nothing about being offline, and is asked again until it is answered. Nobody but a member who may draw this book asks: `member` is false for the
  * site owner, and for the reader of a book of somebody else.
+ *
+ * The answer also says who is signed in now. Somebody else than the app thinks (another account signed in in another tab): the app asks again, so
+ * that the site owner is not taken for a member.
  */
 export function useFree(member: boolean, active: boolean): { state: FreeState | null; ask: () => void } {
   const me = useMe();
@@ -19,6 +22,8 @@ export function useFree(member: boolean, active: boolean): { state: FreeState | 
   const [asked, setAsked] = useState<FreeState | null | undefined>(() => (me.status === "ready" ? null : undefined));
   const [failed, setFailed] = useState(false);
   const count = useRef(0);
+  const app = useRef(me);
+  app.current = me;
   const ask = useCallback(() => {
     const mine = ++count.current;
     return getMe().then(
@@ -26,6 +31,7 @@ export function useFree(member: boolean, active: boolean): { state: FreeState | 
         if (mine !== count.current) return;
         setAsked(a.free ?? null);
         setFailed(false);
+        if (a.user?.id !== app.current.user?.id) void app.current.refresh();
       },
       () => {
         if (mine === count.current) setFailed(true);

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Features } from "@/lib/features";
 import { fetchAhead } from "@/lib/fetchAhead";
-import { useMe } from "@/lib/me";
+import { useMe, useSignedIn } from "@/lib/me";
 import { FeedIcon, PersonIcon, PlusIcon, ShelfIcon } from "@/components/ui";
 import type { NavId } from "./nav";
 import { currentNav, makeSlot, tabItems } from "./nav";
@@ -22,7 +22,7 @@ const ICONS: Partial<Record<NavId, typeof ShelfIcon>> = { feed: FeedIcon, shelf:
 export function TabBar({ features }: { features: Features }) {
   const cur = currentNav(usePathname());
   const me = useMe();
-  const tabs = tabItems(features, makeSlot(me), me.status === "ready" && me.canMake);
+  const tabs = tabItems(features, makeSlot(me), useSignedIn());
   return (
     <nav aria-label="Tabs" className={styles.tabbar}>
       {tabs.map((item) => {

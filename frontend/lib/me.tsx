@@ -104,4 +104,10 @@ export const useCanMake = (): boolean => {
   const me = useMe();
   return me.status === "ready" && me.canMake;
 };
+
+/** Whether somebody is signed in. False until the server has answered. A signed-in person has a shelf of their own: what they made and what they saved. */
+export const useSignedIn = (): boolean => {
+  const me = useMe();
+  return me.status === "ready" && !!me.user;
+};
 export { MeContext };

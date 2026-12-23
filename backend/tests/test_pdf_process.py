@@ -802,8 +802,10 @@ asyncio.run(main())
 @pytest.mark.parametrize("state", ["idle", "busy"])
 def test_the_child_ends_with_its_parent(tmp_path, state):
     """A busy child cannot look at the pipe. On Linux the kernel ends it with its parent; elsewhere its own timer does,
-    a second after the call's limit."""
-    limit = 60 if LINUX else 0.7
+    a second after the call's limit. That limit also has to hold what comes before the work begins, on a busy machine
+    too: the child first loads this module."""
+    limit = 60 if LINUX else 5
+    within = 2.5 if LINUX or state == "idle" else limit + 2.5
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
     command = [sys.executable, "-c", PARENT, state, str(tmp_path / "started"), str(limit)]
     parent = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=env)
@@ -815,7 +817,7 @@ def test_the_child_ends_with_its_parent(tmp_path, state):
         os.kill(pid, 0)  # it is there
         parent.kill()
         parent.wait()
-        assert gone(pid, within=2.5)
+        assert gone(pid, within=within)
     finally:
         parent.kill()
         parent.wait()

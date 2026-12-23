@@ -344,9 +344,10 @@ describe("resumeAndOpen (Resume drawing; the paid call is mocked here)", () => {
   });
 
   it("a real refusal keeps the server's sentence", async () => {
-    for (const status of [400, 403, 404, 409, 422]) {
+    for (const status of [400, 401, 403, 404, 409, 422]) {
       const said = await resumeAndOpen(CANCELLED, { resume: vi.fn().mockRejectedValue(new ApiError("Edition not found", status)), go: vi.fn() });
-      expect(said).toBe("Drawing could not be resumed. Edition not found. Try again in a moment.");
+      // signed out, or not allowed: trying again does not help
+      expect(said).toBe(`Drawing could not be resumed. Edition not found.${status === 401 || status === 403 ? "" : " Try again in a moment."}`);
     }
   });
 
@@ -672,5 +673,56 @@ describe("Resume drawing refused with the free pages' own reason", () => {
   });
   it("another 409 keeps its words", async () => {
     await expect(resumeAndOpen(CANCELLED, { resume: vi.fn().mockRejectedValue(new ApiError("This edition is complete.", 409)), go })).resolves.toBe("Drawing could not be resumed. This edition is complete. Try again in a moment.");
+  });
+});
+
+describe("a volume saved from the feed", () => {
+  const SAVED = { ...READER, saved: true, owner_handle: "reader_one" } as const;
+  const saved = (ed: ShelfBook["latest_edition"]): ShelfBook => ({ ...FINISHED, id: "justso", ...SAVED, latest_edition: ed });
+  const whole = saved(edition("complete", 35, 35));
+  const REMOVE = { label: "Remove from my shelf", kind: "quiet", action: "unsave" };
+
+  it("Read, the book page, and off the shelf again", () => {
+    expect(actionsFor(whole)).toEqual([
+      { label: "Read", kind: "primary", href: "/books/justso/read?edition=e1&page=1" },
+      { label: "Book page", kind: "secondary", href: "/books/justso" },
+      REMOVE,
+    ]);
+  });
+  it("with a saved place it goes on there, or starts again", () => {
+    expect(actionsFor(whole, 9).map((a) => [a.label, a.href])).toEqual([
+      ["Continue from page 9", "/books/justso/read?edition=e1&page=9"],
+      ["Start from page 1", "/books/justso/read?edition=e1&page=1"],
+      ["Book page", "/books/justso"],
+      ["Remove from my shelf", undefined],
+    ]);
+  });
+  it("one that is still drawn, or stopped, reads too: it came from the feed, where its first page stands", () => {
+    for (const ed of [edition("drawing", 38, 12, { page_one_ready: true }), edition("failed", 56, 13), edition("cancelled", 56, 13)]) expect(actionsFor(saved(ed)).map((a) => a.label)).toEqual(["Read", "Book page", "Remove from my shelf"]);
+  });
+  it("drawn again from the start, with no first page yet: the book page alone, and off the shelf", () => {
+    for (const ed of [edition("queued", 0, 0), edition("drawing", 38, 3, { page_one_ready: false }), null]) {
+      expect(actionsFor(saved(ed)).map((a) => [a.label, a.kind])).toEqual([["Book page", "primary"], ["Remove from my shelf", "quiet"]]);
+    }
+  });
+  it("the site owner's saved volume offers nothing that draws", () => {
+    expect(actionsFor({ ...whole, can_edit: true }).map((a) => a.label)).toEqual(["Read", "Book page", "Remove from my shelf"]);
+    expect(resumeTarget({ ...saved(edition("failed", 56, 13)), can_edit: true })).toBeNull();
+  });
+  it("the line says who made it, how many pages there are, and where it is from", () => {
+    expect(volumeLine(whole)).toBe("Made by @reader_one · 35 pages. Saved from the feed.");
+    expect(volumeLine(saved(edition("complete", 1, 1)))).toBe("Made by @reader_one · 1 page. Saved from the feed.");
+    expect(volumeLine(saved(edition("drawing", 38, 12)))).toBe("Made by @reader_one · 12 of 38 pages drawn. Saved from the feed.");
+    expect(volumeLine(saved(edition("queued", 0, 0)))).toBe("Made by @reader_one. Saved from the feed.");
+    expect(volumeLine({ ...whole, owner_handle: null })).toBe("35 pages. Saved from the feed.");
+    expect(volumeLine({ ...saved(null), owner_handle: null })).toBe("Saved from the feed.");
+  });
+  it("says nothing of a stop, a provider or a plan", () => {
+    const stopped = saved(edition("failed", 56, 13, { provider_stop: { code: "PROVIDER_LIMIT" } }));
+    expect(volumeLine(stopped)).toBe("Made by @reader_one · 13 of 56 pages drawn. Saved from the feed.");
+  });
+  it("its cover has the colour of its spine", () => {
+    expect(coverColour(whole)).toBe(spineColour("justso"));
+    expect(coverColour(saved(edition("drawing", 38, 12)))).toBe(spineColour("justso"));
   });
 });

@@ -1,0 +1,268 @@
+/* The feed (design B: B2FeedDesktop, B2FeedPhone, B2FeedEnd..., B3FeedLoading...). One manga to a screen: the list scrolls in its own box, and
+   every slot is as high as that box.
+   From 1001 px the words stand beside the page. From 821 to 1000 px there is no room for that beside the rail: they stand under it, as on a phone,
+   with the two buttons between manga still at its side. At 820 px and below it is the phone: a line on top, the tab bar below. */
+
+/* The screen fills the window, less the tab bar and the sign-in notice, when there is one above it. */
+:global(#app-content):has(> .screen) { display: flex; flex-direction: column; box-sizing: border-box; height: 100dvh; }
+.screen { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; color: var(--app-ink); }
+.screen:focus, .screen:focus-visible { outline: none; }
+
+/* ---- the list. Nothing here scrolls but the list, and it never hands its scrolling on to the page. */
+.list {
+  flex: 1 1 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+
+  /* The page takes the room that the card's own rows leave: 2:3, at most 507 px wide. Everything inside reads --w, the loading view too, so the
+     page is as large before it is there as after. (The units are those of this box: the values are worked out where they are used.) */
+  container-type: size;
+  --pad-y: 28px;
+  --pad-x: 32px;
+  --gap: 28px;
+  --side: 320px;
+  --rows: 62px; /* under the page: 14 + 48 */
+  --beside: calc(2 * var(--gap) + 56px + var(--side));
+  --w: min(507px, 100cqw - 2 * var(--pad-x) - var(--beside), (100cqh - 2 * var(--pad-y) - var(--rows)) * 2 / 3);
+  --col: max(var(--w), 260px);
+}
+.list::-webkit-scrollbar { display: none; }
+.slot { height: var(--slot, 100%); scroll-snap-align: start; scroll-snap-stop: always; }
+/* what is not a manga scrolls inside its slot when the window is too low for it */
+.fill { height: 100%; overflow: hidden auto; }
+
+/* ---- the card */
+.card {
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  height: 100%;
+  padding: var(--pad-y) var(--pad-x);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(2 * var(--gap) + 56px);
+  overflow: clip;
+}
+.ground { position: absolute; inset: 0; z-index: -2; opacity: 0.55; background-image: radial-gradient(circle, var(--app-dot) 1.15px, transparent 1.7px); background-size: 8px 8px; }
+
+.pageCol { position: relative; flex: none; width: var(--col); display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.pageCol .burst { top: 46%; }
+.stack { position: relative; width: var(--w); }
+.surface { position: relative; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: grab; }
+.surface:active { cursor: grabbing; }
+.surface:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+.sheet {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border: var(--app-border) solid var(--app-line);
+  background: var(--app-page-paper);
+  box-shadow: 6px 6px 0 var(--app-shadow), var(--app-glow);
+}
+/* Out of the flow: in it, Safari lets the drawing make the sheet higher than 2:3, and the button under it goes behind the tab bar. */
+.sheet > :is(.art, .artLoading, .artFailed) { position: absolute; inset: 0; }
+.sheet .artLoading { width: 100%; height: 100%; border-radius: 0; }
+.artFailed { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 16px; box-sizing: border-box; text-align: center; font-size: 17px; font-weight: 700; color: var(--app-fixed-ink); }
+.artFailed p { margin: 0; }
+
+.pager { width: 100%; display: flex; align-items: center; gap: 12px; height: 48px; }
+.pager button { height: 48px; }
+.where { flex: 1 1 0; min-width: 0; text-align: center; }
+.whereLine { margin: 0; font-size: 16px; line-height: 22px; white-space: nowrap; }
+.swipe { display: none; }
+.ticks { flex: 1; display: flex; align-items: center; gap: 2px; height: 16px; }
+.ticks > * { flex: 1 1 0; min-width: 0; height: 8px; box-sizing: border-box; border-radius: 0; }
+.ticks > [data-tick] { border: 1.5px solid var(--app-ink2); }
+.ticks > [data-tick="read"] { background: var(--app-ink); border-color: var(--app-ink); }
+.ticks > [data-tick="now"] { height: 16px; border: 2px solid var(--app-line); background: var(--app-sky); }
+.ticks[data-many] { gap: 1px; }
+.ticks[data-many] > [data-tick] { border-width: 1px; }
+.ticks[data-many] > [data-tick="now"] { flex: 0 0 9px; border-width: 2px; }
+
+/* ---- the two buttons between manga. They stay where they are while the cards pass, so a hand or the focus can stay on them; they stand inside
+   the list, so the wheel moves it over them too. */
+.switcher { position: sticky; top: 0; z-index: 2; height: 0; }
+.switcherBox { position: absolute; top: 50cqh; left: calc(50% + (var(--col) - var(--beside)) / 2 + var(--gap)); transform: translateY(-50%); display: flex; flex-direction: column; gap: 14px; }
+.card .switcherBox { top: 50%; }
+.switcherBox button { width: 56px; height: 56px; box-shadow: 4px 4px 0 var(--app-shadow); }
+
+/* ---- the words beside the page */
+.side { flex: none; width: var(--side); display: flex; flex-direction: column; gap: 20px; }
+.panel { display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; padding: 22px; border: var(--app-border) solid var(--app-line); background: var(--app-card); box-shadow: 6px 6px 0 var(--app-shadow); }
+.kicker, .label { font-size: 14px; font-weight: 700; line-height: 20px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--app-ink2); }
+.label { margin: 0; }
+.kicker { display: flex; align-items: center; gap: 8px; margin: 0; overflow-wrap: anywhere; }
+.swatch { flex: none; box-sizing: border-box; width: 12px; height: 22px; border: 2px solid var(--app-line); border-radius: 2px 2px 0 0; box-shadow: 2px 0 0 var(--app-shadow); }
+.swatch[data-colour="green"] { background: var(--app-spine-green); }
+.swatch[data-colour="sky"] { background: var(--app-spine-sky); }
+.swatch[data-colour="sun"] { background: var(--app-spine-sun); }
+.swatch[data-colour="ink"] { background: var(--app-spine-ink); }
+.swatch[data-colour="cream"] { background: var(--app-spine-cream); }
+.names { display: contents; }
+.title { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 34px; line-height: 1.1; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.title[data-long] { font-size: 26px; line-height: 1.15; }
+.maker { display: flex; align-items: center; gap: 10px; margin: 0; min-width: 0; font-size: 16px; }
+.letter { flex: none; display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 36px; height: 36px; border: var(--app-border) solid var(--app-line); border-radius: 50%; background: var(--app-sky); color: var(--app-fixed-ink); font-family: var(--app-font-display); font-size: 14px; }
+.writer { display: none; }
+.made { min-width: 0; overflow-wrap: anywhere; }
+.counter { display: flex; align-items: baseline; gap: 12px; margin: 0; padding: 8px 0 6px; border: solid var(--app-line); border-width: var(--app-border) 0; font-family: var(--app-font-num); font-size: 30px; line-height: 1; color: var(--app-ink2); }
+.counter > :first-child { font-family: var(--app-font-ui); font-size: 14px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
+.counter > b { font-size: 64px; font-weight: 400; color: var(--app-ink); }
+.actions { position: relative; display: flex; flex-direction: column; gap: 14px; }
+.more { display: flex; gap: 12px; }
+.more > * { flex: 1 1 0; }
+.upNext { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 0 0; border: 0; border-top: var(--app-border) dashed var(--app-line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.upNext:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+.nextThumb { flex: none; width: 44px; aspect-ratio: 2 / 3; }
+.nextWords { min-width: 0; display: flex; flex-direction: column; font-size: 16px; line-height: 21px; overflow-wrap: anywhere; }
+.nextWords b { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.nextMaker { font-size: 14px; color: var(--app-ink2); }
+.keys { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px 12px; padding: 0 4px; font-size: 16px; color: var(--app-ink2); }
+.keys kbd { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 32px; height: 32px; border: 2px solid var(--app-line); border-bottom-width: 4px; border-radius: 5px; background: var(--app-card); color: var(--app-ink); font-family: var(--app-font-ui); font-size: 15px; font-weight: 700; }
+/* the loading view: a page with no shadow yet; its words are a panel, or under the page one row */
+.stack > .sheet { box-shadow: none; }
+.skRow { display: none; }
+
+/* ---- a sentence and a way on; the end */
+.note, .end { position: relative; isolation: isolate; box-sizing: border-box; min-height: 100%; padding: 40px 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; text-align: center; overflow: clip; }
+.noteTitle, .endTitle { margin: 0; max-width: 620px; font-family: var(--app-font-display); font-weight: 400; line-height: 1.1; text-wrap: balance; }
+.noteTitle { font-size: 34px; }
+.endTitle { font-size: 48px; }
+.noteTitle:focus, .endTitle:focus { outline: none; }
+.endLine { margin: 0; max-width: 620px; font-size: 20px; line-height: 1.5; }
+.ways { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
+.ways > * { padding: 0 24px; }
+.finBox { position: relative; }
+.fin { font-size: min(180px, 20cqh) !important; } /* the kit part carries its size inline */
+.today { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 18px; }
+.todayPages { display: flex; gap: 16px; }
+.today .todayPages > * { width: 72px; }
+
+/* ---- the line on top (phone) */
+.top { display: none; }
+
+/* A narrower desktop: the words stay beside the page and give it some of their room. */
+@media (max-width: 1150px) {
+  .list { --pad-x: 24px; --gap: 20px; --side: 280px; }
+  .upNext, .keys { display: none; }
+}
+/* A low window: the least needed goes first. */
+@media (max-height: 820px) {
+  .keys { display: none; }
+}
+@media (max-height: 700px) {
+  .title { font-size: 28px; }
+  .title[data-long] { font-size: 22px; }
+  .panel { padding: 18px; gap: 12px; }
+  .counter > b { font-size: 44px; }
+}
+@media (max-height: 580px) {
+  .list { --pad-y: 14px; }
+  .kicker, .counter, .upNext, .today { display: none; }
+}
+
+/* The words under the page: from here down, also on a phone. */
+@media (max-width: 1000px) {
+  .list {
+    --pad-y: 20px;
+    --rows: 154px; /* 14 + 48, 10 + 24, 10 + 48 */
+    --w: min(507px, 100cqw - 2 * var(--pad-x) - 152px, (100cqh - 2 * var(--pad-y) - var(--rows)) * 2 / 3);
+    --col: max(var(--w), 380px);
+  }
+  .card { flex-direction: column; gap: 10px; }
+  .switcherBox { left: calc(50% + var(--col) / 2 + 20px); }
+  .side { width: var(--col); }
+  .panel { padding: 0; gap: 10px; border: 0; background: none; box-shadow: none; }
+  .kicker, .letter, .counter, .fromPage { display: none; }
+  .names { display: flex; align-items: baseline; gap: 8px; height: 24px; padding: 0 4px; white-space: nowrap; }
+  .title, .title[data-long] { flex: 0 1 auto; min-width: 0; display: block; font-family: var(--app-font-ui); font-size: 18px; font-weight: 900; line-height: 24px; text-overflow: ellipsis; }
+  .side .skPanel { display: none; }
+  .side .skRow { display: flex; align-items: center; gap: 12px; padding: 8px 4px 0; }
+  .skRow .skRound { border-radius: 50%; }
+  .skLines { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+  /* one line: the writer's name gives way first, then the title; who made it is always there in full */
+  .maker { display: contents; }
+  .writer, .made { font-size: 14px; color: var(--app-ink2); }
+  .maker b { color: var(--app-ink); }
+  .writer { display: block; flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .made { display: block; flex: none; }
+  .made::first-letter { text-transform: lowercase; }
+  /* the last row of the card: "SAVED!" opens upwards */
+  .actions { flex-direction: row; gap: 8px; --save-burst: auto 0 calc(100% - 14px) auto; --save-burst-shift: 0; }
+  .actions .read { flex: 1 1 0; min-height: 48px; }
+  .more { flex: none; gap: 8px; }
+  .more > * { flex: none; }
+}
+
+@media (max-width: 820px) {
+  .top { flex: none; display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: 54px; padding: 0 10px 0 8px; }
+  .home { flex: none; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: 0 auto 0 -4px; border-radius: var(--app-radius); }
+  .home:focus-visible { outline: 3px solid var(--app-focus); }
+  .top .topPrevious { width: 44px; min-width: 44px; border-color: transparent; background: none; box-shadow: none; }
+  .top .signIn { width: 44px; min-width: 44px; }
+  /* the place of Sign in while we do not know who this is; a person who was signed in the last time has none */
+  .signInRoom { flex: none; width: 44px; }
+
+  .list {
+    --rows: 146px; /* 6 + 6 + 44, 6 + 24, 8 + 44, and 8 below for the shadow */
+    --w: min(100cqw - 18px, (100cqh - var(--rows)) * 2 / 3);
+    --col: min(100cqw - 10px, max(var(--w) + 8px, 480px));
+  }
+  .card { justify-content: flex-start; gap: 6px; padding: 0 5px; }
+  .pageCol { gap: 6px; }
+  .pageCol .burst, .card .ground, .switcher, .card .switcherBox { display: none; }
+  /* two sheets behind the page: there are more to turn */
+  .stack { box-sizing: border-box; width: calc(var(--w) + 8px); padding: 0 8px 6px 0; }
+  .stack::before, .stack::after { content: ""; position: absolute; box-sizing: border-box; width: var(--w); aspect-ratio: 2 / 3; border: 2px solid var(--app-line); background: var(--app-card); }
+  .stack::before { left: 8px; top: 6px; }
+  .stack::after { left: 4px; top: 3px; }
+  .surface, .stack > .sheet { position: relative; z-index: 1; }
+  .sheet { box-shadow: var(--app-glow); }
+  .pager { height: 44px; gap: 8px; padding: 0 2px; box-sizing: border-box; }
+  .pager button { width: 44px; min-width: 44px; height: 44px; }
+  .where { text-align: left; }
+  .whereLine { font-size: 14px; line-height: 20px; }
+  .swipe { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; color: var(--app-ink2); }
+  .panel { gap: 8px; }
+  .actions { padding: 0 2px; }
+  .actions .read { min-height: 44px; padding: 0 14px; font-size: 16px; }
+  .actions .read svg { width: 20px; height: 20px; }
+  .more :is(button, a) { min-height: 44px; font-size: 16px; }
+
+  .note, .end { padding: 0 20px 12px; gap: 16px; }
+  .noteTitle { font-size: 26px; }
+  .end { justify-content: flex-start; }
+  .endTitle { font-size: 32px; }
+  .endLine { font-size: 18px; line-height: 1.45; }
+  .endMore { display: none; }
+  .finBox { flex: none; height: clamp(80px, 100cqh - 390px, 250px); align-self: stretch; box-sizing: border-box; isolation: isolate; overflow: hidden; container-type: size; display: flex; align-items: center; justify-content: center; border: var(--app-border) solid var(--app-line); background: var(--app-card); box-shadow: 6px 6px 0 var(--app-shadow); }
+  .finBurst { width: 640px !important; height: 640px !important; }
+  .fin { font-size: min(104px, 44cqh) !important; }
+  .end .ground { display: none; }
+  .end .ways { align-self: stretch; flex-direction: column; }
+  .end .ways > * { min-height: 48px; }
+  .today { margin-top: 0; }
+  .todayPages { gap: 12px; }
+  .today .todayPages > * { width: 56px; }
+}
+
+/* Low and wide, a phone that was turned: the words beside the page again, or the page would be a stamp. */
+@media (min-width: 560px) and (max-width: 1000px) and (max-height: 479px) {
+  .list { --rows: 64px; --col: max(var(--w) + 8px, 250px); }
+  .card { flex-direction: row; align-items: center; justify-content: center; gap: calc(2 * var(--gap) + 56px); }
+  .switcherBox { left: calc(50% + (var(--col) - var(--beside)) / 2 + var(--gap)); }
+  .side { flex: 0 1 var(--side); min-width: 0; }
+  .names { flex-wrap: wrap; height: auto; }
+  .title, .title[data-long] { flex-basis: 100%; }
+  .swipe { display: none; }
+  .ticks[data-many] { gap: 0; }
+}
+:global(html[data-view="member"]) .signInRoom { display: none; }
+:global(html[data-view="maker"]) .signInRoom { display: none; }

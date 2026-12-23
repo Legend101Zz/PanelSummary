@@ -42,7 +42,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { errorBlock, launchChrome } from "./kit.mjs";
-import { signInAs } from "./session.mjs";
+import { fixtureBooks, signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
 const label = args.find((a) => !a.startsWith("--") && args[args.indexOf(a) - 1] !== "--only") ?? "upload";
@@ -85,9 +85,7 @@ function recordUpload(id) {
 if (REAL) {
   let ids = null;
   try {
-    const r = await fetch(`${API}/books`, { headers: { accept: "application/json" } });
-    const list = r.ok ? await r.json() : null;
-    ids = Array.isArray(list) ? list.map((b) => b?.id) : null;
+    ids = (await fixtureBooks(API))?.map((b) => b?.id) ?? null;
   } catch {
     ids = null;
   }
@@ -356,7 +354,7 @@ const STATES = [
   {
     name: "server-error",
     choose: true,
-    want: ["We can’t tell if this PDF was added", "The server answered 502. It may have been added: look at your shelf.", "Try again in a moment.", "Try again"],
+    want: ["We can’t tell if this PDF was added", "The server answered 502. Your PDF may have been added: look at your shelf.", "Try again in a moment.", "Try again"],
     alert: true,
     sim: () => ({ upload: json({}, 502), expectConsole: /Failed to load resource: the server responded with a status of 502/ }),
     make: async (page) => {

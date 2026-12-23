@@ -26,11 +26,12 @@ import {
   type Preflight,
   type ServerStatus,
 } from "@/lib/api";
-import { useComeBack, useMedia, useNow, usePoll } from "@/lib/hooks";
+import { createInOrder, useComeBack, useMedia, useNow, usePoll } from "@/lib/hooks";
 import { continuePage, readPosition } from "@/lib/position";
+import { rememberLast } from "@/lib/view";
 import { readReviewPlan } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
-import { isSiteOwner, mayUseOwnKey, useCanMake, useMe } from "@/lib/me";
+import { isSiteOwner, mayUseOwnKey, useMe, useSignedIn } from "@/lib/me";
 import { OUT_OF_INK_SAID, PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton, shelfLabel } from "@/lib/words";
 import { BottomBar, Button, Notice, PaidButton, PencilIcon, StepList, TextLink } from "@/components/ui";
 import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero";
@@ -54,10 +55,11 @@ import { bookView } from "@/components/shelf/views";
 import { BookNotFound } from "@/components/shelf/NotFoundScreen";
 import { phoneBar } from "@/components/book/phoneBar";
 import { editionReads } from "@/components/book/editionReads";
-import { EDITIONS_STALL_MS, PARTS_WAIT_MS, afterFailedLoad, bookGate, bookPageState, bookReady, partsReady, type LoadError } from "@/components/book/pageState";
+import { EDITIONS_STALL_MS, PARTS_WAIT_MS, afterFailedLoad, bookGate, bookPageState, bookReady, inLine, partsReady, type LoadError } from "@/components/book/pageState";
 import {
   actionErrorText,
   afterStop,
+  codedSentence,
   continueBody,
   continueRefusalText,
   estimateFor,
@@ -118,7 +120,7 @@ export default function BookPage() {
   const narrow = useMedia("(max-width: 820px)");
   // only the person who runs the site is told to check the server
   const hints = useOperatorHints();
-  const canMake = useCanMake();
+  const signedIn = useSignedIn();
   const [book, setBook] = useState<BookDetail | null>(null);
   const [edition, setEdition] = useState<EditionDetail | null>(null);
   const [editionsLoaded, setEditionsLoaded] = useState(false);
@@ -190,13 +192,24 @@ export default function BookPage() {
       setLoadError((before) => afterFailedLoad(before, e));
     }
   }, [bookId]);
+  // a book that this person can draw more of has a taller page: the next loading view is sized by the last one
+  const readerOnly = book ? bookView(book) !== "maker" : null;
+  useEffect(() => {
+    if (readerOnly !== null) rememberLast("book", readerOnly ? "other" : null);
+  }, [readerOnly]);
   const gone = loadError?.kind === "notfound";
-  // A 404 to anything about the book may mean that the book went (removed in another tab): the book itself is asked.
+  const me = useMe();
+  // A 404 to anything about the book may mean that the book went (removed in another tab): the book itself is asked. A 401 or 403 means that the
+  // person signed out, or may not do this any more: the app asks who is here as well, and the page turns into what they may see.
+  const refreshMe = me.refresh;
   const askIfGone = useCallback(
     (e: unknown) => {
-      if (e instanceof ApiError && e.status === 404) void loadBook();
+      if (!(e instanceof ApiError)) return;
+      const notAllowed = e.status === 401 || e.status === 403;
+      if (notAllowed) void refreshMe();
+      if (notAllowed || e.status === 404) void loadBook();
     },
-    [loadBook],
+    [loadBook, refreshMe],
   );
   const editionsNow = useCallback(
     () =>
@@ -371,7 +384,6 @@ export default function BookPage() {
     return () => window.removeEventListener("focus", on);
   }, [watchForRun, lookForRun]);
   // ---- a member's free pages (step 3b). The site owner has none of this: `member` is false, and nothing more is asked ---------------------
-  const me = useMe();
   const start = lastFreeStart(whole, scoped);
   const siteOwner = me.status === "ready" && isSiteOwner(me);
   const memberKnown = isFreeMember({ ready: me.status === "ready", siteOwner }, start, edition?.lane, provenMember);
@@ -393,14 +405,18 @@ export default function BookPage() {
   // ---- estimate (A) and scope (6A) ------------------------------------------------
   // The estimate is the maker's: nobody who may not edit the book asks for it (the server answers them 404).
   const needsPreflight = book?.status === "parsed" && book.can_edit && editionsLoaded && !edition;
+  // the whole book's estimate and the chosen part's are each asked for again (a member who comes back, a reason that may have ended)
+  const [askWhole] = useState(createInOrder);
+  const [askPart] = useState(createInOrder);
   useEffect(() => {
     if (!needsPreflight || whole !== undefined) return;
     let live = true;
-    getPreflight(bookId).then((p) => live && setWhole(p));
+    const take = askWhole();
+    getPreflight(bookId).then((p) => live && take() && setWhole(p));
     return () => {
       live = false;
     };
-  }, [needsPreflight, whole, bookId]);
+  }, [needsPreflight, whole, bookId, askWhole]);
 
   const limits = whole?.limits ?? status?.limits ?? null;
   const wholeUsage = book ? usageOf(book, null) : null;
@@ -423,7 +439,8 @@ export default function BookPage() {
     if (!needsPreflight || scope === undefined || scope === null) return;
     let live = true;
     const t = setTimeout(() => {
-      getPreflight(bookId, scope).then((p) => live && setScoped({ key: scopeKey, estimate: p }));
+      const take = askPart();
+      getPreflight(bookId, scope).then((p) => live && take() && setScoped({ key: scopeKey, estimate: p }));
     }, 250);
     return () => {
       live = false;
@@ -444,8 +461,9 @@ export default function BookPage() {
   pickNow.current = pick;
   const askStart = async () => {
     const mine = epoch.current;
+    const take = (scope ? askPart : askWhole)();
     const p = await getPreflight(bookId, scope ?? undefined);
-    if (!p || epoch.current !== mine || pickNow.current !== pick) return;
+    if (!p || epoch.current !== mine || pickNow.current !== pick || !take()) return;
     if (scope) setScoped({ key: scopeKey, estimate: p });
     else {
       setWhole(p);
@@ -463,8 +481,11 @@ export default function BookPage() {
       askFree();
       if (edition) return loadEdition(edition.id).catch(askIfGone);
       // a part is chosen: the whole book's estimate is as old, and the person may choose it next
-      const mine = epoch.current;
-      if (scope) void getPreflight(bookId).then((p) => p && epoch.current === mine && setWhole(p));
+      if (scope) {
+        const mine = epoch.current;
+        const take = askWhole();
+        void getPreflight(bookId).then((p) => p && epoch.current === mine && take() && setWhole(p));
+      }
       return askStart();
     },
     member && !!book?.can_edit && !active && (needsPreflight || !!edition),
@@ -620,10 +641,12 @@ export default function BookPage() {
     try {
       // the code of a refusal is on the error itself; the start check knows its status and its words
       let refusedWith: FreeRefusal | null = null;
+      let refusedBy: unknown = null;
       const sent = await startRun({
         ...flowFor(null),
         send: () =>
           send().catch((e: unknown) => {
+            refusedBy = e;
             if (!siteOwner) refusedWith = freeRefusal(e, kind, choiceKey, Date.now());
             throw e;
           }),
@@ -631,7 +654,7 @@ export default function BookPage() {
       if (epoch.current !== mine) return;
       let outcome: PressOutcome = sent;
       if (sent.kind === "refused") {
-        if (sent.status === 404) void loadBook();
+        askIfGone(refusedBy);
         // a 409 proves only that THIS press started nothing: read once, and draw a run that is going instead of calling the press a failure
         const settled = await settleRefusal(sent.status, before, { ...flowFor(null), list: editionsNow });
         if (epoch.current !== mine || settled.kind === "stale") return;
@@ -650,9 +673,10 @@ export default function BookPage() {
       if (after.check !== undefined) changeCheck(after.check);
       if (after.refusal) {
         const { status, reason, newerShown } = after.refusal;
-        if (kind === "generate") setRefusal(actionErrorText("generate", reason, status).replace(/^Generate did not start\.\s*/, ""));
-        else if (kind === "continue") setContinueRefusal(continueRefusalText(status, reason, !!newerShown));
-        else setActionError(actionErrorText(kind, reason, status, page));
+        const said = codedSentence(reason, refusedBy);
+        if (kind === "generate") setRefusal(said ?? actionErrorText("generate", reason, status).replace(/^Generate did not start\.\s*/, ""));
+        else if (kind === "continue") setContinueRefusal(said !== null && !newerShown ? said : continueRefusalText(status, reason, !!newerShown));
+        else setActionError(said ?? actionErrorText(kind, reason, status, page));
       }
       // no answer: look at once, then at the page's own pace (usePoll above)
       if (after.check?.phase === "looking") void lookNow();
@@ -699,7 +723,7 @@ export default function BookPage() {
     return (
       <main id="main" className={styles.main}>
         <div>
-          <TextLink href="/" kind="back">{shelfLabel(canMake)}</TextLink>
+          <TextLink href="/shelf" kind="back">{shelfLabel(signedIn)}</TextLink>
         </div>
         <div className={styles.loadError}>
           <Notice tone="needs" role="alert" title="The book could not be loaded.">
@@ -721,8 +745,11 @@ export default function BookPage() {
   // Only the maker has the making controls. A reader gets the reader's page, and a person who may edit but not make (the site
   // owner on a member's book) that page plus Keep private.
   const kind = bookView(book);
-  const removeBook = <RemoveBook book={book} editionId={edition?.id} onOpen={setRemoving} reload={loadBook} />;
-  const keepPrivate = <KeepPrivate book={book} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} onGone={loadBook} />;
+  const pagesAtWork = edition?.lane === "free" && edition.status === "drawing" && !inLine(edition);
+  const removeBook = <RemoveBook book={book} editionId={edition?.id} pagesAtWork={pagesAtWork} onOpen={setRemoving} reload={loadBook} />;
+  // the book is not read again when page 1 of the run on this page is drawn, but from then on others see it
+  const undrawn = !!book.undrawn && !edition?.pages.some((p) => p.page_number === 1 && p.status === "accepted");
+  const keepPrivate = <KeepPrivate book={{ ...book, undrawn }} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} onGone={loadBook} />;
   if (kind !== "maker") {
     // a run that waits or is being drawn may be stopped by its maker and by the site owner
     const waits = book.can_edit ? { onStop: stop, stopping, stopError: stopErrorFor(stopError, edition) } : {};
@@ -952,8 +979,8 @@ export default function BookPage() {
       <StatusRegions run={liveLine} note={saidByCheck(checkNote, refusalOnScreen)} />
       <BookHero book={book} edition={edition} state={pageState} coverSvg={coverSvg} madeBy={heroMadeBy(book)}>
         {body}
-        {/* Keep private sits where the frames put it: under Generate (before, choose: EstimateCard) and right after the read button, before the run summary (finished: RunPanel). Partial has it last, after the retry estimate. Not while drawing, in the plan review, stopped or failed. */}
-        {pageState === "partial" ? keepPrivate : null}
+        {/* Keep private sits where the frames put it: under Generate (before, choose: EstimateCard) and right after the read button, before the run summary (finished: RunPanel). In every other state it is last, after all that the state shows (partial: the retry estimate), so that no button makes way for it. */}
+        {showEstimate || pageState === "finished" ? null : keepPrivate}
         {edition && !awaiting && parts && showParts(parts.parts) ? <PartsList bookId={bookId} parts={parts} /> : null}
         {showContinue && parts ? (
           <ContinueNext bookId={bookId} parts={parts} pending={continuing} refusal={shownContinueRefusal} held={held} note={noteFor("continue")} narrow={narrow} onContinue={continueWith} free={goView ? { ...goView, refused, shown: runState !== "finished" || goView.said ? goBlock : null, onStart: heardStart } : null} />

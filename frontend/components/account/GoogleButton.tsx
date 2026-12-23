@@ -6,9 +6,9 @@ import styles from "./GoogleButton.module.css";
  * Roboto Medium, a white (night: #131314) fill with a 1 px outline. It is a link to the server's start address, not a script:
  * the server sends the browser on to Google.
  */
-export function GoogleButton({ href }: { href: string }) {
+export function GoogleButton({ href, onClick }: { href: string; onClick?: () => void }) {
   return (
-    <a className={styles.gbtn} href={href}>
+    <a className={styles.gbtn} href={href} onClick={onClick}>
       {/* The G mark, unchanged from the design notes (components.md section 15). */}
       <svg aria-hidden="true" width="20" height="20" viewBox="0 0 48 48" style={{ flex: "none" }}>
         <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />

@@ -39,7 +39,7 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-import { signInAs } from "./session.mjs";
+import { fixtureBooks, signInAs } from "./session.mjs";
 import { errorBlock, shelfChecks, launchChrome } from "./kit.mjs";
 
 // ids of the fixture (seed-fixture.ts): not secrets, stable across reseeds
@@ -91,11 +91,11 @@ const attempts = [];
 const books = new Map();
 let apiOk = false;
 try {
-  const r = await fetch(`${API}/books`);
-  if (r.ok) {
+  const list = await fixtureBooks(API);
+  if (list) {
     apiOk = true;
-    for (const b of await r.json()) books.set(b.id, b);
-  } else fail(`GET ${API}/books answered ${r.status}: the kind of each book is unknown, so the hook checks cannot run`);
+    for (const b of list) books.set(b.id, b);
+  } else fail(`GET ${API}/books did not give a list: the kind of each book is unknown, so the hook checks cannot run`);
 } catch (e) {
   fail(`the API is not reachable at ${API} (${String(e).slice(0, 80)}): the kind of each book is unknown, so the hook checks cannot run`);
 }
@@ -328,7 +328,7 @@ for (const theme of ["light", "dark"]) {
     await screen(page, {
       ...common,
       slug: "shelf",
-      path: "/",
+      path: "/shelf",
       ready: "[data-vol]",
       checks: async (p) => {
         const problems = await shelfChecks(p, `shelf ${tag}`);
@@ -465,7 +465,7 @@ async function focusUnderBars(slug, path) {
   await ctx.close();
 }
 
-await focusUnderBars("shelf", "/");
+await focusUnderBars("shelf", "/shelf");
 for (const id of bookIds) await focusUnderBars(`book-${id.slice(0, 8)}`, `/books/${id}`);
 
 await browser.close();

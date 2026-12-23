@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -22,8 +23,10 @@ describe("SampleCard", () => {
     expect(html).not.toContain("<button");
   });
 
-  it("with no public copy there is no sample card at all, and none while the preview is unknown", () => {
-    expect(render(sample("none"))).toBe("");
-    expect(render(sample("post", null, false))).toBe("");
+  it("with no public copy, and while the preview is unknown, there is only its room: what is around it does not move when it comes", () => {
+    for (const s of [sample("none"), sample("post", null, false)]) expect(render(s)).toMatch(/^<div aria-hidden="true" class="[^"]*sample[^"]*" data-reserve="sample"><\/div>$/);
+    const css = readFileSync(new URL("./shelf.module.css", import.meta.url), "utf8");
+    // the height of its button (Button, size sm)
+    expect(css).toMatch(/\.sample \{[^}]*min-height: 44px/);
   });
 });

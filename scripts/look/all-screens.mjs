@@ -110,9 +110,9 @@ for (const theme of ["light", "dark"]) {
     const page = await ctx.newPage();
     page.on("pageerror", (e) => problems.push(`${tag}: page error ${errorText(e)}`));
 
-    await shot(page, "shelf", tag, "/", { ready: "[data-vol]" });
+    await shot(page, "shelf", tag, "/shelf", { ready: "[data-vol]" });
     // a click that only opens the dialog (no request); never any button inside it
-    await shot(page, "shelf-picked", tag, "/", {
+    await shot(page, "shelf-picked", tag, "/shelf", {
       ready: "[data-vol]",
       full: false,
       prep: async (p) => {

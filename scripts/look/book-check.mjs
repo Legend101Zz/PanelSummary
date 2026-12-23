@@ -107,7 +107,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-import { signInAs } from "./session.mjs";
+import { fixtureBooks, signInAs } from "./session.mjs";
 import { errorBlock, seedFixture, launchChrome, untilClosed } from "./kit.mjs";
 import { seedTargetProblem } from "./lib.mjs";
 
@@ -200,9 +200,7 @@ const FIXTURE_IDS = new Set([PRINCE, CIVIL, UNREADABLE, READING]);
 async function assertFixture() {
   let ids = null;
   try {
-    const r = await fetch(`${API}/books`, { headers: { accept: "application/json" } });
-    const list = r.ok ? await r.json() : null;
-    ids = Array.isArray(list) ? list.map((b) => b?.id) : null;
+    ids = (await fixtureBooks(API))?.map((b) => b?.id) ?? null;
   } catch {
     ids = null;
   }

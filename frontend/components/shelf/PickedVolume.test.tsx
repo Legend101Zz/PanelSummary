@@ -122,6 +122,15 @@ describe("PickedVolume", () => {
     expect(html).toContain(">?!<");
   });
 
+  it("the phone sheet gives a shadow to the buttons that have an edge, and none to Remove from my shelf", () => {
+    const css = readFileSync(new URL("./pickup.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/\.actions > \.plain \{ box-shadow: none; \}/);
+    expect(css.indexOf(".actions > .plain")).toBeGreaterThan(css.indexOf(".actions > .act { width: 100%"));
+    const button = render({ ...BOOKS.finished, saved: true, mine: false }).match(/<button[^>]*>(?:(?!<\/button>).)*Remove from my shelf/)?.[0] ?? "";
+    expect(button).toMatch(/class="[^"]*plain/);
+    expect(render(BOOKS.finished)).not.toMatch(/class="[^"]*plain/);
+  });
+
   it("nothing in the dialog is orange but the primary button (the cover takes the spine colour)", () => {
     const css = readFileSync(new URL("./pickup.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     expect(css).not.toMatch(/--app-action|F26B1D/i);
@@ -294,8 +303,13 @@ describe("Keep private on the picked-up volume", () => {
     expect(actions).not.toContain('role="switch"');
   });
 
-  it("is not offered while drawing, when stopped, when unreadable, or when not drawn", () => {
-    for (const key of ["drawing", "stopped", "unreadable", "notDrawn"]) expect(render(BOOKS[key])).not.toContain("Keep private");
+  it("is offered to the maker in every other state too, under the actions, and to no reader", () => {
+    for (const key of ["drawing", "stopped", "unreadable", "notDrawn"]) {
+      const html = unescape(render(BOOKS[key]));
+      expect(keepLine(html), key).toBe("Public, anyone can find it on this site and read it");
+      expect(html.indexOf("data-actions"), key).toBeLessThan(html.indexOf("data-keep-private"));
+      expect(render(asReader(BOOKS[key])), key).not.toContain("Keep private");
+    }
   });
 });
 

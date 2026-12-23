@@ -34,6 +34,20 @@ describe("FirstRun: the orange making control is the maker's", () => {
   });
 });
 
+describe("FirstRun: the second row", () => {
+  const row = createElement("p", null, "SECOND ROW");
+  const html = renderToStaticMarkup(createElement(FirstRun, { status: null, onRefresh: () => undefined, canMake: true, saved: row }));
+  it("stands under the first on the one stand, with the one lamp", () => {
+    expect(html.match(/data-stand=/g)).toHaveLength(1);
+    expect(html.match(/data-lamp=""/g)).toHaveLength(1);
+    expect(html.indexOf('id="shelf-made"')).toBeLessThan(html.indexOf("SECOND ROW"));
+    expect(html.indexOf("SECOND ROW")).toBeLessThan(html.indexOf("data-lamp"));
+  });
+  it("is left out where nobody says whose shelf it is", () => {
+    expect(render(false)).not.toContain("Saved from the feed");
+  });
+});
+
 describe("FirstRun: a member who may make is not the site owner", () => {
   const FULL = {
     api: "ok", version: "0.4", runner: { running: true, last_seen: null }, worker: { reachable: true, key_set: false, replay: false },

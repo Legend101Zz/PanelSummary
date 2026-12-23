@@ -9,8 +9,8 @@
 //   --out    where each check's output goes, as <out>/<name>.txt (default: a new folder in the temp dir); pictures go under <out>/pictures/
 //
 // What may run together. Every check below is a command line of its own (the commands the gate was run with). A check that only READS the
-// fixture database, in the same seed state, runs beside others up to --jobs. A check that reseeds, lets a write through (`upload-send`), reads the page frame by frame (`slide-choose`: lost frames fail it falsely)
-// or opens the file chooser (`upload`: beside others the chooser did not open), runs alone: nothing else runs while it does. The run seeds the state a check needs before it starts, never while another check runs.
+// fixture database, in the same seed state, runs beside others up to --jobs. A check that reseeds, lets a write through (`upload-send`), reads the page frame by frame (`slide-choose`: lost frames fail it falsely),
+// measures swipes (`feed`) or opens the file chooser (`upload`: beside others the chooser did not open), runs alone: nothing else runs while it does. The run seeds the state a check needs before it starts, never while another check runs.
 // Each check has a time limit; one that is still running then is killed and is a FAIL. Each check's output is read for its result line: a
 // check that printed none, or ran zero checks, or exited with another code than 0 is a FAIL. A check that fails while others were running is
 // run once more alone: the summary line says both results, the summary lists such reruns, and it counts as a FAIL only if it fails alone too.
@@ -20,8 +20,8 @@
 // The run always ends on the plain `done` seed (also on a signal; a check that is stopped is asked to end first, so no seed is left running, and
 // the database is on `done` only when the check that left it there passed), and its last line is `RUN-SET END pass` or `RUN-SET END fail`; the exit
 // code is 1 on any FAIL. Safety: this script opens no page itself; every check keeps its own rule that aborts requests that write, and the
-// exceptions are the ones README.md lists ("The safety rule"; `upload-send` is the one that lets the upload through, and runs only when
-// named). The second stack: set LOOK_URL, LOOK_API and SEED_MONGODB_URL (README.md).
+// exceptions are the ones README.md lists ("The safety rule"; `upload-send` and `journey` are the ones that let writes through, and run only
+// when named). The second stack: set LOOK_URL, LOOK_API and SEED_MONGODB_URL (README.md).
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,8 +36,8 @@ const C = "fa51abc2f62e287bf07874c3"; // Civil Disobedience
 const READING = "bdb96b664a9ad530bf66e4fb";
 const MIN = 60_000; // milliseconds
 
-/** The seeds a check can need: the plain `done` state, and `done` with the two visitor books. */
-const SEEDS = { done: ["--state", "done"], visitor: ["--state", "done", "--with-visitor-books"] };
+/** The seeds a check can need: the plain `done` state, `done` with something saved from the feed, and that with the two visitor books. */
+const SEEDS = { done: ["--state", "done"], saves: ["--state", "done", "--with-saves"], visitor: ["--state", "done", "--with-visitor-books", "--with-saves"] };
 
 /**
  * Every check, in the order they run. { name, args (after `node scripts/look/`; "{out}" is this check's picture folder), seed, exclusive, limit,
@@ -77,6 +77,8 @@ export const CHECKS = [
   // reads the page frame by frame: frames lost on a busy machine fail it falsely, so nothing runs beside it (it reseeds nothing)
   { name: "slide-choose", args: ["book-check.mjs", "slide-choose", C, "--expect", "choose", "--choose", "--slide"], seed: "done", exclusive: true, limit: 15 * MIN },
   { name: "pickup", args: ["pickup-check.mjs", "pickup", `${H},${C}`], seed: "done", exclusive: false, limit: 15 * MIN },
+  // the volume a member saved from the feed, on the shelf's second row
+  { name: "pickup-saved", args: ["pickup-check.mjs", "pickup-saved", H, "--as", "member", "--saved"], seed: "saves", exclusive: false, limit: 15 * MIN },
   // runs alone: beside other checks its Enter on "Choose a PDF" did not open the file chooser (both PR B full runs), and it passed alone each time
   { name: "upload", args: ["upload-check.mjs", "upload"], seed: "done", exclusive: true, limit: 15 * MIN },
   { name: "reader", args: ["reader-check.mjs", "reader", H], seed: "done", exclusive: false, limit: 15 * MIN },
@@ -87,9 +89,13 @@ export const CHECKS = [
   { name: "errors", args: ["errors-check.mjs", "errors"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "visitor", args: ["visitor-check.mjs", "--out", "{out}"], seed: "visitor", exclusive: false, limit: 20 * MIN },
   // the shelf in Chrome (WebKit is run by hand: it needs the browser download, see README.md)
-  { name: "shelf", args: ["shelf-check.mjs", "--require-lamp", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
+  { name: "shelf", args: ["shelf-check.mjs", "--require-lamp", "--out", "{out}"], seed: "saves", exclusive: false, limit: 40 * MIN },
+  // runs alone: it measures swipes and motion
+  { name: "feed", args: ["feed-check.mjs", "--out", "{out}"], seed: "done", exclusive: true, limit: 20 * MIN },
   // fakes every API answer in the browser: it needs only the web server, no database state (seed "none": nothing is seeded for it)
   { name: "press", args: ["press-check.mjs", "--out", "{out}"], seed: "none", exclusive: false, limit: 15 * MIN },
+  // a new member's whole way with the replay worker: it lets that way's writes through and needs a stack with MAKING=open (README.md)
+  { name: "journey", args: ["journey-check.mjs", "--out", "{out}"], seed: "own", exclusive: true, writes: true, leaves: "done", limit: 60 * MIN, optional: true },
   { name: "upload-send", args: ["upload-check.mjs", "upload-send", "--upload"], seed: "done", exclusive: true, writes: true, limit: 20 * MIN, optional: true },
 ];
 
@@ -185,7 +191,7 @@ let signalCode = 0;
 
 async function seedState(state) {
   touched = true;
-  const label = state === "done" ? "done" : "done --with-visitor-books";
+  const label = SEEDS[state].slice(1).join(" ");
   const seconds = await seedFixture(ROOT, SEEDS[state], { label });
   seedNow = state;
   note(`seeded ${label} (${Math.round(seconds)} s)`);

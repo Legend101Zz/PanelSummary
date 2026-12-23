@@ -29,7 +29,8 @@
 // Per screen: no sideways scroll, targets of 44 px, texts of 16 px (sentences) and 14 px (labels), at most one orange control in the page.
 //
 // Every request that is not a GET or a HEAD is answered by the script in the browser, or aborted; one that no case expects fails the run.
-// Nothing reaches the server, so no book, account or setting changes, and nothing that draws is pressed.
+// Reads go to the server, and the script changes some of their answers. No write reaches it (but for the sample sign-in, a session of the
+// fixture's own people), so no book, account or setting changes, and nothing is drawn.
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -58,9 +59,8 @@ const W = {
   deleteButton: "Delete account…",
   deleteTitle: "Delete your account?",
   deleteConfirm: "Delete my account",
-  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.",
+  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted. If you are asked to choose a handle, it was deleted, and this is a new account.",
   deleted: "Your account was deleted.",
-  saveFailed: "Saving did not work. Try again.",
   saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
   public: "Public, anyone can find it on this site and read it",
   privateOwner: "Private, only you see it",
@@ -69,15 +69,15 @@ const W = {
   removeFailed: "Removing did not work. Try again.",
   notHere: "This manga is not here.",
   bookRemoved: "This book was removed.",
-  mayBeThere: "It may have been added: look at your shelf.",
+  mayBeThere: "Your PDF may have been added: look at your shelf.",
   signInFirst: "Sign in first.",
   noRoom: "PanelSummary has no room for new books right now. Try again later.",
   stillOpen: "Your other PDF is still being added. Try again when that is done.",
   dayLimit: "You can add 5 books a day. Try again tomorrow.",
   ownerMakes: "Making manga is only open to the site owner right now.",
-  signInOpen: ["Sign in to make your own manga", "Sign in to keep your own shelf and make your own manga. You get 10 free manga pages."],
+  signInOpen: ["Sign in to make your own manga", "Sign in to save manga to your shelf and make your own. You get 10 free manga pages."],
   sent: "Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.",
-  newPublic: 'New manga are public: anyone can find them on this site. "Keep private" changes that.',
+  newPublic: 'New manga are public: once the first page is drawn, anyone can find them on this site. "Keep private" changes that.',
   signInToMake: "Sign in to make your own manga.",
   unsure: "We could not confirm that the drawing resumed. Open the book to see.",
   kept: "If you remove a book after MiniMax has made reading notes from it, we keep it without your account on it. Nobody can open it on the site.",
@@ -230,19 +230,30 @@ const cases = {
       const dlg = await typeAndPress(page);
       answers["GET /auth/me"] = guestMe;
       await dlg.getByRole("button", { name: W.deleteConfirm }).click();
-      await page.waitForURL(`${WEB}/`, { timeout: 15000 });
+      await page.waitForURL(`${WEB}/shelf`, { timeout: 15000 });
       await page.waitForSelector("[data-vol]", { timeout: 20000 });
       await page.waitForTimeout(700);
-      const notice = page.locator("#app-content > [role=status]");
+      // the first one: the shelf has a status line of its own
+      const notice = page.locator("#app-content > [role=status]").first();
       check((await text(notice)) === W.deleted, t(`after a deletion the shelf says: ${W.deleted} (is ${JSON.stringify(await text(notice))})`));
-      check(page.url() === `${WEB}/`, t("the address says nothing about it"));
+      check(page.url() === `${WEB}/shelf`, t("the address says nothing about it"));
       await look(page, t("the shelf after a deletion"), `deleted-${w}-${theme}`, "#app-content");
       await page.reload();
       await page.waitForSelector("[data-vol]", { timeout: 20000 });
       await page.waitForTimeout(700);
       check((await text(notice)) === "", t("loaded again, it does not say it a second time"));
-      // the page still goes back and forth after it
-      await page.locator("[data-vol]").first().waitFor();
+      // the page still goes back and forth after it, and neither way says it again
+      await page.locator('a[href="/settings"]:visible').first().click();
+      await page.waitForURL(`${WEB}/settings`, { timeout: 15000 });
+      await page.goBack();
+      await page.waitForURL(`${WEB}/shelf`, { timeout: 15000 });
+      await page.waitForSelector("[data-vol]", { timeout: 20000 });
+      await page.waitForTimeout(700);
+      check((await text(notice)) === "" && (await page.locator("[data-vol]").count()) > 0, t("Settings and Back: the shelf, and it is not said again"));
+      await page.goForward();
+      await page.waitForURL(`${WEB}/settings`, { timeout: 15000 });
+      await page.waitForTimeout(700);
+      check((await page.locator('#account a[href*="/auth/google/start"]').count()) === 1, t("and Forward: Settings, as a guest"));
       check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
       await ctx.close();
     }
@@ -276,12 +287,13 @@ const cases = {
     // public again, a 504, and the book says it is still private
     answers[post] = [504, { detail: "" }];
     await press();
-    check((await state()) === `true ${W.saveFailed}`, t(`a 504 and the book is still private: ${W.saveFailed} (${await state()})`));
-    check((await height()) === before, t(`nothing moved (${before} to ${await height()})`));
+    // (a slow server can still save after the page looked, so it does not say that saving did not work)
+    check((await state()) === `true ${W.saveUnclear}`, t(`a 504 and the book is still private: ${W.saveUnclear} (${await state()})`));
     // public again and it worked after all: a book that is public never stands under a switch that says private
     delete answers[get];
     await press();
     check((await state()) === `false ${W.public}`, t(`a 504 and the book is public: the switch says so (${await state()})`));
+    check((await height()) === before, t(`and everything is where it was (${before} to ${await height()})`));
     // the second look fails too
     answers[post] = lost;
     answers[get] = lost;
@@ -314,7 +326,7 @@ const cases = {
       check((await sw.isChecked()) === was && (await box.getByRole("alert").count()) === 0, t("New manga are public: back again, the answer lost, and saved"));
       await sw.click({ force: true });
       await page.waitForTimeout(900);
-      check((await sw.isChecked()) === was && (await text(box.getByRole("alert"))) === W.saveFailed, t(`New manga are public: the server still has the old choice: ${W.saveFailed}`));
+      check((await sw.isChecked()) === was && (await text(box.getByRole("alert"))) === W.saveUnclear, t(`New manga are public: the server still has the old choice: ${W.saveUnclear}`));
       answers["GET /auth/me"] = lost;
       await sw.click({ force: true });
       await page.waitForTimeout(900);
@@ -331,7 +343,7 @@ const cases = {
     const [w, h, theme] = view;
     const t = (what) => `account ${w}x${h} ${theme}: ${what}`;
     const answers = { "POST /auth/me": [504, { detail: "" }] };
-    const { ctx, page, errors } = await open("member", view, answers);
+    const { ctx, page, count, errors } = await open("member", view, answers);
     await go(page, "/settings", "#account");
     const acc = page.locator("#account");
     const name = acc.getByLabel("Display name", { exact: true });
@@ -340,11 +352,13 @@ const cases = {
     await name.fill("Sample Reader Two");
     await page.keyboard.press("Enter");
     await page.waitForTimeout(900);
+    check(count("POST /auth/me") === 1, t(`the name was sent once (${count("POST /auth/me")})`));
     check((await acc.getByRole("alert").count()) === 0 && (await name.inputValue()) === "Sample Reader Two", t("the name was saved although its answer was a 504: no alert"));
     answers["GET /auth/me"] = lost;
     await handle.fill("sample_two");
     await page.keyboard.press("Enter");
     await page.waitForTimeout(900);
+    check(count("POST /auth/me") === 2, t(`and so was the handle (${count("POST /auth/me")} in all)`));
     check((await text(acc.getByRole("alert"))) === W.saveUnclear && (await handle.inputValue()) === "sample_two", t(`the handle, and the second look fails too: ${W.saveUnclear}`));
     await look(page, t("the handle, not known"), `handle-unclear-${w}-${theme}`, "#account");
     check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
@@ -526,20 +540,20 @@ const cases = {
     const [w, h, theme] = view;
     const t = (what) => `offline ${w}x${h} ${theme}: ${what}`;
     for (const [path, name, there] of [
-      ["/", "shelf", "[data-vol]"],
+      ["/shelf", "shelf", "[data-plate-row]"],
       ["/settings", "settings", "#account input"],
     ]) {
       const answers = { "GET /auth/me": lost };
       const { ctx, page, errors } = await open("member", view, answers);
       await go(page, path);
       await page.waitForTimeout(800);
-      const scope = path === "/" ? "main" : "#account";
+      const scope = path === "/shelf" ? "main" : "#account";
       const said = (await text(page.locator(scope))) ?? "";
       check(/Can't reach/.test(said), t(`${path}: the offline line is there (${JSON.stringify(said.slice(0, 120))})`));
       const again = page.locator(scope).getByRole("button", { name: "Try again" });
       check((await again.count()) === 1, t(`${path}: one Try again`));
       check((await page.locator("main[aria-busy=true]").count()) === 0, t(`${path}: it does not go on loading for ever`));
-      if (path !== "/") await page.locator(scope).scrollIntoViewIfNeeded();
+      if (path !== "/shelf") await page.locator(scope).scrollIntoViewIfNeeded();
       await look(page, t(path), `offline-${name}-${w}-${theme}`);
       if ((await again.count()) === 1) {
         // it answers again: one press is enough
@@ -665,7 +679,7 @@ const cases = {
 
     // ---- a guest: Make your own manga, and what the sign-in dialog says
     const openToAll = { "GET /auth/me": (b) => ({ ...guestMe(b), making: "open", signup: "open", google: true }) };
-    await visit("guest", "/", openToAll, "guest-shelf", {
+    await visit("guest", "/shelf", openToAll, "guest-shelf", {
       then: async ({ page }) => {
         const make = page.locator(phone ? 'nav[aria-label="Tabs"] a[href="/upload"]' : 'aside a[href="/upload"]');
         check((await make.count()) === 1 && (await make.isVisible()), t(`a guest has "Make your own manga" (${phone ? "tab bar" : "rail"})`));
@@ -675,17 +689,17 @@ const cases = {
         await page.waitForTimeout(500);
         const words = (await text(dlg)) ?? "";
         check(new URL(page.url()).pathname === "/upload" && W.signInOpen.every((x) => words.includes(x)), t(`the dialog says ${JSON.stringify(W.signInOpen)} (${JSON.stringify(words)})`));
-        check(!/\b(save|share)\b/i.test(words), t("the dialog names neither Save nor Share"));
+        check(!/\bshare\b/i.test(words), t("the dialog does not name Share: there is none yet"));
         const href = (await dlg.locator('a[href*="/auth/google/start"]').getAttribute("href")) ?? "";
         check(new URL(href).searchParams.get("next") === "/upload", t(`Google comes back to /upload (${href.replace(API, "")})`));
         await look(page, t("guest-sign-in"), `making-guest-sign-in-${w}-${theme}`, "[role=dialog]");
       },
     });
     // while making is closed (the fixture's own answer) the guest has no Make, and the two tabs stand where they stood while we asked
-    await visit("guest", "/", {}, null, {
+    await visit("guest", "/shelf", {}, null, {
       then: async ({ page }) => {
         check((await page.locator('a[href="/upload"]').count()) === 0, t("making is closed: no Make for a guest"));
-        if (phone) check((await page.locator('nav[aria-label="Tabs"] > *').evaluateAll((e) => e.filter((x) => x.getClientRects().length).length)) === 3, t("making is closed: the tab bar keeps its three columns"));
+        if (phone) check((await page.locator('nav[aria-label="Tabs"] > *').evaluateAll((e) => e.filter((x) => x.getClientRects().length).length)) === 4, t("making is closed: the tab bar keeps its four columns (the Feed, the shelf, Make's room and You)"));
       },
     });
 
@@ -751,7 +765,7 @@ const cases = {
         const res = await route.fetch();
         return route.fulfill({ response: res, json: memberMe(6)(await res.json()) }).catch(() => undefined);
       });
-      await go(o.page, "/", "main");
+      await go(o.page, "/shelf", "main");
       await o.page.locator('nav[aria-label="Tabs"] a[href="/settings"]').click();
       await o.page.waitForSelector("#model [data-reserve=meter]", { state: "attached", timeout: 15000 }).catch(() => undefined);
       await o.page.waitForTimeout(500);
@@ -776,7 +790,7 @@ const cases = {
       ["in-line-no-place", lost, "In line.", "In line."],
     ]) {
       const answers = { "GET /auth/me": memberMe(6), "GET /books": shelfWith(inShelf("queued", { page_total: 0, pages_accepted: 0 })), [`GET /editions/${EDITION}`]: detail };
-      await visit("owner", "/", answers, `shelf-${name}`, {
+      await visit("owner", "/shelf", answers, `shelf-${name}`, {
         ready: spine,
         then: async ({ page }, said) => {
           check(/My shelf/.test(said) && (await page.locator('main a[href="/upload"]').count()) >= 1, t(`${name}: My shelf, with Add a book`));
@@ -798,7 +812,7 @@ const cases = {
       const answers = { "GET /auth/me": memberMe(name === "ran-out" ? 0 : 6), "GET /books": shelfWith(inShelf("failed", { provider_stop: { code: stop }, go_on })) };
       const resume = `POST /editions/${EDITION}/resume`;
       answers[resume] = [409, { detail: { code: "FREE_PAGES_OUT", message: "You used your 10 free pages.", resets_at: null } }];
-      await visit("owner", "/", answers, null, {
+      await visit("owner", "/shelf", answers, null, {
         ready: spine,
         then: async (o) => {
           const { page } = o;
@@ -828,7 +842,7 @@ const cases = {
     ]) {
       const stopped = shelfWith(inShelf("failed", { provider_stop: { code: "FREE_NOT_WORKING" }, go_on: yes }));
       const answers = { "GET /auth/me": memberMe(6), "GET /books": stopped, [`POST /editions/${EDITION}/resume`]: answer };
-      await visit("owner", "/", answers, null, {
+      await visit("owner", "/shelf", answers, null, {
         ready: spine,
         then: async (o) => {
           const dlg = await pickUp(o.page);
@@ -917,11 +931,11 @@ const cases = {
     }
 
     // ---- making is closed (the fixture's own answer): what a member with no books reads
-    for (const [path, name] of [["/", "closed-shelf"], ["/upload", "closed-upload"], ["/welcome", "closed-landing"]]) {
-      const said = await visit("member", path, path === "/" ? { "GET /books": (list) => list.filter((b) => !b.mine) } : {}, name);
+    for (const [path, name] of [["/shelf", "closed-shelf"], ["/upload", "closed-upload"], ["/welcome", "closed-landing"]]) {
+      const said = await visit("member", path, {}, name);
       check(said.includes(W.closed) && !/opens soon/.test(said) && !/free (manga )?pages?/.test(said), t(`${name}: ${JSON.stringify(W.closed)}`));
       if (path === "/upload") check(said.includes("Until it opens, read the public manga."), t(`${name}: what there is until it opens`));
-      if (path === "/") continue;
+      if (path === "/shelf") continue;
       // a guest reads the same there, and is not asked to sign in for what they could not do then
       const guest = await visit("guest", path, {}, `${name}-guest`, {
         then: async ({ page }) => check((await page.getByRole("dialog").count()) === 0 && (await page.locator("main").getByRole("button", { name: "Sign in" }).count()) === 0, t(`${name}, a guest: no sign-in dialog and no Sign in in the page`)),

@@ -74,8 +74,8 @@ def _api_env(**env: str) -> dict[str, list[str]]:
 
 
 @needs_zsh
-@pytest.mark.parametrize("given, passed", [({}, "owner"), ({"MAKING": ""}, "owner"), ({"MAKING": "open"}, "open")])
-def test_making_goes_to_the_api_and_the_runner_and_is_owner_unless_asked(given, passed):
+@pytest.mark.parametrize("given, passed", [({}, "open"), ({"MAKING": ""}, "open"), ({"MAKING": "owner"}, "owner")])
+def test_making_goes_to_the_api_and_the_runner_and_is_open_unless_asked(given, passed):
     lists = _api_env(**given)
     assert f"MAKING={passed}" in lists["both"]  # the runner is started with these, and the API too
     assert not any(value.startswith("MAKING=") for value in lists["api"])

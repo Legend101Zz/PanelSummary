@@ -182,7 +182,7 @@ export function FreeReason({ block, view, drawn = 0 }: { block: FreeBlock; view:
       {w.more.length > 0 ? <p>{w.more.join(" ")}</p> : null}
       {w.soft.length > 0 ? <p className={styles.softer}>{w.soft.join(" ")}</p> : null}
       {block.code === "ONE_RUN" ? (
-        <TextLink href="/" className={styles.link}>
+        <TextLink href="/shelf" className={styles.link}>
           {SEE_MY_SHELF}
         </TextLink>
       ) : null}
@@ -208,7 +208,7 @@ export function OutOfInk({ block, view, narrow, drawn = 0, ownKey }: { block: Fr
       {drawn > 0 ? <p className={styles.softer}>{pagesStay(drawn, true)}</p> : null}
       {block.code === "FREE_PAGES_OUT" && view.state ? <TickMeter left={view.state.left} limit={view.state.limit} /> : null}
       {drawn > 0 ? null : (
-        <TextLink href="/" className={styles.link}>
+        <TextLink href="/shelf" className={styles.link}>
           {SEE_MY_SHELF}
         </TextLink>
       )}

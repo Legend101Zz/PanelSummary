@@ -40,7 +40,7 @@ from app.documents import (
 )
 from app.feed import enter_feed
 from app.free_pages import not_now
-from app.jobs.free_run import FreeRun, Ticket, Tickets, settle_run
+from app.jobs.free_run import FreeRun, Ticket, Tickets, settle_run, words_of
 from app.jobs.own_key_run import OWN_KEY_STOPS, PAGES_AT_ONCE, UNUSABLE, OwnKeyRun
 from app.jobs.runner import BookGone, JobCancelled, JobContext, ProviderStop, taken_by_another
 from app.scope import resolve_scope, scope_of
@@ -595,7 +595,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     # 1. Book understanding (whole text, one MiniMax session).
     await _set_edition(edition, status="understanding", error=None)
     book_payload = _book_payload(book, source, edition.scope)
-    ctx.free = await FreeRun.of(job, book_payload["units"], edition.continues_edition_id)
+    ctx.free = await FreeRun.of(job, words_of(source, edition.scope), edition.continues_edition_id)
     ctx.own = await OwnKeyRun.of(job, edition, book_payload["units"], len(book_payload["sections"]))
     if ctx.own is not None:  # one model draws all three stages, whatever the edition began with
         policy = policy | ctx.own.pair.policy

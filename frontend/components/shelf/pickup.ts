@@ -5,8 +5,8 @@
 import { actionErrorText, resumeRefusedText } from "@/components/book/bookLogic";
 import { classifyFailure } from "@/components/book/startCheck";
 import { blockEnds, dayOver, freeRefusal, goOnBlock, type FreeBlock } from "@/components/book/freeLogic";
-import { FREE_DAY_ENDED, FREE_NOT_WORKING, IN_LINE, RESUME_UNSURE, VISITOR, failedReason, freeBlockWords, queueLine, ranOutAfter, readButton, stageLine, withNextStep } from "@/lib/words";
-import { finishedShort, gettingReady, spineColour, spineState, waitsInLine, type ShelfBook, type SpineColour } from "./spine";
+import { FREE_DAY_ENDED, FREE_NOT_WORKING, IN_LINE, RESUME_UNSURE, SAVED_ROW, VISITOR, failedReason, freeBlockWords, queueLine, ranOutAfter, plural, readButton, stageLine, withNextStep } from "@/lib/words";
+import { finishedShort, gettingReady, pageOneWanted, spineColour, spineState, waitsInLine, type ShelfBook, type SpineColour } from "./spine";
 import { bookView } from "./views";
 
 export interface PickupTimings {
@@ -159,12 +159,12 @@ export function readHref(book: ShelfBook, page: number): string {
 
 export interface VolumeAction {
   label: string;
-  /** One primary per volume: the orange button. */
-  kind: "primary" | "secondary";
+  /** One primary per volume: the orange button. "quiet": what nobody came for. */
+  kind: "primary" | "secondary" | "quiet";
   /** A real link. */
   href?: string;
-  /** Not a link: "resume" calls resumeEdition, then opens the book page. */
-  action?: "resume";
+  /** Not a link: "resume" calls resumeEdition, then opens the book page; "unsave" takes a saved volume off the shelf. */
+  action?: "resume" | "unsave";
 }
 
 /**
@@ -189,31 +189,30 @@ function savedPlace(book: ShelfBook, saved: number | null | undefined): number |
   return saved;
 }
 
+/** A volume with pages to read: from `savedPage` when that is a place in it, and then also from page 1 again. */
+function readActions(book: ShelfBook, savedPage?: number | null): VolumeAction[] {
+  const page: VolumeAction = { label: "Book page", kind: "secondary", href: `/books/${book.id}` };
+  const place = savedPlace(book, savedPage);
+  if (place === null) return [{ label: "Read", kind: "primary", href: readHref(book, 1) }, page];
+  return [{ label: readButton(place).label, kind: "primary", href: readHref(book, place) }, { label: "Start from page 1", kind: "secondary", href: readHref(book, 1) }, page];
+}
+
 /**
- * What the picked-up volume offers, the primary first (B7; Keep private and Saved wait for later steps). "Put back" is
+ * What the picked-up volume offers, the primary first (B7). "Put back" is
  * not in the list: the dialog always adds it. "Read page 1" only when page 1 itself is drawn. "Read the drawn pages" opens
  * page 1 only when page 1 is known to be drawn; the shelf does not read a stopped edition's pages, so it cannot know the
  * first drawn one, and otherwise the link goes to the book page. A finished volume reads from `savedPage` (this browser's
  * saved place, read by the dialog on the client) when that is a page from 2 to the page total, as "Continue from page N"
- * with "Start from page 1" beside it; with no saved place, or one that is out of range, it reads from page 1.
+ * with "Start from page 1" beside it; with no saved place, or one that is out of range, it reads from page 1. A saved manga of somebody
+ * else reads the same way as soon as its first page is there, whatever its maker does with the rest, and can go off the shelf again.
  */
 export function volumeActions(book: ShelfBook, savedPage?: number | null): VolumeAction[] {
   const page = `/books/${book.id}`;
   switch (spineState(book)) {
-    case "finished": {
-      const place = savedPlace(book, savedPage);
-      if (place !== null) {
-        return [
-          { label: readButton(place).label, kind: "primary", href: readHref(book, place) },
-          { label: "Start from page 1", kind: "secondary", href: readHref(book, 1) },
-          { label: "Book page", kind: "secondary", href: page },
-        ];
-      }
-      return [
-        { label: "Read", kind: "primary", href: readHref(book, 1) },
-        { label: "Book page", kind: "secondary", href: page },
-      ];
-    }
+    case "saved":
+      return [...(pageOneWanted(book) ? readActions(book, savedPage) : [{ label: "Book page", kind: "primary" as const, href: page }]), { label: SAVED_ROW.remove, kind: "quiet", action: "unsave" }];
+    case "finished":
+      return readActions(book, savedPage);
     case "drawing":
       if (waitsInLine(book) && !pageOneReady(book)) return [{ label: "Book page", kind: "primary", href: page }];
       return [
@@ -258,9 +257,9 @@ export function visitorActions(book: ShelfBook, savedPage?: number | null): Volu
   ];
 }
 
-/** The actions of a volume for the person who is looking at it: the maker's, or a reader's. */
+/** The actions of a volume for the person who is looking at it: the maker's, a reader's, or those of what a reader saved. */
 export function actionsFor(book: ShelfBook, savedPage?: number | null): VolumeAction[] {
-  return bookView(book) === "maker" ? volumeActions(book, savedPage) : visitorActions(book, savedPage);
+  return bookView(book) === "maker" || spineState(book) === "saved" ? volumeActions(book, savedPage) : visitorActions(book, savedPage);
 }
 
 const countLine = (a: number, t: number) => (t > 0 ? `${a} of ${t} pages drawn.` : "No pages drawn yet.");
@@ -300,6 +299,13 @@ function stoppedWhy(e: NonNullable<ShelfBook["latest_edition"]>, now: number): s
   return e.status !== "cancelled" && e.provider_stop?.code === "FREE_DAY_CAP" ? day : `${why} ${day}`;
 }
 
+/** Who made a saved volume, how much of it there is to read, and where it is from. */
+function savedLine(book: ShelfBook, a: number, t: number): string {
+  const pages = t > 0 && a > 0 ? (a < t ? `${a} of ${t} pages drawn` : plural(t, "page")) : "";
+  const made = [book.owner_handle ? `Made by @${book.owner_handle}` : "", pages].filter(Boolean).join(" · ");
+  return `${made ? `${made}. ` : ""}${SAVED_ROW.title}.`;
+}
+
 /**
  * The line under the title of the picked-up volume (B7). Empty for a finished volume with every page drawn. A reader of someone
  * else's book gets what can be read, never a stop reason, a plan or a provider: its stopped and not-drawn lines are theirs. Why a PDF
@@ -320,6 +326,8 @@ export function volumeLine(book: ShelfBook, now: number = Date.now()): string {
     }
   }
   switch (spineState(book)) {
+    case "saved":
+      return savedLine(book, a, t);
     case "finished":
       return finishedShort(book) ? `${a} of ${t} pages drawn. ${t - a} could not be drawn.` : "";
     case "drawing":
@@ -348,6 +356,7 @@ export function volumeLine(book: ShelfBook, now: number = Date.now()): string {
  */
 export function coverColour(book: ShelfBook): SpineColour | "blank" {
   switch (spineState(book)) {
+    case "saved":
     case "finished":
     case "stopped":
       return spineColour(book.id);

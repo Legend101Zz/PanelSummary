@@ -178,7 +178,7 @@ describe("the words of a book over the limit before a choice", () => {
     expect(soft.replace(/<[^>]+>/g, "")).toBe(`${WHOLE_BLOCKED_SOFT.lead}${WHOLE_BLOCKED_SOFT.add}${WHOLE_BLOCKED_SOFT.or}${WHOLE_BLOCKED_SOFT.shelf}${WHOLE_BLOCKED_SOFT.end}`);
     expect(soft.replace(/<[^>]+>/g, "")).toBe("You can still read the PDF here. Add a shorter book or go back to My shelf.");
     const links = [...soft.matchAll(/<a [^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => [m[1], m[2].replace(/<[^>]+>/g, "")]);
-    expect(links).toEqual([["/upload", WHOLE_BLOCKED_SOFT.add], ["/", WHOLE_BLOCKED_SOFT.shelf]]);
+    expect(links).toEqual([["/upload", WHOLE_BLOCKED_SOFT.add], ["/shelf", WHOLE_BLOCKED_SOFT.shelf]]);
   });
   it("the loading line of a view that names nothing more is one word kept in lib/words.ts", () => {
     expect(LOADING).toBe("Loading");

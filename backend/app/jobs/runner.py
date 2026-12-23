@@ -259,7 +259,7 @@ async def execute(job: GenerationJob) -> None:
 
 async def _execute(job: GenerationJob) -> None:
     from app.free_pages import our_fault
-    from app.jobs.free_run import settle_run
+    from app.jobs.free_run import count_cut_off, settle_run
     from app.jobs.generate import any_page_drawn, ended_before, mark_cancelled, mark_failed, put_back_drawing_pages, run_generate_job
     from app.jobs.parse import NOT_NOW, end_reading, run_parse_job
 
@@ -280,6 +280,8 @@ async def _execute(job: GenerationJob) -> None:
     beat = asyncio.create_task(_heartbeat(ctx, stop))
     outcome: tuple[str, str, str | None] | None
     try:
+        if job.kind == "generate":
+            await count_cut_off(ctx)
         if job.cancel_requested:
             raise JobCancelled()
         if job.kind == "parse":

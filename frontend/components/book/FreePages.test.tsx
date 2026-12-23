@@ -28,6 +28,7 @@ const BACK = String.raw`(today|tomorrow) at \d{1,2}:\d{2}( am| pm)?`;
 
 /** "today", or "now" where the day of the tests ends on the reader's own today. */
 const DAY = backAt(RESET, new Date(NOW)).startsWith("today") ? "now" : "today";
+const SHARED = DAY === "now" ? "it is used up for now" : "today's is gone";
 
 const free = (over: Partial<FreeState> = {}): FreeState => ({ limit: 10, used: 4, left: 6, goes_on_left: 5, resets_at: RESET, ...over });
 const view = (over: Partial<FreeView> = {}): FreeView => ({ state: free(), block: null, now: NOW, said: false, ...over });
@@ -137,7 +138,7 @@ describe("before Generate, a member", () => {
     const html = before();
     const t = said(html);
     expect(t).toContain("The text of the book and pictures of its drawn pages go to MiniMax, an AI service.");
-    expect(t).toContain('New manga are public: anyone can find them on this site. "Keep private" changes that.');
+    expect(t).toContain('New manga are public: once the first page is drawn, anyone can find them on this site. "Keep private" changes that.');
     expect(t.indexOf("New manga are public")).toBeLessThan(t.indexOf("Generate manga"));
     expect(html.match(/Generate manga/g)).toHaveLength(1);
     expect(orange(html)).toBe(1);
@@ -196,7 +197,7 @@ describe("a free manga cannot start: the reason is in the button's place", () =>
   it("another manga of theirs is at work: the server's sentence and the way to the shelf", () => {
     const html = shut(block("ONE_RUN", { message: "You already have a manga being drawn. Wait until it is done, or stop it." }));
     expect(said(html)).toContain("You already have a manga being drawn. Wait until it is done, or stop it. See my shelf");
-    expect(html).toMatch(/<a[^>]*href="\/"[^>]*>(?:(?!<\/a>).)*See my shelf/);
+    expect(html).toMatch(/<a[^>]*href="\/shelf"[^>]*>(?:(?!<\/a>).)*See my shelf/);
     expect(html).not.toContain("Generate manga");
     expect(orange(html)).toBe(0);
   });
@@ -279,7 +280,7 @@ describe("OUT OF INK", () => {
     const t = said(html);
     expect(html).toContain("OUT OF\nINK!");
     expect(t).toMatch(new RegExp(`Free pages are used up for ${DAY}\\. They come back ${BACK}\\.`));
-    expect(t).toContain("You still have 6 free pages. We share a daily limit across everyone, and today's is gone.");
+    expect(t).toContain(`You still have 6 free pages. We share a daily limit across everyone, and ${SHARED}.`);
     expect(orange(html)).toBe(0);
     expect(said(ink(block("FREE_DAY_BUDGET"), { state: free({ left: 1 }) }))).toContain("You still have 1 free page.");
     expect(said(ink(block("FREE_DAY_BUDGET"), { state: null }))).not.toContain("You still have");
@@ -408,7 +409,7 @@ describe("a free run that stopped in the middle", () => {
     const t = said(html);
     expect(html).toContain("OUT OF\nINK!");
     expect(t).toMatch(new RegExp(`Free pages are used up for ${DAY}\\. They come back ${BACK}\\.`));
-    expect(t).toContain("You still have 6 free pages. We share a daily limit across everyone, and today's is gone.");
+    expect(t).toContain(`You still have 6 free pages. We share a daily limit across everyone, and ${SHARED}.`);
     expect(t).toContain("The 2 pages drawn so far stay.");
     expect(t).not.toContain("Resume drawing");
     const next = panel("stopped", e, { free: view({ now: Date.parse(RESET) + 60_000 }) });

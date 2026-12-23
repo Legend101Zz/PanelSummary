@@ -145,6 +145,67 @@ def test_page_words_sum_to_the_word_count(parsed):
     assert all(w > 0 for w in words[1:])
 
 
+def _wide_book(path: Path, lines: list[str], *, chapters: int = 1) -> Path:
+    """Pages wide enough for lines of 400 letters, 30 to a page. A line of a PDF ends a word."""
+    doc = fitz.open()
+    for chapter in range(chapters):
+        for start in range(0, len(lines), 30):
+            page = doc.new_page(width=3200, height=842)
+            if start == 0:
+                page.insert_text((LEFT, 60), f"Chapter {chapter + 1}", fontsize=HEADING)
+            for row, line in enumerate(lines[start : start + 30]):
+                page.insert_text((LEFT, 110 + row * 20), line, fontsize=BODY)
+    doc.save(path)
+    doc.close()
+    return path
+
+
+def test_a_text_with_few_spaces_counts_by_its_letters(tmp_path):
+    """Twelve letters are a word at the least, so that a limit in words limits the text."""
+    parsed = parse_pdf(_wide_book(tmp_path / "few-spaces.pdf", ["x" * 400] * 130, chapters=4))
+    letters = sum(len(unit.text) for unit in parsed.units)
+    assert letters > 200_000 and sum(len(unit.text.split()) for unit in parsed.units) == 520
+    assert letters // 12 - len(parsed.units) <= parsed.word_count <= letters // 12
+    assert [unit.word_count for unit in parsed.units] == [len(unit.text) // 12 for unit in parsed.units]
+
+
+def test_a_short_tail_with_few_spaces_counts_by_its_letters_too(tmp_path):
+    """The rest of a chapter that is too short for a unit of its own goes into the one before."""
+    plain = ["the swallow carried a small gold leaf across the cold city at night"] * 40
+    [unit] = parse_pdf(_wide_book(tmp_path / "tail.pdf", [*plain, *["x" * 400] * 60])).units
+    assert len(unit.text.split()) == 40 * 13 + 60
+    assert len(unit.text) // 12 - 2 <= unit.word_count <= len(unit.text) // 12
+
+
+def test_the_words_of_a_section_are_those_of_its_units(tmp_path):
+    """The person adds up the sections that they choose, and the server the units that these have."""
+    parsed = parse_pdf(_wide_book(tmp_path / "sections.pdf", ["x" * 400] * 20 + ["one two three four five six"] * 40, chapters=3))
+    words = {unit.id: unit.word_count for unit in parsed.units}
+    assert [section.word_count for section in parsed.sections] == [sum(words[one] for one in section.unit_ids) for section in parsed.sections]
+    assert parsed.word_count == sum(section.word_count for section in parsed.sections) > 3 * (240 + 20)
+
+
+def test_a_book_with_too_many_letters_is_over_the_limit(tmp_path):
+    from app.preflight import build_preflight
+    from app.settings import Settings
+
+    parsed = parse_pdf(_wide_book(tmp_path / "over.pdf", ["x" * 400] * 130, chapters=5))
+    told = build_preflight("book", parsed.page_count, parsed.word_count, len(parsed.sections), Settings())
+    assert told["blocking_reasons"][0].startswith("This book has 21,"), told["blocking_reasons"]
+
+
+@pytest.mark.parametrize("name, words", [
+    ("backend/samples/andersen/andersen-four-tales.pdf", 4775),
+    ("scripts/acceptance/books/civil-disobedience.pdf", 9339),
+    ("scripts/acceptance/books/happy-prince-and-other-tales.pdf", 16159),
+    ("scripts/acceptance/books/happy-prince-two-tales.pdf", 5794),
+    ("scripts/acceptance/books/on-a-piece-of-chalk.pdf", 8699),
+])  # fmt: skip
+def test_a_real_book_counts_its_words(name, words):
+    parsed = parse_pdf(Path(__file__).parents[2] / name)
+    assert parsed.word_count == words == sum(len(unit.text.split()) for unit in parsed.units)
+
+
 @pytest.mark.parametrize("passwords, locked", [({"user_pw": "a", "owner_pw": "b"}, True), ({"owner_pw": "b"}, False)], ids=["to open", "to change"])
 def test_a_pdf_that_needs_a_password_says_so(tmp_path, passwords, locked):
     """A password that only guards printing or changing does not stop the reading."""

@@ -3,6 +3,7 @@ import { runGoal, GoalRunError, VISION_MODELS, type AllowedModel, type GoalTrace
 
 import { GOALS, InputError, type ExperimentalGoalType, type GoalType } from "./goals/index.js";
 import type { GoalDefinition } from "./goals/types.js";
+import { guarded } from "./hard-candidates.js";
 import { loadSkill } from "./skills/load.js";
 
 export interface GoalRequest<T extends string = GoalType> {
@@ -64,7 +65,7 @@ export async function executeDefinition(
       thinking,
       skill,
       userPrompt: prepared.userPrompt,
-      tools: prepared.tools,
+      tools: guarded(prepared.tools),
       submitTool: prepared.submitTool,
       limits: prepared.limits,
       allowImages: prepared.allowImages,

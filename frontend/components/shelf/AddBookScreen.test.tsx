@@ -28,10 +28,10 @@ const screenFor = (me: MeState) => unescape(renderToStaticMarkup(createElement(M
 const OWNER_ME = ME({ user: { ...MEMBER, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" }, canMake: true });
 
 describe("/upload for a person who cannot make manga", () => {
-  it("a member gets MakeSoon: the title, the way back, and no upload control", () => {
+  it("a member gets MakeSoon: the title, the way to what there is to read, and no upload control", () => {
     const html = screenFor(ME({ user: MEMBER }));
     expect(html).toContain(">Making new manga is closed right now.</h1>");
-    expect(html).toMatch(new RegExp(`<a[^>]*href="/"[^>]*>(?:(?!</a>).)*${shelfButton(false)}`));
+    expect(html).toMatch(/<a[^>]*href="\/feed"[^>]*>(?:(?!<\/a>).)*Go to the feed/);
     expect(inputs(html)).toHaveLength(0);
     expect(html).not.toContain("Choose a PDF");
     expect(html).not.toContain("Add a book");
@@ -41,7 +41,7 @@ describe("/upload for a person who cannot make manga", () => {
     const html = screenFor(ME({ signup: "open", making: "open" }));
     expect(html).toContain(`>${VISITOR.signInToMake}</h1>`);
     expect(html).toContain(SIGN_IN.railButton);
-    expect(html).toContain("Go to the shelf");
+    expect(html).toMatch(new RegExp(`<a[^>]*href="/shelf"[^>]*>(?:(?!</a>).)*${shelfButton(false)}`));
     expect(html).not.toContain("my shelf");
     expect(inputs(html)).toHaveLength(0);
     expect(html).not.toContain("Choose a PDF");
@@ -107,7 +107,7 @@ describe("Add a book, the first view (/upload)", () => {
   });
 
   it("the phone's back link is named for where it goes", () => {
-    expect(html).toMatch(/<a[^>]*aria-label="Back to My shelf"[^>]*href="\/"|<a[^>]*href="\/"[^>]*aria-label="Back to My shelf"/);
+    expect(html).toMatch(/<a[^>]*aria-label="Back to My shelf"[^>]*href="\/shelf"|<a[^>]*href="\/shelf"[^>]*aria-label="Back to My shelf"/);
   });
   it("shows the title in the page heading and the lede of the frame", () => {
     expect(html).toContain(">Add a book</h1>");
@@ -266,14 +266,14 @@ describe("Add a book, when nobody can say whether the PDF was added, or it is no
   it("a lost answer: the offline band says that the PDF may have been added, the zone is ready for another try", () => {
     const html = view(error(f, "Can't reach PanelSummary. Try again in a minute.", null, { offline: true, retry: true, about: "unsure" }), true);
     const band = html.match(/<div[^>]*role="alert"[^>]*>[\s\S]*?<\/div>/)?.[0].replace(/<[^>]+>/g, "");
-    expect(band).toBe("Can't reach PanelSummary. Try again in a minute. It may have been added: look at your shelf.");
+    expect(band).toBe("Can't reach PanelSummary. Try again in a minute. Your PDF may have been added: look at your shelf.");
     expect(inputs(html)).toHaveLength(1);
     // the server that could not be reached with nothing on its way says only that
     expect(view({ kind: "idle" }, true)).not.toContain("may have been added");
   });
   it("a 5xx: the error in the zone says so, and no sentence says that it was not added", () => {
     const html = view(error(f, "The server answered 500.", "Try again in a moment.", { retry: true, about: "unsure" }));
-    expect(html).toContain("The server answered 500. It may have been added: look at your shelf.");
+    expect(html).toContain("The server answered 500. Your PDF may have been added: look at your shelf.");
     expect(html).not.toContain("couldn’t add");
     expect(buttons(html)).toEqual(["Try again"]);
     expect(orange(html)).toBe(1);
@@ -320,7 +320,7 @@ describe("Add a book for a member with free pages", () => {
     expect(html).not.toMatch(/\bcost\b/);
   });
   it("says that a new manga is public before a PDF is chosen, unless this person's new manga start private", () => {
-    const PUBLIC = 'New manga are public: anyone can find them on this site. "Keep private" changes that.';
+    const PUBLIC = 'New manga are public: once the first page is drawn, anyone can find them on this site. "Keep private" changes that.';
     expect(page({ member: true, free: FREE })).toContain(PUBLIC);
     const may = { canMake: true, making: "open" as const, free: FREE };
     expect(screenFor(ME({ user: { ...MEMBER, default_visibility: "public" }, ...may }))).toContain(PUBLIC);

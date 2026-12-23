@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STAND_INS_NOTE, STAND_INS_TITLE, aboutHeading, kickerParts, madeByLine, notHereHint, readerEnd, settingsLede, shelfButton, shelfLabel, standInDetail, usedWords } from "./words";
+import { STAND_INS_NOTE, STAND_INS_TITLE, aboutHeading, kickerParts, madeByLine, notHereHint, readerEnd, settingsLede, shelfButton, shelfIntro, shelfLabel, standInDetail, usedWords } from "./words";
 import { detailText } from "./api";
 import { CONTINUE_CHOOSE, CONTINUE_CHOOSE_DONE, CONTINUE_CHOOSE_LEGEND, CONTINUE_LEAD, CONTINUE_TITLE, PARTS_NOTE, PARTS_TITLE, continueLabel, partLabel, partStatusWord } from "./words";
 import { DRAWING_AGAIN, DRAWING_STARTING, UNKNOWN_PAGE_REASON, stoppedLine, stoppedNote, bookFacts, failedStageLine, moneyRange, plainReason, readableReason, providerStopLines, scopeLabel, stageLine, readButton } from "./words";
@@ -305,9 +305,9 @@ describe("Add a book in the B look", () => {
   it("the upload errors that do not say whether the PDF was added, or that are about the person or a book that went", async () => {
     const w = await import("./words");
     const of = (about: "unsure" | "signed-out" | "gone" | "stranger", message = "", next: string | null = null) => w.uploadProblem({ fileName: "a.pdf", message, next, failed: null, about });
-    expect(w.UPLOAD_MAY_BE_THERE).toBe("It may have been added: look at your shelf.");
-    expect(of("unsure", "The server answered 502.", w.TRY_AGAIN_NEXT)).toEqual({ kind: "unsure", title: "We can’t tell if this PDF was added", what: "The server answered 502. It may have been added: look at your shelf.", todo: "Try again in a moment." });
-    expect(of("unsure").what).toBe("It may have been added: look at your shelf.");
+    expect(w.UPLOAD_MAY_BE_THERE).toBe("Your PDF may have been added: look at your shelf.");
+    expect(of("unsure", "The server answered 502.", w.TRY_AGAIN_NEXT)).toEqual({ kind: "unsure", title: "We can’t tell if this PDF was added", what: "The server answered 502. Your PDF may have been added: look at your shelf.", todo: "Try again in a moment." });
+    expect(of("unsure").what).toBe("Your PDF may have been added: look at your shelf.");
     expect(of("signed-out", "Sign in first.")).toEqual({ kind: "signed-out", title: "We couldn’t add this PDF", what: "Sign in first.", todo: null });
     expect(of("gone")).toEqual({ kind: "gone", title: "This book was removed.", what: null, todo: null });
     const stranger = of("stranger");
@@ -380,7 +380,7 @@ describe("words for a hosted site", () => {
       "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
     ]);
     expect(ACCOUNT.deleteUnclear).toBe("We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.");
-    expect(ACCOUNT.deleteSignedOut).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.");
+    expect(ACCOUNT.deleteSignedOut).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted. If you are asked to choose a handle, it was deleted, and this is a new account.");
     expect(ACCOUNT.deleted).toBe("Your account was deleted.");
     expect(ACCOUNT.deleteField("sample")).toBe("Type @sample to confirm");
     expect(ACCOUNT.deleteCancel).toBe("Cancel");
@@ -423,7 +423,7 @@ describe("readerEnd: the reader's dead ends say nothing of making to a visitor (
 });
 
 describe("words for people who cannot make manga", () => {
-  it("the shelf words are the maker's own only", () => {
+  it("a signed-in person has a shelf of their own, a guest reads on the shelf", () => {
     expect([shelfLabel(true), shelfLabel(false)]).toEqual(["My shelf", "Shelf"]);
     expect([shelfButton(true), shelfButton(false)]).toEqual(["Go to my shelf", "Go to the shelf"]);
     expect(notHereHint(false)).toBe("Check the link, or go to the shelf.");
@@ -455,6 +455,7 @@ describe("words for people who cannot make manga", () => {
     expect(KEEP_PRIVATE.on).toBe("Private, only you and the site owner can see it");
     expect(KEEP_PRIVATE.onSiteOwner).toBe("Private, only you see it");
     expect(KEEP_PRIVATE.off).toBe("Public, anyone can find it on this site and read it");
+    expect(KEEP_PRIVATE.offUndrawn).toBe("Public once its first page is drawn: then anyone can find it on this site and read it");
   });
 });
 
@@ -499,8 +500,27 @@ describe("freeBlockWords", () => {
     expect(freeBlockWords(b("FREE_DAY_BUDGET"), { when: "tomorrow at 5:30 am" }).title).toBe("Free pages are used up for today.");
     expect(freeBlockWords(b("FREE_DAY_BUDGET")).title).toBe("Free pages are used up for today.");
   });
+  it("the limit that everyone shares: today's is not gone when it comes back on the reader's own today", () => {
+    const soft = (when: string | null, left: number | null = null) => freeBlockWords(b("FREE_DAY_BUDGET"), { when, left }).soft;
+    expect(soft("today at 4:00 pm")).toEqual(["We share a daily limit across everyone, and it is used up for now."]);
+    expect(soft("today at 4:00 pm", 6)).toEqual(["You still have 6 free pages. We share a daily limit across everyone, and it is used up for now."]);
+    for (const when of ["tomorrow at 5:30 am", null]) expect(soft(when)).toEqual(["We share a daily limit across everyone, and today's is gone."]);
+  });
   it("a code that the page does not know has the server's sentence, or a general one", () => {
     expect(freeBlockWords(b("FREE_LATER_RULE", "New free manga start again on Monday."))).toEqual({ title: "New free manga start again on Monday.", more: [], soft: [] });
     for (const none of [null, "", "  "]) expect(freeBlockWords(b("FREE_LATER_RULE", none)).title).toBe("This manga can't be drawn right now.");
+  });
+});
+
+describe("the line under My shelf", () => {
+  it("counts both rows, and says what to do with a volume", () => {
+    expect(shelfIntro(5, 3)).toBe("5 volumes made by you. 3 saved from the feed. Pick one up to see what you can do with it.");
+    expect(shelfIntro(1, 1)).toBe("1 volume made by you. 1 saved from the feed. Pick one up to see what you can do with it.");
+  });
+  it("names only the row that has something: nobody is told of zero", () => {
+    expect(shelfIntro(5, 0)).toBe("5 volumes made by you. Pick one up to see what you can do with it.");
+    expect(shelfIntro(0, 3)).toBe("3 volumes saved from the feed. Pick one up to see what you can do with it.");
+    expect(shelfIntro(0, 1)).toBe("1 volume saved from the feed. Pick one up to see what you can do with it.");
+    expect(shelfIntro(0, 0)).toBe("");
   });
 });
