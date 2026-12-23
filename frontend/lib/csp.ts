@@ -1,8 +1,9 @@
 import { PAIRS } from "@/lib/ownKey/pairs";
 
 /**
- * The Content Security Policy of every page (middleware.ts sends it). A person's own model key lies in this browser: this policy is why no
- * foreign script can read it, and why a script that got in could not send it to an address that is not in the list.
+ * The Content Security Policy of every page (middleware.ts sends it). A person's own model key lies in this browser: this policy keeps every foreign
+ * script out, so that none is there to read it. It is no wall around a script that runs already: that one can load a script from any host ('strict-dynamic'
+ * trusts it), leave the page, or use WebRTC, and take along what it knows. scripts/look/csp-check.mjs shows what is blocked and what is not.
  *
  * - `script-src`: only a script that carries this request's nonce runs, and what it loads itself. (A browser that knows 'strict-dynamic' ignores
  *   'self'; an old one goes by 'self' and the nonce.)
