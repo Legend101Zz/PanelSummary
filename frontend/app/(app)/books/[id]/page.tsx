@@ -48,6 +48,7 @@ import { ContinueNext, PartsList } from "@/components/book/Parts";
 import { About, Contents } from "@/components/book/ContentsAbout";
 import { RunPanel, runLiveLine, type Pending, type RunState } from "@/components/book/RunPanel";
 import { BarReason, PhoneBarContent } from "@/components/book/PhoneBarContent";
+import { HiddenNote } from "@/components/book/HiddenNote";
 import { KeepPrivate } from "@/components/book/KeepPrivate";
 import { RemoveBook } from "@/components/book/RemoveBook";
 import { VisitorBook } from "@/components/book/VisitorBook";
@@ -757,7 +758,7 @@ export default function BookPage() {
     choices.current += 1;
     setBook((b) => (b ? { ...b, visibility } : b));
   };
-  const keepPrivate = <KeepPrivate book={{ ...book, undrawn }} onChanged={chosen} onGone={loadBook} />;
+  const keepPrivate = book.hidden ? <HiddenNote book={book} /> : <KeepPrivate book={{ ...book, undrawn }} onChanged={chosen} onGone={loadBook} />;
   if (kind !== "maker") {
     // a run that waits or is being drawn may be stopped by its maker and by the site owner
     const waits = book.can_edit ? { onStop: stop, stopping, stopError: stopErrorFor(stopError, edition) } : {};

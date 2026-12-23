@@ -329,4 +329,11 @@ describe("PickedVolume: a member's free manga", () => {
     expect(html).not.toContain("Resume drawing");
     expect(html).toContain("Your free pages ran out. 4 of 10 pages drawn.");
   });
+
+  it("has the site owner's word in its place when they hid the manga: one sentence, and no switch", () => {
+    const html = unescape(render({ ...BOOKS.finished, visibility: "private", hidden: true }));
+    expect(html).not.toContain('role="switch"');
+    expect(html.replace(/<[^>]+>/g, "")).toContain("The site owner hid this manga. Only you and the site owner can see it.");
+    expect(html.indexOf("data-actions")).toBeLessThan(html.indexOf("The site owner hid"));
+  });
 });
