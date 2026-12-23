@@ -23,7 +23,7 @@ const isDone = (what: ReportPress, now: ReportedBook) => (what === "hide" ? now.
 /** Which cards stand where, and what they tell. */
 const looks = (reports: ReportedBook[] | null | undefined) => JSON.stringify(reports?.map((r) => [r.book_id, r.last_at, r.open, r.hidden]));
 
-/** After the list has changed no press counts for so long: the second tap of a double one would meet the card that has come under the finger. */
+/** After the list has changed, or the dialog has closed, no press counts for so long: the second tap of a double one would meet the card that is under the finger then. */
 export const HOLD_MS = 600;
 
 export interface ReportsPanelProps {
@@ -49,6 +49,7 @@ export function ReportsPanel({ reports, load, change, handle }: ReportsPanelProp
     setWork(null);
   };
   const hold = () => {
+    window.clearTimeout(timer.current);
     underWay.current = true;
     setWork("held");
     timer.current = window.setTimeout(free, HOLD_MS);
@@ -163,7 +164,10 @@ export function ReportsPanel({ reports, load, change, handle }: ReportsPanelProp
                 if (!text) closeAsk();
                 return text;
               }}
-              onClose={closeAsk}
+              onClose={() => {
+                closeAsk();
+                hold(); // the second press of a double one lands on the page behind
+              }}
               returnFocusTo={ask.from}
               closing={closing}
             />,

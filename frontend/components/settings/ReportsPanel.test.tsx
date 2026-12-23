@@ -11,7 +11,7 @@ import { HOLD_MS, ReportsPanel } from "./ReportsPanel";
 
 const server = vi.hoisted(() => ({ asked: [] as string[], answer: async (): Promise<unknown> => ({}) }));
 /** `back`: the site owner comes back to the tab. `later`: what waits for that long runs. */
-const page = vi.hoisted(() => ({ back: () => undefined as unknown, later: (_: number) => {} }));
+const page = vi.hoisted(() => ({ back: () => undefined as unknown, later: (_: number) => {}, waiting: () => 0 }));
 vi.mock("@/lib/hooks", async (original) => ({ ...(await original<typeof import("@/lib/hooks")>()), useComeBack: (task: () => unknown) => void (page.back = task) }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("react-dom", async (original) => ({ ...(await original<typeof import("react-dom")>()), createPortal: (node: unknown) => node }));
@@ -30,9 +30,15 @@ const words = (html: string) => unescape(html.replace(/<[^>]+>/g, " ").replace(/
 
 beforeEach(() => {
   Object.assign(server, { asked: [], answer: async () => ({}) });
-  const { later, ...timers } = addressed("/settings");
-  const empty = emptyPage({ window: timers });
-  page.later = later;
+  const { later, setTimeout: set, clearTimeout: clear, ...rest } = addressed("/settings");
+  const waiting = new Set<number>();
+  const start = (run: () => void, ms: number) => {
+    const id = set(() => (waiting.delete(id), run()), ms);
+    waiting.add(id);
+    return id;
+  };
+  const empty = emptyPage({ window: { ...rest, setTimeout: start, clearTimeout: (id: number) => (waiting.delete(id), clear(id)) } });
+  Object.assign(page, { later, waiting: () => waiting.size });
   vi.stubGlobal("window", empty.window);
   vi.stubGlobal("document", empty.document);
   return () => vi.unstubAllGlobals();
@@ -294,5 +300,28 @@ describe("the list of reports", () => {
     expect([server.asked, p.off()]).toEqual([["hide:b1"], [true, true, true]]);
     come({});
     await p.settle();
+  });
+  it("a double press on Cancel, Close or beside the dialog closes it, and no report behind it", async () => {
+    const p = panel(two());
+    p.press("b1", "hide");
+    p.draw();
+    p.dialog()!.onClose();
+    p.draw();
+    for (const what of ["close", "hide"] as const) p.press("b2", what);
+    p.draw();
+    expect([server.asked, p.dialog()?.title, p.dialog()?.closing, p.off()]).toEqual([[], "Two Tales", true, [true, true]]);
+    p.free();
+    p.press("b2", "close");
+    await p.settle();
+    expect(server.asked).toEqual(["close:b2:22"]);
+  });
+  it("closed right after a new list came: the pause is a whole one", async () => {
+    const p = panel(two(), () => [report({ book_id: "b3" }), ...two()]);
+    p.press("b1", "hide");
+    p.draw();
+    await page.back();
+    await p.settle();
+    p.dialog()!.onClose();
+    expect(page.waiting()).toBe(1);
   });
 });

@@ -688,6 +688,15 @@ for (const [w, h] of SIZES) {
         check(!side.heard.includes("hide 1") && (await page.evaluate(() => document.activeElement.textContent.trim())) === "Hide this manga", `${tag}: Escape hides nothing, and the focus is back on the button`);
         await card(page, "Four Tales").getByRole("button", { name: "Hide this manga" }).click();
         await ask.waitFor();
+        // the second press of a double one on Cancel, where a button of the page is
+        await ask.getByRole("button", { name: "Cancel" }).click();
+        await page.locator("[role=dialog]").waitFor({ state: "detached" });
+        const behind = await card(page, "Four Tales").getByRole("button", { name: "Nothing wrong" }).boundingBox();
+        await page.mouse.click(behind.x + behind.width / 2, behind.y + behind.height / 2);
+        await page.waitForTimeout(700);
+        check(side.heard.join() === "list" && (await presses(page)).off === 0, `${tag}: a second press after Cancel does nothing on the page behind (${side.heard.join(", ")})`);
+        await card(page, "Four Tales").getByRole("button", { name: "Hide this manga" }).click();
+        await ask.waitFor();
       }
       await ask.getByRole("button", { name: "Hide this manga" }).dblclick();
       await page.locator("[role=dialog]").waitFor({ state: "detached" });
