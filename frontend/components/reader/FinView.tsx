@@ -61,13 +61,13 @@ export function Fin({ title, pages, missing, lastPageSvg, bookHref, nextHref, sa
         <div className={styles.actions}>
           {madeBy && !madeBy.mine ? (
             <>
-              <Button variant="primary" size="lg" href={nextHref} iconEnd={<ArrowRightIcon size={22} />} className={styles.main}>
+              <Button variant="primary" size="lg" href={nextHref} prefetch={false} iconEnd={<ArrowRightIcon size={22} />} className={styles.main}>
                 {FEED.next}
               </Button>
               {save}
             </>
           ) : (
-            <Button variant="primary" size="lg" href={bookHref} iconStart={<BookIcon size={22} />} className={styles.main}>
+            <Button variant="primary" size="lg" href={bookHref} prefetch={false} iconStart={<BookIcon size={22} />} className={styles.main}>
               Book page
             </Button>
           )}

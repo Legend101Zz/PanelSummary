@@ -5,12 +5,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import type { MeUser } from "@/lib/api";
 import { useMe } from "@/lib/me";
-import { dropSave } from "@/lib/pendingSave";
+import { backToSave, dropSave, leftSave, withoutMark } from "@/lib/pendingSave";
 import { HandleDialog } from "./HandleDialog";
 import { shouldAskHandle } from "./handle";
 import { SignInDialog } from "./SignInDialog";
 import { usePresence } from "./presence";
-import { dialogClosesOnPath, nextForSignIn, signinResult } from "./signin";
+import { MAX_NEXT_LENGTH, dialogClosesOnPath, nextForSignIn, signinResult } from "./signin";
 
 /** Why a sign-in was asked for, when it was not for itself. */
 export interface SignInFor {
@@ -28,9 +28,11 @@ export interface SignInControl {
    * on close even where a click does not focus a button (Safari). Without one, the focused element is used. Without a provider it does nothing.
    */
   open: (opener?: HTMLElement | null, why?: SignInFor) => void;
+  /** One of the account's dialogs lies over the page, which is inert: what is said there now, nobody sees or hears. */
+  over: boolean;
 }
 
-export const SignInContext = createContext<SignInControl>({ open: () => {} });
+export const SignInContext = createContext<SignInControl>({ open: () => {}, over: false });
 
 /**
  * Holds the one sign-in dialog of the page. `open()` works out the page to come back to from the address at that moment
@@ -51,7 +53,9 @@ export function SignInProvider({ children }: { children?: ReactNode }) {
     const active = document.activeElement;
     // an event passed by mistake (onClick={signIn.open}) is not an element: fall back to the focused one
     const from = opener instanceof HTMLElement ? opener : active instanceof HTMLElement && active !== document.body ? active : null;
-    setShown({ ...why, next: why.next ?? nextForSignIn(window.location.pathname, window.location.search), opener: from });
+    const next = why.next ?? nextForSignIn(window.location.pathname, withoutMark(window.location.search));
+    const marked = backToSave(next);
+    setShown({ ...why, next: why.reason === "save" && marked.length <= MAX_NEXT_LENGTH ? marked : next, opener: from });
     setWanted(true);
   }, []);
   const close = useCallback(() => {
@@ -75,12 +79,12 @@ export function SignInProvider({ children }: { children?: ReactNode }) {
   // The first sign-in: a person the server has not welcomed yet is asked about their handle, once (Keep it, Save, Close and Esc all end it).
   const me = useMe();
 
-  // A save that waits (lib/pendingSave.ts) is for the person whom this very sign-in sends back, on the page it sends them to. It ends when the server
-  // says that the sign-in did not work, when the person came Back by themselves (the page is loaded again, or shown as it was left), when nobody is
-  // signed in, and above: when the dialog is closed or the person goes to another page.
+  // A save that waits (lib/pendingSave.ts) is for the person whom this very sign-in sends back, on the page it sends them to. It ends when a page is
+  // loaded that is not this return, when the server says that the sign-in did not work, when the person came Back by themselves (the page is loaded
+  // again, or shown as it was left), when nobody is signed in, and above: when the dialog is closed or the person goes to another page.
   useEffect(() => {
     const [came] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-    if (signinResult(window.location.search) || came?.type === "back_forward") dropSave();
+    if (!leftSave(Date.now()) || signinResult(window.location.search) || came?.type === "back_forward") dropSave();
     const onShow = (e: PageTransitionEvent) => {
       if (e.persisted) dropSave();
     };
@@ -100,7 +104,12 @@ export function SignInProvider({ children }: { children?: ReactNode }) {
   if (askHandle && me.user) handleUser.current = me.user;
   const handlePresence = usePresence(askHandle && !!me.user);
 
-  const value = useMemo<SignInControl>(() => ({ open }), [open]);
+  // One step behind the dialog that goes: by then the page is not inert any more, and a screen reader hears what changes in it.
+  const dialog = askHandle || handlePresence.mounted || signInPresence.mounted;
+  const [over, setOver] = useState(false);
+  useEffect(() => setOver(dialog), [dialog]);
+
+  const value = useMemo<SignInControl>(() => ({ open, over }), [open, over]);
   return (
     <SignInContext.Provider value={value}>
       {children}

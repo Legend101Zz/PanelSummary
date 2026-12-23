@@ -46,7 +46,8 @@
   transform: rotate(var(--star-tilt, -8deg));
   pointer-events: none;
 }
-.sized { padding: 0; }
+/* the box is fixed, so larger text settings must not carry the letters out of it; they are decoration */
+.sized { padding: 0; -webkit-text-size-adjust: none; text-size-adjust: none; }
 .edge,
 .fill {
   position: absolute;

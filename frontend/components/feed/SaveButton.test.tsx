@@ -6,7 +6,7 @@ import { Button, Starburst } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
 import { PENDING_SAVE_KEY } from "@/lib/pendingSave";
-import { stage } from "@/lib/testing/stage";
+import { addressed, stage } from "@/lib/testing/stage";
 import { feedHref } from "./feedLogic";
 import { SaveButton, type SaveButtonProps } from "./SaveButton";
 
@@ -15,7 +15,7 @@ const server = vi.hoisted(() => ({
   has: {} as Record<string, boolean>,
   asked: [] as string[],
   /** The requests that wait for `answer`. */
-  out: [] as { book: string; saved: boolean; answer: (error?: unknown) => void }[],
+  out: [] as { book: string; saved: boolean; answer: (error?: unknown, saved?: boolean) => void }[],
   book: (async () => undefined) as (id: string) => Promise<unknown>,
   hints: { reduced: false },
 }));
@@ -25,7 +25,7 @@ vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   saveBook: (book: string, saved: boolean) => {
     server.asked.push(`${book}:${saved}`);
-    return new Promise((yes, no) => server.out.push({ book, saved, answer: (error) => (error ? no(error) : ((server.has[book] = saved), yes({ saved }))) }));
+    return new Promise((yes, no) => server.out.push({ book, saved, answer: (error, has = saved) => (error ? no(error) : ((server.has[book] = has), yes({ saved: has }))) }));
   },
   getBook: (id: string) => (server.asked.push(`look:${id}`), server.book(id)),
 }));
@@ -40,13 +40,15 @@ const lost = () => new ApiError("no answer", 0);
 const refused = (status: number) => new ApiError("no", status);
 let kept: Record<string, string>;
 let nth = 0;
+let site: ReturnType<typeof addressed>;
 beforeEach(() => {
   kept = {};
   nth += 1;
   Object.assign(server, { has: {}, asked: [], out: [], book: async (id: string) => ({ id, saved: server.has[id] ?? false }), hints: { reduced: false } });
   refresh.mockClear();
   open.mockClear();
-  vi.stubGlobal("window", { setTimeout: () => 0, clearTimeout: () => undefined });
+  // back from Google; what waits is looked at only here (lib/pendingSave.test.ts)
+  vi.stubGlobal("window", (site = addressed("/feed?book=b1&page=3&back=save")));
   vi.stubGlobal("sessionStorage", { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => void (kept[k] = v), removeItem: (k: string) => void delete kept[k] });
   return () => vi.unstubAllGlobals();
 });
@@ -54,7 +56,7 @@ beforeEach(() => {
 const html = (over: Partial<SaveButtonProps> = {}) => renderToStaticMarkup(createElement(SaveButton, { bookId: "b1", saved: false, mine: false, bookHref: "/books/b1", onChange: () => {}, ...over }));
 
 /** The button with a parent that keeps what it says. A new book for each test: one that is still asked about would hold the next one back. */
-function used(over: Partial<SaveButtonProps> = {}, me: MeState = ME) {
+function used(over: Partial<SaveButtonProps> = {}, me: MeState = ME, control = { open, over: false }) {
   const bookId = over.bookId ?? `book${nth}`;
   const heard: boolean[] = [];
   let props: SaveButtonProps = {
@@ -69,7 +71,7 @@ function used(over: Partial<SaveButtonProps> = {}, me: MeState = ME) {
     },
   };
   server.has[bookId] = props.saved;
-  const it = stage(SaveButton, props, [[MeContext, me], [SignInContext, { open }]]);
+  const it = stage(SaveButton, props, [[MeContext, me], [SignInContext, control]], () => ({ querySelector: () => "the button" }));
   const button = () => it.props(Button)!;
   const words = () => JSON.stringify(it.tree());
   return {
@@ -78,6 +80,10 @@ function used(over: Partial<SaveButtonProps> = {}, me: MeState = ME) {
     button,
     props: () => props,
     pressed: () => button()["aria-pressed"],
+    reads: () => it.all("span").flatMap((s) => (["Save", "Saved"].includes(s.props.children as string) && s.props["data-off"] === undefined ? [s.props.children] : [])).join(),
+    /** The page takes the button away. */
+    leave: () => it.leave(),
+    dialogOver: (over: boolean) => it.again(props, [[SignInContext, { open, over }]]),
     press: () => {
       button().onClick!({ currentTarget: "the button" } as never);
       it.again(props);
@@ -130,6 +136,15 @@ describe("SaveButton", () => {
     expect([it.says(), it.burst(), it.problem()]).toEqual(["Saved to your shelf.", 1, ""]);
   });
 
+  it("a yes that says the opposite is a refusal, and is not asked for again", async () => {
+    const it = used();
+    it.press();
+    server.out.shift()!.answer(undefined, false);
+    await it.settle();
+    expect(server.asked).toEqual([`${it.bookId}:true`]);
+    expect([it.pressed(), it.problem()]).toEqual([false, "Saving did not work. Try again."]);
+  });
+
   it("takes it off again, with no burst", async () => {
     const it = used({ saved: true });
     it.press();
@@ -147,7 +162,7 @@ describe("SaveButton", () => {
     expect([it.says(), it.burst()]).toEqual(["Saved to your shelf.", 0]);
   });
 
-  it.each([401, 403, 404, 409, 429])("goes back when the server refuses (%i), says so, and asks who this is", async (status) => {
+  it.each([403, 404, 409, 429])("goes back when the server refuses (%i), says so, and asks who this is", async (status) => {
     const it = used();
     it.press();
     await it.answer(refused(status));
@@ -155,6 +170,23 @@ describe("SaveButton", () => {
     expect([it.problem(), it.says(), it.burst()]).toEqual(["Saving did not work. Try again.", "", 0]);
     expect(server.asked).toEqual([`${it.bookId}:true`]);
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("the words of a refusal go after six seconds", async () => {
+    const it = used();
+    it.press();
+    await it.answer(refused(404));
+    site.later(5999);
+    await it.settle();
+    expect(it.problem()).toBe("Saving did not work. Try again.");
+    site.later(6000);
+    await it.settle();
+    expect(it.problem()).toBe("");
+  });
+
+  it("the link to their own book page is not fetched before it is pressed", () => {
+    const own = used({ mine: true, bookHref: "/books/b1" });
+    expect(own.button()).toMatchObject({ href: "/books/b1", prefetch: false });
   });
 
   it("the words of an earlier press go with the next one", async () => {
@@ -278,6 +310,39 @@ describe("a guest", () => {
     expect([it.pressed(), server.asked, it.heard]).toEqual([false, [], []]);
   });
 
+  it("never sees Saved, also when the list was asked for while somebody was signed in: the press signs in, and takes nothing off", () => {
+    const it = used({ saved: true });
+    expect([it.reads(), it.pressed()]).toEqual(["Saved", true]);
+    it.again({}, GUEST);
+    expect([it.reads(), it.pressed()]).toEqual(["Save", false]);
+    it.press();
+    expect(open.mock.calls[0][1]).toMatchObject({ reason: "save" });
+    expect([server.asked, it.heard]).toEqual([[], []]);
+  });
+
+  it("who presses before anybody has said who this is, is asked to sign in as soon as it is known, and nothing fails", async () => {
+    const it = used({}, { ...GUEST, status: "loading" });
+    it.press();
+    it.press();
+    expect([open.mock.calls.length, server.asked, it.reads()]).toEqual([0, [], "Save"]);
+    it.again({}, GUEST);
+    await it.settle();
+    expect(open.mock.calls.map(([from, why]) => [from, why!.reason])).toEqual([["the button", "save"]]);
+    expect([server.asked, it.problem()]).toEqual([[], ""]);
+    it.again({}, { ...GUEST });
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("and a member's early press is done as soon as it is known", async () => {
+    const it = used({}, { ...GUEST, status: "loading" });
+    it.press();
+    it.again({}, ME);
+    await it.settle();
+    expect([server.asked, it.reads()]).toEqual([[`${it.bookId}:true`], "Saved"]);
+    await it.answer();
+    expect([it.says(), open.mock.calls.length]).toEqual(["Saved to your shelf.", 0]);
+  });
+
   it("leaves the save only when they go on to Google", () => {
     const it = used({}, GUEST);
     it.press();
@@ -341,5 +406,81 @@ describe("back from the sign-in", () => {
     used({ bookId: "back5", mine: true });
     expect(server.asked).toEqual([]);
     expect(kept).toEqual({});
+  });
+});
+
+describe("the session has ended (401)", () => {
+  it("goes back and asks to sign in, once it is known that nobody is here, in place of the words of a refusal", async () => {
+    let known = () => {};
+    refresh.mockImplementationOnce(() => new Promise((r) => (known = () => r(undefined))));
+    const next = feedHref("b7", 2);
+    const it = used({ bookId: "b7", next });
+    it.press();
+    await it.answer(refused(401));
+    expect([it.pressed(), it.problem(), it.says(), refresh.mock.calls.length, open.mock.calls.length]).toEqual([false, "", "", 1, 0]);
+    known();
+    await it.settle();
+    expect(open.mock.calls).toEqual([["the button", { next, reason: "save", onLeave: expect.any(Function) }]]);
+    expect(kept).toEqual({});
+  });
+  it("who wanted to take it off signs in too, and nothing is saved for whoever comes back", async () => {
+    const next = feedHref("b8", 2);
+    const it = used({ bookId: "b8", next, saved: true });
+    it.press();
+    await it.answer(refused(401));
+    await it.settle();
+    expect(open.mock.calls).toEqual([["the button", { next }]]);
+    expect(it.pressed()).toBe(true);
+  });
+  it("not over another page: the button is gone by then", async () => {
+    const it = used();
+    it.press();
+    it.leave();
+    await it.answer(refused(401));
+    expect(open).not.toHaveBeenCalled();
+    expect(it.heard).toEqual([true, false]);
+  });
+});
+
+describe("a dialog lies over the page", () => {
+  it("the question about the handle, at the very first sign-in: it is said and shown when that has gone", async () => {
+    leave("first");
+    const it = used({ bookId: "first" }, ME, { open, over: true });
+    await it.settle();
+    await it.answer();
+    site.later();
+    await it.settle();
+    expect([it.pressed(), it.says(), it.burst()]).toEqual([true, "", 0]);
+    it.dialogOver(false);
+    expect([it.says(), it.burst()]).toEqual(["Saved to your shelf.", 1]);
+    site.later(6000);
+    await it.settle();
+    expect([it.says(), it.burst()]).toEqual(["", 0]);
+  });
+});
+
+describe("a button that comes while its book is still asked about", () => {
+  it("shows what the last press wants, and hears how it ends", async () => {
+    const feed = used();
+    feed.press();
+    feed.leave();
+    const fin = used({ bookId: feed.bookId, saved: false });
+    await fin.settle();
+    expect([fin.pressed(), fin.heard, server.asked]).toEqual([true, [true], [`${feed.bookId}:true`]]);
+    await fin.answer();
+    expect([fin.pressed(), fin.says(), fin.burst(), feed.heard]).toEqual([true, "Saved to your shelf.", 1, [true]]);
+  });
+  it("also that it was refused", async () => {
+    const feed = used();
+    feed.press();
+    const fin = used({ bookId: feed.bookId, saved: false });
+    await fin.settle();
+    await fin.answer(refused(404));
+    expect([fin.pressed(), fin.problem()]).toEqual([false, "Saving did not work. Try again."]);
+  });
+  it("and says nothing by itself when nothing is under way", async () => {
+    const it = used({ saved: true });
+    await it.settle();
+    expect([it.heard, server.asked]).toEqual([[], []]);
   });
 });

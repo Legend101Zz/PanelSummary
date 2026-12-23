@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSignIn } from "@/components/account/SignInProvider";
 import { BookIcon, BookmarkIcon, Button, Starburst } from "@/components/ui";
 import { useReducedMotion } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
 import { leaveSave, takeSave } from "@/lib/pendingSave";
 import { SAVE } from "@/lib/words";
-import { sendSave, type SaveEnd } from "./sendSave";
+import { joinSave, sendSave, type SaveEnd } from "./sendSave";
 import styles from "./SaveButton.module.css";
 
 /** How long the words of a save that did not work stand over the page. */
@@ -36,18 +36,45 @@ export function SaveButton({ bookId, saved, mine, bookHref, next, current = true
   const me = useMe();
   const signIn = useSignIn();
   const reduced = useReducedMotion();
-  const [told, setTold] = useState<{ end: SaveEnd } | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const [ended, setEnded] = useState<{ end: SaveEnd } | null>(null);
+  // a dialog lies over the page (the first sign-in asks about the handle): it is told when that has gone
+  const told = signIn.over ? null : ended;
 
-  const put = (to: boolean) => {
-    setTold(null);
-    onChange(to);
-    void sendSave(bookId, to, (has, end) => {
-      onChange(has);
-      setTold({ end });
-      // the session may have ended: then the next press asks to sign in
-      if (end === "refused") void me.refresh();
-    });
+  const guest = me.status === "ready" && !me.user;
+  // the list can be from a time when somebody was signed in
+  const shown = saved && !guest;
+
+  const askToSignIn = (toSave: boolean) => signIn.open(root.current!.querySelector("button"), toSave ? { next, reason: "save", onLeave: () => leaveSave(bookId, Date.now()) } : { next });
+  const hear = (has: boolean, end: SaveEnd) => {
+    onChange(has);
+    setEnded({ end });
+    if (end === "refused") void me.refresh();
+    // this page did not know that the session has ended: first it does, then it asks. Whoever took a manga off gets a plain sign-in, which saves nothing
+    if (end === "signedOut") void me.refresh().then(() => root.current && askToSignIn(!has));
   };
+  const put = (to: boolean) => {
+    setEnded(null);
+    onChange(to);
+    void sendSave(bookId, to, hear);
+  };
+  const press = () => (guest ? askToSignIn(true) : put(!shown));
+
+  // nobody has said yet who this is: the press waits for it
+  const [pressed, setPressed] = useState(false);
+  useEffect(() => {
+    if (!pressed || me.status === "loading") return;
+    setPressed(false);
+    press();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pressed, me.status]);
+
+  // pressed on another page or card a moment ago, and still under way
+  useEffect(() => {
+    const wanted = joinSave(bookId, hear);
+    if (wanted !== null) onChange(wanted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookId]);
 
   const signedIn = me.status === "ready" && !!me.user;
   useEffect(() => {
@@ -58,7 +85,7 @@ export function SaveButton({ bookId, saved, mine, bookHref, next, current = true
 
   useEffect(() => {
     if (!told) return;
-    const timer = window.setTimeout(() => setTold(null), PROBLEM_MS);
+    const timer = window.setTimeout(() => setEnded(null), PROBLEM_MS);
     return () => window.clearTimeout(timer);
   }, [told]);
 
@@ -69,25 +96,20 @@ export function SaveButton({ bookId, saved, mine, bookHref, next, current = true
       </Button>
     );
   }
-  const guest = me.status === "ready" && !me.user;
-  const problem = told?.end === "refused" || told?.end === "unclear";
   return (
-    <div>
+    <div ref={root}>
       <div className={styles.hold}>
         <Button
           fullWidth
-          aria-pressed={saved}
+          aria-pressed={shown}
           iconStart={<BookmarkIcon size={20} />}
-          className={saved ? styles.saved : styles.save}
-          onClick={(e) => {
-            if (guest) signIn.open(e.currentTarget, { next, reason: "save", onLeave: () => leaveSave(bookId, Date.now()) });
-            else put(!saved);
-          }}
+          className={shown ? styles.saved : styles.save}
+          onClick={() => (me.status === "loading" ? setPressed(true) : press())}
         >
           {/* both words, so the button keeps its size */}
           <span className={styles.words}>
-            <span data-off={saved ? "" : undefined}>{SAVE.save}</span>
-            <span data-off={saved ? undefined : ""}>{SAVE.saved}</span>
+            <span data-off={shown ? "" : undefined}>{SAVE.save}</span>
+            <span data-off={shown ? undefined : ""}>{SAVE.saved}</span>
           </span>
         </Button>
         {told?.end === "saved" && !reduced ? (
@@ -97,9 +119,9 @@ export function SaveButton({ bookId, saved, mine, bookHref, next, current = true
         ) : null}
       </div>
       <p role="status" className="sr-only">
-        {told && !problem ? SAVE.told[told.end] : ""}
+        {told?.end === "saved" || told?.end === "removed" ? SAVE.told[told.end] : ""}
       </p>
-      {told && problem ? (
+      {told?.end === "refused" || told?.end === "unclear" ? (
         <p role="alert" className={styles.problem}>
           {SAVE.told[told.end]}
         </p>

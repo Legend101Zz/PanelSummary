@@ -44,6 +44,7 @@ import {
 } from "@/components/book/startCheck";
 import { SaveButton } from "@/components/feed/SaveButton";
 import { nextMangaHref } from "@/components/feed/feedLogic";
+import { useSaves } from "@/components/feed/useSaves";
 import { SvgPage } from "@/components/SvgPage";
 import { Sheet } from "@/components/Paper";
 import { PageIcon, ZoomReset } from "@/components/Icons";
@@ -157,11 +158,13 @@ export function Reader({ bookId }: { bookId: string }) {
 
   // ---------------------------------------------------------------- data
 
+  const { saves, keep: keepSave, anew: savesAnew } = useSaves();
   useEffect(() => {
+    savesAnew();
     getBook(bookId)
       .then((b) => setBook(b))
       .catch(() => undefined);
-  }, [bookId]);
+  }, [bookId, savesAnew]);
 
   useEffect(() => {
     if (editionId) return;
@@ -842,7 +845,7 @@ export function Reader({ bookId }: { bookId: string }) {
             lastPageSvg={accepted && page ? page.svg : null}
             bookHref={bookHref}
             nextHref={nextMangaHref(bookId)}
-            save={canSave(book) ? <SaveButton bookId={bookId} saved={book.saved === true} mine={false} bookHref={bookHref} onChange={(saved) => setBook((b) => (b?.id === bookId ? { ...b, saved } : b))} /> : null}
+            save={canSave(book) ? <SaveButton bookId={bookId} saved={saves[bookId] ?? book.saved === true} mine={false} bookHref={bookHref} onChange={(saved) => keepSave(bookId, saved)} /> : null}
             madeBy={book ? { mine: book.mine, owner_handle: book.owner_handle } : null}
           />
         ) : null}
