@@ -272,6 +272,8 @@ export interface Edition {
   active_seconds?: number | null;
   /** Cost range to draw the planned pages. Set only while status is awaiting_plan_review. */
   draw_estimate_usd?: Range | null;
+  /** The same on a key of the person's own, at the price of its model. Absent from an older server. */
+  own_draw_estimate_usd?: Range | null;
   /** True in the view a reader gets: no policy, no spend, no stop reason, no error, no timings. */
   reduced?: boolean;
 }

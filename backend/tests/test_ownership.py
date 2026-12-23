@@ -626,12 +626,15 @@ def test_the_draw_estimate_is_money_and_a_reader_does_not_see_it(monkeypatch, tm
         edition = await _insert_edition(book, status="awaiting_plan_review")
         url = f"/editions/{edition.id}"
         async with api_client(app, token=await sign_in(site_owner)) as api:
-            assert (await api.get(url)).json()["draw_estimate_usd"] == draw_cost_range(2)
+            body = (await api.get(url)).json()
+            assert body["draw_estimate_usd"] == draw_cost_range(2) == {"low": 0.04, "high": 0.07}
+            assert body["own_draw_estimate_usd"] == {"low": 0.02, "high": 0.04}  # with a key of their own: half of it
         for token in (None, await sign_in(member)):
             async with api_client(app, token=token) as api:
                 body = (await api.get(url)).json()
-                assert body["status"] == "awaiting_plan_review" and body["reduced"] is True and body["draw_estimate_usd"] is None
-                assert (await api.get(f"/books/{book.id}/editions")).json()[0]["draw_estimate_usd"] is None
+                assert body["status"] == "awaiting_plan_review" and body["reduced"] is True
+                listed = (await api.get(f"/books/{book.id}/editions")).json()[0]
+                assert [view[f"{kind}draw_estimate_usd"] for view in (body, listed) for kind in ("", "own_")] == [None] * 4
 
     _run(monkeypatch, tmp_path, scenario)
 

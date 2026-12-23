@@ -178,14 +178,29 @@ def test_the_pair_is_the_one_of_the_tab_and_of_the_goals():
 
 
 @pytest.mark.parametrize("replay", ["andersen-18", "happy-prince-two-tales"])
-def test_the_prices_give_the_cost_of_every_real_receipt(replay):
-    from app.pairs import PAIRS
+def test_a_real_receipt_counts_at_the_prices_of_m3_and_costs_a_person_less_than_half(replay):
+    from app.pairs import COUNTED_AT, PAIRS, usd
 
+    pair = PAIRS[PAIR]
     calls = json.loads((REPO / f"scripts/fixtures/replays/{replay}/receipts.json").read_text(encoding="utf-8"))["calls"]
     assert len(calls) >= 20
     for call in calls:
-        assert (call["model"], call["cost_basis"]) == (PAIRS[PAIR].model, PAIRS[PAIR].price_source)
-        assert PAIRS[PAIR].cost(call["tokens"]) == pytest.approx(call["cost_usd"], abs=1e-6)
+        assert (call["model"], call["cost_basis"][:29]) == (pair.model, "estimate on MiniMax-M3 rates ")
+        assert usd(call["tokens"], COUNTED_AT) == pytest.approx(call["cost_usd"], abs=1e-6)
+        assert 0 < pair.cost(call["tokens"]) <= pair.estimate_share * call["cost_usd"] + 1e-6
+
+
+def test_the_estimate_on_an_own_key_is_never_below_what_the_prices_make_of_it():
+    """Estimates are measured at COUNTED_AT's prices, and a person is told ``estimate_share`` of them. A new price or a new
+    pair for which that is too little fails here."""
+    from app.pairs import COUNTED_AT, PAIRS
+
+    for pair in PAIRS.values():
+        assert set(pair.price_per_million) == set(COUNTED_AT) and pair.price_source
+        for kind, price in pair.price_per_million.items():
+            assert 0 <= price <= pair.estimate_share * COUNTED_AT[kind], (pair.id, kind)
+    assert PAIRS[PAIR].price_per_million == {"input": 0.15, "output": 0.60, "cache_read": 0.015, "cache_write": 0}
+    assert PAIRS[PAIR].estimate({"low": 0.44, "high": 1.24, "basis": "words"}) == {"low": 0.22, "high": 0.62}
 
 
 # --- our key and our money ---
@@ -1099,7 +1114,7 @@ GOOD = {"input": 20_000, "output": 5000, "cache_read": 100_000, "cache_write": 0
         {**GOOD, "cache_write": 10**18},
         {**GOOD, "output": "5000"},
         {**GOOD, "input": True},
-        {**GOOD, "output": 1_400_000},  # whole and possible, but no page may cost $1.68
+        {**GOOD, "output": 1_400_000},  # whole and possible, but the worker counts $1.68 for it and ends a page at $0.80
         ["many"],
     ],
     ids=["below nothing", "beyond the database", "a part", "far too many", "a text", "a yes", "too dear", "a list"],
@@ -1134,15 +1149,17 @@ def test_the_cost_is_counted_from_the_tokens(tmp_path, monkeypatch):
         worker.stops = {(PAGE, 2): ("OWN_KEY_AWAY", 1)}
         edition_id = await _press(api, book_id)
         await _work()
-        dear = (20_000 * 0.3 + 5000 * 1.2 + 100_000 * 0.06) / 1e6
-        rest = (10 * 0.3 + 5 * 1.2) / 1e6 + (1000 * 0.3 + 100 * 1.2) / 1e6  # the plan, and the call that was cut off
+        dear = (20_000 * 0.15 + 5000 * 0.6 + 100_000 * 0.015) / 1e6
+        rest = (10 * 0.15 + 5 * 0.6) / 1e6 + (1000 * 0.15 + 100 * 0.6) / 1e6  # the plan, and the call that was cut off
         edition = await _edition(edition_id)
         assert edition.own_key_cost_usd == pytest.approx(2 * dear + rest)
         assert edition.own_key_calls == 4 + 1 + 7 + 2  # the requests to the model, as the worker counted them
-        assert edition.totals.cost_usd == pytest.approx(2 * dear + rest)
-        assert (await _pages(edition_id))[0].receipts[0]["tokens"]["total"] == 125_000
+        assert edition.totals.cost_usd == pytest.approx(2 * dear + rest, abs=1e-6)  # the end of a run rounds it
+        receipt = (await _pages(edition_id))[0].receipts[0]
+        assert (receipt["tokens"]["total"], receipt["cost_usd"]) == (125_000, pytest.approx(dear))
+        assert receipt["cost_basis"] == "MiniMax's price list, 24 December 2026"  # the worker names the prices that it counted with
         view = (await api.get(f"/editions/{edition_id}")).json()
-        assert (view["own_key_calls"], view["own_key_cost_usd"]) == (14, round(2 * dear + rest, 6))
+        assert (view["own_key_calls"], view["own_key_cost_usd"]) == (14, round(edition.own_key_cost_usd, 6))
 
     _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
 
@@ -1174,7 +1191,7 @@ def test_the_part_on_the_own_key_is_told_apart_from_the_whole(tmp_path, monkeypa
         ours = (await _edition(edition_id)).totals.cost_usd
         await _go_on(api, edition_id, **OWN)
         edition = await _edition(edition_id)
-        assert ours > 0.02 and edition.own_key_cost_usd == pytest.approx(2 * 9e-6)
+        assert ours > 0.02 and edition.own_key_cost_usd == pytest.approx(2 * 4.5e-6)
         assert edition.totals.cost_usd == pytest.approx(ours + edition.own_key_cost_usd)
         assert await _spent() == pytest.approx(ours)
 
@@ -1606,7 +1623,7 @@ def test_the_end_that_a_person_gives_it_in_the_middle(tmp_path, monkeypatch, how
             edition = await _edition(edition_id)
             assert (edition.status, edition.pages_accepted, await _states(edition_id)) == ("cancelled", 1, ["accepted", "pending", "pending"])
             # what the stopped call had used too, counted from its tokens like that of the three before it
-            assert edition.own_key_cost_usd == pytest.approx(4 * 9e-6)
+            assert edition.own_key_cost_usd == pytest.approx(4 * 4.5e-6)
             worker.waits.clear()
             await _go_on(api, edition_id)
             assert (await _edition(edition_id)).status == "complete"
@@ -1851,8 +1868,9 @@ def test_the_estimate_for_an_own_key(tmp_path, monkeypatch):
         estimate = (await who.writer.get(path)).json()
         cost, pages = estimate["estimated_cost_usd"], estimate["estimated_manga_pages"]
         assert estimate["own_key"] == {
-            "pair": PAIR, "label": "MiniMax M3.1 Flash", "low_usd": cost["low"], "high_usd": cost["high"], "data_mb": 12 + 5 * pages["high"],
+            "pair": PAIR, "label": "MiniMax M3.1 Flash", "low_usd": round(cost["low"] / 2, 2), "high_usd": round(cost["high"] / 2, 2), "data_mb": 12 + 5 * pages["high"],
         }  # fmt: skip
+        assert 0 < estimate["own_key"]["low_usd"] < estimate["own_key"]["high_usd"] < cost["high"]
         assert (await who.writer.get(path, params={"section_ids": "s1"})).json()["own_key"]["data_mb"] < estimate["own_key"]["data_mb"]
         assert (await who.owner.get(path)).json()["own_key"] is None  # it is not theirs to draw
         _setting(monkeypatch, "OWN_KEY", "owner")

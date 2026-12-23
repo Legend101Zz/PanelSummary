@@ -74,7 +74,7 @@ export function PlanReview({
         <StepList className={styles.steps} steps={["Reading the book", "Planning the pages", "Checking the plan", "Drawing the pages"].map((label) => ({ label }))} current={2} />
         <p className={styles.reviewLead}>Nothing is drawn yet. Look at the plan{block ? "." : ", then draw the pages."}</p>
       </div>
-      {own ? <OwnEstimate tab="Estimate to draw" money={draw ?? null} spent={e.own_key_cost_usd ?? 0} /> : null}
+      {own ? <OwnEstimate tab="Estimate to draw" money={e.own_draw_estimate_usd ?? null} spent={e.own_key_cost_usd ?? 0} /> : null}
       {block ? (
         <FreeReason block={block} view={{ state: null, now: 0, ...free, block, said: own?.does === "wait" ? !!own.said : !!free?.said }} />
       ) : own ? (

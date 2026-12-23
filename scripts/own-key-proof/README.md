@@ -82,10 +82,11 @@ something went wrong on our side, and no call comes to the provider after Stop. 
 ## The same manga in both modes
 
 `--mode both` compares what the two runs left. All must be the same: the questions to the provider, letter by letter,
-the pages, the tokens, the costs and every other field of the manga in the database. Only the ids, the times and the
-fields that say whose key it was may differ. A cost may differ by 0.00001 dollars, because only the worker rounds it. On
-the site's key a goal may also have one turn more: the agent library can begin one when the answer is accepted already, and
-the worker cuts it off.
+the pages, the tokens and every other field of the manga in the database. Only the ids, the times and the fields that say
+whose key it was may differ, and the costs: the site counts its own at MiniMax-M3's prices, and a person's at the price of the
+model (`backend/app/pairs.py`). So each cost must be that of its tokens at its own price, to 0.00001 dollars. On the site's
+key a goal may also have one turn more: the agent library can begin one when the answer is accepted already, and the worker
+cuts it off.
 Both draw one page at a time. With more, a page may or may not be told of the page before it.
 
 ## The places

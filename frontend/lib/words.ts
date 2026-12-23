@@ -402,7 +402,7 @@ export const SETTINGS_SET_NOTE = "\"Set\" is the most the check can say: it cann
 export const SETTINGS_MODELS_NOTE =
   "The column shows what the server sends. The server asks for no thinking on the plan and the pages, but the Flash model cannot turn thinking off, so it is sent \"low\". A retry is sent \"medium\". The owner can set any step to MiniMax-M3 with an environment setting. The app does not change models by itself. Each page gets a PNG preview of itself to check.";
 export const SETTINGS_LEAVES = "The book text and a preview of each page go to MiniMax to make the manga.";
-export const SETTINGS_COST = "Costs are estimates at MiniMax-M3 rates, because MiniMax publishes no price for the M3.1 Flash model. They are not a bill.";
+export const SETTINGS_COST = "Costs are counted at MiniMax-M3's prices. MiniMax-M3.1 Flash costs half of that or less. They are not a bill.";
 export const SETTINGS_DATA = "On the PanelSummary server.";
 /** The version line of About. The version itself is APP_VERSION (lib/version.ts), the same text as the rail foot. */
 export const settingsVersion = (version: string): string => `PanelSummary ${version}`;
@@ -1380,7 +1380,7 @@ export const ownKeyDrawing = (provider: string, label: string) => {
     retryOwn: "Retry with my key",
     drawOwn: "Draw with my own key",
     /** Beside Draw this page again, and Retry failed pages. */
-    redraw: "Your provider bills you about $0.02.",
+    redraw: "Your provider bills you about $0.01.",
     eachPage: "Your provider bills you for each page it draws.",
     /** A finished manga. The cost is the least that it was: a call that broke off may have cost more. */
     result: (cost: string) => `Your cost was about ${cost}. The bill of ${provider} can be a little higher.`,

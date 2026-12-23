@@ -157,6 +157,7 @@ function detail(id, status, jobId, pages, extra = {}) {
     coverage: {}, totals: TOTALS, policy: {}, error: null, provider_stop: null, job_id: jobId, created_at: T0, finished_at: null, scope: { section_ids: ["s1"] },
     job: active && jobId ? job(jobId) : null, has_plan: true, plan_omitted: null, active_seconds: 300,
     draw_estimate_usd: status === "awaiting_plan_review" ? { low: 0.1, high: 0.2 } : null,
+    own_draw_estimate_usd: status === "awaiting_plan_review" ? { low: 0.05, high: 0.1 } : null,
     book: { title: "Sample", author: "A", logline: "l", kind: "x", sections: SECTIONS.map((s) => ({ id: s.id, title: s.title })), cast: [], claims: [] },
     pages: pages.map((s, i) => ({ page_number: i + 1, section_id: "s1", status: s, attempts: 1, beat: `beat ${i + 1}`, error: null })),
     ...extra,

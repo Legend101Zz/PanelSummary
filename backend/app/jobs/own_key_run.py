@@ -26,7 +26,7 @@ from app.access import can_use_own_key
 from app.documents import Edition, EditionArtifact, EditionPage, GenerationJob, User, utcnow
 from app.free_pages import THEY_STAY
 from app.jobs.runner import JobCancelled, ProviderStop
-from app.pairs import PAIRS, Pair
+from app.pairs import COUNTED_AT, PAIRS, Pair, usd
 from app.preflight import own_key_most_pages, own_key_plan_pages
 from app.worker_client import WorkerOutcome
 
@@ -165,7 +165,8 @@ class OwnKeyRun:
         state, result, error = outcome.state, outcome.result, self._error(outcome.error)
         if state == "SUCCEEDED" and (why := self._why_not(goal_type, result, tokens)):
             state, result, error = "FAILED", None, {"code": UNUSABLE, "message": why}
-        return WorkerOutcome(state, result, error, _trace(outcome.trace or {}) | {"tokens": tokens or _usage_of(0, 0, 0, 0), "cost_usd": cost})
+        counted = {"tokens": tokens or _usage_of(0, 0, 0, 0), "cost_usd": cost, "cost_basis": self.pair.price_source}
+        return WorkerOutcome(state, result, error, _trace(outcome.trace or {}) | counted)
 
     def _usage(self, goal_type: str, told: Any) -> tuple[Optional[dict[str, int]], float]:
         """The tokens of a call and what they cost; none of either when they cannot be."""
@@ -175,9 +176,10 @@ class OwnKeyRun:
         if None in counts:
             return None, 0.0
         tokens = _usage_of(*counts)
-        cost = self.pair.cost(tokens)
-        # The worker ends a goal at its cap; the last call before that can go over it.
-        return (tokens, cost) if cost <= 2 * self.pair.stage_caps_usd[_CAP_OF[goal_type]] else (None, 0.0)
+        # The worker ends a goal at its cap, and counts at its own prices; the last call before that can go over it.
+        if usd(tokens, COUNTED_AT) > 2 * self.pair.stage_caps_usd[_CAP_OF[goal_type]]:
+            return None, 0.0
+        return tokens, self.pair.cost(tokens)
 
     def _why_not(self, goal_type: str, result: Any, tokens: Optional[dict[str, int]]) -> Optional[str]:
         """Why an answer is not taken. None: it is."""
@@ -221,7 +223,7 @@ def _usage_of(*counts: int) -> dict[str, int]:
 def _trace(told: dict[str, Any]) -> dict[str, Any]:
     """What the worker measured, with an end to every text and number: names of tools and the last words of the model are
     what the browser sent. What the provider said when it refused is left out."""
-    short = ("provider", "model", "thinking", "thinking_sent", "cost_basis", "stop_reason")
+    short = ("provider", "model", "thinking", "thinking_sent", "stop_reason")
     counted = ("turns", "submits", "truncated_turns", "nudges")
     skill = told.get("skill")
     calls = [call for call in told.get("tool_calls") or [] if isinstance(call, dict)]

@@ -167,8 +167,9 @@ const modelCache = new Map<string, Promise<{ model: unknown; runtime: ModelRunti
 
 /**
  * Flash price: MiniMax publishes no price for MiniMax-M3.1-Flash-Preview (pricing page and
- * Anthropic-API page checked 2026-10-09; see docs/launch/T0-model.md). We use the M3 rates and
- * say so on every receipt. Never invent a price.
+ * Anthropic-API page checked in October 2026; see docs/launch/T0-model.md; since then its price list has
+ * MiniMax-M3.1-Flash at half of the M3 rates or less, backend/app/pairs.py). We use the M3 rates and
+ * say so on every receipt. Never invent a price. The text stays as it is: saved receipts carry it.
  */
 export const FLASH_COST_BASIS = "estimate on MiniMax-M3 rates (no published price for MiniMax-M3.1-Flash-Preview)";
 export const CATALOG_COST_BASIS = "Pi catalog rates";

@@ -325,6 +325,14 @@ def _iso(value) -> str:
     return value.isoformat() if hasattr(value, "isoformat") else str(value)
 
 
+def _draw_estimates(edition: Edition) -> dict:
+    """What it costs to draw the pages of a plan: as the site counts it, and on a person's own key. Which one a page shows
+    depends on who draws, and the page decides that (``goOn.ts``): also a manga of another lane can go on with an own key."""
+    ours = draw_cost_range(edition.page_total)
+    pair = PAIRS.get(edition.pair or "") or next(iter(PAIRS.values()))
+    return {"draw_estimate_usd": ours, "own_draw_estimate_usd": pair.estimate(ours)}
+
+
 def edition_view(edition: Edition, *, full: bool, site_owner: bool = False) -> dict:
     """The edition as the pages show it. `full` is whether the viewer may edit the book. Someone who may not sees
     the same shape with the money, the policy and the failure details taken out (`reduced` is true). Without
@@ -361,8 +369,8 @@ def edition_view(edition: Edition, *, full: bool, site_owner: bool = False) -> d
         "timings": {key: _iso(value) for key, value in (edition.timings or {}).items()} if full else None,
         # Sum of the run times of the jobs; null when not recorded (v0.1 editions).
         "active_seconds": round(edition.active_seconds, 1) if edition.active_seconds else None,
-        # Cost range to draw the planned pages; only while the plan waits for review, and only for those who may edit.
-        "draw_estimate_usd": draw_cost_range(edition.page_total) if full and edition.status in WAITING else None,
+        # Cost ranges to draw the planned pages; only while the plan waits for review, and only for those who may edit.
+        **(_draw_estimates(edition) if full and edition.status in WAITING else {"draw_estimate_usd": None, "own_draw_estimate_usd": None}),
         "reduced": not full,
     }
 

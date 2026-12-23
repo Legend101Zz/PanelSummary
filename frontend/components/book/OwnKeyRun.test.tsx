@@ -215,21 +215,21 @@ describe("the end, on the own key", () => {
     expect(t).toContain("This page could not be drawn.");
     expect(t).not.toMatch(/The MiniMax plan|token plan/);
   });
-  it("Draw this page again: about two cents, from their provider", () => {
+  it("Draw this page again: about a cent, from their provider", () => {
     const e = edition("complete", [A, A]);
     const grid = (key: KeyHere) => said(draw(createElement(PagesGrid, { bookId: BOOK.id, edition: e, defaultBeats: true, sectionTitles: {}, narrow: false, canRedraw: true, onRedraw: () => {}, held: false, free: free(), redrawOn: oneWay(ways(e, { key })) } as unknown as Parameters<typeof PagesGrid>[0])));
-    expect(grid(SAVED)).toContain("Your provider bills you about $0.02.");
+    expect(grid(SAVED)).toContain("Your provider bills you about $0.01.");
     expect(grid(NONE)).toContain("There is no key in this browser.");
     expect(grid(NONE)).not.toContain("Draw this page again");
   });
 });
 
 describe("a plan that waits for the person, made with their own key", () => {
-  const e = edition("awaiting_plan_review", [P, P], { draw_estimate_usd: { low: 0.2, high: 0.6 }, own_key_cost_usd: 0.05, plan: null } as unknown as Partial<EditionDetail>);
+  const e = edition("awaiting_plan_review", [P, P], { draw_estimate_usd: { low: 0.2, high: 0.6 }, own_draw_estimate_usd: { low: 0.1, high: 0.3 }, own_key_cost_usd: 0.05, plan: null } as unknown as Partial<EditionDetail>);
   const review = (o: Case) => draw(createElement(PlanReview, { book: BOOK, edition: e, pending: null, actionError: null, stopError: null, held: false, note: null, narrow: !!o.narrow, onApprove: () => {}, onStop: () => {}, free: free(), ways: ways(e, o) } as unknown as Parameters<typeof PlanReview>[0]));
   it("Draw the pages is on the key, with what the provider will ask for it", () => {
     const html = review({});
-    expect(said(html)).toContain("Draws with your own key (MiniMax M3.1 Flash). Your provider bills you about $0.20 to $0.60.");
+    expect(said(html)).toContain("Draws with your own key (MiniMax M3.1 Flash). Your provider bills you about $0.10 to $0.30.");
     expect(said(html)).toContain("Your cost so far is about $0.05.");
     expect(orange(html)).toEqual(["Draw the pages"]);
     expect(said(html)).not.toMatch(/free page/i);

@@ -98,7 +98,7 @@ const page = (n) => sample.pages.find((p) => p.page_number === n);
 const sections = sample.book_source.sections.map(({ unit_ids: _units, ...s }) => s);
 const editionView = {
   ...Object.fromEntries(["status", "page_total", "pages_accepted", "pages_failed", "coverage", "totals", "created_at", "finished_at", "timings"].map((k) => [k, sample.edition[k]])),
-  id: E, book_id: B, job_id: null, error: null, policy: {}, provider_stop: null, scope: null, active_seconds: 300, draw_estimate_usd: null,
+  id: E, book_id: B, job_id: null, error: null, policy: {}, provider_stop: null, scope: null, active_seconds: 300, draw_estimate_usd: null, own_draw_estimate_usd: null,
 };
 const editionDetail = {
   ...editionView, job: null, has_plan: true, plan_omitted: null,

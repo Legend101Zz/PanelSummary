@@ -372,8 +372,8 @@ def _own_key_start(book: LibraryBook, user: Optional[User], estimate: dict) -> O
     for who cannot do that with this book."""
     if not access.can_use_own_key(user) or not access.can_start_run(book, user):
         return None
-    pair = next(iter(PAIRS.values()))  # the one there is. The measured runs were drawn with its model, at its prices
-    cost, pages = estimate["estimated_cost_usd"], estimate["estimated_manga_pages"]
+    pair = next(iter(PAIRS.values()))  # the one there is. The measured runs were drawn with its model
+    cost, pages = pair.estimate(estimate["estimated_cost_usd"]), estimate["estimated_manga_pages"]
     return {
         "pair": pair.id,
         "label": pair.label,
