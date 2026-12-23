@@ -148,6 +148,17 @@ describe("what ends it", () => {
     expect([made.length, relay(s).state, relay(s).key.saved]).toEqual([1, "off", false]);
   });
 
+  it("the key goes while an older look into the key store is still out: what that look finds is not believed", async () => {
+    let found!: (state: { saved: boolean; tested_at: string | null }) => void;
+    vi.mocked(keyState).mockImplementation(() => new Promise((yes) => (found = yes)));
+    const s = on(me({ ownKeyRun: RUN }));
+    await s.settle();
+    await forgetKeys();
+    found({ saved: true, tested_at: "2026-12-23T10:00:00Z" });
+    await s.settle();
+    expect([made.length, relay(s).state, relay(s).key.saved]).toEqual([0, "off", false]);
+  });
+
   it("another person, or nobody, is signed in now", async () => {
     for (const [user, says] of [[null, "gone"], [{ ...PERSON, id: "u2" }, "other"]] as const) {
       made = [];
