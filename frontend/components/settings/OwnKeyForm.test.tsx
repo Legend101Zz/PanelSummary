@@ -215,6 +215,18 @@ describe("Where your key lives", () => {
   });
 });
 
+describe("another account on the same page", () => {
+  it("gets a panel of its own: nothing of the panel before is in it", () => {
+    const s = stage(OwnKeyForm, { person: ME });
+    const before = s.all(KeyOfPair)[0];
+    s.again({ person: "u2" });
+    const after = s.all(KeyOfPair)[0];
+    expect(after.props).toEqual({ person: "u2", pair: "minimax-flash" });
+    expect(after.key).not.toBe(before.key); // React keeps the state, and the field with its text, of a part whose key stays the same
+    expect([before.key, after.key].every(Boolean)).toBe(true);
+  });
+});
+
 describe("Test key says what MiniMax said", () => {
   it.each<[string, () => Promise<Response>, string]>([
     ["wrong", refuses(401, "authentication_error"), "MiniMax said this key is wrong. Check you copied all of it, then test again."],
