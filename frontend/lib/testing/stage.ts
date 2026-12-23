@@ -128,6 +128,10 @@ export function stage<P>(Component: (props: P) => ReactNode, props: P, contexts:
       }
     },
     draw,
+    /** It goes off the page: its effects are undone. */
+    leave() {
+      for (const c of actor.cells) (c as { undo?: Undo }).undo?.();
+    },
     /** The parent gives it other props, or another person is here. */
     again(next: P, others: [object, unknown][] = []) {
       props = next;

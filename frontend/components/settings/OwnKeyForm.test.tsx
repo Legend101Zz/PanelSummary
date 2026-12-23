@@ -1,0 +1,434 @@
+import { Socket } from "node:net";
+import { createElement, type ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetKeys } from "@/lib/forgetKey";
+import { emptyPage, stage } from "@/lib/testing/stage";
+import { Button, Notice } from "@/components/ui";
+import { KeyOfPair, OwnKeyForm } from "./OwnKeyForm";
+
+// The key of one pair, on a stage, with the real test of a key: this file is the provider, and nothing may reach the network.
+const KEY = "mmfake-Q7xK2vN9bT4mW8zR1cY6hD3pL5gJ0sF7uE2aZ9kXw3";
+const OTHER = "mmfake-Z1yX3wV5uT7sR9qP2oN4mL6kJ8iH0gF1eD3cB5aA7";
+const ME = "u1";
+
+/** The key store of this browser, and what it did, in order. */
+const store = vi.hoisted(() => ({
+  keys: new Map<string, { key: string; tested: string | null }>(),
+  did: [] as string[],
+  /** What the next saves do: all is well, nothing is saved, or it is saved and the browser says so too late. */
+  saving: "good" as "good" | "fails" | "late",
+  usable: true,
+  removable: true,
+  before: {} as Record<string, (() => void) | undefined>,
+}));
+vi.mock("@/lib/ownKey/keyStore", () => {
+  const no = () => new Error("This browser can't keep a key.");
+  const begin = async (what: string) => {
+    if (!store.usable) throw no();
+    store.did.push(what);
+    store.before[what]?.();
+  };
+  return {
+    keyState: async (user: string, pair: string) => {
+      await begin("look");
+      const s = store.keys.get(`${user} ${pair}`);
+      return { saved: !!s, tested_at: s?.tested ?? null };
+    },
+    readKey: async (user: string, pair: string) => (await begin("read"), store.keys.get(`${user} ${pair}`)?.key ?? null),
+    saveKey: async (user: string, pair: string, key: string) => {
+      await begin("save");
+      if (store.saving !== "fails") store.keys.set(`${user} ${pair}`, { key, tested: null });
+      if (store.saving !== "good") throw no();
+    },
+    markTested: async (user: string, pair: string, at: string) => {
+      await begin("mark");
+      const s = store.keys.get(`${user} ${pair}`);
+      if (s) s.tested = at;
+    },
+    removeKeys: async () => {
+      await begin("remove");
+      if (!store.removable) throw no();
+      store.keys.clear();
+    },
+  };
+});
+vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
+
+const provider = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+const connect = vi.fn(() => {
+  throw new Error("a test tried to open a connection");
+});
+const answer = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status });
+const HELLO = answer(200, { type: "message", role: "assistant", content: [{ type: "text", text: "Hello" }], usage: { output_tokens: 1 } });
+const refuses = (status: number, type: string, message = "no") => answer(status, { type: "error", error: { type, message } });
+
+beforeEach(() => {
+  Object.assign(store, { keys: new Map(), did: [], saving: "good", usable: true, removable: true, before: {} });
+  provider.mockReset().mockImplementation(HELLO);
+  vi.stubGlobal("fetch", provider);
+  vi.spyOn(Socket.prototype, "connect").mockImplementation(connect as never);
+  const page = emptyPage();
+  vi.stubGlobal("window", page.window);
+  vi.stubGlobal("document", page.document);
+});
+afterEach(() => {
+  expect(connect).not.toHaveBeenCalled();
+  for (const [url] of provider.mock.calls) expect(new URL(url).origin).toBe("https://api.minimax.io");
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** Every text in what was drawn: the props of every element, however deep. Functions and refs are not text. */
+const textsOf = (tree: unknown) => JSON.stringify(tree, (key, value) => (key === "_owner" || key === "_store" || key === "ref" || typeof value === "function" ? undefined : value));
+const words = (el: unknown): string => {
+  if (typeof el === "string" || typeof el === "number") return String(el);
+  if (Array.isArray(el)) return el.map(words).join("");
+  const props = (el as ReactElement<{ children?: unknown }> | null)?.props;
+  return props ? words(props.children) : "";
+};
+
+/** The panel, with a field of its own that holds what a person typed. */
+async function open(person = ME) {
+  const field = { value: "" };
+  const s = stage(KeyOfPair, { person, pair: "minimax-flash" }, [], (el) => (el.type === "input" ? field : null));
+  await s.settle();
+  const button = (label: string) => s.all(Button).find((b) => words(b) === label);
+  const press = (label: string) => {
+    const b = button(label);
+    if (!b) throw new Error(`no button "${label}"`);
+    if (!b.props.disabled) (b.props.onClick as () => void)();
+    s.draw();
+  };
+  const input = () => s.all("input")[0]?.props as (Record<string, unknown> & { onChange(e: object): void; onKeyDown(e: object): void }) | undefined;
+  return {
+    ...s,
+    field,
+    button,
+    press,
+    input,
+    type: (text: string) => {
+      field.value = text;
+      input()!.onChange({ target: field });
+      s.draw();
+    },
+    /** The box with the answer: its role (its own, or that of the live region it stands in) and its words. */
+    box: () => {
+      const box = s.all(Notice)[0];
+      return box ? { alert: box.props.role === "alert", tone: box.props.tone, says: words(box) } : null;
+    },
+    says: () => words(s.tree()),
+  };
+}
+type Panel = Awaited<ReturnType<typeof open>>;
+const testTyped = async (p: Panel, key = KEY) => {
+  p.type(key);
+  p.press("Test key");
+  await p.settle();
+};
+
+describe("the field", () => {
+  it("is a password field that no browser fills in, with no name and in no form", () => {
+    const html = renderToStaticMarkup(createElement(OwnKeyForm, { person: ME })).replace(/&#x27;/g, "'");
+    const input = html.match(/<input[^>]*>/)![0];
+    for (const part of ['type="password"', 'autoComplete="off"', 'spellCheck="false"', 'autoCapitalize="none"', 'placeholder="Paste your key"']) expect(input).toContain(part);
+    expect(input).not.toMatch(/ name=| value=/);
+    expect(html).not.toContain("<form");
+    expect(html).toContain(`<label for="${input.match(/ id="([^"]+)"/)![1]}"`);
+    expect(html).toContain(">MiniMax key</label>");
+  });
+  it("the model is picked from the fixed pairs: one today", () => {
+    const html = renderToStaticMarkup(createElement(OwnKeyForm, { person: ME }));
+    expect([...html.matchAll(/<option[^>]*>([^<]*)</g)].map((m) => m[1])).toEqual(["MiniMax M3.1 Flash"]);
+    expect(html).toMatch(/<label for="([^"]+)"[^>]*>Model<\/label>[\s\S]*<select id="\1"/);
+  });
+  it("Show and Hide change how it looks and nothing else", async () => {
+    const p = await open();
+    p.type(KEY);
+    expect(p.input()!.type).toBe("password");
+    p.press("Show");
+    expect(p.input()!.type).toBe("text");
+    p.press("Hide");
+    expect(p.input()!.type).toBe("password");
+    expect(p.field.value).toBe(KEY);
+  });
+  it("empty: what to do, and Test key is off. Typed: it is to be tested", async () => {
+    const p = await open();
+    expect(p.says()).toContain("Paste the key from your MiniMax account, then test it.");
+    expect(p.button("Test key")!.props.disabled).toBe(true);
+    p.type("  ");
+    expect(p.button("Test key")!.props.disabled).toBe(true);
+    p.type(KEY);
+    expect(p.says()).toContain("Test the key before you draw with it.");
+    expect(p.button("Test key")!.props).toMatchObject({ disabled: false, variant: "primary" });
+  });
+  it("Enter in the field tests too, once for each press", async () => {
+    const p = await open();
+    p.type(KEY);
+    p.input()!.onKeyDown({ key: "a", repeat: false });
+    p.input()!.onKeyDown({ key: "Enter", repeat: true });
+    expect(provider).not.toHaveBeenCalled();
+    p.input()!.onKeyDown({ key: "Enter", repeat: false });
+    await p.settle();
+    expect(provider).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Test key says what MiniMax said", () => {
+  it.each<[string, () => Promise<Response>, string]>([
+    ["wrong", refuses(401, "authentication_error"), "MiniMax said this key is wrong. Check you copied all of it, then test again."],
+    ["no credit", refuses(402, "billing_error"), "The key is right, but your MiniMax account has no credit left. Add credit at MiniMax, then test again."],
+    ["limit", refuses(429, "rate_limit_error"), "MiniMax says this key reached its limit. Try again later."],
+    ["no answer", () => Promise.reject(new TypeError("Failed to fetch")), "MiniMax did not answer. Check your connection, then test again."],
+  ])("%s: an alert, nothing is saved, and the key stays in the field to be mended", async (_, says, sentence) => {
+    provider.mockImplementation(says);
+    const p = await open();
+    await testTyped(p);
+    expect(p.box()).toEqual({ alert: true, tone: "needs", says: sentence });
+    expect(store.keys.size).toBe(0);
+    expect(p.field.value).toBe(KEY);
+    // typing on takes the old answer away
+    p.type(KEY + "4");
+    expect(p.box()).toBeNull();
+    expect(p.says()).toContain("Test the key before you draw with it.");
+  });
+  it("while it runs: the words, one request, and neither the field nor the button takes anything", async () => {
+    let done!: (r: Response) => void;
+    provider.mockImplementation(() => new Promise((r) => (done = r)));
+    const p = await open();
+    await testTyped(p);
+    expect(p.box()).toEqual({ alert: false, tone: "wait", says: "Testing the key… Asking MiniMax for one short answer." });
+    expect(p.input()!.readOnly).toBe(true);
+    expect(p.button("Test key")!.props.disabled).toBe(true);
+    p.input()!.onKeyDown({ key: "Enter", repeat: false });
+    await p.settle();
+    expect(provider).toHaveBeenCalledTimes(1);
+    done(await HELLO());
+    await p.settle();
+    expect(p.box()!.says).toBe("Key works: MiniMax answered.");
+  });
+  it("works: it is saved for this person, noted as tested, and the field is emptied and gone", async () => {
+    const p = await open();
+    await testTyped(p, `  ${KEY}\n`);
+    expect(p.box()).toEqual({ alert: false, tone: "info", says: "Key works: MiniMax answered." });
+    expect([...store.keys]).toEqual([["u1 minimax-flash", { key: KEY, tested: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/) }]]);
+    expect(p.field.value).toBe("");
+    expect(p.input()).toBeUndefined();
+    expect(p.says()).toContain("A key is saved in this browser.");
+  });
+  it("the status words stand in a live region that is there before them", async () => {
+    const p = await open();
+    const regions = () => p.all("div").filter((d) => d.props.role === "status");
+    expect(regions()).toHaveLength(1);
+    await testTyped(p);
+    expect(words(regions()[0])).toBe("Key works: MiniMax answered.");
+  });
+});
+
+describe("the key is in the field, and nowhere in what React keeps", () => {
+  it("not in any draw: typed, shown, tested, wrong, saved, replaced", async () => {
+    const p = await open();
+    const seen: string[] = [];
+    const look = () => seen.push(textsOf(p.tree()) ?? "");
+    p.type(KEY);
+    look();
+    p.press("Show");
+    look();
+    provider.mockImplementation(refuses(401, "authentication_error", `bad key ${KEY}`));
+    p.press("Test key");
+    look();
+    await p.settle();
+    look();
+    provider.mockImplementation(HELLO);
+    p.press("Test key");
+    await p.settle();
+    look();
+    p.press("Use another key");
+    look();
+    expect(seen).toHaveLength(6);
+    for (const text of seen) {
+      expect(text.length).toBeGreaterThan(200);
+      expect(text).not.toContain(KEY.slice(-8));
+    }
+  });
+});
+
+describe("a browser that can't keep a key", () => {
+  const NO = "This browser can't keep a key. Private windows often can't. Use a normal window.";
+  it("says so when the panel opens, and a test there sends no request", async () => {
+    store.usable = false;
+    const p = await open();
+    expect(p.box()).toEqual({ alert: true, tone: "needs", says: NO });
+    await testTyped(p);
+    expect(p.box()!.says).toBe(NO);
+    expect(provider).not.toHaveBeenCalled();
+    // it was only for a moment
+    store.usable = true;
+    p.press("Test key");
+    await p.settle();
+    expect(p.box()!.says).toBe("Key works: MiniMax answered.");
+  });
+  it("says so when the save fails, also when an older key is there", async () => {
+    store.keys.set("u1 minimax-flash", { key: OTHER, tested: "2026-12-01T00:00:00.000Z" });
+    store.saving = "fails";
+    const p = await open();
+    p.press("Use another key");
+    await testTyped(p);
+    expect(p.box()!.says).toBe(NO);
+    expect(store.keys.get("u1 minimax-flash")!.key).toBe(OTHER);
+  });
+  it("does not say so when the save was only told too late: the key is there", async () => {
+    store.saving = "late";
+    const p = await open();
+    await testTyped(p);
+    expect(p.box()!.says).toBe("Key works: MiniMax answered.");
+    expect(p.field.value).toBe("");
+    expect(store.keys.get("u1 minimax-flash")).toEqual({ key: KEY, tested: expect.any(String) });
+  });
+});
+
+describe("a key that is saved already", () => {
+  beforeEach(() => void store.keys.set("u1 minimax-flash", { key: OTHER, tested: "2026-12-01T00:00:00.000Z" }));
+
+  it("after a reload the panel says so. It has no field, and the key is not read", async () => {
+    const p = await open();
+    expect(p.says()).toContain("A key is saved in this browser.");
+    expect(p.input()).toBeUndefined();
+    expect(store.did).toEqual(["look"]);
+    expect(p.box()).toBeNull();
+    expect(p.says()).not.toContain("Test the key before");
+  });
+  it("one that was saved and never seen to work is to be tested", async () => {
+    store.keys.get("u1 minimax-flash")!.tested = null;
+    expect((await open()).says()).toContain("Test the key before you draw with it.");
+  });
+  it("is another person's: it is not theirs to see", async () => {
+    const p = await open("u2");
+    expect(p.says()).not.toContain("A key is saved");
+    expect(p.input()).toBeDefined();
+  });
+  it("Test key tests the saved one (after MiniMax refused it in a run, say)", async () => {
+    const p = await open();
+    p.press("Test key");
+    await p.settle();
+    expect(provider.mock.calls[0][1].headers).toMatchObject({ authorization: `Bearer ${OTHER}` });
+    expect(p.box()!.says).toBe("Key works: MiniMax answered.");
+    expect(store.keys.get("u1 minimax-flash")).toEqual({ key: OTHER, tested: expect.not.stringContaining("2026-12-01") });
+    provider.mockImplementation(refuses(401, "authentication_error"));
+    p.press("Test key");
+    await p.settle();
+    expect(p.box()!.says).toMatch(/^MiniMax said this key is wrong\./);
+    expect(p.says()).toContain("A key is saved in this browser.");
+  });
+  it("Use another key opens an empty field; the saved one stays until the new one works", async () => {
+    const p = await open();
+    p.press("Use another key");
+    expect(p.button("Use another key")!.props["aria-expanded"]).toBe(true);
+    expect(p.field.value).toBe("");
+    provider.mockImplementation(refuses(401, "authentication_error"));
+    await testTyped(p);
+    expect(store.keys.get("u1 minimax-flash")!.key).toBe(OTHER);
+    provider.mockImplementation(HELLO);
+    p.press("Test key");
+    await p.settle();
+    expect(store.keys.get("u1 minimax-flash")!.key).toBe(KEY);
+    expect(p.input()).toBeUndefined();
+  });
+  it("Use another key once more takes the field away again", async () => {
+    const p = await open();
+    p.press("Use another key");
+    p.type(KEY);
+    p.press("Use another key");
+    expect(p.input()).toBeUndefined();
+    expect(p.field.value).toBe("");
+    expect(p.says()).not.toContain("Test the key before");
+  });
+});
+
+describe("Remove key from this browser", () => {
+  const REMOVE = "Remove key from this browser";
+  beforeEach(() => void store.keys.set("u1 minimax-flash", { key: OTHER, tested: "2026-12-01T00:00:00.000Z" }));
+
+  it("removes it, says that it is gone, and the panel starts again", async () => {
+    const p = await open();
+    p.press(REMOVE);
+    await p.settle();
+    expect(store.keys.size).toBe(0);
+    expect(p.says()).toContain("The key is gone from this browser.");
+    expect(p.says()).toContain("Paste the key from your MiniMax account, then test it.");
+    expect(p.button(REMOVE)).toBeUndefined();
+    p.type(KEY);
+    expect(p.says()).not.toContain("The key is gone");
+  });
+  it("is not there while there is nothing to remove", async () => {
+    store.keys.clear();
+    expect((await open()).button(REMOVE)).toBeUndefined();
+  });
+  it("is there when the browser does not say whether there is a key", async () => {
+    store.usable = false;
+    expect((await open()).button(REMOVE)).toBeDefined();
+  });
+  it("says when it did not work, and can be pressed again", async () => {
+    store.removable = false;
+    const p = await open();
+    p.press(REMOVE);
+    await p.settle();
+    expect(p.box()).toEqual({ alert: true, tone: "needs", says: "The key could not be removed. Try again. To be sure, delete the key at MiniMax." });
+    expect(p.says()).toContain("A key is saved in this browser.");
+    store.removable = true;
+    p.press(REMOVE);
+    await p.settle();
+    expect(p.says()).toContain("The key is gone from this browser.");
+  });
+  it("one that was told too late is gone all the same", async () => {
+    const p = await open();
+    store.removable = false;
+    store.before.remove = () => store.keys.clear();
+    p.press(REMOVE);
+    await p.settle();
+    expect(p.says()).toContain("The key is gone from this browser.");
+  });
+});
+
+describe("a key that goes while it is being tested is not saved after it", () => {
+  /** A test that waits for its answer. */
+  const testing = async () => {
+    let done!: () => void;
+    provider.mockImplementation(async () => (await new Promise<void>((r) => (done = r)), HELLO()));
+    const p = await open();
+    await testTyped(p);
+    expect(p.box()!.tone).toBe("wait");
+    return { p, done: () => done() };
+  };
+  it("somebody signs out, here or in another tab: the field is empty at once, and nothing is saved", async () => {
+    const { p, done } = await testing();
+    await forgetKeys();
+    await p.settle();
+    expect(p.field.value).toBe("");
+    expect(p.box()).toBeNull();
+    done();
+    await p.settle();
+    expect(store.keys.size).toBe(0);
+    expect(p.box()).toBeNull();
+    expect(p.says()).not.toContain("A key is saved");
+  });
+  it("it goes while it is being saved: it is taken out again", async () => {
+    const p = await open();
+    store.before.save = () => {
+      store.before.save = undefined;
+      void forgetKeys();
+    };
+    await testTyped(p);
+    expect(store.did.filter((d) => d === "remove")).toHaveLength(2);
+    expect(store.keys.size).toBe(0);
+    expect(p.says()).not.toContain("A key is saved");
+  });
+  it("the person has left the panel: nobody sees the answer, so nothing is saved", async () => {
+    const { p, done } = await testing();
+    p.leave();
+    done();
+    await p.settle();
+    expect(store.did).not.toContain("save");
+    expect(store.keys.size).toBe(0);
+  });
+});

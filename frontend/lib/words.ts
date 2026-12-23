@@ -1147,6 +1147,53 @@ export const lampLabel = (resolved: ResolvedTheme): string => (resolved === "dar
 export const lampNext = (resolved: ResolvedTheme): "light" | "dark" => (resolved === "dark" ? "light" : "dark");
 
 // ---------------------------------------------------------------------------
+// A model key of the person's own (step 3d): Settings, "Model and key". The provider's name comes from the pair (lib/ownKey/pairs.ts). What is
+// said about where the key is must stay true of lib/ownKey, lib/forgetKey.ts and components/settings/OwnKeyForm.tsx.
+// ---------------------------------------------------------------------------
+
+/** The two cards under "Draw with". The site owner has no free pages: their first card is the site's key. */
+export const WHO_DRAWS = {
+  free: { title: "Free pages", text: (s: Pick<FreeState, "left" | "limit"> | null): string => `${s ? `${s.left.toLocaleString()} of ${s.limit.toLocaleString()} left. ` : ""}Drawn with our key. Nothing to set up.` },
+  site: { title: "PanelSummary's key", text: "Nothing to set up." },
+  own: { title: "My own key", text: "Your provider bills you. The key stays in this browser." },
+} as const;
+
+/** What a test of the key came to, and the times when there is no answer: while it runs, and in a browser that keeps nothing. */
+export type KeySaid = "testing" | "works" | "wrong" | "no-credit" | "limit" | "unreachable" | "no-storage";
+
+export const ownKeyWords = (provider: string) =>
+  ({
+    model: "Model",
+    field: `${provider} key`,
+    paste: "Paste your key",
+    show: "Show",
+    hide: "Hide",
+    test: "Test key",
+    empty: `Paste the key from your ${provider} account, then test it.`,
+    untested: "Test the key before you draw with it.",
+    saved: "A key is saved in this browser.",
+    another: "Use another key",
+    said: {
+      testing: ["Testing the key…", `Asking ${provider} for one short answer.`],
+      works: [`Key works: ${provider} answered.`, ""],
+      wrong: [`${provider} said this key is wrong.`, "Check you copied all of it, then test again."],
+      "no-credit": [`The key is right, but your ${provider} account has no credit left.`, `Add credit at ${provider}, then test again.`],
+      limit: [`${provider} says this key reached its limit.`, "Try again later."],
+      unreachable: [`${provider} did not answer.`, "Check your connection, then test again."],
+      "no-storage": ["This browser can't keep a key.", "Private windows often can't. Use a normal window."],
+    } satisfies Record<KeySaid, [title: string, next: string]>,
+    lives: {
+      title: "Where your key lives",
+      where: `Your key stays in this browser. It is never sent to PanelSummary's server. When your manga draws, this page talks to ${provider} directly. You can check this in the browser's network tab.`,
+      only: "Saved in this browser only.",
+      again: "On a new phone or computer, add it again. Signing out removes it.",
+      remove: "Remove key from this browser",
+      removed: "The key is gone from this browser.",
+      notRemoved: ["The key could not be removed.", `Try again. To be sure, delete the key at ${provider}.`],
+    },
+  }) as const;
+
+// ---------------------------------------------------------------------------
 // The Privacy page (/privacy), linked from the rail foot and from Settings, About. Every sentence must stay true of the
 // code: a change to what is kept, sent or shown changes these words and the date in PRIVACY_UPDATED.
 // ---------------------------------------------------------------------------
