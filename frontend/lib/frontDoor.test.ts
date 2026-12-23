@@ -1,33 +1,35 @@
-// The way in (next.config.ts): `/` is no page. It sends a visitor to the feed, and a browser with a session cookie to the shelf.
+// The way in (app/route.ts): `/` is no page. It sends a visitor to the feed, and a browser with a session cookie to the shelf.
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
+import { GET } from "@/app/route";
 import config from "../next.config";
 
 const ROOT = join(__dirname, "..");
-type Cookies = Record<string, string>;
-/** Where `/` leads with these cookies: the first rule that matches, as Next reads them. */
-async function wayIn(cookies: Cookies) {
-  for (const rule of await config.redirects!()) {
-    const lacks = (rule.missing ?? []).every((one) => one.type === "cookie" && !(one.key in cookies));
-    if (rule.source === "/" && !rule.has && lacks) return rule;
-  }
-  return null;
-}
+/** What the server answers at `/` to a browser with these cookies. */
+const answer = (cookie = "", query = "") => GET(new NextRequest(`https://panels.example.test/${query}`, { headers: cookie ? { cookie } : {} }));
+const leads = (cookie = "", query = "") => answer(cookie, query).headers.get("location");
 
 describe("the way in", () => {
-  it("a visitor goes to the feed, a browser with a session cookie to the shelf, on https and on this machine", async () => {
-    expect((await wayIn({}))?.destination).toBe("/feed");
-    expect((await wayIn({ theme: "dark" }))?.destination).toBe("/feed");
-    for (const name of ["__Host-ps_session", "ps_session"]) expect((await wayIn({ [name]: "x" }))?.destination, name).toBe("/shelf");
+  it("a visitor goes to the feed, a browser with a session cookie to the shelf, on https and on this machine", () => {
+    expect(leads()).toBe("/feed");
+    expect(leads("theme=dark")).toBe("/feed");
+    // a cookie that was emptied is no session
+    expect(leads("__Host-ps_session=")).toBe("/feed");
+    for (const name of ["__Host-ps_session", "ps_session"]) expect(leads(`theme=dark; ${name}=x`), name).toBe("/shelf");
   });
-  it("only for now (307), and nothing may keep the answer: the same address leads elsewhere after a sign-in", async () => {
-    for (const cookies of [{}, { ps_session: "x" }] as Cookies[]) expect(await wayIn(cookies)).toMatchObject({ permanent: false });
-    const kept = (await config.headers!()).filter((rule) => rule.source === "/").flatMap((rule) => rule.headers);
-    expect(kept).toEqual([{ key: "Cache-Control", value: "no-store" }]);
+  it("the address is this site's own, whatever the host is behind a proxy, and what a sign-in had to say goes along", () => {
+    expect(leads("", "?signin=failed")).toBe("/feed?signin=failed");
+    expect(leads("ps_session=x", "?signin=closed")).toBe("/shelf?signin=closed");
   });
-  it("no other address is moved", async () => {
-    expect((await config.redirects!()).map((rule) => rule.source)).toEqual(["/", "/"]);
+  it("only for now (307), and nothing may keep the answer: the same address leads elsewhere after a sign-in", () => {
+    for (const cookie of ["", "ps_session=x"]) {
+      expect(answer(cookie).status).toBe(307);
+      expect(answer(cookie).headers.get("cache-control")).toBe("no-store");
+    }
+    // Next answers a redirect of the config without the headers that the config gives the address
+    expect(config.redirects).toBeUndefined();
   });
   it("the cookie has the two names that the server writes", () => {
     const sessions = readFileSync(join(ROOT, "../backend/app/sessions.py"), "utf8");
