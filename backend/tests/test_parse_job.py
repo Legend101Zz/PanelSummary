@@ -176,7 +176,7 @@ def test_after_a_fault_of_the_disk_the_same_pdf_can_be_uploaded_again(monkeypatc
 
     async def scenario(api, me):
         from app.documents import LibraryBook
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         first = await _member_uploads(api)
         [pdf] = (tmp_path / "storage" / "pdfs").iterdir()
@@ -184,16 +184,16 @@ def test_after_a_fault_of_the_disk_the_same_pdf_can_be_uploaded_again(monkeypatc
             pdf.unlink()
         else:
             pdf.chmod(0)
-        await execute(await claim_job())
+        await execute(await claim_next())
         seen = (await api.get(f"/books/{first['book']['id']}")).json()
         assert (seen["status"], seen["error"]) == ("failed", NOT_NOW)
-        assert await claim_job() is None  # nothing tries again by itself
+        assert await claim_next() is None  # nothing tries again by itself
 
         if trouble != "the file is gone":  # an upload does not write over a file that is there: the disk must work again
             pdf.chmod(0o600)
         second = await _member_uploads(api)
         assert second["cached"] is False and second["book"]["id"] == first["book"]["id"]
-        await execute(await claim_job())
+        await execute(await claim_next())
         book = await LibraryBook.get(first["book"]["id"])
         assert (book.status, book.error) == ("parsed", None) and pdf.read_bytes() == untitled_pdf()
 
@@ -205,11 +205,11 @@ def test_after_a_fault_of_the_disk_the_same_pdf_can_be_uploaded_again(monkeypatc
 def test_a_pdf_with_half_an_emoji_is_read(monkeypatch, tmp_path, where):
     async def scenario(api, me):
         from app.documents import BookSource, LibraryBook
-        from app.jobs.runner import claim_job, execute
+        from app.jobs.runner import execute
 
         answer = await api.post("/upload", files=_file(pdf_that_says(where, "0041D83D")))
         assert answer.status_code == 200, answer.text
-        await execute(await claim_job())
+        await execute(await claim_next())
         book, source = await LibraryBook.find_one({}), await BookSource.find_one({})
         assert (book.status, book.error) == ("parsed", None)
         told = {"Title": book.title, "Author": book.author, "toc": source.sections[0]["title"]}[where]
