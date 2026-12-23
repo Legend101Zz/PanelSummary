@@ -769,6 +769,12 @@ def test_seeder_makes_every_state_and_leaves_no_job_for_the_runner(tmp_path, mon
                 listed = (await guest.get("/samples")).json()[0]
                 assert listed["installed"] is True and listed["book_id"] == str(sample_row["_id"])
                 assert (await guest.get(f"/books/{listed['book_id']}")).json()["is_sample"] is True
+                # and every book with a first page is in the feed, the others are nowhere: a guest finds the same on the shelf
+                drawn = {b["title"] for b in shelf if b["latest_edition"] and b["latest_edition"]["pages_accepted"]}
+                assert len(drawn) == 10 and {b["title"] for b in (await guest.get("/books")).json()} == drawn
+            from app.feed import missing
+
+            assert await missing(LibraryBook.get_motor_collection().database) == []  # as the server itself would have put them there
             indexes = await LibraryBook.get_motor_collection().index_information()
             assert [v["key"] for v in indexes.values() if v.get("unique")] == [[("owner_id", 1), ("pdf_hash", 1)]]
         finally:

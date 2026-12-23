@@ -37,16 +37,12 @@
 //
 // Every request that is not a GET or a HEAD is aborted before it leaves the browser and counted. No case expects one. In `save` and `menu` the script
 // answers POST /books/<id>/save and POST /books/<id>/report itself, and it stands in for Google: the link to /auth/google/start is answered with the redirect that a sign-in ends with.
-import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 import { HAPPY, focusInChecks, launchChrome, lookChecks as kitLook } from "./kit.mjs";
-import { seedTargetProblem } from "./lib.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
 const WEB = (process.env.LOOK_URL ?? "http://localhost:3100").replace(/\/+$/, "");
@@ -67,25 +63,6 @@ const checkAll = (pairs) => pairs.forEach(([cond, msg]) => check(cond, msg));
 
 /** "Book by ..." is a 14 px label in the design, however long the name. */
 const lookChecks = (page, tag) => kitLook(page, "main", tag, { labelLines: '[class*="kicker"]' });
-
-// ---------------------------------------------------------------------------- the fixture's books in the feed
-const inFeed = async () => (await fetch(`${API}/feed`).then((res) => res.json()).catch(() => null))?.items ?? [];
-if (!(await inFeed()).length) {
-  // The seed does not put its books in the feed yet, and until then nobody but their maker sees them, their pages neither. Put them in as a
-  // release does (backend/app/migrate.py), in the fixture database of this machine and in no other.
-  const database = process.env.SEED_MONGODB_URL || "mongodb://127.0.0.1:27018";
-  const problem = seedTargetProblem(process.env) ?? (/^mongodb:\/\/(127\.0\.0\.1|localhost):\d+/.test(database) ? null : "feed-check: SEED_MONGODB_URL is not on this machine. Nothing was written.");
-  if (problem) {
-    console.log(problem);
-    process.exit(1);
-  }
-  spawnSync(join(ROOT, "backend/.venv/bin/python"), ["-m", "app.migrate", "step3", "--apply"], {
-    cwd: join(ROOT, "backend"),
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, MONGODB_URL: database, DB_NAME: "ps_frontend_fixture" },
-    stdio: "ignore",
-    timeout: 60_000,
-  });
-}
 
 // ---------------------------------------------------------------------------- the made-up feed
 const ART = [];
@@ -1499,7 +1476,7 @@ await part("motion", async () => {
 
 await part("server", async () => {
   {
-    const items = await inFeed();
+    const items = (await fetch(`${API}/feed`).then((res) => res.json()).catch(() => null))?.items ?? [];
     const happy = items.find((i) => i.book_id === HAPPY);
     check(!!happy, `server: GET /feed holds the fixture's finished book (${items.length} manga)`);
     const page = await browser.newPage({ viewport: { width: DESKTOP[0], height: DESKTOP[1] } });

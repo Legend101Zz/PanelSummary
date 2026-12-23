@@ -162,6 +162,8 @@ The states, for the Happy Prince book:
 - `provider-stop`: the model service stopped the run (a used-up plan).
 - `failed`: the run failed with an error.
 - `empty`: no books at all.
+- `feed`: `done`, and beside Happy Prince eleven more public manga by four people, each with another saved page as its first: a feed to scroll through.
+  Sample Reader made two of them and saved three others; one has one page only. Sample Writer also has a private manga and one that the site owner hid.
 
 And five states of a member with free pages, for Sample Writer (the other books are there too, as in the state in brackets). For each of them the
 stack must run with `MAKING=open`, or the pages say that making is closed:
@@ -335,8 +337,7 @@ press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped
 every check that runs `book-check.mjs` (the guard and scroll runs, the `bc-*` and `line-*` checks and `slide-choose`), also mixed with other names.
 
 - **What runs together.** A check that reseeds (`shift`, `shift-pages`, the guard runs, `edge`, `journey`), lets a write through (`upload-send`, `journey`), reads the page frame
-  by frame (`slide-choose`: it can fail falsely when frames are lost on a busy machine), measures swipes (`feed`: it also puts the seeded books in
-  the feed, with the migration `step3`) or opens the file chooser (`upload`: beside other checks its
+  by frame (`slide-choose`: it can fail falsely when frames are lost on a busy machine), measures swipes (`feed`) or opens the file chooser (`upload`: beside other checks its
   Enter on "Choose a PDF" did not open the chooser, in both full runs of PR B, and it passed alone each time) always runs alone: nothing else runs
   while it does. `--only list` prints "(alone)" after each of them.
   The run seeds the state a check needs (`done`, `done` with saves for `shelf` and `pickup-saved`, or with the visitor books too for `visitor`) before it starts, and never while another
