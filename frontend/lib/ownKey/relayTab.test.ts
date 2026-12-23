@@ -20,6 +20,12 @@ const look = (where: string) => {
   const text = traces();
   if (PARTS.some((part) => text.includes(part))) left.push(where);
 };
+/** A text in pieces of n characters. It leaves no trace of its own: Node 22 asks a stream for its first piece before the module has begun. */
+const cutUp = (text: string, n: number) => {
+  const pieces = text.match(new RegExp(`.{1,${n}}`, "g"))!;
+  /^/.test("");
+  return pieces;
+};
 
 type Sent = { t: string; id?: string; b?: string; status?: number; type?: string; pairs?: string[] };
 
@@ -908,7 +914,7 @@ describe("a frame that holds the key is not sent, and ends the call", () => {
     }
   });
   it("in many frames of a few characters, also a very long key", async () => {
-    const pieces = (s: string, n: number) => s.match(new RegExp(`.{1,${n}}`, "g"))!.map(delta);
+    const pieces = (s: string, n: number) => cutUp(s, n).map(delta);
     await stopped(pieces(KEY, 3), "threes");
     await stopped(pieces(encoded(KEY)["JSON-escaped"], 5), "escaped in fives");
     const long = Array.from({ length: 30 }, (_, i) => Buffer.from(`${i * 7919}/${i ** 3}`).toString("hex")).join("Z") + KEY;
@@ -925,7 +931,7 @@ describe("a frame that holds the key is not sent, and ends the call", () => {
 });
 
 describe("a key in pieces, with something else between them", () => {
-  const cut = (n: number) => KEY.match(new RegExp(`.{1,${n}}`, "g"))!;
+  const cut = (n: number) => cutUp(KEY, n);
   const noise = (i: number) => `req_${(i * 7919 + 104729).toString(36)}_${(i * 6007 + 1299709).toString(36)}_0f8a2c`;
   const block = (index: number, more: object, beside: object = {}) => frame({ type: "content_block_delta", index, delta: { type: "text_delta", ...more }, ...beside });
   const ways: Record<string, (pieces: string[]) => string[]> = {
@@ -968,8 +974,8 @@ describe("a key in pieces, with something else between them", () => {
   it.each([
     ["a key that ends in =", "mmfake7Xc9Kq2vBz1R==", (key: string) => [block(0, { text: `the key ${key} is wrong` })]],
     ["the last 8 of it", "mmfake7Xc9Kq2vBz1R==", (key: string) => [block(0, { text: `it ends in ${key.slice(-8)}` })]],
-    ["a key with many signs, in quoted pieces", "mm/fake~a~~b/~c~~~~d~~/~~e~~~~/f~x+.-", (key: string) => key.match(/.{1,5}/g)!.map((x) => block(0, { text: JSON.stringify(x) }))],
-    ["a key with a - in every part, in quoted pieces", "mmfake-7Xc9-Kq2v-Bz1R-w8sL-d3hT-g5jM-n4pQ", (key: string) => key.match(/.{1,5}/g)!.map((x) => block(0, { text: JSON.stringify(x) }))],
+    ["a key with many signs, in quoted pieces", "mm/fake~a~~b/~c~~~~d~~/~~e~~~~/f~x+.-", (key: string) => cutUp(key, 5).map((x) => block(0, { text: JSON.stringify(x) }))],
+    ["a key with a - in every part, in quoted pieces", "mmfake-7Xc9-Kq2v-Bz1R-w8sL-d3hT-g5jM-n4pQ", (key: string) => cutUp(key, 5).map((x) => block(0, { text: JSON.stringify(x) }))],
   ])("is found: %s", async (_name, key, way) => {
     const t = tab(() => stream([START, ...way(key), STOP]), { getKey: async () => key });
     t.call("1");
