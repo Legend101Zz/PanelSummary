@@ -266,14 +266,14 @@ describe("Add a book, when nobody can say whether the PDF was added, or it is no
   it("a lost answer: the offline band says that the PDF may have been added, the zone is ready for another try", () => {
     const html = view(error(f, "Can't reach PanelSummary. Try again in a minute.", null, { offline: true, retry: true, about: "unsure" }), true);
     const band = html.match(/<div[^>]*role="alert"[^>]*>[\s\S]*?<\/div>/)?.[0].replace(/<[^>]+>/g, "");
-    expect(band).toBe("Can't reach PanelSummary. Try again in a minute. It may have been added: look at your shelf.");
+    expect(band).toBe("Can't reach PanelSummary. Try again in a minute. Your PDF may have been added: look at your shelf.");
     expect(inputs(html)).toHaveLength(1);
     // the server that could not be reached with nothing on its way says only that
     expect(view({ kind: "idle" }, true)).not.toContain("may have been added");
   });
   it("a 5xx: the error in the zone says so, and no sentence says that it was not added", () => {
     const html = view(error(f, "The server answered 500.", "Try again in a moment.", { retry: true, about: "unsure" }));
-    expect(html).toContain("The server answered 500. It may have been added: look at your shelf.");
+    expect(html).toContain("The server answered 500. Your PDF may have been added: look at your shelf.");
     expect(html).not.toContain("couldn’t add");
     expect(buttons(html)).toEqual(["Try again"]);
     expect(orange(html)).toBe(1);

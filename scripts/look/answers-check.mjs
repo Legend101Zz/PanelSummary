@@ -29,7 +29,8 @@
 // Per screen: no sideways scroll, targets of 44 px, texts of 16 px (sentences) and 14 px (labels), at most one orange control in the page.
 //
 // Every request that is not a GET or a HEAD is answered by the script in the browser, or aborted; one that no case expects fails the run.
-// Nothing reaches the server, so no book, account or setting changes, and nothing that draws is pressed.
+// Reads go to the server, and the script changes some of their answers. No write reaches it (but for the sample sign-in, a session of the
+// fixture's own people), so no book, account or setting changes, and nothing is drawn.
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -58,9 +59,8 @@ const W = {
   deleteButton: "Delete account…",
   deleteTitle: "Delete your account?",
   deleteConfirm: "Delete my account",
-  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.",
+  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted. If you are asked to choose a handle, it was deleted, and this is a new account.",
   deleted: "Your account was deleted.",
-  saveFailed: "Saving did not work. Try again.",
   saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
   public: "Public, anyone can find it on this site and read it",
   privateOwner: "Private, only you see it",
@@ -69,7 +69,7 @@ const W = {
   removeFailed: "Removing did not work. Try again.",
   notHere: "This manga is not here.",
   bookRemoved: "This book was removed.",
-  mayBeThere: "It may have been added: look at your shelf.",
+  mayBeThere: "Your PDF may have been added: look at your shelf.",
   signInFirst: "Sign in first.",
   noRoom: "PanelSummary has no room for new books right now. Try again later.",
   stillOpen: "Your other PDF is still being added. Try again when that is done.",
@@ -241,8 +241,18 @@ const cases = {
       await page.waitForSelector("[data-vol]", { timeout: 20000 });
       await page.waitForTimeout(700);
       check((await text(notice)) === "", t("loaded again, it does not say it a second time"));
-      // the page still goes back and forth after it
-      await page.locator("[data-vol]").first().waitFor();
+      // the page still goes back and forth after it, and neither way says it again
+      await page.locator('a[href="/settings"]:visible').first().click();
+      await page.waitForURL(`${WEB}/settings`, { timeout: 15000 });
+      await page.goBack();
+      await page.waitForURL(`${WEB}/`, { timeout: 15000 });
+      await page.waitForSelector("[data-vol]", { timeout: 20000 });
+      await page.waitForTimeout(700);
+      check((await text(notice)) === "" && (await page.locator("[data-vol]").count()) > 0, t("Settings and Back: the shelf, and it is not said again"));
+      await page.goForward();
+      await page.waitForURL(`${WEB}/settings`, { timeout: 15000 });
+      await page.waitForTimeout(700);
+      check((await page.locator('#account a[href*="/auth/google/start"]').count()) === 1, t("and Forward: Settings, as a guest"));
       check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
       await ctx.close();
     }
@@ -276,12 +286,13 @@ const cases = {
     // public again, a 504, and the book says it is still private
     answers[post] = [504, { detail: "" }];
     await press();
-    check((await state()) === `true ${W.saveFailed}`, t(`a 504 and the book is still private: ${W.saveFailed} (${await state()})`));
-    check((await height()) === before, t(`nothing moved (${before} to ${await height()})`));
+    // (a slow server can still save after the page looked, so it does not say that saving did not work)
+    check((await state()) === `true ${W.saveUnclear}`, t(`a 504 and the book is still private: ${W.saveUnclear} (${await state()})`));
     // public again and it worked after all: a book that is public never stands under a switch that says private
     delete answers[get];
     await press();
     check((await state()) === `false ${W.public}`, t(`a 504 and the book is public: the switch says so (${await state()})`));
+    check((await height()) === before, t(`and everything is where it was (${before} to ${await height()})`));
     // the second look fails too
     answers[post] = lost;
     answers[get] = lost;
@@ -314,7 +325,7 @@ const cases = {
       check((await sw.isChecked()) === was && (await box.getByRole("alert").count()) === 0, t("New manga are public: back again, the answer lost, and saved"));
       await sw.click({ force: true });
       await page.waitForTimeout(900);
-      check((await sw.isChecked()) === was && (await text(box.getByRole("alert"))) === W.saveFailed, t(`New manga are public: the server still has the old choice: ${W.saveFailed}`));
+      check((await sw.isChecked()) === was && (await text(box.getByRole("alert"))) === W.saveUnclear, t(`New manga are public: the server still has the old choice: ${W.saveUnclear}`));
       answers["GET /auth/me"] = lost;
       await sw.click({ force: true });
       await page.waitForTimeout(900);
@@ -331,7 +342,7 @@ const cases = {
     const [w, h, theme] = view;
     const t = (what) => `account ${w}x${h} ${theme}: ${what}`;
     const answers = { "POST /auth/me": [504, { detail: "" }] };
-    const { ctx, page, errors } = await open("member", view, answers);
+    const { ctx, page, count, errors } = await open("member", view, answers);
     await go(page, "/settings", "#account");
     const acc = page.locator("#account");
     const name = acc.getByLabel("Display name", { exact: true });
@@ -340,11 +351,13 @@ const cases = {
     await name.fill("Sample Reader Two");
     await page.keyboard.press("Enter");
     await page.waitForTimeout(900);
+    check(count("POST /auth/me") === 1, t(`the name was sent once (${count("POST /auth/me")})`));
     check((await acc.getByRole("alert").count()) === 0 && (await name.inputValue()) === "Sample Reader Two", t("the name was saved although its answer was a 504: no alert"));
     answers["GET /auth/me"] = lost;
     await handle.fill("sample_two");
     await page.keyboard.press("Enter");
     await page.waitForTimeout(900);
+    check(count("POST /auth/me") === 2, t(`and so was the handle (${count("POST /auth/me")} in all)`));
     check((await text(acc.getByRole("alert"))) === W.saveUnclear && (await handle.inputValue()) === "sample_two", t(`the handle, and the second look fails too: ${W.saveUnclear}`));
     await look(page, t("the handle, not known"), `handle-unclear-${w}-${theme}`, "#account");
     check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
