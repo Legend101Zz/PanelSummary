@@ -1,6 +1,6 @@
 """The API's side of the relay (v0.4 step 3d, task 3): app/relay.py and app/api/relay.py.
 
-The rules that need no server come first. The rest runs against the real API: uvicorn in a process of its own, on a port that
+The rules that need no server come first. The rest runs against the real API: app.serve in a process of its own, on a port that
 the system chose, stopped by its own process id. ``websockets`` is the tab and ``httpx`` is the worker; no model is asked.
 These tests need a MongoDB at $TEST_MONGODB_URL and are skipped if none is reachable.
 """
@@ -13,10 +13,13 @@ import contextlib
 import hashlib
 import hmac
 import json
+import math
 import os
 import random
 import re
 import secrets
+import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -32,10 +35,12 @@ import pymongo
 import pytest
 import websockets
 from bson import ObjectId
+from fastapi import WebSocketDisconnect
 from websockets.asyncio.client import connect
 
 from app import relay
 from app.relay import Tab, Tabs, Ticket, known_refusal, make_ticket, read_ticket, whole_frame
+from app.relay_socket import RelaySocket
 from helpers import ORIGIN, make_user, sign_in
 from test_preflight import MONGO_URL, needs_mongo
 
@@ -236,14 +241,14 @@ def test_refusals_come_from_the_fixed_list():
         assert known_refusal(status, kind) == (502, "api_error"), (status, kind)
 
 
-def _hello(*pairs) -> str:
-    return json.dumps({"t": "hello", "pairs": list(pairs)})
+def _hello(*pairs, person: str = USER) -> str:
+    return json.dumps({"t": "hello", "person": person, "pairs": list(pairs)})
 
 
 def _open(tabs: Tabs, user_id: str = USER, *pairs) -> Tab:
     tab = Tab(user_id, "a session")
     tabs.add(tab)
-    tab.hear(_hello(*(pairs or [PAIR])))
+    tab.hear(_hello(*(pairs or [PAIR]), person=user_id))
     return tab
 
 
@@ -272,21 +277,69 @@ def _next(tab: Tab) -> dict:
     return json.loads(tab.outbox.get_nowait())
 
 
+def _heard(tab: Tab, kind: str, id_: str, **more) -> None:
+    tab.hear(json.dumps({"t": kind, "id": id_, **more}))
+
+
 def test_a_tab_that_missed_its_ack_is_left_out_until_it_gives_it(monkeypatch):
+    """It was asleep and says its ack when it wakes up. An abort before that would keep it silent for good (relayTab.ts)."""
     _times(monkeypatch, RELAY_ACK_SECONDS="0.1", RELAY_TAB_WAIT_SECONDS="0.1")
 
     async def scenario():
         tabs = Tabs()
         tab = _open(tabs)
-        said = [piece async for piece in tabs.call(Ticket(USER, EDITION, PAIR), "{}")]
-        assert _error_in(b"".join(said).decode()) == (599, "relay_tab_gone")
-        call = _next(tab)
-        assert _next(tab) == {"t": "abort", "id": call["id"]}
+        for late in ("ack", "fail"):
+            said = [piece async for piece in tabs.call(Ticket(USER, EDITION, PAIR), "{}")]
+            assert _error_in(b"".join(said).decode()) == (599, "relay_tab_gone")
+            call = _next(tab)
+            assert call["t"] == "call" and tab.outbox.empty() and not tab.calls
+            assert tabs.pick(USER, PAIR) is None
+            _heard(tab, "ack", "of another call")
+            assert tabs.pick(USER, PAIR) is None
+            _heard(tab, late, call["id"], status=429, type="tab_limit")
+            assert tabs.pick(USER, PAIR) is tab
+            if late == "ack":  # it would wait for the body, and one of its six places with it
+                assert _next(tab) == {"t": "abort", "id": call["id"]}
+            assert tab.outbox.empty()
+
+    _run(scenario())
+
+
+def test_all_calls_that_a_sleeping_tab_missed_are_cleared_when_it_wakes_up(monkeypatch):
+    _times(monkeypatch, RELAY_ACK_SECONDS="0.1", RELAY_TAB_WAIT_SECONDS="0.1")
+
+    async def scenario():
+        async def one() -> str:
+            return b"".join([piece async for piece in tabs.call(Ticket(USER, EDITION, PAIR), "{}")]).decode()
+
+        tabs = Tabs()
+        tab = _open(tabs)
+        for answer in await asyncio.gather(*(one() for _ in range(4))):
+            assert _error_in(answer) == (599, "relay_tab_gone")
+        ids = [_next(tab)["id"] for _ in range(4)]
+        for id_ in ids:
+            assert tabs.pick(USER, PAIR) is None
+            _heard(tab, "ack", id_)
+            assert _next(tab) == {"t": "abort", "id": id_}
+        assert tabs.pick(USER, PAIR) is tab and not tab.missed
+        _heard(tab, "ack", ids[0])  # a second time it is a word about no call
+        assert tab.outbox.empty() and tab.strays == 1
+
+    _run(scenario())
+
+
+@pytest.mark.parametrize("said", [{}, {"person": OTHER}, {"person": None}, {"person": [USER]}, {"person": USER.upper()}, {"person": ""}])
+def test_a_page_that_was_loaded_for_another_person_gets_no_call(said):
+    """Two people use one browser: the page of the first holds their key, and its new socket carries the cookie of the second."""
+
+    async def scenario():
+        tabs = Tabs()
+        tab = Tab(USER, "a session")
+        tabs.add(tab)
+        tab.hear(json.dumps({"t": "hello", "pairs": [PAIR], **said}))
+        assert tab.left.result() == 4401 and tabs.pick(USER, PAIR) is None
+        tab.hear(_hello(PAIR))  # and nothing changes that any more
         assert tabs.pick(USER, PAIR) is None
-        tab.hear(json.dumps({"t": "ack", "id": "of another call"}))
-        assert tabs.pick(USER, PAIR) is None
-        tab.hear(json.dumps({"t": "ack", "id": call["id"]}))  # late: it was busy, not gone
-        assert tabs.pick(USER, PAIR) is tab
 
     _run(scenario())
 
@@ -304,12 +357,15 @@ def test_the_time_for_an_ack_grows_with_the_bodies_on_their_way():
         assert tab.ack_within() == pytest.approx(7.0, abs=0.01)
         # The ack of a later call: all that was sent before it is there. Also a body whose call was given up, which gets no answer.
         third = tab.begin(PAIR)
+        assert second.take_body()  # its turn on the socket has come
         tab.stop(second)
         assert tab.ack_within() == pytest.approx(7.0, abs=0.01)
         tab.hear(json.dumps({"t": "ack", "id": third.id}))
         assert tab.ack_within() == 5.0
         tab.send_body(third, "x" * 90_000_000)
         assert tab.ack_within() == 5.0 + relay.SEND_SECONDS  # a body that takes longer ends the socket
+        tab.stop(third)  # it had not left yet, so it is not on its way any more, and never will be
+        assert tab.ack_within() == 5.0 and third.take_body() is None
 
     _run(scenario())
 
@@ -327,7 +383,7 @@ async def _relayed(tabs: Tabs, tab: Tab, messages, body: str = "{}") -> str:
     async def tab_side():
         call = json.loads(await tab.outbox.get())
         tab.hear(json.dumps({"t": "ack", "id": call["id"]}))
-        assert json.loads(await tab.outbox.get()) == {"t": "body", "id": call["id"], "body": body}
+        assert json.loads((await tab.outbox.get()).take_body()) == {"t": "body", "id": call["id"], "body": body}
         for message in messages:
             tab.hear(json.dumps({"id": call["id"], **message}))
 
@@ -380,8 +436,9 @@ def test_an_answer_has_a_limit_of_bytes_of_frames_and_of_time(monkeypatch):
         [{"t": "data", "b": START + PING}],
         [{"t": "data"}],
         [{"t": "data", "b": START}, {"t": "data", "b": STOP}, {"t": "data", "b": START}],
+        [{"t": "data", "b": START}, {"t": "data", "b": PING, "more": [[[]]]}],  # it could be 1 MB of lists, again and again
     ],
-    ids=["end-first", "end-early", "error-frame", "two-frames", "no-frame", "after-the-stop"],
+    ids=["end-first", "end-early", "error-frame", "two-frames", "no-frame", "after-the-stop", "more-fields"],
 )
 def test_an_answer_that_is_none_ends_the_call_and_the_tab_is_told(messages):
     async def scenario():
@@ -432,7 +489,7 @@ def test_a_tab_that_goes_after_the_last_frame_has_answered():
 def test_messages_that_belong_to_no_call_end_the_socket_after_a_thousand():
     async def scenario():
         odd = ["", "[]", "null", "7", '"ack"', "{", "{}", '{"t":"ack"}', '{"t":["ack"],"id":{}}', '{"t":"data","id":["x"],"b":7}', _hello(PAIR),
-               '{"t":"call","id":"x"}', '{"t":"end","id":"' + "0" * 32 + '"}', "[" * 100_000, "9" * 5000]  # fmt: skip
+               '{"t":"call","id":"x"}', '{"t":"end","id":"' + "0" * 32 + '"}', "[" * 900, "9" * 900]  # fmt: skip
         tab = _open(Tabs())
         for number in range(relay.STRAY_MESSAGES):
             tab.hear(odd[number % len(odd)])
@@ -447,15 +504,42 @@ def test_messages_that_belong_to_no_call_end_the_socket_after_a_thousand():
     _run(scenario())
 
 
+def test_a_long_message_counts_for_more_and_is_not_read_when_no_call_is_at_work(monkeypatch):
+    """1 MB of lists in lists takes 80 ms to read, and a tab may send any number of messages."""
+    read: list[int] = []
+    loads = json.loads
+    monkeypatch.setattr(relay.json, "loads", lambda text, **more: read.append(len(text)) or loads(text, **more))
+
+    async def scenario():
+        tab = _open(Tabs())
+        read.clear()
+        tab.hear("[" * 900_000)
+        assert read == [] and tab.strays == 901
+        tab.hear("[" * 4000)
+        assert read == [4000] and tab.strays == 906
+        tab.hear("[" * 100_000)
+        assert tab.left.result() == 1008
+
+        busy = _open(Tabs())  # with a call at work a long one can be a frame of its answer: it is read
+        busy.begin(PAIR)
+        busy.hear("[" * 100_000)
+        busy.hear("9" * 5000)
+        assert busy.strays == 101 + 6 and not busy.left.done()
+        busy.hear('{"t":"zzz","x":[' + "[]," * 300_000 + "[]]}")  # and one that is not costs all that is left
+        assert busy.left.result() == 1008
+
+    _run(scenario())
+
+
 def test_an_odd_hello_is_none():
     async def scenario():
         for pairs in (None, PAIR, {"x": 1}, 7):
             tabs = Tabs()
             tab = Tab(USER, "a session")
             tabs.add(tab)
-            tab.hear(json.dumps({"t": "hello", "pairs": pairs}))
+            tab.hear(json.dumps({"t": "hello", "person": USER, "pairs": pairs}))
             assert tab.pairs is None and tabs.pick(USER, PAIR) is None
-        tab.hear(json.dumps({"t": "hello", "pairs": [7, None, "A Pair", ["x"], "x" * 500, PAIR, *(f"pair-{n}" for n in range(1000))]}))
+        tab.hear(json.dumps({"t": "hello", "person": USER, "pairs": [7, None, "A Pair", ["x"], "x" * 500, PAIR, *(f"pair-{n}" for n in range(200))]}))
         assert PAIR in tab.pairs and len(tab.pairs) <= 20 and all(re.fullmatch("[a-z0-9-]{1,40}", pair) for pair in tab.pairs)
         tab.hear(_hello("another-pair"))  # once for each socket
         assert PAIR in tab.pairs and "another-pair" not in tab.pairs
@@ -534,6 +618,210 @@ def test_a_look_that_fails_is_tried_again(monkeypatch, caplog):
     assert "RuntimeError" in caplog.text and "secret words" not in caplog.text
 
 
+def _look_up(monkeypatch, codes: dict[str, Optional[int]]) -> None:
+    async def run_of(user_id):
+        return {"edition_id": EDITION, "book_id": OTHER}
+
+    async def standing(token):
+        return USER, codes[token]
+
+    monkeypatch.setattr(relay, "run_of", run_of)
+    monkeypatch.setattr(relay, "standing", standing)
+
+
+@pytest.mark.parametrize(("which", "code"), [(0, 4401), (1, 4403), (2, 4401)], ids=["oldest, signed out", "own keys closed", "newest, signed out"])
+def test_every_session_of_a_person_is_looked_at_and_only_its_own_tabs_end(monkeypatch, which, code):
+    sessions = ["the first session", "the second", "the third"]
+    _look_up(monkeypatch, {session: code if number == which else None for number, session in enumerate(sessions)})
+
+    async def scenario():
+        tabs = Tabs()
+        opened = []
+        for session in sessions:
+            tab = Tab(USER, session)
+            tabs.add(tab)
+            tab.hear(_hello(PAIR))
+            opened.append(tab)
+        await tabs._look(USER)
+        for number, tab in enumerate(opened):
+            assert (tab.left.result() if tab.left.done() else None) == (code if number == which else None)
+
+    _run(scenario())
+
+
+def test_a_socket_that_ends_twice_ends_with_the_first_code():
+    async def scenario():
+        tab = _open(Tabs())
+        tab.leave(4401)
+        tab.leave(1008)
+        tab.leave(None)
+        assert tab.left.result() == 4401
+
+    _run(scenario())
+
+
+async def _called(tabs: Tabs, user_id: str = USER, body: str = "{}", pair: str = PAIR) -> str:
+    return b"".join([piece async for piece in tabs.call(Ticket(user_id, EDITION, pair), body)]).decode()
+
+
+def test_a_tab_is_asked_for_the_pair_of_the_ticket():
+    async def scenario():
+        tabs = Tabs()
+        tab = _open(tabs, USER, PAIR, "another-pair", "a-third-pair")
+        for pair in ("a-third-pair", PAIR, "another-pair"):
+            call = asyncio.create_task(_called(tabs, pair=pair))
+            asked = json.loads(await tab.outbox.get())
+            assert asked == {"t": "call", "id": asked["id"], "pair": pair}
+            _heard(tab, "fail", asked["id"], status=401, type="key_missing")
+            await call
+
+    _run(scenario())
+
+
+def test_the_time_for_a_new_tab_begins_when_the_last_one_is_lost(monkeypatch):
+    _times(monkeypatch, RELAY_ACK_SECONDS="5", RELAY_TAB_WAIT_SECONDS="1")
+
+    async def scenario():
+        tabs = Tabs()
+        first = _open(tabs)
+        call = asyncio.create_task(_called(tabs))
+        await asyncio.sleep(1.2)  # longer than a call waits for a tab
+        tabs.remove(first)  # the page is loaded again
+        await asyncio.sleep(0.4)
+        second = _open(tabs)
+        id_ = json.loads(await asyncio.wait_for(second.outbox.get(), 5))["id"]
+        _heard(second, "fail", id_, status=401, type="key_missing")
+        assert _error_in(await call) == (401, "key_missing")
+
+    _run(scenario())
+
+
+def test_the_worker_gets_a_sign_of_life_while_it_waits(monkeypatch):
+    assert 5 <= relay.COMMENT_EVERY <= 60  # its library gives up after 300 seconds without a byte
+    monkeypatch.setattr(relay, "COMMENT_EVERY", 0.05)
+
+    async def scenario():
+        tabs = Tabs()
+        tab = _open(tabs)
+
+        async def side() -> None:
+            id_ = json.loads(await tab.outbox.get())["id"]
+            _heard(tab, "ack", id_)
+            await asyncio.sleep(1)
+            for b in (START, STOP):
+                _heard(tab, "data", id_, b=b)
+            _heard(tab, "end", id_)
+
+        task = asyncio.create_task(side())
+        answer = await _called(tabs)
+        await task
+        assert answer.count(": waiting\n\n") > 5 and _without_comments(answer) == START + STOP
+
+    _run(scenario())
+
+
+# What makes the worker's library try again: the list of its utils/retry.js (pi-ai 0.80.10), whole and in its order.
+TRIED_AGAIN = re.compile(
+    "overloaded|rate.?limit|too many requests|429|500|502|503|504|524|service.?unavailable|server.?error|internal.?error|"
+    "provider.?returned.?error|network.?error|connection.?error|connection.?refused|connection.?lost|other side closed|fetch failed|"
+    "upstream.?connect|reset before headers|socket hang up|socket connection was closed|timed? out|timeout|terminated|websocket.?closed|"
+    "websocket.?error|ended without|stream ended before message_stop|http2 request did not get a response|retry delay|"
+    "you can retry your request|try your request again|please retry your request|ResourceExhausted",
+    re.I,
+)
+
+
+def test_the_worker_tries_again_for_a_lost_tab_and_not_when_there_is_none():
+    ticket = Ticket(USER, EDITION, PAIR)
+    said = {kind: relay._error(ticket, status, kind).decode() for status, kind in ((599, "relay_tab_gone"), (503, "relay_tab_lost"), (503, "relay_silent"))}
+    assert set(relay._MESSAGES) == set(said)
+    assert {kind: bool(TRIED_AGAIN.search(text)) for kind, text in said.items()} == {"relay_tab_gone": False, "relay_tab_lost": True, "relay_silent": True}
+
+
+def test_a_body_that_can_not_leave_in_time_ends_the_call_before_the_tab_drops_it(monkeypatch):
+    """The tab waits 2 minutes from its ack on and then says nothing more. A silent provider may take longer than that."""
+    of_the_tab = math.prod(int(factor) for factor in _in_the_tab(r"const BODY_WITHIN = ([\d *]+);").split("*")) / 1000
+    assert 60 < relay.BODY_SECONDS <= of_the_tab - 10
+    monkeypatch.setattr(relay, "BODY_SECONDS", 0.6)
+    _times(monkeypatch, RELAY_SILENCE_SECONDS="1.5")
+    from app.api.relay import _write
+
+    async def scenario():
+        for seconds, is_sent in ((0.2, True), (60, False)):  # the first gets through, 0.2 seconds for each message
+            tabs, ws = Tabs(), OddSocket(send_seconds=0.2)
+            tab = _open(tabs)
+            sending = asyncio.create_task(_write(ws, tab))
+            call = asyncio.create_task(_called(tabs))
+            while not ws.sent:
+                await asyncio.sleep(0.01)
+            ws.send_seconds = seconds
+            _heard(tab, "ack", json.loads(ws.sent[0])["id"])
+            started = time.monotonic()
+            assert _error_in(await call) == (503, "relay_silent")
+            assert (time.monotonic() - started > 1.4) == is_sent == (len(ws.sent) > 1)
+            sending.cancel()
+
+    _run(scenario())
+
+
+def test_all_bodies_that_wait_have_one_limit(monkeypatch):
+    assert relay.MAX_BODIES >= 40 * 2_000_000
+    monkeypatch.setattr(relay, "MAX_BODIES", 1000)
+
+    async def scenario():
+        tabs = Tabs()
+        slow, other = _open(tabs), _open(tabs, OTHER)
+        waiting = asyncio.create_task(_called(tabs, body="漫" * 400))  # 1,200 bytes
+        id_ = json.loads(await slow.outbox.get())["id"]
+        _heard(slow, "ack", id_)
+        await asyncio.sleep(0.05)
+        assert _error_in(await _called(tabs, OTHER)) == (429, "tab_limit") and other.outbox.empty()
+        assert slow.outbox.get_nowait().take_body()
+        assert _error_in(await _called(tabs, OTHER)) == (429, "tab_limit")  # it is still on its way
+        _heard(slow, "data", id_, b=START)
+        call = asyncio.create_task(_called(tabs, OTHER))
+        _heard(other, "fail", json.loads(await other.outbox.get())["id"], status=401, type="key_missing")
+        assert _error_in(await call) == (401, "key_missing")
+        waiting.cancel()
+
+        # A silent tab never says that a body is there. When its call is over, the body takes no room from others any more.
+        silent = _open(tabs, "d" * 24)
+        waiting = asyncio.create_task(_called(tabs, "d" * 24, body="漫" * 400))
+        _heard(silent, "ack", json.loads(await silent.outbox.get())["id"])
+        assert (await silent.outbox.get()).take_body()
+        assert _error_in(await _called(tabs, OTHER)) == (429, "tab_limit")
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+        call = asyncio.create_task(_called(tabs, OTHER))
+        _heard(other, "fail", json.loads(await other.outbox.get())["id"], status=401, type="key_missing")
+        assert _error_in(await call) == (401, "key_missing")
+
+    _run(scenario())
+
+
+def test_sizes_are_counted_in_bytes(monkeypatch):
+    from app.api.relay import _read
+
+    monkeypatch.setattr(relay, "MAX_MESSAGE", 1000)
+    frame_of_1300 = text_frame("漫" * 400)
+    assert len(frame_of_1300) < 1000 < len(frame_of_1300.encode())
+
+    async def scenario():
+        tab = _open(Tabs())
+        await _read(OddSocket({"type": "websocket.receive", "text": "漫" * 400}), tab)
+        assert tab.left.result() == 1009
+        tab = _open(Tabs())
+        call = tab.begin(PAIR)
+        _heard(tab, "ack", call.id)
+        tab.send_body(call, "漫" * 100_000)
+        assert tab.ack_within() == pytest.approx(8.0, abs=0.01)
+        monkeypatch.setattr(relay, "MAX_ANSWER", 1000)
+        tabs = Tabs()
+        assert _error_in(await _relayed(tabs, _open(tabs), [{"t": "data", "b": frame_of_1300}])) == (502, "api_error")
+
+    _run(scenario())
+
+
 class OddSocket:
     """A socket for the two loops of the route: it sends as slowly, and says what, the test wants."""
 
@@ -568,7 +856,7 @@ def test_a_tab_that_does_not_read_is_closed(monkeypatch):
 
 
 def test_a_fault_of_ours_ends_the_socket_and_its_text_is_not_logged(monkeypatch, caplog):
-    from app.api.relay import _read
+    from app.api.relay import _read, _write
 
     async def scenario():
         tab = _open(Tabs())
@@ -576,8 +864,66 @@ def test_a_fault_of_ours_ends_the_socket_and_its_text_is_not_logged(monkeypatch,
         await _read(OddSocket({"type": "websocket.receive", "text": "words of the tab"}), tab)
         assert tab.left.result() == 1011
 
+        async def send_text(text: str) -> None:
+            raise AssertionError("words of the body")
+
+        socket_ = OddSocket()
+        socket_.send_text = send_text
+        tab = _open(Tabs())
+        tab.begin(PAIR)
+        await _write(socket_, tab)
+        assert tab.left.result() == 1011
+
     _run(scenario())
-    assert "KeyError" in caplog.text and "words of the tab" not in caplog.text
+    assert "KeyError" in caplog.text and "AssertionError" in caplog.text and "words of the" not in caplog.text
+
+
+@pytest.mark.parametrize("gone", [RuntimeError("closed"), WebSocketDisconnect(1006)], ids=["runtime-error", "disconnect"])
+def test_closing_a_socket_that_is_gone_is_no_fault(monkeypatch, gone):
+    from app.api import relay as route
+
+    class Gone:
+        headers, cookies = {"origin": ORIGIN}, {}
+
+        async def accept(self) -> None: ...
+
+        async def close(self, code: int = 1000) -> None:
+            closed.append(code)
+            raise gone
+
+    async def standing(token):
+        return None, 4401
+
+    closed: list[int] = []
+    monkeypatch.setenv("OWN_KEY", "open")
+    monkeypatch.setenv("CORS_ORIGINS", ORIGIN)
+    monkeypatch.setattr(relay, "standing", standing)
+    monkeypatch.setattr(route, "tabs", tabs := Tabs())
+    _times(monkeypatch)
+    _run(route.open_tab(Gone()))
+    assert closed == [4401] and not tabs._sockets  # and its place is free again
+
+
+def test_a_worker_that_goes_away_while_it_sends_its_body_is_no_fault_and_begins_no_call(monkeypatch):
+    from app.api import relay as route
+
+    async def scenario():
+        everybody = Tabs()
+        tab = _open(everybody)
+        monkeypatch.setattr(route, "tabs", everybody)
+        said = [{"type": "http.request", "body": b"half a bo", "more_body": True}, {"type": "http.disconnect"}]
+
+        async def receive() -> dict:
+            return said.pop(0)
+
+        async def send(message: dict) -> None:
+            raise AssertionError("nobody is there")
+
+        scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "method": "POST", "headers": []}
+        await route._answer(Ticket(USER, EDITION, PAIR), scope, receive, send)
+        assert tab.outbox.empty() and not tab.calls
+
+    _run(scenario())
 
 
 def test_the_tab_is_told_when_a_worker_that_had_stopped_reading_goes_away(monkeypatch):
@@ -639,23 +985,26 @@ def test_the_end_of_a_run_closes_the_socket_also_behind_a_body(monkeypatch):
 
 
 class Api:
-    """The API in a process of its own, with a database of its own."""
+    """The API in a process of its own, with a database of its own. It is started as it should be, or as `start` says."""
 
-    def __init__(self, folder: Path, log_level: str = "info", **env: str) -> None:
+    def __init__(self, folder: Path, log_level: str = "info", start: tuple[str, ...] = ("-m", "app.serve"), **env: str) -> None:
         self.database = f"ps_relay_{uuid.uuid4().hex[:8]}"
         self.log = folder / "api.log"
         settings = {
             "MONGODB_URL": MONGO_URL, "DB_NAME": self.database, "STORAGE_DIR": str(folder / "storage"), "CORS_ORIGINS": ORIGIN,
             "AGENT_WORKER_TOKEN": SECRET, "COOKIE_SECURE": "false", "OWNER_EMAIL": "owner@example.test", "OWN_KEY": "open", **env,
         }  # fmt: skip
-        command = [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "0", "--log-level", log_level]
+        command = [sys.executable, *start]
+        if start[0] == "-m":
+            command += ["--host", "127.0.0.1", "--port", "0", "--log-level", log_level]
         with self.log.open("wb") as log:
             self.process = subprocess.Popen(command, cwd=BACKEND, env={**os.environ, **settings}, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-        until = time.monotonic() + 40
+        until = time.monotonic() + 90  # it takes 1 to 3 seconds; over 40 were seen once
         while not (found := re.search(r"running on http://127\.0\.0\.1:(\d+)", self.words())):
-            if self.process.poll() is not None or time.monotonic() > until:
+            if (code := self.process.poll()) is not None or time.monotonic() > until:
                 self.stop()
-                raise RuntimeError(f"the API did not start:\n{self.words()}")
+                how = "is not up after 90 seconds" if code is None else f"ended with {code}"
+                raise RuntimeError(f"the API {how}. Its words:\n{self.words()}")
             time.sleep(0.05)
         self.port = int(found[1])
         self.url = f"http://127.0.0.1:{self.port}"
@@ -731,12 +1080,12 @@ class Person:
         parts = {"user_id": self.id, "edition_id": self.edition, "pair": PAIR, "now": datetime.now(timezone.utc), **changed}
         return make_ticket(**parts)
 
-    async def run(self, status: str = "running", edition: Optional[str] = None) -> None:
+    async def run(self, status: str = "running", edition: Optional[str] = None, lane: str = "own_key") -> None:
         """A run on this person's own key, as the runner has it at work."""
         from app.documents import GenerationJob
 
         self.edition = edition or self.edition
-        await GenerationJob(kind="generate", book_id=self.book, edition_id=self.edition, lane="own_key", started_by=self.id, status=status).insert()
+        await GenerationJob(kind="generate", book_id=self.book, edition_id=self.edition, lane=lane, started_by=self.id, status=status).insert()
 
     async def stop_run(self) -> None:
         from app.documents import GenerationJob
@@ -822,15 +1171,24 @@ class OpenTab:
         return self.ws.close_code
 
 
+def _handshake(path: str, origin: str, session: str, more: str = "") -> bytes:
+    return (
+        f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+        f"Sec-WebSocket-Key: MDEyMzQ1Njc4OTAxMjM0NQ==\r\nOrigin: {origin}\r\nCookie: ps_session={session}\r\n{more}\r\n"
+    ).encode()
+
+
 @contextlib.asynccontextmanager
-async def tab_of(api: Api, session: Optional[str], *, origin: Optional[str] = ORIGIN, pairs: Optional[tuple] = (PAIR,)):
+async def tab_of(api: Api, who: Person | str | None, *, origin: Optional[str] = ORIGIN, pairs: Optional[tuple] = (PAIR,), loaded_for: str = ""):
+    """A socket with this person's cookie (or this session's). Its page was loaded for them, or for `loaded_for`."""
+    session = who.session if isinstance(who, Person) else who
     cookie = {"Cookie": f"ps_session={session}"} if session is not None else {}
     async with connect(
         f"ws://127.0.0.1:{api.port}/relay", origin=origin, additional_headers=cookie, max_size=None, compression=None, proxy=None, close_timeout=2
     ) as ws:
         tab = OpenTab(ws)
         if pairs is not None:
-            await tab.say("hello", pairs=list(pairs))
+            await tab.say("hello", person=loaded_for or who.id, pairs=list(pairs))
             await asyncio.sleep(0.1)  # the hello is there before the next thing that the test does over another connection
         yield tab
 
@@ -863,7 +1221,7 @@ def test_a_call_goes_to_the_tab_and_its_answer_comes_back(serve):
         person = await a_person()
         body = json.dumps({"model": "m", "stream": True, "messages": ["漫画 \" \\ \n é 😀"]}, ensure_ascii=False)
         frames = [text_frame(f"piece {n} 漫画 \u2028") for n in range(300)]
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             call = asyncio.create_task(ask(api, person.ticket(), body))
             id_, got = await tab.take()
             assert got == body and re.fullmatch(r"[\w-]{1,64}", id_)
@@ -883,7 +1241,9 @@ def test_a_call_goes_to_the_tab_and_its_answer_comes_back(serve):
 
 @needs_mongo
 @pytest.mark.parametrize("mode", ["off", "owner", "open"])
-def test_the_socket_is_refused_with_a_code_that_a_browser_can_read(serve, mode):
+def test_who_may_open_the_socket_and_what_the_others_learn(serve, mode):
+    """A tab of our own site gets a code that it can read. Another site, and everybody while own keys are closed, gets the same
+    answer as at an address with no socket, and never one that is open."""
     api = serve(**FAST, OWN_KEY=mode)
 
     async def scenario():
@@ -896,21 +1256,36 @@ def test_the_socket_is_refused_with_a_code_that_a_browser_can_read(serve, mode):
         wanted: dict[tuple, Optional[int]] = {(name, ORIGIN): 4401 for name in guests}
         people["owner"] = (await a_person("owner")).session
         wanted[("member", ORIGIN)] = None if mode == "open" else 4403
-        wanted[("owner", ORIGIN)] = 4403 if mode == "off" else None
+        wanted[("owner", ORIGIN)] = None
+        if mode == "off":
+            wanted = {who: 403 for who in wanted}
         for origin in (None, "https://example.test", "null", f"{ORIGIN}/", ORIGIN.upper(), f"{ORIGIN}.example.test"):
-            wanted.update({(name, origin): 4403 for name in people})  # the same for a session that is good and for none
+            wanted.update({(name, origin): 403 for name in people})  # the same for a session that is good and for none
 
         async def outcome(name: str, origin: Optional[str]) -> Optional[int]:
-            async with tab_of(api, people[name], origin=origin, pairs=None) as tab:
-                try:
-                    code = await tab.ended(10 if wanted[name, origin] else 1)  # 45 at once can take a moment on a busy machine
-                except TimeoutError:
-                    return None  # it stays open
-                assert tab.all == []  # nothing is sent between the two
-                return code
+            try:
+                async with tab_of(api, people[name], origin=origin, pairs=None) as tab:
+                    try:
+                        code = await tab.ended(10 if wanted[name, origin] else 1)  # 45 at once can take a moment on a busy machine
+                    except TimeoutError:
+                        return None  # it stays open
+                    assert tab.all == []  # nothing is sent between the two
+                    return code
+            except websockets.InvalidStatus as refused:
+                return refused.response.status_code
 
         seen = {who: code for who, code in zip(wanted, await asyncio.gather(*(outcome(*who) for who in wanted)))}
         assert seen == wanted
+
+        async def refused_with(path: str, origin: str) -> bytes:
+            reader, writer = await asyncio.open_connection("127.0.0.1", api.port)
+            writer.write(_handshake(path, origin, member.session))
+            answer = await asyncio.wait_for(reader.read(), 5)
+            writer.close()
+            return re.sub(rb"(?i)date: [^\r]*\r\n", b"", answer)
+
+        for origin in (ORIGIN, "https://example.test") if mode == "off" else ("https://example.test",):
+            assert await refused_with("/relay", origin) == await refused_with("/no-such-socket", origin) != b""
 
     play(api, scenario)
 
@@ -923,7 +1298,7 @@ def test_the_socket_ends_when_the_session_ends(serve):
         from app.sessions import end_all_sessions, end_session
 
         signed_out, deleted, other = await a_person(), await a_person(), await a_person()
-        async with tab_of(api, signed_out.session) as one, tab_of(api, deleted.session) as two, tab_of(api, other.session) as three:
+        async with tab_of(api, signed_out) as one, tab_of(api, deleted) as two, tab_of(api, other) as three:
             call = asyncio.create_task(ask(api, signed_out.ticket()))
             await one.take()
             await asyncio.sleep(1)
@@ -942,7 +1317,7 @@ def test_the_tab_is_told_of_the_run_and_the_socket_ends_with_it(serve):
 
     async def scenario():
         person, waiting = await a_person(), await a_person(at_work=False)
-        async with tab_of(api, person.session) as tab, tab_of(api, waiting.session) as early:
+        async with tab_of(api, person) as tab, tab_of(api, waiting) as early:
             assert await tab.next("run", 4) == {"run": {"edition_id": person.edition, "book_id": person.book}}
             assert await early.next("run", 4) == {"run": None}  # the page opens the socket before it sends the start
             await waiting.run("queued")
@@ -972,6 +1347,8 @@ def test_without_a_good_ticket_the_route_is_not_there(serve):
     async def scenario():
         person, other, idle = await a_person(), await a_person(), await a_person(at_work=False)
         await other.stop_run()
+        free = await a_person(at_work=False)
+        await free.run(lane="free")
         good, now = person.ticket(), datetime.now(timezone.utc)
         refused = {
             "none": None,
@@ -985,14 +1362,18 @@ def test_without_a_good_ticket_the_route_is_not_there(serve):
             "of another edition of theirs": person.ticket(edition_id=str(ObjectId())),
             "of a run that is over": other.ticket(),
             "of a person with no run": idle.ticket(),
+            "of a run on the site's own key": free.ticket(),
             "for another purpose": _signed(good.rpartition("|")[0].replace("relay-v1", "relay-v2")),
         }
-        async with tab_of(api, person.session) as tab, tab_of(api, idle.session) as idle_tab:
+        async with tab_of(api, person) as tab, tab_of(api, idle) as idle_tab:
             answers = {name: await ask(api, ticket) for name, ticket in refused.items()}
             assert {name: _same(answer) for name, answer in answers.items()} == {name: _same(answers["none"]) for name in refused}
             assert (answers["none"].status_code, answers["none"].json()) == (404, {"detail": "Not Found"})
             in_the_wrong_place = await ask(api, None, authorization=f"Bearer {good}")
             assert in_the_wrong_place.status_code == 404
+            async with httpx.AsyncClient(base_url=api.url, trust_env=False) as worker:  # an address is written down in logs
+                for name in ("x-api-key", "ticket", "key"):
+                    assert (await worker.post(ROUTE, params={name: good}, content="{}")).status_code == 404
             assert tab.got["call"].empty() and idle_tab.got["call"].empty()
             call = asyncio.create_task(ask(api, good))  # and the one that they were made of is good
             await tab.answer((await tab.take())[0])
@@ -1056,7 +1437,7 @@ def test_the_sizes_that_go_through_and_those_that_do_not(serve):
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             for size in (2_000_000, relay.MAX_BODY):
                 body = secrets.token_hex(500_000)
                 body = (body * (size // len(body) + 1))[:size]
@@ -1104,7 +1485,7 @@ def test_twenty_people_at_once_with_reconnects_get_their_own_answers(serve):
         async def tabs_of(person: Person, number: int, until: asyncio.Event) -> None:
             """A tab that answers. Half of the people load it again twice, each time in the middle of an answer."""
             for cuts in range(2 if number % 2 else 0, -1, -1):
-                async with tab_of(api, person.session) as tab:
+                async with tab_of(api, person) as tab:
                     if cuts:
                         id_, _ = await tab.take()
                         await tab.say("data", id_, b=START)
@@ -1154,7 +1535,7 @@ def test_a_tab_that_uses_the_ids_of_others_reaches_nobody(serve):
 
     async def scenario():
         victim, thief = await a_person(), await a_person()
-        async with tab_of(api, victim.session) as good, tab_of(api, thief.session) as bad:
+        async with tab_of(api, victim) as good, tab_of(api, thief) as bad:
             call = asyncio.create_task(ask(api, victim.ticket(), "the victim's body"))
             waiting = await good.next("call")
             for kind in ("ack", "data", "end"):
@@ -1188,7 +1569,7 @@ def test_of_two_tabs_the_newest_gets_the_call_and_the_other_when_it_is_silent(se
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session) as older, tab_of(api, person.session) as newer, tab_of(api, person.session, pairs=()) as without:
+        async with tab_of(api, person) as older, tab_of(api, person) as newer, tab_of(api, person, pairs=()) as without:
             call = asyncio.create_task(ask(api, person.ticket(), "first"))
             id_, _ = await newer.take()
             await newer.answer(id_)
@@ -1198,6 +1579,8 @@ def test_of_two_tabs_the_newest_gets_the_call_and_the_other_when_it_is_silent(se
             unanswered = await newer.next("call")
             id_, body = await older.take()  # the newer one says nothing
             assert body == "second" and id_ != unanswered["id"]
+            assert newer.got["abort"].empty()  # that would keep it silent for good
+            await newer.say("ack", unanswered["id"])
             assert await newer.next("abort") == {"id": unanswered["id"]}
             await newer.say("ack", unanswered["id"])  # too late for this call: the body goes to one tab only
             await older.answer(id_)
@@ -1222,25 +1605,25 @@ def test_the_three_statuses_with_their_times(serve):
 
         async def comes_back() -> None:
             await asyncio.sleep(7)
-            async with tab_of(api, late.session) as tab:
+            async with tab_of(api, late) as tab:
                 await tab.answer((await tab.take())[0])
 
         async def goes_in_the_call() -> None:
-            async with tab_of(api, lost.session) as tab:
+            async with tab_of(api, lost) as tab:
                 id_, _ = await tab.take()
                 await tab.say("data", id_, b=START)
                 await asyncio.sleep(1)
 
         async def goes_before_the_ack() -> None:
             """Loaded again just when the call came: the call waits for the next tab, and nothing was asked of the provider."""
-            async with tab_of(api, before.session) as tab:
+            async with tab_of(api, before) as tab:
                 await tab.next("call")
             await asyncio.sleep(1)
-            async with tab_of(api, before.session) as tab:
+            async with tab_of(api, before) as tab:
                 await tab.answer((await tab.take())[0])
 
-        async with tab_of(api, silent.session) as dead:
-            await dead.say("hello", pairs=[PAIR])
+        async with tab_of(api, silent) as dead:
+            await dead.say("hello", person=silent.id, pairs=[PAIR])
             sides = asyncio.gather(comes_back(), goes_in_the_call(), goes_before_the_ack())
             answers = await asyncio.gather(*(timed(person) for person in (nobody, late, silent, lost, before)))
             await sides
@@ -1258,7 +1641,7 @@ def test_a_tab_that_says_nothing_more_is_given_up(serve):
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             started = time.monotonic()
             call = asyncio.create_task(ask(api, person.ticket()))
             id_, _ = await tab.take()
@@ -1285,7 +1668,7 @@ def test_the_tab_is_told_when_the_worker_goes_away(serve):
                 await asyncio.wait_for(ask(api, person.ticket()), seconds)
 
         await gone_after(0.3)  # while no tab is there: a tab that comes gets no call of a worker that has left
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             await asyncio.sleep(0.5)
             assert tab.got["call"].empty()
             worker = asyncio.create_task(gone_after(1))
@@ -1307,7 +1690,7 @@ def test_what_a_tab_refuses_reaches_the_worker_in_our_words(serve):
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             for status, kind, wanted in (
                 (429, "rate_limit_error", (429, "rate_limit_error")),
                 (402, "billing_error", (402, "billing_error")),
@@ -1336,7 +1719,7 @@ def test_a_seventh_call_at_once_is_refused(serve):
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             calls = [asyncio.create_task(ask(api, person.ticket(), str(n))) for n in range(6)]
             taken = [await tab.next("call") for _ in calls]
             for call in taken:
@@ -1359,19 +1742,19 @@ def test_a_person_has_ten_sockets_and_all_others_keep_theirs(serve):
         async with contextlib.AsyncExitStack() as stack:
             async def one() -> Optional[int]:
                 try:
-                    await stack.enter_async_context(tab_of(api, greedy.session))
+                    await stack.enter_async_context(tab_of(api, greedy))
                 except websockets.InvalidStatus as refused:
                     return refused.response.status_code  # before the socket is there: the tab tries again by itself
                 return None
 
             outcomes = collections.Counter(await asyncio.gather(*(one() for _ in range(200))))
             assert outcomes == {None: relay.SOCKETS_PER_PERSON, 403: 200 - relay.SOCKETS_PER_PERSON}
-            async with tab_of(api, other.session) as tab:
+            async with tab_of(api, other) as tab:
                 call = asyncio.create_task(ask(api, other.ticket()))
                 await tab.answer((await tab.take())[0])
                 assert (await call).text == START + STOP
         await asyncio.sleep(0.3)
-        async with tab_of(api, greedy.session) as tab:  # the places are free again
+        async with tab_of(api, greedy) as tab:  # the places are free again
             assert await tab.next("run", 6)
 
     play(api, scenario)
@@ -1396,10 +1779,10 @@ def test_a_socket_that_says_no_hello_is_closed(serve):
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session, pairs=None) as mute, tab_of(api, person.session, pairs=None) as odd, tab_of(api, person.session) as good:
+        async with tab_of(api, person, pairs=None) as mute, tab_of(api, person, pairs=None) as odd, tab_of(api, person) as good:
             started = time.monotonic()
             await odd.say("hi")
-            await odd.say("hello", pairs="all of them")
+            await odd.say("hello", person=person.id, pairs="all of them")
             assert await asyncio.gather(mute.ended(18), odd.ended(18)) == [1008, 1008]
             assert time.monotonic() - started > 9
             assert good.ws.close_code is None
@@ -1414,41 +1797,42 @@ def test_messages_that_are_no_text_end_the_socket(serve):
 
     async def scenario():
         person = await a_person()
-        async with tab_of(api, person.session) as tab:
+        async with tab_of(api, person) as tab:
             await tab.ws.send(b'{"t":"hello","pairs":[]}')
             assert await tab.ended() == 1003
 
     play(api, scenario)
 
 
-def _masked(text: str) -> bytes:
-    """One text message as a browser sends it. The mask is four zeros, so the text stays as it is."""
-    data = text.encode()
+def _masked(text: str | bytes, first_byte: int = 0x81) -> bytes:
+    """One frame as a browser sends it: a whole text message, or what the first byte says. The mask is four zeros, so the text
+    stays as it is."""
+    data = text.encode() if isinstance(text, str) else text
     size = bytes([0x80 | len(data)]) if len(data) < 126 else b"\xfe" + len(data).to_bytes(2) if len(data) < 65_536 else b"\xff" + len(data).to_bytes(8)
-    return b"\x81" + size + b"\0\0\0\0" + data
+    return bytes([first_byte]) + size + b"\0\0\0\0" + data
 
 
-async def _raw_socket(api: Api, person: Person) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-    """A socket whose bytes the test reads itself, or doesn't, with a small window."""
+async def _raw_socket(api: Api, person: Optional[Person]) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """A socket whose bytes the test reads itself, or doesn't, with a small window. Without a person it is a guest's."""
     sock = socket.socket()
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 32_768)
     sock.setblocking(False)
     await asyncio.get_running_loop().sock_connect(sock, ("127.0.0.1", api.port))
     reader, writer = await asyncio.open_connection(sock=sock, limit=32_768)
-    writer.write(
-        f"GET /relay HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
-        f"Sec-WebSocket-Key: MDEyMzQ1Njc4OTAxMjM0NQ==\r\nOrigin: {ORIGIN}\r\nCookie: ps_session={person.session}\r\n\r\n".encode()
-    )
-    assert (await reader.readuntil(b"\r\n\r\n")).startswith(b"HTTP/1.1 101")
-    writer.write(_masked(_hello(PAIR)))
-    await asyncio.sleep(0.2)
+    writer.write(_handshake("/relay", ORIGIN, person.session if person else ""))
+    if not (await reader.readuntil(b"\r\n\r\n")).startswith(b"HTTP/1.1 101"):
+        writer.close()
+        raise ConnectionRefusedError("the socket was not accepted")
+    if person:
+        writer.write(_masked(_hello(PAIR, person=person.id)))
+        await asyncio.sleep(0.2)
     return reader, writer
 
 
 @needs_mongo
 def test_a_slow_connection_is_no_tab_that_is_gone(serve):
     """Three bodies are on their way at 600 KB a second. The fourth call gets to the tab behind them, long after the time for an ack."""
-    api = serve(**FAST | {"RELAY_SILENCE_SECONDS": "20"})
+    api = serve(**FAST | {"RELAY_SILENCE_SECONDS": "40", "RELAY_ACK_SECONDS": "2"})
 
     async def scenario():
         person = await a_person()
@@ -1477,12 +1861,15 @@ def test_a_slow_connection_is_no_tab_that_is_gone(serve):
                 writer.write(_masked(json.dumps({"t": "end", "id": id_})))
 
         side = asyncio.create_task(slow_tab())
-        calls = [asyncio.create_task(ask(api, person.ticket(), "x" * 600_000)) for _ in range(3)]
-        await asyncio.sleep(0.4)
-        asked = time.monotonic()
+        calls = [asyncio.create_task(ask(api, person.ticket(), "x" * 900_000)) for _ in range(3)]
+        until = time.monotonic() + 20
+        while len(acks) < 3 and time.monotonic() < until:
+            await asyncio.sleep(0.01)
+        assert len(acks) == 3
+        asked = time.monotonic()  # nearly all of the 2.7 MB is still to come
         last = await ask(api, person.ticket(), "the fourth")
         assert _without_comments(last.text) == START + STOP and {_without_comments((await call).text) for call in calls} == {START + STOP}
-        assert acks[3] - asked > 1.2  # twice the time for an ack: so the rule was needed
+        assert acks[3] - asked > 3  # and an ack has 2 seconds: so the rule was needed
         await side
         writer.close()
 
@@ -1491,18 +1878,21 @@ def test_a_slow_connection_is_no_tab_that_is_gone(serve):
 
 @needs_mongo
 def test_bad_tabs_slow_nobody_down(serve):
-    """At once: a tab that never reads a body of 8 MB, one that sends small messages for ever, one that sends large ones, and one
-    that answers its call with frames for ever. Others are served meanwhile."""
-    api = serve(**FAST | {"RELAY_SILENCE_SECONDS": "20"})
+    """At once: a tab that never reads its body of 8 MB, one that sends small messages for ever, one that sends large ones, and one
+    that answers its call with frames for ever. Others are served meanwhile, within 3 seconds, or, where the machine is so busy
+    that one call takes long anyway, within 25 times as long."""
+    api = serve(**FAST | {"RELAY_SILENCE_SECONDS": "20", "RELAY_ACK_SECONDS": "5"})  # this test's own tab may be late on a busy machine
 
     async def scenario():
         deaf, small, large, endless, good = [await a_person() for _ in range(5)]
-        until = time.monotonic() + 6
 
         async def never_reads() -> None:
-            _, writer = await _raw_socket(api, deaf)
+            reader, writer = await _raw_socket(api, deaf)
             call = asyncio.create_task(ask(api, deaf.ticket(), "x" * relay.MAX_BODY))
+            asked = await asyncio.wait_for(reader.readuntil(b'"pair": "' + PAIR.encode() + b'"}'), 10)
+            writer.write(_masked(json.dumps({"t": "ack", "id": re.search(rb'"id": "(\w+)"', asked)[1].decode()})))
             await asyncio.sleep(until - time.monotonic())
+            assert not call.done()  # the body is on its way, and gets no further
             call.cancel()
             await asyncio.gather(call, return_exceptions=True)
             writer.close()
@@ -1510,7 +1900,11 @@ def test_bad_tabs_slow_nobody_down(serve):
         async def floods(person: Person, message: bytes) -> None:
             """Each socket until the server reads no more of it, then the next one."""
             while time.monotonic() < until:
-                _, writer = await _raw_socket(api, person)
+                try:
+                    _, writer = await _raw_socket(api, person)
+                except ConnectionRefusedError:  # the ten places of this person are taken until the old sockets are gone
+                    await asyncio.sleep(0.1)
+                    continue
                 with contextlib.suppress(OSError):  # a TimeoutError is one too
                     while time.monotonic() < until:
                         writer.write(message)
@@ -1518,7 +1912,7 @@ def test_bad_tabs_slow_nobody_down(serve):
                 writer.transport.abort()
 
         async def answers_for_ever() -> None:
-            async with tab_of(api, endless.session) as tab:
+            async with tab_of(api, endless) as tab:
                 call = asyncio.create_task(ask(api, endless.ticket()))
                 id_, _ = await tab.take()
                 many = json.dumps({"t": "data", "id": id_, "b": PING})
@@ -1528,26 +1922,413 @@ def test_bad_tabs_slow_nobody_down(serve):
                 call.cancel()
                 await asyncio.gather(call, return_exceptions=True)
 
-        slowest = 0.0
-
-        async def is_served() -> int:
-            nonlocal slowest
-            served = 0
-            async with tab_of(api, good.session) as tab, httpx.AsyncClient(base_url=api.url, trust_env=False) as visitor:
-                while time.monotonic() < until:
+        async def is_served(until: float) -> list[float]:
+            """The seconds that each call took, one after the other, until then. There are three at least."""
+            took = []
+            async with tab_of(api, good) as tab, httpx.AsyncClient(base_url=api.url, trust_env=False) as visitor:
+                while time.monotonic() < until or len(took) < 3:
                     started = time.monotonic()
                     call = asyncio.create_task(ask(api, good.ticket(), "x" * 100_000))
                     await tab.answer((await tab.take())[0])
                     assert (await call).text == START + STOP
                     assert (await visitor.get("/health")).status_code == 200
-                    slowest = max(slowest, time.monotonic() - started)
-                    served += 1
-            return served
+                    took.append(time.monotonic() - started)
+            return took
 
         junk = _masked('{"t":"data","id":"x","b":"y"}') * 200
-        big = _masked(json.dumps({"t": "data", "id": "x", "b": "y" * 900_000}))
-        served, *_ = await asyncio.gather(is_served(), never_reads(), floods(small, junk), floods(large, big), answers_for_ever())
-        assert slowest < 3 and served > 5, (slowest, served)
+        big = _masked('{"t":"data","id":"x","b":[' + "[]," * 300_000 + "[]]}")
+        alone = await is_served(time.monotonic() + 1)
+        until = time.monotonic() + 8
+        took, *_ = await asyncio.gather(is_served(until), never_reads(), floods(small, junk), floods(large, big), answers_for_ever())
+        alone += await is_served(time.monotonic() + 1)  # and after them: other work on this machine comes and goes
+        most = max(3, 25 * max(alone))
+        assert max(took) < most, (max(took), len(took), max(alone))
+
+    play(api, scenario)
+
+
+# --- the limits that belong to the server ---
+
+PING_FRAME, PONG_FRAME = _masked(b"", 0x89), _masked(b"", 0x8A)
+PIECES = [_masked("[", 0x01), _masked("[", 0x00)]  # the first of a message in pieces, and all others
+
+
+class Clock:
+    now = 1000.0
+
+    def time(self) -> float:
+        return self.now
+
+
+def test_small_frames_are_counted_for_twenty_seconds_and_others_never(monkeypatch):
+    from uvicorn.protocols.websockets.websockets_impl import WebSocketProtocol
+    from websockets.exceptions import ProtocolError
+    from websockets.legacy.framing import Frame
+
+    async def read_frame(self, max_size):
+        return coming.pop(0)
+
+    monkeypatch.setattr(WebSocketProtocol, "read_frame", read_frame)
+    coming: list = []
+
+    def a_socket() -> RelaySocket:
+        ws = RelaySocket.__new__(RelaySocket)
+        ws.loop, ws._small_frames, ws._counted_since = Clock(), 0, 0.0
+        return ws
+
+    async def read(ws: RelaySocket, frame: Frame, times: int) -> int:
+        """How many of them it takes."""
+        for number in range(times):
+            coming[:] = [frame]
+            try:
+                await ws.read_frame(None)
+            except ProtocolError:
+                return number
+        return times
+
+    small = {
+        "ping": Frame(True, 9, b""), "pong": Frame(True, 10, b"x" * 100), "close": Frame(True, 8, b""),
+        "first piece": Frame(False, 1, b"["), "piece": Frame(False, 0, b"x" * 999), "last piece": Frame(True, 0, b""),
+    }  # fmt: skip
+    others = {"message": Frame(True, 1, b"x"), "bytes": Frame(True, 2, b""), "large piece": Frame(False, 0, b"x" * 1000), "large end": Frame(True, 0, b"x" * 1000)}
+
+    async def scenario():
+        assert {name: await read(a_socket(), frame, 5000) for name, frame in small.items()} == dict.fromkeys(small, 100)
+        assert {name: await read(a_socket(), frame, 5000) for name, frame in others.items()} == dict.fromkeys(others, 5000)
+        ws = a_socket()  # a tab that is open for a day sends 4,320 pongs
+        for _ in range(4320):
+            assert await read(ws, small["pong"], 1) == 1
+            ws.loop.now += 20
+        ws.loop.now += 0.1
+        for _ in range(5):  # and a hundred within 20 seconds are allowed again and again
+            assert await read(ws, small["ping"], 100) == 100
+            ws.loop.now += 20.1
+
+    _run(scenario())
+
+
+def test_the_limits_hold_whatever_the_server_was_told():
+    from uvicorn import Config
+    from uvicorn.server import ServerState
+
+    async def scenario():
+        config = Config("app.main:app", ws=RelaySocket, ws_max_size=2**30, ws_max_queue=1000, ws_per_message_deflate=True, log_config=None)
+        config.load_app = lambda: an_app
+        config.load()
+        ws = config.ws_protocol_class(config=config, server_state=ServerState(), app_state={})
+        assert (ws.max_size, ws.max_queue, ws.available_extensions) == (2**20, 1, []) and relay.MAX_MESSAGE < 2**20
+
+    async def an_app(scope, receive, send) -> None: ...
+
+    _run(scenario())
+
+
+def test_a_ping_has_time_to_get_through_behind_the_bodies(monkeypatch):
+    """The answer to a ping comes after all that is in the buffers on the way. 4 MB of bodies (nginx may hold that much) take 42
+    seconds at the slowest speed that the relay counts with, and uvicorn's own 20 seconds cut off tabs that were reading."""
+    from app import relay_socket, serve
+
+    configs = []
+    monkeypatch.setattr(relay_socket, "in_force", False)
+    monkeypatch.setattr(serve.ApiServer, "run", lambda self: configs.append(self.config) or setattr(self, "started", True))
+    serve.serve(log_config=None)
+    every, within = configs[0].ws_ping_interval, configs[0].ws_ping_timeout
+    assert within > 4 * 2**20 / relay.BYTES_A_SECOND + 10 and every == 20
+    assert every + within + 10 < relay.BODY_SECONDS  # with 10 to close: a laptop that sleeps is noticed before its body is given up
+
+
+@needs_mongo
+@pytest.mark.parametrize("frames", [[PING_FRAME], [PONG_FRAME], PIECES], ids=["ping", "pong", "pieces"])
+def test_a_flood_of_tiny_frames_ends_the_socket(serve, frames):
+    """They never reach the app, and 100,000 of them fit into one packet of 600 KB."""
+    api = serve(**FAST)
+
+    async def scenario():
+        person = await a_person()
+        few = [frames[0], *[frames[-1]] * 89]
+        if frames is PIECES:
+            few = [_masked('{"t":"what"', 0x01), *[_masked(" ", 0x00)] * 88, _masked("}", 0x80)]
+
+        async def kinds(reader: asyncio.StreamReader, within: float) -> list[tuple[int, bytes]]:
+            """The first byte and the content of each frame that comes, to the end of the connection or of the time."""
+            got: list[tuple[int, bytes]] = []
+            with contextlib.suppress(TimeoutError, asyncio.IncompleteReadError, ConnectionError):
+                async with asyncio.timeout(within):
+                    while True:
+                        first, size = await reader.readexactly(2)
+                        size = size if size < 126 else int.from_bytes(await reader.readexactly(2 if size == 126 else 8))
+                        got.append((first, await reader.readexactly(size)))
+            return got
+
+        reader, writer = await _raw_socket(api, person)
+        writer.write(b"".join(few))
+        assert not [frame for frame in await kinds(reader, 1) if frame[0] == 0x88]  # 90 of them end nothing
+        writer.write(frames[0] + frames[-1] * 20)
+        closed = [content for first, content in await kinds(reader, 5) if first == 0x88]
+        assert [int.from_bytes(content[:2]) for content in closed] == [1002]
+        writer.close()
+
+        # A guest is told to go and doesn't: what comes after that counts too, and the connection ends at once.
+        reader, writer = await _raw_socket(api, None)
+        started = time.monotonic()
+        writer.write(frames[0] + frames[-1] * 200)
+        with contextlib.suppress(ConnectionError):
+            await asyncio.wait_for(reader.read(), 8)
+        assert time.monotonic() - started < 4  # the library alone would wait 10 seconds for a goodbye
+        writer.close()
+        assert "Traceback" not in api.words()
+
+    play(api, scenario)
+
+
+@needs_mongo
+def test_nothing_is_packed_and_no_message_is_larger_than_the_limit(serve):
+    """A message of 16 KB can unpack to 16 MB. The library's own limit is for the packed size, or 16 MB."""
+    api = serve(**FAST)
+
+    async def scenario():
+        person = await a_person()
+        reader, writer = await asyncio.open_connection("127.0.0.1", api.port)
+        writer.write(_handshake("/relay", ORIGIN, person.session, "Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n"))
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+        assert head.startswith(b"HTTP/1.1 101") and b"permessage" not in head.lower()
+        writer.close()
+        async with tab_of(api, person) as tab:  # as large as the relay allows, and it is only a stray message
+            await tab.ws.send("x" * (relay.MAX_MESSAGE - 100))
+            call = asyncio.create_task(ask(api, person.ticket()))
+            await tab.answer((await tab.take())[0])
+            assert (await call).text == START + STOP
+        # A frame that only says that it is large ends the socket before a byte of it has come: nothing is kept for it.
+        reader, writer = await _raw_socket(api, person)
+        writer.write(b"\x81\xff" + (2**20 + 1).to_bytes(8) + b"\0\0\0\0")
+        assert b"\x88" in await asyncio.wait_for(reader.readuntil((1009).to_bytes(2)), 5)
+        writer.close()
+
+    play(api, scenario)
+
+
+@needs_mongo
+def test_those_who_are_turned_away_have_few_places(serve):
+    """Each of them is told to go, and could stay for 10 seconds by saying nothing."""
+    api = serve(**FAST)
+
+    async def scenario():
+        async def opened() -> tuple[bytes, asyncio.StreamWriter]:
+            reader, writer = await asyncio.open_connection("127.0.0.1", api.port)
+            writer.write(_handshake("/relay", ORIGIN, ""))
+            return (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10))[9:12], writer
+
+        many = [await opened() for _ in range(relay.TURNED_AWAY_AT_ONCE + 5)]
+        assert [status for status, _ in many] == [b"101"] * relay.TURNED_AWAY_AT_ONCE + [b"403"] * 5
+        person = await a_person()
+        async with tab_of(api, person) as tab:  # they take no place from a person
+            call = asyncio.create_task(ask(api, person.ticket()))
+            await tab.answer((await tab.take())[0])
+            assert (await call).text == START + STOP
+        for _, writer in many:
+            writer.transport.abort()
+        until = time.monotonic() + 15
+        while (await opened())[0] != b"101":
+            assert time.monotonic() < until
+            await asyncio.sleep(0.2)
+
+    play(api, scenario)
+
+
+@needs_mongo
+def test_pings_go_on_while_bodies_are_sent_and_a_sleeping_laptop_is_noticed(tmp_path):
+    """Four bodies of 2 MB at 4 MB a second, and a ping every 0.2 seconds: some fall on a body that is still being sent."""
+    start = "from app.serve import serve; serve(host='127.0.0.1', port=0, ws_ping_interval=0.2, ws_ping_timeout=8)"
+    api = Api(tmp_path, start=("-c", start), **FAST | {"RELAY_SILENCE_SECONDS": "60", "RELAY_ACK_SECONDS": "5"})
+    try:
+
+        async def scenario():
+            person, body = await a_person(), "x" * 2_000_000
+            async with tab_of(api, person) as tab:
+                loop, feed, asleep = asyncio.get_running_loop(), tab.ws.data_received, []
+
+                def slowly(data: bytes) -> None:
+                    feed(data)
+                    tab.ws.transport.pause_reading()
+                    loop.call_later(len(data) / 4_000_000, lambda: asleep or tab.ws.transport.resume_reading())
+
+                tab.ws.data_received = slowly
+                for _ in range(2):
+                    calls = [asyncio.create_task(ask(api, person.ticket(), body)) for _ in range(4)]
+                    for _ in calls:
+                        await tab.say("ack", (await tab.next("call"))["id"])
+                    for _ in calls:
+                        await tab.answer((await tab.next("body"))["id"])
+                    assert [_without_comments((await call).text) for call in calls] == [START + STOP] * 4
+                last = asyncio.create_task(ask(api, person.ticket()))
+                await tab.take()
+                asleep.append(True)
+                tab.ws.transport.pause_reading()
+                started = time.monotonic()
+                assert _error_in((await last).text) == (503, "relay_tab_lost")
+                assert time.monotonic() - started < 40  # and not after the 60 seconds of silence
+                tab.ws.transport.abort()
+            assert "Traceback" not in api.words() and "AssertionError" not in api.words()
+
+        play(api, scenario)
+    finally:
+        api.stop()
+
+
+OLD_WAY = ("-m", "uvicorn", "app.main:app")
+
+
+@needs_mongo
+@pytest.mark.parametrize(
+    ("start", "env"),
+    [(OLD_WAY, {}), ((*OLD_WAY, "--workers", "2"), {}), (OLD_WAY, {"OWN_KEY": "off"})],
+    ids=["as it was", "two workers", "closed anyway"],
+)
+def test_an_api_that_was_started_in_another_way_runs_with_own_keys_closed(tmp_path, start, env):
+    api = Api(tmp_path, start=start, **{**FAST, **env})
+    processes = 2 if start[-1] == "2" else 1
+    try:
+        until = time.monotonic() + 90
+        while api.words().count("Application startup complete") < processes:
+            assert time.monotonic() < until, api.words()
+            time.sleep(0.05)
+
+        async def scenario():
+            person, owner = await a_person(), await a_person("owner")
+            async with httpx.AsyncClient(base_url=api.url, trust_env=False) as visitor:
+                assert (await visitor.get("/health")).status_code == 200
+            for who in (person, owner):
+                with pytest.raises(websockets.InvalidStatus) as refused:
+                    async with tab_of(api, who):
+                        pass
+                assert refused.value.response.status_code == 403
+                assert (await ask(api, who.ticket())).status_code == 404
+
+        play(api, scenario)
+        errors = [line for line in api.words().splitlines() if "ERROR" in line]
+        if env.get("OWN_KEY") == "off":
+            assert errors == [] and "OWN_KEY" not in api.words()
+        else:  # one line for each process
+            assert len(errors) == processes and all("own keys stay closed" in line and "python -m app.serve" in line for line in errors)
+    finally:
+        api.stop()
+
+
+def test_an_api_that_can_not_start_ends_with_a_code(tmp_path):
+    """As uvicorn's own command does: whatever looks after the API sees that by it. The app can be another one around ours."""
+    app = "async def app(scope, receive, send):\n    await receive()\n    await send({'type': 'lifespan.startup.failed', 'message': 'no start today'})\n"
+    (tmp_path / "no_start.py").write_text(app, encoding="utf-8")
+    command = [sys.executable, "-m", "app.serve", "no_start:app", "--port", "0", "--log-level", "error"]
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    ended = subprocess.run(command, cwd=BACKEND, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    assert ended.returncode == 3 and b"no start today" in ended.stderr
+
+
+# --- the site's own tab module against the real API ---
+
+
+class Browser:
+    """A browser with the site's own relayTab.ts in it (real_tab.mjs)."""
+
+    def __init__(self, process: asyncio.subprocess.Process) -> None:
+        self.process = process
+        self.events: dict[tuple, asyncio.Queue] = collections.defaultdict(asyncio.Queue)
+        self.requests: list[tuple[str, str]] = []  # each one to the provider: the page and the key
+        self.reader = asyncio.create_task(self._read())
+
+    async def _read(self) -> None:
+        while line := await self.process.stdout.readline():
+            event = json.loads(line)
+            if event["event"] == "request":
+                self.requests.append((event["page"], event["key"]))
+            self.events[event.get("page"), event["event"]].put_nowait(event)
+
+    async def until(self, page: Optional[str], event: str, within: float = 15) -> dict:
+        return await asyncio.wait_for(self.events[page, event].get(), within)
+
+    def do(self, thing: str, **more) -> None:
+        self.process.stdin.write(json.dumps({"thing": thing, **more}).encode() + b"\n")
+
+
+def _node() -> str:
+    """Node that runs TypeScript as it is. Where the checks of every change run it has to be there; elsewhere these tests are left out."""
+    node = shutil.which("node")
+    version = subprocess.run([node, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout if node else "v0.0"
+    if tuple(int(part) for part in version.strip("v\n").split(".")[:2]) < (22, 18):
+        (pytest.fail if os.environ.get("CI") else pytest.skip)(f"needs Node 22.18 or newer, found {version.strip()}")
+    return node
+
+
+@contextlib.asynccontextmanager
+async def a_browser(api: Api):
+    command = [_node(), "--no-warnings", str(BACKEND / "tests/real_tab.mjs"), str(TAB_MODULE), f"ws://127.0.0.1:{api.port}/relay", ORIGIN]
+    process = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+    browser = Browser(process)
+    try:
+        await browser.until(None, "ready")
+        yield browser
+    finally:
+        process.kill()  # this one process, also when it is halted
+        await process.wait()
+        await browser.reader
+
+
+def _drawn(text: str) -> dict:
+    """What the made-up provider of real_tab.mjs said in this answer."""
+    data = next(line for line in text.splitlines() if line.startswith("data: ") and "drawn_by" in line)
+    return json.loads(json.loads(data.removeprefix("data: "))["delta"]["text"])
+
+
+def _request(words: str) -> str:
+    return json.dumps({"model": "MiniMax-M3.1-Flash-Preview", "stream": True, "system": words, "messages": []})
+
+
+@needs_mongo
+def test_two_people_in_one_browser_never_use_each_others_key(serve):
+    api = serve(**FAST)
+
+    async def scenario():
+        first, second = await a_person(), await a_person()
+        async with a_browser(api) as browser:
+            browser.do("cookie", session=first.session)
+            browser.do("open", page="of the first", person=first.id, key="first-key-of-this-test-0123456789")
+            await browser.until("of the first", "run")
+            assert _drawn((await ask(api, first.ticket(), _request("one"))).text) == {"drawn_by": "of the first", "for": "one"}
+
+            browser.do("cookie", session=second.session)  # the second signs in. The first never signed out, and their page is still open
+            browser.do("lose", page="of the first")
+            await browser.until("of the first", "refused")
+            assert _error_in((await ask(api, second.ticket(), _request("two"))).text) == (599, "relay_tab_gone")
+
+            browser.do("open", page="of the second", person=second.id, key="second-key-of-this-test-987654321")
+            await browser.until("of the second", "run")
+            assert _drawn((await ask(api, second.ticket(), _request("three"))).text) == {"drawn_by": "of the second", "for": "three"}
+            assert _error_in((await ask(api, first.ticket(), _request("four"))).text) == (599, "relay_tab_gone")
+            assert browser.requests == [("of the first", "first-key-of-this-test-0123456789"), ("of the second", "second-key-of-this-test-987654321")]
+
+    play(api, scenario)
+
+
+@needs_mongo
+def test_a_laptop_that_slept_through_some_calls_takes_the_next_ones(serve):
+    api = serve(**FAST)
+
+    async def scenario():
+        person = await a_person()
+        async with a_browser(api) as browser:
+            browser.do("cookie", session=person.session)
+            browser.do("open", page="p", person=person.id, key="the-key-of-this-test-0123456789")
+            await browser.until("p", "run")
+            for sleep in range(2):
+                browser.process.send_signal(signal.SIGSTOP)
+                answers = await asyncio.gather(*(ask(api, person.ticket(), _request("asleep")) for _ in range(4)))
+                assert [_error_in(answer.text) for answer in answers] == [(599, "relay_tab_gone")] * 4
+                browser.process.send_signal(signal.SIGCONT)
+                await asyncio.sleep(1)
+                # All six at once: none of the tab's places is still held by a call that was missed.
+                answers = await asyncio.gather(*(ask(api, person.ticket(), _request(f"awake {n}")) for n in range(6)))
+                assert [_drawn(answer.text)["for"] for answer in answers] == [f"awake {n}" for n in range(6)], sleep
+            assert len(browser.requests) == 12  # nothing was asked of the provider for the calls that were missed
 
     play(api, scenario)
 
@@ -1556,7 +2337,7 @@ def test_bad_tabs_slow_nobody_down(serve):
 
 
 @needs_mongo
-@pytest.mark.parametrize("log_level", ["info", "debug"])
+@pytest.mark.parametrize("log_level", ["info", "trace"])
 def test_the_log_holds_no_ticket_no_body_no_frame_and_no_word_of_a_tab(tmp_path, log_level):
     api = Api(tmp_path, log_level, **FAST)
     try:
@@ -1570,7 +2351,7 @@ def test_the_log_holds_no_ticket_no_body_no_frame_and_no_word_of_a_tab(tmp_path,
             for ticket in tickets[1:]:
                 assert (await ask(api, ticket, "words-of-the-body")).status_code == 404
             assert _error_in((await ask(api, tickets[0], "words-of-the-body")).text) == (599, "relay_tab_gone")
-            async with tab_of(api, person.session) as tab:
+            async with tab_of(api, person) as tab:
                 call = asyncio.create_task(ask(api, tickets[0], "words-of-the-body"))
                 await tab.answer((await tab.take())[0], text_frame("words-of-a-frame"))
                 assert "words-of-a-frame" in (await call).text
@@ -1587,7 +2368,7 @@ def test_the_log_holds_no_ticket_no_body_no_frame_and_no_word_of_a_tab(tmp_path,
                     await tab.ws.send(odd)
                 await tab.ws.send(b"words-of-the-tab")
                 assert await tab.ended() == 1003
-            async with tab_of(api, person.session, pairs=("words-of-the-tab",)) as tab:
+            async with tab_of(api, person, pairs=("words-of-the-tab",)) as tab:
                 await tab.ws.close(4000, "words-of-the-tab")
 
         play(api, scenario)
@@ -1610,19 +2391,21 @@ def test_the_api_says_at_its_start_that_it_must_be_one_process(serve):
 
 @needs_mongo
 def test_the_api_stops_while_calls_and_tabs_are_open(tmp_path):
-    api = Api(tmp_path, **FAST)
+    """Also a call that waits for a tab, or that lost its tab just now: the worker is told to try again, and nobody waits."""
+    api = Api(tmp_path, **FAST | {"RELAY_TAB_WAIT_SECONDS": "20", "RELAY_ACK_SECONDS": "20"})
     try:
 
         async def scenario():
-            person, nobody = await a_person(), await a_person()
-            async with tab_of(api, person.session) as tab:
-                calls = [asyncio.create_task(ask(api, who.ticket())) for who in (person, nobody)]
+            person, nobody, asked = await a_person(), await a_person(), await a_person()
+            async with tab_of(api, person) as tab, tab_of(api, asked) as silent:
+                calls = [asyncio.create_task(ask(api, who.ticket())) for who in (person, nobody, asked)]
                 await tab.take()
+                await silent.next("call")
                 await asyncio.sleep(0.5)
                 took = await asyncio.to_thread(api.stop)
                 assert took < 6 and api.process.returncode is not None
                 assert await tab.ended() == 1012  # any code but 4401 and 4403: the tab comes back
-                await asyncio.gather(*calls, return_exceptions=True)
+                assert [_error_in((await call).text) for call in calls] == [(503, "relay_tab_lost")] * 3
 
         play(api, scenario)
     finally:

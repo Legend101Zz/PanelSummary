@@ -40,6 +40,10 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: backend/requirements.txt
+      # test_relay.py puts the site's own relayTab.ts against the API: Node runs the file as it is.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
       - name: Install backend dependencies
         run: uv pip install --system -r backend/requirements.txt
       - name: Run backend tests

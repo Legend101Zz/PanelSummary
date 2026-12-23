@@ -7,6 +7,7 @@ import type { RelayState } from "./relayTab";
 const KEY = "mmfake-Q7xK2vN9bT4mW8zR1cY6hD3pL5gJ0sF7uE2aZ9kXw3";
 const TAIL = KEY.slice(-8);
 const PAIR = "minimax-flash";
+const PERSON = "a1b2c3d4e5f6a1b2c3d4e5f6";
 const URL_MM = "https://api.minimax.io/anthropic/v1/messages";
 const MODEL = "MiniMax-M3.1-Flash-Preview";
 
@@ -18,6 +19,12 @@ const PARTS = [TAIL, ...[1, 2, 3].map((n) => KEY.slice(KEY.length - 16 * n, KEY.
 const look = (where: string) => {
   const text = traces();
   if (PARTS.some((part) => text.includes(part))) left.push(where);
+};
+/** A text in pieces of n characters. It leaves no trace of its own: Node 22 asks a stream for its first piece before the module has begun. */
+const cutUp = (text: string, n: number) => {
+  const pieces = text.match(new RegExp(`.{1,${n}}`, "g"))!;
+  /^/.test("");
+  return pieces;
 };
 
 type Sent = { t: string; id?: string; b?: string; status?: number; type?: string; pairs?: string[] };
@@ -171,6 +178,7 @@ function tab(answer: (init: RequestInit, n: number) => Response | Promise<Respon
   /^/.test(""); // what the test itself matched before does not count
   const made = connectRelay({
     url: "wss://panel.test/api/relay",
+    person: PERSON,
     getKey: async (pair) => {
       t.asked.push(pair);
       return KEY;
@@ -319,7 +327,7 @@ describe("the one request that carries the key", () => {
     expect(last(await t.finished("1"))).toEqual(fail("1", 400, "invalid_request_error"));
     await t.finished("2");
     expect(t.requests.map((r) => r.url)).toEqual(["http://127.0.0.1:1/v1/messages"]);
-    expect(t.socket.messages().filter((m) => m.t === "hello")).toEqual([{ t: "hello", pairs: ["other"] }]);
+    expect(t.socket.messages().filter((m) => m.t === "hello")).toEqual([{ t: "hello", person: PERSON, pairs: ["other"] }]);
   });
 });
 
@@ -906,7 +914,7 @@ describe("a frame that holds the key is not sent, and ends the call", () => {
     }
   });
   it("in many frames of a few characters, also a very long key", async () => {
-    const pieces = (s: string, n: number) => s.match(new RegExp(`.{1,${n}}`, "g"))!.map(delta);
+    const pieces = (s: string, n: number) => cutUp(s, n).map(delta);
     await stopped(pieces(KEY, 3), "threes");
     await stopped(pieces(encoded(KEY)["JSON-escaped"], 5), "escaped in fives");
     const long = Array.from({ length: 30 }, (_, i) => Buffer.from(`${i * 7919}/${i ** 3}`).toString("hex")).join("Z") + KEY;
@@ -923,7 +931,7 @@ describe("a frame that holds the key is not sent, and ends the call", () => {
 });
 
 describe("a key in pieces, with something else between them", () => {
-  const cut = (n: number) => KEY.match(new RegExp(`.{1,${n}}`, "g"))!;
+  const cut = (n: number) => cutUp(KEY, n);
   const noise = (i: number) => `req_${(i * 7919 + 104729).toString(36)}_${(i * 6007 + 1299709).toString(36)}_0f8a2c`;
   const block = (index: number, more: object, beside: object = {}) => frame({ type: "content_block_delta", index, delta: { type: "text_delta", ...more }, ...beside });
   const ways: Record<string, (pieces: string[]) => string[]> = {
@@ -966,8 +974,8 @@ describe("a key in pieces, with something else between them", () => {
   it.each([
     ["a key that ends in =", "mmfake7Xc9Kq2vBz1R==", (key: string) => [block(0, { text: `the key ${key} is wrong` })]],
     ["the last 8 of it", "mmfake7Xc9Kq2vBz1R==", (key: string) => [block(0, { text: `it ends in ${key.slice(-8)}` })]],
-    ["a key with many signs, in quoted pieces", "mm/fake~a~~b/~c~~~~d~~/~~e~~~~/f~x+.-", (key: string) => key.match(/.{1,5}/g)!.map((x) => block(0, { text: JSON.stringify(x) }))],
-    ["a key with a - in every part, in quoted pieces", "mmfake-7Xc9-Kq2v-Bz1R-w8sL-d3hT-g5jM-n4pQ", (key: string) => key.match(/.{1,5}/g)!.map((x) => block(0, { text: JSON.stringify(x) }))],
+    ["a key with many signs, in quoted pieces", "mm/fake~a~~b/~c~~~~d~~/~~e~~~~/f~x+.-", (key: string) => cutUp(key, 5).map((x) => block(0, { text: JSON.stringify(x) }))],
+    ["a key with a - in every part, in quoted pieces", "mmfake-7Xc9-Kq2v-Bz1R-w8sL-d3hT-g5jM-n4pQ", (key: string) => cutUp(key, 5).map((x) => block(0, { text: JSON.stringify(x) }))],
   ])("is found: %s", async (_name, key, way) => {
     const t = tab(() => stream([START, ...way(key), STOP]), { getKey: async () => key });
     t.call("1");
@@ -1175,7 +1183,7 @@ describe("abort and close", () => {
     next.open();
     go(stream([START, STOP]));
     await settle();
-    expect(next.messages()).toEqual([{ t: "hello", pairs: [PAIR] }]);
+    expect(next.messages()).toEqual([{ t: "hello", person: PERSON, pairs: [PAIR] }]);
     t.close();
   });
 
@@ -1279,6 +1287,20 @@ describe("the limits of one tab", () => {
     b.close();
   });
 
+  it("a tab that was asleep says its acks late, and the aborts that answer them give all places back", async () => {
+    const t = tab(() => stream([START, STOP]));
+    const ids = ["1", "2", "3", "4", "5", "6"];
+    ids.forEach((id) => t.head(id)); // no body comes: our server has given these calls up
+    await settle();
+    expect(t.socket.messages().filter((m) => m.t === "ack").map((m) => m.id)).toEqual(ids);
+    ids.forEach((id) => t.socket.say({ t: "abort", id }));
+    await settle();
+    ids.forEach((id) => t.call(`${id}-again`));
+    for (const id of ids) expect(last(await t.finished(`${id}-again`))).toEqual({ t: "end", id: `${id}-again` });
+    expect(t.requests).toHaveLength(6);
+    expect(ids.flatMap((id) => t.socket.messages(id))).toHaveLength(6); // one ack each, and nothing after the abort
+  });
+
   it("1,500 calls in 24 hours", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-23T08:00:00Z") });
     const t = tab(() => json(500, ""));
@@ -1306,10 +1328,10 @@ describe("the socket", () => {
     const two = { [PAIR]: PAIRS[PAIR], second: PAIRS[PAIR] };
     const t = tab(() => stream([START, STOP]), { pairs: two, getKey: async (p: string) => (p === "second" ? KEY : null) });
     await settle();
-    expect(t.socket.sent).toEqual([JSON.stringify({ t: "hello", pairs: ["second"] })]);
+    expect(t.socket.sent).toEqual([JSON.stringify({ t: "hello", person: PERSON, pairs: ["second"] })]);
     const none = tab(() => stream([START, STOP]), { getKey: async () => Promise.reject(new Error("no store")) });
     await settle();
-    expect(none.socket.sent).toEqual([JSON.stringify({ t: "hello", pairs: [] })]);
+    expect(none.socket.sent).toEqual([JSON.stringify({ t: "hello", person: PERSON, pairs: [] })]);
   });
 
   it("a socket that does not open within 10 seconds is given up, and tried again", async () => {

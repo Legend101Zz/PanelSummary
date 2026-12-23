@@ -16,6 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 
+from app import relay_socket
 from app.api.auth import router as auth_router
 from app.api.editions import router as editions_router
 from app.api.feed import router as feed_router
@@ -38,16 +39,32 @@ logger = logging.getLogger(__name__)
 # The database driver's own command log (DEBUG) quotes every query, with the emails, states and tokens in
 # them. Whatever level the root logger is given, that stays off.
 logging.getLogger("pymongo").setLevel(logging.WARNING)
-# The same for the server's own log: at DEBUG it quotes what goes over a WebSocket (app/api/relay.py).
-logging.getLogger("uvicorn.error").addFilter(lambda record: record.levelno > logging.DEBUG)
+# The same for the server's own logs: at DEBUG and below they quote what goes over a WebSocket (app/api/relay.py).
+for _server_log in ("uvicorn.error", "uvicorn.asgi"):
+    logging.getLogger(_server_log).addFilter(lambda record: record.levelno > logging.DEBUG)
+
+
+def _look_at_own_keys() -> None:
+    """Own keys need the limits for sockets and one process. A server without them goes on running, with own keys closed."""
+    mode = get_settings().own_key
+    if mode == "off":
+        return
+    if relay_socket.in_force:
+        logger.info("OWN_KEY is %s: the open tabs are in the memory of this API, so it must run as one process", mode)
+        return
+    get_settings().own_key = "off"  # in this process, so that whatever asks finds them closed
+    logger.error(
+        "OWN_KEY is %s, but own keys stay closed, because this API was not started by app.serve, which holds the limits for sockets "
+        "and runs one process. Everything else works. Start it with: python -m app.serve --host HOST --port PORT",
+        mode,
+    )
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await init_db()
     get_settings().pdf_dir.mkdir(parents=True, exist_ok=True)
-    if (mode := get_settings().own_key) != "off":
-        logger.info("OWN_KEY is %s: the open tabs are in the memory of this API, so it must run as one process", mode)
+    _look_at_own_keys()
     with stopped_with_the_service():
         yield
     close_db()

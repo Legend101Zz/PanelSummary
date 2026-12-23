@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     free_daily_usd: float = 10.0  # what all free runs together may cost in one UTC day; 0 closes the free lane
     own_key_starts_per_day: int = 10  # how often a person may start or go on with their own model key in one UTC day
     # A person's own model key: who may draw with one (app/relay.py). "off": nobody; "owner": only the site owner; "open": every
-    # signed-in person. With anything but "off" the API must be one process: the open tabs are in its memory.
+    # signed-in person. They stay closed when the API was not started by `python -m app.serve` (app/main.py).
     own_key: Literal["off", "owner", "open"] = "off"
     relay_tab_wait_seconds: float = 8.0  # how long a call waits for a tab
     relay_ack_seconds: float = 5.0  # how long a tab may take to say that it has a call

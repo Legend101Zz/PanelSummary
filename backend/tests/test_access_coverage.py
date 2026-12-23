@@ -59,7 +59,7 @@ def test_the_one_socket_asks_who_is_there():
     sockets = {route.path: route.endpoint for route in app.routes if isinstance(route, APIWebSocketRoute)}
     assert list(sockets) == ["/relay"]
     source = inspect.getsource(sockets["/relay"])
-    assert 'ws.headers.get("origin") in get_settings().cors_origins_list' in source and "relay.standing(token)" in source
+    assert 'ws.headers.get("origin") not in get_settings().cors_origins_list' in source and "relay.standing(token)" in source
     standing = inspect.getsource(relay.standing)
     assert "session_user(" in standing and "can_use_own_key(" in standing
 

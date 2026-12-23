@@ -57,6 +57,7 @@ class BodyLimitMiddleware:
                 first = {"type": "http.request", "body": bytes(body), "more_body": False}
                 break
         replay: list[Message] = [first]
+        del first, body  # the app alone holds it from here on: a call of the relay can take 25 minutes
 
         async def replayed() -> Message:
             return replay.pop() if replay else await receive()
