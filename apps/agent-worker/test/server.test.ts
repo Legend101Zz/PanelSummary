@@ -2,6 +2,8 @@
  * HTTP contract of the agent worker. No model is called: every test injects a
  * fake `execute` through buildServer options.
  */
+import { connect } from "node:net";
+
 import { afterEach, describe, expect, it } from "vitest";
 
 import { egressSnapshot, installEgressRecorder } from "../src/egress.js";
@@ -151,6 +153,60 @@ describe("POST /internal/v2/runs", () => {
     const after = await app.inject({ method: "POST", url: "/internal/v2/runs", headers: AUTH, payload: body("b") });
     expect(after.statusCode).toBe(200);
     expect(started).toBe(2);
+  });
+});
+
+/** The backend takes these answers as proof that no run started and nothing was paid (backend/app/worker_client.py).
+ *  Whoever changes one of them changes it there too. */
+describe("a call that is turned away", () => {
+  const json = { ...AUTH, "content-type": "application/json" };
+  const RUNS = "/internal/v2/runs";
+  const cases: [string, { url?: string; headers?: Record<string, string>; payload?: string }, number, object][] = [
+    ["a wrong token", { headers: { ...json, authorization: "Bearer wrong" } }, 401, { error: { code: "UNAUTHORIZED" } }],
+    ["a goal nobody knows", { payload: JSON.stringify({ run_id: "r1", goal_type: "NO_SUCH_GOAL" }) }, 400, { error: { code: "BAD_REQUEST" } }],
+    ["a body that is not JSON", { payload: "{" }, 400, { code: "FST_ERR_CTP_INVALID_JSON_BODY" }],
+    ["an empty body", { payload: "" }, 400, { code: "FST_ERR_CTP_EMPTY_JSON_BODY" }],
+    ["a body that is too large", { payload: JSON.stringify({ a: "x".repeat(17 * 1024 * 1024) }) }, 413, { code: "FST_ERR_CTP_BODY_TOO_LARGE" }],
+    ["another media type", { headers: { ...AUTH, "content-type": "text/xml" }, payload: "<a/>" }, 415, { code: "FST_ERR_CTP_INVALID_MEDIA_TYPE" }],
+    ["an unknown address", { url: "/internal/v3/runs" }, 404, { message: "Route POST:/internal/v3/runs not found", error: "Not Found" }],
+  ];
+
+  it.each(cases)("%s", async (_name, call, status, answer) => {
+    let executed = 0;
+    const app = server(async () => {
+      executed += 1;
+      return succeeded("x");
+    });
+    const res = await app.inject({ method: "POST", url: RUNS, headers: json, payload: JSON.stringify(body("r1")), ...call });
+    expect(res.statusCode).toBe(status);
+    expect(res.json()).toMatchObject(answer);
+    expect(executed).toBe(0);
+  });
+
+  it("a worker that is shutting down", async () => {
+    let executed = 0;
+    const app = server(async () => {
+      executed += 1;
+      return succeeded("x");
+    });
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    const { port } = app.server.address() as { port: number };
+    const payload = JSON.stringify(body("r1"));
+    const socket = connect(port, "127.0.0.1");
+    let answer = "";
+    socket.on("data", (chunk) => (answer += chunk));
+    const ended = new Promise((resolve) => socket.on("close", resolve));
+    // the call is on its way when the worker is told to stop
+    socket.write(`POST ${RUNS} HTTP/1.1\r\nhost: x\r\nauthorization: ${AUTH.authorization}\r\n`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const closed = app.close();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    socket.write(`content-type: application/json\r\ncontent-length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`);
+    await Promise.all([closed, ended]);
+    const [head = "", sent = ""] = answer.split("\r\n\r\n");
+    expect(head).toMatch(/^HTTP\/1\.1 503 /);
+    expect(JSON.parse(sent)).toEqual({ error: "Service Unavailable", message: "Service Unavailable", statusCode: 503 });
+    expect(executed).toBe(0);
   });
 });
 

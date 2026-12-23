@@ -41,7 +41,8 @@ async def claimable(name: str, runner_id: Optional[str] = None) -> bool:
 
 async def queue_ahead(job: GenerationJob) -> Optional[int]:
     """How many jobs go before a queued one (None for a job that is not queued): those of its lane that run or were
-    queued earlier, and for a free run also every run of the owner that waits or runs."""
+    queued earlier, and for a free run also every run of the owner that waits or runs. For the drawing lanes: readings
+    are claimed in turn by person (``runner.claim_job``), so this is not a promise for one of them."""
     if job.status != "queued":
         return None
     name = "parse" if job.kind == "parse" else job.lane or "owner"

@@ -268,6 +268,88 @@ def test_a_reading_is_claimed_while_every_drawing_slot_is_taken(monkeypatch, tmp
 
 
 @needs_mongo
+@pytest.mark.parametrize("who", ["one-person", None], ids=["one person", "nobody is named"])
+def test_the_pdfs_of_one_person_do_not_hold_back_anothers(monkeypatch, tmp_path, who):
+    """Two readings at once, and the next one is of a person who has none at work. Readings that name nobody count as
+    one person's."""
+
+    async def scenario():
+        from app.documents import GenerationJob
+
+        runs = _Runs(monkeypatch)
+        heavy = [await _add(None, kind="parse", started_by=who, minutes_ago=60 - n) for n in range(5)]
+        if who is None:  # from before the field, too
+            await GenerationJob.get_motor_collection().update_many({"_id": {"$in": [heavy[0].id, heavy[3].id]}}, {"$unset": {"started_by": ""}})
+        assert await runs.turn() is True
+        assert runs.started == [heavy[0].id, heavy[1].id]  # nobody else waits: both places are theirs
+        another = [await _add(None, kind="parse", started_by="another", minutes_ago=5 - n) for n in range(2)]
+        third = await _add(None, kind="parse", started_by="a-third", minutes_ago=1)
+        assert await runs.turn() is False
+        await runs.end(heavy[1])
+        assert await runs.turn() is True
+        assert runs.started[2:] == [another[0].id]
+        await runs.end(another[0])
+        assert await runs.turn() is True
+        assert runs.started[3:] == [another[1].id]  # they have none at work now, and waited longer than the third
+        await runs.end(heavy[0])
+        assert await runs.turn() is True
+        assert runs.started[4:] == [heavy[2].id]  # nor has the first person, who has waited longest of all
+        await runs.end(another[1])
+        assert await runs.turn() is True
+        assert runs.started[5:] == [third.id]
+        await runs.end(third)
+        assert await runs.turn() is True
+        assert runs.started[6:] == [heavy[3].id]  # nobody else is left: the oldest, though one of theirs is at work
+        await runs.stop()
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_whose_reading_is_at_work(monkeypatch, tmp_path):
+    """One that a dead runner left behind is not at work, one that this process still works on is; and only readings
+    count, not a manga that is drawn."""
+
+    async def scenario():
+        from app.documents import utcnow
+        from app.jobs import runner
+
+        past, ahead = utcnow() - timedelta(minutes=1), utcnow() + timedelta(minutes=5)
+        left = await _add(None, kind="parse", started_by="a", minutes_ago=50, status="running", lease_expires_at=past)
+        second = await _add(None, kind="parse", started_by="a", minutes_ago=40)
+        await _add("own_key", started_by="b", minutes_ago=90, status="running", lease_expires_at=ahead)
+        of_b = await _add(None, kind="parse", started_by="b", minutes_ago=30)
+        assert (await runner.claim_job("parse")).id == left.id  # the oldest, and nobody is at work on it
+        assert (await runner.claim_job("parse")).id == of_b.id  # now a has one at work; b's drawing is no reading
+        assert (await runner.claim_job("parse")).id == second.id
+        assert await runner.claim_job("parse") is None
+
+        # its lease ran out, but this process has not let go of it
+        held = await _add(None, kind="parse", started_by="c", minutes_ago=20, status="running", lease_expires_at=past)
+        monkeypatch.setattr(runner, "_at_work", {held.id})
+        waiting = await _add(None, kind="parse", started_by="c", minutes_ago=15)
+        of_d = await _add(None, kind="parse", started_by="d", minutes_ago=10)
+        assert [(await runner.claim_job("parse")).id for _ in range(2)] == [of_d.id, waiting.id]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_only_readings_go_in_turn(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import utcnow
+        from app.jobs.runner import claim_job
+
+        good = utcnow() + timedelta(minutes=5)
+        await _add(None, kind="parse", started_by="a", status="running", lease_expires_at=good)
+        first = [await _add("owner", started_by="a", minutes_ago=10 - n) for n in range(2)]
+        await _add("owner", started_by="b")
+        assert [(await claim_job("owner")).id for _ in range(2)] == [job.id for job in first]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_a_waiting_lane_gives_out_only_a_stopped_job_that_was_left_behind(monkeypatch, tmp_path):
     async def scenario():
         from app.documents import GenerationJob, utcnow

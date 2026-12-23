@@ -14,6 +14,7 @@ Failure stays visible: a page that fails every attempt is stored as
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -21,6 +22,7 @@ import random
 from typing import Any, Callable, Optional
 
 from bson import ObjectId
+from pymongo.errors import PyMongoError
 
 from app.continuation import store_understanding
 from app.documents import (
@@ -36,7 +38,7 @@ from app.documents import (
     utcnow,
 )
 from app.jobs.free_run import NOT_NOW, FreeRun, Ticket, Tickets, settle_run
-from app.jobs.runner import BookGone, JobCancelled, JobContext, ProviderStop, taken_by_another
+from app.jobs.runner import BookGone, JobCancelled, JobContext, NotOpenYet, ProviderStop, taken_by_another
 from app.scope import resolve_scope, scope_of
 from app.settings import get_settings
 from app.worker_client import WorkerBusy, WorkerNotSent, WorkerOutcome, WorkerUnavailable, cancel_run, run_goal
@@ -65,8 +67,10 @@ def provider_code(outcome: WorkerOutcome) -> str | None:
     return code if outcome.state == "FAILED" and code in PROVIDER_CODES else None
 
 
-# The failures whose text is about the model's work on the book. Any other text may be the provider's own.
-_ABOUT_THE_WORK = {"NO_SUBMISSION", "LIMIT", "TIMEOUT"}
+# The failures whose text is about the model's work on the book. Any other text may be the provider's own, that of a
+# time-out too: it can be the last error before the time was up.
+_ABOUT_THE_WORK = {"NO_SUBMISSION", "LIMIT"}
+_TOO_LONG = "The model took too long to answer."
 _FREE_STEPS = {"understanding": "Reading the book", "plan": "Choosing what goes on each page"}
 
 
@@ -75,7 +79,7 @@ def failure_text(ctx: JobContext, error: Optional[dict[str, Any]]) -> str:
     account with it, so a member never gets them: they are in the receipts."""
     error = error or {}
     if ctx.free is not None and error.get("code") not in _ABOUT_THE_WORK:
-        return "Something went wrong on our side."
+        return _TOO_LONG if error.get("code") == "TIMEOUT" else "Something went wrong on our side."
     return error.get("message", "failed")
 
 
@@ -105,9 +109,11 @@ def provider_stop_detail(outcome: WorkerOutcome, **where: Any) -> dict[str, Any]
     }
 
 
-def refusals_in(receipts: list[dict[str, Any]]) -> int:
-    """How many earlier calls were refused by the provider (their run ids must not be reused)."""
-    return sum(1 for r in receipts if ((r.get("error") or {}).get("code")) in PROVIDER_CODES)
+def used_up(receipts: list[dict[str, Any]]) -> int:
+    """How many earlier calls make a new run id necessary: those that the provider refused, and those that worked. The
+    worker keeps a run that worked for a while and answers with it when its id comes again: a page that is drawn again
+    would get the picture it had. An answer that never reached us has no receipt: that one is taken gladly."""
+    return sum(1 for r in receipts if r.get("state") == "SUCCEEDED" or (r.get("error") or {}).get("code") in PROVIDER_CODES)
 
 
 def _hash(value: Any) -> str:
@@ -164,13 +170,6 @@ def _oid(value: str):
     return ObjectId(value)
 
 
-async def _require_job(ctx: JobContext) -> None:
-    """Stop before the next paid call when the job row is gone (its account was deleted): the heartbeat that
-    notices can be many seconds away."""
-    if not await GenerationJob.get_motor_collection().count_documents({"_id": ctx.job.id}, limit=1):
-        raise JobCancelled()
-
-
 async def _require_edition(edition_id: str) -> None:
     """Stop quietly when the edition was deleted: a write after this point would bring a deleted row back."""
     if not await Edition.get_motor_collection().count_documents({"_id": _oid(edition_id)}, limit=1):
@@ -188,8 +187,9 @@ async def _save_page(page: EditionPage) -> None:
 
 
 async def _store_free_page(page: EditionPage) -> bool:
-    """Store an accepted page of a free run. False when it is there already: a runner that lost the job can get its
-    answer after the next one drew the page. The one that stores a page counts it, so it counts once."""
+    """``_save_page`` for a free run. False when the page is accepted already: a runner that lost the job can get its
+    answer after the next one drew the page. Then nothing is written: the page was counted, and the one that stores an
+    accepted page counts it, so it counts once."""
     pages = EditionPage.get_motor_collection()
     not_yet = {"_id": page.id, "status": {"$ne": "accepted"}}
     if (await pages.update_one(not_yet, {"$set": page.model_dump(exclude={"id", "revision_id"})})).matched_count:
@@ -203,6 +203,10 @@ async def _store_free_page(page: EditionPage) -> bool:
 CANCEL_TRACE_WAIT_SECONDS = 20
 
 
+# What a database that is away raises. Any other error is a fault of ours: it ends the run, it is not waited out.
+_DATABASE_AWAY = (PyMongoError, OSError)
+
+
 class _NoMoreCalls(Exception):
     """While a call waited, the run was told to send nothing more."""
 
@@ -210,21 +214,38 @@ class _NoMoreCalls(Exception):
 
 
 async def _look(ctx: JobContext) -> bool:
-    """Between two asks: the heartbeat can be many seconds away, so read the job row for Stop and for the lease. False
-    when the database did not answer: then nothing is known, and nothing may be sent before the next look. A database
-    that stays away ends the wait all the same: the heartbeat loses the lease."""
+    """Before each call, and between two asks for a place: the heartbeat can be many seconds away, so read the job row
+    for Stop and for the lease; a row that is gone (its account was deleted) is a Stop too. False when the database did
+    not answer: then nothing is known, and nothing may be sent before the next look. A database that stays away ends the
+    wait all the same: the heartbeat loses the lease."""
     try:
         row = await GenerationJob.get_motor_collection().find_one({"_id": ctx.job.id}, {"cancel_requested": 1})
         if await taken_by_another(ctx.job.id):
             ctx.lost = True
-    except Exception as error:  # noqa: BLE001
-        logger.warning("job %s could not look for Stop while it waits: %s", ctx.job.id, type(error).__name__)
+    except _DATABASE_AWAY as error:
+        logger.warning("job %s could not look for Stop: %s", ctx.job.id, type(error).__name__)
         ctx.check_cancel()
         return False
     if row is None or ctx.lost or row.get("cancel_requested"):
         ctx.cancelled.set()
     ctx.check_cancel()
     return True
+
+
+async def _may_send(ctx: JobContext, stage: str, page: Optional[int]) -> None:
+    """Return when it is known that a call may go out now; raise when it may not. While the database does not answer,
+    nothing is known: ask again, a moment later."""
+    while True:
+        try:
+            if await _look(ctx):
+                if ctx.free is not None:
+                    await ctx.free.before_call(stage, page)
+                ctx.check_cancel()
+                return
+        except _DATABASE_AWAY as error:
+            logger.warning("job %s could not read its budget: %s", ctx.job.id, type(error).__name__)
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(ctx.cancelled.wait(), timeout=BUSY_LOOK_SECONDS)
 
 
 async def _wait_for_a_place(ctx: JobContext) -> None:
@@ -253,7 +274,8 @@ async def _call(
     halted: Callable[[], bool] = lambda: False,
 ) -> WorkerOutcome:
     """Call the worker. A full worker is waited for and uses no retry; a worker that is unavailable is retried. This is
-    the only place that sends a paid call: a free run is asked before each try, and told of each one that got no answer.
+    the only place that sends a paid call. Before each try it looks for Stop, and a free run for its pages and the day's
+    budget; a free run is also told of each try that got no answer.
 
     A ``JobCancelled``, ``WorkerUnavailable``, ``ProviderStop`` or ``_NoMoreCalls`` that leaves here says in ``sent``
     whether a try may have reached the model, and so may have been paid for."""
@@ -271,10 +293,7 @@ async def _call(
 
     try:
         while True:
-            ctx.check_cancel()
-            if ctx.free is not None:
-                await ctx.free.before_call(stage, page)
-                ctx.check_cancel()
+            await _may_send(ctx, stage, page)
             if halted():
                 raise _NoMoreCalls()
             call = asyncio.create_task(run_goal(goal_type, run_id, payload, model=model, thinking=thinking, vision=vision))
@@ -320,8 +339,7 @@ async def _call(
         stopped.sent = sent
         raise
     except WorkerUnavailable as error:
-        text = str(error) if ctx.free is None else str(error).partition(":")[0]  # after it comes the worker's own text
-        unavailable = WorkerUnavailable(text)  # the job records it under one name
+        unavailable = WorkerUnavailable(str(error))  # the job records it under one name
         unavailable.sent = sent
         raise unavailable from error
 
@@ -419,14 +437,15 @@ async def _artifact_stage(
         return existing
     last_error = "unknown error"
     previous = await Edition.get(_oid(str(edition.id)))
-    refused_before = refusals_in([r for r in (previous.stage_failures if previous else []) if r.get("artifact") == kind])
+    before = used_up([r for r in (previous.stage_failures if previous else []) if r.get("artifact") == kind])
+    # A plan for fewer pages is another question: an earlier answer, for more pages than are left now, is not one to it.
+    cut = f"-p{payload['pages']['max']}" if "pages" in payload else ""
     for attempt in range(1, 3):
         # a stage refused by the provider before is called again under a new run id (resume)
-        run_id = f"{edition.id}-{kind}-a{attempt}" + (f"-r{refused_before}" if refused_before else "")
+        run_id = f"{edition.id}-{kind}-a{attempt}{cut}" + (f"-r{before}" if before else "")
         step = f"MiniMax is working on the {kind}" if ctx.free is None else _FREE_STEPS[kind]
         await ctx.event(kind, f"{step} (attempt {attempt})")
         attempt_thinking = thinking if attempt == 1 else retry_thinking
-        await _require_job(ctx)
         outcome = await _call(ctx, goal_type, run_id, payload, model=model, thinking=attempt_thinking)
         receipt = receipt_from(goal_type, run_id, outcome)
         if ctx.free is not None:
@@ -460,7 +479,7 @@ async def _artifact_stage(
             raise ProviderStop(code, reason, provider_stop_detail(outcome, stage=kind))
         tried = f"The {kind} attempt {attempt}" if ctx.free is None else f"{_FREE_STEPS[kind]}: attempt {attempt}"
         await ctx.event(kind, f"{tried} failed: {last_error[:300]}")
-    raise RuntimeError(f"{kind} failed after 2 attempts: {last_error}")
+    raise RuntimeError(f"{kind} failed after 2 attempts: {last_error if ctx.free is None else (outcome.error or {}).get('code')}")
 
 
 async def _record_policy(edition: Edition, settings: Any) -> dict[str, Any]:
@@ -491,6 +510,8 @@ async def _record_policy(edition: Edition, settings: Any) -> dict[str, Any]:
 async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     settings = get_settings()
     job = ctx.job
+    if job.lane == "own_key":  # it must never call with the site's key, and there is no other one yet (plan 3d)
+        raise NotOpenYet("This is not open yet.")
     edition = await Edition.get(job.edition_id)
     book = await LibraryBook.get(job.book_id)
     if edition is None or book is None:
@@ -659,6 +680,14 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
             "units": [units_by_id[u] for u in planned.get("units", []) if u in units_by_id],
             "previous": previous_info,
         }
+
+        async def store() -> bool:
+            """False when the page is drawn already, by a runner that has the job now. The owner's is written as it is."""
+            if ctx.free is not None:
+                return await _store_free_page(page)
+            await _save_page(page)
+            return True
+
         while page.attempts < settings.page_attempts:
             ctx.check_cancel()
             if halted():
@@ -666,17 +695,17 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                 if page.status == "drawing":
                     page.status = "pending"
                     page.updated_at = utcnow()
-                    await _save_page(page)
+                    await store()
                 return
             page.attempts += 1
             page.status = "drawing"
             page.updated_at = utcnow()
-            await _save_page(page)
-            # A page refused by the provider before is called again under a new run id (resume).
-            refused_before = refusals_in(page.receipts)
-            run_id = f"{edition.id}-page{number}-a{page.attempts}" + (f"-r{refused_before}" if refused_before else "")
+            if not await store():
+                return
+            # A page that was refused or drawn before is called under a new run id (resume, redraw).
+            before = used_up(page.receipts)
+            run_id = f"{edition.id}-page{number}-a{page.attempts}" + (f"-r{before}" if before else "")
             try:
-                await _require_job(ctx)
                 outcome = await _call(
                     ctx,
                     "MANGA_PAGE",
@@ -713,12 +742,10 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                 page.warnings = [issue for issue in render.get("issues", []) if issue.get("severity") == "warning"]
                 page.error = None
                 page.updated_at = utcnow()
-                if ticket is None:
-                    await _save_page(page)
-                else:
+                if ticket is not None:
                     ticket.used = True  # whatever goes wrong from here on: the page may be stored
-                    if await _store_free_page(page):
-                        await ctx.free.page_accepted()
+                if await store() and ctx.free is not None:
+                    await ctx.free.page_accepted()
                 progress["done"] += 1
                 # The moment a page first becomes readable in the reader (the stored page is final).
                 await _mark_timing(str(edition.id), "first_page_at")
@@ -732,7 +759,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
             if outcome.state == "CANCELLED":
                 page.status = "pending"
                 page.attempts = max(0, min(page.attempts, settings.page_attempts - 1))  # no answer about the page
-                await _save_page(page)
+                await store()
                 raise JobCancelled()
             code = provider_code(outcome)
             if code in PROVIDER_STOP_NOW or (code == "PROVIDER_UNAVAILABLE" and page.attempts >= settings.page_attempts):
@@ -742,7 +769,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                 page.attempts = max(0, page.attempts - 1)
                 page.error = None
                 page.updated_at = utcnow()
-                await _save_page(page)
+                await store()
                 reason = provider_stop_message(ctx, outcome)
                 if breaker["stop"] is None:
                     breaker["stop"] = ProviderStop(code, reason, provider_stop_detail(outcome, stage="drawing", page=number))
@@ -752,11 +779,13 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
             if ctx.free is not None:
                 page.error = {"code": page.error.get("code"), "message": failure_text(ctx, page.error)}
             page.updated_at = utcnow()
-            await _save_page(page)
+            if not await store():
+                return
             await ctx.event("drawing", f"Page {number} attempt {page.attempts} failed: {str(page.error.get('message'))[:200]}")
         page.status = "failed"
         page.updated_at = utcnow()
-        await _save_page(page)
+        if not await store():
+            return
         await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$inc": {"pages_failed": 1}})
 
     results = await asyncio.gather(*(draw(p) for p in sorted(planned_pages, key=lambda p: p["page_number"])), return_exceptions=True)
@@ -771,6 +800,8 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     # 4. Coverage + final status.
     if not await settle_run(job):
         raise JobCancelled()
+    if ctx.free is not None:
+        await _bring_back_pages(str(edition.id))
     return await finalize(edition, understanding, plan, [str(section["id"]) for section in book_payload["sections"]])
 
 
@@ -833,8 +864,9 @@ async def ended_before(job: GenerationJob) -> Optional[tuple[str, str, Optional[
     """The end of a job that was claimed after its edition had ended: the runner that ended the edition died before it
     ended the job. None when there is work to do.
 
-    Nothing is written to the edition: it is over, and beside a new run of its book it could not even be opened. One
-    that names another job is that job's now, with its hold."""
+    Nothing is written to the edition: it is over, and beside a new run of its book it could not even be opened. (Only
+    a drawn page that a free run left out is shown again, with the numbers and the end that follow from it.) One that
+    names another job is that job's now, with its hold."""
     edition = None
     if job.edition_id and ObjectId.is_valid(job.edition_id):
         edition = await Edition.get_motor_collection().find_one({"_id": ObjectId(job.edition_id)})
@@ -846,6 +878,11 @@ async def ended_before(job: GenerationJob) -> Optional[tuple[str, str, Optional[
     if status in ACTIVE_EDITION_STATUSES:
         return None
     await settle_run(job)
+    if job.lane == "free" and await _bring_back_pages(job.edition_id):
+        if not await _finish_if_drawn(job.edition_id):
+            await Edition.get_motor_collection().update_one({"_id": edition["_id"]}, {"$set": await _page_counts(job.edition_id)})
+        edition = await Edition.get_motor_collection().find_one({"_id": edition["_id"]}) or edition
+        status = edition["status"]
     if status in ("failed", "cancelled"):
         return status, status.capitalize(), edition.get("error")
     if status == "awaiting_plan_review":
@@ -854,32 +891,72 @@ async def ended_before(job: GenerationJob) -> Optional[tuple[str, str, Optional[
     return end, f"{edition['pages_accepted']} of {edition['page_total']} pages accepted", None
 
 
-async def put_back_drawing_pages(edition_id: str) -> None:
-    """Pages of a run that ended go back to pending, so that a resume draws them."""
+async def _bring_back_pages(edition_id: str) -> int:
+    """At the end of a free run, before the status of its edition: a page that was to be drawn again, and was not, is
+    shown again as it was. Only a page that was accepted once has a picture, and it was counted then, so nothing is
+    counted here. The owner's pages stay as they are."""
+    left_out = {"edition_id": edition_id, "status": {"$ne": "accepted"}, "svg": {"$nin": [None, ""]}}
+    back = {"$set": {"status": "accepted", "error": None, "updated_at": utcnow()}}
+    return (await EditionPage.get_motor_collection().update_many(left_out, back)).modified_count
+
+
+async def _page_counts(edition_id: str) -> dict[str, int]:
+    pages = EditionPage.get_motor_collection()
+    of = {name: await pages.count_documents({"edition_id": edition_id, "status": name}) for name in ("accepted", "failed")}
+    return {"pages_accepted": of["accepted"], "pages_failed": of["failed"]}
+
+
+async def _finish_if_drawn(edition_id: str) -> bool:
+    """A manga whose pages are all drawn has ended, however the last run of it did: that one was to draw a page again.
+    What stopped it is told by the job. False when a page is missing: then the run writes its own end."""
+    edition = await Edition.get(_oid(edition_id))
+    if edition is None or not edition.page_total or (await _page_counts(edition_id))["pages_accepted"] < edition.page_total:
+        return False
+    found = {a.kind: a.content for a in await EditionArtifact.find(EditionArtifact.edition_id == edition_id).to_list()}
+    source = await BookSource.find_one(BookSource.book_id == edition.book_id)
+    if source is None or "understanding" not in found or "plan" not in found:
+        return False
+    parts = resolve_scope(source.sections, source.units, source.page_count, **scope_of(edition.scope))
+    try:
+        await finalize(edition, found["understanding"], found["plan"], [str(section["id"]) for section in parts.sections])
+    except Exception as error:  # noqa: BLE001 — perhaps the very error that ended the run: it must still get its end
+        logger.warning("edition %s has all its pages and could not be finished: %s", edition_id, type(error).__name__)
+        return False
+    return True
+
+
+async def put_back_drawing_pages(edition_id: str) -> bool:
+    """Pages of a run that ended go back to pending, so that a resume draws them. For after the settle and before the
+    status of the edition.
+
+    In a free run a drawn page that was to be drawn again comes back as it was. When no page is missing then, the
+    edition gets its end here, and the answer is True."""
     await EditionPage.get_motor_collection().update_many(
         {"edition_id": edition_id, "status": "drawing"}, {"$set": {"status": "pending"}}
     )
+    if not await Edition.get_motor_collection().count_documents({"_id": _oid(edition_id), "lane": "free"}, limit=1):
+        return False
+    await _bring_back_pages(edition_id)
+    return await _finish_if_drawn(edition_id)
 
 
 async def mark_cancelled(job: GenerationJob) -> None:
     if not await settle_run(job):
         return
     edition = await Edition.get(job.edition_id) if job.edition_id else None
-    if edition is not None:
-        await put_back_drawing_pages(str(edition.id))
-        await _set_edition(edition, status="cancelled")
+    if edition is not None and not await put_back_drawing_pages(str(edition.id)):
+        counts = await _page_counts(str(edition.id)) if job.lane == "free" else {}
+        await _set_edition(edition, status="cancelled", **counts)
 
 
 async def mark_failed(job: GenerationJob, message: str, provider_stop: dict[str, Any] | None = None) -> None:
     if not await settle_run(job):
         return
     edition = await Edition.get(job.edition_id) if job.edition_id else None
-    if edition is not None:
-        await EditionPage.get_motor_collection().update_many(
-            {"edition_id": str(edition.id), "status": "drawing"}, {"$set": {"status": "pending"}}
-        )
+    if edition is not None and not await put_back_drawing_pages(str(edition.id)):
         if provider_stop is None:
-            await _set_edition(edition, status="failed", error=message)
+            counts = await _page_counts(str(edition.id)) if job.lane == "free" else {}
+            await _set_edition(edition, status="failed", error=message, **counts)
             return
         # The provider refused: show it as itself, with exact counters. Pages never tried stay pending.
         pages = await EditionPage.find(EditionPage.edition_id == str(edition.id)).to_list()

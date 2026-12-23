@@ -16,7 +16,7 @@ import pytest
 import test_generate_journey as journey
 from helpers import api_client, claim_next, make_user, sign_in
 from test_busy import _job, _quick
-from test_free_run import PAGE, PLAN, READING, Worker, _edition, _others_spend, _press, _set_used, _work
+from test_free_run import OUR_FAULT, PAGE, PLAN, READING, Worker, _edition, _others_spend, _press, _set_used, _work
 
 pytestmark = journey.pytestmark
 
@@ -330,29 +330,30 @@ def test_a_stop_for_pages_or_the_day_keeps_its_code(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("call, stage", [((READING, None), "understanding"), ((PLAN, None), "plan")])
-def test_a_member_reads_an_error_without_a_class_name(tmp_path, monkeypatch, call, stage):
+def test_a_member_reads_one_plain_sentence_and_the_stage(tmp_path, monkeypatch, call, stage):
     async def scenario(who, worker, book_id, user):
         worker.fails = {call: 2}
         edition_id = await _press(who.writer, book_id)
         await _work()
-        stored = (await _edition(edition_id)).error
-        kind = "understanding" if call[0] == READING else "plan"
-        assert stored.startswith(f"RuntimeError: {kind} failed after 2 attempts")
-        plain = stored.removeprefix("RuntimeError: ")
         job = await _job(edition_id)
-
-        view = await _get(who.writer, f"/editions/{edition_id}")
-        assert (view["error"], view["job"]["error"], view["failed_stage"]) == (plain, plain, stage)
-        assert (await _get(who.writer, f"/jobs/{job.id}"))["error"] == plain
-        assert [e["error"] for e in await _get(who.writer, f"/books/{book_id}/editions")] == [plain]
-        view = await _get(who.owner, f"/editions/{edition_id}")
-        assert (view["error"], view["job"]["error"], view["failed_stage"]) == (stored, stored, stage)
-        assert (await _get(who.owner, f"/jobs/{job.id}"))["error"] == stored
+        for api in (who.writer, who.owner):
+            view = await _get(api, f"/editions/{edition_id}")
+            assert (view["error"], view["job"]["error"], view["failed_stage"]) == (OUR_FAULT, OUR_FAULT, stage)
+            assert (await _get(api, f"/jobs/{job.id}"))["error"] == OUR_FAULT
+        assert [e["error"] for e in await _get(who.writer, f"/books/{book_id}/editions")] == [OUR_FAULT]
         for api in (who.guest, who.other):
             seen = await _get(api, f"/editions/{edition_id}")
             assert (seen["error"], seen["job"]["error"], seen["failed_stage"]) == (None, None, None)
 
     _run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("stored, told", [("RuntimeError: it broke", "it broke"), (OUR_FAULT, OUR_FAULT), (None, None)])
+def test_an_older_error_is_told_without_its_class_name(stored, told):
+    """Runs from before free pages have the class in it. The site owner reads all of it."""
+    from app.api.editions import _told_error
+
+    assert (_told_error(stored, site_owner=False), _told_error(stored, site_owner=True)) == (told, stored)
 
 
 def test_a_crash_while_drawing_names_its_stage_and_a_run_that_did_not_fail_names_none(tmp_path, monkeypatch):
@@ -367,6 +368,6 @@ def test_a_crash_while_drawing_names_its_stage_and_a_run_that_did_not_fail_names
         assert (await _get(who.writer, f"/editions/{edition_id}"))["failed_stage"] is None
         await _work()
         view = await _get(who.writer, f"/editions/{edition_id}")
-        assert (view["status"], view["error"], view["failed_stage"]) == ("failed", "'render'", "drawing")
+        assert (view["status"], view["error"], view["failed_stage"]) == ("failed", OUR_FAULT, "drawing")
 
     _run(tmp_path, monkeypatch, scenario)

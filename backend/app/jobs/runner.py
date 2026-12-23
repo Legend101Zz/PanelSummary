@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from bson import ObjectId
 from pymongo import ReturnDocument
+from pymongo.errors import PyMongoError
 
 from app.db import init_db
 from app.deletion import sweep_leftovers
@@ -49,6 +50,10 @@ class JobCancelled(Exception):
 
 class BookGone(Exception):
     """The book or the edition of the job was deleted. The job ends quietly: nothing is written for it."""
+
+
+class NotOpenYet(Exception):
+    """The job is of a kind that cannot run yet. ``str(error)`` is what its person reads."""
 
 
 class ProviderStop(Exception):
@@ -95,8 +100,17 @@ class JobContext:
             raise JobCancelled()
 
 
+async def _people_with_a_reading() -> list[str | None]:
+    """Whose PDFs are being read now. Readings that name nobody are one person's (None)."""
+    held = [{"status": "running", "lease_expires_at": {"$gte": utcnow()}}, {"_id": {"$in": list(_at_work)}}]
+    readings = GenerationJob.get_motor_collection().find({**lane_filter("parse"), "$or": held}, {"started_by": 1})
+    return list({row.get("started_by") async for row in readings})
+
+
 async def claim_job(lane: str) -> GenerationJob | None:
-    """The oldest job of a lane that this runner may work on: queued, or left running by a runner that died.
+    """The oldest job of a lane that this runner may work on: queued, or left running by a runner that died. People
+    read their PDFs in turn: a reading of somebody who has none at work goes first.
+
     While the lane has to wait (``lanes.claimable``), only a job that a dead runner left behind and that its person
     has stopped: ``execute`` ends it before any call to the worker."""
     waits = not await claimable(lane, RUNNER_ID)
@@ -104,24 +118,32 @@ async def claim_job(lane: str) -> GenerationJob | None:
     now = utcnow()
     left_behind = {"status": "running", "lease_expires_at": {"$not": {"$gte": now}}}  # ran out, or there is none
     which = {**left_behind, "cancel_requested": True} if waits else {"$or": [{"status": "queued"}, left_behind]}
-    raw = await GenerationJob.get_motor_collection().find_one_and_update(
-        {
-            **lane_filter(lane),
-            **which,
-            "_id": {"$nin": list(_at_work)},  # never one this process still works on, whatever its lease says
-        },
-        {
-            "$set": {
-                "status": "running",
-                "lease_owner": RUNNER_ID,
-                "lease_expires_at": now + timedelta(seconds=settings.job_lease_seconds),
-                "started_at": now,
+
+    async def oldest(**more) -> dict | None:
+        return await GenerationJob.get_motor_collection().find_one_and_update(
+            {
+                **lane_filter(lane),
+                **which,
+                "_id": {"$nin": list(_at_work)},  # never one this process still works on, whatever its lease says
+                **more,
             },
-            "$inc": {"attempts": 1},
-        },
-        sort=[("created_at", 1)],
-        return_document=ReturnDocument.AFTER,
-    )
+            {
+                "$set": {
+                    "status": "running",
+                    "lease_owner": RUNNER_ID,
+                    "lease_expires_at": now + timedelta(seconds=settings.job_lease_seconds),
+                    "started_at": now,
+                },
+                "$inc": {"attempts": 1},
+            },
+            sort=[("created_at", 1)],
+            return_document=ReturnDocument.AFTER,
+        )
+
+    raw = None
+    if lane == "parse" and (busy := await _people_with_a_reading()):
+        raw = await oldest(started_by={"$nin": busy})  # None in the list also matches a row without the field
+    raw = raw or await oldest()
     return GenerationJob.model_validate(raw) if raw else None
 
 
@@ -230,8 +252,8 @@ async def execute(job: GenerationJob) -> None:
 
 
 async def _execute(job: GenerationJob) -> None:
-    from app.jobs.free_run import settle_run
-    from app.jobs.generate import ended_before, mark_cancelled, mark_failed, run_generate_job
+    from app.jobs.free_run import OUR_FAULT, settle_run
+    from app.jobs.generate import ended_before, mark_cancelled, mark_failed, put_back_drawing_pages, run_generate_job
     from app.jobs.parse import NOT_NOW, end_reading, run_parse_job
 
     # Before anything else, a late Stop too: it would turn a manga that is complete into a cancelled one.
@@ -253,7 +275,8 @@ async def _execute(job: GenerationJob) -> None:
         outcome = (status, message, None)
     except BookGone:
         outcome = ("cancelled", "The book was deleted.", None)
-        await settle_run(job)
+        if await settle_run(job) and job.lane == "free":
+            await put_back_drawing_pages(job.edition_id)  # its edition may be kept
     except JobCancelled:
         if ctx.lost and await GenerationJob.get_motor_collection().count_documents({"_id": job.id}, limit=1):
             outcome = None  # nobody stopped it: it is lost to this run, which writes no end. It is claimed again
@@ -269,9 +292,19 @@ async def _execute(job: GenerationJob) -> None:
         outcome = ("failed", message, str(refused))
         if job.kind == "generate":
             await mark_failed(job, str(refused), refused.detail | {"code": refused.code})
+    except NotOpenYet as error:
+        outcome = ("failed", "Failed", str(error))
+        await mark_failed(job, str(error))
     except Exception as error:  # noqa: BLE001 — a job failure must be recorded, not lost
         detail = f"{error.__class__.__name__}: {error}"[:2000]
-        if job.kind == "generate":
+        if job.kind == "generate" and job.lane == "free":  # its person reads one sentence, the log has the rest
+            # the text of an error that is not ours or the database's can hold a part of the book
+            text = f": {error}" if isinstance(error, (RuntimeError, PyMongoError)) else ""
+            where = "".join(traceback.format_tb(error.__traceback__))
+            logger.error("job %s failed: %s%s\n%s", job.id, type(error).__name__, text[:2000], where)
+            outcome = ("failed", "Failed", OUR_FAULT)
+            await mark_failed(job, OUR_FAULT)
+        elif job.kind == "generate":
             logger.exception("job %s failed", job.id)
             outcome = ("failed", "Failed", detail)
             await mark_failed(job, detail)

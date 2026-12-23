@@ -364,11 +364,17 @@ def test_a_cancelled_call_keeps_its_receipt(monkeypatch):
     get_settings.cache_clear()
 
     async def scenario():
-        from app.documents import GenerationJob
+        from types import SimpleNamespace
+
+        from app.jobs import generate
         from app.jobs.generate import _call
         from app.jobs.runner import JobContext
 
-        ctx = JobContext(GenerationJob(kind="generate", book_id="b1"))
+        async def nobody_stopped_it(_ctx):  # there is no database in this test
+            return True
+
+        monkeypatch.setattr(generate, "_look", nobody_stopped_it)
+        ctx = JobContext(SimpleNamespace(id="j1", kind="generate"))
         task = asyncio.create_task(_call(ctx, "BOOK_UNDERSTANDING", "e1-understanding-a1", {}, model="MiniMax-M3", thinking="low"))
         assert await asyncio.to_thread(received.wait, 10)
         ctx.cancelled.set()
