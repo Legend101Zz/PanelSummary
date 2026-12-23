@@ -51,6 +51,23 @@ describe("taking the key out of this browser", () => {
     expect(log.filter((x) => x === "one")).toHaveLength(1);
   });
 
+  it("tells the other tabs before the removal starts, not after it: a removal can take 5 seconds, or fail", async () => {
+    const one = await openTab();
+    const two = await openTab();
+    listen(two, "two");
+    let done!: () => void;
+    removed.mockImplementation(() => new Promise((r) => (done = () => (log.push("removed"), r()))));
+    const gone = one.forgetKeys();
+    await vi.waitFor(() => expect(log).toEqual(["two"]));
+    done();
+    await gone;
+    expect(log).toEqual(["two", "removed"]);
+    removed.mockRejectedValue(new Error("This browser can't keep a key."));
+    log = [];
+    await expect(one.forgetKeys()).rejects.toThrow();
+    await vi.waitFor(() => expect(log).toEqual(["two"]));
+  });
+
   it("a page that has stopped listening is not called", async () => {
     const one = await openTab();
     const two = await openTab();

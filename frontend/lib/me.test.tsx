@@ -6,7 +6,7 @@ import type { Me, MeUser } from "@/lib/api";
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), getMe: vi.fn() }));
 
 import { getMe } from "@/lib/api";
-import { MeProvider, isSiteOwner, loadMe, loadsOnMount, mayUseOwnKey, meLoader, reportMe, startOnce, useMe, type MeData, type MeState } from "@/lib/me";
+import { MeProvider, isSiteOwner, loadMe, loadsOnMount, mayUseOwnKey, meLoader, reportMe, startOnce, stillHere, useMe, type MeData, type MeState } from "@/lib/me";
 
 const getMeMock = vi.mocked(getMe);
 
@@ -26,6 +26,14 @@ const guestAnswer: Me = { user: null, signup: "owner", google: false, can_make: 
 // braces: a hook that returns a function is taken as its clean-up and would call the mock
 beforeEach(() => {
   getMeMock.mockReset();
+});
+
+describe("stillHere", () => {
+  it("asks the server each time: the same account, another one, nobody, or no answer", async () => {
+    getMeMock.mockResolvedValueOnce(ownerAnswer).mockResolvedValueOnce(ownerAnswer).mockResolvedValueOnce(guestAnswer).mockRejectedValueOnce(new Error("no answer"));
+    expect([await stillHere("u1"), await stillHere("u2"), await stillHere("u1"), await stillHere("u1")]).toEqual(["yes", "no", "no", "unknown"]);
+    expect(getMeMock.mock.calls).toEqual([[], [], [], []]);
+  });
 });
 
 describe("loadMe", () => {

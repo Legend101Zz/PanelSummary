@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { forgetKeys, onKeyGoing } from "@/lib/forgetKey";
+import { onKeyGoing } from "@/lib/forgetKey";
+import { stillHere, useMe } from "@/lib/me";
 import { keyState, markTested, readKey, removeKeys, saveKey } from "@/lib/ownKey/keyStore";
 import { PAIRS, type PairId } from "@/lib/ownKey/pairs";
 import { testKey } from "@/lib/ownKey/testKey";
 import { ownKeyWords, type KeySaid } from "@/lib/words";
 import { useTakesFocus } from "@/components/book/FreePages";
-import { BinIcon, BoltIcon, Button, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CoinsIcon, EyeIcon, LockIcon, Notice, ProblemIcon, cx } from "@/components/ui";
+import { BoltIcon, Button, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CoinsIcon, EyeIcon, LockIcon, Notice, ProblemIcon, cx } from "@/components/ui";
+import { RemoveKey, takeKeyOut, type Removal } from "./RemoveKey";
 import settings from "./settings.module.css";
 import styles from "./OwnKeyForm.module.css";
 
@@ -46,6 +48,8 @@ const LOOK: Record<KeySaid, { tone: "needs" | "wait" | "info"; icon: ReactNode }
   limit: { tone: "needs", icon: <ClockIcon /> },
   unreachable: { tone: "needs", icon: <ProblemIcon /> },
   "no-storage": { tone: "needs", icon: <ProblemIcon /> },
+  "not-sent": { tone: "needs", icon: <ProblemIcon /> },
+  "not-saved": { tone: "needs", icon: <ProblemIcon /> },
 };
 
 /** What the panel shows. The key is not in it: what is typed is in the field alone, so that React keeps no copy of it. */
@@ -62,9 +66,12 @@ interface View {
   typed: boolean;
   shown: boolean;
   said: KeySaid | null;
-  removal: "running" | "gone" | "failed" | null;
+  removal: Removal;
 }
 const START: View = { looked: false, saved: null, tested: false, another: false, typed: false, shown: false, said: null, removal: null };
+
+/** How long after "the key goes" the panel looks whether it went: the message comes just before the removal starts, and a look after that waits for its end. */
+const LOOK_AGAIN = 1000;
 
 /** Saves a key that works. A save that was told too late may be done all the same: then the key is there. An older key in its place does not count. */
 async function keep(person: string, pair: PairId, key: string): Promise<void> {
@@ -82,6 +89,7 @@ async function keep(person: string, pair: PairId, key: string): Promise<void> {
 export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
   const w = ownKeyWords(PAIRS[pair].provider);
   const id = useId();
+  const { refresh } = useMe();
   const field = useRef<HTMLInputElement>(null);
   const onPage = useRef(true);
   const [view, setView] = useState(START);
@@ -96,13 +104,21 @@ export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
       (s) => onPage.current && change({ looked: true, saved: s.saved, tested: s.tested_at !== null }),
       () => onPage.current && change({ looked: true, said: "no-storage" }),
     );
-    // Somebody signs out, or removes the key, here or in another tab: nothing of it stays in this panel either.
+    // Somebody signs out, or removes the key, here or in another tab: nothing of it stays in this panel either. A moment later it looks again:
+    // the removal can have failed, and the message can have come late, when this tab had saved a key after it. Then there is one to remove.
+    let later = 0;
     const end = onKeyGoing(() => {
       empty();
       change({ saved: false, another: false, typed: false, shown: false, said: null });
+      window.clearTimeout(later);
+      later = window.setTimeout(() => {
+        const left = (s: { saved: boolean; tested_at: string | null }) => s.saved && onPage.current && setView((v) => ({ ...v, saved: true, tested: s.tested_at !== null, another: v.another || v.typed }));
+        keyState(person, pair).then(left, () => undefined);
+      }, LOOK_AGAIN);
     });
     return () => {
       onPage.current = false;
+      window.clearTimeout(later);
       end();
     };
   }, [person, pair]);
@@ -116,25 +132,23 @@ export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
   async function test() {
     const typed = hasField ? (field.current?.value.trim() ?? "") : null;
     if (testing || typed === "") return;
-    let going = false;
-    const end = onKeyGoing(() => void (going = true));
+    const job = { going: false, saving: false };
+    const end = onKeyGoing(() => void (job.going = true));
+    const over = () => job.going || !onPage.current;
     change({ said: "testing", removal: null });
-    let said: KeySaid | null = "no-storage";
+    let said: KeySaid | "somebody else" | null = "no-storage";
     try {
-      if (typed) await keyState(person, pair); // the browser must be able to keep a key, else this one goes out for nothing
-      const key = typed ?? (await readKey(person, pair));
-      said = key ? await testKey(pair, key) : null; // none: it was removed meanwhile
-      if (said === "works" && key && !going && onPage.current) {
-        if (typed) await keep(person, pair, typed);
-        if (going) await removeKeys(); // it was removed while it was being saved
-        else await markTested(person, pair, new Date().toISOString()).catch(() => undefined); // then the panel asks for another test after a reload
-      }
-    } catch {
-      said = "no-storage";
-    }
+      said = await run(typed, over, () => (job.saving = true));
+    } catch {}
     end();
-    if (going || !onPage.current) return;
-    if (said === null) change({ said, saved: false });
+    if (job.going && job.saving) {
+      // it was to go while it was being saved or noted, so it is taken out again; if that fails, there is still something to remove
+      await removeKeys().catch(() => onPage.current && change({ saved: null, removal: "failed" }));
+      return;
+    }
+    if (over()) return;
+    if (said === "somebody else") await notHere();
+    else if (said === null) change({ said, saved: false });
     else if (said !== "works") change({ said });
     else {
       empty();
@@ -142,22 +156,50 @@ export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
     }
   }
 
+  /**
+   * The test itself. Another tab can have signed this person out, and somebody else in: so our server is asked who is here before the key goes
+   * out, and again just before it is saved under this account. Null: there is no saved key any more. It throws when this browser can't keep one.
+   */
+  async function run(typed: string | null, over: () => boolean, saving: () => void): Promise<KeySaid | "somebody else" | null> {
+    const before = await stillHere(person);
+    if (before !== "yes") return before === "no" ? "somebody else" : "not-sent";
+    if (typed) await keyState(person, pair); // the browser must be able to keep a key, else this one goes out for nothing
+    const key = typed ?? (await readKey(person, pair));
+    if (!key || over()) return null;
+    const answer = await testKey(pair, key);
+    if (answer !== "works" || over()) return answer;
+    if (typed) {
+      const now = await stillHere(person);
+      if (now !== "yes") return now === "no" ? "somebody else" : "not-saved";
+      if (over()) return null;
+      saving();
+      await keep(person, pair, typed);
+    }
+    if (!over()) await markTested(person, pair, new Date().toISOString()).catch(() => undefined); // then the panel asks for another test after a reload
+    return answer;
+  }
+
+  /** Somebody else is signed in now, or nobody: nothing of this person's key stays here, and the page turns into theirs. */
+  async function notHere() {
+    empty();
+    change({ saved: false, another: false, typed: false, shown: false, said: null, removal: null });
+    await refresh();
+  }
+
   async function remove() {
     if (view.removal === "running") return;
     change({ removal: "running", said: null });
-    const gone = await forgetKeys().then(
-      () => true,
-      () => keyState(person, pair).then((s) => !s.saved, () => null), // it may be done, and only told too late
-    );
-    if (onPage.current) change(gone ? { removal: "gone" } : { removal: "failed", saved: gone === null ? null : true });
+    const { gone, here } = await takeKeyOut(person, pair);
+    if (!onPage.current) return;
+    if (!here) await notHere();
+    else change(gone ? { removal: "gone" } : { removal: "failed", saved: gone === null ? null : true });
   }
 
   const hint = view.said ? null : hasField ? (view.typed ? w.untested : w.empty) : view.tested ? null : w.untested;
   const [title, next] = view.said ? w.said[view.said] : ["", ""];
   const alert = view.said !== null && LOOK[view.said].tone === "needs";
-  // the field and its button go when the key is saved, and the button when the key is removed: the words that say so take the focus they had
+  // the field and its button go when the key is saved: the words that say so take the focus they had
   const box = useTakesFocus(view.said === "works");
-  const goneLine = useTakesFocus<HTMLParagraphElement>(view.removal === "gone");
   const answer = view.said ? (
     <Notice boxRef={box} tone={LOOK[view.said].tone} icon={LOOK[view.said].icon} role={alert ? "alert" : undefined} className={styles.box}>
       <b>{title}</b>
@@ -199,14 +241,19 @@ export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
               {w.field}
             </label>
             <div className={styles.row}>
-              {/* No `value`: React would copy it into its state and into the page's markup. No `name` and no form: nothing here can be posted. */}
+              {/* No `value`: React would copy it into its state and into the page's markup. No `name` and no form: nothing here can be posted.
+                  "one-time-code", not "off": Chrome does not heed "off" (nor "new-password") on a password field, and offers to save the key in the
+                  person's Google account when the test is done. The data- marks say the same to the extensions of 1Password, LastPass and Bitwarden. */}
               <input
                 ref={field}
                 id={id}
                 className={cx(settings.inp, styles.key)}
                 type={view.shown ? "text" : "password"}
                 placeholder={w.paste}
-                autoComplete="off"
+                autoComplete="one-time-code"
+                data-1p-ignore=""
+                data-lpignore="true"
+                data-bwignore=""
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
@@ -245,22 +292,7 @@ export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
         <p>
           <b>{w.lives.only}</b> {w.lives.again}
         </p>
-        {view.removal === "gone" ? (
-          <p ref={goneLine} tabIndex={-1} role="status" className={styles.savedLine}>
-            <CheckIcon size={20} strokeWidth={2.6} />
-            {w.lives.removed}
-          </p>
-        ) : null}
-        {view.removal === "failed" ? (
-          <Notice tone="needs" role="alert" className={styles.box}>
-            <b>{w.lives.notRemoved[0]}</b> {w.lives.notRemoved[1]}
-          </Notice>
-        ) : null}
-        {view.looked && (view.saved !== false || view.removal === "running") ? (
-          <Button variant="quiet" className={styles.remove} iconStart={<BinIcon size={20} />} disabled={view.removal === "running"} onClick={() => void remove()}>
-            {w.lives.remove}
-          </Button>
-        ) : null}
+        <RemoveKey provider={PAIRS[pair].provider} offer={view.looked && view.saved !== false} removal={view.removal} onRemove={() => void remove()} />
       </section>
     </>
   );

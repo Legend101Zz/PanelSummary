@@ -92,10 +92,10 @@ describe("Model and key: the meter", () => {
     expect(server.asked).toBe(3);
   });
   it("nobody else has free pages, and nothing is asked for them", async () => {
-    for (const role of ["owner", null] as const) {
-      const s = stage(ModelPanel, {}, [[MeContext, me(role)]]);
+    for (const who of [me("owner"), me("owner", { ownKey: true }), me("member", { canMake: false }), me(null)]) {
+      const s = stage(ModelPanel, {}, [[MeContext, who]]);
       await s.settle();
-      expect(s.props(ModelPanelView)!.state).toBeNull();
+      expect(s.props(ModelPanelView)?.state ?? null).toBeNull();
     }
     expect(server.asked).toBe(0);
   });

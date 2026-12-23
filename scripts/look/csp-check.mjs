@@ -9,9 +9,10 @@
 // site), LOOK_OUT (pictures of the pages that failed; default the temp dir). A development server is refused: its policy allows eval.
 //
 //   headers     every address answers with one policy: a page with the whole one and a new nonce on each of its scripts, a file of the site with
-//               the one that runs nothing. The files keep their caching
+//               the one that runs nothing. The files keep their caching. And `/`, which is no page: it only sends the visitor on
 //   pages       every page, the 404, the crash page, the page for a broken frame, the PDF viewer and the reader with page art, light and dark, wide and
-//               phone: it is drawn, React started, the head script ran, no violation, no console error, fetch is the browser's own, no service worker
+//               phone: it is drawn, React started, the head script ran, no violation, no console error, fetch is the browser's own, no service worker, no
+//               other host is asked. In the feed a page is turned and a manga saved; in Settings a made-up model key is tested and kept
 //   moves       from page to page by the links, with no violation; and no script that a page got wraps fetch or starts a service worker
 //   strangers   scripts, handlers, frames, forms and pictures put into a page's HTML, and a running script that calls another host: nothing runs and nothing
 //               arrives. The other host is a real server of this script. The same page WITHOUT the policy must fail each of them, else the check is worth nothing
@@ -49,6 +50,8 @@ const MINIMAX = "https://api.minimax.io";
 /** The one address of MiniMax that a person's own key goes to (frontend/lib/ownKey/pairs.ts), and others of the same host. */
 const PAIR = `${MINIMAX}/anthropic/v1/messages`;
 const NOT_THE_PAIR = ["/v1/files/upload", "/anthropic/v1/messages/batches", "/anthropic/v1/messages/", "/anthropic/v1/models", "/anthropic/v1", "/"].map((path) => MINIMAX + path);
+/** A made-up model key, typed into Settings. */
+const KEY = "mmfake-csp-Q7xK2vN9bT4mW8zR1cY6hD3pL5gJ0sF7";
 /** Calls each address as the site calls the pair's; what came of it, in the same order: a status, or "blocked". For page.evaluate. */
 const callAll = (addresses) =>
   Promise.all(
@@ -108,6 +111,11 @@ const book = {
   sections, page_words: Array(sample.book.page_count).fill(200), latest_edition: editionView,
 };
 const OWNER = { id: "u", name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner", default_visibility: "public", welcomed: true, handle_can_change_on: null };
+/** Two manga of somebody else, as GET /feed gives them. Both have the sample's pages; the first is the sample's book, so that "Read" leads to one. */
+const FEED = [B, "e".repeat(24)].map((book_id, i) => ({
+  book_id, edition_id: E, title: `Manga ${i + 1} of the feed`, author: sample.book.author, owner_handle: "writer", pages: [1, 2, 3], drawing: false, mine: false, saved: false,
+}));
+const savedBook = { ...book, id: "d".repeat(24), title: "A saved manga", owner_handle: "writer", mine: false, can_edit: false, can_make: false, can_see_source: false, saved: true };
 const range = (low, high) => ({ low, high });
 const minutes = { first_page: range(1, 2), total: range(10, 20) };
 const preview = {
@@ -118,15 +126,16 @@ const preview = {
   proof: { page: 1, panel: page(1).panels[0], texts: page(1).texts.filter((t) => t.panel === page(1).panels[0].id), speakers: {}, source_pdf_pages: [3] },
 };
 
-/** What the API answers to a GET: a JSON body, or a picture. `world`: { guest, crash, brokenFrame }. */
-function answer(path, world) {
+/** What the API answers to a GET: a JSON body, or a picture. `world`: { guest, crash, brokenFrame, ownKey }. */
+function answer(path, world, search = "") {
   const editionPage = /^\/editions\/[^/]+\/pages\/(\d+)$/.exec(path);
   if (path === "/auth/me") {
     // a handle that can't be written as a text ends the dialog of the first sign-in, which stands in the root layout
     const user = world.guest ? null : world.brokenFrame ? { ...OWNER, welcomed: false, handle: { toString: 5, valueOf: 5 } } : OWNER;
-    return { user, signup: "open", google: true, can_make: !world.guest, making: "owner", can_delete: false };
+    return { user, signup: "open", google: true, can_make: !world.guest, making: "owner", own_key: !!world.ownKey, can_delete: false };
   }
-  if (path === "/books") return [book];
+  if (path === "/books") return search === "?scope=saved" ? [savedBook] : [book];
+  if (path === "/feed") return { items: FEED, next_cursor: null, has_newer: false };
   if (path === `/books/${B}`) return world.crash ? { ...book, sections: 5 } : book;
   if (path === `/books/${B}/editions`) return [editionView];
   if (path === `/books/${B}/parts`) return { book_id: B, parts: [], remaining: [], can_continue: false, continue_from: null };
@@ -158,22 +167,28 @@ async function open({ width = 1440, theme = "light", world = {}, rewrite, naked 
   const phone = width <= 820;
   // The system says the other theme: a page in the chosen one shows that the head script ran.
   const ctx = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, colorScheme: theme === "dark" ? "light" : "dark", reducedMotion: "reduce" });
-  const seen = { violations: [], errors: [], scripts: new Map(), minimax: [], strays: [], unanswered: [] };
+  const seen = { violations: [], errors: [], scripts: new Map(), minimax: [], strays: [], saves: [], withKey: [], unanswered: [] };
   const cors = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true", "access-control-allow-headers": "content-type, authorization" };
   const toApi = (url) => url.startsWith(`${API}/`);
   await ctx.route((url) => toApi(url.href) || url.origin === MINIMAX, (route) => {
     const req = route.request();
     if (req.url().startsWith(MINIMAX)) {
       seen.minimax.push(`${req.method()} ${req.url()}`);
-      return route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization" }, body: "{}" });
+      const hello = { type: "message", role: "assistant", content: [{ type: "text", text: "Hello" }], usage: { output_tokens: 1 } };
+      return route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization" }, json: hello });
     }
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    const { pathname, search } = new URL(req.url());
+    const path = pathname.slice(new URL(API).pathname.replace(/\/$/, "").length);
+    if (req.method() === "POST" && /^\/books\/[^/]+\/save$/.test(path)) {
+      seen.saves.push(`${path} ${req.postData()}`);
+      return route.fulfill({ status: 200, headers: cors, json: { saved: req.postDataJSON().saved } });
+    }
     if (req.method() !== "GET") {
       seen.strays.push(`${req.method()} ${req.url()}`);
       return route.abort();
     }
-    const path = new URL(req.url()).pathname.slice(new URL(API).pathname.replace(/\/$/, "").length);
-    const body = answer(path, world);
+    const body = answer(path, world, search);
     if (body === null) seen.unanswered.push(path);
     if (Buffer.isBuffer(body)) return route.fulfill({ status: 200, contentType: "image/png", headers: cors, body });
     return route.fulfill({ status: body === null ? 404 : 200, headers: cors, json: body ?? { detail: "Not here." } });
@@ -197,6 +212,11 @@ async function open({ width = 1440, theme = "light", world = {}, rewrite, naked 
   }, theme);
   const tab = await ctx.newPage();
   tab.setDefaultTimeout(20_000);
+  tab.on("request", (req) => {
+    const { protocol, origin } = new URL(req.url());
+    if (/^http/.test(protocol) && ![WEB, new URL(API).origin, MINIMAX].includes(origin)) seen.strays.push(`${req.method()} ${req.url()}`);
+    if (`${req.url()} ${JSON.stringify(req.headers())} ${req.postData() ?? ""}`.includes(KEY)) seen.withKey.push(`${req.method()} ${req.url()}`);
+  });
   tab.on("console", (m) => {
     if (/content security policy|refused to/i.test(m.text())) seen.violations.push(`console: ${m.text()}`);
     // the browser itself writes a line for each answer with an error status: a 404 page is one
@@ -227,13 +247,44 @@ const heading = (text) => (tab) => tab.waitForFunction((t) => document.querySele
 const picture = (selector) => (tab) => tab.waitForFunction((s) => [...document.querySelectorAll(s)].some((img) => img.complete && img.naturalWidth > 0), selector);
 /** Page art stands in shadow roots (components/SvgPage.tsx). */
 const art = (tab) => tab.waitForFunction(() => [...document.querySelectorAll("div")].some((el) => el.shadowRoot?.querySelector("svg")?.getBoundingClientRect().width > 50));
+/** The card of the feed that is on the screen: turns to its second page, saves it, and goes to the next manga when `on`. */
+const turnAndSave = (on) => async (tab) => {
+  const card = "article:not([inert])";
+  const drawn = (words) =>
+    tab.waitForFunction(([sel, t]) => {
+      const el = document.querySelector(sel);
+      return el?.textContent.includes(t) && [...el.querySelectorAll("div")].some((d) => d.shadowRoot?.querySelector("svg")?.getBoundingClientRect().width > 50);
+    }, [card, words]);
+  await drawn("Page 1 of 3");
+  await tab.locator(card).getByRole("button", { name: "Next page" }).click();
+  await drawn("Page 2 of 3");
+  await tab.locator(`${card} button[aria-pressed="false"]`).click();
+  await tab.waitForFunction((sel) => document.querySelector(`${sel} button[aria-pressed="true"]`) && document.querySelector(sel).textContent.includes("Saved to your shelf."), card);
+  if (!on) return;
+  await tab.keyboard.press("ArrowDown");
+  await drawn(FEED[1].title);
+};
+/** Settings, "Model and key": a made-up key is typed, tested at MiniMax (answered here) and kept in this browser. */
+const testOwnKey = async (tab) => {
+  const chapter = tab.locator("#model");
+  await chapter.getByRole("radio", { name: "My own key" }).check();
+  await tab.locator("[data-own-key] input").fill(KEY);
+  await chapter.getByRole("button", { name: "Test key", exact: true }).click();
+  await chapter.getByText("Key works: MiniMax answered.").waitFor();
+  await chapter.getByText("A key is saved in this browser.").waitFor();
+};
 const PAGES = [
-  { name: "the shelf", path: "/", done: [picture('img[src^="blob:"]')] },
-  { name: "the shelf of a guest", path: "/", world: { guest: true }, done: [picture('img[src^="blob:"]')] },
+  { name: "the shelf", path: "/shelf", done: [picture('img[src^="blob:"]'), picture('section[aria-labelledby="shelf-saved"] img[src^="blob:"]')] },
+  { name: "the shelf of a guest", path: "/shelf", world: { guest: true }, done: [picture('img[src^="blob:"]')] },
   { name: "the landing page", path: "/welcome", world: { guest: true }, done: [art, picture(`img[src^="${API_SAID}/samples/"]`)] },
-  { name: "the feed", path: "/feed", done: [(tab) => tab.waitForSelector("main h1")], status: null }, // no such page yet: then it is the 404
+  { name: "the feed", path: "/feed", done: [turnAndSave(true)], then: (seen, say) => say(seen.saves.join() === `/books/${FEED[0].book_id}/save {"saved":true}`, `a page was turned, a manga saved once, the next one shown (${seen.saves.join() || "no save"})`) },
+  { name: "the feed of a guest", path: "/feed", world: { guest: true }, done: [art] },
   { name: "Add a book", path: "/upload", done: [heading("Add a book")] },
   { name: "Settings", path: "/settings", done: [(tab) => tab.waitForSelector("section#reading")] },
+  {
+    name: "Settings with a model key", path: "/settings", world: { ownKey: true }, done: [testOwnKey],
+    then: (seen, say) => say(seen.minimax.join() === `POST ${PAIR}` && seen.withKey.join() === `POST ${PAIR}`, `one request to MiniMax (${seen.minimax.join(", ") || "none"}), and only that one had the key (${seen.withKey.join(", ") || "none"})`),
+  },
   { name: "Privacy", path: "/privacy", done: [(tab) => tab.waitForSelector("main h1")] },
   { name: "a book", path: `/books/${B}`, done: [(tab) => tab.waitForSelector("main[data-state]"), art] },
   { name: "the reader", path: `/books/${B}/read?page=1`, done: [art] },
@@ -265,7 +316,21 @@ const parts = {
         if (!good) break;
       }
     }
-    const html = (await ask("/")).body;
+    // `/` is no page: it sends the visitor on, by whether there is a session cookie (frontend/app/route.ts)
+    const secret = "made-up-for-the-test";
+    for (const [who, cookie, asked, to] of [
+      ["a guest", "", "/", "/feed"],
+      ["a session here", `ps_session=${secret}`, "/", "/shelf"],
+      ["a session on https", `__Host-ps_session=${secret}`, "/", "/shelf"],
+      ["what looks like another host and a header", "", "/?next=//elsewhere.test/&x=%0d%0aset-cookie:a=b", "/feed"],
+    ]) {
+      const res = await fetch(WEB + asked, { redirect: "manual", headers: cookie ? { cookie } : {} });
+      const location = new URL(res.headers.get("location") ?? "", WEB);
+      const empty = (await res.text()) === "";
+      const quiet = !res.headers.has("set-cookie") && ![...res.headers].flat().some((text) => text.includes(secret));
+      check(res.status === 307 && location.origin === WEB && location.pathname === to && empty && quiet && /no-store/.test(res.headers.get("cache-control") ?? ""), `/ for ${who}: ${res.status} to ${location.pathname}, ${empty ? "no body" : "WITH A BODY"}, not stored, ${quiet ? "nothing of the cookie in it" : "it SHOWS THE COOKIE or sets one"}`);
+    }
+    const html = (await ask("/shelf")).body;
     const files = [...new Set(html.match(/\/_next\/static\/[\w./%-]+\.(?:js|css)/g))];
     check(files.length > 5, `the shelf names ${files.length} scripts and stylesheets of the site`);
     for (const [path, status, cache] of [[files.find((f) => f.endsWith(".js")), 200, /immutable/], [files.find((f) => f.endsWith(".css")), 200, /immutable/], ["/fonts/ComicNeue-Bold.ttf", 200, /^public/], ["/fonts/ui/ZenKakuGothicNew-400-latin.woff2", 200, /^public/], ["/icon.svg", 200, /^public/], ["/favicon.ico", 200, /^public/], ["/fonts/nope", 404, /./], ["/fonts/x/y.html", 404, /./], ["/_next/static/nope.js", 404, /./]]) {
@@ -302,7 +367,8 @@ const parts = {
         say(seen.violations.length === 0, `no violation${list(seen.violations)}`);
         if (run.crashes) say(seen.errors.length > 0, `it crashed (${seen.errors.length} errors)`);
         else say(seen.errors.length === 0, `no console error${list(seen.errors)}`);
-        say(seen.strays.length === 0, `nothing written${list(seen.strays)}`);
+        run.then?.(seen, say);
+        say(seen.strays.length === 0, `nothing else written, and no other host asked${list(seen.strays)}`);
         if (lines.some(([good]) => !good)) await tab.screenshot({ path: join(OUT, `${run.name.replace(/\W+/g, "-")}-${run.theme}-${run.width}.png`) }).catch(() => {});
         for (const [path, text] of seen.scripts) shipped.set(path, await text);
         await ctx.close();
@@ -321,19 +387,24 @@ const parts = {
       const at = (path) => tab.waitForFunction((p) => location.pathname === p && !!document.querySelector("main") && !document.querySelector('main[aria-busy="true"]'), path);
       const says = [];
       try {
-        await tab.goto(`${WEB}/`, { waitUntil: "load" });
+        await tab.goto(`${WEB}/shelf`, { waitUntil: "load" });
         await picture('img[src^="blob:"]')(tab);
         await tab.evaluate(() => (window.__samePage = true));
         for (const [name, press, path] of [
           ["Settings", () => tab.click(`${nav} a[href="/settings"]`), "/settings"],
           ["Privacy", () => tab.click('main a[href="/privacy"]'), "/privacy"],
           ["Add a book", () => tab.click('a[href="/upload"]:visible'), "/upload"],
-          ["the shelf", () => tab.click(`${nav} a[href="/"]`), "/"],
+          ["the shelf", () => tab.click(`${nav} a[href="/shelf"]`), "/shelf"],
+          ["the feed", () => tab.click(`${nav} a[href="/feed"]`), "/feed"],
+          ["a page turned and saved there", () => turnAndSave(false)(tab), "/feed"],
+          ["Read", () => tab.click(`article:not([inert]) a[href*="/books/${FEED[0].book_id}/read"]`), `/books/${FEED[0].book_id}/read`],
         ]) {
           await press();
-          await at(path);
+          if (name === "Read") await tab.waitForURL(/\/read/).then(() => art(tab));
+          else await at(path);
           says.push(name);
         }
+        check(await tab.evaluate(() => window.__samePage === true), `moves, ${width}: from the shelf to the feed and into the reader without a new load`);
         await tab.goto(`${WEB}/books/${B}`, { waitUntil: "load" });
         await art(tab);
         await tab.evaluate(() => (window.__samePage = true));
@@ -352,7 +423,7 @@ const parts = {
       } catch (e) {
         check(false, `moves, ${width}: after ${says.join(", ") || "nothing"}: ${String(e).split("\n")[0]}`);
       }
-      check(says.length === 5, `moves, ${width}: ${says.join(", ")}`);
+      check(says.length === 8, `moves, ${width}: ${says.join(", ")}`);
       check(seen.violations.length === 0 && seen.errors.length === 0, `moves, ${width}: no violation and no console error${list([...seen.violations, ...seen.errors])}`);
       await ctx.close();
     }

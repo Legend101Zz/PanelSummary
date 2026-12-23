@@ -1223,8 +1223,17 @@ export const WHO_DRAWS = {
   own: { title: "My own key", text: "Your provider bills you. The key stays in this browser." },
 } as const;
 
-/** What a test of the key came to, and the times when there is no answer: while it runs, and in a browser that keeps nothing. */
-export type KeySaid = "testing" | "works" | "wrong" | "no-credit" | "limit" | "unreachable" | "no-storage";
+/** What a test of the key came to, and the times when there is no answer: while it runs, in a browser that keeps nothing, and when our own server does not say who is signed in ("not-sent": before the test, "not-saved": after it). */
+export type KeySaid = "testing" | "works" | "wrong" | "no-credit" | "limit" | "unreachable" | "no-storage" | "not-sent" | "not-saved";
+
+/** After a sign-out or a deleted account whose key could not be removed. "If": a browser that does not open its store does not say whether there is one. */
+export const KEY_STAYED = {
+  title: "If you saved a key in this browser, it could not be removed.",
+  next: (provider: string): string => `To be sure, delete the key at ${provider}.`,
+} as const;
+
+/** Settings, for a person who may not use a key of their own now (own keys are off, or making is closed) and still has one in this browser. */
+export const OWN_KEYS_OFF = "Own keys are switched off right now. Your key is still in this browser.";
 
 export const ownKeyWords = (provider: string) =>
   ({
@@ -1246,6 +1255,8 @@ export const ownKeyWords = (provider: string) =>
       limit: [`${provider} says this key reached its limit.`, "Try again later."],
       unreachable: [`${provider} did not answer.`, "Check your connection, then test again."],
       "no-storage": ["This browser can't keep a key.", "Private windows often can't. Use a normal window."],
+      "not-sent": ["PanelSummary did not answer.", "Your key was not sent. Check your connection, then test again."],
+      "not-saved": ["The key works, but it is not saved.", "PanelSummary did not answer. Check your connection, then test again."],
     } satisfies Record<KeySaid, [title: string, next: string]>,
     lives: {
       title: "Where your key lives",
