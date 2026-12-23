@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
+from bson import ObjectId
 from pymongo import MongoClient
 
 from helpers import run_scenario
@@ -403,7 +404,9 @@ def test_step3_counts_what_the_new_indexes_cannot_take(monkeypatch, tmp_path, ca
         database = client[name]
         old = {"created_at": NOW, "updated_at": NOW}
         editions = [("b1", "drawing"), ("b1", "awaiting_plan_review"), ("b1", "complete"), ("b2", "queued"), ("b2", "failed"), ("b3", "cancelled")]
-        kept = database["editions"].insert_many([{"book_id": book, "status": status, **old} for book, status in editions]).inserted_ids
+        ids = [ObjectId() for _ in editions][::-1]  # stored the youngest first: the older one is named first all the same
+        rows = [{"_id": one, "book_id": book, "status": status, **old} for one, (book, status) in zip(ids, editions)]
+        kept = database["editions"].insert_many(rows).inserted_ids
         runs = [("u1", "free", "queued"), ("u1", "free", "running"), ("u1", "own_key", "queued"), ("u2", "free", "failed"), ("u2", "free", "queued")]
         runs += [("u3", "owner", "queued"), ("u3", "owner", "running"), (None, None, "queued"), (None, None, "running")]
         rows = [{"kind": "generate", "book_id": "b", "started_by": who, "lane": lane, "status": status, **old} for who, lane, status in runs]
@@ -417,7 +420,7 @@ def test_step3_counts_what_the_new_indexes_cannot_take(monkeypatch, tmp_path, ca
             said = capsys.readouterr()
             assert said.out.strip().splitlines() == ["books_with_two_open_editions: 1", "people_with_two_open_runs: 2"]
             assert "--apply" not in said.err  # there is nothing to write, so it does not say how
-            assert f"book=b1 editions={kept[0]} {kept[1]}" in caplog.text and "user=u1 lane=free" in caplog.text
+            assert f"book=b1 editions={kept[1]} {kept[0]}" in caplog.text and "user=u1 lane=free" in caplog.text
         assert {collection: list(database[collection].find()) for collection in database.list_collection_names()} == before
 
         def start():
@@ -440,6 +443,43 @@ def test_step3_counts_what_the_new_indexes_cannot_take(monkeypatch, tmp_path, ca
         _forget_settings()
         assert migrate.main(["step3"]) == 0
         assert capsys.readouterr().out.strip().splitlines() == ["books_with_two_open_editions: 0", "people_with_two_open_runs: 0"]
+    finally:
+        client.drop_database(name)
+        client.close()
+        _forget_settings()
+
+
+@needs_mongo
+def test_leftovers_lists_files_and_books_and_changes_nothing(monkeypatch, tmp_path, capsys, caplog):
+    from app import migrate
+    from app.settings import get_settings
+
+    name = _command_env(monkeypatch, tmp_path, OWNER_EMAIL="")
+    client = MongoClient(MONGO_URL)
+    try:
+        database = client[name]
+        assert migrate.main(["leftovers"]) == 2  # with another STORAGE_DIR than the service's, no list would be true
+        assert "STORAGE_DIR" in capsys.readouterr().err
+        person = database["users"].insert_one({"email": "reader@example.test", "handle": "reader"}).inserted_id
+        books = [{**_old_book("Mine", "aa" * 32), "owner_id": str(person)}, {**_old_book("Moved", "bb" * 32), "owner_id": None}]
+        books += [{**_old_book("Secret name", "cc" * 32), "owner_id": "f" * 24, "visibility": "public"}]
+        gone = database["library_books"].insert_many(books).inserted_ids[2]
+        database["kept_books"].insert_one({"pdf_hash": "dd" * 32, "pdf_path": f"/old/{'dd' * 32}.pdf"})
+        folder = get_settings().pdf_dir
+        folder.mkdir(parents=True)
+        named, unnamed = [f"{two * 32}.pdf" for two in ("aa", "bb", "cc", "dd")], [f"{'ee' * 32}.pdf", f"{'aa' * 32}.pdf.{'0' * 32}.gone"]
+        for file in named + unnamed:
+            (folder / file).write_bytes(b"%PDF" + b" " * 2_000_000)
+        rows = {collection: list(database[collection].find()) for collection in database.list_collection_names()}
+        assert migrate.main(["leftovers"]) == 0
+        said = capsys.readouterr().out.strip().splitlines()
+        assert said == ["pdf_files: 6", "pdf_files_that_no_row_names: 2", "books: 3", "books_whose_owner_is_gone: 1"]
+        for file in unnamed:
+            assert f"no row names this file: {file} 2.0 MB" in caplog.text
+        assert not any(f"file: {file} " in caplog.text for file in named)
+        assert f"the owner of this book is gone: {gone} public" in caplog.text and "Secret name" not in caplog.text
+        assert sorted(file.name for file in folder.iterdir()) == sorted(named + unnamed)
+        assert {collection: list(database[collection].find()) for collection in database.list_collection_names()} == rows
     finally:
         client.drop_database(name)
         client.close()
