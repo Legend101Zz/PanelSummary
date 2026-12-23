@@ -147,14 +147,15 @@ async def step3() -> dict:
         return await client[settings.db_name][model.Settings.name].aggregate(groups).to_list(None)
 
     try:
-        books = await more_than_one(Edition, OPEN_EDITION, {"book": "$book_id"})
-        people = await more_than_one(GenerationJob, LIVE_RUN, {"user": "$started_by", "lane": "$lane"})
+        # A field that is not there counts as null, as it does in an index.
+        books = await more_than_one(Edition, OPEN_EDITION, {"book": {"$ifNull": ["$book_id", None]}})
+        people = await more_than_one(GenerationJob, LIVE_RUN, {"user": {"$ifNull": ["$started_by", None]}, "lane": "$lane"})
     finally:
         client.close()
     for one in books:
-        log.warning("open editions of one book: book=%s editions=%s", one["_id"].get("book"), " ".join(one["ids"]))
+        log.warning("open editions of one book: book=%s editions=%s", one["_id"]["book"], " ".join(one["ids"]))
     for one in people:
-        log.warning("runs of one person: user=%s lane=%s jobs=%s", one["_id"].get("user"), one["_id"].get("lane"), " ".join(one["ids"]))
+        log.warning("runs of one person: user=%s lane=%s jobs=%s", one["_id"]["user"], one["_id"]["lane"], " ".join(one["ids"]))
     return {"books_with_two_open_editions": len(books), "people_with_two_open_runs": len(people)}
 
 
@@ -185,7 +186,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     for key, value in counts.items():
         print(f"{key}: {value}")
-    if not args.apply:
+    if args.command == "step2" and not args.apply:
         print("dry run: nothing was written (add --apply to write)", file=sys.stderr)
     return 0
 

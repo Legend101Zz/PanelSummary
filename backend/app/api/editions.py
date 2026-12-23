@@ -30,7 +30,7 @@ ACTIVE = ACTIVE_EDITION_STATUSES
 # The plan is ready and the job has ended. The runner is idle, so this is not an ACTIVE status,
 # but no second edition may start for the book while one waits (D24).
 WAITING = ("awaiting_plan_review",)
-_APPROVED_MEANWHILE = "The plan was approved at the same moment. Stop the edition again."
+_STARTED_MEANWHILE = "It was started at the same moment. Press Stop again if you still want to stop it."
 _NOT_WAITING = "This edition is not waiting for a plan review"
 _STILL_GENERATING = "The edition is still generating"
 _STOPPED_MEANWHILE = "It was stopped at the same moment. Start it again if you still want it."
@@ -484,18 +484,21 @@ async def cancel(edition_id: str, user: Optional[User] = Depends(current_user)) 
             edition = await _reload(edition)  # 404 when it was deleted meanwhile
             if edition.status in (*ACTIVE, *WAITING):
                 # An approve won the race: the drawing job is being made. Do not report a stop that did not happen.
-                raise HTTPException(status_code=409, detail=_APPROVED_MEANWHILE)
+                raise HTTPException(status_code=409, detail=_STARTED_MEANWHILE)
             return edition_view(edition, full=True, site_owner=access.is_site_owner(user))  # stopped or finished meanwhile: nothing is left to stop
         return edition_view(await _reload(edition), full=True, site_owner=access.is_site_owner(user))
-    at_work = await starts.stop_jobs(edition)
-    if edition.status in ACTIVE and not at_work:  # else the runner that has the job ends the edition with it
+    # Also when it had ended: a Resume may have started it since it was read, and its job is stopped here.
+    if await starts.stop_jobs(edition):
+        edition = await _reload(edition)  # the runner that has the job ends the edition with it
+    else:
         edition = await _stop_without_a_job(edition)
     return edition_view(edition, full=True, site_owner=access.is_site_owner(user))
 
 
 async def _stop_without_a_job(seen: Edition) -> Edition:
-    """An edition at work with no job at work: its job was waiting and has just been ended, or its start died before it
-    made one. A start that is still on its way wrote the edition a moment ago: it is left alone, and the answer is 409."""
+    """An edition with no job at work. If it is at work itself, its job was waiting and has just been ended, or its start
+    died before it made one. A start that is still on its way wrote the edition a moment ago: it is left alone, and the
+    answer is 409."""
     edition = await _reload(seen)
     if edition.status in ACTIVE and await starts.has_no_job(edition):
         closed = await starts.close(edition)
@@ -504,13 +507,20 @@ async def _stop_without_a_job(seen: Edition) -> Edition:
             return edition
     if edition.status not in (*ACTIVE, *WAITING):
         return edition  # it ended meanwhile
-    raise HTTPException(status_code=409, detail=_APPROVED_MEANWHILE)
+    raise HTTPException(status_code=409, detail=_STARTED_MEANWHILE)
 
 
 async def _go_on(
-    edition: Edition, book: LibraryBook, user: User, message: str, before: Optional[Callable] = None, *, stopped: str = _STOPPED_MEANWHILE
+    edition: Edition,
+    book: LibraryBook,
+    user: User,
+    message: str,
+    before: Optional[Callable[[], Awaitable]] = None,
+    put_back: Optional[Callable[[], Awaitable]] = None,
+    *,
+    stopped: str = _STOPPED_MEANWHILE,
 ) -> starts.Started:
-    start = starts.start_again(edition, book, user, access.lane_for(user), message, before=before)
+    start = starts.start_again(edition, book, user, access.lane_for(user), message, before=before, put_back=put_back)
     return await _through_the_door(start, "Edition not found", stopped)
 
 
@@ -534,14 +544,16 @@ async def approve_plan(edition_id: str, user: Optional[User] = Depends(current_u
     async def set_policy(policy: dict) -> None:
         await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$set": {"policy": policy}})
 
-    async def approve() -> Callable[[], Awaitable]:
+    async def approve() -> None:
         await set_policy({**edition.policy, "plan_approved": True, "plan_approved_at": utcnow().isoformat()})
-        return lambda: set_policy(edition.policy)
+
+    async def take_it_back() -> None:
+        await set_policy(edition.policy)
 
     # The claim takes the edition out of WAITING, and so does Stop: two clicks start one drawing, and approve and Stop
     # cannot both win.
     if edition.status in WAITING:
-        started = await _go_on(edition, book, user, "Drawing the approved plan", approve, stopped=_NOT_WAITING)
+        started = await _go_on(edition, book, user, "Drawing the approved plan", approve, take_it_back, stopped=_NOT_WAITING)
         if not started.already_running:
             return _started_view(started, site_owner=access.is_site_owner(user))
     raise HTTPException(status_code=409, detail=_NOT_WAITING)
@@ -565,12 +577,14 @@ async def redraw_page(edition_id: str, page_number: int, user: Optional[User] = 
         raise HTTPException(status_code=404, detail="Page not found")
     was = {"status": page.status, "attempts": page.attempts, "updated_at": page.updated_at}
 
-    async def reset() -> Callable[[], Awaitable]:
+    async def reset() -> None:
         await write_fields(page, status="pending", attempts=0, updated_at=utcnow())
-        untouched = {"_id": page.id, "status": "pending", "attempts": 0}
-        return lambda: EditionPage.get_motor_collection().update_one(untouched, {"$set": was})
 
-    started = await _go_on(edition, book, user, "Resuming", reset)
+    async def take_it_back() -> None:
+        untouched = {"_id": page.id, "status": "pending", "attempts": 0}
+        await EditionPage.get_motor_collection().update_one(untouched, {"$set": was})
+
+    started = await _go_on(edition, book, user, "Resuming", reset, take_it_back)
     if started.already_running:
         raise HTTPException(status_code=409, detail=_STILL_GENERATING)
     return _started_view(started, site_owner=access.is_site_owner(user))
