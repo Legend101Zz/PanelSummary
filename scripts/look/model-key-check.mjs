@@ -55,6 +55,7 @@ const W = {
   only: "Saved in this browser only. On a new phone or computer, add it again. Signing out removes it.",
   saved: "A key is saved in this browser.",
   removed: "The key is gone from this browser.",
+  left: "Own keys are switched off right now. Your key is still in this browser.",
   notRemoved: "The key could not be removed. Try again. To be sure, delete the key at MiniMax.",
 };
 
@@ -71,7 +72,7 @@ const HELLO = [200, { type: "message", role: "assistant", content: [{ type: "tex
 const refusal = (status, type) => [status, { type: "error", error: { type, message: "no" } }];
 
 export const CASES = [
-  "off", "free", "empty", "typed", "shown", "testing", "works", "wrong", "no-credit", "limit", "no-answer", "no-storage", "not-sent", "not-saved", "saved", "another", "removed", "not-removed", "owner",
+  "off", "free", "empty", "typed", "shown", "testing", "works", "wrong", "no-credit", "limit", "no-answer", "no-storage", "not-sent", "not-saved", "saved", "another", "removed", "not-removed", "owner", "left", "left-closed",
   "password", "stranger", "signout", "delete", "tabs", "leave",
 ];
 
@@ -426,6 +427,35 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       const text = await s.text();
       s.said(/PanelSummary's key Nothing to set up\. My own key/.test(text) && !/free pages/i.test(text), `the site owner: PanelSummary's key and their own, no free pages (${JSON.stringify(text)})`);
       await s.own();
+    },
+
+    left: async (s) => {
+      // a key is saved, then the site switches own keys off
+      await withSaved(s);
+      s.world.me = { ...MEMBER, own_key: false };
+      await s.reload();
+      await s.says(W.left);
+      const text = await s.text();
+      s.said(/Free pages: 6 of 10 left/.test(text) && !text.includes("My own key") && (await s.chapter.locator("input, select").count()) === 0, `the free pages, that sentence and the button, and no field (${JSON.stringify(text)})`);
+      return { requests: 1 };
+    },
+    "left-closed": async (s) => {
+      // making is closed: without the key there is no chapter at all
+      s.world.me = { ...MEMBER, own_key: false, can_make: false, making: "owner" };
+      await s.reload();
+      s.said((await s.chapter.count()) === 0, "with no key there is no chapter");
+      s.world.me = MEMBER;
+      await s.reload();
+      await withSaved(s);
+      s.world.me = { ...MEMBER, own_key: false, can_make: false, making: "owner" };
+      await s.reload();
+      await s.says(W.left);
+      s.said((await s.stored())?.length === 1, "the key is still there");
+      await s.press("Remove key from this browser");
+      await s.says(W.removed);
+      await s.focusOn(W.removed);
+      s.said((await s.stored())?.length === 0, "and then it is gone");
+      return { requests: 1 };
     },
 
     // ---- where a saved key goes

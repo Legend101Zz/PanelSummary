@@ -42,6 +42,7 @@ import {
   thinkingSent,
 } from "@/lib/words";
 import { AccountPanel } from "./AccountPanel";
+import { useKeyLeft } from "./KeyLeft";
 import { ModelPanel } from "./ModelPanel";
 import { PrivacyPanel } from "./PrivacyPanel";
 import { SettingsSkeleton } from "./SettingsSkeleton";
@@ -140,7 +141,9 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
 
   // the Drawing chapter is the maker's: nobody is offered it while we do not know who this is
   const canMake = me.status === "ready" && me.canMake;
-  const chapters = shownChapters(features, BUILT, { user, canMake, ownKey: mayUseOwnKey(me) });
+  const ownKey = mayUseOwnKey(me);
+  const keyLeft = useKeyLeft(user && !ownKey ? user.id : null);
+  const chapters = shownChapters(features, BUILT, { user, canMake, ownKey, keyLeft: keyLeft !== null });
   // the server's own facts, costs included, are the owner role's; for anyone else the Drawing chapter is the plan-review choice alone
   const serverFacts = showsServerFacts({ user, canMake });
 
@@ -180,7 +183,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
     ),
     privacy: user ? <PrivacyPanel key={user.id} user={user} refresh={me.refresh} /> : null,
     account: <AccountPanel me={me} />,
-    model: <ModelPanel />,
+    model: <ModelPanel keyLeft={keyLeft} />,
     drawing: (
       <>
         <Switch
@@ -301,7 +304,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
     if (waiting || window.scrollY > 0) return;
     const id = window.location.hash.slice(1);
     if ((BUILT as readonly string[]).includes(id)) document.getElementById(id)?.scrollIntoView();
-  }, [waiting]);
+  }, [waiting, keyLeft]);
   if (waiting) return <SettingsSkeleton />;
 
   return (

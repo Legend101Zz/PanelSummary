@@ -8,6 +8,7 @@ import { MeContext } from "@/lib/me";
 import { emptyPage, stage } from "@/lib/testing/stage";
 import { Button, Notice } from "@/components/ui";
 import { KeyOfPair, OwnKeyForm } from "./OwnKeyForm";
+import { RemoveKey } from "./RemoveKey";
 
 // The key of one pair, on a stage, with the real test of a key: this file is the provider, and nothing may reach the network.
 const KEY = "mmfake-Q7xK2vN9bT4mW8zR1cY6hD3pL5gJ0sF7uE2aZ9kXw3";
@@ -108,7 +109,9 @@ async function open(person = ME) {
   const field = { value: "" };
   const s = stage(KeyOfPair, { person, pair: "minimax-flash" }, [[MeContext, { refresh: async () => void site.refresh++ }]], (el) => (el.type === "input" ? field : null));
   await s.settle();
-  const button = (label: string) => s.all(Button).find((b) => words(b) === label);
+  // the removal is a part of its own: what it draws now stands on a stage of its own
+  const removal = () => stage(RemoveKey, s.props(RemoveKey)!);
+  const button = (label: string) => [...s.all(Button), ...removal().all(Button)].find((b) => words(b) === label);
   const press = (label: string) => {
     const b = button(label);
     if (!b) throw new Error(`no button "${label}"`);
@@ -129,10 +132,10 @@ async function open(person = ME) {
     },
     /** The box with the answer: its role (its own, or that of the live region it stands in) and its words. */
     box: () => {
-      const box = s.all(Notice)[0];
+      const box = [...s.all(Notice), ...removal().all(Notice)][0];
       return box ? { alert: box.props.role === "alert", tone: box.props.tone, says: words(box) } : null;
     },
-    says: () => words(s.tree()),
+    says: () => words(s.tree()) + words(removal().tree()),
   };
 }
 type Panel = Awaited<ReturnType<typeof open>>;

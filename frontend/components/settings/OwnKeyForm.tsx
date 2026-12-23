@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { forgetKeys, onKeyGoing } from "@/lib/forgetKey";
+import { onKeyGoing } from "@/lib/forgetKey";
 import { stillHere, useMe } from "@/lib/me";
 import { keyState, markTested, readKey, removeKeys, saveKey } from "@/lib/ownKey/keyStore";
 import { PAIRS, type PairId } from "@/lib/ownKey/pairs";
 import { testKey } from "@/lib/ownKey/testKey";
 import { ownKeyWords, type KeySaid } from "@/lib/words";
 import { useTakesFocus } from "@/components/book/FreePages";
-import { BinIcon, BoltIcon, Button, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CoinsIcon, EyeIcon, LockIcon, Notice, ProblemIcon, cx } from "@/components/ui";
+import { BoltIcon, Button, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CoinsIcon, EyeIcon, LockIcon, Notice, ProblemIcon, cx } from "@/components/ui";
+import { RemoveKey, takeKeyOut, type Removal } from "./RemoveKey";
 import settings from "./settings.module.css";
 import styles from "./OwnKeyForm.module.css";
 
@@ -65,7 +66,7 @@ interface View {
   typed: boolean;
   shown: boolean;
   said: KeySaid | null;
-  removal: "running" | "gone" | "failed" | null;
+  removal: Removal;
 }
 const START: View = { looked: false, saved: null, tested: false, another: false, typed: false, shown: false, said: null, removal: null };
 
@@ -173,22 +174,17 @@ export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
   async function remove() {
     if (view.removal === "running") return;
     change({ removal: "running", said: null });
-    const gone = await forgetKeys().then(
-      () => true,
-      () => keyState(person, pair).then((s) => !s.saved, () => null), // it may be done, and only told too late
-    );
-    const here = await stillHere(person);
+    const { gone, here } = await takeKeyOut(person, pair);
     if (!onPage.current) return;
-    if (here === "no") await notHere();
+    if (!here) await notHere();
     else change(gone ? { removal: "gone" } : { removal: "failed", saved: gone === null ? null : true });
   }
 
   const hint = view.said ? null : hasField ? (view.typed ? w.untested : w.empty) : view.tested ? null : w.untested;
   const [title, next] = view.said ? w.said[view.said] : ["", ""];
   const alert = view.said !== null && LOOK[view.said].tone === "needs";
-  // the field and its button go when the key is saved, and the button when the key is removed: the words that say so take the focus they had
+  // the field and its button go when the key is saved: the words that say so take the focus they had
   const box = useTakesFocus(view.said === "works");
-  const goneLine = useTakesFocus<HTMLParagraphElement>(view.removal === "gone");
   const answer = view.said ? (
     <Notice boxRef={box} tone={LOOK[view.said].tone} icon={LOOK[view.said].icon} role={alert ? "alert" : undefined} className={styles.box}>
       <b>{title}</b>
@@ -281,22 +277,7 @@ export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
         <p>
           <b>{w.lives.only}</b> {w.lives.again}
         </p>
-        {view.removal === "gone" ? (
-          <p ref={goneLine} tabIndex={-1} role="status" className={styles.savedLine}>
-            <CheckIcon size={20} strokeWidth={2.6} />
-            {w.lives.removed}
-          </p>
-        ) : null}
-        {view.removal === "failed" ? (
-          <Notice tone="needs" role="alert" className={styles.box}>
-            <b>{w.lives.notRemoved[0]}</b> {w.lives.notRemoved[1]}
-          </Notice>
-        ) : null}
-        {view.looked && (view.saved !== false || view.removal === "running") ? (
-          <Button variant="quiet" className={styles.remove} iconStart={<BinIcon size={20} />} disabled={view.removal === "running"} onClick={() => void remove()}>
-            {w.lives.remove}
-          </Button>
-        ) : null}
+        <RemoveKey provider={PAIRS[pair].provider} offer={view.looked && view.saved !== false} removal={view.removal} onRemove={() => void remove()} />
       </section>
     </>
   );

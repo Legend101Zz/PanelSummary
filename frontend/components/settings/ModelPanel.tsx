@@ -5,18 +5,29 @@ import type { FreeState } from "@/lib/api";
 import { isMember, mayUseOwnKey, useMe } from "@/lib/me";
 import { drawWith, setDrawWith, type DrawWith } from "@/lib/prefs";
 import { DRAW_WITH, MODEL_KEY, WHO_DRAWS } from "@/lib/words";
+import type { PairId } from "@/lib/ownKey/pairs";
 import { useFree } from "@/components/book/useFree";
 import { ChoiceCard, KeyIcon, TickMeter, TicketIcon } from "@/components/ui";
+import { KeyLeft } from "./KeyLeft";
 import { OwnKeyForm } from "./OwnKeyForm";
 import styles from "./ModelPanel.module.css";
 
-/** Settings, "Model and key" (a person who can make manga): the free pages as the server counts them now, whose key draws, and a key of their own. */
-export function ModelPanel() {
+/**
+ * Settings, "Model and key" (a person who can make manga): the free pages as the server counts them now, whose key draws, and a key of their own.
+ * `keyLeft` (useKeyLeft): the person may not use a key of their own now, and still has one in this browser. That can be all there is to say.
+ */
+export function ModelPanel({ keyLeft = null }: { keyLeft?: PairId | null }) {
   const me = useMe();
-  const member = isMember(me);
+  const member = isMember(me) && me.canMake;
+  const own = mayUseOwnKey(me);
   const { state } = useFree(member, false);
-  // the choice is read again when another account is here: signing out has set it back
-  return <ModelPanelView key={me.user?.id} state={state} member={member} person={mayUseOwnKey(me) ? (me.user?.id ?? null) : null} />;
+  return (
+    <>
+      {/* the choice in it is read again when another account is here: signing out has set it back */}
+      {member || own ? <ModelPanelView key={me.user?.id} state={state} member={member} person={own ? (me.user?.id ?? null) : null} /> : null}
+      {keyLeft && !own && me.user ? <KeyLeft key={`left ${me.user.id}`} person={me.user.id} pair={keyLeft} /> : null}
+    </>
+  );
 }
 
 /**

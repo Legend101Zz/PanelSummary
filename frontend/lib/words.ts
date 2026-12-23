@@ -1161,6 +1161,9 @@ export const WHO_DRAWS = {
 /** What a test of the key came to, and the times when there is no answer: while it runs, in a browser that keeps nothing, and when our own server does not say who is signed in ("not-sent": before the test, "not-saved": after it). */
 export type KeySaid = "testing" | "works" | "wrong" | "no-credit" | "limit" | "unreachable" | "no-storage" | "not-sent" | "not-saved";
 
+/** Settings, for a person who may not use a key of their own now (own keys are off, or making is closed) and still has one in this browser. */
+export const OWN_KEYS_OFF = "Own keys are switched off right now. Your key is still in this browser.";
+
 export const ownKeyWords = (provider: string) =>
   ({
     model: "Model",
