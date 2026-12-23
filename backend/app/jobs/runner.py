@@ -26,13 +26,14 @@ from pymongo.errors import PyMongoError
 
 from app.db import init_db
 from app.deletion import sweep_leftovers
-from app.documents import Edition, GenerationJob, JobEvent, LibraryBook, RunnerHeartbeat, utcnow
+from app.documents import MEMBER_LANES, Edition, GenerationJob, JobEvent, LibraryBook, RunnerHeartbeat, utcnow
 from app.feed import fill_the_feed, make_sure_of_the_feed
 from app.lanes import SLOTS, claimable, lane_filter
 from app.settings import get_settings
 
 if TYPE_CHECKING:
     from app.jobs.free_run import FreeRun
+    from app.jobs.own_key_run import OwnKeyRun
 
 logger = logging.getLogger("panelsummary.runner")
 
@@ -54,13 +55,10 @@ class BookGone(Exception):
     """The book or the edition of the job was deleted. The job ends quietly: nothing is written for it."""
 
 
-class NotOpenYet(Exception):
-    """The job is of a kind that cannot run yet. ``str(error)`` is what its person reads."""
-
-
 class ProviderStop(Exception):
-    """The model provider refused the work (limit, auth, or unavailable after retries), or a free run has used up its
-    pages or the day's budget (``free_run.FREE_STOPS``).
+    """The model provider refused the work (limit, auth, or unavailable after retries), a free run has used up its pages
+    or the day's budget (``free_run.FREE_STOPS``), or a run on a person's own key cannot go on without them
+    (``own_key_run.OWN_KEY_STOPS``).
 
     The job stops at once and sends nothing more. ``str(error)`` is the visible reason.
     """
@@ -83,6 +81,12 @@ class JobContext:
         self.said_waiting = False
         self.full_since: float | None = None  # since when the worker has had no place for any call of this job
         self.free: FreeRun | None = None  # set when a free run begins: its page count and its share of the day
+        self.own: OwnKeyRun | None = None  # set when a run on a person's own key begins: the way to their tab
+
+    @property
+    def for_a_member(self) -> bool:
+        """Whether a member may read what the run writes."""
+        return self.job.lane in MEMBER_LANES
 
     async def event(self, stage: str, message: str, *, done: int | None = None, total: int | None = None) -> None:
         update: dict = {"stage": stage, "message": message}
@@ -285,7 +289,7 @@ async def _execute(job: GenerationJob) -> None:
         outcome = (status, message, None)
     except BookGone:
         outcome = ("cancelled", "The book was deleted.", None)
-        if await settle_run(job) and job.lane == "free":
+        if await settle_run(job) and job.lane in MEMBER_LANES:
             await put_back_drawing_pages(job.edition_id)  # its edition may be kept
     except JobCancelled:
         if ctx.lost and await GenerationJob.get_motor_collection().count_documents({"_id": job.id}, limit=1):
@@ -295,19 +299,16 @@ async def _execute(job: GenerationJob) -> None:
             if job.kind == "generate":
                 await mark_cancelled(job)
     except ProviderStop as refused:
-        # Not a crash: the provider said no, or a free run is out of pages or money. The reason is the message; resume
-        # continues later.
+        # Not a crash: the provider said no, a free run is out of pages or money, or a person's own key cannot be reached.
+        # The reason is the message; resume continues later.
         logger.warning("job %s stopped (%s)", job.id, refused.code)
-        message = str(refused) if job.lane == "free" else "Stopped: the model provider refused the request"
+        message = str(refused) if job.lane in MEMBER_LANES else "Stopped: the model provider refused the request"
         outcome = ("failed", message, str(refused))
         if job.kind == "generate":
             await mark_failed(job, str(refused), refused.detail | {"code": refused.code})
-    except NotOpenYet as error:
-        outcome = ("failed", "Failed", str(error))
-        await mark_failed(job, str(error))
     except Exception as error:  # noqa: BLE001 — a job failure must be recorded, not lost
         detail = f"{error.__class__.__name__}: {error}"[:2000]
-        if job.kind == "generate" and job.lane == "free":  # its person reads one sentence, the log has the rest
+        if job.kind == "generate" and job.lane in MEMBER_LANES:  # its person reads one sentence, the log has the rest
             # the text of an error that is not ours or the database's can hold a part of the book
             text = f": {error}" if isinstance(error, (RuntimeError, PyMongoError)) else ""
             where = "".join(traceback.format_tb(error.__traceback__))

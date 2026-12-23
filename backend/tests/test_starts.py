@@ -833,7 +833,7 @@ def test_the_lane_of_the_body_must_be_the_persons(monkeypatch, tmp_path):
         from app.main import app
 
         owner, member = await make_user("owner"), await _writer()
-        for user, lane, status in ((owner, "free", 422), (member, "owner", 422), (member, "own_key", 422), (member, "free", 200)):
+        for user, lane, status in ((owner, "free", 422), (member, "owner", 422), (member, "own_key", 403), (member, "free", 200)):
             book = await _book(user)
             async with api_client(app, token=await sign_in(user)) as api:
                 answer = await api.post(f"/books/{book.id}/editions", json={"lane": lane})

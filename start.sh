@@ -17,6 +17,8 @@
 # and are never printed. When they are missing the stack still starts, without Google sign-in.
 # SIGNUP_MODE defaults to "open" here (SIGNUP_MODE=owner ./start.sh tries the owner-only fallback).
 # MAKING (who may make manga) is "owner" here, as in the backend; it goes to the API and the job runner.
+# OWN_KEY (who may draw with a model key of their own: "off", "owner" or "open") is "off" here, as in the backend, and
+# goes to the same two. The worker sends the calls of such a run to the API itself (RELAY_URL), on this machine.
 # The API runs on plain http here, so its session cookie is not Secure (COOKIE_SECURE=false), and its
 # docs page is on (API_DOCS=true). Open the app at http://localhost:3100: the cookie belongs to "localhost".
 #
@@ -145,6 +147,7 @@ elif ! port_busy "$WORKER_PORT"; then
   start_service worker "agent-worker/src/index.ts" env -i PATH="$PATH" HOME="$HOME" \
     MINIMAX_API_KEY="$MINIMAX_KEY" AGENT_WORKER_TOKEN="$AGENT_WORKER_TOKEN" \
     AGENT_WORKER_PORT="$WORKER_PORT" AGENT_WORKER_HOST=127.0.0.1 AGENT_MAX_CONCURRENCY="${AGENT_MAX_CONCURRENCY:-4}" \
+    RELAY_URL="http://127.0.0.1:$API_PORT/internal/relay" \
     "$ROOT/apps/agent-worker/node_modules/.bin/tsx" "$ROOT/apps/agent-worker/src/index.ts"
 fi
 wait_url "http://127.0.0.1:$WORKER_PORT/readyz" 60 || fail "Agent worker not ready (see .dev/logs/worker.log)"
@@ -162,9 +165,12 @@ keychain_value() { command -v security >/dev/null && security find-generic-passw
 SIGNUP_MODE="${SIGNUP_MODE:-open}"
 # Who may make manga: "owner" (only the site owner) unless MAKING=open ./start.sh asks for every signed-in person.
 MAKING="${MAKING:-owner}"
+# Who may draw with a model key of their own: nobody unless OWN_KEY=owner or OWN_KEY=open ./start.sh asks for it.
+OWN_KEY="${OWN_KEY:-off}"
 
 BACKEND_ENV=(MONGODB_URL="$MONGO_URL" DB_NAME="$DB_NAME" AGENT_WORKER_URL="http://127.0.0.1:$WORKER_PORT"
-  AGENT_WORKER_TOKEN="$AGENT_WORKER_TOKEN" CORS_ORIGINS="http://localhost:$WEB_PORT,http://127.0.0.1:$WEB_PORT" MAKING="$MAKING")
+  AGENT_WORKER_TOKEN="$AGENT_WORKER_TOKEN" CORS_ORIGINS="http://localhost:$WEB_PORT,http://127.0.0.1:$WEB_PORT" MAKING="$MAKING"
+  OWN_KEY="$OWN_KEY")
 # Only the API gets the sign-in settings (not the runner, the worker or the web). The plain ones go on the
 # command line; the Google values go through the API's environment inside a subshell, so they are never
 # in a process's argument list.

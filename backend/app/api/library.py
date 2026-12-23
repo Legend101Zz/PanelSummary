@@ -34,7 +34,8 @@ from app.pdf_pages import (
     unnamed_disk_faults,
 )
 from app.pdf_process import PAGE_LIMIT_S, PdfProcessDied, PdfTooHeavy, in_pdf_process
-from app.preflight import build_preflight, most_pages
+from app.pairs import PAIRS
+from app.preflight import OWN_KEY_MB_PER_PAGE, OWN_KEY_MB_TO_READ, build_preflight, most_pages
 from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, as_utc, utcnow
 from app.jobs.parse import end_reading
 from app.scope import ScopeError, page_words, resolve_scope
@@ -315,7 +316,7 @@ async def preflight(
         raise HTTPException(status_code=409, detail="The book is not parsed yet, so it cannot be measured")
     if section_ids is None and page_from is None and page_to is None:
         estimate = build_preflight(str(book.id), book.page_count, book.word_count, book.section_count, get_settings())
-        return estimate | {"free": await _free_start(book, user, estimate)}
+        return estimate | {"free": await _free_start(book, user, estimate), "own_key": _own_key_start(book, user, estimate)}
     source = await BookSource.find_one(BookSource.book_id == str(book.id))
     if source is None:
         raise HTTPException(status_code=409, detail="The book has no parsed text, so it cannot be measured")
@@ -327,7 +328,7 @@ async def preflight(
     estimate = build_preflight(
         str(book.id), resolved.pdf_pages, resolved.words, len(resolved.sections), get_settings(), scope=resolved.scope
     )
-    return estimate | {"free": await _free_start(book, user, estimate)}
+    return estimate | {"free": await _free_start(book, user, estimate), "own_key": _own_key_start(book, user, estimate)}
 
 
 async def _free_start(book: LibraryBook, user: Optional[User], estimate: dict) -> Optional[dict]:
@@ -344,6 +345,22 @@ async def _free_start(book: LibraryBook, user: Optional[User], estimate: dict) -
         "code": no.code if no else None,
         "message": no.message if no else None,
         "resets_at": no.resets_at.isoformat() if no and no.resets_at else None,
+    }
+
+
+def _own_key_start(book: LibraryBook, user: Optional[User], estimate: dict) -> Optional[dict]:
+    """What drawing this text with a key of their own would cost a person, and how much of their connection it takes. None
+    for who cannot do that with this book."""
+    if not access.can_use_own_key(user) or not access.can_start_run(book, user):
+        return None
+    pair = next(iter(PAIRS.values()))  # the one there is. The measured runs were drawn with its model, at its prices
+    cost, pages = estimate["estimated_cost_usd"], estimate["estimated_manga_pages"]
+    return {
+        "pair": pair.id,
+        "label": pair.label,
+        "low_usd": cost["low"],
+        "high_usd": cost["high"],
+        "data_mb": OWN_KEY_MB_TO_READ + OWN_KEY_MB_PER_PAGE * pages["high"],
     }
 
 

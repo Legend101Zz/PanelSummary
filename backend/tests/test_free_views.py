@@ -380,14 +380,14 @@ def test_a_crash_while_drawing_names_its_stage_and_a_run_that_did_not_fail_names
     async def scenario(who, worker, book_id, user):
         from app.jobs import generate
 
-        real, said = generate._store_free_page, OUR_FAULT if drawn else OUR_FAULT_NO_PAGES
+        real, said = generate._store_page_once, OUR_FAULT if drawn else OUR_FAULT_NO_PAGES
 
         async def broken(page):
             if page.page_number > drawn:
                 raise KeyError("render")
             return await real(page)
 
-        monkeypatch.setattr(generate, "_store_free_page", broken)
+        monkeypatch.setattr(generate, "_store_page_once", broken)
         edition_id = await _press(who.writer, book_id)
         assert (await _get(who.writer, f"/editions/{edition_id}"))["failed_stage"] is None
         await _work()

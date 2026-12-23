@@ -151,6 +151,8 @@ def page_budget(words: float, sections: int, core_claims: int = 0) -> tuple[int,
     return minimum, maximum
 
 
+OWN_KEY_PLAN_MARGIN = 1.5
+
 # The goal rounds a half up and Python to the even number: with this thousandth every half goes up here too.
 _AS_THE_GOAL_ROUNDS = 0.001
 
@@ -172,6 +174,21 @@ def free_plan_pages(words: int, sections: int, left: int, *, core_claims: int = 
         return {"max": most}
     minimum, _ = page_budget(words + _AS_THE_GOAL_ROUNDS, sections)
     return {"min": max(1, min(minimum, most - 2)), "max": most, "target": most}
+
+
+def own_key_most_pages(words: int, sections: int) -> int:
+    """The most pages that a plan of such a text may have when it is drawn with a person's own key. The goal gives a page
+    to every three core claims, and in such a run the claims come from a stranger's browser. In 71 real understandings
+    they made the budget of the text up to 1.36 times as large."""
+    return math.ceil(OWN_KEY_PLAN_MARGIN * page_budget(words + _AS_THE_GOAL_ROUNDS, sections)[1])
+
+
+def own_key_plan_pages(words: int, sections: int, *, core_claims: int) -> dict[str, int] | None:
+    """What the plan goal is told of its page budget in such a run. None: nothing, it uses its own, as for the site owner."""
+    most = own_key_most_pages(words, sections)
+    if page_budget(words + _AS_THE_GOAL_ROUNDS, sections, core_claims)[1] <= most:
+        return None
+    return {"min": page_budget(words + _AS_THE_GOAL_ROUNDS, sections)[0], "max": most, "target": most}
 
 
 def check_limits(
@@ -252,6 +269,12 @@ def draw_cost_range(pages: int) -> dict[str, float]:
         "high": round(DRAW_COST_PER_PAGE_HIGH * pages, 2),
     }
 
+
+# What a run on a person's own key takes of their connection. Each request comes down to their tab and goes up to the
+# provider, with every picture of the page before it (400 KB each). Worked out from the turns of 1,286 real pages: 4.3 MB
+# a page (3.2 to 5.9 from one manga to another), and 11 MB for the reading and the plan. Rounded outward.
+OWN_KEY_MB_PER_PAGE = 5
+OWN_KEY_MB_TO_READ = 12
 
 BASIS_SHORT = "Estimate at MiniMax-M3 rates, not a bill."
 

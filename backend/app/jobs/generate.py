@@ -27,6 +27,7 @@ from pymongo.errors import PyMongoError
 from app.continuation import store_understanding
 from app.documents import (
     ACTIVE_EDITION_STATUSES,
+    MEMBER_LANES,
     BookSource,
     BookUnderstanding,
     Totals,
@@ -40,10 +41,11 @@ from app.documents import (
 from app.feed import enter_feed
 from app.free_pages import not_now
 from app.jobs.free_run import FreeRun, Ticket, Tickets, settle_run
-from app.jobs.runner import BookGone, JobCancelled, JobContext, NotOpenYet, ProviderStop, taken_by_another
+from app.jobs.own_key_run import OWN_KEY_STOPS, PAGES_AT_ONCE, UNUSABLE, OwnKeyRun
+from app.jobs.runner import BookGone, JobCancelled, JobContext, ProviderStop, taken_by_another
 from app.scope import resolve_scope, scope_of
 from app.settings import get_settings
-from app.worker_client import WorkerBusy, WorkerNotSent, WorkerOutcome, WorkerUnavailable, cancel_run, run_goal
+from app.worker_client import NoRelayRuns, WorkerBusy, WorkerNotSent, WorkerOutcome, WorkerUnavailable, cancel_run, run_goal
 
 logger = logging.getLogger("panelsummary.generate")
 
@@ -62,6 +64,7 @@ _STAGES = {"BOOK_UNDERSTANDING": "understanding", "ADAPTATION_PLAN": "plan", "MA
 # LIMIT and AUTH stop the job at once; UNAVAILABLE stops it when the normal retries are used up.
 PROVIDER_STOP_NOW = {"PROVIDER_LIMIT", "PROVIDER_AUTH"}
 PROVIDER_CODES = PROVIDER_STOP_NOW | {"PROVIDER_UNAVAILABLE"}
+_NEW_ID_AFTER = PROVIDER_CODES | set(OWN_KEY_STOPS) | {UNUSABLE}
 
 
 def provider_code(outcome: WorkerOutcome) -> str | None:
@@ -71,23 +74,23 @@ def provider_code(outcome: WorkerOutcome) -> str | None:
 
 # The failures whose text is about the model's work on the book. Any other text may be the provider's own, that of a
 # time-out too: it can be the last error before the time was up.
-_ABOUT_THE_WORK = {"NO_SUBMISSION", "LIMIT"}
+_ABOUT_THE_WORK = {"NO_SUBMISSION", "LIMIT", UNUSABLE}
 _TOO_LONG = "The model took too long to answer."
-_FREE_STEPS = {"understanding": "Reading the book", "plan": "Choosing what goes on each page"}
+_STEPS_FOR_A_MEMBER = {"understanding": "Reading the book", "plan": "Choosing what goes on each page"}
 
 
 def failure_text(ctx: JobContext, error: Optional[dict[str, Any]]) -> str:
     """Why an attempt failed, for the events and the errors that its person reads. The provider's words can be about our
     account with it, so a member never gets them: they are in the receipts."""
     error = error or {}
-    if ctx.free is not None and error.get("code") not in _ABOUT_THE_WORK:
+    if ctx.for_a_member and error.get("code") not in _ABOUT_THE_WORK:
         return _TOO_LONG if error.get("code") == "TIMEOUT" else "Something went wrong on our side."
     return error.get("message", "failed")
 
 
 def provider_stop_message(ctx: JobContext, outcome: WorkerOutcome) -> str:
     """The visible reason, in plain words. It carries the provider's own text and no key; for a free run neither."""
-    if ctx.free is not None:
+    if ctx.for_a_member:
         return not_now(False)  # whether a page is drawn by the end is known at the end
     error = outcome.error or {}
     code = error.get("code")
@@ -111,11 +114,43 @@ def provider_stop_detail(outcome: WorkerOutcome, **where: Any) -> dict[str, Any]
     }
 
 
+def _refused(ctx: JobContext, outcome: WorkerOutcome, *, last: bool, **where: Any) -> Optional[ProviderStop]:
+    """The stop that this answer makes of the run. None: it makes none, and the try counts. ``last``: no try is left."""
+    if ctx.own is not None:
+        code = (outcome.error or {}).get("code")
+        return ctx.own.stop(code, **where) if outcome.state == "FAILED" and code in OWN_KEY_STOPS else None
+    code = provider_code(outcome)
+    if code in PROVIDER_STOP_NOW or (code == "PROVIDER_UNAVAILABLE" and last):
+        return ProviderStop(code, provider_stop_message(ctx, outcome), provider_stop_detail(outcome, **where))
+    return None
+
+
+async def _the_end_of(ctx: JobContext, stop: ProviderStop) -> ProviderStop:
+    """The stop as the run ends with it: with what a member reads now that all calls are back.
+
+    Raises ``JobCancelled`` when the person of an own key has stopped the run, or is gone: that closes the tab or the
+    relay too, and then the calls end as if somebody had only gone away."""
+    if ctx.own is not None:
+        await _look(ctx)
+        return ctx.own.stop(stop.code, stop.detail["stage"], stop.detail["page"], drawn=await any_page_drawn(ctx.job.edition_id))
+    if ctx.free is not None and stop.code in PROVIDER_CODES:
+        return ProviderStop(stop.code, not_now(await any_page_drawn(ctx.job.edition_id)), stop.detail)
+    return stop
+
+
 def used_up(receipts: list[dict[str, Any]]) -> int:
-    """How many earlier calls make a new run id necessary: those that the provider refused, and those that worked. The
-    worker keeps a run that worked for a while and answers with it when its id comes again: a page that is drawn again
-    would get the picture it had. An answer that never reached us has no receipt: that one is taken gladly."""
-    return sum(1 for r in receipts if r.get("state") == "SUCCEEDED" or (r.get("error") or {}).get("code") in PROVIDER_CODES)
+    """How many earlier calls make a new run id necessary: those that were refused, and those that worked. The worker
+    keeps a run that worked for a while and answers with it when its id comes again: a page that is drawn again would get
+    the picture it had, and an answer that we turned down would come back. An answer that never reached us has no
+    receipt: that one is taken gladly."""
+    return sum(1 for r in receipts if r.get("state") == "SUCCEEDED" or (r.get("error") or {}).get("code") in _NEW_ID_AFTER)
+
+
+def _run_id(ctx: JobContext, edition: Edition, what: str, before: int) -> str:
+    """The name of a call at the worker (``used_up``). Those on a person's own key have names of their own: an answer that
+    the worker keeps from the site's key is not one from theirs, nor the other way round."""
+    pair = f"{ctx.own.pair.id}-" if ctx.own is not None else ""
+    return f"{edition.id}-{pair}{what}" + (f"-r{before}" if before else "")
 
 
 def _hash(value: Any) -> str:
@@ -151,6 +186,15 @@ def receipt_from(goal_type: str, run_id: str, outcome: WorkerOutcome) -> dict[st
     }
 
 
+async def _count_call(ctx: JobContext, edition: Edition, goal_type: str, run_id: str, outcome: WorkerOutcome) -> dict[str, Any]:
+    """The receipt of a call, with the lane it was made in, after its cost is counted where it belongs."""
+    receipt = receipt_from(goal_type, run_id, outcome) | {"lane": ctx.job.lane}
+    if ctx.free is not None:
+        await ctx.free.after_call(receipt)
+    await _add_totals(str(edition.id), receipt)
+    return receipt
+
+
 async def _add_totals(edition_id: str, receipt: dict[str, Any]) -> None:
     tokens = receipt.get("tokens") or {}
     inc = {
@@ -163,6 +207,8 @@ async def _add_totals(edition_id: str, receipt: dict[str, Any]) -> None:
         "totals.cost_usd": float(receipt.get("cost_usd") or 0.0),
         "totals.model_ms": int(receipt.get("latency_ms") or 0),
     }
+    if receipt.get("lane") == "own_key":
+        inc |= {"own_key_calls": int(receipt.get("turns") or 0), "own_key_cost_usd": inc["totals.cost_usd"]}
     await Edition.get_motor_collection().update_one({"_id": _oid(edition_id)}, {"$inc": inc, "$set": {"updated_at": utcnow()}})
 
 
@@ -188,10 +234,10 @@ async def _save_page(page: EditionPage) -> None:
         raise BookGone()
 
 
-async def _store_free_page(page: EditionPage) -> bool:
-    """``_save_page`` for a free run. False when the page is accepted already: a runner that lost the job can get its
+async def _store_page_once(page: EditionPage) -> bool:
+    """``_save_page`` for a member's run. False when the page is accepted already: a runner that lost the job can get its
     answer after the next one drew the page. Then nothing is written: the page was counted, and the one that stores an
-    accepted page counts it, so it counts once."""
+    accepted page of a free run counts it, so it counts once."""
     pages = EditionPage.get_motor_collection()
     not_yet = {"_id": page.id, "status": {"$ne": "accepted"}}
     if (await pages.update_one(not_yet, {"$set": page.model_dump(exclude={"id", "revision_id"})})).matched_count:
@@ -242,12 +288,24 @@ async def _may_send(ctx: JobContext, stage: str, page: Optional[int]) -> None:
             if await _look(ctx):
                 if ctx.free is not None:
                     await ctx.free.before_call(stage, page)
+                if ctx.own is not None:
+                    await ctx.own.before_call(stage, page)
                 ctx.check_cancel()
                 return
         except _DATABASE_AWAY as error:
             logger.warning("job %s could not read its budget: %s", ctx.job.id, type(error).__name__)
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(ctx.cancelled.wait(), timeout=BUSY_LOOK_SECONDS)
+
+
+def _way_to_the_key(ctx: JobContext) -> dict[str, dict[str, str]]:
+    """What ``run_goal`` is told beside the goal: nothing for a call on the site's key, a fresh ticket for one on a
+    person's own. A job of that lane that cannot have one ends here."""
+    if ctx.job.lane != "own_key":
+        return {}
+    if ctx.own is None:
+        raise RuntimeError("a run on a person's own key was not set up")
+    return {"relay": ctx.own.relay()}
 
 
 async def _wait_for_a_place(ctx: JobContext) -> None:
@@ -277,7 +335,7 @@ async def _call(
 ) -> WorkerOutcome:
     """Call the worker. A full worker is waited for and uses no retry; a worker that is unavailable is retried. This is
     the only place that sends a paid call. Before each try it looks for Stop, and a free run for its pages and the day's
-    budget; a free run is also told of each try that got no answer.
+    budget; a free run is also told of each try that got no answer. A run on a person's own key gets its answers checked.
 
     A ``JobCancelled``, ``WorkerUnavailable``, ``ProviderStop`` or ``_NoMoreCalls`` that leaves here says in ``sent``
     whether a try may have reached the model, and so may have been paid for."""
@@ -293,12 +351,16 @@ async def _call(
         if ctx.free is not None:
             await ctx.event(stage, await ctx.free.no_answer(page))
 
+    def answer(call: asyncio.Task[WorkerOutcome]) -> WorkerOutcome:
+        return call.result() if ctx.own is None else ctx.own.checked(goal_type, call.result())
+
     try:
         while True:
             await _may_send(ctx, stage, page)
             if halted():
                 raise _NoMoreCalls()
-            call = asyncio.create_task(run_goal(goal_type, run_id, payload, model=model, thinking=thinking, vision=vision))
+            key = _way_to_the_key(ctx)
+            call = asyncio.create_task(run_goal(goal_type, run_id, payload, model=model, thinking=thinking, vision=vision, **key))
             cancel_wait = asyncio.create_task(ctx.cancelled.wait())
             done, _ = await asyncio.wait({call, cancel_wait}, return_when=asyncio.FIRST_COMPLETED)
             if cancel_wait in done and call not in done:
@@ -307,7 +369,7 @@ async def _call(
                 # return it so the caller records the receipt before stopping.
                 finished, _ = await asyncio.wait({call}, timeout=CANCEL_TRACE_WAIT_SECONDS)
                 if call in finished and call.exception() is None:
-                    return call.result()
+                    return answer(call)
                 call.cancel()
                 if not (call in finished and isinstance(call.exception(), WorkerNotSent)):
                     await lost()
@@ -316,7 +378,10 @@ async def _call(
             if not isinstance(call.exception(), WorkerNotSent):
                 ctx.full_since = None  # it had a place
             try:
-                return call.result()
+                return answer(call)
+            except NoRelayRuns as error:
+                logger.error("a run on a person's own key was not sent: %s", error)
+                raise ctx.own.stop("OWN_KEY_CLOSED", stage, page) from None
             except WorkerBusy:
                 ctx.full_since = loop.time() if ctx.full_since is None else ctx.full_since
                 if loop.time() - ctx.full_since >= BUSY_WAIT_LIMIT_SECONDS:
@@ -435,7 +500,7 @@ async def _artifact_stage(
 ) -> EditionArtifact:
     existing = await EditionArtifact.find_one(EditionArtifact.edition_id == str(edition.id), EditionArtifact.kind == kind)
     if existing is not None:
-        await ctx.event(kind, f"Reusing the accepted {kind}" if ctx.free is None else f"{_FREE_STEPS[kind]}: done before")
+        await ctx.event(kind, f"{_STEPS_FOR_A_MEMBER[kind]}: done before" if ctx.for_a_member else f"Reusing the accepted {kind}")
         return existing
     last_error = "unknown error"
     previous = await Edition.get(_oid(str(edition.id)))
@@ -444,15 +509,12 @@ async def _artifact_stage(
     cut = f"-p{payload['pages']['max']}" if "pages" in payload else ""
     for attempt in range(1, 3):
         # a stage refused by the provider before is called again under a new run id (resume)
-        run_id = f"{edition.id}-{kind}-a{attempt}{cut}" + (f"-r{before}" if before else "")
-        step = f"MiniMax is working on the {kind}" if ctx.free is None else _FREE_STEPS[kind]
+        run_id = _run_id(ctx, edition, f"{kind}-a{attempt}{cut}", before)
+        step = _STEPS_FOR_A_MEMBER[kind] if ctx.for_a_member else f"MiniMax is working on the {kind}"
         await ctx.event(kind, f"{step} (attempt {attempt})")
         attempt_thinking = thinking if attempt == 1 else retry_thinking
         outcome = await _call(ctx, goal_type, run_id, payload, model=model, thinking=attempt_thinking)
-        receipt = receipt_from(goal_type, run_id, outcome)
-        if ctx.free is not None:
-            await ctx.free.after_call(receipt)
-        await _add_totals(str(edition.id), receipt)
+        receipt = await _count_call(ctx, edition, goal_type, run_id, outcome)
         if not (outcome.state == "SUCCEEDED" and outcome.result):
             await Edition.get_motor_collection().update_one(
                 {"_id": _oid(str(edition.id))}, {"$push": {"stage_failures": receipt | {"artifact": kind}}}
@@ -473,15 +535,13 @@ async def _artifact_stage(
         if outcome.state == "CANCELLED":
             raise JobCancelled()
         last_error = failure_text(ctx, outcome.error)
-        code = provider_code(outcome)
-        if code in PROVIDER_STOP_NOW or (code == "PROVIDER_UNAVAILABLE" and attempt == 2):
-            # No second attempt against a dead quota or a bad key.
-            reason = provider_stop_message(ctx, outcome)
-            await ctx.event(kind, reason)
-            raise ProviderStop(code, reason, provider_stop_detail(outcome, stage=kind))
-        tried = f"The {kind} attempt {attempt}" if ctx.free is None else f"{_FREE_STEPS[kind]}: attempt {attempt}"
+        refused = _refused(ctx, outcome, last=attempt == 2, stage=kind)
+        if refused is not None:  # no second attempt against a dead quota or a bad key
+            await ctx.event(kind, str(refused))
+            raise await _the_end_of(ctx, refused)
+        tried = f"{_STEPS_FOR_A_MEMBER[kind]}: attempt {attempt}" if ctx.for_a_member else f"The {kind} attempt {attempt}"
         await ctx.event(kind, f"{tried} failed: {last_error[:300]}")
-    raise RuntimeError(f"{kind} failed after 2 attempts: {last_error if ctx.free is None else (outcome.error or {}).get('code')}")
+    raise RuntimeError(f"{kind} failed after 2 attempts: {(outcome.error or {}).get('code') if ctx.for_a_member else last_error}")
 
 
 async def _record_policy(edition: Edition, settings: Any) -> dict[str, Any]:
@@ -512,8 +572,6 @@ async def _record_policy(edition: Edition, settings: Any) -> dict[str, Any]:
 async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     settings = get_settings()
     job = ctx.job
-    if job.lane == "own_key":  # it must never call with the site's key, and there is no other one yet (plan 3d)
-        raise NotOpenYet("This is not open yet.")
     edition = await Edition.get(job.edition_id)
     book = await LibraryBook.get(job.book_id)
     if edition is None or book is None:
@@ -528,6 +586,9 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     await _set_edition(edition, status="understanding", error=None)
     book_payload = _book_payload(book, source, edition.scope)
     ctx.free = await FreeRun.of(job, book_payload["units"])
+    ctx.own = await OwnKeyRun.of(job, edition, book_payload["units"], len(book_payload["sections"]))
+    if ctx.own is not None:  # one model draws all three stages, whatever the edition began with
+        policy = policy | ctx.own.pair.policy
     understanding_input: dict[str, Any] = {"book": book_payload}
     if edition.continues_edition_id:
         # Continue with the next section (D38): the understanding that the earlier part produced goes in as
@@ -558,6 +619,8 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     plan_input: dict[str, Any] = {"book": book_payload, "understanding": understanding}
     if ctx.free is not None:
         plan_input["pages"] = await ctx.free.plan_pages(understanding, len(book_payload["sections"]))
+    if ctx.own is not None and (pages := ctx.own.plan_pages(understanding)):
+        plan_input["pages"] = pages
     plan_artifact = await _artifact_stage(
         ctx,
         edition,
@@ -621,7 +684,8 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
     await collection.update_many({"edition_id": str(edition.id), "status": "failed"}, {"$set": {"status": "pending", "attempts": 0}})
 
     units_by_id = {unit["id"]: unit for unit in book_payload["units"]}
-    semaphore = asyncio.Semaphore(max(1, settings.page_concurrency))
+    at_once = max(1, settings.page_concurrency)
+    semaphore = asyncio.Semaphore(at_once if ctx.own is None else min(at_once, PAGES_AT_ONCE))
     progress = {"done": await EditionPage.find(EditionPage.edition_id == str(edition.id), EditionPage.status == "accepted").count()}
     await ctx.event("drawing", f"{progress['done']} of {len(planned_pages)} pages ready", done=progress["done"], total=len(planned_pages))
 
@@ -685,8 +749,8 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
 
         async def store() -> bool:
             """False when the page is drawn already, by a runner that has the job now. The owner's is written as it is."""
-            if ctx.free is not None:
-                return await _store_free_page(page)
+            if ctx.for_a_member:
+                return await _store_page_once(page)
             await _save_page(page)
             return True
 
@@ -706,7 +770,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                 return
             # A page that was refused or drawn before is called under a new run id (resume, redraw).
             before = used_up(page.receipts)
-            run_id = f"{edition.id}-page{number}-a{page.attempts}" + (f"-r{before}" if before else "")
+            run_id = _run_id(ctx, edition, f"page{number}-a{page.attempts}", before)
             try:
                 outcome = await _call(
                     ctx,
@@ -727,11 +791,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                 breaker["gave_up"] = breaker["gave_up"] or isinstance(stopped, WorkerUnavailable)
                 await _give_back(ctx, page, sent=getattr(stopped, "sent", False), limit=settings.page_attempts)
                 raise
-            receipt = receipt_from("MANGA_PAGE", run_id, outcome)
-            if ctx.free is not None:
-                await ctx.free.after_call(receipt)
-            await _add_totals(str(edition.id), receipt)
-            page.receipts.append(receipt)
+            page.receipts.append(await _count_call(ctx, edition, "MANGA_PAGE", run_id, outcome))
             if outcome.state == "SUCCEEDED" and outcome.result:
                 render = outcome.result["render"]
                 page.status = "accepted"
@@ -767,8 +827,8 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                 page.attempts = max(0, min(page.attempts, settings.page_attempts - 1))  # no answer about the page
                 await store()
                 raise JobCancelled()
-            code = provider_code(outcome)
-            if code in PROVIDER_STOP_NOW or (code == "PROVIDER_UNAVAILABLE" and page.attempts >= settings.page_attempts):
+            refused = _refused(ctx, outcome, last=page.attempts >= settings.page_attempts, stage="drawing", page=number)
+            if refused is not None:
                 # The provider refused, not the model: this is no model failure. The receipt is kept (D12),
                 # the page goes back to pending with its attempt given back, and the job stops.
                 page.status = "pending"
@@ -776,13 +836,12 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                 page.error = None
                 page.updated_at = utcnow()
                 await store()
-                reason = provider_stop_message(ctx, outcome)
                 if breaker["stop"] is None:
-                    breaker["stop"] = ProviderStop(code, reason, provider_stop_detail(outcome, stage="drawing", page=number))
-                    await ctx.event("drawing", f"Page {number}: {reason}")
+                    breaker["stop"] = refused
+                    await ctx.event("drawing", f"Page {number}: {refused}")
                 return
             page.error = outcome.error or {"message": "failed"}
-            if ctx.free is not None:
+            if ctx.for_a_member:
                 page.error = {"code": page.error.get("code"), "message": failure_text(ctx, page.error)}
             page.updated_at = utcnow()
             if not await store():
@@ -800,16 +859,13 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
             raise result
         if isinstance(result, BaseException):
             raise result
-    stop = breaker["stop"]
-    if stop is not None and ctx.free is not None and stop.code in PROVIDER_CODES:
-        stop = ProviderStop(stop.code, not_now(await any_page_drawn(str(edition.id))), stop.detail)
-    if stop is not None:
-        raise stop
+    if breaker["stop"] is not None:
+        raise await _the_end_of(ctx, breaker["stop"])
 
     # 4. Coverage + final status.
     if not await settle_run(job):
         raise JobCancelled()
-    if ctx.free is not None:
+    if ctx.for_a_member:
         await _bring_back_pages(str(edition.id))
     return await finalize(edition, understanding, plan, [str(section["id"]) for section in book_payload["sections"]])
 
@@ -874,7 +930,7 @@ async def ended_before(job: GenerationJob) -> Optional[tuple[str, str, Optional[
     ended the job. None when there is work to do.
 
     Nothing is written to the edition: it is over, and beside a new run of its book it could not even be opened. (Only
-    a drawn page that a free run left out is shown again, with the numbers and the end that follow from it.) One that
+    a drawn page that a member's run left out is shown again, with the numbers and the end that follow from it.) One that
     names another job is that job's now, with its hold."""
     edition = None
     if job.edition_id and ObjectId.is_valid(job.edition_id):
@@ -887,7 +943,7 @@ async def ended_before(job: GenerationJob) -> Optional[tuple[str, str, Optional[
     if status in ACTIVE_EDITION_STATUSES:
         return None
     await settle_run(job)
-    if job.lane == "free" and await _bring_back_pages(job.edition_id):
+    if job.lane in MEMBER_LANES and await _bring_back_pages(job.edition_id):
         if not await _finish_if_drawn(job.edition_id):
             await Edition.get_motor_collection().update_one({"_id": edition["_id"]}, {"$set": await _page_counts(job.edition_id)})
         edition = await Edition.get_motor_collection().find_one({"_id": edition["_id"]}) or edition
@@ -901,9 +957,9 @@ async def ended_before(job: GenerationJob) -> Optional[tuple[str, str, Optional[
 
 
 async def _bring_back_pages(edition_id: str) -> int:
-    """At the end of a free run, before the status of its edition: a page that was to be drawn again, and was not, is
-    shown again as it was. Only a page that was accepted once has a picture, and it was counted then, so nothing is
-    counted here. The owner's pages stay as they are."""
+    """At the end of a member's run, before the status of its edition: a page that was to be drawn again, and was not, is
+    shown again as it was. Only a page that was accepted once has a picture, and in a free run it was counted then, so
+    nothing is counted here. The owner's pages stay as they are."""
     left_out = {"edition_id": edition_id, "status": {"$ne": "accepted"}, "svg": {"$nin": [None, ""]}}
     back = {"$set": {"status": "accepted", "error": None, "updated_at": utcnow()}}
     return (await EditionPage.get_motor_collection().update_many(left_out, back)).modified_count
@@ -942,14 +998,14 @@ async def _finish_if_drawn(edition_id: str) -> bool:
 
 async def put_back_drawing_pages(edition_id: str) -> Optional[dict[str, int]]:
     """Pages of a run that ended go back to pending, so that a resume draws them. For every end of a run, before the
-    status of its edition. The answer is what to write with that status: the page numbers of a free run.
+    status of its edition. The answer is what to write with that status: the page numbers of a member's run.
 
-    In a free run a drawn page that was to be drawn again comes back as it was. When no page is missing then, the
+    In a member's run a drawn page that was to be drawn again comes back as it was. When no page is missing then, the
     edition gets its end here, and the answer is None: no other status may be written."""
     await EditionPage.get_motor_collection().update_many(
         {"edition_id": edition_id, "status": "drawing"}, {"$set": {"status": "pending"}}
     )
-    if not await Edition.get_motor_collection().count_documents({"_id": _oid(edition_id), "lane": "free"}, limit=1):
+    if not await Edition.get_motor_collection().count_documents({"_id": _oid(edition_id), "lane": {"$in": list(MEMBER_LANES)}}, limit=1):
         return {}
     await _bring_back_pages(edition_id)
     return None if await _finish_if_drawn(edition_id) else await _page_counts(edition_id)

@@ -24,6 +24,11 @@ class WorkerNotSent(WorkerUnavailable):
     """The call never started at the worker: nothing was sent to the model and nothing was paid."""
 
 
+class NoRelayRuns(WorkerNotSent):
+    """The worker has no way in for runs on a person's own key: it was not restarted since there are such runs, or it was
+    given no ``RELAY_URL``."""
+
+
 class WorkerBusy(WorkerNotSent):
     """Every place of our own worker is taken. A limit of the model provider is not this: it comes back as the
     outcome of a run (``PROVIDER_LIMIT``)."""
@@ -52,7 +57,10 @@ async def run_goal(
     model: str,
     thinking: str,
     vision: bool = False,
+    relay: Optional[dict[str, str]] = None,
 ) -> WorkerOutcome:
+    """One goal. ``relay`` (``{pair, ticket}``) sends its model calls to the tab of the person who has the key. Such a run
+    has an address of its own at the worker: one that knows nothing of ``relay`` would draw it with the site's key."""
     settings = get_settings()
     body = {
         "goal_type": goal_type,
@@ -62,20 +70,26 @@ async def run_goal(
         "thinking": thinking,
         "vision": vision,
     }
+    path = "/internal/v2/runs"
+    if relay is not None:
+        path, body["relay"] = "/internal/v2/relay-runs", relay
     try:
         async with httpx.AsyncClient(timeout=settings.agent_call_timeout_seconds) as client:
-            response = await client.post(f"{settings.agent_worker_url}/internal/v2/runs", json=body, headers=_headers())
+            response = await client.post(f"{settings.agent_worker_url}{path}", json=body, headers=_headers())
     except (httpx.ConnectError, httpx.ConnectTimeout) as error:
         raise WorkerNotSent(f"agent worker unreachable: {error.__class__.__name__}") from error
     except httpx.HTTPError as error:
         raise WorkerUnavailable(f"agent worker unreachable: {error.__class__.__name__}") from error
     if response.status_code == 429 and _error_code(response) == "AT_CAPACITY":
         raise WorkerBusy("agent worker busy (429)")
+    if relay is not None and response.status_code == 404:
+        raise NoRelayRuns("the agent worker has no /internal/v2/relay-runs: restart it, and give it RELAY_URL")
     if response.status_code != 200:
         kind = WorkerNotSent if _never_started(response) else WorkerUnavailable
         if response.status_code in (429, 502, 503):
             raise kind(f"agent worker busy ({response.status_code})")
-        raise kind(f"agent worker HTTP {response.status_code}: {response.text[:300]}")
+        said = f": {response.text[:300]}" if relay is None else ""  # it can quote the request, and there is the ticket
+        raise kind(f"agent worker HTTP {response.status_code}{said}")
     data = response.json()
     return WorkerOutcome(
         state=data.get("state", "FAILED"),

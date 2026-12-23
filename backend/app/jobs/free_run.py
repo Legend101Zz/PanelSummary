@@ -22,7 +22,7 @@ from typing import Any, Optional
 
 from bson import ObjectId
 
-from app.documents import GenerationJob, User, utcnow
+from app.documents import MEMBER_LANES, GenerationJob, User, utcnow
 from app.free_pages import count_page, pages_left, refusal, settle, spend, spent_on, utc_day
 from app.jobs.runner import JobCancelled, ProviderStop, taken_by_another
 from app.preflight import free_plan_pages, high_cost
@@ -133,10 +133,12 @@ async def settle_run(job: GenerationJob) -> bool:
     status: from then on somebody may go on with it, and ``settle`` would close the new hold (``app/starts.py``).
 
     False for a job that another runner has taken since: the run goes on there with this same hold, so its status may
-    not be written here either. Another lane holds nothing and is always answered True."""
-    if job.lane != "free" or not job.edition_id:
+    not be written here either. A run on a person's own key holds nothing, and is asked only that. The owner's is always
+    answered True."""
+    if job.lane not in MEMBER_LANES or not job.edition_id:
         return True
     if await taken_by_another(job.id):
         return False
-    await settle(job.edition_id)
+    if job.lane == "free":
+        await settle(job.edition_id)
     return True
