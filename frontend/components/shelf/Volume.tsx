@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useFirstPage } from "@/components/CoverArt";
 import { useMedia } from "@/lib/hooks";
 import { Badge, BookmarkIcon, CheckIcon, ClockIcon, CloseIcon, LockIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
-import { authorLine, surname, finishedShort, inkedFraction, pageOneKey, pageOneWanted, showsAuthor, spineColour, spineLabel, spineState, spineTitleFit, spineWidth, spineWord, waitsInLine, type ShelfBook, type SpineState } from "./spine";
+import { authorLine, surname, finishedShort, inkedFraction, pageOneKey, pageOneWanted, spineColour, spineLabel, spineLettering, spineState, spineWidth, spineWord, waitsInLine, type ShelfBook, type SpineState } from "./spine";
 import styles from "./volume.module.css";
 
 // the author helpers live in spine.ts (spineLabel needs them, and spine.ts cannot import this file); the pages import them from here
@@ -166,7 +166,7 @@ export interface VolumeProps {
 /**
  * One book standing on the shelf (design notes shell-and-shelf.md B4). A button named by spineLabel(); the spine shows its state:
  * finished (its own colour), drawing (paper inked from the bottom, FWOOSH), stopped (the ribbon), couldn't read (torn, "?!"),
- * not drawn (white, dashed, pencil grey), saved from the feed (its own colour, with the maker's name and a bookmark). Hover and focus lift it and show the tip word. Width follows the page count; the phone
+ * not drawn (white, dashed, pencil grey), saved from the feed (its own colour, with a bookmark, and the maker's name where there is room). Hover and focus lift it and show the tip word. Width follows the page count; the phone
  * width comes from CSS (--w-phone), so nothing jumps on load.
  */
 export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
@@ -179,11 +179,9 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
   const foot = footOf(book, state);
   // the phone's spine is narrower and its type smaller (the CSS breakpoint of volume.module.css); the title is fitted to what it has
   const phone = useMedia("(max-width: 820px)");
-  const author = showsAuthor(book, phone) ? surname(book.author ?? "") : "";
-  const handle = state === "saved" ? book.owner_handle : null;
   // a thin spine sets it a little smaller (never under 14 px) before it cuts it. The size goes in a custom property that the stylesheet
   // reads from 821 px up only: a phone's first paint (before useMedia has answered) is the phone's own 14 px
-  const title = spineTitleFit(book, phone, !!author);
+  const { title, author, maker } = spineLettering(book, phone);
   // it waits for its turn: the tip says so, and nothing says that it is being drawn
   const waits = waitsInLine(book);
   const Tip = waits ? ClockIcon : TIP_ICON[state];
@@ -244,8 +242,8 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
           {state !== "not-drawn" ? (
             <span className={styles.pageBand}>{pageOne ? <img src={pageOne} alt="" /> : null}</span>
           ) : null}
-          <span className={cx(styles.titles, author && styles.withAuthor, handle && styles.withHandle)}>
-            {/* the full title is in the button's name; the lettering shows what fits, in whole words */}
+          <span className={cx(styles.titles, author && styles.withAuthor, maker && styles.withHandle)}>
+            {/* the full title is in the button's name; the lettering shows what fits */}
             <span className={cx(styles.vt, styles.title)} data-part="title" style={{ "--title-size": `${title.size}px` } as CSSProperties}>
               {title.text}
             </span>
@@ -254,9 +252,9 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
                 {author}
               </span>
             ) : null}
-            {handle ? (
+            {maker ? (
               <span className={cx(styles.vt, styles.handle)} data-part="handle">
-                @{handle}
+                @{maker}
               </span>
             ) : null}
           </span>

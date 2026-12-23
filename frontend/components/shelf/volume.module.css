@@ -167,7 +167,7 @@
   padding-block: 3px;
   margin-block: -3px;
   overflow: hidden;
-  /* never inside a word: fitSpineTitle (spine.ts) cuts the title at a whole word and ends it in "…" */
+  /* the browser never breaks a word: fitSpineTitle (spine.ts) cuts the title, and ends it in "…" */
   overflow-wrap: normal;
   font-family: var(--app-font-display);
   font-weight: 400;
