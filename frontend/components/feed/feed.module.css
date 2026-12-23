@@ -263,6 +263,8 @@
   .side { flex: 0 1 var(--side); min-width: 0; }
   .names { flex-wrap: wrap; height: auto; }
   .title, .title[data-long] { flex-basis: 100%; }
+  /* Save and the menu go under Read where the three have no room beside each other: nothing scrolls here, so what is cut off can't be pressed */
+  .actions { flex-wrap: wrap; }
   .swipe { display: none; }
   .ticks[data-many] { gap: 0; }
 }

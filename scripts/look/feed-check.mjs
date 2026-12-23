@@ -16,7 +16,8 @@
 //   hand     a swipe up or down moves by one manga and leaves the page; a sideways drag turns the page and leaves the list where it is, a
 //            short one comes back; one notch of the wheel is one manga; a card always ends exactly in its place, and the card that can be
 //            used, its name and the address are the ones of the slot on the screen
-//   low      low windows: the page has a size to look at, and the end scrolls where it does not fit
+//   low      low windows: the page has a size to look at, and the end scrolls where it does not fit; on every turned phone (667 to 932 px wide) each
+//            button of the card lies inside the box, with Save and the menu, on one's own manga and with the longest names
 //   turn     the same after the phone was turned and turned back on a late card, and when the height changes at rest or under a finger
 //   long     after more pages of one manga than the tab keeps, the next manga still has its page; and at the end of the list a window that
 //            gets higher does not lead back to the last manga
@@ -234,7 +235,7 @@ const fits = (page) =>
       if (r.width && (r.right > box.right + 0.5 || r.bottom > floor + 0.5 || r.top < box.top - 0.5)) bad.push(`the text "${e.textContent.trim().slice(0, 30)}" is cut off`);
     }
     const sheet = main.querySelector("[data-slot] > :not([inert]) [data-focus][role=group]")?.getBoundingClientRect();
-    return { bad, count: rects.length, sheet: sheet ? { x: sheet.x, y: sheet.y, w: sheet.width, h: sheet.height } : null };
+    return { bad, count: rects.length, names: rects.map((r) => r.name), sheet: sheet ? { x: sheet.x, y: sheet.y, w: sheet.width, h: sheet.height } : null };
   });
 async function checkFit(page, tag, size, { sheet = false } = {}) {
   const f = await fits(page);
@@ -389,6 +390,21 @@ await part("low", async () => {
       check(down[0] > 0 && down[1] === 1 && up[0] === 0 && up[1] === 1 && back.slot === 0, `low, ${sz}: the wheel scrolls the end first, then the list (${down[0]} px down, ${up[0]} px back, slot ${back.slot})`);
     }
     await s.end(`low, ${sz}`);
+  }
+  // Read, Save and the menu of a turned phone: nothing scrolls there, so what is cut off can't be pressed
+  for (const size of [[667, 375], [844, 390], [852, 393], [896, 414], [915, 412], [932, 430]]) {
+    const sz = size.join("x");
+    const s = await open(size, { items: [manga(0, { saved: true }), manga(1, LONG), manga(2, { mine: true })] }, { me: MAKER });
+    for (const [i, what] of ["a card", "the longest names", "one's own manga"].entries()) {
+      if (i) await s.page.keyboard.press("ArrowDown");
+      await drawn(s.page, i);
+      await sleep(350);
+      const { names } = await checkFit(s.page, `low, ${sz}, ${what}`, size);
+      const missing = [/^Read from page/, ...(i === 2 ? [/^Book page$/] : [/^Save/, /^More about this manga$/])].filter((name) => !names.some((n) => name.test(n)));
+      check(!missing.length, `low, ${sz}, ${what}: Read and the buttons beside it are there (${missing.join(", ") || "all"})`);
+    }
+    await s.page.screenshot({ path: `${OUT}low-buttons-${sz}.png` });
+    await s.end(`low, ${sz}, the buttons`);
   }
 });
 
