@@ -409,6 +409,19 @@ async function settled(page) {
   await page.waitForFunction(() => !document.querySelector('main[aria-busy="true"]'), null, { timeout: 20000 });
 }
 
+/**
+ * Does `act` (a key or a click) and gives the file chooser it opened; throws when none opened. A chooser is only caught once Playwright has
+ * switched its interception on (it does that when the listener is added, a round trip to the browser, and switches it off again with the last
+ * listener): a key that goes down in the same tick can open a chooser nobody catches. So wait for the listener first.
+ */
+async function chooserAfter(page, act) {
+  const caught = page.waitForEvent("filechooser", { timeout: 4000 });
+  caught.catch(() => undefined); // when `act` itself throws, that is the error to report
+  await page.waitForTimeout(150);
+  await act();
+  return caught;
+}
+
 /** Tab, Enter and Space on "Choose a PDF": the chooser must open each time; the focus ring is read on the way. */
 async function keyboardCheck(browser) {
   const { ctx, page } = await openPage(browser, "light", 1440, 900, {});
@@ -431,7 +444,7 @@ async function keyboardCheck(browser) {
   await page.screenshot({ path: OUT + "focus__1440x900__light.png" });
   for (const key of ["Enter", "Space"]) {
     try {
-      await Promise.all([page.waitForEvent("filechooser", { timeout: 4000 }), page.keyboard.press(key)]);
+      await chooserAfter(page, () => page.keyboard.press(key));
       ok(`keyboard: ${key} on "Choose a PDF" opens the file chooser`);
     } catch {
       fail(`keyboard: ${key} on "Choose a PDF" did not open the file chooser`);
@@ -439,7 +452,7 @@ async function keyboardCheck(browser) {
   }
   // a click on the visible label opens it as well
   try {
-    await Promise.all([page.waitForEvent("filechooser", { timeout: 4000 }), page.getByText("Choose a PDF", { exact: true }).click()]);
+    await chooserAfter(page, () => page.getByText("Choose a PDF", { exact: true }).click());
     ok(`click on "Choose a PDF" opens the file chooser`);
   } catch {
     fail(`click on "Choose a PDF" did not open the file chooser`);
@@ -549,12 +562,7 @@ async function flowChecks(browser) {
   /** Tab to "Choose a PDF", press Enter down there and choose the file in the chooser it opens (Enter stays down). */
   const chooseWithEnterDown = async (page, f) => {
     if (!(await tabToInput(page))) return false;
-    // The chooser is only caught once Playwright has switched its interception on (it does that when the listener is added, a round
-    // trip to the browser): a key that goes down in the same tick can open a chooser nobody catches. Wait for the listener first.
-    const caught = page.waitForEvent("filechooser", { timeout: 4000 });
-    await page.waitForTimeout(150);
-    await page.keyboard.down("Enter");
-    const chooser = await caught;
+    const chooser = await chooserAfter(page, () => page.keyboard.down("Enter"));
     await chooser.setFiles(f);
     return true;
   };
@@ -635,12 +643,13 @@ async function flowChecks(browser) {
     let opened = 0;
     const count = () => opened++;
     page.on("filechooser", count);
+    await page.waitForTimeout(150); // as in chooserAfter: a chooser that a repeat opens before the listener works would not be counted
     const reps = await hold(page);
     await page.waitForTimeout(300);
     page.off("filechooser", count);
     check(reps >= 5 && opened === 0, `held key, Choose another PDF: ${reps} key repeats did not reopen the chooser (opened ${opened})`);
     await page.keyboard.up("Enter");
-    await Promise.all([page.waitForEvent("filechooser", { timeout: 4000 }), page.keyboard.press("Enter")]).then(
+    await chooserAfter(page, () => page.keyboard.press("Enter")).then(
       () => ok("held key, Choose another PDF: a fresh Enter opens the chooser"),
       () => fail("held key, Choose another PDF: a fresh Enter did not open the chooser"),
     );
