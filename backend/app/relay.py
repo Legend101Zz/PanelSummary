@@ -9,7 +9,7 @@ A tab is a stranger, also when its person is signed in: they can change what the
 the calls that it was given itself, only whole frames of an answer go on to the worker, and a refusal is a status and a type
 from a fixed list. Nothing that a tab says is written into a log or an error.
 
-The tabs are in the memory of this process, so there must be one API process only.
+The tabs are in the memory of this process, so there must be one API process only: ``python -m app.serve`` sees to it.
 """
 
 from __future__ import annotations
@@ -38,21 +38,25 @@ log = logging.getLogger(__name__)
 NO_SESSION, NOT_ALLOWED = 4401, 4403
 
 CALLS_PER_TAB = 6  # as many as the tab takes at once
-SOCKETS_PER_PERSON = 10  # a few open pages, and those of a laptop that slept, which take 40 seconds to be noticed
+SOCKETS_PER_PERSON = 10  # a few open pages, and those of a laptop that slept, which take up to 50 seconds to go
 SOCKETS_IN_ALL = 300  # well under the 1,024 open files that a service has by default
 TURNED_AWAY_AT_ONCE = 50  # sockets that are being closed because their person may not have one
 
 MAX_BODY = 8 * 1024 * 1024  # bytes of a request; the largest measured has 2 MB
+MAX_BODIES = 96 * 1024 * 1024  # bytes of all bodies that are on their way to tabs: 48 of the largest measured
 MAX_MESSAGE = 1_000_000  # bytes of one message of a tab; its longest frame comes to 900 KB
 # One answer. The longest that a goal allows has 64,000 tokens: with each in a frame of its own of about 133 bytes that is
 # 8.5 MB, and 100 pings of the tab come on top.
 MAX_ANSWER = 16 * 1024 * 1024  # bytes
 MAX_FRAMES = 130_000
 CALL_SECONDS = 25 * 60  # the time of the longest goal: the worker has hung up by then
-STRAY_MESSAGES = 1000  # that speak of no call at work, since the tab got its last call; the last words of a stopped call are some
+STRAY_MESSAGES = 1000  # that speak of no call at work, since the tab got its last call; the last words of a stopped call are some.
+# A long one counts for each 1,000 characters: 1 MB of lists in lists takes 80 ms to read.
+SHORT = 4000  # characters; a longer message is not even read while no call is at work
 
 HELLO_SECONDS = 10
-SEND_SECONDS = 120  # for one message to a tab: the tab waits no longer for a body
+SEND_SECONDS = 120  # for one message to a tab
+BODY_SECONDS = 110  # for a body to be sent, from the ack on: after 120 the tab drops the call without a word (BODY_WITHIN there)
 LOOK_EVERY = 5  # seconds between two looks at a person's run and sessions
 GOODBYE_SECONDS = 5  # for the last message before a socket is closed
 COMMENT_EVERY = 15  # seconds between two signs of life to the worker, whose library gives up after 300 without a byte
@@ -168,6 +172,10 @@ Heard = Union[bytes, Refusal, Literal["ack", "end", "lost"]]
 """What a call waits for: a frame, a refusal, or one of three words. "lost": the socket is gone."""
 
 
+def _message(kind: str, **more: Any) -> str:
+    return json.dumps({"t": kind, **more}, ensure_ascii=False)
+
+
 @dataclass
 class Call:
     """One request of the worker in one tab."""
@@ -177,6 +185,8 @@ class Call:
     state: Literal["asked", "acknowledged", "answering", "over"] = "asked"
     heard: asyncio.Queue[Heard] = field(default_factory=asyncio.Queue)
     ended_by_the_tab: bool = False
+    body: Optional[str] = None  # until its turn on the socket comes
+    sent: bool = False
     size: int = 0
     frames: int = 0
     whole: bool = False  # the last frame of an answer is there
@@ -187,6 +197,11 @@ class Call:
             with contextlib.suppress(TimeoutError):
                 return await asyncio.wait_for(self.heard.get(), within)
         return None if self.heard.empty() else self.heard.get_nowait()  # it may come just when the time ends
+
+    def take_body(self) -> Optional[str]:
+        """The message with the body, made only now: with its escapes it can have six times the size, and others may be waiting."""
+        body, self.body = self.body, None
+        return None if body is None else _message("body", id=self.id, body=body)
 
     def end(self, last: Heard, *, by_the_tab: bool = False) -> None:
         self.state, self.ended_by_the_tab = "over", by_the_tab
@@ -203,7 +218,8 @@ class Tab:
         self.user_id, self.token = user_id, token
         self.pairs: Optional[frozenset[str]] = None  # None until it says hello
         self.calls: dict[str, Call] = {}
-        self.outbox: asyncio.Queue[Union[str, int]] = asyncio.Queue()  # messages, or the code to close with after them
+        # Messages, a call whose body is to be sent, or the code to close with after all before it.
+        self.outbox: asyncio.Queue[Union[str, Call, int]] = asyncio.Queue()
         self.left: asyncio.Future[Optional[int]] = asyncio.get_running_loop().create_future()
         self.on_the_way: dict[str, int] = {}  # the bytes of each body that the tab may not have yet, by call
         self.missed: set[str] = set()  # the calls that it did not acknowledge in time, until it does
@@ -218,7 +234,7 @@ class Tab:
     # what the server says
 
     def _say(self, kind: str, **more: Any) -> None:
-        self.outbox.put_nowait(json.dumps({"t": kind, **more}, ensure_ascii=False))
+        self.outbox.put_nowait(_message(kind, **more))
 
     def begin(self, pair: str) -> Call:
         call = Call(behind=list(self.on_the_way))
@@ -236,12 +252,16 @@ class Tab:
             return  # the tab answered before it had a question, which ended the call
         call.state = "answering"
         self.on_the_way[call.id] = len(body.encode())
-        self._say("body", id=call.id, body=body)
+        call.body = body
+        self.outbox.put_nowait(call)
 
     def stop(self, call: Call) -> None:
         """Nobody waits for this call any more. The tab is told, unless it ended the call itself."""
         self.calls.pop(call.id, None)
         call.state = "over"
+        if call.body is not None:  # it has not left, and will not
+            call.body = None
+            self.on_the_way.pop(call.id, None)
         if not call.ended_by_the_tab and call.id not in self.missed:
             self._say("abort", id=call.id)
 
@@ -266,12 +286,12 @@ class Tab:
     def hear(self, text: str) -> None:
         """One message of the tab. What is not in the table of relayTab.ts, or speaks of no call that is at work in this
         tab, changes nothing; after too many of those the socket ends."""
-        try:
-            message = json.loads(text)
-        except (ValueError, RecursionError):
-            message = None
+        message = None
+        if self.calls or len(text) <= SHORT:
+            with contextlib.suppress(ValueError, RecursionError):
+                message = json.loads(text)
         if not isinstance(message, dict) or not self._understood(message):
-            self.strays += 1
+            self.strays += 1 + len(text) // 1000
             if self.strays > STRAY_MESSAGES:
                 self.leave(1008)
 
@@ -301,7 +321,7 @@ class Tab:
             call.state = "acknowledged"
             call.heard.put_nowait("ack")
         elif kind == "data":
-            self._frame(call, message.get("b"))
+            self._frame(call, message.get("b") if len(message) == 3 else None)  # with more in it, it is not the table's
         elif kind == "end":
             call.end("end" if call.whole else UNUSABLE, by_the_tab=call.whole)
         elif kind == "fail":
@@ -348,6 +368,15 @@ class Tabs:
         self._tabs: dict[str, list[Tab]] = {}  # the newest last
         self._watched: dict[str, asyncio.Task[None]] = {}
         self._sockets: collections.Counter[str] = collections.Counter()
+        self._stopping = False
+
+    def stop(self) -> None:
+        """The API is told to stop. A call that waits for a tab ends now, with an error after which the worker tries again."""
+        self._stopping = True
+
+    def _bodies(self) -> int:
+        """The bytes of all bodies that may not have reached their tabs yet."""
+        return sum(sum(tab.on_the_way.values()) for tabs in self._tabs.values() for tab in tabs)
 
     @contextlib.contextmanager
     def place(self, user_id: str) -> Iterator[bool]:
@@ -393,12 +422,15 @@ class Tabs:
         while True:
             tab = self.pick(ticket.user_id, ticket.pair)
             if tab is None:
+                if self._stopping:
+                    yield _error(ticket, 503, "relay_tab_lost")
+                    return
                 if now() - alone_since >= settings.relay_tab_wait_seconds:
                     yield _error(ticket, 599, "relay_tab_gone")
                     return
                 await asyncio.sleep(_PAUSE)
                 continue
-            if len(tab.calls) >= CALLS_PER_TAB:
+            if len(tab.calls) >= CALLS_PER_TAB or self._bodies() > MAX_BODIES:
                 yield _error(ticket, 429, "tab_limit")
                 return
             within = tab.ack_within()
@@ -415,15 +447,20 @@ class Tabs:
                     yield _error(ticket, *said)
                     return
                 tab.send_body(call, body)
+                body = ""  # a call can last 25 minutes, and nobody needs it any more
                 heard_at, until = now(), now() + CALL_SECONDS
+
+                def silent_at() -> float:
+                    silence = settings.relay_silence_seconds
+                    return heard_at + (silence if call.sent else min(silence, BODY_SECONDS))
+
                 while True:
-                    silent_at = heard_at + settings.relay_silence_seconds
                     if now() >= until:
                         yield _error(ticket, *UNUSABLE)
                         return
-                    said = await call.next(max(0.01, min(COMMENT_EVERY, silent_at - now(), until - now())))
+                    said = await call.next(max(0.01, min(COMMENT_EVERY, silent_at() - now(), until - now())))
                     if said is None:
-                        if now() >= silent_at:
+                        if now() >= silent_at():
                             yield _error(ticket, 503, "relay_silent")
                             return
                         yield _COMMENT

@@ -176,8 +176,8 @@ if ! port_busy "$API_PORT"; then
   step "Starting the API on :$API_PORT"
   (
     export GOOGLE_CLIENT_ID="$SIGNIN_ID" GOOGLE_CLIENT_SECRET="$SIGNIN_SECRET" OWNER_EMAIL="$SIGNIN_OWNER"
-    start_service api "uvicorn app.main:app --host 127.0.0.1 --port $API_PORT" \
-      env -C "$ROOT/backend" "${BACKEND_ENV[@]}" "${API_ENV[@]}" "$ROOT/backend/.venv/bin/uvicorn" app.main:app --host 127.0.0.1 --port "$API_PORT"
+    start_service api "app.serve --host 127.0.0.1 --port $API_PORT" \
+      env -C "$ROOT/backend" "${BACKEND_ENV[@]}" "${API_ENV[@]}" "$ROOT/backend/.venv/bin/python" -m app.serve --host 127.0.0.1 --port "$API_PORT"
   )
   # One plain line, never a value. It says what THIS start gave the API.
   if [[ -z "$SIGNIN_ID" || -z "$SIGNIN_SECRET" ]]; then

@@ -1,8 +1,9 @@
 """The two ends of the relay (app/relay.py): the socket of a person's open tab, and the route for the worker.
 
 ``WS /relay`` checks ``Origin`` itself, because the middleware in app/origin.py sees HTTP only, and a page of another site could
-open a socket with this site's cookie. A browser can read the code of a socket only if it was accepted: so one that may not stay
-is accepted and closed at once, with nothing read or sent in between.
+open a socket with this site's cookie. Such a page, and everybody while own keys are closed, is refused as at an address that has
+no socket. A browser can read the code of a socket only if it was accepted: so a tab of our own site that may not stay is
+accepted and closed at once, with nothing read or sent in between, and stops trying.
 
 ``POST /internal/relay/v1/messages`` is no route of the app: ``RelayDoor`` stands in front of the Origin check, since the worker
 sends none, and of the limit for bodies, since these are large. Whoever has no good ticket gets a 404 before the body is read,
@@ -24,7 +25,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from app import relay
 from app.body_limit import BodyLimitMiddleware
 from app.documents import utcnow
-from app.relay import Tab, Ticket, tabs
+from app.relay import Call, Tab, Ticket, tabs
 from app.sessions import session_cookie_name
 from app.settings import get_settings
 
@@ -39,11 +40,11 @@ ROUTE = "/internal/relay/v1/messages"
 
 @router.websocket("/relay")
 async def open_tab(ws: WebSocket) -> None:
+    if get_settings().own_key == "off" or ws.headers.get("origin") not in get_settings().cors_origins_list:
+        await ws.close()  # not accepted: nobody learns that there is a socket, and none has to be looked after
+        return
     token = ws.cookies.get(session_cookie_name())
-    if ws.headers.get("origin") in get_settings().cors_origins_list:
-        user_id, code = await relay.standing(token)
-    else:  # whoever is signed in there: another site is not told that
-        user_id, code = None, relay.NOT_ALLOWED
+    user_id, code = await relay.standing(token)
     with tabs.place(user_id if user_id and code is None else "") as free:
         if not free:
             await ws.close()  # not accepted, so the browser is told of no code, and the tab tries again by itself
@@ -99,12 +100,21 @@ async def _write(ws: WebSocket, tab: Tab) -> None:
             message = await tab.outbox.get()
             if isinstance(message, int):
                 return tab.leave(message)
+            text = message.take_body() if isinstance(message, Call) else message
+            if text is None:
+                continue  # the call was over before its body had its turn
             async with asyncio.timeout(relay.SEND_SECONDS):
-                await ws.send_text(message)
+                await ws.send_text(text)
+            if isinstance(message, Call):
+                message.sent = True
+            del message, text  # a body: nobody needs it while this waits for the next message
     except TimeoutError:
         tab.leave(1008)  # it does not read, or far too slowly
     except (RuntimeError, WebSocketDisconnect):
         tab.leave(None)
+    except Exception as error:  # a fault of ours, as above
+        log.error("relay: writing to a tab failed (%s)", type(error).__name__)
+        tab.leave(1011)
 
 
 # --- the worker ---
@@ -139,12 +149,13 @@ async def _good_ticket(request: Request) -> Ticket | None:
 
 async def _answer(ticket: Ticket, scope: Scope, receive: Receive, send: Send) -> None:
     try:
-        body = (await Request(scope, receive).body()).decode()
+        body = [(await Request(scope, receive).body()).decode()]
     except ClientDisconnect:
         return
     except UnicodeDecodeError:
         await JSONResponse({"detail": "That is no text."}, status_code=400)(scope, receive, send)
         return
-    # Closed here whatever happens: when the worker goes away in the middle, that is what tells the tab.
-    async with contextlib.aclosing(tabs.call(ticket, body)) as answer:
+    # Closed here whatever happens: when the worker goes away in the middle, that is what tells the tab. (The list lets go of the
+    # body, so that the call alone holds it, and only until it is sent.)
+    async with contextlib.aclosing(tabs.call(ticket, body.pop())) as answer:
         await StreamingResponse(answer, media_type="text/event-stream")(scope, receive, send)
