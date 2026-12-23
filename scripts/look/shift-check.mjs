@@ -435,15 +435,14 @@ async function skeletonVsPage(browser, { w, h, who, sk }) {
   }
 }
 
-/** Prints one skeleton row (a FAIL, an ok, or for an `info` skeleton an info line) and keeps it for --json. */
+/** Prints one skeleton row (a FAIL, an ok, or for an `info` skeleton an info line) and keeps it for --json. One that could not be measured is a FAIL, also an `info` one: it informs of nothing. */
 function skeletonRow(sk, who, w, got) {
   const tag = `${sk.name} ${who} ${w}`;
   const record = { row: tag, page: sk.page, state: "skeleton", who, w };
   const info = skInfo(sk, who);
   if (got.error) {
-    if (info) console.log(`info ${tag} could not be measured (${got.error})`);
-    else say(false, `${tag} could not be measured (${got.error})`);
-    results.push({ ...record, error: got.error, ok: info ? null : false });
+    say(false, `${tag} could not be measured (${got.error})`);
+    results.push({ ...record, error: got.error, ok: false });
     return;
   }
   const v = skeletonVerdict(got, SK_MAX);
