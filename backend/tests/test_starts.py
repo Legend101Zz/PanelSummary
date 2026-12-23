@@ -2041,6 +2041,81 @@ def test_a_deletion_that_breaks_off_gives_the_money_back(monkeypatch, tmp_path, 
     _run(monkeypatch, tmp_path, scenario)
 
 
+@pytest.mark.parametrize("breaks", ["before the step", "after the step"])
+@needs_mongo
+def test_keeping_a_book_that_breaks_off_once_its_row_is_gone_leaves_no_hold(monkeypatch, tmp_path, breaks):
+    """At each step from the row of the book to the money. Nobody can repeat it: the person has no such book any more."""
+
+    async def scenario():
+        from motor.motor_asyncio import AsyncIOMotorCollection
+
+        from app import deletion
+        from app.documents import DOCUMENTS, Edition, LibraryBook, SpendDay
+        from app.main import app
+
+        books, money = LibraryBook.get_motor_collection().name, SpendDay.get_motor_collection().name
+        names = ("update_one", "update_many", "delete_one", "delete_many", "count_documents", "find_one", "distinct", "find")
+        real = {name: getattr(AsyncIOMotorCollection, name) for name in names}
+
+        async def broke_at(turn) -> bool:
+            """Whether keeping the book came to this step after the row went, and broke off there. 0: the row itself went,
+            and the answer got lost."""
+            for model in DOCUMENTS:
+                await model.get_motor_collection().delete_many({})
+            user, book, edition, url = await _world("resume")
+            async with api_client(app, token=await sign_in(user)) as api:
+                assert (await api.post(url)).status_code == 200
+            assert await _open_holds() == [str(edition.id)]
+            seen = {"gone": False, "steps": 0, "over": False}
+
+            def this_one(collection, name) -> bool:
+                seen["over"] = seen["over"] or collection.name == money
+                if seen["gone"] and not seen["over"]:
+                    seen["steps"] += 1
+                    seen["over"] = seen["steps"] == turn
+                    return seen["over"]
+                return False
+
+            def step(name):
+                async def write(self, *args, **kwargs):
+                    mine = this_one(self, name)
+                    if mine and breaks == "before the step":
+                        raise OSError("the disk")
+                    answer = await real[name](self, *args, **kwargs)
+                    if (self.name, name) == (books, "delete_one"):
+                        seen["gone"], mine = True, turn == 0
+                    if mine:
+                        raise OSError("the disk")
+                    return answer
+
+                def read(self, *args, **kwargs):
+                    if this_one(self, name):
+                        raise OSError("the disk")
+                    return real[name](self, *args, **kwargs)
+
+                return read if name == "find" else write
+
+            with monkeypatch.context() as patched:
+                for name in names:
+                    patched.setattr(AsyncIOMotorCollection, name, step(name))
+                try:
+                    assert await deletion.let_go(book) == "kept"
+                except OSError:
+                    pass
+            assert await LibraryBook.get(book.id) is None and await Edition.get(edition.id) is not None
+            assert (await _open_holds(), await _day()) == ([], 0), f"step {turn}"
+            return seen["steps"] == turn
+
+        if breaks == "after the step":
+            await broke_at(0)
+        steps = 0
+        while await broke_at(steps + 1):
+            steps += 1
+        assert steps >= 6  # the editions, and the five of ``_cut_loose``
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
 @needs_mongo
 def test_a_deletion_that_breaks_off_leaves_a_start_its_money(monkeypatch, tmp_path):
     """The deletion broke off when it had found the edition and not yet deleted it, so the start goes on, with its hold."""

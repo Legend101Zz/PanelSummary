@@ -271,11 +271,14 @@ def test_the_cut_of_the_plan():
     # The goal rounds halves up.
     assert free_plan_pages(2730, 2, 10) == {"min": 4, "max": 10, "target": 10}
     assert free_plan_pages(2730, 2, 11) == {"max": 11}
-    # It would give a page for every three core claims, and more pages with them. Nobody was told of those.
+    # It would give a page for every three core claims, and more pages with them. Nobody was told of those. The claims
+    # do not raise the least either: every plan outside the two numbers is refused, and that is a paid turn.
     assert free_plan_pages(WORDS, 3, 10, core_claims=18) == {"max": 8}
-    assert free_plan_pages(WORDS, 3, 10, core_claims=19) == {"min": 7, "max": 8, "target": 8}
-    assert free_plan_pages(WORDS, 3, 10, core_claims=60) == {"min": 8, "max": 8, "target": 8}
-    assert free_plan_pages(500, 1, 10, core_claims=30) == {"min": 5, "max": 5, "target": 5}
+    assert free_plan_pages(WORDS, 3, 10, core_claims=19) == {"min": 6, "max": 8, "target": 8}
+    assert free_plan_pages(WORDS, 3, 10, core_claims=60) == {"min": 6, "max": 8, "target": 8}
+    assert free_plan_pages(500, 1, 10, core_claims=9) == {"max": 5}
+    for core_claims in (10, 13, 30, 200):
+        assert free_plan_pages(500, 1, 10, core_claims=core_claims) == {"min": 3, "max": 5, "target": 5}
 
 
 def _goal_budget(words, sections, core_claims):
@@ -292,12 +295,13 @@ def test_the_plan_the_promise_and_the_hold_are_one_number():
     for words in [*range(1, 3200, 7), 390, 650, 1300, 1625, 2210, 2730, 3250, 40_000]:
         for sections in (1, 2, 3, 5, 9):
             for left in (1, 2, 4, 5, 9, 10):
-                promised = most_pages(words, sections, left)
+                promised, least = most_pages(words, sections, left), _goal_budget(words, sections, 0)["min"]
                 assert 1 <= promised <= left
                 assert starts.cost_of_all(words, sections, left) == high_cost(words, promised)
                 for core_claims in (0, 1, 10, 25, 200):
                     told = _goal_budget(words, sections, core_claims) | free_plan_pages(words, sections, left, core_claims=core_claims)
                     assert 1 <= told["min"] <= told["target"] <= told["max"] == promised, (words, sections, left, core_claims, told)
+                    assert told["min"] < promised or left <= least, (words, sections, left, core_claims, told)
 
 
 def test_a_book_with_many_core_claims_is_cut_too(tmp_path, monkeypatch):
@@ -306,7 +310,7 @@ def test_a_book_with_many_core_claims_is_cut_too(tmp_path, monkeypatch):
         await _press(api, book_id)
         await _work()
         # by its words this book gets 8 pages at most, and that was said; with 40 core claims the goal would ask for 14
-        assert worker.plan_inputs[0]["pages"] == {"min": 8, "max": 8, "target": 8}
+        assert worker.plan_inputs[0]["pages"] == {"min": 6, "max": 8, "target": 8}
 
     _run(tmp_path, monkeypatch, scenario)
 

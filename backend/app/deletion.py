@@ -141,12 +141,16 @@ async def _gives_money_back(book_id: str) -> AsyncIterator[set[str]]:
     then a start can still get through, and its run needs its money.
 
     A deletion that breaks off before that gives back for the editions whose rows it has deleted: no run comes of those,
-    and one that is repeated would not find them. The others are left to the repeat."""
+    and one that is repeated would not find them. The others are left to the repeat. Without the book row there is none
+    (a kept book has nobody who could ask for it), and no start gets through: then they get theirs back too."""
     found: set[str] = set()
     try:
         yield found
     except BaseException:  # also a request that is cut off
-        await _give_money_back(found - set(await _edition_ids(book_id)))
+        stored = set(await _edition_ids(book_id))
+        await _give_money_back(found - stored)
+        if not await _exists(LibraryBook, book_id):
+            await _give_money_back(stored)
         raise
     await _give_money_back(found)
 
