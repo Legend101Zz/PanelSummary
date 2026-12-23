@@ -1,5 +1,5 @@
 /** Runs on a person's own key: their route, their places, and the process that each of them gets. No model is called. */
-import { execFileSync, spawn } from "node:child_process";
+import { ChildProcess, execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -230,6 +230,17 @@ describe("the process of an own-key run", { timeout: 60_000 }, () => {
     process.execPath = "/nonexistent/node";
     const run = executeRelayGoal(request);
     process.execPath = node;
+    expect(await run).toEqual(FAULT);
+  });
+
+  it("fails the run when the worker has no more files to open", async () => {
+    // What Node does then: no pid, no stderr, no send(), and both events a moment later.
+    const spawned = vi.spyOn(ChildProcess.prototype as unknown as { spawn(): number }, "spawn").mockImplementation(function (this: ChildProcess) {
+      process.nextTick(() => (this.emit("error", new Error("spawn EMFILE")), this.emit("close", -24, null)));
+      return -24;
+    });
+    const run = executeRelayGoal(request);
+    spawned.mockRestore();
     expect(await run).toEqual(FAULT);
   });
 

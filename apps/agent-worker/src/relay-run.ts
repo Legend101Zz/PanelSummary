@@ -40,39 +40,38 @@ export function executeRelayGoal(request: GoalRequest, signal?: AbortSignal, pro
       execArgv: [`--max-old-space-size=${HEAP_MB}`],
       stdio: ["ignore", "ignore", "pipe", "ipc"], // what it writes can hold the person's words
     });
+    child.on("error", () => {}); // it did not start: "close" comes too. Without files to open it has neither stderr nor send().
     let result: GoalOutcome | undefined;
     const end = (outcome: GoalOutcome) => {
       result ??= outcome;
-      child.kill("SIGKILL");
+      if (child.pid) child.kill("SIGKILL"); // without a number, Node can end the worker and all its processes instead
     };
     const fail = (error: { code: string; message: string }) => end(signal?.aborted ? { state: "CANCELLED", error: { code: "CANCELLED", message: "cancelled" } } : { state: "FAILED", error });
     const tooLate = () => fail({ code: "TIMEOUT", message: "timeout" });
     let late = setTimeout(tooLate, LONGEST_MS);
     const silence = setTimeout(() => fail({ code: "OWN_KEY_BAD_ANSWER", message: "the answer kept the goal busy for too long" }), SILENCE_MS);
     const stop = () => {
-      child.send("stop", () => {});
+      child.send?.("stop", () => {});
       clearTimeout(late);
       late = setTimeout(tooLate, STOP_MS);
     };
     signal?.addEventListener("abort", stop);
 
     let written = "";
-    child.stderr!.setEncoding("utf8").on("data", (text: string) => (written = (written + text).slice(-20_000)));
-    const gone = (_code?: number | null, by?: NodeJS.Signals | null) => {
+    child.stderr?.setEncoding("utf8").on("data", (text: string) => (written = (written + text).slice(-20_000)));
+    child.on("close", (_code, by) => {
       // SIGKILL that is not ours comes from relay-watch.mjs, or from the system when it has no memory left.
       fail(by === "SIGKILL" || written.includes("out of memory") ? tooLarge : { code: "RUNTIME_ERROR", message: "the goal failed inside the worker" });
       clearTimeout(silence);
       clearTimeout(late);
       signal?.removeEventListener("abort", stop);
       resolve(result!);
-    };
-    child.on("close", gone);
-    child.on("error", () => child.pid === undefined && gone()); // it did not start
+    });
     child.on("message", (message: Message) => {
       silence.refresh();
       if ("asked" in message) countEgress(message.asked);
       if ("outcome" in message) end(message.outcome);
     });
-    child.send(request, () => {}); // when it can't be sent, the process has ended
+    child.send?.(request, () => {}); // when it can't be sent, the process has ended
   });
 }
