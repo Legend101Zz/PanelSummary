@@ -3,10 +3,11 @@ import { ApiError, type BookDetail, type EditionDetail, type GoOn, type MeUser }
 import { MeContext, type MeState } from "@/lib/me";
 import { emptyPage, stage } from "@/lib/testing/stage";
 import { FREE_ASK_MS, REFUSAL_STANDS_MS } from "@/components/book/freeLogic";
+import { RelayContext, type Relay } from "@/components/relay/RelayProvider";
 import { Answer, PageState, Reader } from "./Reader";
 
 // The reader on a stage: what it gives to the sheet of a page that is not drawn (PageState), and what it asks. The sheet has tests of its own.
-const server = vi.hoisted(() => ({ book: {} as unknown, edition: {} as unknown, free: {} as unknown, resume: async (): Promise<unknown> => ({}), asked: [] as string[] }));
+const server = vi.hoisted(() => ({ book: {} as unknown, edition: {} as unknown, free: {} as unknown, resume: async (..._: unknown[]): Promise<unknown> => ({}), asked: [] as string[] }));
 const polls = vi.hoisted(() => ({ list: [] as { task: () => unknown; ms: number; active: boolean }[] }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("edition=e1&page=2") }));
@@ -20,7 +21,7 @@ vi.mock("@/lib/api", async (original) => ({
   getEdition: async () => (server.asked.push("edition"), server.edition),
   loadPage: async (_: string, n: number) => ({ page_number: n, status: "pending", error: null }),
   getMe: async () => (server.asked.push("me"), { free: server.free }),
-  resumeEdition: () => server.resume(),
+  resumeEdition: (...args: unknown[]) => server.resume(...args),
 }));
 
 const FREE = { limit: 10, used: 4, left: 6, goes_on_left: 5, resets_at: "2099-01-01T00:00:00Z" };
@@ -214,5 +215,40 @@ describe("a reason that may have ended is asked again", () => {
   });
   it("not while the day goes on, not for pages that are used up, and not with nothing in the way", async () => {
     for (const goOn of [no("FREE_DAY_BUDGET", "2099-01-01T00:00:00Z"), no("FREE_PAGES_OUT"), yes]) expect(asksAgain(await with_(goOn)), String(goOn.code)).toEqual([]);
+  });
+});
+
+describe("a manga that may go on with the person's own key", () => {
+  const OWN = { lane: "own_key", pair: "minimax-flash" };
+  const press = async (over: object, key: Relay["key"] = { saved: true, tested_at: "2026-12-20T10:00:00Z" }) => {
+    const sent: unknown[][] = [];
+    const began: unknown[] = [];
+    server.edition = edition(over);
+    server.resume = async (...args) => (sent.push(args), { edition: { id: "e1", book_id: "b1" } });
+    const relay = { state: "off", calls: 0, run: null, key, ready: async () => (key.saved ? "open" : "no-key"), start: (run) => void began.push(run) } as Relay;
+    const s = await open([...who("member"), [RelayContext, relay]]);
+    s.sheet().onRetry("resume");
+    await s.settle();
+    return { sent, began, sheet: s.sheet() };
+  };
+  it("the press names lane and model, and this tab draws it", async () => {
+    const { sent, began } = await press({ lane: "own_key", pair: "minimax-flash", go_on_lanes: ["own_key"] });
+    expect(sent).toEqual([["e1", OWN]]);
+    expect(began).toEqual([{ edition_id: "e1", book_id: "b1" }]);
+  });
+  it("the free pages first, and the key when they are used up", async () => {
+    expect((await press({ go_on_lanes: ["free", "own_key"] })).sent).toEqual([["e1", { lane: "free" }]]);
+    server.free = { ...FREE, used: 10, left: 0 };
+    expect((await press({ go_on_lanes: ["free", "own_key"], go_on: no("FREE_PAGES_OUT") })).sent).toEqual([["e1", OWN]]);
+  });
+  it("what the server says about the own key is not said about the free pages", async () => {
+    const { sheet } = await press({ lane: "own_key", go_on_lanes: ["own_key", "free"], go_on: no("OWN_KEY_TODAY", "2099-01-01T00:00:00Z") });
+    expect(sheet.free!.block).toBeNull();
+    expect(sheet.ways).toMatchObject({ own: { does: "wait", why: { code: "OWN_KEY_TODAY" } }, first: "own" });
+  });
+  it("no key in this browser: nothing goes out", async () => {
+    const { sent, sheet } = await press({ lane: "own_key", go_on_lanes: ["own_key"] }, { saved: false, tested_at: null });
+    expect(sent).toEqual([]);
+    expect(sheet.ways).toMatchObject({ own: { does: "add" } });
   });
 });

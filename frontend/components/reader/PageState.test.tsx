@@ -5,6 +5,8 @@ import type { EditionDetail, EditionPage } from "@/lib/api";
 import { START_NOTE_ID } from "@/components/book/startCheck";
 import { PAID_AGAIN, START_LOADING, START_UNSURE } from "@/lib/words";
 import type { FreeView } from "@/components/book/FreePages";
+import { waysOn } from "@/components/book/goOn";
+import type { KeyHere } from "@/components/relay/RelayProvider";
 import type { FreeBlock } from "@/components/book/freeLogic";
 import { PageState, wrongBook } from "./Reader";
 
@@ -79,6 +81,56 @@ describe("PageState: a visitor's failed page says only what is true for a visito
   it("the maker still reads the reason and the way on", () => {
     const html = render(true, many("drawing"), failedPage("The page did not pass its checks."));
     expect(html).toContain("You can retry this page when it finishes.");
+  });
+});
+
+describe("PageState: a manga on the person's own key", () => {
+  const yes = { can_start: true, code: null, message: null, resets_at: null };
+  const SAVED: KeyHere = { saved: true, tested_at: "2026-12-20T10:00:00Z" };
+  const NONE: KeyHere = { saved: false, tested_at: null };
+  const FREE = { state: { limit: 10, used: 4, left: 6, goes_on_left: 5, resets_at: "2026-12-23T00:00:00Z" }, block: null, now: 0, said: false } as unknown as FreeView;
+  const own = (over: object = {}): EditionDetail =>
+    ({ ...edition("failed"), lane: "own_key", go_on: yes, go_on_lanes: ["own_key"], provider_stop: { code: "OWN_KEY_AWAY", at: "2026-12-22T17:30:00Z" }, pages: [{ page_number: 1, status: "accepted" }, { page_number: 2, status: "pending" }], ...over }) as unknown as EditionDetail;
+  const show = (ed: EditionDetail, o: { key?: KeyHere; pg?: EditionPage; canMake?: boolean; free?: FreeView | null; blocked?: boolean } = {}) =>
+    renderToStaticMarkup(
+      createElement(PageState, {
+        canMake: o.canMake ?? true, bookId: "b1", pageNumber: 2, total: 4, edition: ed, page: o.pg ?? page("pending"), missing: false, retrying: false, retryHeld: false, retryNote: null, retryError: null, onRetry: () => undefined,
+        free: o.free === undefined ? FREE : o.free, ways: waysOn({ lanes: ed.go_on_lanes, lane: ed.lane, stop: ed.provider_stop ?? null, goOn: ed.go_on, key: o.key ?? SAVED, refused: null, oursBlocked: !!o.free?.block }),
+      }),
+    ).replace(/&#x27;/g, "'");
+
+  it("paused: the book page's words and Keep drawing, and nothing about free pages", () => {
+    const html = show(own());
+    expect(html).toContain("Paused while you were away.");
+    expect(html).toContain("1 of 4 pages are drawn.");
+    expect(html).toMatch(/<button[^>]*>Keep drawing<\/button>/);
+    expect(html).not.toMatch(/free page|Resume drawing/i);
+  });
+  it("no key here, or a wrong one: the way to Settings, and no button that would be refused", () => {
+    const none = show(own(), { key: NONE });
+    expect(none).toContain("There is no key in this browser.");
+    expect(none).toMatch(/<a class="btn" href="\/settings#model">Add my key<\/a>/);
+    const wrong = show(own({ provider_stop: { code: "OWN_KEY_WRONG", at: "2026-12-22T17:30:00Z" } }));
+    expect(wrong).toContain("MiniMax said your key is wrong.");
+    expect(wrong).toMatch(/href="\/settings#model">Check my key/);
+    for (const html of [none, wrong]) expect(html).not.toContain("<button");
+  });
+  it("a page that failed: Retry failed pages, and who sends the bill", () => {
+    const html = show(own({ status: "completed_with_failures", provider_stop: null }), { pg: page("failed") });
+    expect(html).toContain("Retry failed pages");
+    expect(html).toContain("Your provider bills you for each page it draws.");
+    expect(html).not.toMatch(/free page|Technical detail/i);
+  });
+  it("a free manga whose person has no page left, and a tested key: the reason, and the key", () => {
+    const out = { ...FREE, block: { code: "FREE_PAGES_OUT", message: null, resetsAt: null, times: null } } as unknown as FreeView;
+    const html = show(own({ lane: "free", go_on_lanes: ["free", "own_key"], provider_stop: { code: "FREE_PAGES_OUT" } }), { free: out });
+    expect(html).toContain("Keep drawing with my key");
+    expect(html).not.toContain("Resume drawing");
+  });
+  it("a reader of somebody else's manga learns nothing about its key", () => {
+    const html = show(own({ go_on: null, go_on_lanes: null, provider_stop: null }), { canMake: false, free: null, key: NONE });
+    expect(html).toContain("Drawing stopped before this page.");
+    expect(html).not.toMatch(/key|MiniMax|Paused/);
   });
 });
 

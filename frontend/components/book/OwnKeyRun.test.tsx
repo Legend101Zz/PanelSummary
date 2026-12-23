@@ -207,6 +207,14 @@ describe("the end, on the own key", () => {
     expect(said(html)).toContain("Your provider bills you for each page it draws.");
     expect(orange(html)).toEqual(["Read the drawn pages"]);
   });
+  it("every page was refused by the provider: each says that it could not be drawn, and nothing blames PanelSummary's plan", () => {
+    const e = edition("completed_with_failures", [F, F]);
+    e.pages.forEach((p) => (p.error = "MiniMax answered 400: usage limit of the token plan"));
+    const t = said(panel("partial", e));
+    expect(t).toContain("0 of 2 pages are drawn. 2 pages could not be drawn.");
+    expect(t).toContain("This page could not be drawn.");
+    expect(t).not.toMatch(/The MiniMax plan|token plan/);
+  });
   it("Draw this page again: about two cents, from their provider", () => {
     const e = edition("complete", [A, A]);
     const grid = (key: KeyHere) => said(draw(createElement(PagesGrid, { bookId: BOOK.id, edition: e, defaultBeats: true, sectionTitles: {}, narrow: false, canRedraw: true, onRedraw: () => {}, held: false, free: free(), redrawOn: oneWay(ways(e, { key })) } as unknown as Parameters<typeof PagesGrid>[0])));

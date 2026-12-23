@@ -26,7 +26,7 @@ export function waysOn(o: {
   lanes: Lane[] | null | undefined;
   /** The lane of the newest run. It says whose words the page tells; it opens no way. */
   lane: Lane | null | undefined;
-  stop: ProviderStop | null;
+  stop: Pick<ProviderStop, "code" | "at"> | null;
   goOn: GoOn | null | undefined;
   key: KeyHere;
   refused: FreeRefusal | null;
@@ -43,7 +43,7 @@ export function waysOn(o: {
   return { own, ours, first: own && (main || o.oursBlocked) ? "own" : "ours" };
 }
 
-function ownWay(o: { stop: ProviderStop | null; goOn: GoOn | null | undefined; key: KeyHere; refused: FreeRefusal | null }, named: boolean, main: boolean): OwnWay | null {
+function ownWay(o: { stop: Pick<ProviderStop, "code" | "at"> | null; goOn: GoOn | null | undefined; key: KeyHere; refused: FreeRefusal | null }, named: boolean, main: boolean): OwnWay | null {
   if (isOwn(o.refused)) return { does: "wait", why: o.refused.block, said: true };
   const why = named && o.goOn ? blockOf(o.goOn) : null;
   if (why) return { does: "wait", why };
@@ -52,7 +52,7 @@ function ownWay(o: { stop: ProviderStop | null; goOn: GoOn | null | undefined; k
   if (!o.key.saved) return { does: "add" };
   if (o.stop?.code !== "OWN_KEY_WRONG") return { does: "draw" };
   // another key, or the same one after all: it was tested after the stop
-  const tested = o.key.tested_at !== null && Date.parse(o.key.tested_at) > (o.stop.at ? Date.parse(o.stop.at) : 0);
+  const tested = !!o.key.tested_at && !!o.stop.at && Date.parse(o.key.tested_at) > Date.parse(o.stop.at);
   return { does: tested ? "draw" : "check" };
 }
 

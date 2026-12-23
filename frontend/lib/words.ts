@@ -882,7 +882,7 @@ export function freeStoppedNote(drawn: number, total: number, left: number | nul
 /** A word of MiniMax or of our account with it. The server takes them out of a free run; this page would rather say less than show one. */
 const OUR_ACCOUNT = /minimax|usage limit|credits|token plan|insufficient_quota|\(2056\)|\bapi.?key\b|quota/i;
 const bare = (t: string) => t.trim().replace(/[.!]+$/, "").toLowerCase();
-/** plainReason for a member. There is no "Technical detail" when it would say nothing more than the sentence over it. */
+/** plainReason for a member, and for a manga on a key of one's own (its reasons are never about our account). There is no "Technical detail" when it would say nothing more than the sentence over it. */
 export function memberReason(raw: string | null | undefined, unknown = "This page could not be drawn."): { plain: string; detail: string | null } {
   if (OUR_ACCOUNT.test(raw ?? "")) return { plain: unknown, detail: null };
   const r = plainReason(raw, unknown);

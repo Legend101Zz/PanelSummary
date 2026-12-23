@@ -10,6 +10,7 @@ export type ShelfEdition = EditionSummary & {
   page_one_ready?: boolean;
   /** Whose key draws it, and its place in the line of free manga: from the running edition itself, for whoever may edit the book. */
   lane?: EditionDetail["lane"];
+  pair?: EditionDetail["pair"];
   queue?: EditionDetail["queue"];
 };
 
@@ -76,19 +77,25 @@ export function liveBook(b: LibraryBook, detail: EditionDetail | null, member: b
       // four pages draw at once, so pages 2 to 4 often finish before page 1: say page 1 is ready only when it is
       page_one_ready: detail.pages.some((p) => p.page_number === 1 && p.status === "accepted"),
       lane: detail.lane,
+      pair: detail.pair,
       queue: detail.queue,
       // it may have stopped since the shelf's answer: why, and whether it may go on
       provider_stop: detail.provider_stop,
       go_on: detail.go_on,
+      go_on_lanes: detail.go_on_lanes,
     },
   };
 }
 
-/** A free manga that waits for its turn (or was cut when making closed, and keeps its place). The site owner's own is not in this line. */
+/** A free manga that waits for its turn (or was cut when making closed, and keeps its place), and one on the person's own key that has a place in the line. The
+ * site owner's own is not in this line. */
 export function waitsInLine(book: ShelfBook): boolean {
   const e = book.latest_edition;
-  return spineState(book) === "drawing" && e?.lane === "free" && (!!e.queue || e.status === "queued");
+  return spineState(book) === "drawing" && ((e?.lane === "free" && (!!e.queue || e.status === "queued")) || (e?.lane === "own_key" && !!e.queue));
 }
+
+/** It stopped because the tab that draws it with the person's own key was closed: nothing went wrong, so the word is another one (the book page's badge). */
+export const stoppedWord = (book: ShelfBook): string => (book.latest_edition?.status === "failed" && book.latest_edition.provider_stop?.code === "OWN_KEY_AWAY" ? "Paused" : "Stopped");
 
 const READY_STAGES: ReadonlySet<string> = new Set(["queued", "understanding", "planning"]);
 
@@ -124,8 +131,8 @@ export function spineWord(book: ShelfBook): string {
       return `Drawing now · ${edition!.pages_accepted} of ${edition!.page_total}`;
     case "stopped":
       // stopped before any page was planned: no count to give
-      if (!(edition!.page_total > 0)) return "Stopped";
-      return `Stopped · ${edition!.pages_accepted} of ${edition!.page_total}`;
+      if (!(edition!.page_total > 0)) return stoppedWord(book);
+      return `${stoppedWord(book)} · ${edition!.pages_accepted} of ${edition!.page_total}`;
     case "unreadable":
       return "Couldn’t read the PDF";
     case "not-drawn":

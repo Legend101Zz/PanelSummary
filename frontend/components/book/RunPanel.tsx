@@ -417,7 +417,7 @@ export function RunPanel(p: RunPanelProps) {
       const stage = failedStage(e);
       const what = stage === "reading" ? "reading the book" : stage === "planning" ? "planning the pages" : "drawing the pages";
       const generic = `The model could not finish ${what}.`;
-      const r = free ? memberReason(e.error, generic) : plainReason(e.error, generic);
+      const r = free || own ? memberReason(e.error, generic) : plainReason(e.error, generic);
       note = (
         <RunNote role="alert" icon={<ProblemIcon />} title={`${failedStageLine(stage)}.`} detail={r.detail}>
           <p>
@@ -471,7 +471,7 @@ export function RunPanel(p: RunPanelProps) {
     const what = stage === "reading" ? "reading the book" : stage === "planning" ? "planning the pages" : "drawing the pages";
     const generic = `The model could not finish ${what}.`;
     // the server's sentence of a crash speaks of the pages that stay: here there is none
-    const r = free ? memberReason(e.error?.replace(/The pages drawn so far stay\.\s*/, ""), generic) : plainReason(e.error, generic);
+    const r = free || own ? memberReason(e.error?.replace(/The pages drawn so far stay\.\s*/, ""), generic) : plainReason(e.error, generic);
     const known = r.plain !== generic && !!e.error;
     // the frame: "The run failed while planning the pages: MiniMax didn't answer." (the first sentence of the reason;
     // any more of it goes under the title). An unknown reason: the stage only, the raw text behind Technical detail.
@@ -528,7 +528,7 @@ export function RunPanel(p: RunPanelProps) {
         <Disclosure label={failedPages.length === 1 ? `Why page ${failedPages[0].page_number} is missing` : "Why these pages are missing"}>
           <ul>
             {failedPages.map((pg) => {
-              const r = free ? memberReason(pg.error) : plainReason(pg.error);
+              const r = free || own ? memberReason(pg.error) : plainReason(pg.error);
               return (
                 <li key={pg.page_number} className={styles.failureRow}>
                   <span className={styles.failureThumb}>
