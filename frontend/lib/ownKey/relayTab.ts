@@ -196,8 +196,8 @@ function lookout(key: string): (text: string) => boolean {
   return (text) => {
     // A run of backslashes becomes one first: a search for \\+u would read a long run again from each of its signs, and the page would stand still.
     const read = text.replace(/\\+/g, "\\").replace(/\\u([\da-f]{4})/gi, letter).replace(/%(?:25)*([\da-f]{2})/gi, letter);
-    // In the second one \n, \r and \t go as a whole: they are line ends and tabs that were written as JSON once too often.
-    const both = [read.replace(/\\/g, ""), read.replace(/\\[nrt]?|[^\\\w.~+/-]+/g, "")];
+    // In the second one \n, \b and the like go as a whole: they are signs that were written as JSON once too often.
+    const both = [read.replace(/\\/g, ""), read.replace(/\\[bfnrt]?|[^\\\w.~+/-]+/g, "")];
     forget();
     return both.some((bare) => {
       const lower = bare.toLowerCase();
@@ -223,10 +223,13 @@ const PING = 'event: ping\ndata: {"type":"ping"}\n\n';
  * Reads the provider's stream and hands on the frames in order. The result is null when the answer is whole, else the refusal to send.
  *
  * A key can come in pieces, a few letters in each frame, with other text between them. So every text of a frame is put behind three others:
- * all the texts before it, those in the same field of the same block, and those in the same position of their frame. The key is looked for in
- * each of these runs, and in the frame as a whole. This is against a provider that repeats the key carelessly. One that sets out to hide it
- * can still do it: with a "-" after every letter, for example. Not found either: any letters or digits between the pieces in the same text
- * (a "<br>", line numbers, the frames of another service), and single letters that are sent twice.
+ * all the texts before it, those in the same field of the same block, and those in the same position of their frame. A text of a delta also
+ * goes behind those of the same type in the same block. That is what our worker puts together (packages/agent-runtime/src/relay.ts), and it
+ * drops the rest: nothing that it drops may stand between two pieces here. Who changes one of the two must look at the other.
+ *
+ * The key is looked for in each of these runs, and in the frame as a whole. This is against a provider that repeats the key carelessly. One
+ * that sets out to hide it can still do it: with a "-" after every letter, for example. Not found either: any letters or digits between the
+ * pieces in the same text (a "<br>", line numbers, the frames of another service), and single letters that are sent twice.
  *
  * Each frame of the provider makes one message, whatever it says: a ping of our own while the first ones wait, then the oldest frame. If
  * that depended on the text, a server could learn about the key from it.
@@ -251,9 +254,12 @@ async function passOn(body: ReadableStream<Uint8Array>, key: string, send: (fram
     }
     let found = false;
     let position = 0;
-    const json = JSON.stringify(data, (field, value) => {
+    const json = JSON.stringify(data, function (this: unknown, field, value) {
       if (typeof value !== "string" || (field === "type" && TYPES.has(value))) return value;
-      for (const place of ["all", `${data.index}/${field}`, `#${position++}`]) {
+      // The first sign of each name says of which kind the place is, so that no index can be made up to give a text the place of another one.
+      const places = ["all", `.${data.index}/${field}`, `#${position++}`];
+      if (this === data.delta) places.push(JSON.stringify([event, `${JSON.stringify(data.index)}`, `${data.delta.type}`, field]));
+      for (const place of places) {
         const run = (runs.get(place) ?? "") + value;
         if (holdsKey(run)) found = true;
         runs.set(place, run.slice(-RUN));

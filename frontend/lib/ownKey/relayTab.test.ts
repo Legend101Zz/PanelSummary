@@ -950,6 +950,8 @@ describe("a key in pieces, with something else between them", () => {
     "a space between the pieces, in frames of its own": (p) => p.flatMap((x) => [block(0, { text: x }), block(0, { text: " " })]),
     "a list, in one frame": (p) => [block(0, { text: JSON.stringify(p, null, 2) })],
     "in hex, with a colon after each piece": (p) => p.map((x) => block(0, { text: `${Buffer.from(x).toString("hex")}:` })),
+    "a field deeper in the delta, with an id before it in every second frame": (p) =>
+      p.map((x, i) => frame({ type: "content_block_delta", ...(i % 2 ? { request_id: noise(i) } : {}), index: 0, delta: { type: "text_delta", more: { text: x } }, trace: noise(i + 50) })),
     "two fields that take turns, the other one not there": (p) => p.map((x, i) => block(0, i % 2 ? { text: undefined, more: x } : { text: x })),
   };
   for (const [name, way] of Object.entries(ways)) {
