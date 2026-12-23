@@ -21,6 +21,32 @@ describe("KeepPrivate", () => {
     expect(html).toContain('data-keep-private="public"');
   });
 
+  describe("off, and the first page is not drawn: nobody else sees the book yet, and the line says when they will", () => {
+    const undrawn = (over: object = {}) => unescape(renderToStaticMarkup(createElement(KeepPrivate, { book: { id: "b1", visibility: "public", mine: true, undrawn: true, ...over } })));
+
+    it("the maker, and the site owner on a member's book", () => {
+      for (const over of [{}, { mine: false }]) {
+        expect(lineOf(undrawn(over)).replace(/<[^>]+>/g, "")).toBe("Public once its first page is drawn: then anyone can find it on this site and read it");
+      }
+    });
+    it("a private one says that it is private, and a refusal is a refusal", () => {
+      expect(lineOf(undrawn({ visibility: "private" })).replace(/<[^>]+>/g, "")).toBe(KEEP_PRIVATE.on);
+      expect(keepPrivateLine(false, ACCOUNT.saveFailed, KEEP_PRIVATE.on, KEEP_PRIVATE.offUndrawn)).toEqual({ text: ACCOUNT.saveFailed, alert: true });
+    });
+    it("the line's place is held for the longer sentence, also while the switch says private", () => {
+      for (const visibility of ["public", "private"]) {
+        const copies = [...undrawn({ visibility }).matchAll(/<span [^>]*data-reserve="keep-private-line"[^>]*>[\s\S]*?<\/span>/g)].map((m) => m[0]).join("");
+        expect(copies).toContain(KEEP_PRIVATE.offUndrawn);
+      }
+      expect(render("public")).not.toContain(KEEP_PRIVATE.offUndrawn); // a drawn book keeps no room for it
+    });
+    it("its first page is drawn while the page is open: the line is the plain one, and the place stays as high", () => {
+      const html = unescape(renderToStaticMarkup(createElement(KeepPrivateBody, { lineId: "l", visibility: "public", error: null, offReserve: KEEP_PRIVATE.offUndrawn, onChoose: () => undefined })));
+      expect(lineOf(html)).toContain(KEEP_PRIVATE.off);
+      expect(html.slice(html.indexOf("data-reserve"))).toContain(KEEP_PRIVATE.offUndrawn);
+    });
+  });
+
   it("on: the switch is checked, the line says who can see it, with the padlock", () => {
     const html = unescape(render("private"));
     expect(html).toMatch(/<input[^>]*checked/);

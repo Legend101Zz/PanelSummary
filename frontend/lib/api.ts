@@ -69,6 +69,10 @@ export interface BookAccess {
   can_make: boolean;
   /** May read the source PDF and the receipts. */
   can_see_source: boolean;
+  /** It is on the shelf of the person who asks, who did not make it. */
+  saved?: boolean;
+  /** Its first page is not drawn, so nobody else sees it yet, whatever `visibility` says. True only for its maker and the site owner: nobody else gets such a book. */
+  undrawn?: boolean;
 }
 
 export interface LibraryBook extends Book, BookAccess {
@@ -86,10 +90,6 @@ export interface BookSection {
 export interface BookDetail extends Book, BookAccess {
   /** The person who asks may remove the book. Told on the book's own answer, to those who may edit it. */
   can_remove?: boolean;
-  /** It is on the shelf of the person who asks, who did not make it. */
-  saved?: boolean;
-  /** Its first page is not drawn, so nobody else sees it yet, whatever `visibility` says. Told only to its maker and the site owner. */
-  undrawn?: boolean;
   sections: BookSection[];
   /** Words per PDF page, index = PDF page - 1. A page with no body text is 0. Empty before the PDF is parsed. */
   page_words?: number[];

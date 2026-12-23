@@ -138,7 +138,7 @@ describe("before Generate, a member", () => {
     const html = before();
     const t = said(html);
     expect(t).toContain("The text of the book and pictures of its drawn pages go to MiniMax, an AI service.");
-    expect(t).toContain('New manga are public: anyone can find them on this site. "Keep private" changes that.');
+    expect(t).toContain('New manga are public: once the first page is drawn, anyone can find them on this site. "Keep private" changes that.');
     expect(t.indexOf("New manga are public")).toBeLessThan(t.indexOf("Generate manga"));
     expect(html.match(/Generate manga/g)).toHaveLength(1);
     expect(orange(html)).toBe(1);

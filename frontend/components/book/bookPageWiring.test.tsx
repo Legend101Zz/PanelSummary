@@ -1,3 +1,4 @@
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type BookDetail, type EditionDetail, type MeUser, type Preflight } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
@@ -73,6 +74,21 @@ describe("Stop drawing for a person who may not make on the book", () => {
   it("nobody else, whatever the book says about whose it is", async () => {
     expect((await page(book({}), null)).visitor().onStop).toBeUndefined();
     expect((await page(book({ mine: true }), "member")).visitor().onStop).toBeUndefined();
+  });
+});
+
+describe("Keep private says who sees the book now", () => {
+  const undrawn = async (over: Partial<BookDetail>, firstPage: string) => {
+    server.edition = { ...running, pages: [{ page_number: 1, status: firstPage }, { page_number: 2, status: "accepted" }] };
+    const shown = (await page(book({ can_edit: true, visibility: "public", ...over }), "owner")).visitor().keepPrivate as ReactElement<{ book: BookDetail }>;
+    return shown.props.book.undrawn;
+  };
+  it("a book that others don't see yet, until page 1 itself is drawn, also when that happens while the page is open", async () => {
+    expect(await undrawn({ undrawn: true }, "drawing")).toBe(true);
+    expect(await undrawn({ undrawn: true }, "accepted")).toBe(false);
+  });
+  it("a book that others see stays one while its page 1 is drawn again", async () => {
+    expect(await undrawn({ undrawn: false }, "drawing")).toBe(false);
   });
 });
 

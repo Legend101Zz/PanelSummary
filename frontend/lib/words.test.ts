@@ -455,6 +455,7 @@ describe("words for people who cannot make manga", () => {
     expect(KEEP_PRIVATE.on).toBe("Private, only you and the site owner can see it");
     expect(KEEP_PRIVATE.onSiteOwner).toBe("Private, only you see it");
     expect(KEEP_PRIVATE.off).toBe("Public, anyone can find it on this site and read it");
+    expect(KEEP_PRIVATE.offUndrawn).toBe("Public once its first page is drawn: then anyone can find it on this site and read it");
   });
 });
 

@@ -780,7 +780,7 @@ export const freeRetryNote = (missing: number, left: number | null): string =>
 
 /** Before Generate, for a member. */
 export const SENT_TO_AI = "The text of the book and pictures of its drawn pages go to MiniMax, an AI service.";
-export const NEW_MANGA_PUBLIC = 'New manga are public: anyone can find them on this site. "Keep private" changes that.';
+export const NEW_MANGA_PUBLIC = 'New manga are public: once the first page is drawn, anyone can find them on this site. "Keep private" changes that.';
 export const DRAW_WITH = "Draw with";
 export const freePagesLeft = (s: Pick<FreeState, "left" | "limit"> | null): string => (s ? `Free pages, ${s.left.toLocaleString()} of ${s.limit.toLocaleString()} left` : "Free pages");
 export const CHANGE_IN_SETTINGS = "Change in Settings";
@@ -1173,6 +1173,8 @@ export function kickerParts(author: string | null | undefined, handle: string | 
 export const KEEP_PRIVATE = {
   label: "Keep private",
   off: "Public, anyone can find it on this site and read it",
+  /** `off`, while no first page was ever drawn: nobody else sees the book yet (`undrawn`, backend/app/access.py). */
+  offUndrawn: "Public once its first page is drawn: then anyone can find it on this site and read it",
   on: "Private, only you and the site owner can see it",
   /** `on`, when the person looking is the site owner. */
   onSiteOwner: "Private, only you see it",
@@ -1245,7 +1247,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each reading and each drawing: who started it and when, and for a drawing also whether it used free pages, which model was used and what it cost. We also store pictures of your PDF's pages with the book, and they go with it.",
       ],
       [
-        "Public manga can be read by anyone. Private ones only by their maker and the site owner. A book is public as soon as you add it, before any page is drawn, unless you chose in Settings that new manga start private. You can make it private on its page. The PDF itself can be opened only by you and the site owner. Only the PDF of the site's own sample is open to everyone.",
+        "Public manga can be read by anyone. Private ones only by their maker and the site owner. A book that you add is public, unless you chose in Settings that new manga start private, but other people see it only once its first page is drawn. Until then only you and the site owner see it. You can make it private on its page. The PDF itself can be opened only by you and the site owner. Only the PDF of the site's own sample is open to everyone.",
       ],
       [
         "On a day you start a free manga, go on with one or have a page of one drawn again, we also keep a one-way code made from your Google account id, with that date and how often you did so. A start that was refused can leave this record too. It stays when you delete your account, so that a new account does not get more that day. It is deleted after two days at the most.",

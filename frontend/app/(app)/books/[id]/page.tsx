@@ -735,7 +735,9 @@ export default function BookPage() {
   // owner on a member's book) that page plus Keep private.
   const kind = bookView(book);
   const removeBook = <RemoveBook book={book} editionId={edition?.id} onOpen={setRemoving} reload={loadBook} />;
-  const keepPrivate = <KeepPrivate book={book} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} onGone={loadBook} />;
+  // the book is not read again when page 1 of the run on this page is drawn, but from then on others see it
+  const undrawn = !!book.undrawn && !edition?.pages.some((p) => p.page_number === 1 && p.status === "accepted");
+  const keepPrivate = <KeepPrivate book={{ ...book, undrawn }} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} onGone={loadBook} />;
   if (kind !== "maker") {
     // a run that waits or is being drawn may be stopped by its maker and by the site owner
     const waits = book.can_edit ? { onStop: stop, stopping, stopError: stopErrorFor(stopError, edition) } : {};

@@ -320,7 +320,7 @@ describe("Add a book for a member with free pages", () => {
     expect(html).not.toMatch(/\bcost\b/);
   });
   it("says that a new manga is public before a PDF is chosen, unless this person's new manga start private", () => {
-    const PUBLIC = 'New manga are public: anyone can find them on this site. "Keep private" changes that.';
+    const PUBLIC = 'New manga are public: once the first page is drawn, anyone can find them on this site. "Keep private" changes that.';
     expect(page({ member: true, free: FREE })).toContain(PUBLIC);
     const may = { canMake: true, making: "open" as const, free: FREE };
     expect(screenFor(ME({ user: { ...MEMBER, default_visibility: "public" }, ...may }))).toContain(PUBLIC);

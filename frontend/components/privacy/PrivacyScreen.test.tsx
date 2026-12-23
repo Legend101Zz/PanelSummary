@@ -105,7 +105,7 @@ describe("the Privacy page says what stays after an account is deleted", () => {
       "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; how many free pages you used, the last day you added books and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
       "Your sessions, one for each time you sign in. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself. While you sign in, we also keep a short record of that sign-in, for about 10 minutes.",
       "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each reading and each drawing: who started it and when, and for a drawing also whether it used free pages, which model was used and what it cost. We also store pictures of your PDF's pages with the book, and they go with it.",
-      "Public manga can be read by anyone. Private ones only by their maker and the site owner. A book is public as soon as you add it, before any page is drawn, unless you chose in Settings that new manga start private. You can make it private on its page. The PDF itself can be opened only by you and the site owner. Only the PDF of the site's own sample is open to everyone.",
+      "Public manga can be read by anyone. Private ones only by their maker and the site owner. A book that you add is public, unless you chose in Settings that new manga start private, but other people see it only once its first page is drawn. Until then only you and the site owner see it. You can make it private on its page. The PDF itself can be opened only by you and the site owner. Only the PDF of the site's own sample is open to everyone.",
       "On a day you start a free manga, go on with one or have a page of one drawn again, we also keep a one-way code made from your Google account id, with that date and how often you did so. A start that was refused can leave this record too. It stays when you delete your account, so that a new account does not get more that day. It is deleted after two days at the most.",
       "For each day we also keep how much we set aside for each free manga and how much it cost us, by the manga's number, not by your name. This list stays when the manga or the account is deleted.",
     ]);
@@ -121,9 +121,9 @@ describe("the Privacy page says what stays after an account is deleted", () => {
     );
   });
 
-  it("and the upload page says the same facts: nothing before Generate, then the text and pictures of the drawn pages; public from the start", () => {
+  it("and the upload page says the same facts: nothing before Generate, then the text and pictures of the drawn pages; public once the first page is drawn", () => {
     expect(UPLOAD_TOLD.sent).toBe("Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.");
-    expect(NEW_MANGA_PUBLIC).toMatch(/^New manga are public: anyone can find them on this site\./);
+    expect(NEW_MANGA_PUBLIC).toMatch(/^New manga are public: once the first page is drawn, anyone can find them on this site\./);
   });
 
   it("says that a public book shows the handle, the title and the author written in the PDF, and its sections", () => {
