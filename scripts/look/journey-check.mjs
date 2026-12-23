@@ -253,7 +253,9 @@ async function walk(w) {
 
     // another book
     await go(page, "/upload");
-    check((await reads(page)).includes("You used your 10 free pages, so a new book can't be drawn."), t("before another PDF: You used your 10 free pages, so a new book can't be drawn."));
+    const USED_UP = "You used your 10 free pages, so a new book can't be drawn.";
+    await page.getByText(USED_UP).waitFor({ timeout: 15000 }).catch(() => {}); // it comes with the answer to how many are left
+    check((await reads(page)).includes(USED_UP), t(`before another PDF: ${USED_UP}`));
     await step("upload-used-up", "Another PDF: none left");
     await addPdf(writer, ESSAY);
     const ink = page.locator('[data-ink="FREE_PAGES_OUT"]');

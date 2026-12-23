@@ -18,7 +18,7 @@ from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorCollection
 
 from helpers import api_client, make_user, run_scenario, sign_in
-from test_feed import NOW, _ask, _Commands, _maker, _manga
+from test_feed import NOW, _ask, _Commands, _edition, _maker, _manga
 from test_kept_books import _processed_book
 from test_ownership import _insert_book
 from test_preflight import needs_mongo
@@ -227,6 +227,90 @@ def test_the_saved_shelf(monkeypatch, tmp_path):
             assert public == {"a": True, "b": True, "c": True, "own": False}
             (_, view, _) = (await api.get("/books", params={"scope": "saved"})).json()
             assert (view["id"], view["owner_handle"], view["latest_edition"]["id"]) == (str(a.id), "writer", a.feed_edition_id)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+async def _next_part(book, status: str) -> str:
+    """A newer edition with nothing to read yet: its page 1 is not accepted."""
+    from app.documents import Edition
+
+    edition_id = await _edition(book, status, {1: "pending"} if status == "drawing" else {})
+    await Edition.get_motor_collection().update_one(
+        {"_id": ObjectId(edition_id)}, {"$set": {"page_total": 9, "created_at": datetime.now(timezone.utc) + timedelta(minutes=1)}}
+    )
+    return edition_id
+
+
+async def _on_the_list(api, scope: str) -> dict[str, dict]:
+    """The edition that each title stands there with."""
+    answer = await api.get("/books", params={"scope": scope})
+    assert answer.status_code == 200, answer.text
+    return {view["title"]: view["latest_edition"] for view in answer.json()}
+
+
+@needs_mongo
+@pytest.mark.parametrize("status", ["queued", "drawing", "failed"])
+def test_a_manga_of_others_stands_there_with_what_is_drawn_while_the_next_part_is_made(monkeypatch, tmp_path, status):
+    """As in the feed. Its maker, and nobody else, has the next part on the shelf."""
+
+    async def scenario():
+        from app.documents import Edition
+
+        people, _ = await _library()
+        book = await _manga(people["maker"], title="two parts")
+        await Edition.get_motor_collection().update_one(
+            {"_id": ObjectId(book.feed_edition_id)}, {"$set": {"page_total": 6, "pages_accepted": 6}}
+        )
+        async with await _as(people["member"]) as api:
+            await _save(api, book)
+        newer = await _next_part(book, status)
+        for who, scope in ((None, "public"), ("member", "public"), ("member", "saved"), ("site owner", "public")):
+            async with await _as(people.get(who)) as api:
+                shown = (await _on_the_list(api, scope))["two parts"]
+            told = {key: shown[key] for key in ("id", "status", "page_total", "pages_accepted")}
+            assert told == {"id": book.feed_edition_id, "status": "complete", "page_total": 6, "pages_accepted": 6}, (who, scope)
+        async with await _as(people["maker"]) as api:
+            for scope in ("mine", "public"):
+                shown = (await _on_the_list(api, scope))["two parts"]
+                assert (shown["id"], shown["status"], shown["page_total"]) == (newer, status, 9), scope
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_manga_whose_drawn_edition_is_gone_or_another_books_stands_there_with_its_newest(monkeypatch, tmp_path):
+    async def scenario():
+        reader, writer = await _maker("reader"), await _maker("writer")
+        other = await _manga(writer, title="other")
+        books = {"gone": str(ObjectId()), "of another book": other.feed_edition_id, "no id": "x"}
+        async with await _as(reader) as api:
+            await _save(api, other)
+            for title, edition_id in books.items():
+                books[title] = await _manga(writer, title=title)
+                await _save(api, books[title])
+                newest = books[title].feed_edition_id
+                await _set(books[title], feed_edition_id=edition_id)
+                shown = await _on_the_list(api, "saved")
+                assert (shown[title]["id"], shown["other"]["id"]) == (newest, other.feed_edition_id), title
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_what_a_list_of_others_manga_costs(monkeypatch, tmp_path):
+    """One question for the editions of all of them."""
+    commands = _Commands(monkeypatch)
+
+    async def scenario():
+        reader, writer = await _maker("reader"), await _maker("writer")
+        async with await _as(reader) as api, await _as(None) as guest:
+            for count in range(1, 6):
+                await _save(api, await _manga(writer, -count, title=f"{count}"))
+                for asks, scope in ((api, "saved"), (guest, "public")):
+                    shown, sent = await commands.of(_on_the_list(asks, scope))
+                    assert len(shown) == count
+                    assert [command["find"] for command in sent if "find" in command].count("editions") == 1, (scope, count)
 
     _run(monkeypatch, tmp_path, scenario)
 

@@ -409,8 +409,9 @@ function readPart({ read, phase }) {
     const el = phase === "skeleton" ? main.querySelector('[data-reserve="book-top"]') : cls(/(^|\s)book-hero_top__/).find((n) => !n.hasAttribute("aria-hidden"));
     return el ? Math.round(el.getBoundingClientRect().height) : null;
   }
-  // read === "plank": the top of the stand's first plank (the planks layer under the rows, or the one plank of a single row), under main's top
-  const planks = cls(/(^|\s)stand_planks?__/).filter((n) => n.closest("[data-stand]"));
+  // read === "plank": the top of the stand's first plank that is shown (the planks layer under the rows, or the one plank of a single row), under
+  // main's top. The loading view holds a row for each person and hides those that are not for this one.
+  const planks = cls(/(^|\s)stand_planks?__/).filter((n) => n.closest("[data-stand]") && n.getClientRects().length);
   if (!planks.length) return null;
   return Math.round(Math.min(...planks.map((n) => n.getBoundingClientRect().top)) - main.getBoundingClientRect().top);
 }
