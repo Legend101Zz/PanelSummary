@@ -141,6 +141,11 @@ export function FeedScreen() {
     to.focus({ preventScroll: true });
   });
 
+  const again = () => {
+    if (me.status === "offline") void me.refresh();
+    retry();
+  };
+
   // ---- what comes after the list: null while more is on its way (also while we do not know who this is: the empty feed's button depends on it)
   const failed = state === "failed";
   const ending = failed ? (items.length || cursor ? FEED.nextFailed : FEED.failed) : cursor || state === "asking" ? null : items.length ? FEED.end : me.status === "loading" ? null : FEED.empty;
@@ -149,7 +154,7 @@ export function FeedScreen() {
       <FeedSkeleton />
     ) : failed ? (
       <FeedNote title={ending}>
-        <Button variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={retry}>
+        <Button variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={again}>
           {FEED.retry}
         </Button>
       </FeedNote>
