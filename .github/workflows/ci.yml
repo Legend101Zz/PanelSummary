@@ -133,7 +133,11 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: The search finds a key
         run: node --test scripts/own-key-proof/scan.test.mjs
-      - name: One manga, and no key where none may be
-        run: node scripts/own-key-proof/run.mjs --mongo-url mongodb://127.0.0.1:27017 --python "$(which python)"
-      - name: Four planted keys, each must be found
+      - name: A manga on the site's key and one on a person's own
+        run: node scripts/own-key-proof/run.mjs --mode both --mongo-url mongodb://127.0.0.1:27017 --python "$(which python)"
+      - name: What can go wrong on a person's own key
+        run: node scripts/own-key-proof/run.mjs --mode own-key --story all --mongo-url mongodb://127.0.0.1:27017 --python "$(which python)"
+      - name: Six planted faults on a person's own key
+        run: node scripts/own-key-proof/run.mjs --mode own-key --plant all --mongo-url mongodb://127.0.0.1:27017 --python "$(which python)"
+      - name: Four planted faults on the site's key
         run: node scripts/own-key-proof/run.mjs --plant all --mongo-url mongodb://127.0.0.1:27017 --python "$(which python)"

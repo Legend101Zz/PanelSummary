@@ -85,7 +85,7 @@ class Recorder:
 
 def with_test_socket(app):
     """The app, and two socket addresses of the proof's own: every run sends them a text and some bytes, so the recorder
-    is tested with socket messages although the product has no socket yet. The second one reads none of them."""
+    is tested with socket messages in each mode. The second one reads none of them."""
 
     async def either(scope, receive, send) -> None:
         if scope["type"] != "websocket" or scope["path"] not in (TEST_SOCKET, DEAF_SOCKET):

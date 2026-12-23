@@ -1,33 +1,41 @@
-# The proof that a user's own key stays out
+# The proof that a person's own key stays out
 
-A person can later draw with their own MiniMax key. That key must never reach our servers, logs, database or
-traces. This folder tests that. It starts the real API, job runner and worker with a fake provider and draws one
-manga. It records what the API receives, what the runner and the worker say to each other, and what the three write,
-and searches all of that for the key. What it cannot find is in a list below.
+A person can draw a manga with their own MiniMax key. The key stays in their browser: the open tab asks MiniMax and
+hands the answers to our server. The key must never reach our servers, logs, database or traces. This folder tests that.
+It starts the real API, job runner and worker with a fake provider and draws one manga. It records what the API
+receives, what the runner and the worker say to each other, and what the three write, and searches all of that for the
+key. What it cannot find is in a list below.
 
-Today there are no runs with a user's key. So the proof now shows two things: the servers work as before (mode
-`direct`), and the search finds a key that is put where a real fault would put it (`--plant`).
+There are two modes. In `own-key` the manga is drawn on a person's own key. In `direct` it is drawn on the site's key,
+and no person's key is used at all: that run shows what the other one is compared with.
 
 ## Run it
 
-You need `mongod` on your PATH, the backend's Python environment in `backend/.venv` and `pnpm install`. No key, no
-`.env` file and no running stack.
+You need `mongod` on your PATH, the backend's Python environment in `backend/.venv`, `pnpm install`, and Node 22.18 or
+newer. No key, no `.env` file and no running stack.
 
 ```sh
-node --test scripts/own-key-proof/scan.test.mjs        # the search itself
-node scripts/own-key-proof/run.mjs                     # one manga with the site's key: PASS, exit 0
-node scripts/own-key-proof/run.mjs --plant all         # four faults, each must be found: PASS, exit 0
-node scripts/own-key-proof/run.mjs --plant log         # one fault: FAIL, exit 1, and the report names the place
-node scripts/own-key-proof/run.mjs --mode own-key      # FAIL, exit 1: own-key runs do not exist yet
+node --test scripts/own-key-proof/scan.test.mjs                      # the search itself
+node scripts/own-key-proof/run.mjs --mode both                       # a manga in each mode, and the two compared
+node scripts/own-key-proof/run.mjs --mode own-key --story all        # four mangas on which something goes wrong
+node scripts/own-key-proof/run.mjs --mode own-key --plant all        # six faults, each must be found
+node scripts/own-key-proof/run.mjs --plant all                       # four faults in mode direct, each must be found
+node scripts/own-key-proof/run.mjs --mode own-key --plant ticket     # one fault: FAIL, exit 1, and the report names the place
 ```
 
-One run takes 20 to 35 seconds on a quiet machine and several times that on a busy one. The last line is `PASS` or `FAIL`.
+The last line is `PASS` (exit 0) or `FAIL` (exit 1). On a Mac with much other work, one run took from half a minute to
+four minutes, `--mode both` and `--story all` three to nine minutes each, and `--plant all` one to four.
 
 | Option | What it does |
 |---|---|
+| `--mode direct`, `own-key` or `both` | Whose key the manga is drawn on. Without it: `direct` |
+| `--story NAME` | What goes wrong on the way, see below. `--provider-echoes` is the same as `--story echoes` |
+| `--plant NAME` | A fault that the proof must find, see below |
 | `--mongo-url mongodb://127.0.0.1:27017` | Uses a MongoDB that runs already (CI does this), with a database of its own that it drops at the end |
 | `--python FILE` | Another Python than `backend/.venv/bin/python` |
 | `--keep` | Keeps the folder of the run, to look at it. Remove it yourself |
+
+`all` and `both` start two runs at a time.
 
 ## What a run does
 
@@ -36,11 +44,43 @@ One run takes 20 to 35 seconds on a quiet machine and several times that on a bu
    comes from your shell except the folder of `node`, the temporary folder and `LD_LIBRARY_PATH`. They start in an
    empty folder, so they find no `.env` file.
 3. It signs a test person in, uploads the book of `happy-prince-two-tales`, and asks for the manga. The fake provider
-   answers with the saved answers of that book, in MiniMax's stream form.
+   answers with the saved answers of that book, in MiniMax's stream form. In mode `own-key` the person has the site
+   open in a tab.
 4. It stops the servers, writes each collection as JSON, and searches every place below.
 5. It stops what it started, by process number, and removes its folder. This also happens after Ctrl-C, an error, a
-   time limit of 240 seconds, or `kill -9`. Only after `kill -9` with `--mongo-url`, the run's database stays
+   time limit of 900 seconds, or `kill -9`. Only after `kill -9` with `--mongo-url`, the run's database stays
    (its name starts with `ps_own_key_proof_`).
+
+## The tab
+
+`tab.mjs` is the person's browser: a process of its own that runs the site's own file `frontend/lib/ownKey/relayTab.ts`.
+The person's key is told to it on its input, and is in no argument and no environment. It is not our side, so what it
+prints goes into no file, and it has no folder to write in. Two things are not as in a browser. The tab adds the cookie
+and the origin to the socket itself, which a browser does. And its `fetch` is wrapped, because the one of Node can forget
+that a call was stopped, and a browser's does not.
+
+It is not the whole site: the field for the key and the browser's own storage have tests in `frontend/`.
+
+## The stories
+
+| `--story` | What goes wrong | How it must end |
+|---|---|---|
+| `echoes` | The provider sends the key back in 17 ways: in headers, errors, the model's words, whole and in pieces, in base64 and hex, in a tool's arguments, in ids and names | One stop, "MiniMax did not answer." After "Keep drawing" the pages go on |
+| `refusals` | The provider refuses calls with 401, 402 and 429, and says the key each time | Four stops, each with its own words |
+| `away` | The tab is closed in the middle of a page | "Paused while you were away." After "Keep drawing" the manga is complete |
+| `stop` | The person presses Stop in the middle of a page | The call at the provider ends too, and the manga is cancelled |
+
+The key must be nowhere on our side in each. Also: no page that is ready is asked for again, and the person never reads
+that something went wrong on our side. `echoes` and `refusals` end early, with Stop.
+
+## The same manga in both modes
+
+`--mode both` compares what the two runs left. All must be the same: the questions to the provider, letter by letter,
+the pages, the tokens, the costs and every other field of the manga in the database. Only the ids, the times and the
+fields that say whose key it was may differ. A cost may differ by 0.00001 dollars, because only the worker rounds it. On
+the site's key a goal may also have one turn more: the agent library can begin one when the answer is accepted already, and
+the worker cuts it off.
+Both draw one page at a time. With more, a page may or may not be told of the page before it.
 
 ## The places
 
@@ -60,8 +100,12 @@ One run takes 20 to 35 seconds on a quiet machine and several times that on a bu
 | every other file they wrote | All other files that are in the run's folder at the end: the stored PDF, temporary files, the guards' notes. Not MongoDB's own files |
 | OUTSIDE: all the provider received | Not our side. The key of the run must be here, or the proof did not see a real run |
 
-The user's key must be in none of them. The site's key must be in two only: the worker's environment and the
-provider. In mode `own-key` the provider must have the user's key instead.
+The person's key ("user's key" in the report) must be in none of them. The site's key must be in two only: the worker's
+environment and the provider. In mode `own-key` the provider must have the person's key instead, and never the site's.
+
+In that mode the runner gives the worker a ticket, which opens the way to the person's tab for a while. A ticket is no key,
+but it is a secret too. It may only be where the runner gives it to the worker, and where the worker shows it to the API.
+The search looks for its signature, in pieces of 16 characters or more.
 
 Each place on our side must also show that the search can see it. A run fails when a place has no file or nothing in
 it, when a collection that a manga fills has no row, or when the harmless word is not found. Each place but the
@@ -75,7 +119,7 @@ A server that ends before it is asked to makes the run fail too.
 
 **What they refuse.** Each connection, name lookup and datagram that Python or Node makes to another machine, and
 Python's lines for the system's log. On this machine the worker can reach only the fake provider, and the API and the
-runner only MongoDB and the recorder in front of the worker. The worker also runs with Node's own permission system:
+runner only MongoDB and the recorder in front of the worker. In mode `own-key` a goal may reach only the API. The worker also runs with Node's own permission system:
 its JavaScript can write only in the run's folder.
 
 **What they note.** Each thing that they refuse, each call of `node:fs` that Node's permission system refuses (and
@@ -98,14 +142,18 @@ run's folder. So it does not matter whether a worker has made it before, and a l
 
 MongoDB has no guard. The one that a run starts listens only on this machine.
 
-## The four plants
+## The plants
 
 | `--plant` | The fault | Found in |
 |---|---|---|
 | `request` | The browser sends the key to the API in a header | API: all it received |
 | `log` | The key is in an address that the worker logs | worker: log |
 | `database` | The key is in the error text of a manga | database: editions |
-| `trace` | The provider repeats the key in an error, and the worker keeps the error | worker: outcome of every run, and each place that the error goes to |
+| `trace` | The provider repeats the key and the worker keeps it. In mode `direct` in an error. In mode `own-key` in a page, with a tab that does not see it | worker: outcome of every run, and each place that it goes to |
+| `ticket` (`own-key` only) | A ticket is in an address that the worker logs | worker: log |
+| `site-key` (`own-key` only) | One goal of the manga is drawn on the site's key | OUTSIDE: all the provider received |
+
+A run with a plant ends at page 6, with Stop.
 
 ## What the search finds
 
@@ -132,12 +180,7 @@ So a key that is cut over two log lines or two stream frames is found when one p
 - What the API answers, except the receipts.
 - A request that is so broken that the web server refuses it before the API sees it.
 - MongoDB's log, with `--mongo-url`.
-- What is not started here: the browser, the Next.js server, nginx and its logs, backups, the real provider.
-- A way through the code that this one manga does not use. Most errors are such a way.
+- What is not started here: a real browser and its storage, the Next.js server, nginx and its logs, backups, the real
+  provider.
+- A way through the code that these mangas do not use.
 - What a server would do later than the end of the run, for example with a timer that is longer than the run.
-
-## When own-key runs exist
-
-Mode `own-key` must then draw the manga with the user's key, and change what is expected: the user's key at the fake
-provider, the site's key only in the worker's environment. The tab's part must run outside the three servers, and must
-send its requests to the fake provider. CI must then run this mode too.

@@ -12,7 +12,7 @@ import { inFolder, problems, start, until } from "./processes.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WITH_MY_KEY = { lane: "own_key", pair: "minimax-flash" };
 const MOST_STOPS = 9; // the API lets a person start ten times a day
-const WAIT_S = 480; // for a manga, or for its next stop
+const WAIT_S = 840; // for a manga, or for its next stop
 
 /** The word through every way a request can carry something: the recording must have each. */
 export const WAYS = ["address", "header", "body", "refused-body", "socket-text", "socket-bytes", "socket-unread"];

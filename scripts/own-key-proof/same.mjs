@@ -15,6 +15,8 @@ const MAY_DIFFER = {
   times: /(^|\.)(\$date|at|\w+_at|latency_ms|model_ms|ms|active_seconds)$/,
   "whose key": /(^|\.)(lane|pair|own_key_calls|own_key_cost_usd)$/,
 };
+/** The call that comes too late (fake-provider.mjs) counts as a turn. On an own key there is none. */
+const TOO_LATE = "one turn more on the site's key, cut off after the accepted answer";
 
 /** On the site's key the worker counts the cost, and rounds it to a millionth of a dollar. On an own key the server does, and does not. */
 const ROUNDING_USD = 0.00001;
@@ -29,7 +31,7 @@ export function whatIsLeft({ word, calls }) {
   };
   const rowsOf = (table) =>
     readFileSync(inFolder("dump", `${table}.json`), "utf8").trim().split("\n").map((line) => JSON.parse(line, (_, value) => short(value))).filter((row) => row._id !== "own-key-proof");
-  return { asked: calls.map(({ goal, asked }) => `${goal}: ${asked}`), rows: Object.fromEntries(Object.keys(TABLES).map((table) => [table, rowsOf(table)])) };
+  return { asked: calls.filter((call) => !call.tooLate).map(({ goal, asked }) => `${goal}: ${asked}`), rows: Object.fromEntries(Object.keys(TABLES).map((table) => [table, rowsOf(table)])) };
 }
 
 function* leaves(value, path = "") {
@@ -59,6 +61,7 @@ export function areTheSame(direct, own) {
   const differ = paths.filter((path) => !same(path));
   const names = (some) => [...new Set(some.map((path) => path.split(".").filter((name) => !/^\d+$/.test(name)).slice(-2).join(".")))].join(", ");
   const allowed = Object.entries(MAY_DIFFER).map(([why, form]) => [why, differ.filter((path) => form.test(path))]);
+  allowed.push([TOO_LATE, differ.filter((path) => path.endsWith(".turns") && a.get(path) === b.get(path) + 1)]);
   const wrong = differ.filter((path) => !allowed.some(([, paths]) => paths.includes(path)));
 
   const pages = ({ rows }) => rows.edition_pages.map(({ page_number, status, spec, svg_hash, svg, texts, panels }) => JSON.stringify([page_number, status, spec, svg_hash, svg, texts, panels]));
@@ -73,7 +76,7 @@ export function areTheSame(direct, own) {
     ["fields in the database", a.size, b.size, `${paths.filter(same).length} the same`],
   ].map((row) => row.map(String));
   for (const row of lines) console.log(`${row[0].padEnd(26)}${row[1].padStart(12)}${row[2].padStart(12)}  ${row[3]}`.trimEnd());
-  for (const [why, paths] of allowed) console.log(`They differ as they may, ${why}: ${paths.length} fields (${names(paths)})`);
+  for (const [why, paths] of allowed.filter(([, paths]) => paths.length > 0)) console.log(`They differ as they may, ${why}: ${paths.length} fields (${names(paths)})`);
   for (const path of wrong) console.log(`PROBLEM: ${path} is ${JSON.stringify(a.get(path))} on the site's key and ${JSON.stringify(b.get(path))} on an own key`);
   return wrong.length === 0 && samePages === pages(direct).length && samePages > 0 && sameQuestions === direct.asked.length && sameQuestions === own.asked.length;
 }

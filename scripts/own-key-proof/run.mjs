@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 /**
- * The proof that a user's own key stays out of our side. README.md says what it does and what it cannot see.
+ * The proof that a person's own key stays out of our side. README.md says what it does and what it cannot see.
  *
- *   node scripts/own-key-proof/run.mjs [--mode direct|own-key] [--plant request|log|database|trace|all]
+ *   node scripts/own-key-proof/run.mjs [--mode direct|own-key|both] [--story NAME|all] [--plant NAME|all]
  *        [--mongo-url mongodb://127.0.0.1:27017] [--python python3] [--keep]
  *
- * It starts the real API, job runner and worker with a fake provider, draws one manga, stops them, and searches what
- * they received and wrote. The last line is PASS (exit 0) or FAIL (exit 1). With a planted key it must be FAIL;
- * `--plant all` runs the four and passes when each was caught.
+ * It starts the real API, job runner and worker with a fake provider, draws one manga, stops them, and searches what they
+ * received and wrote. The last line is PASS (exit 0) or FAIL (exit 1). With a planted key it must be FAIL.
  */
 import "./local-only.mjs"; // first: this process does not leave the machine either
 
@@ -32,7 +31,7 @@ const ROOT = path.resolve(HERE, "../..");
 const REPLAY = path.join(ROOT, "scripts/fixtures/replays/happy-prince-two-tales");
 const BOOK = path.join(ROOT, "scripts/acceptance/books/happy-prince-two-tales.pdf");
 const PAGES = JSON.parse(readFileSync(path.join(REPLAY, "plan.json"), "utf8")).pages.length;
-const TIME_LIMIT_S = 540; // on a busy machine a run has taken 231 s
+const TIME_LIMIT_S = 900; // on a busy machine a run has taken 489 s
 const PLANT_ENDS_AT = "page 6"; // a planted key is found in a part of a manga too
 const CAUGHT = "The planted key was found where it was put";
 

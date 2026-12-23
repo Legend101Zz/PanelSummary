@@ -70,6 +70,8 @@ export function once(goal, change) {
  *
  * `calls` has one entry for each request: its path, its status, the key it carried, its goal, a hash of what was asked (without
  * `word`, which is another in each run), and whether the connection is `over`. `held` is the held call, once it has its half.
+ * On the site's key the agent library sometimes begins one more call when the answer is accepted, and the worker cuts it off at once.
+ * No provider is quicker than that, so such a call is `tooLate` and gets no answer.
  */
 export async function startProvider({ replay, record, word, trouble = () => undefined }) {
   const saved = (file) => JSON.parse(readFileSync(path.join(replay, file), "utf8"));
@@ -97,6 +99,8 @@ export async function startProvider({ replay, record, word, trouble = () => unde
       const body = JSON.parse(raw.toString("utf8"));
       const next = answerFor(body, saved);
       Object.assign(call, { goal: next.goal, asked: createHash("sha256").update(JSON.stringify(body).replaceAll(word, "WORD")).digest("hex") });
+      call.tooLate = JSON.stringify(body.messages.at(-1)).includes('"ACCEPTED');
+      if (call.tooLate) return undefined;
       const good = { status: 200, headers: { "content-type": "text/event-stream" }, frames: framesOf(body, next, raw.length) };
       return send({ ...good, ...trouble(call)?.(good, { body, next, bytes: raw.length }) });
     } catch (problem) {
