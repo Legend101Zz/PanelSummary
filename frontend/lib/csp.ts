@@ -16,12 +16,13 @@ import { PAIRS } from "@/lib/ownKey/pairs";
 export function policy({ nonce, api, dev }: { nonce: string; api: string; dev: boolean }): string {
   const origins = apiOrigins(api);
   const pairs = new Set(Object.values(PAIRS).map((pair) => new URL(pair.url).origin));
-  // next dev builds its modules with eval and tells the page of a change over a socket.
-  const devScript = dev ? ["'unsafe-eval'"] : [];
+  // next dev builds its modules with eval, puts no nonce on the script of a loading screen (so 'self' must count there, and it does only without
+  // 'strict-dynamic'), and tells the page of a change over a socket.
+  const loaded = dev ? "'unsafe-eval'" : "'strict-dynamic'";
   const devSocket = dev ? ["ws://localhost:*", "ws://127.0.0.1:*"] : [];
   return [
     ["default-src", "'none'"],
-    ["script-src", "'self'", `'nonce-${nonce}'`, "'strict-dynamic'", ...devScript],
+    ["script-src", "'self'", `'nonce-${nonce}'`, loaded],
     ["style-src", "'self'", "'unsafe-inline'"],
     ["img-src", "'self'", ...origins.slice(0, 1), "blob:", "data:"],
     ["font-src", "'self'"],

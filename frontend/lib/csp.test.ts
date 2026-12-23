@@ -72,16 +72,14 @@ describe("the policy in production", () => {
 });
 
 describe("the policy in development", () => {
-  it("adds eval and the dev server's socket, and nothing else", () => {
+  it("adds eval and the dev server's socket, goes by our own address for scripts, and is the same in the rest", () => {
     const at = { nonce: N, api: "http://localhost:8000" };
-    const live = read(policy({ ...at, dev: false }));
-    const dev = read(policy({ ...at, dev: true }));
-    expect(Object.keys(dev)).toEqual(Object.keys(live));
-    for (const name of Object.keys(live)) {
-      const more = dev[name].filter((s) => !live[name].includes(s));
-      expect(live[name].filter((s) => !dev[name].includes(s)), name).toEqual([]);
-      expect(more, name).toEqual(name === "script-src" ? ["'unsafe-eval'"] : name === "connect-src" ? ["ws://localhost:*", "ws://127.0.0.1:*"] : []);
-    }
+    const { "script-src": scripts, "connect-src": connect, ...rest } = read(policy({ ...at, dev: true }));
+    const { "script-src": _scripts, "connect-src": live, ...liveRest } = read(policy({ ...at, dev: false }));
+    // Next's dev server puts no nonce on the script of a loading screen: with 'strict-dynamic' the browser would block it.
+    expect(scripts).toEqual(["'self'", `'nonce-${N}'`, "'unsafe-eval'"]);
+    expect(connect).toEqual([...live, "ws://localhost:*", "ws://127.0.0.1:*"]);
+    expect(rest).toEqual(liveRest);
   });
 });
 

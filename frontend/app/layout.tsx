@@ -45,7 +45,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     // suppressHydrationWarning: the head script marks <html> with the theme and the remembered view before React runs.
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_SCRIPT + ";" + VIEW_SCRIPT }} />
+        {/* suppressHydrationWarning: the browser shows no script the nonce as an attribute, and React would call that a difference. */}
+        <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: THEME_SCRIPT + ";" + VIEW_SCRIPT }} />
         {PRELOAD.map((f) => (
           <link key={f.href} rel="preload" href={f.href} as="font" type={f.type} crossOrigin="anonymous" />
         ))}
