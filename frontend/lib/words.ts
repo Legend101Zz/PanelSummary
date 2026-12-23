@@ -939,6 +939,24 @@ export const shelfLabel = (canMake: boolean): string => (canMake ? "My shelf" : 
 /** The button that goes to the shelf, on the 404, the Make screens and the reader's dead end. */
 export const shelfButton = (canMake: boolean): string => (canMake ? "Go to my shelf" : "Go to the shelf");
 
+/** The feed: what it says when there is nothing to show, and at the end. */
+export const FEED = {
+  empty: "No manga here yet.",
+  failed: "The feed could not be loaded.",
+  nextFailed: "The next manga could not be loaded.",
+  gone: "This manga is not here any more.",
+  pageFailed: "This page could not be loaded.",
+  end: "You’re caught up.",
+  endLine: "That’s every new manga in the feed for now.",
+  /** The second sentence of the end, where there is room for it (from 821 px up). */
+  endMore: "New ones show up here when people finish them.",
+  make: "Make your own manga",
+  readToday: "Read today",
+  retry: "Try again",
+  previous: "Previous manga",
+  next: "Next manga",
+} as const;
+
 /**
  * The reader's dead ends. `load`: the manga could not be loaded; `missing`: no such edition (or one that is another book's, or
  * private: a private one answers like a missing one); `empty`: the book has no edition. The maker's words say what to do next;

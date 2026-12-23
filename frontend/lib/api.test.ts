@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, ApiError, READ_LIMIT_MS, WRITE_LIMIT_MS, deleteAccount, getMe, getPreflight, listBooks, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
+import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, deleteAccount, getFeed, getMe, getPreflight, listBooks, loadPage, loadedPage, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -63,6 +63,37 @@ describe("the API client sends the session", () => {
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ welcomed: true });
     expect(init.credentials).toBe("include");
+  });
+});
+
+describe("the feed", () => {
+  it("asks for the top, for a book, or for what comes after an answer", async () => {
+    const fetchMock = vi.fn(async () => answer({ items: [], next_cursor: null, has_newer: false }));
+    vi.stubGlobal("fetch", fetchMock);
+    await getFeed();
+    await getFeed({ start: "b1" });
+    await getFeed({ cursor: "a+b/c=" });
+    expect(fetchMock.mock.calls.map((c) => (c as unknown as [string])[0])).toEqual([`${API_URL}/feed`, `${API_URL}/feed?start=b1`, `${API_URL}/feed?cursor=a%2Bb%2Fc%3D`]);
+  });
+});
+
+describe("the pages that are kept", () => {
+  it("are asked for once, and only the last ones are kept: a long feed does not fill the memory", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => (asked.push(url), answer({ page_number: 1, status: "accepted", svg: "<svg/>" })));
+    for (let i = 0; i < PAGES_KEPT; i++) await loadPage(`e${i}`, 1);
+    await loadPage("e0", 1); // asked for again: it is the newest one now
+    expect(asked).toHaveLength(PAGES_KEPT);
+    expect(loadedPage("e0", 1)?.svg).toBe("<svg/>");
+    await loadPage("one more", 1);
+    expect([loadedPage("e0", 1) !== null, loadedPage("e1", 1), loadedPage("e2", 1) !== null]).toEqual([true, null, true]);
+    await loadPage("e1", 1);
+    expect(asked).toHaveLength(PAGES_KEPT + 2);
+  });
+  it("a page that is not drawn is asked for again", async () => {
+    vi.stubGlobal("fetch", async () => answer({ page_number: 1, status: "pending", svg: null }));
+    await loadPage("waiting", 1);
+    expect(loadedPage("waiting", 1)).toBeNull();
   });
 });
 
