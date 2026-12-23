@@ -28,9 +28,11 @@ export interface FreeRefusal {
   /** When, in ms: a refusal is not taken back at once (refusalAfter). */
   at: number;
   block: FreeBlock;
+  /** The press was to draw on the person's own key: the reason says nothing about the free pages. */
+  lane?: "own_key";
 }
 
-const CODES: ReadonlySet<string> = new Set<FreeCode>(["FREE_PAGES_OUT", "FREE_RUN_TODAY", "FREE_AGAIN_TODAY", "FREE_DAY_BUDGET", "ONE_RUN"]);
+const CODES: ReadonlySet<string> = new Set<FreeCode>(["FREE_PAGES_OUT", "FREE_RUN_TODAY", "FREE_AGAIN_TODAY", "FREE_DAY_BUDGET", "ONE_RUN", "OWN_KEY_TODAY"]);
 /** These hold whatever the person presses. The others are about starting (one a day), about going on (five a day), or about one choice. */
 const ABOUT_THE_PERSON: ReadonlySet<FreeBlock["code"]> = new Set(["FREE_PAGES_OUT", "ONE_RUN", "CLOSED"]);
 
@@ -43,25 +45,27 @@ export function isFreeMember(me: { ready: boolean; siteOwner: boolean }, start: 
   if (me.ready) return !me.siteOwner;
   if (refused) return true;
   if (start !== undefined) return start !== null;
-  if (lane) return lane === "free";
+  if (lane && lane !== "own_key") return lane === "free"; // on their own key both draw
   return null;
 }
 
 /** The code of a refused press, or null when the refusal is another one (then the page shows it as it always did). */
-export function freeRefusal(e: unknown, kind: PaidKind, scopeKey: string, now: number): FreeRefusal | null {
+export function freeRefusal(e: unknown, kind: PaidKind, scopeKey: string, now: number, lane?: Lane): FreeRefusal | null {
   if (!(e instanceof ApiError) || e.status !== 409 || !e.code || !CODES.has(e.code)) return null;
-  return { kind, scopeKey, at: now, block: blockOf({ can_start: false, code: e.code as FreeCode, message: e.message, resets_at: e.resetsAt ?? null })! };
+  const block = blockOf({ can_start: false, code: e.code as FreeCode, message: e.message, resets_at: e.resetsAt ?? null })!;
+  return { kind, scopeKey, at: now, block, ...(lane === "own_key" ? { lane } : {}) };
 }
 
 const closed: FreeBlock = { code: "CLOSED", message: null, resetsAt: null, times: null };
 /** The server's no, from an estimate, from an edition or from a refused press. No code: making is closed. */
-function blockOf(s: GoOn): FreeBlock | null {
+export function blockOf(s: GoOn): FreeBlock | null {
   if (s.can_start) return null;
   if (!s.code) return closed;
   // how often a free manga was continued is only in the sentence
   const times = s.code === "FREE_AGAIN_TODAY" ? Number(/(\d+) times?\b/.exec(s.message ?? "")?.[1] ?? 0) || null : null;
   return { code: s.code, message: s.message, resetsAt: s.resets_at, times };
 }
+const aboutFree = (r: FreeRefusal | null) => (r?.lane === "own_key" ? null : r);
 const outOfPages: FreeBlock = { code: "FREE_PAGES_OUT", message: null, resetsAt: null, times: null };
 
 /** The newest answer about starting that the page has: the last chosen part's, else the whole book's. undefined: none yet. */
@@ -84,7 +88,7 @@ export function freeDoor(o: {
   /** The button this is about. */
   kind?: "generate" | "continue";
 }): "open" | "wait" | FreeBlock {
-  const r = o.refused;
+  const r = aboutFree(o.refused);
   if (r && (ABOUT_THE_PERSON.has(r.block.code) || r.block.code === "FREE_RUN_TODAY" || (r.kind === (o.kind ?? "generate") && r.scopeKey === o.scopeKey))) return r.block;
   if (o.free?.left === 0) return outOfPages;
   const start = o.preflight ? o.preflight.free : o.last;
@@ -101,7 +105,7 @@ export function freeDoor(o: {
  * A press that was refused says its own reason, also when the edition says another one. null: yes, as far as the page knows.
  */
 export function goOnBlock(o: { kind: "again" | "approve"; goOn: GoOn | null | undefined; refused: FreeRefusal | null }): FreeBlock | null {
-  const r = o.refused;
+  const r = aboutFree(o.refused);
   if (r && (ABOUT_THE_PERSON.has(r.block.code) || !isStart(r.kind))) return r.block;
   const block = o.goOn ? blockOf(o.goOn) : null;
   return o.kind === "approve" && block?.code === "FREE_AGAIN_TODAY" ? null : block;

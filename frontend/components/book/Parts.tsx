@@ -17,13 +17,19 @@ import {
   PARTS_TITLE,
   continueLabel,
   freeUses,
+  OWN_KEY,
+  ownEstimateLine,
   partLabel,
   partStatusWord,
   preflightLines,
+  WHO_DRAWS,
 } from "@/lib/words";
 import { Button, Card, Checkbox, Notice, PaidButton, TextLink, formatCount } from "@/components/ui";
 import { FreeReason, type FreeView } from "./FreePages";
 import { continueSelection, pdfRange, toggleSection } from "./bookLogic";
+import { newMangaBy, ownDoor } from "./goOn";
+import { OwnStart, WhoDraws, type OwnBefore } from "./OwnEstimate";
+import { PAIR, type KeyHere } from "@/components/relay/RelayProvider";
 import { FREE_ASK_MS, freeDoor, mayEnd, type FreeBlock, type FreeRefusal } from "./freeLogic";
 import { START_NOTE_ID, type StartNote } from "./startCheck";
 import styles from "./Parts.module.css";
@@ -77,6 +83,14 @@ export interface FreeNext extends FreeView {
   onStart?: (free: FreeStart | null | undefined) => void;
 }
 
+/** What the card knows of the person's own key. */
+export interface OwnNext {
+  key: KeyHere;
+  refused: FreeRefusal | null;
+  /** The way without a key of their own; null when it is not open. */
+  instead: OwnBefore["instead"];
+}
+
 /**
  * "Continue with the next section" (D39): shown after a finished part when sections remain after it. One button starts the next
  * part with `continue_from`; "Choose other sections" lets the person pick several. It never holds the words of the Generate button.
@@ -91,6 +105,8 @@ export function ContinueNext({
   narrow,
   onContinue,
   free = null,
+  own = null,
+  ownerChoice = false,
 }: {
   bookId: string;
   parts: BookParts;
@@ -101,9 +117,14 @@ export function ContinueNext({
   /** The words of that check (startCheck.ts); they show where the refusal shows. */
   note?: StartNote | null;
   narrow: boolean;
-  onContinue: (continueFrom: string, sectionIds: string[]) => void;
+  /** `pair`: the model, when the next part is drawn on the person's own key. */
+  onContinue: (continueFrom: string, sectionIds: string[], pair?: string | null) => void;
   /** A member's free pages. The next part is a new manga, so the estimate of the chosen sections says whether it can start. Null for the site owner. */
   free?: FreeNext | null;
+  /** The next part would be drawn on the person's own key: they chose it, or the part before was (`needs_own_key`). */
+  own?: OwnNext | null;
+  /** The site owner may choose whose key draws: the card says which. */
+  ownerChoice?: boolean;
 }) {
   // the choice belongs to the part it continues: when the page shows a newer part, the next section is chosen again
   const from = parts.continue_from;
@@ -126,7 +147,7 @@ export function ContinueNext({
     const t = setTimeout(() => {
       const take = askEstimate();
       // a failed estimate is no estimate (null): the held line then goes, it never stays as a blank
-      getPreflight(bookId, { section_ids: key.split(",") })
+      getPreflight(bookId, { section_ids: key.split(",") }, from ?? undefined)
         .then((p) => live && take() && setEstimate(p))
         .catch(() => live && take() && setEstimate(null));
     }, 200);
@@ -135,7 +156,7 @@ export function ContinueNext({
       clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookId, key]);
+  }, [bookId, key, from]);
 
   // A member: the last answer of the server stands while the next choice is asked about, so a new choice does not turn the button off and on.
   const [last, setLast] = useState<FreeStart | null | undefined>(undefined);
@@ -146,16 +167,23 @@ export function ContinueNext({
     setLast(estimate.free);
     onStart.current?.(estimate.free);
   }, [estimate]);
-  const door = free ? freeDoor({ kind: "continue", preflight: estimate, last, chosen: selected.length > 0, scopeKey: key, free: free.state, refused: free.refused ?? null }) : "open";
+  // on whose key: the person's choice, as long as the server knows an own key for this part; after a part on the own key there is no other
+  const must = !!parts.needs_own_key;
+  const [known, setKnown] = useState<Preflight | null>(null);
+  useEffect(() => {
+    if (estimate) setKnown(estimate);
+  }, [estimate]);
+  const byOwn = own !== null && (must || newMangaBy({ may: true, choice: "own", start: (estimate ?? known)?.own_key }) === "own");
+  const door = byOwn ? "open" : free ? freeDoor({ kind: "continue", preflight: estimate, last, chosen: selected.length > 0, scopeKey: key, free: free.state, refused: free.refused ?? null }) : "open";
   const block = typeof door === "object" ? door : null;
   const keyNow = useRef(key);
   keyNow.current = key;
   const askAgain = async () => {
     const take = askEstimate();
-    const p = await getPreflight(bookId, { section_ids: key.split(",") });
+    const p = await getPreflight(bookId, { section_ids: key.split(",") }, from ?? undefined);
     if (p && keyNow.current === key && take()) setEstimate(p);
   };
-  usePoll(askAgain, FREE_ASK_MS, !!free && selected.length > 0 && mayEnd(block, free.now));
+  usePoll(askAgain, FREE_ASK_MS, !!free && selected.length > 0 && mayEnd(byOwn ? (own?.refused?.block ?? null) : block, free.now));
   useComeBack(askAgain, !!free && selected.length > 0 && !pending && !held);
 
   const lines = estimate ? preflightLines(estimate) : null;
@@ -164,8 +192,24 @@ export function ContinueNext({
   const why = pending ? undefined : selected.length === 0 ? "Choose at least one section." : estimate?.within_limits === false ? estimate.blocking_reasons.join(" ") : undefined;
   const heldLine = (
     <p className={`${styles.estimate} ${styles.estimateHold}`} aria-hidden="true" data-reserve="continue-estimate">
-      {free ? `${freeUses(10, null)} ${FREE_COSTS_NOTHING}` : CONTINUE_ESTIMATE_HOLD}
+      {byOwn ? OWN_KEY.nextHold : free ? `${freeUses(10, null)} ${FREE_COSTS_NOTHING}` : CONTINUE_ESTIMATE_HOLD}
     </p>
+  );
+  const button = (
+    <PaidButton
+      again={PAID_AGAIN.continueNext}
+      variant="secondary"
+      size="md"
+      fullWidth={narrow}
+      loading={pending}
+      accessibleName={pending ? "Continue: starting" : undefined}
+      disabled={off || (byOwn && estimate === undefined)}
+      why={off && !pending ? why : undefined}
+      aria-describedby={held && note ? START_NOTE_ID : checking ? CHECKING_ID : undefined}
+      onClick={() => from && onContinue(from, selected, byOwn ? (estimate?.own_key?.pair ?? PAIR) : null)}
+    >
+      {pending ? "Starting" : continueLabel(titles)}
+    </PaidButton>
   );
   if (!from) return null;
   // the panel over this card says the same reason already
@@ -204,14 +248,17 @@ export function ContinueNext({
           {parts.remaining.length > 1 ? ` (${parts.remaining.length - 1} more after it)` : null}
         </p>
       )}
+      {must && estimate?.free?.code === "OWN_KEY_NEEDED" ? <p className={styles.lead}>{estimate.free.message}</p> : null}
+      {byOwn && estimate && estimate.within_limits !== false ? <p className={styles.estimate}>{ownEstimateLine(estimate)}</p> : null}
       {free && block ? <FreeReason block={block} view={{ ...free, said: free.refused?.block === block }} /> : null}
-      {free && estimate && estimate.within_limits !== false && !block ? (
+      {free && !byOwn && estimate && estimate.within_limits !== false && !block ? (
         <p className={styles.estimate}>
           {estimate.free?.pages ? `${freeUses(estimate.free.pages, free.state?.left ?? null)} ` : null}
           {FREE_COSTS_NOTHING}
         </p>
       ) : null}
-      {!free && lines && estimate?.within_limits !== false ? (
+      {!free && !byOwn && ownerChoice ? <WhoDraws who={WHO_DRAWS.site.title} /> : null}
+      {!free && !byOwn && lines && estimate?.within_limits !== false ? (
         <p className={styles.estimate}>
           This part: about {lines.pages}, {lines.cost}, ready in {lines.total}. Estimates, not a bill.
         </p>
@@ -231,23 +278,16 @@ export function ContinueNext({
           heldLine
         )
       ) : null}
+      {byOwn && own ? (
+        <OwnStart
+          before={{ start: estimate?.own_key, door: ownDoor({ key: own.key, estimate: true, refused: own.refused }), instead: must ? null : own.instead, said: own.refused !== null }}
+          view={{ now: free?.now ?? Date.now() }}
+          told={null}
+          button={button}
+        />
+      ) : null}
       <div className={styles.actions}>
-        {block ? null : (
-          <PaidButton
-            again={PAID_AGAIN.continueNext}
-            variant="secondary"
-            size="md"
-            fullWidth={narrow}
-            loading={pending}
-            accessibleName={pending ? "Continue: starting" : undefined}
-            disabled={off}
-            why={off && !pending ? why : undefined}
-            aria-describedby={held && note ? START_NOTE_ID : checking ? CHECKING_ID : undefined}
-            onClick={() => onContinue(from, selected)}
-          >
-            {pending ? "Starting" : continueLabel(titles)}
-          </PaidButton>
-        )}
+        {block || byOwn ? null : button}
         {/* the day's budget is about what a choice costs, so another choice may still start; no other reason depends on it */}
         {parts.remaining.length > 1 && (!block || block.code === "FREE_DAY_BUDGET") ? (
           <Button variant="quiet" size="sm" onClick={() => setChoosing((v) => !v)} aria-expanded={choosing}>

@@ -15,12 +15,14 @@ import { useLeaveQuestion, useScreenOn, useWakeUp } from "./whileDrawing";
 /** The one pair there is (lib/ownKey/pairs.ts). */
 export const PAIR: PairId = "minimax-flash";
 
-/** The person's key in this browser, without the key. `saved` null: not looked yet, or the browser does not say. */
+/** The person's key in this browser, without the key. `saved` null: not looked yet. */
 export interface KeyHere {
   saved: boolean | null;
   tested_at: string | null;
 }
 const NOT_KNOWN: KeyHere = { saved: null, tested_at: null };
+/** Also in a browser that can't keep a key. */
+const NO_KEY: KeyHere = { saved: false, tested_at: null };
 
 /** Why a press on the person's own key can go out now, or can't. */
 export type Ready = "open" | "no-key" | "no-line";
@@ -73,7 +75,7 @@ export function RelayProvider({ children }: { children?: ReactNode }) {
   const look = useCallback(async (): Promise<KeyHere> => {
     const mine = ++looks.current;
     if (!person.current?.here) return NOT_KNOWN;
-    const found = await keyState(person.current.id, PAIR).catch(() => NOT_KNOWN);
+    const found = await keyState(person.current.id, PAIR).catch(() => NO_KEY);
     if (mine !== looks.current) return NOT_KNOWN;
     setKey((was) => (was.saved === found.saved && was.tested_at === found.tested_at ? was : found));
     return found;
@@ -102,7 +104,7 @@ export function RelayProvider({ children }: { children?: ReactNode }) {
     const end = onKeyGoing(() => {
       looks.current++;
       keeper.close();
-      setKey({ saved: false, tested_at: null });
+      setKey(NO_KEY);
     });
     return () => {
       end();

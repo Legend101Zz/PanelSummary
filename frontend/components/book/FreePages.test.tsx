@@ -154,7 +154,7 @@ describe("before Generate, a member", () => {
     expect(before()).not.toContain("Change in Settings");
     const on = draw(createElement(WhoPays, { state: free(), ownKey: true }));
     expect(said(on)).toBe("Draw with Free pages, 6 of 10 left Change in Settings");
-    expect(on).toContain('href="/settings"');
+    expect(on).toContain('href="/settings#model"');
     // the number is not known (no answer): no number is made up
     expect(said(draw(createElement(WhoPays, { state: null })))).toBe("Draw with Free pages");
   });

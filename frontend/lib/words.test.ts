@@ -322,6 +322,7 @@ describe("the paid buttons' \"Press again\" lines (the press guard)", () => {
       generate: "Press again to generate the manga.",
       draw: "Press again to draw the pages.",
       resume: "Press again to resume drawing.",
+      keep: "Press again to keep drawing.",
       tryAgain: "Press again to try again.",
       retry: "Press again to retry the failed pages.",
       continueNext: "Press again to continue with the next section.",

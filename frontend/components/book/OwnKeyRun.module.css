@@ -1,0 +1,33 @@
+/* A manga on the person's own key (design frames B4BookKey, B4BookKeyDrawing, B4BookPaused). App tokens only. */
+
+/* "Keep this tab open.": the one thing the person has to do, so it is the one dark box of the page */
+.here {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 620px;
+  padding: 12px 16px;
+  box-sizing: border-box;
+  border: var(--app-border) solid var(--app-line);
+  background: var(--app-ink);
+  color: var(--app-paper);
+  box-shadow: 4px 4px 0 var(--app-sky);
+  font-size: 18px;
+  line-height: 1.35;
+}
+.here svg { flex: none; width: 26px; height: 26px; }
+.here p { margin: 0; }
+
+.calls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; font-size: 16px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.calls span { display: inline-flex; align-items: baseline; gap: 6px; }
+.calls svg { width: 18px; height: 18px; align-self: center; }
+.calls b { font-size: 18px; }
+
+.why { display: flex; align-items: flex-start; gap: 8px; max-width: 40em; margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); }
+.why svg { flex: none; width: 20px; height: 20px; margin-top: 2px; }
+
+.noKey { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.4; }
+
+@media (max-width: 820px) {
+  .here, .noKey { font-size: 16px; }
+}

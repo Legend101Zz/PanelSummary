@@ -49,10 +49,10 @@ export function stoppedLine(drawn: number, total: number): string {
   return drawn > 0 ? `Stopped at ${drawn.toLocaleString()} of ${plural(total, "page")}` : "Stopped before drawing";
 }
 
-export function stoppedNote(drawn: number, total: number): string {
+export function stoppedNote(drawn: number, total: number, press = "Resume drawing"): string {
   const rest = Math.max(0, total - drawn);
-  if (drawn > 0 && rest > 0) return `${drawn === 1 ? "The page already drawn stays" : "The pages already drawn stay"}. Resume drawing draws the other ${rest.toLocaleString()}.`;
-  return "Resume drawing starts the drawing again.";
+  if (drawn > 0 && rest > 0) return `${drawn === 1 ? "The page already drawn stays" : "The pages already drawn stay"}. ${press} draws the other ${rest.toLocaleString()}.`;
+  return `${press} starts the drawing again.`;
 }
 
 export function listNumbers(ns: number[]): string {
@@ -756,6 +756,7 @@ export const PAID_AGAIN = {
   generate: "Press again to generate the manga.",
   draw: "Press again to draw the pages.",
   resume: "Press again to resume drawing.",
+  keep: "Press again to keep drawing.",
   tryAgain: "Press again to try again.",
   retry: "Press again to retry the failed pages.",
   continueNext: "Press again to continue with the next section.",
@@ -1274,6 +1275,8 @@ export const ownKeyDrawing = (provider: string, label: string) => {
     estimate: {
       title: `Draws with your own key (${label}).`,
       bills,
+      pages: (r: Range) => `About ${roundRange(r, "manga pages", "manga page")}.`,
+      time: (first: Range, all: Range) => `Page 1 in ${minutesRange(first)}, all pages in ${minutesRange(all)}.`,
       foot: "Estimates, not a bill.",
       data: (mb: number) => `Drawing uses about ${mb.toLocaleString()} MB of your internet connection.`,
     },
@@ -1281,12 +1284,22 @@ export const ownKeyDrawing = (provider: string, label: string) => {
     here: { title: "Keep this tab open.", line: "Your key draws from this browser." },
     calls: `Calls to ${provider}:`,
     cost: "your cost so far about",
+    /** Only its length matters: it holds the place of the next part's estimate, and is never read. */
+    nextHold: `Draws with your own key (${label}). Your provider bills you about $0.33 to $0.87. About 12 to 17 manga pages. Estimates, not a bill. Drawing uses about 100 MB of your internet connection.`,
+    soFar: (cost: string) => `Your cost so far is about ${cost}.`,
     elsewhere: { title: "This manga draws with the key in another browser.", line: "Keep that tab open." },
     noKey: "There is no key in this browser.",
     addKey: "Add my key",
     checkKey: "Check my key",
     keep: KEEP,
     keepOwn: "Keep drawing with my key",
+    retryOwn: "Retry with my key",
+    drawOwn: "Draw with my own key",
+    /** Beside Draw this page again, and Retry failed pages. */
+    redraw: "Your provider bills you about $0.02.",
+    eachPage: "Your provider bills you for each page it draws.",
+    /** A finished manga. The cost is the least that it was: a call that broke off may have cost more. */
+    result: (cost: string) => `Your cost was about ${cost}. The bill of ${provider} can be a little higher.`,
     /** Under "Keep drawing" after a pause: why it paused. */
     why: "Your key draws from this browser, so drawing pauses when the tab closes. Keep it open this time.",
     notConnected: "This browser could not connect to PanelSummary, so nothing was started. Try again in a moment.",
@@ -1310,8 +1323,18 @@ export const ownKeyDrawing = (provider: string, label: string) => {
     },
   };
 };
+/** The way back to PanelSummary's key: beside the own key's button, and where there is no key in this browser. */
+export const WITH_OURS = {
+  free: { keep: "Keep drawing with free pages", retry: "Retry with free pages", draw: "Draw with free pages" },
+  owner: { keep: "Keep drawing with PanelSummary's key", retry: "Retry with PanelSummary's key", draw: "Draw with PanelSummary's key" },
+} as const;
 /** The words for the model that is there. */
 export const OWN_KEY = ownKeyDrawing(PAIRS["minimax-flash"].provider, PAIRS["minimax-flash"].label);
+/** The estimate of the next part on the person's own key, in one paragraph. */
+export function ownEstimateLine(p: Pick<Preflight, "own_key" | "estimated_manga_pages">): string {
+  const o = p.own_key;
+  return [OWN_KEY.estimate.title, o ? OWN_KEY.estimate.bills({ low: o.low_usd, high: o.high_usd }) : "", OWN_KEY.estimate.pages(p.estimated_manga_pages), OWN_KEY.estimate.foot, o ? OWN_KEY.estimate.data(o.data_mb) : ""].filter(Boolean).join(" ");
+}
 
 // ---------------------------------------------------------------------------
 // The Privacy page (/privacy), linked from the rail foot and from Settings, About. Every sentence must stay true of the

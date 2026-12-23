@@ -116,7 +116,7 @@ export function WhoPays({ state, ownKey = false }: { state: FreeState | null; ow
       {ownKey ? (
         <>
           {" "}
-          <TextLink href="/settings" className={styles.change}>
+          <TextLink href="/settings#model" className={styles.change}>
             {CHANGE_IN_SETTINGS}
           </TextLink>
         </>
@@ -221,8 +221,8 @@ export function OutOfInk({ block, view, narrow, drawn = 0, ownKey }: { block: Fr
 
 // ---- the line -----------------------------------------------------------------------------------------------------------------------------
 
-/** The words of a manga that waits (`mine`: for the person who made it, else for the site owner). Its line changes as the books ahead are drawn: the longest ones stand invisibly in the same place, so nothing under it moves. */
-export function InLine({ queue, stopping = false, mine = true }: { queue: RunQueue; stopping?: boolean; mine?: boolean }) {
+/** The words of a manga that waits (`mine`: for the person who made it, else for the site owner). Its line changes as the books ahead are drawn: the longest ones stand invisibly in the same place, so nothing under it moves. `staysOpen`: it is drawn from an open tab, so nobody is told that they can close it. */
+export function InLine({ queue, stopping = false, mine = true, staysOpen = false }: { queue: RunQueue; stopping?: boolean; mine?: boolean; staysOpen?: boolean }) {
   return (
     <div className={styles.line}>
       <div className={styles.lineSlot}>
@@ -233,9 +233,11 @@ export function InLine({ queue, stopping = false, mine = true }: { queue: RunQue
           </span>
         ))}
       </div>
-      <p className={cx(styles.lineKept, stopping && styles.hidden)} aria-hidden={stopping || undefined}>
-        {queueKept(mine)}
-      </p>
+      {staysOpen ? null : (
+        <p className={cx(styles.lineKept, stopping && styles.hidden)} aria-hidden={stopping || undefined}>
+          {queueKept(mine)}
+        </p>
+      )}
     </div>
   );
 }
