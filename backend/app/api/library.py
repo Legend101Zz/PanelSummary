@@ -71,6 +71,8 @@ def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User]) 
         "is_sample": is_sample,
         "owner_handle": owner.handle if owner is not None else None,
         "visibility": "private" if access.is_private(book) else "public",
+        # Why a book that its owner made public is private all the same. Only for the people who may edit the book.
+        "hidden": book.hidden_at is not None and access.can_edit(book, viewer),
         "mine": access.owns(book, viewer),
         "can_edit": access.can_edit(book, viewer),
         "can_make": access.can_start_run(book, viewer),

@@ -1,9 +1,9 @@
 """Who gets what from every route of the app (v0.4 step 2, task 11).
 
-Four viewers (a guest, another member, the member who made the manga, the site owner) meet two books (public and
-private, both the writer's), each with one finished edition of two pages and its jobs, once with MAKING=owner and
-once with MAKING=open. The table below is written out by hand, one row per route, so a route added without a row
-fails `test_every_route_has_a_row`.
+Four viewers (a guest, another member, the member who made the manga, the site owner) meet three books (a public one, a
+private one, and a public one that the site owner hid; all the writer's), each with one finished edition of two pages
+and its jobs, once with MAKING=owner and once with MAKING=open. The table below is written out by hand, one row per
+route, so a route added without a row fails `test_every_route_has_a_row`.
 
 Nothing here reaches a model: no key is set, and the paid starts only queue jobs in the test database. The worker
 of the receipts route is a fake that counts its calls.
@@ -12,6 +12,8 @@ Needs a MongoDB at $TEST_MONGODB_URL (throwaway database); skipped if none is re
 """
 
 from __future__ import annotations
+
+from datetime import datetime, timezone
 
 import pytest
 
@@ -23,6 +25,7 @@ from test_preflight import needs_mongo
 OWNER = "owner@example.test"
 
 # (method, path, rule). The rule says what each viewer gets, see `_expected`:
+# A hidden book answers as a private one, whatever its visibility says: this is not said again below.
 #   open    anyone, whatever the book
 #   read    a public book to everyone; a private book to the writer and the site owner only (404 for the others)
 #   source  like read, but also 404 on a public book for those who may not edit it (the source, the receipts, the preflight)
@@ -69,7 +72,12 @@ BODIES = {
 }
 VIEWERS = ["guest", "member", "writer", "owner"]
 MAKING = ["owner", "open"]
-BOOKS = ["public", "private"]
+BOOKS = {  # how the book is stored
+    "public": {"visibility": "public"},
+    "private": {"visibility": "private"},
+    "hidden": {"visibility": "public", "hidden_at": datetime(2026, 12, 20, tzinfo=timezone.utc)},
+}
+CLOSED = ("private", "hidden")  # to everyone but its writer and the site owner
 
 
 def _expected(rule: str, viewer: str, book: str, making: str):
@@ -86,14 +94,14 @@ def _expected(rule: str, viewer: str, book: str, making: str):
             return "in"
         if viewer == "owner":
             return 403
-        return 404 if book == "private" else {"guest": 401, "member": 403}[viewer]
+        return 404 if book in CLOSED else {"guest": 401, "member": 403}[viewer]
     if viewer in ("writer", "owner"):
         if rule in ("read", "source"):
             return 200
         if rule == "write":
             return "in"
         return member_starts if viewer == "writer" else 403
-    if book == "private":
+    if book in CLOSED:
         return 404
     if rule == "read":
         return 200
@@ -196,7 +204,7 @@ def test_who_gets_what_from_every_route(monkeypatch, tmp_path, making, viewer, b
 
         site_owner = await make_user("owner")
         writer = await make_user("member", name="Sample Writer", email="writer@example.test", handle="writer")
-        books = {kind: await _insert_book(writer, kind, with_pdf=True) for kind in BOOKS}
+        books = {kind: await _insert_book(writer, with_pdf=True, **stored) for kind, stored in BOOKS.items()}
         ids = await _make_edition(books[book_kind])
         who = {"guest": None, "member": await make_user("member"), "writer": writer, "owner": site_owner}[viewer]
         assert await GenerationJob.find(GenerationJob.status == "queued").count() == 0

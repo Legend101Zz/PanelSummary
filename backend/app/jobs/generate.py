@@ -37,6 +37,7 @@ from app.documents import (
     LibraryBook,
     utcnow,
 )
+from app.feed import enter_feed
 from app.jobs.free_run import NOT_NOW, FreeRun, Ticket, Tickets, settle_run
 from app.jobs.runner import BookGone, JobCancelled, JobContext, NotOpenYet, ProviderStop, taken_by_another
 from app.scope import resolve_scope, scope_of
@@ -751,6 +752,10 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                 await _mark_timing(str(edition.id), "first_page_at")
                 if number == 1:
                     await _mark_timing(str(edition.id), "page_1_at")
+                    try:
+                        await enter_feed(edition.book_id, str(edition.id), page.updated_at)
+                    except Exception as error:  # noqa: BLE001 — the page is paid for; the runner sees to it at the end
+                        logger.warning("edition %s is not in the feed yet: %s", edition.id, type(error).__name__)
                 await Edition.get_motor_collection().update_one(
                     {"_id": edition.id}, {"$set": {"pages_accepted": progress["done"], "updated_at": utcnow()}}
                 )

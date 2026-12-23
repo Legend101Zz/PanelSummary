@@ -78,8 +78,9 @@ def require_site_owner(user: Optional[User]) -> User:
 
 
 def is_private(book: LibraryBook) -> bool:
-    """A book with no owner is private (to the site owner) whatever its visibility says."""
-    return book.owner_id is None or book.visibility == "private"
+    """A book with no owner is private (to the site owner) whatever its visibility says, and so is a book that the site
+    owner hid (to its owner and the site owner)."""
+    return book.owner_id is None or book.visibility == "private" or book.hidden_at is not None
 
 
 def owns(book: LibraryBook, user: Optional[User]) -> bool:
@@ -202,10 +203,10 @@ async def require_source(book: LibraryBook, user: Optional[User]) -> None:
 
 
 async def books_for(user: Optional[User], scope: Literal["mine", "public"]) -> list[LibraryBook]:
-    """Newest first. "public": every public book that has an owner. "mine": the person's own books, the site
-    owner's also those with no owner; a guest has none, so a guest gets the public list."""
+    """Newest first. "public": every public book that has an owner and is not hidden. "mine": the person's own books,
+    the site owner's also those with no owner; a guest has none, so a guest gets the public list."""
     if scope == "public" or user is None:
-        query: dict = {"owner_id": {"$ne": None}, "visibility": {"$ne": "private"}}
+        query: dict = {"owner_id": {"$ne": None}, "visibility": {"$ne": "private"}, "hidden_at": None}
     elif is_site_owner(user):
         query = {"$or": [{"owner_id": str(user.id)}, {"owner_id": None}]}
     else:

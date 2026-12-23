@@ -26,6 +26,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.access import is_private, is_sample_book, is_site_owner
 from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, User, utcnow
+from app.feed import enter_feed
 from app.pdf_pages import unnamed_disk_faults
 from app.preflight import build_preflight
 from app.settings import get_settings
@@ -138,7 +139,8 @@ async def owns_installed_sample(user: User) -> bool:
 
 async def installed_state(sample_id: str) -> dict[str, Any]:
     """Whether the sample is installed, the same answer for everyone. The ids are given only when the copy is
-    public (a copy with no owner is private), so a guest is never told the id of a book it cannot read."""
+    public (a copy with no owner is private, and so is a hidden one), so a guest is never told the id of a book it
+    cannot read."""
     info = sample_info(sample_id)
     assert info is not None
     book = await _sample_copy(info)
@@ -151,8 +153,15 @@ async def installed_state(sample_id: str) -> dict[str, Any]:
 
 
 async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
-    """Insert the sample once, as ``owner``'s public book (the site owner). Returns ``{book_id, edition_id}``.
-    No worker call, no spend."""
+    """Insert the sample once, as ``owner``'s public book (the site owner), and put it in the feed. Returns
+    ``{book_id, edition_id}``. No worker call, no spend. A copy that the site owner hid stays hidden."""
+    ids = await _install(sample_id, owner)
+    # Also when the sample was there: an install that stopped right before this line has not put it in the feed.
+    await enter_feed(ids["book_id"], ids["edition_id"], utcnow())
+    return ids
+
+
+async def _install(sample_id: str, owner: User) -> dict[str, str]:
     info = sample_info(sample_id)
     if info is None:
         raise KeyError(sample_id)
@@ -177,7 +186,8 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
 
     # The book: adopt the copy that is the sample (the site owner's own upload, or one with no owner), else insert.
     # Whoever adopts it, it ends up the installer's and public.
-    book_doc = _drop(data["book"], "_id", "created_at", "updated_at", "parse_job_id", "owner_id", "visibility")
+    not_the_packages = ("owner_id", "visibility", "hidden_at", "feed_at", "feed_edition_id")  # this site's to say
+    book_doc = _drop(data["book"], "_id", "created_at", "updated_at", "parse_job_id", *not_the_packages)
     book = await _sample_copy(info)
     if book is None:
         book = LibraryBook(

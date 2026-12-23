@@ -26,6 +26,7 @@ from pymongo.errors import PyMongoError
 from app.db import init_db
 from app.deletion import sweep_leftovers
 from app.documents import Edition, GenerationJob, JobEvent, RunnerHeartbeat, utcnow
+from app.feed import make_sure_of_the_feed
 from app.lanes import SLOTS, claimable, lane_filter
 from app.settings import get_settings
 
@@ -259,6 +260,7 @@ async def _execute(job: GenerationJob) -> None:
     # Before anything else, a late Stop too: it would turn a manga that is complete into a cancelled one.
     if job.kind == "generate" and (over := await ended_before(job)) is not None:
         logger.info("job %s had nothing left to do: its edition had ended", job.id)
+        await make_sure_of_the_feed(job)
         await finish(job.id, *over)
         return
     ctx = JobContext(job)
@@ -320,9 +322,11 @@ async def _execute(job: GenerationJob) -> None:
         return
     await add_active_time(job)
     await sweep_leftovers(job)  # a write that was already on its way may have outlived the book
-    # however it ended. Before ``finish``: a runner that dies in between takes the job up again
+    # however it ended. Before ``finish``: when the runner dies in between, or this fails, the job is taken up again
     if job.kind == "parse" and await still_mine(job.id):
         await end_reading(job.book_id, str(job.id), job.id)
+    elif job.kind == "generate":
+        await make_sure_of_the_feed(job)
     await finish(job.id, *outcome)
 
 

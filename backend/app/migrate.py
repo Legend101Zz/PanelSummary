@@ -12,14 +12,21 @@ Without ``--apply`` nothing is written and no lock is taken: the counts say what
 run holds the row ``{_id: "step2"}`` in the collection ``migration_locks`` while it works and removes it at the end,
 also when it fails. A second applied run changes nothing.
 
-step3 counts what stands in the way of two new unique indexes. With a count above 0 the API and the job runner cannot
-start, because they build the indexes first; neither can step2, so step3 comes before it:
+step3 has two parts. It counts what stands in the way of two new unique indexes. With a count above 0 the API and the
+job runner cannot start, because they build the indexes first; neither can step2, so step3 comes before it:
 
 - ``books_with_two_open_editions``: books with more than one edition that is at work or waits for the review of its plan;
 - ``people_with_two_open_runs``: people with more than one run queued or running in the free lane or on their own key.
 
-It names each of them in the log (ids only) and writes nothing, with ``--apply`` too: which edition to stop is for a
-person to decide.
+It names each of them in the log (ids only) and changes none of them: which edition to stop is for a person to decide.
+
+And it puts the books from before in the feed (``app/feed.py``), each with its newest edition whose page 1 is accepted
+and the time at which that one ended (or was made, when it has not ended): ``books_put_in_feed``. Without ``--apply``
+that is a count as well. With it the books are written, unless one of the two counts above is not 0: then nothing is.
+
+step3 reads and writes the database directly and builds no index: ``--apply`` may run before the new release starts,
+while it runs, or both. It never replaces a newer edition in the feed, so a second run changes only what the old release
+drew in between.
 
 Run it only against the database you mean to change: the settings (``MONGODB_URL``, ``DB_NAME``) decide which.
 Logs carry the owner's user id only.
@@ -31,6 +38,7 @@ import argparse
 import asyncio
 import logging
 import sys
+from datetime import datetime
 from typing import Optional
 
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -38,7 +46,8 @@ from pymongo.errors import DuplicateKeyError, OperationFailure
 
 from app.accounts import free_handle
 from app.db import close_db, init_db
-from app.documents import LIVE_RUN, OPEN_EDITION, Edition, GenerationJob, LibraryBook, User
+from app.documents import LIVE_RUN, OPEN_EDITION, Edition, EditionPage, GenerationJob, LibraryBook, User
+from app.feed import entry
 from app.samples import sample_hashes
 from app.settings import get_settings
 
@@ -137,26 +146,57 @@ async def step2(*, apply: bool) -> dict:
         await _locks().delete_one({"_id": LOCK_ID})  # only reached by the run that made the row
 
 
-async def step3() -> dict:
-    """Reads the database directly: ``init_db`` would build the indexes, which fails while there is something to count."""
+async def step3(*, apply: bool = False) -> dict:
+    """Uses the database directly: ``init_db`` would build the indexes, which fails while there is something to count."""
     settings = get_settings()
     client = AsyncIOMotorClient(settings.mongodb_url)
-
-    async def more_than_one(model, which: dict, by: dict) -> list[dict]:
-        groups = [{"$match": which}, {"$group": {"_id": by, "ids": {"$push": {"$toString": "$_id"}}}}, {"$match": {"ids.1": {"$exists": True}}}]
-        return await client[settings.db_name][model.Settings.name].aggregate(groups).to_list(None)
-
     try:
-        # A field that is not there counts as null, as it does in an index.
-        books = await more_than_one(Edition, OPEN_EDITION, {"book": {"$ifNull": ["$book_id", None]}})
-        people = await more_than_one(GenerationJob, LIVE_RUN, {"user": {"$ifNull": ["$started_by", None]}, "lane": "$lane"})
+        database = client[settings.db_name]
+        in_the_way = await _in_the_way(database)
+        if apply and any(in_the_way.values()):
+            counts = ", ".join(f"{key}: {value}" for key, value in in_the_way.items())
+            raise Refused(f"Nothing was written. Both of these must be 0 first ({counts}); the log names the rows.")
+        entries = await _for_the_feed(database)
+        put = len(entries)
+        if apply:
+            books = database[LibraryBook.Settings.name]
+            put = sum([(await books.update_one(*entry(*one))).modified_count for one in entries])
+            log.info("migration step3 applied books_put_in_feed=%d", put)
+        return {**in_the_way, "books_put_in_feed": put}
     finally:
         client.close()
+
+
+async def _in_the_way(database) -> dict[str, int]:
+    async def more_than_one(model, which: dict, by: dict) -> list[dict]:
+        groups = [{"$match": which}, {"$group": {"_id": by, "ids": {"$push": {"$toString": "$_id"}}}}, {"$match": {"ids.1": {"$exists": True}}}]
+        return await database[model.Settings.name].aggregate(groups).to_list(None)
+
+    # A field that is not there counts as null, as it does in an index.
+    books = await more_than_one(Edition, OPEN_EDITION, {"book": {"$ifNull": ["$book_id", None]}})
+    people = await more_than_one(GenerationJob, LIVE_RUN, {"user": {"$ifNull": ["$started_by", None]}, "lane": "$lane"})
     for one in books:
         log.warning("open editions of one book: book=%s editions=%s", one["_id"]["book"], " ".join(one["ids"]))
     for one in people:
         log.warning("runs of one person: user=%s lane=%s jobs=%s", one["_id"]["user"], one["_id"]["lane"], " ".join(one["ids"]))
     return {"books_with_two_open_editions": len(books), "people_with_two_open_runs": len(people)}
+
+
+async def _for_the_feed(database) -> list[tuple[str, str, datetime]]:
+    """The books that are not in the feed with their newest edition whose page 1 is accepted: the book, that edition and
+    its time. Reads only."""
+    editions, pages = database[Edition.Settings.name], database[EditionPage.Settings.name]
+    found = []
+    for book in await database[LibraryBook.Settings.name].find({}, {"feed_edition_id": 1}).to_list(None):
+        of_the_book = editions.find({"book_id": str(book["_id"])}, {"finished_at": 1, "created_at": 1})
+        for edition in await of_the_book.sort("_id", -1).to_list(None):
+            edition_id = str(edition["_id"])
+            if edition_id <= (book.get("feed_edition_id") or ""):
+                break  # it is in the feed with this one, or with a newer one
+            if await pages.count_documents({"edition_id": edition_id, "page_number": 1, "status": "accepted"}, limit=1):
+                found.append((str(book["_id"]), edition_id, edition.get("finished_at") or edition["created_at"]))
+                break
+    return found
 
 
 async def _run(apply: bool) -> dict:
@@ -172,12 +212,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     step = commands.add_parser("step2", help="give the books that exist before accounts to the owner")
     step.add_argument("--apply", action="store_true", help="write the changes (without it nothing is written)")
-    step = commands.add_parser("step3", help="count what stands in the way of the new unique indexes; run it before step2")
-    step.add_argument("--apply", action="store_true", help="there is nothing to write yet: it only counts")
+    step = commands.add_parser("step3", help="count what the new unique indexes cannot take, and fill the feed; run it before step2")
+    step.add_argument("--apply", action="store_true", help="put the books in the feed (without it nothing is written)")
     args = parser.parse_args(argv)
     try:
         if args.command == "step3":
-            counts = asyncio.run(step3())
+            counts = asyncio.run(step3(apply=args.apply))
         else:
             _owner_email()  # refuse before any connection is made
             counts = asyncio.run(_run(args.apply))
@@ -186,7 +226,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     for key, value in counts.items():
         print(f"{key}: {value}")
-    if args.command == "step2" and not args.apply:
+    if not args.apply:
         print("dry run: nothing was written (add --apply to write)", file=sys.stderr)
     return 0
 

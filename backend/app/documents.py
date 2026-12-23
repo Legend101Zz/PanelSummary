@@ -85,13 +85,21 @@ class LibraryBook(Document):
     # until a migration gives it an owner. A private book is shown to its owner and the site owner only.
     owner_id: Optional[str] = None
     visibility: Literal["public", "private"] = "public"
+    # When the site owner hid the book. It is private then, whatever ``visibility`` says; its owner cannot undo it.
+    hidden_at: Optional[datetime] = None
+    # The place in the feed: with which edition, and since when (app/feed.py). Private and hidden books have one too.
+    feed_at: Optional[datetime] = None
+    feed_edition_id: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
         name = "library_books"
-        # One person holds a PDF once; two people may hold the same PDF.
-        indexes = [pymongo.IndexModel([("owner_id", 1), ("pdf_hash", 1)], unique=True)]
+        indexes = [
+            # One person holds a PDF once; two people may hold the same PDF.
+            pymongo.IndexModel([("owner_id", 1), ("pdf_hash", 1)], unique=True),
+            pymongo.IndexModel([("visibility", 1), ("hidden_at", 1), ("feed_at", -1), ("_id", -1)], name="feed_order"),
+        ]
 
 
 class BookSource(Document):

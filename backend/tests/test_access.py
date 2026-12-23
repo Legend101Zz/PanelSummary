@@ -347,14 +347,16 @@ def _book(owner, visibility="public", *, pdf_hash=None, title="A book", created_
 def test_rules(monkeypatch, tmp_path):
     async def scenario():
         from app.access import can_edit, can_read, can_see_source, can_start_run, is_private, owns
+        from app.documents import utcnow
 
         people = await _people()
         books = {
             "public": _book(people["writer"], "public"),
             "private": _book(people["writer"], "private"),
             "no_owner": _book(None, "public"),  # a book with no owner is private to the site owner whatever its field says
+            "hidden": _book(people["writer"], "public", hidden_at=utcnow()),  # and so is one that the site owner hid
         }
-        assert [is_private(books[k]) for k in ("public", "private", "no_owner")] == [False, True, True]
+        assert [is_private(books[k]) for k in ("public", "private", "no_owner", "hidden")] == [False, True, True, True]
 
         # (viewer, book) -> (read, edit, start a run)
         expected = {
@@ -363,6 +365,8 @@ def test_rules(monkeypatch, tmp_path):
             "writer": {"public": (True, True, False), "private": (True, True, False), "no_owner": (False, False, False)},
             "site_owner": {"public": (True, True, False), "private": (True, True, False), "no_owner": (True, True, True)},
         }
+        for per_book in expected.values():
+            per_book["hidden"] = per_book["private"]
         for who, per_book in expected.items():
             for kind, (read, edit, run) in per_book.items():
                 user, book = people[who], books[kind]
@@ -527,6 +531,7 @@ def test_books_for(monkeypatch, tmp_path):
             "old_public": _book(people["writer"], "public", title="old_public", created_at=now - timedelta(minutes=3)),
             "private": _book(people["writer"], "private", title="private", created_at=now - timedelta(minutes=2)),
             "no_owner": _book(None, "public", title="no_owner", created_at=now - timedelta(minutes=1)),
+            "hidden": _book(people["writer"], "public", title="hidden", created_at=now, hidden_at=now),
             "new_public_other": _book(people["other"], "public", title="new_public_other", created_at=now),
         }
         for book in books.values():
@@ -535,13 +540,14 @@ def test_books_for(monkeypatch, tmp_path):
         async def titles(who, scope):
             return [b.title for b in await books_for(people[who], scope)]
 
-        # public: the same list for everyone: not private, with an owner; newest first
+        # public: the same list for everyone: not private, not hidden, with an owner; newest first
         for who in ("guest", "other", "writer", "site_owner"):
             assert await titles(who, "public") == ["new_public_other", "old_public"], who
-        # mine: a guest sees the public list; a member sees their own (private ones too); the site owner also the ownerless
+        # mine: a guest sees the public list; a member sees their own (private and hidden ones too); the site owner also
+        # the ownerless
         assert await titles("guest", "mine") == ["new_public_other", "old_public"]
         assert await titles("other", "mine") == ["new_public_other"]
-        assert await titles("writer", "mine") == ["private", "old_public"]
+        assert await titles("writer", "mine") == ["hidden", "private", "old_public"]
         assert await titles("site_owner", "mine") == ["no_owner"]  # owns none of the others; the ownerless book is theirs
 
     run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test")
@@ -567,6 +573,7 @@ def test_two_people_can_hold_the_same_pdf(monkeypatch, tmp_path):
 def test_book_view_for_each_viewer(monkeypatch, tmp_path):
     async def scenario():
         from app.api.library import book_view, owners_of
+        from app.documents import utcnow
         from app.samples import sample_hashes
 
         people = await _people()
@@ -591,6 +598,12 @@ def test_book_view_for_each_viewer(monkeypatch, tmp_path):
         assert view(private, "writer")["visibility"] == "private" and view(private, "guest")["visibility"] == "private"
         assert view(no_owner, "guest") == dict(owner_handle=None, visibility="private", mine=False, can_edit=False, can_make=False, can_see_source=False, is_sample=False)
         assert view(no_owner, "site_owner") == dict(owner_handle=None, visibility="private", mine=True, can_edit=True, can_make=True, can_see_source=True, is_sample=False)
+        # "hidden" is told to those who may edit the book; nobody else can read a hidden one, and is told nothing of it
+        hidden = _book(people["writer"], "public", hidden_at=utcnow())
+        for who, told in (("guest", False), ("other", False), ("writer", True), ("site_owner", True)):
+            assert book_view(hidden, people[who], people["writer"])["hidden"] is told, who
+            assert book_view(public, people[who], people["writer"])["hidden"] is False, who
+            assert view(hidden, who)["visibility"] == "private", who
         # without a viewer (a route not yet changed) the viewer keys are those of a guest
         assert book_view(public, None, owners[public.owner_id])["can_edit"] is False
 
