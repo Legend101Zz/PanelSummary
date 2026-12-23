@@ -18,6 +18,7 @@ ACCESS_CALLS = (
     "require_maker(",
     "require_user(",
     "require_site_owner(",
+    "only_the_site_owner(",
 )
 
 # Open to everyone and the same for everyone: they read no book and no person. The sign-in routes (under /auth

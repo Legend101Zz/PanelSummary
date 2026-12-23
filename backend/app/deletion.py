@@ -1,8 +1,8 @@
 """Delete a book, and delete a person's account.
 
-A deleted account takes everything that names the person, and every save, by them and of their books. Its processed
-books (an edition has reading notes) are kept with no owner and shown to nobody; its other books are deleted. One
-record of free pages used stays.
+A deleted account takes everything that names the person, every save, by them and of their books, and the reports of
+their books. Its processed books (an edition has reading notes) are kept with no owner and shown to nobody; its other
+books are deleted. One record of free pages used stays.
 
 Logs name a person by id only: no email, no handle, no name.
 """
@@ -21,9 +21,11 @@ from typing import AsyncIterator, Iterable, Literal, Optional
 
 from bson import ObjectId
 
+from app import hiding
 from app.accounts import google_id_code
 from app.documents import (
     ACTIVE_EDITION_STATUSES,
+    BookReport,
     BookSource,
     BookUnderstanding,
     Edition,
@@ -154,12 +156,20 @@ async def _gives_money_back(book_id: str) -> AsyncIterator[set[str]]:
 
 
 async def _delete_saves_and_row(book_id: ObjectId) -> None:
-    """Everybody's saves of the book, and then its row, which goes only when no save came in between: a stop leaves the
-    book, to delete again, or no save of it (``app/saves.py``)."""
+    """Everybody's saves of the book and its report, and then its row, which goes only when no save and no report came in
+    between: a stop leaves the book, to delete again, or nothing of the two (``app/saves.py``).
+
+    That a hidden book was hidden is remembered before its row goes (``app/hiding.py``), and the row goes only when it was
+    not hidden or shown in between. Once remembered, it is not forgotten here: only the site owner's press does that."""
     books = LibraryBook.get_motor_collection()
-    while (row := await books.find_one({"_id": book_id}, {"save_mark": 1})) is not None:
+    while (row := await books.find_one({"_id": book_id}, {"save_mark": 1, "hidden_at": 1, "owner_id": 1, "pdf_hash": 1})) is not None:
         await Save.get_motor_collection().delete_many({"book_id": str(book_id)})
-        if (await books.delete_one({"_id": book_id, "save_mark": row.get("save_mark")})).deleted_count:
+        await BookReport.get_motor_collection().delete_one({"book_id": str(book_id)})
+        hidden_at = row.get("hidden_at")
+        if hidden_at is not None and row.get("owner_id") is not None:
+            await hiding.remember(row["owner_id"], row["pdf_hash"])
+        as_it_was = {"_id": book_id, "save_mark": row.get("save_mark"), "hidden_at": hidden_at}
+        if (await books.delete_one(as_it_was)).deleted_count:
             break
 
 

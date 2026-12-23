@@ -17,6 +17,7 @@ Collections (new names, so an older database's v1 documents never collide):
 - free_spend_days    — one row per UTC day: what each free run may spend and has spent
 - free_starts        — free runs a person started, and went on with, on a UTC day, under the same one-way code; expires
 - saves              — a manga of somebody else that a person saved, and when; unique (user_id, book_id)
+- book_reports       — what was reported about a book: counts and the newest notes, and not by whom; unique book_id
 """
 
 from __future__ import annotations
@@ -86,12 +87,14 @@ class LibraryBook(Document):
     # until a migration gives it an owner. A private book is shown to its owner and the site owner only.
     owner_id: Optional[str] = None
     visibility: Literal["public", "private"] = "public"
-    # When the site owner hid the book. It is private then, whatever ``visibility`` says; its owner cannot undo it.
+    # Since when the site owner has the book hidden. It is private then, whatever ``visibility`` says, and its owner cannot
+    # undo it (app/hiding.py).
     hidden_at: Optional[datetime] = None
     # The place in the feed: with which edition, and since when (app/feed.py). Private and hidden books have one too.
     feed_at: Optional[datetime] = None
     feed_edition_id: Optional[str] = None
-    # A random text, new with each save: it tells a deletion that one came in between (app/saves.py), and nothing else.
+    # A random text, new with each save and each report of the book: it tells a deletion that one came in between
+    # (app/saves.py), and nothing else.
     save_mark: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
@@ -316,7 +319,10 @@ class User(Document):
     free_pages_used: int = 0
     upload_day: Optional[str] = None  # the UTC day (YYYY-MM-DD) that uploads_that_day counts
     uploads_that_day: int = 0
-    save_mark: Optional[str] = None  # as on a book
+    save_mark: Optional[str] = None  # as on a book, new with each save by this person
+    # The PDFs (their hashes) of the books that this person removed while the site owner had them hidden: a new book of
+    # theirs with one of these is hidden too (app/hiding.py). No answer of the API names them.
+    hidden_pdfs: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
@@ -434,6 +440,27 @@ class Save(Document):
         ]
 
 
+class BookReport(Document):
+    """What was reported about a book (``app/api/reports.py``): one row, however many reports, and nothing about who sent
+    them. It goes with the book."""
+
+    book_id: str
+    reasons: dict[str, int] = Field(default_factory=dict)  # how many reports gave each of them
+    notes: list[str] = Field(default_factory=list)  # the newest 20, the newest last
+    first_at: datetime
+    last_at: datetime
+    open: bool = True  # False: the site owner closed it, and none came since
+    # Only while the first report is being made, as on a save: with this the row goes by itself.
+    expires_at: Optional[datetime] = None
+
+    class Settings:
+        name = "book_reports"
+        indexes = [
+            pymongo.IndexModel([("book_id", 1)], unique=True),
+            pymongo.IndexModel([("expires_at", 1)], expireAfterSeconds=0),
+        ]
+
+
 DOCUMENTS = [
     LibraryBook,
     BookSource,
@@ -451,4 +478,5 @@ DOCUMENTS = [
     SpendDay,
     FreeStart,
     Save,
+    BookReport,
 ]

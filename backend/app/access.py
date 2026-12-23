@@ -74,6 +74,13 @@ def require_site_owner(user: Optional[User]) -> User:
     return user
 
 
+def only_the_site_owner(user: Optional[User]) -> User:
+    """For a route that nobody else is told of: everybody else, a guest too, gets the answer to a path that has no route."""
+    if user is None or not is_site_owner(user):
+        raise HTTPException(status_code=404)
+    return user
+
+
 # --- the book rules: pure ---
 
 

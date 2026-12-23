@@ -147,6 +147,7 @@ def people_and_sessions(now: datetime, tokens: dict[str, str] | None = None):
                 "upload_day": None,
                 "uploads_that_day": 0,
                 "save_mark": None,
+                "hidden_pdfs": [],
                 "created_at": now,
             }
         )

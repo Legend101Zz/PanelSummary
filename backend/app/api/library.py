@@ -17,7 +17,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 from pymongo.errors import DuplicateKeyError
 
-from app import access, deletion, free_pages, samples, saves, starts, uploads
+from app import access, deletion, free_pages, hiding, samples, saves, starts, uploads
 from app.access import current_user
 from app.api.editions import go_on_view, standing_of, told_stop_code
 from app.pdf_pages import (
@@ -152,6 +152,7 @@ async def _add_book(user: User, file: UploadFile) -> dict:
             pdf_path=str(pdf_path),
             owner_id=me,
             visibility=user.default_visibility,
+            hidden_at=await hiding.from_the_start(user, pdf_hash),
         )
         try:
             await existing.insert()

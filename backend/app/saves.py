@@ -8,6 +8,8 @@ No save stays of a person or a book that is gone, wherever a save or a deletion 
   two are there. Only after that it takes the end from that row.
 - A deletion (``app/deletion.py``) removes the saves first, and then the person or the book only if the mark is still the
   one from before. If not, a save came in between, and it does both again.
+
+A report of a book does the same with the mark on the book (``app/api/reports.py``).
 """
 
 from __future__ import annotations
@@ -26,10 +28,10 @@ from app.writes import RowGone
 _TO_BE_SURE = timedelta(minutes=5)  # it takes some milliseconds
 
 
-async def _mark(model: type[User] | type[LibraryBook], object_id: str) -> None:
+async def mark(model: type[User] | type[LibraryBook], object_id: str) -> None:
     """Raises ``RowGone`` when there is no such row."""
-    mark = {"$set": {"save_mark": uuid.uuid4().hex}}
-    if not (await model.get_motor_collection().update_one({"_id": ObjectId(object_id)}, mark)).matched_count:
+    new = {"$set": {"save_mark": uuid.uuid4().hex}}
+    if not (await model.get_motor_collection().update_one({"_id": ObjectId(object_id)}, new)).matched_count:
         raise RowGone()
 
 
@@ -45,8 +47,8 @@ async def set_saved(user_id: str, book_id: str, saved: bool) -> None:
     new = {"$setOnInsert": {"created_at": now, "expires_at": now + _TO_BE_SURE}}
     row = await saves.find_one_and_update(this, new, {"_id": 1}, upsert=True, return_document=ReturnDocument.AFTER)
     try:
-        await _mark(User, user_id)
-        await _mark(LibraryBook, book_id)
+        await mark(User, user_id)
+        await mark(LibraryBook, book_id)
     except RowGone:
         await saves.delete_one(row)
         raise

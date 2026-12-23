@@ -94,6 +94,7 @@ async def make_dev_session(who: Person) -> str:
                 "upload_day": None,
                 "uploads_that_day": 0,
                 "save_mark": None,
+                "hidden_pdfs": [],
                 "created_at": utcnow(),
             },
         },

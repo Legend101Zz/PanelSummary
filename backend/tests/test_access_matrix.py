@@ -39,6 +39,7 @@ OWNER = "owner@example.test"
 #   save    a guest 401; the writer 409, it is their own; a public book for everybody else; 404 on a private one, also for
 #           the site owner, who can read it
 #   signed in  whatever the book: a guest 401, everybody else 200
+#   site owner  whatever the book: the site owner is let in, everybody else 404 (test_reports.py: as a path that has no route)
 # The row that removes the book is the last one: a removed book answers no other row.
 ROWS = [
     ("GET", "/health", "open"),
@@ -68,6 +69,10 @@ ROWS = [
     ("POST", "/editions/{edition_id}/cancel", "write"),
     ("POST", "/books/{book_id}/save", "save"),
     ("POST", "/books/{book_id}/save?away", "signed in"),
+    ("POST", "/books/{book_id}/report", "read"),
+    ("GET", "/reports", "site owner"),
+    ("POST", "/reports/{book_id}/close", "site owner"),  # after the report
+    ("POST", "/books/{book_id}/hidden", "site owner"),
     ("POST", "/books/{book_id}/visibility", "write"),  # "private": the site owner may hide a member's book
     ("POST", "/books/{book_id}/visibility?public", "own"),  # "public"
     ("POST", "/books/{book_id}/remove", "own"),
@@ -76,6 +81,8 @@ ROWS = [
 BODIES = {
     "/books/{book_id}/save": {"json": {"saved": True}},
     "/books/{book_id}/save?away": {"json": {"saved": False}},
+    "/books/{book_id}/report": {"json": {"reason": "other", "note": "a note"}},
+    "/books/{book_id}/hidden": {"json": {"hidden": True}},
     "/books/{book_id}/visibility": {"json": {"visibility": "private"}},
     "/books/{book_id}/visibility?public": {"json": {"visibility": "public"}},
 }
@@ -100,6 +107,8 @@ def _expected(rule: str, viewer: str, book: str, making: str):
         return {"guest": 401, "member": 404, "writer": 404, "owner": "in"}[viewer]
     if rule == "signed in":
         return 401 if viewer == "guest" else 200
+    if rule == "site owner":
+        return "in" if viewer == "owner" else 404
     if rule == "save":
         return {"guest": 401, "writer": 409}.get(viewer, 404 if book in CLOSED else 200)
     if rule == "own":
@@ -145,7 +154,7 @@ def test_every_route_has_a_row():
 
 
 def test_every_row_has_a_rule_and_a_body_for_a_route_that_takes_one():
-    assert {rule for *_, rule in ROWS} <= {"open", "read", "source", "write", "paid", "upload", "install", "own", "save", "signed in"}
+    assert {rule for *_, rule in ROWS} <= {"open", "read", "source", "write", "paid", "upload", "install", "own", "save", "signed in", "site owner"}
     assert set(BODIES) <= {path for _, path, _ in ROWS}
 
 

@@ -458,20 +458,24 @@ _WHO: ContextVar[Optional[str]] = ContextVar("who", default=None)
 class _InOrder:
     """Runs pieces of work that go on at the same time in an order that it is told: one letter, one command to the
     database by the work of that name. When the order ends, each of them stays where it is, as in a process that was
-    killed there. Only the commands that matter to a save wait for their turn."""
+    killed there. Only the commands that matter wait for their turn: ``commands``, or those that matter to a save."""
 
-    COMMANDS = ("update_one", "delete_one", "delete_many", "find_one", "find_one_and_update", "find_one_and_delete")
-    ROWS = ("saves", "users", "library_books")
+    OF_A_SAVE = {
+        f"{rows}.{command}"
+        for rows in ("saves", "users", "library_books")
+        for command in ("update_one", "delete_one", "delete_many", "find_one", "find_one_and_update", "find_one_and_delete")
+    }
 
-    def __init__(self, monkeypatch):
+    def __init__(self, monkeypatch, commands: set[str] = OF_A_SAVE):
         self._asks: dict[str, asyncio.Queue] = {}
-        for name in self.COMMANDS:
-            monkeypatch.setattr(AsyncIOMotorCollection, name, self._in_turn(getattr(AsyncIOMotorCollection, name)))
+        self._commands = commands
+        for name in {one.split(".")[1] for one in commands}:
+            monkeypatch.setattr(AsyncIOMotorCollection, name, self._in_turn(name, getattr(AsyncIOMotorCollection, name)))
 
-    def _in_turn(self, command):
+    def _in_turn(self, name: str, command):
         async def waits(collection, *args, **kwargs):
             who = _WHO.get()
-            if who is not None and collection.name in self.ROWS:
+            if who is not None and f"{collection.name}.{name}" in self._commands:
                 turn = asyncio.get_running_loop().create_future()
                 self._asks[who].put_nowait(turn)
                 await turn
