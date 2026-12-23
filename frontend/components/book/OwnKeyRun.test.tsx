@@ -225,10 +225,10 @@ describe("the end, on the own key", () => {
   it("Draw this page again: about two cents, from their provider", () => {
     const e = edition("complete", [A, A]);
     const grid = (key: KeyHere) => said(draw(createElement(PagesGrid, { bookId: BOOK.id, edition: e, defaultBeats: true, sectionTitles: {}, narrow: false, canRedraw: true, onRedraw: () => {}, held: false, free: free(), redrawOn: oneWay(ways(e, { key })) } as unknown as Parameters<typeof PagesGrid>[0])));
-    expect(grid(SAVED)).toContain("Draw again with my key");
-    expect(grid(SAVED)).not.toContain("Draw this page again");
     expect(grid(SAVED)).toContain("Your provider bills you about $0.02.");
     expect(grid(NONE)).toContain("There is no key in this browser.");
+    expect(grid(SAVED)).toContain("Draw again with my key");
+    expect(grid(SAVED)).not.toContain("Draw this page again");
     expect(grid(NONE)).not.toContain("Draw this page again");
   });
 });

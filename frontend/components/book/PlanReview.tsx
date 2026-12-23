@@ -61,7 +61,7 @@ export function PlanReview({
   const scope = scopeLabel(e.scope, book.sections.length);
   const own = ways.first === "own" ? ways.own : null;
   const block = own ? (own.does === "wait" ? own.why : null) : (free?.block ?? null);
-  // the free pages can't draw it, so the own key would: the reason comes before what that costs
+  // the free pages can't draw it, so the own key would: the reason stands over that button
   const ranOut = own && !block && e.lane !== "own_key" ? (free?.block ?? null) : null;
   // of a plan with more pages than are left, only the first ones are drawn
   const uses = free?.state ? Math.min(free.state.left, total) : total;
@@ -76,14 +76,14 @@ export function PlanReview({
         <StepList className={styles.steps} steps={["Reading the book", "Planning the pages", "Checking the plan", "Drawing the pages"].map((label) => ({ label }))} current={2} />
         <p className={styles.reviewLead}>Nothing is drawn yet. Look at the plan{block ? "." : ", then draw the pages."}</p>
       </div>
-      {ranOut ? <FreeReason block={ranOut} view={{ state: null, now: 0, said: false, ...free, block: ranOut }} /> : null}
       {own ? <OwnEstimate tab="Estimate to draw" money={draw ?? null} spent={e.own_key_cost_usd ?? 0} /> : null}
       {block ? (
         <FreeReason block={block} view={{ state: null, now: 0, ...free, block, said: own?.does === "wait" ? !!own.said : !!free?.said }} />
       ) : own ? (
-        own.does === "add" ? (
-          <NoKeyLine />
-        ) : null
+        <>
+          {ranOut ? <FreeReason block={ranOut} view={{ state: null, now: 0, said: false, ...free, block: ranOut }} /> : null}
+          {own.does === "add" ? <NoKeyLine /> : null}
+        </>
       ) : free ? (
         <p className={styles.reviewUses}>
           <b>{freeUses(uses, free.state?.left ?? null)}</b> {FREE_COSTS_NOTHING}
