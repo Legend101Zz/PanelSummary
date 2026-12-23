@@ -177,7 +177,9 @@ describe("Volume", () => {
       const b = book({ id: "long", title, author: "Ann Writer" }, edition("complete", 40, 40));
       const html = render(b);
       expect(attr(buttonTag(html), "aria-label")).toBe(spineLabel(b));
-      expect(html).toContain(">WRITER<");
+      // the author's column goes to the title
+      expect(html).not.toContain('data-part="author"');
+      expect(spineLabel(b)).toContain("Ann Writer");
       // the lettering is the start of the title, in whole words, ending in …
       const shown = html.match(/<span[^>]*data-part="title"[^>]*>([^<]*)<\/span>/)?.[1] ?? "";
       expect(shown.endsWith("…")).toBe(true);
@@ -375,6 +377,13 @@ describe("a volume saved from the feed", () => {
     expect(html).toContain(">KIPLING<");
     expect(html).toContain(">Three Just So Stories<");
     for (const state of Object.keys(BOOKS) as SpineState[]) expect(render(BOOKS[state]).includes('data-part="handle"'), state).toBe(state === "saved");
+  });
+  it("a thin one gives the maker's column to a title that needs it; the tip and its name keep the maker", () => {
+    const html = saved({ title: "The Swineherd" }, edition("complete", 6, 6));
+    expect(html).toContain(">The Swineherd<");
+    expect(html).not.toMatch(/data-part="(handle|author)"|withHandle|withAuthor/);
+    expect(html).toContain(">Saved · made by @reader_one<");
+    expect(attr(buttonTag(html), "aria-label")).toContain("Saved · made by @reader_one.");
   });
   it("its tip and its foot carry the bookmark, and it stands in its own colour also while it is drawn", () => {
     const bookmark = /<path d="M6 3h12v18l-6-4-6 4z"/g;

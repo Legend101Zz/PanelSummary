@@ -16,7 +16,7 @@ import {
   spineColour,
   spineLabel,
   spineState,
-  showsAuthor,
+  spineLettering,
   spineTitleFit,
   spineTitleRoom,
   spineWidth,
@@ -283,10 +283,35 @@ describe("fitSpineTitle", () => {
     expect(long).not.toMatch(/ …$/);
   });
 
-  it("never cuts a later word in the middle", () => {
-    // "Misunderstandings" (17) cannot sit in a 12-character column: the title ends before it
-    expect(fitSpineTitle("On Misunderstandings Everywhere", { columns: 3, perColumn: 12 })).toBe("On…");
-    // a first word that is the whole column still takes the …, so it is cut to leave room for it
+  it("a word longer than a column is cut where whole words alone would leave a column empty", () => {
+    // "Misunderstandings" (17) cannot sit in a 12-character column, and "On…" would leave two of the three empty
+    expect(fitSpineTitle("On Misunderstandings Everywhere", { columns: 3, perColumn: 12 })).toBe("On Misunderst…");
+    expect(fitSpineTitle("The Swineherd", { columns: 2, perColumn: 8 })).toBe("The Swineh…");
+    // no column is left for it
+    expect(fitSpineTitle("The Swineherd", { columns: 1, perColumn: 8 })).toBe("The…");
+    // the word before it needs no room for a "…"
+    expect(fitSpineTitle("Princess Swineherd Tales", { columns: 2, perColumn: 8 })).toBe("Princess Swineh…");
+    // a word that is a whole column has no room for its "…"
+    expect(fitSpineTitle("The Thousand Swineherds", { columns: 2, perColumn: 8 })).toBe("The Thousa…");
+  });
+
+  it("where whole words fill the columns it stays as it was", () => {
+    expect(fitSpineTitle("The Little Match Girl", { columns: 2, perColumn: 8 })).toBe("The Little…");
+    expect(fitSpineTitle("The Emperor's New Clothes", { columns: 3, perColumn: 11 })).toBe("The Emperor's New…");
+  });
+
+  it("a cut ends on a letter, the third of its word at least, and only in letters whose width is known", () => {
+    expect(fitSpineTitle("The Emperor's New Clothes", { columns: 2, perColumn: 9 })).toBe("The Emperor…"); // not "Emperor'…"
+    expect(fitSpineTitle("The Emperor’s New Clothes", { columns: 2, perColumn: 10 })).toBe("The Emperor…");
+    expect(fitSpineTitle("Le “Cœurs” brisés", { columns: 2, perColumn: 5 })).toBe("Le…"); // “Cœ… would fit, with two letters
+    expect(fitSpineTitle("One Cafe\u0301teria Tale", { columns: 2, perColumn: 6 })).toBe("One Caf…"); // never between a letter and its accent
+    expect(fitSpineTitle("Cat 吾輩は猫である名前", { columns: 2, perColumn: 6 })).toBe("Cat…");
+    // and the words that are whole stay whole
+    expect(fitSpineTitle("Hello Princess 吾輩は猫である名前はまだ無い", { columns: 3, perColumn: 10 })).toBe("Hello Princess…");
+    expect(fitSpineTitle("Cat 📚📚📚📚📚📚📚", { columns: 2, perColumn: 6 })).toBe("Cat…");
+  });
+
+  it("a first word that is the whole column still takes the …, so it is cut to leave room for it", () => {
     expect(fitSpineTitle("Understand Alice", { columns: 1, perColumn: 10 })).toBe("Understan…");
   });
 
@@ -406,6 +431,74 @@ describe("spineTitleFit (a thin spine steps the title's size down before it cuts
   });
 });
 
+describe("spineLettering: thin volumes are told apart", () => {
+  const TITLES = ["The Swineherd", "The Real Princess", "The Little Match Girl", "The Emperor's New Clothes", "A Tale of Two Cities", "The Happy Prince and Other Tales"];
+  const OWN = { author: "Hans Christian Andersen" };
+  const SAVED = { ...OWN, saved: true, mine: false, can_edit: false, can_make: false, can_see_source: false, owner_handle: "writer" };
+  const on = (title: string, pages: number, over: Partial<LibraryBook>) => book({ title, ...over }, edition("complete", pages, pages));
+  /** What stands on it: the title and its size, then who is named beside it. */
+  const reads = (title: string, pages: number, phone: boolean, over: Partial<LibraryBook>) => {
+    const { title: shown, author, maker } = spineLettering(on(title, pages, over), phone);
+    return [`${shown.text} ${shown.size}`, author, maker].filter(Boolean).join(" | ");
+  };
+  const NOBODY = { author: "" };
+
+  it("390 px, made by you and public: 1, 6 and 10 pages are the same spine", () => {
+    for (const pages of [1, 6, 10])
+      for (const over of [OWN, NOBODY])
+        expect(TITLES.map((x) => reads(x, pages, true, over)), `${pages} ${over.author}`).toEqual(["The Swineh… 14", "The Real Princess 14", "The Little… 14", "The Empero… 14", "A Tale of Two… 14", "The Happy… 14"]);
+  });
+  it("390 px, saved: the maker stands there where it costs the title no letter", () => {
+    for (const pages of [1, 6, 10])
+      for (const over of [SAVED, { ...SAVED, ...NOBODY }])
+        expect(TITLES.map((x) => reads(x, pages, true, over)), `${pages} ${over.author}`).toEqual(["The Swineh… 14 | writer", "The Real Princess 14 | writer", "The Little Match Girl 14", "The Empero… 14 | writer", "A Tale of Two Cities 14", "The Happy Prince and… 14"]);
+  });
+  const ONE = ["The Swineherd 16", "The Real Princess 16", "The Little Match Girl 15", "The Emperor's… 14", "A Tale of Two Cities 15", "The Happy Prince… 14"];
+  const SIX = ["The Swineherd 16", "The Real Princess 16", "The Little Match Girl 15", "The Emperor's New… 14", "A Tale of Two Cities 15", "The Happy Prince and Other Tales 14"];
+  it("1440 px, 1 and 6 pages: no name beside the title on any row", () => {
+    for (const over of [OWN, NOBODY, SAVED, { ...SAVED, ...NOBODY }]) {
+      expect(TITLES.map((x) => reads(x, 1, false, over)), JSON.stringify(over)).toEqual(ONE);
+      expect(TITLES.map((x) => reads(x, 6, false, over)), JSON.stringify(over)).toEqual(SIX);
+    }
+  });
+  it("1440 px, 10 pages: one name, the author or on a saved one the maker, where the whole title still fits beside it", () => {
+    const ten = (name: string) => [`The Swineherd 15${name}`, `The Real Princess 15${name}`, `The Little Match Girl 15${name}`, "The Emperor's New… 14", `A Tale of Two Cities 15${name}`, "The Happy Prince and Other Tales 15"];
+    expect(TITLES.map((x) => reads(x, 10, false, OWN))).toEqual(ten(" | ANDERSEN"));
+    expect(TITLES.map((x) => reads(x, 10, false, SAVED))).toEqual(ten(" | writer"));
+  });
+
+  it("the author goes first, then the maker, then letters of the title; what goes stays on the tip and in the name", () => {
+    const seen = [61, 28, 6].map((pages) => spineLettering(on("Thirteen Jataka Tales", pages, SAVED), false)).map(({ title, author, maker }) => [title.text, author, maker]);
+    expect(seen).toEqual([
+      ["Thirteen Jataka Tales", "ANDERSEN", "writer"],
+      ["Thirteen Jataka Tales", "", "writer"],
+      ["Thirteen Jataka Tales", "", ""],
+    ]);
+    const thin = on("The Emperor's New Clothes", 6, SAVED);
+    expect(spineWord(thin)).toBe("Saved · made by @writer");
+    expect(spineLabel(thin)).toContain("The Emperor's New Clothes, Hans Christian Andersen. Saved · made by @writer.");
+  });
+
+  it("a name never costs the title a letter, and a cut title ends at a whole word or after three letters of one", () => {
+    for (const title of [...TITLES, "On the Duty of Civil Disobedience", "Alice's Adventures in Wonderland", "Frankenstein; or, The Modern Prometheus", "WUTHERING HEIGHTS AND OTHERS", "A"])
+      for (const pages of [1, 4, 8, 10, 14, 18, 30, 40, 80, 200])
+        for (const phone of [false, true])
+          for (const over of [OWN, NOBODY, SAVED]) {
+            const { title: shown, author, maker } = spineLettering(on(title, pages, over), phone);
+            const at = `${title} ${pages} ${phone}`;
+            expect(shown.size, at).toBeGreaterThanOrEqual(14);
+            expect(shown.text, at).toBe(spineTitleFit(on(title, pages, over), phone, false, false).text);
+            // the author goes before the maker
+            if (over === SAVED && author) expect(maker, at).toBe("writer");
+            if (shown.text === title) continue;
+            expect(shown.text, at).toMatch(/[\p{L}\p{N};,]…$/u);
+            expect(title.startsWith(shown.text.slice(0, -1)), at).toBe(true);
+            const rest = title.slice(shown.text.length - 1);
+            if (!/^\s/.test(rest)) expect(shown.text.split(" ").at(-1)!.length, at).toBeGreaterThanOrEqual(4);
+          }
+  });
+});
+
 describe("authorLine and surname (the author as it is shown)", () => {
   it("drops what is in brackets, and an unclosed bracket with all that follows it", () => {
     expect(authorLine("Oscar Wilde (1854-1900)")).toBe("Oscar Wilde");
@@ -491,19 +584,13 @@ describe("a manga saved from the feed", () => {
     expect(room(just(e, { owner_handle: null }))).toBe(room(book({}, e)));
   });
   it("the author stands beside the title only when the whole title still fits: the title and the maker go first", () => {
-    expect(showsAuthor(just(), false)).toBe(true);
-    expect(spineTitleFit(just(), false, true).text).toBe("Three Just So Stories");
+    expect(spineLettering(just(), false)).toEqual({ title: { text: "Three Just So Stories", size: 16 }, author: "KIPLING", maker: "reader_one" });
     // 28 pages: with the author the title would be cut
     const jataka = just(edition("complete", 28, 28), { title: "Thirteen Jataka Tales", author: "Ellen C. Babbitt" });
-    expect(showsAuthor(jataka, false)).toBe(false);
-    expect(spineTitleFit(jataka, false, false)).toEqual({ text: "Thirteen Jataka Tales", size: 16 });
-    // a phone's spine has room for the maker and two columns of title
-    expect(showsAuthor(just(), true)).toBe(false);
-    // on every other spine the style sheet decides
-    expect(showsAuthor(book({ title: "The Strange Case of Dr Jekyll and Mr Hyde" }, edition("complete", 8, 8)), true)).toBe(true);
+    expect(spineLettering(jataka, false)).toEqual({ title: { text: "Thirteen Jataka Tales", size: 16 }, author: "", maker: "reader_one" });
   });
   it("a short title on a spine too thin for three columns has no author either", () => {
-    expect(showsAuthor(just(edition("complete", 4, 4), { title: "Ox" }), false)).toBe(false);
+    expect(spineLettering(just(edition("complete", 4, 4), { title: "Ox" }), false)).toMatchObject({ author: "", maker: "reader_one" });
   });
   it("fetches page 1 as soon as there is a page, also while the rest is drawn", () => {
     expect(pageOneWanted(just())).toBe(true);
