@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { BookDetail, BookParts, EditionDetail, EditionPageSummary, EditionStatus, FreeStart, FreeState, PageStatus, Preflight } from "@/lib/api";
 import { isActive } from "@/lib/api";
 import { FEATURES } from "@/lib/features";
+import { backAt } from "@/lib/localTime";
 import { MeProvider, type MeState } from "@/lib/me";
 import { BookHero } from "./BookHero";
 import { ContinueNext } from "./Parts";
@@ -24,6 +25,9 @@ import { phoneBar } from "./phoneBar";
 const RESET = "2026-12-23T00:00:00Z";
 const NOW = Date.parse("2026-12-22T18:00:00Z");
 const BACK = String.raw`(today|tomorrow) at \d{1,2}:\d{2}( am| pm)?`;
+
+/** "today", or "now" where the day of the tests ends on the reader's own today. */
+const DAY = backAt(RESET, new Date(NOW)).startsWith("today") ? "now" : "today";
 
 const free = (over: Partial<FreeState> = {}): FreeState => ({ limit: 10, used: 4, left: 6, goes_on_left: 5, resets_at: RESET, ...over });
 const view = (over: Partial<FreeView> = {}): FreeView => ({ state: free(), block: null, now: NOW, said: false, ...over });
@@ -195,7 +199,7 @@ describe("a free manga cannot start: the reason is in the button's place", () =>
   });
   it("the day's budget, for a chosen part: the sentence stands in the chooser, and the choice can change", () => {
     const html = before({ chooserOpen: true, scope: { section_ids: ["s1"] }, chooser: createElement("ul", { "data-chooser": "" }), free: { ...view({ block: block("FREE_DAY_BUDGET") }), door: block("FREE_DAY_BUDGET") } });
-    expect(said(html)).toContain("Free pages are used up for today.");
+    expect(said(html)).toContain(`Free pages are used up for ${DAY}.`);
     expect(html).toContain("data-chooser");
     expect(html).not.toContain("Generate manga");
   });
@@ -215,6 +219,35 @@ describe("a free manga cannot start: the reason is in the button's place", () =>
     const none = said(draw(createElement(FreeReason, { view: view(), block: block("FREE_AGAIN_TODAY"), drawn: 0 })));
     expect(none).toContain("You can't continue a free manga again today.");
     expect(none).not.toContain("drawn so far");
+  });
+});
+
+describe("a code that this page does not know: a later server, or an old tab after a deploy", () => {
+  const LATER = "FREE_LATER_RULE" as FreeBlock["code"];
+  const SERVER = "New free manga start again on Monday.";
+  const everywhere = (b: FreeBlock) => {
+    const v = view({ block: b });
+    const e = edition("cancelled", [A, A, P]);
+    return [
+      before({ button: GEN, free: { ...v, door: b } }),
+      panel("stopped", e, { free: v }),
+      panel("partial", edition("completed_with_failures", [A, F]), { free: v }),
+      panel("run-failed", edition("failed", [], { error: null, failed_stage: "plan" }), { free: v }),
+    ];
+  };
+  it("shows the server's sentence in the button's place, everywhere", () => {
+    for (const html of everywhere(block(LATER, { message: SERVER }))) {
+      expect(said(html)).toContain(SERVER);
+      expect(said(html)).not.toMatch(/Generate manga|Resume drawing|Retry failed pages|Try again/);
+    }
+  });
+  it("and a general one when the server sent none", () => {
+    for (const html of everywhere(block(LATER))) expect(said(html)).toContain("This manga can't be drawn right now.");
+  });
+  it("a stop with a code of a later server is told as not working, and its stage is read from what there is", () => {
+    const e = edition("failed", [A, P], { provider_stop: { code: "FREE_LATER_STOP", at: null, stage: "inking", page: 2, resets_at: null }, failed_stage: "inking" } as unknown as Partial<EditionDetail>);
+    expect(said(panel("stopped", e))).toContain("PanelSummary can't draw right now.");
+    expect(said(panel("stopped", edition("failed", [A, P], { error: "Something else.", failed_stage: "inking" } as unknown as Partial<EditionDetail>)))).toContain("Resume drawing");
   });
 });
 
@@ -242,7 +275,7 @@ describe("OUT OF INK", () => {
     const html = ink(block("FREE_DAY_BUDGET"));
     const t = said(html);
     expect(html).toContain("OUT OF\nINK!");
-    expect(t).toMatch(new RegExp(`Free pages are used up for today\\. They come back ${BACK}\\.`));
+    expect(t).toMatch(new RegExp(`Free pages are used up for ${DAY}\\. They come back ${BACK}\\.`));
     expect(t).toContain("You still have 6 free pages. We share a daily limit across everyone, and today's is gone.");
     expect(orange(html)).toBe(0);
     expect(said(ink(block("FREE_DAY_BUDGET"), { state: free({ left: 1 }) }))).toContain("You still have 1 free page.");
@@ -371,7 +404,7 @@ describe("a free run that stopped in the middle", () => {
     const html = panel("stopped", e, { free: view({ block: block("FREE_DAY_BUDGET") }) });
     const t = said(html);
     expect(html).toContain("OUT OF\nINK!");
-    expect(t).toMatch(new RegExp(`Free pages are used up for today\\. They come back ${BACK}\\.`));
+    expect(t).toMatch(new RegExp(`Free pages are used up for ${DAY}\\. They come back ${BACK}\\.`));
     expect(t).toContain("You still have 6 free pages. We share a daily limit across everyone, and today's is gone.");
     expect(t).toContain("The 2 pages drawn so far stay.");
     expect(t).not.toContain("Resume drawing");
@@ -463,6 +496,15 @@ describe("going on with a free manga", () => {
     expect(shut).toContain("You continued a free manga 5 times today.");
     expect(shut).not.toMatch(/Try again/);
   });
+  it("a crash before a page was drawn: the server's sentence that the drawn pages stay is left out, and nothing is said twice", () => {
+    const crash = "Something went wrong on our side. The pages drawn so far stay. Try again later.";
+    const t = said(panel("run-failed", edition("failed", [], { error: crash, failed_stage: "plan" })));
+    expect(t).toContain("something went wrong on our side. Try again later.");
+    expect(t).toContain("No pages were drawn.");
+    expect(t).not.toMatch(/drawn so far|Then press Try again/);
+    // with pages it is true, and stays
+    expect(said(panel("stopped", edition("failed", [A, A, P], { error: crash, failed_stage: "drawing" })))).toContain("The pages drawn so far stay.");
+  });
   it("finished: what it took, and no cost", () => {
     const e = edition("complete", [A, A], { active_seconds: 120, finished_at: "2026-12-22T17:40:00Z" } as Partial<EditionDetail>);
     const t = said(panel("finished", e, { resultPreflight: preflight() }));
@@ -492,12 +534,24 @@ describe("going on with a free manga", () => {
   it("Continue with the next section: its place has the reason", () => {
     const parts = { parts: [], remaining: [{ id: "s2", title: "Two", page_start: 3, page_end: 4, word_count: 300 }], can_continue: true, continue_from: "e1" } as unknown as BookParts;
     const next = (over: object) => draw(createElement(ContinueNext, { bookId: BOOK.id, parts, pending: false, refusal: null, narrow: false, onContinue: () => {}, ...over }));
-    const open = next({ free: { ...view(), last: start() } });
+    const open = next({ free: view() });
     expect(said(open)).toContain("Continue with “Two”");
     expect(open).not.toContain("$");
-    const shut = next({ free: { ...view(), last: start({ can_start: false, code: "FREE_RUN_TODAY", resets_at: RESET }) } });
+    const shut = next({ free: { ...view(), refused: { kind: "generate", scopeKey: "null", at: NOW, block: block("FREE_RUN_TODAY") } } });
     expect(said(shut)).toContain("You started a free manga today.");
     expect(said(shut)).not.toContain("Continue with “Two”");
+  });
+  it("Continue is off until its first answer is here, and the card says what it waits for, in the place of the estimate", () => {
+    const parts = { parts: [], remaining: [{ id: "s2", title: "Two", page_start: 3, page_end: 4, word_count: 300 }], can_continue: true, continue_from: "e1" } as unknown as BookParts;
+    const next = (over: object, role: "owner" | "member") => draw(createElement(ContinueNext, { bookId: BOOK.id, parts, pending: false, refusal: null, narrow: false, onContinue: () => {}, ...over }), role);
+    const html = next({ free: view() }, "member");
+    expect(said(html)).toContain("Checking your free pages.");
+    expect(html).toMatch(/aria-hidden="true" data-reserve="continue-estimate"/);
+    const id = /id="([^"]+)"[^>]*>Checking your free pages\./.exec(html)?.[1];
+    expect(html).toMatch(new RegExp(`<button[^>]*aria-describedby="${id}"`));
+    expect(html).toMatch(/<button[^>]*aria-disabled="true"/);
+    // the site owner's card is as it was
+    expect(next({ free: null }, "owner")).not.toContain("Checking");
   });
   it("the plan review: the pages it uses in place of money; Draw the pages gives way to the reason", () => {
     const e = edition("awaiting_plan_review", [P, P, P], { draw_estimate_usd: { low: 0.1, high: 0.3 }, book: { logline: null, cast: [], claims: [] } } as unknown as Partial<EditionDetail>);

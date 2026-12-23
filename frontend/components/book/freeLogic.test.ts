@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, type FreeStart, type FreeState, type GoOn, type Preflight } from "@/lib/api";
+import { backAt } from "@/lib/localTime";
 import { failedStage, runningSeconds, tookSeconds } from "./bookLogic";
 import { REFUSAL_STANDS_MS, blockRow, dayOver, freeDoor, freeRefusal, goOnBlock, isFreeMember, lastFreeStart, mayEnd, refusalAfter, type FreeBlock, type FreeRefusal } from "./freeLogic";
 
@@ -23,6 +24,11 @@ describe("isFreeMember: who draws with free pages", () => {
     expect(isFreeMember(unknown, null, null)).toBe(false);
     expect(isFreeMember(unknown, undefined, "free")).toBe(true);
     expect(isFreeMember(unknown, undefined, "owner")).toBe(false);
+  });
+  it("a press refused with a code was a member's, whatever is still unknown; the site owner stays the site owner", () => {
+    const unknown = { ready: false, siteOwner: false };
+    for (const [estimate, lane] of [[undefined, null], [null, null], [undefined, "owner"]] as const) expect(isFreeMember(unknown, estimate, lane, true)).toBe(true);
+    expect(isFreeMember({ ready: true, siteOwner: true }, undefined, null, true)).toBe(false);
   });
 });
 
@@ -148,9 +154,11 @@ describe("refusalAfter: a refusal is not taken back at once", () => {
 
 describe("mayEnd: the server is asked again only about a reason that can end while the page is open", () => {
   const b = (code: FreeBlock["code"], resetsAt: string | null = null): FreeBlock => ({ code, message: null, resetsAt, times: null });
-  it("another run ends, making opens, the day ends; pages of an account do not come back", () => {
+  it("another run ends, the day ends; pages of an account do not come back, and closed making may stay closed for days: nobody asks about it again and again", () => {
     expect(mayEnd(b("ONE_RUN"), NOW)).toBe(true);
-    expect(mayEnd(b("CLOSED"), NOW)).toBe(true);
+    expect(mayEnd(b("CLOSED"), NOW)).toBe(false);
+    expect(mayEnd(b("LATER_RULE" as FreeBlock["code"]), NOW)).toBe(false);
+    expect(mayEnd(b("LATER_RULE" as FreeBlock["code"], RESET), Date.parse(RESET))).toBe(true);
     expect(mayEnd(b("FREE_DAY_BUDGET", RESET), NOW)).toBe(false);
     expect(mayEnd(b("FREE_DAY_BUDGET", RESET), Date.parse(RESET))).toBe(true);
     expect(mayEnd(b("FREE_PAGES_OUT"), NOW)).toBe(false);
@@ -167,6 +175,13 @@ describe("small free facts", () => {
   it("blockRow: what stands where Draw this page again would be", () => {
     expect(blockRow(null)).toBeNull();
     expect(blockRow({ code: "FREE_PAGES_OUT", message: null, resetsAt: null, times: null }, 10)).toBe("You used your 10 free pages.");
+  });
+  it("blockRow knows the reader's own day, as the box does: the free pages that come back today are not used up for today", () => {
+    const day: FreeBlock = { code: "FREE_DAY_BUDGET", message: null, resetsAt: new Date(new Date(2026, 11, 22, 16).getTime()).toISOString(), times: null };
+    const at = (h: number, d = 22) => new Date(2026, 11, d, h).getTime();
+    expect(backAt(day.resetsAt!, new Date(at(13)))).toMatch(/^today /);
+    expect(blockRow(day, 10, at(13))).toBe("Free pages are used up for now.");
+    expect(blockRow(day, 10, at(23, 21))).toBe("Free pages are used up for today.");
   });
   it("the time a free manga waited in line is not time it was drawn", () => {
     const at = { created_at: "2026-12-22T17:00:00Z", job: { created_at: "2026-12-22T17:00:00Z" } } as unknown as Parameters<typeof runningSeconds>[0];

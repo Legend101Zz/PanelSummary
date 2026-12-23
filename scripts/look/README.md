@@ -383,7 +383,11 @@ The cases, each with its promises (a case prints one `ok` / `FAIL` line for each
   plan, finished) and checks its words (written out in the script), the paid buttons that are there, the number of orange controls (none in OUT OF INK!), and that there is no price
   and no word of our MiniMax account. `free refused/<button>-<reason>` presses a button the page offers and refuses it with that code: the answer of the press is on the page and
   read out, the button is gone, the edition is read again and the estimate only after Generate, and the answer stands while the forecast says something else. `free line-moves`: only the words
-  of the line change. `free day-ends`: the reason ends with the day, without a reload. `free site-owner`: none of it. With `--shots <dir>` every state is
+  of the line change. `free day-ends`: the reason ends with the day, without a reload. `free code-unknown/*`: a code of a later server
+  never breaks the page: it shows the server's sentence. `free late-answer`: the answer about section 1 comes after section 2 was chosen. `free nobody-knows-who`: `/auth/me` and the estimate
+  fail, and a refused press still shows its reason; `/slow-estimate`: Generate does not flash up. `free held-place`: the held place is as tall as the button. `free estimate-never-answers`.
+  `free old-tab*`: the numbers and the reasons are asked again when the person comes back to the tab, once in a few seconds. `free closed-is-quiet*`: nothing is asked while making is closed
+  and nobody comes back. `free continue-checks`: Continue says what it waits for. `free book-of-another`: no question about the free pages of a reader. `free site-owner`: none of it. With `--shots <dir>` every state is
   a picture, light and dark, named `<state>-<width>-<theme>.png`.
 - `editions`: the editions request fails (abort, a 500) or never answers: no Generate is offered and Try again is, Try again while the server is still down
   changes nothing, and Try again with the server back shows the page (or the manga, with no Generate when the book has one). When it never answers there

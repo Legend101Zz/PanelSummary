@@ -3,7 +3,7 @@ import { STAND_INS_NOTE, STAND_INS_TITLE, aboutHeading, kickerParts, madeByLine,
 import { detailText } from "./api";
 import { CONTINUE_CHOOSE, CONTINUE_CHOOSE_DONE, CONTINUE_CHOOSE_LEGEND, CONTINUE_LEAD, CONTINUE_TITLE, PARTS_NOTE, PARTS_TITLE, continueLabel, partLabel, partStatusWord } from "./words";
 import { DRAWING_AGAIN, DRAWING_STARTING, UNKNOWN_PAGE_REASON, stoppedLine, stoppedNote, bookFacts, failedStageLine, moneyRange, plainReason, readableReason, providerStopLines, scopeLabel, stageLine, readButton } from "./words";
-import { FALLBACK_LIMITS, limitItems, limitsSentence, limitsSettingsLine, notPdfText, readSummary, sampleLandingSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
+import { FALLBACK_LIMITS, freeBlockWords, limitItems, limitsSentence, limitsSettingsLine, notPdfText, readSummary, sampleLandingSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
 
 describe("words", () => {
   it("maps a token limit to a plain sentence", () => {
@@ -489,5 +489,18 @@ describe("the stop of a free run never reads as a stop of MiniMax", () => {
   });
   it("a refusal of ours that the page does not know yet is not blamed on MiniMax either", () => {
     expect(all("FREE_SOMETHING_NEW")).not.toMatch(/MiniMax/);
+  });
+});
+
+describe("freeBlockWords", () => {
+  const b = (code: string, message: string | null = null) => ({ code, message, times: null }) as Parameters<typeof freeBlockWords>[0];
+  it("the day's budget: `for now` when the pages come back on the reader's own today, else `for today`", () => {
+    expect(freeBlockWords(b("FREE_DAY_BUDGET"), { when: "today at 4:00 pm" })).toMatchObject({ title: "Free pages are used up for now.", more: ["They come back today at 4:00 pm."] });
+    expect(freeBlockWords(b("FREE_DAY_BUDGET"), { when: "tomorrow at 5:30 am" }).title).toBe("Free pages are used up for today.");
+    expect(freeBlockWords(b("FREE_DAY_BUDGET")).title).toBe("Free pages are used up for today.");
+  });
+  it("a code that the page does not know has the server's sentence, or a general one", () => {
+    expect(freeBlockWords(b("FREE_LATER_RULE", "New free manga start again on Monday."))).toEqual({ title: "New free manga start again on Monday.", more: [], soft: [] });
+    for (const none of [null, "", "  "]) expect(freeBlockWords(b("FREE_LATER_RULE", none)).title).toBe("This manga can't be drawn right now.");
   });
 });

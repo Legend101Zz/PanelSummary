@@ -451,7 +451,8 @@ export function RunPanel(p: RunPanelProps) {
     const stage = failedStage(e);
     const what = stage === "reading" ? "reading the book" : stage === "planning" ? "planning the pages" : "drawing the pages";
     const generic = `The model could not finish ${what}.`;
-    const r = free ? memberReason(e.error, generic) : plainReason(e.error, generic);
+    // the server's sentence of a crash speaks of the pages that stay: here there is none
+    const r = free ? memberReason(e.error?.replace(/The pages drawn so far stay\.\s*/, ""), generic) : plainReason(e.error, generic);
     const known = r.plain !== generic && !!e.error;
     // the frame: "The run failed while planning the pages: MiniMax didn't answer." (the first sentence of the reason;
     // any more of it goes under the title). An unknown reason: the stage only, the raw text behind Technical detail.
@@ -463,7 +464,7 @@ export function RunPanel(p: RunPanelProps) {
           {why ? (
             more.length > 0 && <p>{more.join(" ")}</p>
           ) : (
-            <p>{more.length ? `${more.join(" ")} Then press Try again.` : "Press Try again. If it fails again, wait a few minutes."}</p>
+            <p>{more.length ? (free && /^Try again/.test(more[more.length - 1]) ? more.join(" ") : `${more.join(" ")} Then press Try again.`) : "Press Try again. If it fails again, wait a few minutes."}</p>
           )}
         </RunNote>
         {why ?? <div className={styles.actions}>{resumeBtn("Try again", PAID_AGAIN.tryAgain)}</div>}

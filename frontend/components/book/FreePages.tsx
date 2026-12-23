@@ -1,7 +1,6 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { EditionDetail, FreeState, Range, RunQueue } from "@/lib/api";
 import { FEATURES } from "@/lib/features";
-import { backAt } from "@/lib/localTime";
 import {
   CHANGE_IN_SETTINGS,
   DRAW_WITH,
@@ -28,7 +27,7 @@ import {
   withOwnKey,
 } from "@/lib/words";
 import { ClockIcon, Notice, PagesIcon, PauseIcon, PencilIcon, ProblemIcon, Starburst, TextLink, TickMeter, TicketIcon, cx } from "@/components/ui";
-import type { FreeBlock } from "./freeLogic";
+import { blockEnds, blockRow, type FreeBlock } from "./freeLogic";
 import { RunNote } from "./RunNote";
 import styles from "./FreePages.module.css";
 
@@ -44,9 +43,8 @@ export interface FreeView {
   ownKey?: boolean;
 }
 
-const when = (iso: string | null | undefined, now: number): string | null => (iso ? backAt(iso, new Date(now)) || null : null);
 const wordsOf = (b: FreeBlock, v: Pick<FreeView, "state" | "now" | "ownKey">, drawn = 0) =>
-  freeBlockWords(b, { left: v.state?.left, limit: v.state?.limit, when: when(b.resetsAt, v.now), drawn, ownKey: v.ownKey ?? FEATURES.ownKey });
+  freeBlockWords(b, { left: v.state?.left, limit: v.state?.limit, when: blockEnds(b, v.now), drawn, ownKey: v.ownKey ?? FEATURES.ownKey });
 
 // ---- before drawing: the estimate, who pays, what is sent -------------------------------------------------------------------
 
@@ -155,13 +153,31 @@ const REASON: Record<FreeBlock["code"], { tone: "needs" | "wait"; icon: ReactNod
   ONE_RUN: { tone: "wait", icon: <PencilIcon size={24} /> },
   CLOSED: { tone: "wait", icon: <PauseIcon size={24} /> },
 };
+/** A code that this page does not know. */
+const OTHER_REASON: (typeof REASON)[FreeBlock["code"]] = { tone: "wait", icon: <PauseIcon size={24} /> };
+
+/**
+ * The box that takes the place of a button the person pressed (`said`) takes its focus too: the button is gone, so the focus fell to the page.
+ * A focus that is somewhere else stays there. The page moves only for somebody who sees the focus (the keyboard), and only when the box is off the screen.
+ */
+function useTakesFocus(said: boolean) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!said || !el || (document.activeElement && document.activeElement !== document.body)) return;
+    el.focus({ preventScroll: true });
+    if (el.matches(":focus-visible")) el.scrollIntoView({ block: "nearest" });
+  }, [said]);
+  return box;
+}
 
 /** Why there is no paid button here: one box in its place. */
 export function FreeReason({ block, view, drawn = 0 }: { block: FreeBlock; view: FreeView; drawn?: number }) {
   const w = wordsOf(block, view, drawn);
-  const { tone, icon } = REASON[block.code];
+  const { tone, icon } = REASON[block.code] ?? OTHER_REASON;
+  const box = useTakesFocus(view.said);
   return (
-    <Notice tone={tone} icon={icon} title={w.title} role={view.said ? "alert" : undefined} className={styles.reason}>
+    <Notice boxRef={box} tone={tone} icon={icon} title={w.title} role={view.said ? "alert" : undefined} className={styles.reason}>
       {w.more.length > 0 ? <p>{w.more.join(" ")}</p> : null}
       {w.soft.length > 0 ? <p className={styles.softer}>{w.soft.join(" ")}</p> : null}
       {block.code === "ONE_RUN" ? (
@@ -179,8 +195,9 @@ export function FreeReason({ block, view, drawn = 0 }: { block: FreeBlock; view:
  */
 export function OutOfInk({ block, view, narrow, drawn = 0, ownKey }: { block: FreeBlock; view: FreeView; narrow: boolean; drawn?: number; ownKey?: boolean }) {
   const w = wordsOf(block, { ...view, ownKey: ownKey ?? view.ownKey }, drawn);
+  const box = useTakesFocus(view.said);
   return (
-    <div className={styles.ink} role={view.said ? "alert" : undefined} data-ink={block.code}>
+    <div ref={box} tabIndex={-1} className={styles.ink} role={view.said ? "alert" : undefined} data-ink={block.code}>
       <Starburst text={OUT_OF_INK} colour="sky" size={narrow ? 38 : 48} width={narrow ? 300 : 380} height={narrow ? 180 : 230} tilt={-6} />
       <p className={styles.inkText}>
         <b>{w.title}</b>
@@ -245,7 +262,7 @@ export function freeStopTitle(e: StoppedEdition, view: FreeView | null | undefin
   const s = freeStop(e, view);
   if (!s) return null;
   if (s.kind === "ran-out") return ranOutAfter(s.page);
-  if (s.kind === "ink") return wordsOf(s.block, { state: view?.state ?? null, now: view?.now ?? Date.now() }).title;
+  if (s.kind === "ink") return blockRow(s.block, view?.state?.limit, view?.now);
   return s.kind === "day-ended" ? FREE_DAY_ENDED : FREE_NOT_WORKING.title;
 }
 
