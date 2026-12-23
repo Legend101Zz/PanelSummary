@@ -121,7 +121,8 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
 - Produces:
   - `POST /books/{id}/report` for everyone, `{"reason": "copyright" | "harmful" | "other", "note": str = ""}` (at most 300 characters) → `{"ok": true}`; 404 for a book they may not read. A new report opens a closed row again.
   - `GET /reports` for the site owner (404 for everyone else): open rows first, with `book_id, title, owner_handle, hidden, reasons, notes, first_at, last_at, open`.
-  - `POST /reports/{book_id}/close` and `POST /books/{id}/hidden` with `{"hidden": bool}`, for the site owner; 404 for everyone else. Hiding closes the report.
+  - `POST /reports/{book_id}/close` with `{"last_at": "<last_at of the row, as the list gave it>"}`, for the site owner; 404 for everyone else. It closes only what was read: when a newer report has come since, it stays open and the answer is 409.
+  - `POST /books/{id}/hidden` with `{"hidden": bool}`, for the site owner; 404 for everyone else. Hiding closes the report, whatever has come since.
 
 - [ ] **Step 1: Write failing tests**: 25 reports of one book make one row with 20 notes and right counts; the row and the log lines of the request hold no user id, handle or email of the reporter; every rule above by guest, member, maker and site owner; the row goes with the book.
 - [ ] **Step 2: Run them.** Expected: FAIL.
