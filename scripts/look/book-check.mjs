@@ -107,7 +107,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-import { fixtureBooks, signInAs } from "./session.mjs";
+import { fixtureBooks, ownerHeaders, signInAs } from "./session.mjs";
 import { errorBlock, seedFixture, launchChrome, untilClosed } from "./kit.mjs";
 import { seedTargetProblem } from "./lib.mjs";
 
@@ -1338,8 +1338,12 @@ if (guard) {
   await assertFixture();
   // the book's newest edition in this state (none before a run: Generate manga's endpoint needs none)
   seed(guard);
-  const editions = await (await fetch(`${API}/books/${bookId}/editions`)).json().catch(() => []);
-  const editionId = Array.isArray(editions) && editions.length ? editions[0].id : null;
+  // the seed held this process still for longer than the server keeps a connection: let it see that the old one is closed
+  await new Promise((r) => setTimeout(r, 100));
+  // as the site owner: for a guest a book is not there before its first page is drawn
+  const listed = await fetch(`${API}/books/${bookId}/editions`, { headers: ownerHeaders() });
+  if (!listed.ok) throw new Error(`the editions of ${bookId} did not come (${listed.status})`);
+  const editionId = (await listed.json())[0]?.id ?? null;
   if (continueMode) {
     // the fixture cannot reach "Continue with the next section" (its edition has no part after it): the parts GET says there is one
     rewrites = async (ctx) => {

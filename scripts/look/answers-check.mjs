@@ -590,6 +590,7 @@ const cases = {
     check((await sw.count()) === 1 && !(await sw.isChecked()) && (await text(keep.locator("p"))) === W.publicMembers, t("public: the switch is there, off, and the line has no word about a handle of ours"));
     const before = await height();
     await sw.focus();
+    answers[get] = theirs("private"); // the page reads the book again once the choice is saved
     await page.keyboard.press("Space");
     await page.waitForTimeout(150);
     check((await sw.count()) === 1 && (await sw.isChecked()), t("the switch stays until the server has answered"));
@@ -599,7 +600,6 @@ const cases = {
     check(await page.evaluate(() => !!document.activeElement?.closest("[data-keep-private]")), t("focus went to the line, it is not lost"));
     await keep.scrollIntoViewIfNeeded();
     await look(page, t("a member's book made private just now"), `members-book-made-private-${w}-${theme}`);
-    answers[get] = theirs("private");
     await go(page, `/books/${HAPPY}`);
     check((await sw.count()) === 0 && (await text(keep)) === W.privateMembers, t(`private: no switch, only the line (${JSON.stringify(await text(keep))})`));
     await keep.scrollIntoViewIfNeeded();
