@@ -7,7 +7,7 @@ import { config, middleware } from "./middleware";
 import nextConfig from "./next.config";
 
 const SITE = "https://site.example.test";
-const ask = (path: string, headers: Record<string, string> = {}) => middleware(new NextRequest(SITE + path, { headers }));
+const ask = (path: string, headers: Record<string, string> = {}, method = "GET") => middleware(new NextRequest(SITE + path, { headers, method }));
 const runsOn = (path: string) => matches({ config, nextConfig: {}, url: path });
 const nonceOf = (text: string | null) => /'nonce-([^']+)'/.exec(text ?? "")?.[1] ?? "";
 /** What the page is rendered with: Next hands the request's changed headers on in these. */
@@ -48,6 +48,16 @@ describe("the policy on every page", () => {
     }
   });
 
+  it("is there whatever the request asks: Next answers a POST with the page too", () => {
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      const r = ask("/settings", {}, method);
+      const nonce = nonceOf(r.headers.get("content-security-policy"));
+      expect(nonce, method).not.toBe("");
+      expect(passedOn(r, "x-nonce"), method).toBe(nonce);
+      expect(nonceOf(passedOn(r, "content-security-policy")), method).toBe(nonce);
+    }
+  });
+
   it("has a new nonce of 16 random bytes for each request", () => {
     const seen = new Set(Array.from({ length: 200 }, () => nonceOf(ask("/").headers.get("content-security-policy"))));
     expect(seen.size).toBe(200);
@@ -58,10 +68,12 @@ describe("the policy on every page", () => {
   });
 
   it("takes no nonce and no policy from the request, and keeps its other headers", () => {
-    const r = ask("/", { "x-nonce": "mine", "content-security-policy": "script-src 'nonce-mine'", cookie: "a=b" });
-    expect(r.headers.get("content-security-policy")).not.toContain("mine");
-    expect(passedOn(r, "content-security-policy")).not.toContain("mine");
-    expect(passedOn(r, "x-nonce")).not.toBe("mine");
+    const mine = btoa("visitor's choice"); // 16 bytes: it looks like one of ours
+    expect(mine).toMatch(/^[A-Za-z0-9+/]{22}==$/);
+    const r = ask("/", { "x-nonce": mine, "content-security-policy": `script-src 'nonce-${mine}'`, cookie: "a=b" });
+    expect(r.headers.get("content-security-policy")).not.toContain(mine);
+    expect(passedOn(r, "content-security-policy")).not.toContain(mine);
+    expect(passedOn(r, "x-nonce")).not.toBe(mine);
     expect(passedOn(r, "cookie")).toBe("a=b");
   });
 });
