@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { FEATURES } from "@/lib/features";
 import type { Features } from "@/lib/features";
+import { KeyStayedNotice } from "@/components/account/KeyStayedNotice";
 import { SignInNotice } from "@/components/account/SignInNotice";
 import { SkipLink } from "@/components/ui";
 import { SideRail } from "./SideRail";
@@ -19,6 +20,7 @@ export function AppShell({ children, features = FEATURES }: { children: ReactNod
       <TabBar features={features} />
       <div id="app-content" className={styles.content}>
         <SignInNotice placement="content" />
+        <KeyStayedNotice />
         {children}
       </div>
     </div>

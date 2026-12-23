@@ -7,8 +7,9 @@
 // NEXT_PUBLIC_API_URL the web server was started with), LOOK_OUT (the folder that holds the default screenshot folder). settings-check.mjs runs it too.
 //
 // At 390x844 and 1440x900, light and dark, a fresh browser for each: every state of the chapter, with its words, a picture, no sideways scroll,
-// targets of 44 px, texts of 16 px (sentences) and 14 px (labels), at most one orange control. Then (`signout`, `delete`, `tabs`, `leave`) what
-// happens to a saved key when the person signs out, deletes the account, removes the key in another tab, or goes away during the test of a key.
+// targets of 44 px, texts of 16 px (sentences) and 14 px (labels), at most one orange control. Then (`password`, `stranger`, `signout`, `delete`, `tabs`, `leave`) what
+// happens to a key: whether Chrome wants to save it as a password (its own log says so), when somebody else is signed in meanwhile, when the
+// person signs out, deletes the account, removes the key in another tab, or goes away during the test of a key.
 //
 // THE KEY IS MADE UP, AND NOTHING LEAVES THIS MACHINE. The script answers for MiniMax (api.minimax.io) and for our own API in the browser. A request it
 // has no answer for is a FAIL and is aborted, and this Chrome finds no address but localhost, so one that slipped past would reach nobody.
@@ -16,6 +17,7 @@
 // After each state these are searched for the key, whole, in pieces, and written in another way (scripts/own-key-proof/scan.mjs): every request to
 // our own two addresses (address, headers, body), cookies, localStorage, sessionStorage, the address of the page, its markup, and the console. 0 places
 // may have it. Every request to MiniMax must have it once: in its Authorization header.
+import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -26,6 +28,8 @@ import { errorBlock, launchChrome, lookChecks } from "./kit.mjs";
 const KEY = "mmfake-Q7xK2vN9bT4mW8zR1cY6hD3pL5gJ0sF7uE2aZ9kXw3";
 const SECOND = "mmfake-Z1yX3wV5uT7sR9qP2oN4mL6kJ8iH0gF1eD3cB5aA7";
 const MINIMAX = "https://api.minimax.io";
+const OFFLINE = ["--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1"]; // Chrome finds no other address
+const { chromium } = createRequire(new URL("../../package.json", import.meta.url))("playwright-core");
 const VIEWS = [
   [390, 844, "light"],
   [390, 844, "dark"],
@@ -45,16 +49,22 @@ const W = {
   limit: "MiniMax says this key reached its limit. Try again later.",
   unreachable: "MiniMax did not answer. Check your connection, then test again.",
   noStorage: "This browser can't keep a key. Private windows often can't. Use a normal window.",
+  notSent: "PanelSummary did not answer. Your key was not sent. Check your connection, then test again.",
+  notSaved: "The key works, but it is not saved. PanelSummary did not answer. Check your connection, then test again.",
   where: "Your key stays in this browser. It is never sent to PanelSummary's server. When your manga draws, this page talks to MiniMax directly. You can check this in the browser's network tab.",
   only: "Saved in this browser only. On a new phone or computer, add it again. Signing out removes it.",
   saved: "A key is saved in this browser.",
   removed: "The key is gone from this browser.",
+  stayed: "If you saved a key in this browser, it could not be removed.",
+  stayedNext: "To be sure, delete the key at MiniMax.",
+  left: "Own keys are switched off right now. Your key is still in this browser.",
   notRemoved: "The key could not be removed. Try again. To be sure, delete the key at MiniMax.",
 };
 
 const free = { limit: 10, used: 4, left: 6, goes_on_left: 3, resets_at: "2026-12-24T00:00:00Z" };
 const user = { id: "u-reader", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null };
 const MEMBER = { user, signup: "open", google: true, can_make: true, making: "open", free, own_key: true, can_delete: true };
+const SECOND_PERSON = { ...MEMBER, user: { ...user, id: "u-writer", name: "Sample Writer", handle: "writer", email: "writer@example.test" } };
 const OWNER = { ...MEMBER, user: { ...user, id: "u-owner", name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" }, free: null, can_delete: false };
 const GUEST = { ...MEMBER, user: null, can_make: false, free: null, own_key: false, can_delete: false };
 const LIMITS = { max_pdf_size_mb: 50, max_pdf_pages: 500, max_source_words: 100000, max_edition_pages: 60 };
@@ -64,8 +74,8 @@ const HELLO = [200, { type: "message", role: "assistant", content: [{ type: "tex
 const refusal = (status, type) => [status, { type: "error", error: { type, message: "no" } }];
 
 export const CASES = [
-  "off", "free", "empty", "typed", "shown", "testing", "works", "wrong", "no-credit", "limit", "no-answer", "no-storage", "saved", "another", "removed", "not-removed", "owner",
-  "signout", "delete", "tabs", "leave",
+  "off", "free", "empty", "typed", "shown", "testing", "works", "wrong", "no-credit", "limit", "no-answer", "no-storage", "not-sent", "not-saved", "saved", "another", "removed", "not-removed", "owner", "left", "left-closed", "stayed",
+  "password", "stranger", "signout", "delete", "tabs", "leave",
 ];
 
 /** The keys in this browser's store: "account pair" and the key. Null: there is no store. */
@@ -94,14 +104,17 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
   mkdirSync(out, { recursive: true });
   const [webOrigin, apiOrigin] = [new URL(web).origin, new URL(api).origin];
   const scratch = mkdtempSync(join(tmpdir(), "model-key-"));
-  const browser = await launchChrome({ args: ["--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1"] });
+  const browser = await launchChrome({ args: OFFLINE });
 
   /** One browser with one tab on the chapter. `world` is what the two servers say in it; a case changes it while it runs. */
   async function open([w, h, theme], name, more = {}) {
     const world = { me: MEMBER, minimax: HELLO, writes: {}, ...more };
     const tag = `${name} ${w} ${theme}`;
     const said = (passed, what) => check(passed, `${tag}: ${what}`);
-    const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: "reduce", deviceScaleFactor: 1, serviceWorkers: "block" });
+    const look = { viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: "reduce", deviceScaleFactor: 1, serviceWorkers: "block" };
+    // Chrome keeps passwords only in a profile, not in the clean contexts of the other cases, and not while it says that it is automated
+    const profile = () => launchChrome({ args: OFFLINE, ignoreDefaultArgs: ["--enable-automation"], ...look }, { launch: (how) => chromium.launchPersistentContext(mkdtempSync(join(scratch, "profile-")), how) });
+    const ctx = name === "password" ? await profile() : await browser.newContext(look);
     const ours = []; // every request to our own two addresses, as text
     const asked = []; // the requests to MiniMax
     const lines = []; // the console
@@ -112,6 +125,7 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
     await ctx.route("**/*", async (route) => {
       const req = route.request();
       const url = new URL(req.url());
+      if (url.protocol === "chrome:") return route.continue(); // Chrome's own page, in `password`
       const all = { method: req.method(), url: req.url(), headers: await req.allHeaders().catch(() => req.headers()), body: req.postDataBuffer()?.toString("latin1") ?? null };
       if (url.origin === MINIMAX) {
         asked.push(all);
@@ -122,7 +136,7 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       if (url.origin === webOrigin && req.method() === "GET") return route.continue().catch(() => undefined);
       if (url.origin === apiOrigin) {
         const what = `${req.method()} ${url.pathname}`;
-        if (what === "GET /auth/me") return answer(route, [200, world.me]);
+        if (what === "GET /auth/me") return world.me === "lost" ? route.abort().catch(() => undefined) : answer(route, [200, world.me]);
         if (what === "GET /status") return answer(route, [200, { api: "ok", limits: LIMITS, plan_review_default: false }]);
         if (what === "GET /books") return answer(route, [200, []]);
         if (what === "GET /samples" || what.startsWith("GET /samples/")) return answer(route, [404, { detail: "Not found" }]); // the shelf, in `leave`
@@ -197,22 +211,23 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
         },
       };
     };
+    for (const page of ctx.pages()) await page.close(); // a profile opens with an empty tab
     const first = await tab();
     return {
       ...first, ctx, world, asked, tab, said, theme, w,
       stored: () => stored(first.page),
       /** The look of the chapter, its picture, and the search for the key. */
-      async finish({ picture = true, requests = 0, keys = [KEY] } = {}) {
+      async finish({ picture = true, scope = "#model", requests = 0, keys = [KEY] } = {}) {
         const { page, chapter } = first;
         if (picture) {
-          await page.evaluate(() => {
+          if (scope === "#model") await page.evaluate(() => {
             // the bars that stay on the screen would lie over the picture of a chapter that is higher than the screen
             for (const e of document.querySelectorAll("body *")) if (/fixed|sticky/.test(getComputedStyle(e).position)) e.style.visibility = "hidden";
           });
-          for (const [passed, message] of await lookChecks(page, "#model", tag)) check(passed, message);
+          for (const [passed, message] of await lookChecks(page, scope, tag)) check(passed, message);
           const orange = await chapter.locator("button, a").evaluateAll((els) => els.filter((e) => getComputedStyle(e).backgroundColor === "rgb(242, 107, 29)").length);
           said(orange <= 1, `${orange} orange controls, at most one`);
-          await page.screenshot({ path: join(out, `${name}-${w}-${theme}.png`), fullPage: true, clip: await clipOf(page, w) });
+          await page.screenshot({ path: join(out, `${name}-${w}-${theme}.png`), ...(scope === "#model" ? { fullPage: true, clip: await clipOf(page, w) } : {}) });
         }
         said(asked.length === requests, `${requests} requests to MiniMax (${asked.length})`);
         for (const { method, url, headers, body } of asked) {
@@ -295,7 +310,7 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       s.said((await s.chapter.getByRole("combobox", { name: "Model" }).locator("option").allInnerTexts()).join() === "MiniMax M3.1 Flash", "the model is MiniMax M3.1 Flash");
       const field = s.page.getByLabel("MiniMax key", { exact: true });
       const has = await field.evaluate((e) => [e.type, e.getAttribute("autocomplete"), e.getAttribute("name"), e.form !== null, e.placeholder]);
-      s.said(JSON.stringify(has) === JSON.stringify(["password", "off", null, false, "Paste your key"]), `the field: ${JSON.stringify(has)}`);
+      s.said(JSON.stringify(has) === JSON.stringify(["password", "one-time-code", null, false, "Paste your key"]), `the field: ${JSON.stringify(has)}`);
       s.said((await s.chapter.getByRole("button", { name: "Test key" }).getAttribute("aria-disabled")) === "true", "Test key is off");
     },
     typed: async (s) => {
@@ -348,6 +363,26 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       await s.press("Test key");
       await s.says(W.noStorage, "alert");
     },
+    "not-sent": async (s) => {
+      await s.own();
+      await s.type(KEY);
+      s.world.me = "lost";
+      await s.press("Test key");
+      await s.says(W.notSent, "alert");
+      s.said((await s.field.inputValue()) === KEY, "the key stays in the field to try again");
+    },
+    "not-saved": async (s) => {
+      s.world.minimax = new Promise((r) => (s.world.answer = r));
+      await s.own();
+      await s.type(KEY);
+      await s.press("Test key");
+      await s.says(W.testing, "status");
+      s.world.me = "lost";
+      s.world.answer(HELLO);
+      await s.says(W.notSaved, "alert");
+      s.said((await s.stored())?.length === 0, "nothing is saved");
+      return { requests: 1 };
+    },
     saved: async (s) => {
       await withSaved(s);
       await s.reload();
@@ -396,7 +431,152 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       await s.own();
     },
 
+    left: async (s) => {
+      // a key is saved, then the site switches own keys off
+      await withSaved(s);
+      s.world.me = { ...MEMBER, own_key: false };
+      await s.reload();
+      await s.says(W.left);
+      const text = await s.text();
+      s.said(/Free pages: 6 of 10 left/.test(text) && !text.includes("My own key") && (await s.chapter.locator("input, select").count()) === 0, `the free pages, that sentence and the button, and no field (${JSON.stringify(text)})`);
+      return { requests: 1 };
+    },
+    "left-closed": async (s) => {
+      // making is closed: without the key there is no chapter at all
+      s.world.me = { ...MEMBER, own_key: false, can_make: false, making: "owner" };
+      await s.reload();
+      s.said((await s.chapter.count()) === 0, "with no key there is no chapter");
+      s.world.me = MEMBER;
+      await s.reload();
+      await withSaved(s);
+      s.world.me = { ...MEMBER, own_key: false, can_make: false, making: "owner" };
+      await s.reload();
+      await s.says(W.left);
+      s.said((await s.stored())?.length === 1, "the key is still there");
+      await s.press("Remove key from this browser");
+      await s.says(W.removed);
+      await s.focusOn(W.removed);
+      s.said((await s.stored())?.length === 0, "and then it is gone");
+      return { requests: 1 };
+    },
+
+    stayed: async (s) => {
+      // the browser does not remove the key: the person is signed out all the same, and the next page says it, once
+      const leaves = async (go) => {
+        await withSaved(s);
+        await s.page.evaluate(() => {
+          IDBObjectStore.prototype.clear = () => {
+            throw new DOMException("no", "UnknownError");
+          };
+        });
+        await go();
+        const notice = s.page.locator("[data-key-stayed] [role=alert]");
+        await notice.waitFor({ timeout: 15000 }).catch(() => undefined);
+        await s.page.waitForTimeout(1500); // after a reload Chrome goes back to where the person was, and that comes after the notice
+        const text = ((await notice.count()) ? await notice.innerText() : "").replace(/\s+/g, " ");
+        s.said(text === `${W.stayed} ${W.stayedNext}`, `the next page says it (${JSON.stringify(text)})`);
+        const at = await notice.boundingBox();
+        s.said(!!at && at.y >= 0 && at.y + at.height <= s.page.viewportSize().height, `and it is on the screen (from ${Math.round(at?.y ?? -1)} px)`);
+        s.said(await notice.evaluate((e) => document.activeElement === e), "and it has the focus");
+        s.said((await s.page.evaluate(() => JSON.stringify({ ...sessionStorage }))).includes("ps-key-stayed") === false, "the mark is taken away");
+      };
+      s.world.writes["POST /auth/delete"] = s.world.writes["POST /auth/signout"] = async () => ((s.world.me = GUEST), [200, { ok: true }]);
+      await leaves(async () => {
+        await s.page.locator("#account").getByRole("button", { name: "Delete account…" }).click();
+        const dialog = s.page.getByRole("dialog", { name: "Delete your account?" });
+        await dialog.getByRole("textbox").fill("sample");
+        await dialog.getByRole("button", { name: "Delete my account" }).click();
+        await s.page.waitForURL((u) => u.pathname === "/", { timeout: 15000 });
+      });
+      s.said((await s.page.locator("body").innerText()).includes("Your account was deleted."), "beside the word that the account was deleted");
+      s.world.me = MEMBER;
+      await s.reload();
+      s.said((await s.page.locator("[data-key-stayed]").count()) === 0, "a reload does not say it again");
+      await s.own(); // the choice was set back to the free pages
+      await s.press("Remove key from this browser");
+      await s.says(W.removed);
+      await leaves(async () => {
+        // the address names a chapter further down, and the page is there
+        await s.page.locator('a[href="#account"]').first().click();
+        await s.page.locator("#account").getByRole("button", { name: "Sign out" }).click();
+      });
+      await s.page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
+      return { requests: 2, scope: "[data-key-stayed]" };
+    },
+
     // ---- where a saved key goes
+    password: async (s) => {
+      /** What Chrome's password manager writes down while `act` runs with a typed key. */
+      const log = async (act) => {
+        const page = await s.ctx.newPage();
+        await page.goto("chrome://password-manager-internals");
+        s.world.minimax = HELLO;
+        await s.reload();
+        await s.own();
+        await s.field.waitFor();
+        await act();
+        await s.page.waitForTimeout(1500);
+        const text = await page.evaluate(() => document.body.innerText);
+        await page.close();
+        if ((await s.stored())?.length) await s.press("Remove key from this browser").then(() => s.says(W.removed));
+        return { saw: text.includes("ProvisionallySaveForm"), asks: /Decision: ASK|Show password prompt/.test(text) };
+      };
+      const works = async () => {
+        await s.type(KEY);
+        await s.press("Test key");
+        await s.says(W.works, "status");
+      };
+      const old = await log(async () => {
+        await s.field.evaluate((e) => e.setAttribute("autocomplete", "off"));
+        await works();
+      });
+      s.said(old.saw && old.asks, "control: with autocomplete=off this Chrome wants to save the key as a password, and its log says so");
+      const now = await log(works);
+      s.said(now.saw && !now.asks, "Chrome does not offer to save a key that works");
+      const shown = await log(async () => {
+        await s.press("Show");
+        await works();
+      });
+      s.said(shown.saw && !shown.asks, "nor one that was shown");
+      const refused = await log(async () => {
+        s.world.minimax = refusal(401, "authentication_error");
+        await s.type(KEY);
+        await s.press("Test key");
+        await s.says(W.wrong, "alert");
+        await s.chapter.getByRole("radio", { name: "Free pages" }).check(); // the field goes off the page
+      });
+      s.said(refused.saw && !refused.asks, "nor one that was refused, when the field goes");
+      return { requests: 4, picture: false };
+    },
+    stranger: async (s) => {
+      // somebody else signs in, in another tab, while a key is typed here; then again while MiniMax is asked
+      const isTheirs = async (when) => {
+        await s.page.locator("#account").getByText("writer@example.test").waitFor({ timeout: 8000 }).catch(() => undefined);
+        s.said((await s.page.locator("#account").innerText()).includes("writer@example.test"), `${when}: the page turns into theirs`);
+        s.said((await s.stored())?.length === 0, `${when}: nothing is saved`);
+      };
+      await s.own();
+      await s.type(KEY);
+      let field = await s.field.elementHandle();
+      s.world.me = SECOND_PERSON;
+      await s.press("Test key");
+      await isTheirs("before the test");
+      s.said(s.asked.length === 0, "the key did not go out");
+      s.said((await field.evaluate((e) => e.value + e._valueTracker?.getValue())) === "", "the field is empty");
+      s.world.me = MEMBER;
+      s.world.minimax = new Promise((r) => (s.world.answer = r));
+      await s.reload();
+      await s.own();
+      await s.type(KEY);
+      field = await s.field.elementHandle();
+      await s.press("Test key");
+      await s.says(W.testing, "status");
+      s.world.me = SECOND_PERSON;
+      s.world.answer(HELLO);
+      await isTheirs("during the test");
+      s.said((await field.evaluate((e) => e.value + e._valueTracker?.getValue())) === "", "the field is empty");
+      return { requests: 1, picture: false };
+    },
     signout: async (s) => {
       await withSaved(s);
       let then = null;
@@ -469,12 +649,15 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
   try {
     for (const name of CASES.filter((c) => only.includes(c))) {
       // the cases without a picture: once
-      for (const view of ["signout", "delete", "tabs", "leave"].includes(name) ? [VIEWS[2]] : VIEWS) {
+      for (const view of ["password", "stranger", "signout", "delete", "tabs", "leave"].includes(name) ? [VIEWS[2]] : VIEWS) {
+        let s;
         try {
-          const s = await open(view, name, name === "off" ? { me: { ...MEMBER, own_key: false } } : name === "owner" ? { me: OWNER } : {});
+          s = await open(view, name, name === "off" ? { me: { ...MEMBER, own_key: false } } : name === "owner" ? { me: OWNER } : {});
           await s.finish((await run[name](s)) ?? {});
         } catch (e) {
           check(false, `${name} ${view[0]} ${view[2]}: it stopped: ${String(e).split("\n")[0].slice(0, 300)}`);
+        } finally {
+          await s?.ctx.close(); // a profile's Chrome is a browser of its own: left open, this script would never end
         }
       }
     }

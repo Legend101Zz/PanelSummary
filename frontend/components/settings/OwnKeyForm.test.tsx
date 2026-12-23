@@ -4,9 +4,11 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetKeys } from "@/lib/forgetKey";
+import { MeContext } from "@/lib/me";
 import { emptyPage, stage } from "@/lib/testing/stage";
 import { Button, Notice } from "@/components/ui";
 import { KeyOfPair, OwnKeyForm } from "./OwnKeyForm";
+import { RemoveKey } from "./RemoveKey";
 
 // The key of one pair, on a stage, with the real test of a key: this file is the provider, and nothing may reach the network.
 const KEY = "mmfake-Q7xK2vN9bT4mW8zR1cY6hD3pL5gJ0sF7uE2aZ9kXw3";
@@ -54,6 +56,29 @@ vi.mock("@/lib/ownKey/keyStore", () => {
     },
   };
 });
+/** Our own server, asked who is signed in here: an account id, null for nobody, or "silent". `asked`: how often. */
+const site = vi.hoisted(() => ({ here: (): string | null => "u1", asked: 0, refresh: 0 }));
+vi.mock("@/lib/api", async (original) => ({
+  ...(await original<typeof import("@/lib/api")>()),
+  getMe: async (...given: unknown[]) => {
+    expect(given).toEqual([]);
+    site.asked++;
+    const id = site.here();
+    if (id === "silent") throw new Error("no answer");
+    return { user: id && { id } };
+  },
+}));
+/** Everybody who listens for a key that goes, so that a test can play the message of another tab. */
+const going = vi.hoisted(() => ({ stops: new Set<() => void>() }));
+vi.mock("@/lib/forgetKey", async (original) => {
+  const real = await original<typeof import("@/lib/forgetKey")>();
+  const onKeyGoing = (stop: () => void) => {
+    going.stops.add(stop);
+    const end = real.onKeyGoing(stop);
+    return () => (going.stops.delete(stop), end());
+  };
+  return { ...real, onKeyGoing };
+});
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 
 const provider = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
@@ -66,6 +91,7 @@ const refuses = (status: number, type: string, message = "no") => answer(status,
 
 beforeEach(() => {
   Object.assign(store, { keys: new Map(), did: [], saving: "good", usable: true, removable: true, before: {} });
+  Object.assign(site, { here: () => ME, asked: 0, refresh: 0 });
   provider.mockReset().mockImplementation(HELLO);
   vi.stubGlobal("fetch", provider);
   vi.spyOn(Socket.prototype, "connect").mockImplementation(connect as never);
@@ -92,9 +118,11 @@ const words = (el: unknown): string => {
 /** The panel, with a field of its own that holds what a person typed. */
 async function open(person = ME) {
   const field = { value: "" };
-  const s = stage(KeyOfPair, { person, pair: "minimax-flash" }, [], (el) => (el.type === "input" ? field : null));
+  const s = stage(KeyOfPair, { person, pair: "minimax-flash" }, [[MeContext, { refresh: async () => void site.refresh++ }]], (el) => (el.type === "input" ? field : null));
   await s.settle();
-  const button = (label: string) => s.all(Button).find((b) => words(b) === label);
+  // the removal is a part of its own: what it draws now stands on a stage of its own
+  const removal = () => stage(RemoveKey, s.props(RemoveKey)!);
+  const button = (label: string) => [...s.all(Button), ...removal().all(Button)].find((b) => words(b) === label);
   const press = (label: string) => {
     const b = button(label);
     if (!b) throw new Error(`no button "${label}"`);
@@ -115,10 +143,10 @@ async function open(person = ME) {
     },
     /** The box with the answer: its role (its own, or that of the live region it stands in) and its words. */
     box: () => {
-      const box = s.all(Notice)[0];
+      const box = [...s.all(Notice), ...removal().all(Notice)][0];
       return box ? { alert: box.props.role === "alert", tone: box.props.tone, says: words(box) } : null;
     },
-    says: () => words(s.tree()),
+    says: () => words(s.tree()) + words(removal().tree()),
   };
 }
 type Panel = Awaited<ReturnType<typeof open>>;
@@ -129,10 +157,10 @@ const testTyped = async (p: Panel, key = KEY) => {
 };
 
 describe("the field", () => {
-  it("is a password field that no browser fills in, with no name and in no form", () => {
+  it("is a password field that no browser fills in and no password manager keeps, with no name and in no form", () => {
     const html = renderToStaticMarkup(createElement(OwnKeyForm, { person: ME })).replace(/&#x27;/g, "'");
     const input = html.match(/<input[^>]*>/)![0];
-    for (const part of ['type="password"', 'autoComplete="off"', 'spellCheck="false"', 'autoCapitalize="none"', 'placeholder="Paste your key"']) expect(input).toContain(part);
+    for (const part of ['type="password"', 'autoComplete="one-time-code"', 'data-1p-ignore=""', 'data-lpignore="true"', 'data-bwignore=""', 'spellCheck="false"', 'autoCapitalize="none"', 'placeholder="Paste your key"']) expect(input).toContain(part);
     expect(input).not.toMatch(/ name=| value=/);
     expect(html).not.toContain("<form");
     expect(html).toContain(`<label for="${input.match(/ id="([^"]+)"/)![1]}"`);
@@ -187,6 +215,18 @@ describe("Where your key lives", () => {
   });
 });
 
+describe("another account on the same page", () => {
+  it("gets a panel of its own: nothing of the panel before is in it", () => {
+    const s = stage(OwnKeyForm, { person: ME });
+    const before = s.all(KeyOfPair)[0];
+    s.again({ person: "u2" });
+    const after = s.all(KeyOfPair)[0];
+    expect(after.props).toEqual({ person: "u2", pair: "minimax-flash" });
+    expect(after.key).not.toBe(before.key); // React keeps the state, and the field with its text, of a part whose key stays the same
+    expect([before.key, after.key].every(Boolean)).toBe(true);
+  });
+});
+
 describe("Test key says what MiniMax said", () => {
   it.each<[string, () => Promise<Response>, string]>([
     ["wrong", refuses(401, "authentication_error"), "MiniMax said this key is wrong. Check you copied all of it, then test again."],
@@ -235,6 +275,84 @@ describe("Test key says what MiniMax said", () => {
     expect(regions()).toHaveLength(1);
     await testTyped(p);
     expect(words(regions()[0])).toBe("Key works: MiniMax answered.");
+  });
+});
+
+describe("another tab has signed this person out, or signed somebody else in", () => {
+  /** The same answers, one after the other; the last one stays. */
+  const answers = (...ids: (string | null)[]) => (site.here = () => (ids.length > 1 ? ids.shift()! : ids[0]));
+
+  it.each([["nobody is here", null], ["another account is here", "u2"]])("%s: the typed key does not go out, is not saved, and leaves the field; the page asks who is here", async (_, id) => {
+    answers(id);
+    const p = await open();
+    await testTyped(p);
+    expect(provider).not.toHaveBeenCalled();
+    expect(store.keys.size).toBe(0);
+    expect(p.field.value).toBe("");
+    expect(p.box()).toBeNull();
+    expect(site.refresh).toBe(1);
+  });
+  it.each([["nobody", null], ["another account", "u2"]])("it happens while MiniMax is asked (then %s is here): the key works, and is saved under no account", async (_, id) => {
+    answers(ME, id);
+    const p = await open();
+    await testTyped(p);
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(store.did).not.toContain("save");
+    expect(p.field.value).toBe("");
+    expect(p.box()).toBeNull();
+    expect(site.refresh).toBe(1);
+  });
+  it("our server does not say who is here: the key does not go out, and stays in the field to try again", async () => {
+    answers("silent");
+    const p = await open();
+    await testTyped(p);
+    expect(p.box()).toEqual({ alert: true, tone: "needs", says: "PanelSummary did not answer. Your key was not sent. Check your connection, then test again." });
+    expect(provider).not.toHaveBeenCalled();
+    expect(p.field.value).toBe(KEY);
+    expect(site.refresh).toBe(0);
+    answers(ME);
+    p.press("Test key");
+    await p.settle();
+    expect(p.box()!.says).toBe("Key works: MiniMax answered.");
+  });
+  it("our server does not say it again before the save: the key is not saved, and the panel says so", async () => {
+    answers(ME, "silent");
+    const p = await open();
+    await testTyped(p);
+    expect(p.box()).toEqual({ alert: true, tone: "needs", says: "The key works, but it is not saved. PanelSummary did not answer. Check your connection, then test again." });
+    expect(store.did).not.toContain("save");
+    expect(p.field.value).toBe(KEY);
+    expect(p.says()).not.toContain("A key is saved");
+  });
+  it("a saved key does not go out either when somebody else is here, or when nobody says who is", async () => {
+    store.keys.set("u1 minimax-flash", { key: OTHER, tested: "2026-12-01T00:00:00.000Z" });
+    const p = await open();
+    answers("silent");
+    p.press("Test key");
+    await p.settle();
+    expect(p.box()!.says).toMatch(/^PanelSummary did not answer\./);
+    answers("u2");
+    p.press("Test key");
+    await p.settle();
+    expect(store.did).not.toContain("read");
+    expect(provider).not.toHaveBeenCalled();
+    expect(site.refresh).toBe(1);
+  });
+  it("a removal says that the key is gone to the person whose key it is. Without an answer it says so too: that is about this browser", async () => {
+    store.keys.set("u1 minimax-flash", { key: OTHER, tested: null });
+    const p = await open();
+    answers("u2");
+    p.press("Remove key from this browser");
+    await p.settle();
+    expect(store.keys.size).toBe(0);
+    expect(p.says()).not.toContain("The key is gone");
+    expect(site.refresh).toBe(1);
+    store.keys.set("u1 minimax-flash", { key: OTHER, tested: null });
+    const q = await open();
+    answers("silent");
+    q.press("Remove key from this browser");
+    await q.settle();
+    expect(q.says()).toContain("The key is gone from this browser.");
   });
 });
 
@@ -451,6 +569,64 @@ describe("a key that goes while it is being tested is not saved after it", () =>
     expect(store.did.filter((d) => d === "remove")).toHaveLength(2);
     expect(store.keys.size).toBe(0);
     expect(p.says()).not.toContain("A key is saved");
+  });
+  it("it goes while the test is being noted, after the save: it is taken out again too", async () => {
+    const p = await open();
+    // another tab removed the keys, and its message comes only now: this tab saved after that removal
+    store.before.mark = () => {
+      store.before.mark = undefined;
+      for (const stop of going.stops) stop();
+    };
+    await testTyped(p);
+    expect(store.keys.size).toBe(0);
+    expect(p.says()).not.toContain("A key is saved");
+  });
+  it("and when it can't be taken out again, the panel says so and keeps the button", async () => {
+    const p = await open();
+    store.before.mark = () => {
+      store.before.mark = undefined;
+      store.removable = false;
+      for (const stop of going.stops) stop();
+    };
+    await testTyped(p);
+    expect(store.keys.size).toBe(1);
+    expect(p.box()!.says).toMatch(/^The key could not be removed\./);
+    expect(p.button("Remove key from this browser")).toBeDefined();
+  });
+  it("the message comes when all is done, or the removal it spoke of failed: the panel looks again, and offers the button", async () => {
+    const waits: (() => void)[] = [];
+    Object.assign(window, { setTimeout: (run: () => void) => waits.push(run) });
+    const p = await open();
+    await testTyped(p);
+    for (const stop of going.stops) stop();
+    await p.settle();
+    expect(p.says()).not.toContain("A key is saved");
+    p.type("mmfake-somethingElse123"); // what the person types meanwhile stays where it is
+    waits.forEach((run) => run());
+    await p.settle();
+    expect(p.says()).toContain("A key is saved in this browser.");
+    expect(p.button("Remove key from this browser")).toBeDefined();
+    expect(p.input()).toBeDefined();
+    expect(p.field.value).toBe("mmfake-somethingElse123");
+    // it did go: nothing changes
+    store.keys.clear();
+    for (const stop of going.stops) stop();
+    waits.pop()!();
+    await p.settle();
+    expect(p.says()).not.toContain("A key is saved");
+  });
+  it("a saved key that is only tested again: a key that another tab saved meanwhile stays", async () => {
+    store.keys.set("u1 minimax-flash", { key: OTHER, tested: null });
+    const p = await open();
+    store.before.mark = () => {
+      store.before.mark = undefined;
+      for (const stop of going.stops) stop();
+      store.keys.set("u1 minimax-flash", { key: KEY, tested: null });
+    };
+    p.press("Test key");
+    await p.settle();
+    expect(store.keys.get("u1 minimax-flash")!.key).toBe(KEY);
+    expect(store.did).not.toContain("remove");
   });
   it("the person has left the panel: nobody sees the answer, so nothing is saved", async () => {
     const { p, done } = await testing();

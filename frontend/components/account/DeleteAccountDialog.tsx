@@ -1,7 +1,8 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
-import { forgetKeys } from "@/lib/forgetKey";
+import { leaveWithoutKey } from "@/lib/keyStayed";
+import { useMe } from "@/lib/me";
 import { ACCOUNT } from "@/lib/words";
 import { BinIcon, Button, Notice } from "@/components/ui";
 import { confirmsDelete, deleteError, submitDelete } from "./deleteAccount";
@@ -48,6 +49,7 @@ export function DeleteAccountField({ id, value, busy, errorId, onChange }: { id:
  * another dialog (see anotherModalOpen).
  */
 export function DeleteAccountDialog({ handle, refresh, onClose, returnFocusTo = null, closing = false }: DeleteAccountDialogProps) {
+  const me = useMe();
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -64,10 +66,9 @@ export function DeleteAccountDialog({ handle, refresh, onClose, returnFocusTo = 
     if (busy || closing || !ready) return;
     setBusy(true);
     setError(null);
-    // the person's own model key goes out of this browser first; what goes wrong with it does not keep the account
-    await forgetKeys().catch(() => undefined);
     try {
-      await submitDelete(typed, handle); // what was typed: the server checks it too
+      // the person's own model key goes out of this browser first. What was typed goes along: the server checks it too
+      await leaveWithoutKey(me, () => submitDelete(typed, handle));
       landAfterDelete();
     } catch (err) {
       setSignedOut(isUnauthorized(err));

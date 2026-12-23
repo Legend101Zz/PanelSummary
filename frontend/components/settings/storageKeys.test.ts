@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { signOut } from "@/lib/api";
 import { PENDING_SAVE_KEY, PENDING_SAVE_MS, leaveSave } from "@/lib/pendingSave";
 import { READER_MODE_PREF, drawWith, readReviewPlan, setDrawWith, writeReviewPlan } from "@/lib/prefs";
+import { markKeyStayed, takeKeyStayed } from "@/lib/keyStayed";
 import { THEME_KEY } from "@/lib/theme";
 import { readPreference, savePreference } from "@/lib/position";
 
@@ -66,6 +67,18 @@ describe("the keys Settings writes", () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } }));
     await signOut();
     expect(data.get("ps-draw-with")).toBe("ours");
+  });
+
+  it("a key that could not be removed when its person left is noted as ps-key-stayed: 1, for this tab only, until the next page has said it", () => {
+    const local = fakeStorage();
+    const session = new Map<string, string>();
+    Object.assign(window, { sessionStorage: { getItem: (k: string) => session.get(k) ?? null, setItem: (k: string, v: string) => void session.set(k, v), removeItem: (k: string) => void session.delete(k) } });
+    expect(takeKeyStayed()).toBe(false);
+    markKeyStayed();
+    expect([...session]).toEqual([["ps-key-stayed", "1"]]);
+    expect(takeKeyStayed()).toBe(true);
+    expect(takeKeyStayed()).toBe(false);
+    expect([session.size, local.size]).toEqual([0, 0]);
   });
 
   it("the theme is stored as ps-theme", () => {
