@@ -16,13 +16,14 @@ import pytest
 import test_generate_journey as journey
 from helpers import api_client, claim_next, make_user, sign_in
 from test_busy import _job, _quick
-from test_free_run import OUR_FAULT, PAGE, PLAN, READING, Worker, _edition, _others_spend, _press, _set_used, _work
+from test_free_run import (
+    NOT_NOW, NOT_NOW_NO_PAGES, OUR_FAULT, OUR_FAULT_NO_PAGES, PAGE, PLAN, READING, Worker, _edition, _others_spend, _press, _set_used,
+    _work,
+)  # fmt: skip
 
 pytestmark = journey.pytestmark
 
-NOT_NOW = "PanelSummary could not draw right now. The pages drawn so far stay. Try again later."
 PROVIDER_WORDS = ("MiniMax", "Token Plan", "credits", "invalid api key", "Overloaded", "provider_error")
-CRASHED = "Something went wrong on our side. The pages drawn so far stay. Try again later."
 # The fields of a receipt that a member gets. A new one is hidden until it is put on the list.
 TOLD = {
     "goal_type", "run_id", "state", "thinking", "thinking_sent", "skill", "tokens", "cost_usd", "latency_ms", "turns",
@@ -299,7 +300,8 @@ def test_no_answer_to_a_member_holds_the_provider_s_words(tmp_path, monkeypatch,
         stored = (await _edition(edition_id)).provider_stop
         page = 2 if stage == "drawing" else None
         assert view["provider_stop"] == {"code": "FREE_NOT_WORKING", "at": stored["at"], "stage": stage, "page": page, "resets_at": None}
-        assert (view["error"], view["failed_stage"], view["job"]["error"]) == (NOT_NOW, stage, NOT_NOW)
+        said = NOT_NOW if stage == "drawing" else NOT_NOW_NO_PAGES
+        assert (view["error"], view["failed_stage"], view["job"]["error"]) == (said, stage, said)
         assert answers["/books"][0]["latest_edition"]["provider_stop"] == {"code": "FREE_NOT_WORKING"}
         calls = answers[f"/editions/{edition_id}/receipts"]["calls"]
         assert calls
@@ -359,9 +361,9 @@ def test_a_member_reads_one_plain_sentence_and_the_stage(tmp_path, monkeypatch, 
         job = await _job(edition_id)
         for api in (who.writer, who.owner):
             view = await _get(api, f"/editions/{edition_id}")
-            assert (view["error"], view["job"]["error"], view["failed_stage"]) == (OUR_FAULT, OUR_FAULT, stage)
-            assert (await _get(api, f"/jobs/{job.id}"))["error"] == OUR_FAULT
-        assert [e["error"] for e in await _get(who.writer, f"/books/{book_id}/editions")] == [OUR_FAULT]
+            assert (view["error"], view["job"]["error"], view["failed_stage"]) == (OUR_FAULT_NO_PAGES, OUR_FAULT_NO_PAGES, stage)
+            assert (await _get(api, f"/jobs/{job.id}"))["error"] == OUR_FAULT_NO_PAGES
+        assert [e["error"] for e in await _get(who.writer, f"/books/{book_id}/editions")] == [OUR_FAULT_NO_PAGES]
         for api in (who.guest, who.other):
             seen = await _get(api, f"/editions/{edition_id}")
             assert (seen["error"], seen["job"]["error"], seen["failed_stage"]) == (None, None, None)
@@ -369,20 +371,25 @@ def test_a_member_reads_one_plain_sentence_and_the_stage(tmp_path, monkeypatch, 
     _run(tmp_path, monkeypatch, scenario)
 
 
-def test_a_crash_while_drawing_names_its_stage_and_a_run_that_did_not_fail_names_none(tmp_path, monkeypatch):
+@pytest.mark.parametrize("drawn", [0, 1])
+def test_a_crash_while_drawing_names_its_stage_and_a_run_that_did_not_fail_names_none(tmp_path, monkeypatch, drawn):
     async def scenario(who, worker, book_id, user):
         from app.jobs import generate
 
-        async def broken(*args, **kwargs):
-            raise KeyError("render")
+        real, said = generate._store_free_page, OUR_FAULT if drawn else OUR_FAULT_NO_PAGES
+
+        async def broken(page):
+            if page.page_number > drawn:
+                raise KeyError("render")
+            return await real(page)
 
         monkeypatch.setattr(generate, "_store_free_page", broken)
         edition_id = await _press(who.writer, book_id)
         assert (await _get(who.writer, f"/editions/{edition_id}"))["failed_stage"] is None
         await _work()
         view = await _get(who.writer, f"/editions/{edition_id}")
-        assert (view["status"], view["error"], view["failed_stage"]) == ("failed", CRASHED, "drawing")
-        assert view["job"]["error"] == CRASHED
+        assert (view["status"], view["error"], view["failed_stage"]) == ("failed", said, "drawing")
+        assert (view["job"]["error"], view["pages_accepted"]) == (said, drawn)
 
     _run(tmp_path, monkeypatch, scenario)
 
@@ -419,11 +426,13 @@ async def _rewrite(edition_id, *, edition=None, job=None) -> None:
         (NOT_NOW, NOT_NOW),
     ],
 )
-def test_a_member_never_reads_crash_text(tmp_path, monkeypatch, stored, told):
+@pytest.mark.parametrize("drawn", [0, 2])
+def test_a_member_never_reads_crash_text(tmp_path, monkeypatch, stored, told, drawn):
     async def scenario(who, worker, book_id, user):
-        told_ = CRASHED if told is None else told
+        told_ = (OUR_FAULT if drawn else OUR_FAULT_NO_PAGES) if told is None else told
         edition_id = await _press(who.writer, book_id)
-        await _rewrite(edition_id, edition={"status": "failed", "error": stored}, job={"status": "failed", "error": stored})
+        failed = {"status": "failed", "error": stored}
+        await _rewrite(edition_id, edition={**failed, "pages_accepted": drawn}, job={**failed, "done": drawn})
         view = await _get(who.writer, f"/editions/{edition_id}")
         assert (view["error"], view["job"]["error"]) == (told_, told_)
         view = await _get(who.owner, f"/editions/{edition_id}")
@@ -450,11 +459,25 @@ def test_a_member_reads_nothing_of_the_provider_in_an_old_run(tmp_path, monkeypa
         stopped = await who.writer.post(f"/editions/{edition_id}/cancel")
         assert _found(answers | {"cancel": stopped.json()}) == []
         view = answers[f"/editions/{edition_id}"]
-        assert view["provider_stop"]["code"] == "FREE_NOT_WORKING" and view["error"] == CRASHED
+        assert view["provider_stop"]["code"] == "FREE_NOT_WORKING" and view["error"] == view["job"]["error"] == OUR_FAULT
         assert all(set(receipt) <= TOLD for receipt in answers[f"/editions/{edition_id}/receipts"]["calls"])
         assert (await _get(who.owner, f"/editions/{edition_id}"))["error"] == words
 
     _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
+
+
+def test_a_reading_that_crashed_says_nothing_of_pages(tmp_path, monkeypatch):
+    async def scenario(who, worker, book_id, user):
+        from app.documents import GenerationJob
+
+        job = await GenerationJob.find_one(GenerationJob.kind == "parse", GenerationJob.book_id == book_id)
+        # ``done`` of a reading counts the pages of the PDF
+        crashed = {"status": "failed", "error": "KeyError: 'text'", "done": 3, "total": 3}
+        await GenerationJob.get_motor_collection().update_one({"_id": job.id}, {"$set": crashed})
+        assert (await _get(who.writer, f"/jobs/{job.id}"))["error"] == OUR_FAULT_NO_PAGES
+        assert (await _get(who.owner, f"/jobs/{job.id}"))["error"] == "KeyError: 'text'"
+
+    _run(tmp_path, monkeypatch, scenario)
 
 
 def test_a_receipt_field_that_nobody_allowed_is_hidden(tmp_path, monkeypatch):
@@ -477,11 +500,15 @@ def test_the_site_owner_reads_the_stored_words_after_a_press(tmp_path, monkeypat
         journey._make_three_chapter_pdf(pdf)
         up = (await who.owner.post("/upload", files={"file": ("own.pdf", pdf.read_bytes(), "application/pdf")})).json()
         await _work()
-        edition_id = await _press(who.owner, up["book"]["id"])
+        generate = f"/books/{up['book']['id']}/editions"
+        answer = (await who.owner.post(generate, json={})).json()
+        edition_id = answer["edition"]["id"]
+        assert answer["job"]["message"] and answer["job"] == (await _get(who.owner, f"/editions/{edition_id}"))["job"]
         stored = "KeyError: 'render'"
         await _rewrite(edition_id, edition={"error": stored}, job={"error": stored})
-        answer = (await who.owner.post(f"/editions/{edition_id}/resume")).json()
-        assert (answer["edition"]["error"], answer["job"]["error"]) == (stored, stored)
+        for press in (f"/editions/{edition_id}/resume", generate):
+            answer = (await who.owner.post(press, json={})).json()
+            assert (answer["edition"]["error"], answer["job"]["error"], answer["already_running"]) == (stored, stored, True)
 
     _run(tmp_path, monkeypatch, scenario)
 
@@ -615,7 +642,49 @@ def test_go_on_says_what_resume_would_be_answered(tmp_path, monkeypatch):
     _run(tmp_path, monkeypatch, scenario, PAGE_CONCURRENCY="1")
 
 
-def test_go_on_of_a_complete_manga_is_about_one_page_drawn_again(tmp_path, monkeypatch):
+def test_go_on_counts_what_the_runs_at_work_may_still_spend(tmp_path, monkeypatch):
+    async def scenario(who, worker, book_id, user):
+        from app import starts
+        from app.documents import LibraryBook, SpendDay
+
+        edition_id = await _press(who.writer, book_id)
+        await _work()
+        await _rewrite(edition_id, edition={"status": "failed"})
+        await _drop_page(edition_id, 3)
+        path, day = f"/editions/{edition_id}", SpendDay.get_motor_collection()
+
+        async def another_run(estimate):
+            """It is at work: it has spent a cent, and its hold is for so much."""
+            at_work = {f"runs.{'b' * 24}": {"estimate": round(estimate, 6), "spent": 0.01, "open": True}}
+            await day.update_one({"_id": _now().date().isoformat()}, {"$set": at_work}, upsert=True)
+
+        usd = await starts.cost_of_the_rest(await _edition(edition_id), await LibraryBook.find_one({}), 7)
+        assert usd > 0
+        fits = round(10.0 - round(usd, 6) - await _spent_by(edition_id), 6)
+        await another_run(fits + 0.01)
+        assert (await _get(who.writer, path))["go_on"]["code"] == "FREE_DAY_BUDGET"
+        assert (await _get(who.writer, "/books"))[0]["latest_edition"]["go_on"]["code"] == "FREE_DAY_BUDGET"
+        press = await who.writer.post(f"{path}/resume")
+        assert press.status_code == 409 and press.json()["detail"]["code"] == "FREE_DAY_BUDGET", press.text
+        await another_run(fits)
+        assert (await _get(who.writer, path))["go_on"] == YES
+        assert (await who.writer.post(f"{path}/resume")).status_code == 200
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+async def _drop_page(edition_id, number) -> None:
+    """One page of a manga that was drawn is missing after all."""
+    from app.documents import EditionPage
+
+    missing = {"status": "pending", "svg": None, "attempts": 0}
+    await EditionPage.get_motor_collection().update_one({"edition_id": edition_id, "page_number": number}, {"$set": missing})
+
+
+@pytest.mark.parametrize("status", ["complete", "completed_with_failures"])
+def test_go_on_of_a_manga_with_every_page_is_about_one_page_drawn_again(tmp_path, monkeypatch, status):
+    """The second has every page too: something of the book is in none of them."""
+
     async def scenario(who, worker, book_id, user):
         from app.documents import LibraryBook
         from app.preflight import high_cost
@@ -623,9 +692,12 @@ def test_go_on_of_a_complete_manga_is_about_one_page_drawn_again(tmp_path, monke
         edition_id = await _press(who.writer, book_id)
         await _work()
         path = f"/editions/{edition_id}"
-        assert (await _get(who.writer, path))["status"] == "complete"
+        view = await _get(who.writer, path)
+        assert (view["status"], view["pages_accepted"], view["page_total"]) == ("complete", 3, 3)
+        await _rewrite(edition_id, edition={"status": status})
         assert (await _get(who.writer, path))["go_on"] == YES
-        assert (await _get(who.writer, "/books"))[0]["latest_edition"]["go_on"] is None  # its card has no such press
+        on_the_shelf = (await _get(who.writer, "/books"))[0]["latest_edition"]["go_on"]
+        assert on_the_shelf == (None if status == "complete" else YES)  # the card of a complete one has no such press
 
         book = await LibraryBook.find_one({})
         fits = round(10.0 - round(high_cost(book.word_count, 1, reading=False), 6) - await _spent_by(edition_id), 6)

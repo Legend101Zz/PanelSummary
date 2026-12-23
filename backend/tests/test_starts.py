@@ -1006,16 +1006,19 @@ def test_a_start_whose_run_was_taken_and_then_stopped_says_what_became_of_it(mon
 @needs_mongo
 def test_stop_reaches_a_job_that_is_not_linked(monkeypatch, tmp_path, job_status, age):
     async def scenario():
+        from app import starts
         from app.documents import Edition, GenerationJob, utcnow
         from app.main import app
 
         user, book, edition, _ = await _world("resume")
         written = utcnow() - timedelta(minutes=age)
         await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$set": {"status": "queued", "updated_at": written}})
+        lease = {"lease_owner": "other:1", "lease_expires_at": utcnow() + timedelta(minutes=1)} if job_status == "running" else {}
         job = GenerationJob(
-            kind="generate", book_id=str(book.id), edition_id=str(edition.id), status=job_status, lane="free", started_by=str(user.id)
+            kind="generate", book_id=str(book.id), edition_id=str(edition.id), status=job_status, lane="free", started_by=str(user.id), **lease
         )
         await job.insert()
+        monkeypatch.setattr(starts, "PATIENCE", 0.2)
         async with api_client(app, token=await sign_in(user)) as api:
             answer = await api.post(f"/editions/{edition.id}/cancel")
         assert answer.status_code == 200, answer.text
@@ -1064,6 +1067,97 @@ def test_a_late_stop_reaches_the_run_that_resume_has_started(monkeypatch, tmp_pa
                 assert (stopped.status_code, stopped.json()["status"]) == (200, "cancelled"), stopped.text
                 assert (await Edition.get(edition.id)).status == "cancelled"
                 assert (await _live_jobs(), await _open_holds(), await _day()) == ([], [], 0)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@pytest.mark.parametrize("the_run_before", ["writes its last line", "was left behind"])
+@needs_mongo
+def test_a_stop_right_after_a_resume_is_not_lost_to_the_run_before(monkeypatch, tmp_path, the_run_before):
+    """The run before has ended the edition, and its job still says "running" for a moment (the owner may resume then).
+    It ends the edition no second time, so Stop does that itself. A dead runner's job writes no last line at all."""
+
+    async def scenario():
+        from app.documents import Edition, GenerationJob, utcnow
+        from app.main import app
+
+        owner = await make_user("owner")
+        _, _, edition, url = await _world("resume", owner, lane="owner")
+        ends = utcnow() + timedelta(minutes=1 if the_run_before == "writes its last line" else -1)
+        last = {"status": "running", "lease_owner": "other:1", "lease_expires_at": ends}
+        jobs = GenerationJob.get_motor_collection()
+        await jobs.update_many({}, {"$set": last})
+
+        async def last_line():
+            await asyncio.sleep(0.3)
+            await jobs.update_one({"lease_owner": "other:1"}, {"$set": {"status": "failed", "lease_owner": None}})
+
+        async with api_client(app, token=await sign_in(owner)) as api:
+            assert (await api.post(url)).json()["already_running"] is False
+            line = asyncio.create_task(last_line()) if the_run_before == "writes its last line" else None
+            stopped = await asyncio.wait_for(api.post(f"/editions/{edition.id}/cancel"), 3)
+        assert (stopped.status_code, stopped.json()["status"]) == (200, "cancelled"), stopped.text
+        row = await Edition.get(edition.id)
+        assert (row.status, (await GenerationJob.get(row.job_id)).status) == ("cancelled", "cancelled")
+        if line is not None:
+            await line
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_stop_that_waits_for_the_run_before_stops_what_comes_meanwhile(monkeypatch, tmp_path):
+    """The Resume makes its job, and a runner takes it, while Stop waits for the last line of the run before."""
+
+    async def scenario():
+        from app import starts
+        from app.documents import GenerationJob, utcnow
+        from app.main import app
+
+        owner = await make_user("owner")
+        _, _, edition, url = await _world("resume", owner, lane="owner")
+        jobs = GenerationJob.get_motor_collection()
+        await jobs.update_many({}, {"$set": {"status": "running", "lease_owner": "other:1", "lease_expires_at": utcnow() + timedelta(minutes=1)}})
+        monkeypatch.setattr(starts, "_PAUSE", 1.0)
+        at_the_job = _Hold(monkeypatch, starts._Start, "_make_job")
+        async with api_client(app, token=await sign_in(owner)) as api:
+            resume = await _at(at_the_job, api.post(url))
+            stop = asyncio.create_task(api.post(f"/editions/{edition.id}/cancel"))
+            while not await jobs.count_documents({"cancel_requested": True}):  # Stop has told the run before, and waits
+                await asyncio.sleep(0.01)
+            at_the_job.go.set()
+            started = (await resume).json()["job"]["id"]
+            taken = await claim_next()
+            assert (str(taken.id), taken.cancel_requested) == (started, False)
+            assert (await stop).status_code == 200
+        assert (await GenerationJob.get(started)).cancel_requested is True
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_second_stop_that_meets_a_later_resume_ends_the_edition_too(monkeypatch, tmp_path):
+    """Two Stops close the same edition. The first is done and it is resumed before the second one ends the jobs: that
+    ends the later job as well, and may not leave the edition waiting for it."""
+
+    async def scenario():
+        from app import starts
+        from app.documents import Edition, GenerationJob
+        from app.main import app
+
+        user, _, edition, url = await _world("resume")
+        async with api_client(app, token=await sign_in(user)) as api:
+            assert (await api.post(url)).status_code == 200
+            in_the_middle = _Hold(monkeypatch, starts, "no_later_job")
+            second = await _at(in_the_middle, api.post(f"/editions/{edition.id}/cancel"))
+            assert (await api.post(f"/editions/{edition.id}/cancel")).json()["status"] == "cancelled"
+            assert (await api.post(url)).json()["already_running"] is False
+            in_the_middle.go.set()
+            stopped = await second
+        row = await Edition.get(edition.id)
+        assert (stopped.status_code, stopped.json().get("status"), row.status) == (200, "cancelled", "cancelled"), stopped.text
+        assert (await GenerationJob.get(row.job_id)).status == "cancelled"
+        assert (await _live_jobs(), await _open_holds()) == ([], [])
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -1166,6 +1260,115 @@ def test_ten_stops_at_once_all_say_it_is_stopped(monkeypatch, tmp_path, runner):
         [edition], [job] = await _rows(Edition), await _rows(GenerationJob)
         assert (edition["status"], job["status"], edition["job_id"]) == ("cancelled", "cancelled", str(job["_id"]))
         assert (await _day(), await _open_holds()) == (0, [])
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+async def _with_its_text(book, edition):
+    """What the end of a manga is counted from: the text of the book, and a reading that found something in it."""
+    from app.documents import BookSource, EditionArtifact
+
+    claims = {"claims": [{"id": "k1", "section_id": "s1", "importance": "detail"}]}
+    await EditionArtifact.get_motor_collection().update_one({"edition_id": str(edition.id), "kind": "understanding"}, {"$set": {"content": claims}})
+    section = {"id": "s1", "title": "Part 1", "page_start": 1, "page_end": 1, "unit_ids": ["u1"]}
+    unit = {"id": "u1", "section_id": "s1", "page_start": 1, "page_end": 1, "text": "x", "word_count": 1}
+    await BookSource(book_id=str(book.id), parser="test", content_hash="c", page_count=1, sections=[section], units=[unit]).insert()
+
+
+async def _page_states(edition) -> list[str]:
+    from app.documents import EditionPage
+
+    return [page["status"] for page in sorted(await _rows(EditionPage, edition_id=str(edition.id)), key=lambda page: page["page_number"])]
+
+
+@pytest.mark.parametrize("page", [1, 3], ids=["a drawn page", "a failed page"])
+@needs_mongo
+def test_the_numbers_after_a_redraw_that_no_runner_took(monkeypatch, tmp_path, page):
+    async def scenario():
+        from app.documents import Edition, EditionPage
+        from app.main import app
+
+        user = await _writer()
+        edition = await _read_edition(await _book(user), "completed_with_failures", planned=3, accepted=2, pages_failed=1)
+        await EditionPage.get_motor_collection().update_one({"page_number": 3}, {"$set": {"status": "failed"}})
+        async with api_client(app, token=await sign_in(user)) as api:
+            assert (await api.post(f"/editions/{edition.id}/pages/{page}/redraw")).status_code == 200
+            stopped = (await api.post(f"/editions/{edition.id}/cancel")).json()
+        assert await _page_states(edition) == ["accepted", "accepted", "failed" if page == 1 else "pending"]
+        assert (stopped["status"], stopped["pages_accepted"], stopped["pages_failed"]) == ("cancelled", 2, 1 if page == 1 else 0)
+        row = await Edition.get(edition.id)
+        assert (row.pages_accepted, row.pages_failed, await _open_holds()) == (2, 1 if page == 1 else 0, [])
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@pytest.mark.parametrize("missing", [False, True], ids=["every page is drawn", "a page is missing"])
+@needs_mongo
+def test_a_takeover_of_a_redraw_that_comes_to_nothing_shows_the_page_again(monkeypatch, tmp_path, missing):
+    """The start of a redraw died before its job. Resume takes the edition over and is refused: the page comes back, and
+    the edition names a job that is there."""
+
+    async def scenario():
+        from app import starts
+        from app.documents import Edition, EditionPage, FreeStart, GenerationJob
+        from app.main import app
+
+        user = await _writer()
+        book = await _book(user)
+        planned = 3 if missing else 2
+        edition = await _read_edition(book, "completed_with_failures" if missing else "complete", planned=planned, accepted=2, pages_failed=planned - 2)
+        await _with_its_text(book, edition)
+        if missing:
+            await EditionPage.get_motor_collection().update_one({"page_number": 3}, {"$set": {"status": "failed"}})
+        async with api_client(app, token=await sign_in(user)) as api:
+            with monkeypatch.context() as patched:
+
+                async def die(*args, **kwargs):
+                    raise _Died()
+
+                patched.setattr(starts._Start, "_make_job", die)
+                with pytest.raises(BaseException):
+                    await api.post(f"/editions/{edition.id}/pages/{planned}/redraw")
+            assert (await _page_states(edition))[planned - 1] == "pending"
+            await _let_time_pass(edition.id)
+            await FreeStart.get_motor_collection().update_many({}, {"$set": {"again": 5}})
+            answer = await api.post(f"/editions/{edition.id}/resume")
+            assert (answer.status_code, answer.json()["detail"]["code"]) == (409, "FREE_AGAIN_TODAY"), answer.text
+            row = await Edition.get(edition.id)
+            assert await _page_states(edition) == ["accepted", "accepted", "pending"][:planned]
+            assert (row.status, row.pages_accepted, row.pages_failed) == ("cancelled" if missing else "complete", 2, 0)
+            named = await GenerationJob.get(row.job_id)
+            assert named is not None and named.status == "cancelled"
+            assert (await api.get(f"/editions/{edition.id}")).json()["job"]["id"] == row.job_id
+        assert (await _live_jobs(), await _open_holds(), await _day()) == ([], [], 0)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@pytest.mark.parametrize("how", ["the plan waits again", "the edition is stopped too"])
+@needs_mongo
+def test_an_approval_that_meets_a_stop_says_what_became_of_the_plan(monkeypatch, tmp_path, how):
+    """Stop ends the waiting job right before the last look of the approval. Then either of them puts the edition right."""
+
+    async def scenario():
+        from app import starts
+        from app.documents import Edition
+        from app.main import app
+
+        user, _, edition, url = await _world("approve", accepted=0)
+        last_look = _Hold(monkeypatch, starts._Start, "_confirm")
+        async with api_client(app, token=await sign_in(user)) as api:
+            press = await _at(last_look, api.post(url))
+            if how == "the plan waits again":
+                await starts.stop_jobs(await Edition.get(edition.id))  # the first half of a Stop
+            else:
+                assert (await api.post(f"/editions/{edition.id}/cancel")).json()["status"] == "cancelled"
+            last_look.go.set()
+            answer = await press
+        waits = how == "the plan waits again"
+        assert (await Edition.get(edition.id)).status == ("awaiting_plan_review" if waits else "cancelled")
+        assert (answer.status_code, answer.json()) == (409, {"detail": STOPPED if waits else NOT_WAITING})
+        assert (await _live_jobs(), await _open_holds()) == ([], [])
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -1741,6 +1944,134 @@ def test_a_deletion_gives_the_money_of_a_waiting_run_back(monkeypatch, tmp_path,
         assert await _day() > 0
         await let_go(book)
         assert (await _day(), await _open_holds(), await _live_jobs()) == (0, [], [])
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@pytest.mark.parametrize(
+    ("press", "missing"),
+    [("pages/1/redraw", False), ("pages/1/redraw", True), ("pages/3/redraw", True), ("resume", False), ("resume", True)],
+)
+@needs_mongo
+def test_a_kept_book_keeps_the_page_that_was_to_be_drawn_again(monkeypatch, tmp_path, press, missing):
+    """The book goes while its redraw waits. Who reads the kept book still finds the page. (Resume: nothing was to be
+    drawn again, and the numbers are right too.)"""
+
+    async def scenario():
+        from app.deletion import let_go
+        from app.documents import Edition, EditionPage
+        from app.main import app
+
+        user = await _writer()
+        book = await _book(user)
+        planned = 3 if missing else 2
+        edition = await _read_edition(book, "failed", planned=planned, accepted=2, pages_failed=planned - 2)
+        await _with_its_text(book, edition)
+        if missing:
+            await EditionPage.get_motor_collection().update_one({"page_number": 3}, {"$set": {"status": "failed"}})
+        async with api_client(app, token=await sign_in(user)) as api:
+            assert (await api.post(f"/editions/{edition.id}/{press}")).status_code == 200
+        assert await let_go(book) == "kept"
+        row = await Edition.get(edition.id)
+        states = ["accepted", "accepted", "pending" if press == "pages/3/redraw" else "failed"][:planned]
+        assert await _page_states(edition) == states
+        assert (row.status, row.pages_accepted, row.pages_failed) == ("cancelled" if missing else "complete", 2, states.count("failed"))
+        assert (row.job_id, row.started_by, await _open_holds(), await _live_jobs()) == (None, None, [], [])
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@pytest.mark.parametrize(
+    "read, breaks",
+    [(False, "at the file"), *((read, at) for read in (False, True) for at in ("at the book", "in the first pass", "in the last pass"))],
+)
+@needs_mongo
+def test_a_deletion_that_breaks_off_gives_the_money_back(monkeypatch, tmp_path, read, breaks):
+    """Its first pass has deleted the waiting run, so that a repeat finds nothing to give back."""
+
+    async def scenario():
+        from motor.motor_asyncio import AsyncIOMotorCollection
+
+        from app import deletion
+        from app.documents import Edition, GenerationJob, LibraryBook
+        from app.main import app
+
+        user, book, old, _ = await _world("resume" if read else "new")
+        async with api_client(app, token=await sign_in(user)) as api:
+            started = await api.post(f"/books/{book.id}/editions")
+            assert started.status_code == 200, started.text
+        edition_id = started.json()["edition"]["id"]
+        assert await _open_holds() == [edition_id]
+
+        real, seen = {name: getattr(AsyncIOMotorCollection, name) for name in ("delete_one", "update_many", "delete_many")}, []
+
+        def broken(name, at, model, turn):
+            async def write(self, *args, **kwargs):
+                if self.name == model.Settings.name:
+                    seen.append(name)
+                    if breaks == at and seen.count(name) == turn:
+                        raise OSError("the disk")
+                return await real[name](self, *args, **kwargs)
+
+            return write
+
+        async def no_file(*args, **kwargs):
+            raise OSError("the disk")
+
+        with monkeypatch.context() as patched:
+            if breaks == "at the file":
+                patched.setattr(deletion, "remove_pdf_if_unused", no_file)
+            elif breaks == "at the book":
+                patched.setattr(AsyncIOMotorCollection, "delete_one", broken("delete_one", breaks, LibraryBook, 1))
+            elif read:  # a write that comes after the rows went
+                patched.setattr(AsyncIOMotorCollection, "update_many", broken("update_many", breaks, Edition, 1 if "first" in breaks else 2))
+            else:
+                from app.documents import BookSource
+
+                patched.setattr(AsyncIOMotorCollection, "delete_many", broken("delete_many", breaks, BookSource, 1 if "first" in breaks else 2))
+            with pytest.raises(OSError):
+                await deletion.let_go(book)
+        assert await Edition.get(edition_id) is None
+        assert (await _open_holds(), await _day()) == ([], 0)
+        if await LibraryBook.get(book.id) is not None:
+            assert await deletion.let_go(book) == ("kept" if read else "deleted")
+        assert (await _open_holds(), await _day(), await _rows(GenerationJob)) == ([], 0, [])
+        assert [row["_id"] for row in await _rows(Edition)] == ([old.id] if read else [])
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_deletion_that_breaks_off_leaves_a_start_its_money(monkeypatch, tmp_path):
+    """The deletion broke off when it had found the edition and not yet deleted it, so the start goes on, with its hold."""
+
+    async def scenario():
+        from motor.motor_asyncio import AsyncIOMotorCollection
+
+        from app import deletion, starts
+        from app.documents import EditionPage
+        from app.main import app
+
+        user, book, _, _ = await _world("new")
+        at_the_job = _Hold(monkeypatch, starts._Start, "_make_job")
+        real = AsyncIOMotorCollection.delete_many
+        async with api_client(app, token=await sign_in(user)) as api:
+            press = await _at(at_the_job, api.post(f"/books/{book.id}/editions"))
+
+            async def breaks_at_the_pages(self, *args, **kwargs):
+                if self.name == EditionPage.Settings.name:
+                    raise OSError("the disk")
+                return await real(self, *args, **kwargs)
+
+            with monkeypatch.context() as patched:
+                patched.setattr(AsyncIOMotorCollection, "delete_many", breaks_at_the_pages)
+                with pytest.raises(OSError):
+                    await deletion.let_go(book)
+            assert len(await _open_holds()) == 1
+            at_the_job.go.set()
+            answer = await press
+        assert answer.status_code == 200, answer.text
+        assert (len(await _live_jobs()), await _open_holds()) == (1, [answer.json()["edition"]["id"]])
 
     _run(monkeypatch, tmp_path, scenario)
 

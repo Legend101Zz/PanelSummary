@@ -37,7 +37,8 @@ from app.documents import (
     LibraryBook,
     utcnow,
 )
-from app.jobs.free_run import NOT_NOW, FreeRun, Ticket, Tickets, settle_run
+from app.free_pages import not_now
+from app.jobs.free_run import FreeRun, Ticket, Tickets, settle_run
 from app.jobs.runner import BookGone, JobCancelled, JobContext, NotOpenYet, ProviderStop, taken_by_another
 from app.scope import resolve_scope, scope_of
 from app.settings import get_settings
@@ -86,7 +87,7 @@ def failure_text(ctx: JobContext, error: Optional[dict[str, Any]]) -> str:
 def provider_stop_message(ctx: JobContext, outcome: WorkerOutcome) -> str:
     """The visible reason, in plain words. It carries the provider's own text and no key; for a free run neither."""
     if ctx.free is not None:
-        return NOT_NOW
+        return not_now(False)  # whether a page is drawn by the end is known at the end
     error = outcome.error or {}
     code = error.get("code")
     detail = str(error.get("provider_message") or error.get("message") or "no detail").strip().rstrip(".")[:300]
@@ -794,8 +795,11 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
             raise result
         if isinstance(result, BaseException):
             raise result
-    if breaker["stop"] is not None:
-        raise breaker["stop"]
+    stop = breaker["stop"]
+    if stop is not None and ctx.free is not None and stop.code in PROVIDER_CODES:
+        stop = ProviderStop(stop.code, not_now(await any_page_drawn(str(edition.id))), stop.detail)
+    if stop is not None:
+        raise stop
 
     # 4. Coverage + final status.
     if not await settle_run(job):
@@ -900,6 +904,12 @@ async def _bring_back_pages(edition_id: str) -> int:
     return (await EditionPage.get_motor_collection().update_many(left_out, back)).modified_count
 
 
+async def any_page_drawn(edition_id: str) -> bool:
+    """Also one that is to be drawn again: it comes back when the run ends before that."""
+    drawn = {"edition_id": edition_id, "svg": {"$nin": [None, ""]}}
+    return await EditionPage.get_motor_collection().count_documents(drawn, limit=1) > 0
+
+
 async def _page_counts(edition_id: str) -> dict[str, int]:
     pages = EditionPage.get_motor_collection()
     of = {name: await pages.count_documents({"edition_id": edition_id, "status": name}) for name in ("accepted", "failed")}
@@ -925,38 +935,36 @@ async def _finish_if_drawn(edition_id: str) -> bool:
     return True
 
 
-async def put_back_drawing_pages(edition_id: str) -> bool:
-    """Pages of a run that ended go back to pending, so that a resume draws them. For after the settle and before the
-    status of the edition.
+async def put_back_drawing_pages(edition_id: str) -> Optional[dict[str, int]]:
+    """Pages of a run that ended go back to pending, so that a resume draws them. For every end of a run, before the
+    status of its edition. The answer is what to write with that status: the page numbers of a free run.
 
     In a free run a drawn page that was to be drawn again comes back as it was. When no page is missing then, the
-    edition gets its end here, and the answer is True."""
+    edition gets its end here, and the answer is None: no other status may be written."""
     await EditionPage.get_motor_collection().update_many(
         {"edition_id": edition_id, "status": "drawing"}, {"$set": {"status": "pending"}}
     )
     if not await Edition.get_motor_collection().count_documents({"_id": _oid(edition_id), "lane": "free"}, limit=1):
-        return False
+        return {}
     await _bring_back_pages(edition_id)
-    return await _finish_if_drawn(edition_id)
+    return None if await _finish_if_drawn(edition_id) else await _page_counts(edition_id)
 
 
 async def mark_cancelled(job: GenerationJob) -> None:
     if not await settle_run(job):
         return
     edition = await Edition.get(job.edition_id) if job.edition_id else None
-    if edition is not None and not await put_back_drawing_pages(str(edition.id)):
-        counts = await _page_counts(str(edition.id)) if job.lane == "free" else {}
-        await _set_edition(edition, status="cancelled", **counts)
+    if edition is not None and (numbers := await put_back_drawing_pages(str(edition.id))) is not None:
+        await _set_edition(edition, status="cancelled", **numbers)
 
 
 async def mark_failed(job: GenerationJob, message: str, provider_stop: dict[str, Any] | None = None) -> None:
     if not await settle_run(job):
         return
     edition = await Edition.get(job.edition_id) if job.edition_id else None
-    if edition is not None and not await put_back_drawing_pages(str(edition.id)):
+    if edition is not None and (numbers := await put_back_drawing_pages(str(edition.id))) is not None:
         if provider_stop is None:
-            counts = await _page_counts(str(edition.id)) if job.lane == "free" else {}
-            await _set_edition(edition, status="failed", error=message, **counts)
+            await _set_edition(edition, status="failed", error=message, **numbers)
             return
         # The provider refused: show it as itself, with exact counters. Pages never tried stay pending.
         pages = await EditionPage.find(EditionPage.edition_id == str(edition.id)).to_list()

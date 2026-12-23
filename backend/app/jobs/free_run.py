@@ -31,11 +31,6 @@ from app.settings import get_settings
 FREE_STOPS = ("FREE_PAGES_OUT", "FREE_DAY_CAP")
 """Why a free run stops in the middle. ``Edition.provider_stop`` holds ``{code, at, stage, page, resets_at}``."""
 
-# What a member is told when the model provider refuses a call. Its own words are about the site's account with it.
-NOT_NOW = "PanelSummary could not draw right now. The pages drawn so far stay. Try again later."
-# And when an error of ours ended the run. What it was is in the server's log.
-OUR_FAULT = "Something went wrong on our side. The pages drawn so far stay. Try again later."
-
 
 class FreeRun:
     def __init__(self, job: GenerationJob, user: User, words: int):
