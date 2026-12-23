@@ -53,12 +53,15 @@ async def _again(user, now=NOW) -> str:
 
 @needs_mongo
 def test_twenty_holds_at_once_never_pass_the_cap(monkeypatch, tmp_path):
+    """On five days: only the first holds of a day meet while its row is made, and one such meeting can go well by chance."""
+
     async def scenario():
         from app.free_pages import committed_on, hold
 
-        held = await asyncio.gather(*(hold(f"e{n}", 0.60, NOW) for n in range(20)))
-        assert held.count(True) == 16 and held.count(False) == 4
-        assert await committed_on(DAY) == 9.6
+        for now in (NOW + timedelta(days=ahead) for ahead in range(5)):
+            held = await asyncio.gather(*(hold(f"e{n}", 0.60, now) for n in range(20)))
+            assert held.count(True) == 16 and held.count(False) == 4
+            assert await committed_on(now.date().isoformat()) == 9.6
 
     _run(monkeypatch, tmp_path, scenario)
 

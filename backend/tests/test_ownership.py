@@ -45,16 +45,18 @@ async def _member(**fields):
 
 
 async def _insert_book(owner, visibility="public", *, title="A book", pdf_hash=None, with_pdf=False, feed_at=DRAWN, **fields):
-    """A parsed book straight in the database. `with_pdf` also stores a real PDF where the app reads it. `feed_at`: since
-    when it has a first page; None: it never had one, so others do not see it."""
+    """A parsed book straight in the database. `with_pdf` also stores a real PDF where the app reads it, each one with
+    the hash in its name unless `pdf_hash` says another. `feed_at`: since when it has a first page; None: it never had one, so
+    others do not see it."""
     from app.documents import LibraryBook
     from app.settings import get_settings
 
-    pdf_hash = pdf_hash or uuid.uuid4().hex
+    pdf = _pdf(title) + b"\n%" + uuid.uuid4().hex.encode()  # a comment at its end: no two are the same
+    pdf_hash = pdf_hash or hashlib.sha256(pdf).hexdigest()
     path = get_settings().pdf_dir / f"{pdf_hash}.pdf"
     if with_pdf:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(_pdf(title))
+        path.write_bytes(pdf)
     book = LibraryBook(
         title=title,
         pdf_hash=pdf_hash,
@@ -576,7 +578,8 @@ def test_the_owner_uploading_a_pdf_a_book_with_no_owner_holds_gets_that_book(mon
         body = response.json()
         assert body["cached"] is True and body["book"]["id"] == str(old.id)
         assert await LibraryBook.find_all().count() == 1 and await GenerationJob.find_all().count() == 0
-        assert not _pdf_dir(tmp_path).exists() or not any(_pdf_dir(tmp_path).iterdir())
+        # its file was not there, and the upload brings it back
+        assert [(file.name, file.read_bytes()) for file in _pdf_dir(tmp_path).iterdir()] == [(f"{old.pdf_hash}.pdf", data)]
 
     _run(monkeypatch, tmp_path, scenario)
 

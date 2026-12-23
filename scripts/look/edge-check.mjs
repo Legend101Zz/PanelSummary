@@ -39,7 +39,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { signInAs } from "./session.mjs";
-import { errorBlock, launchChrome } from "./kit.mjs";
+import { errorBlock, launchChrome, untilClosed } from "./kit.mjs";
 import { seedTargetProblem } from "./lib.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -123,7 +123,7 @@ async function open(w, h) {
   ctx.on("requestfinished", (req) => {
     if (req.method() !== "GET" && req.method() !== "HEAD") reached.push(`${req.method()} ${req.url()}`);
   });
-  await ctx.route("**/*", async (route) => {
+  await ctx.route("**/*", untilClosed(async (route) => {
     const req = route.request();
     if (req.method() !== "GET" && req.method() !== "HEAD") {
       attempts.push(`${req.method()} ${req.url()}`);
@@ -135,7 +135,7 @@ async function open(w, h) {
       return route.fulfill({ response: r, json: list });
     }
     return route.continue();
-  });
+  }));
   await signInAs(ctx, "owner");
   await ctx.addInitScript(() => localStorage.setItem("ps-theme", "light"));
   const page = await ctx.newPage();

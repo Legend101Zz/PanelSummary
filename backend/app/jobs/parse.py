@@ -78,7 +78,7 @@ def _why_not_read(ctx: JobContext, error: Exception) -> str:
         return TOO_HEAVY
     if isinstance(error, PdfProcessDown):  # logged where it happened; the PDF was never opened
         return NOT_NOW
-    our_fault = isinstance(error, OSError)  # the stored file is gone or cannot be read: an upload writes a missing one again
+    our_fault = isinstance(error, OSError)  # the stored file is gone or cannot be read: the next upload writes it again
     if our_fault:  # its text and its traceback name the file
         technical = f"{type(error).__name__}: {error.strerror}"
     else:

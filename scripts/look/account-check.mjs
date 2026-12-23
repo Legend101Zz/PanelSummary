@@ -38,7 +38,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { signInAs } from "./session.mjs";
-import { audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount, launchChrome } from "./kit.mjs";
+import { audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount, launchChrome, untilClosed } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -178,11 +178,11 @@ async function openContext(w, h, theme, who, edit = null, motion = false) {
   await signInAs(ctx, who);
   if (edit) {
     // The same answer as the server's, with the fields `edit` changes. A write to /auth/me falls through to the abort rule above.
-    await ctx.route(`${API}/auth/me`, async (route) => {
+    await ctx.route(`${API}/auth/me`, untilClosed(async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
       const res = await route.fetch();
       return route.fulfill({ response: res, json: edit(await res.json()) });
-    });
+    }));
   }
   await ctx.addInitScript((t) => {
     try {
@@ -917,7 +917,8 @@ for (const theme of THEMES) {
   /** The phone sheet, at 390 with motion on, opened from the Sign in button of /welcome (the phone has no rail). */
   async function sheetWithMotion(theme) {
     const tg = (what) => `exit with motion 390x844 ${theme}: ${what}`;
-    const { ctx, page, errors } = await openContext(390, 844, theme, "guest", null, true);
+    // with making open: while it is closed (the fixture) /welcome has no Sign in button of its own
+    const { ctx, page, errors } = await openContext(390, 844, theme, "guest", (b) => ({ ...b, making: "open" }), true);
     const hits = [];
     page.on("request", (r) => {
       if (/\/auth\/google/.test(r.url())) hits.push(r.url());
@@ -1220,8 +1221,9 @@ for (const theme of THEMES) {
           await page.waitForTimeout(500);
           check((await page.locator('main input[type="file"]').count()) === 0, tg("/welcome has no file input (no drop zone)"));
           check(!(await pageText(page)).includes("Choose a PDF"), tg('/welcome has no "Choose a PDF"'));
-          const line = who === "guest" ? W.signInToMake : W.soon;
-          check((await page.locator("main", { hasText: line }).count()) >= 1, tg(`/welcome says "${line}" where the drop zone was`));
+          // the fixture's stack is closed: a guest is not asked to sign in for what they could not do then
+          check((await page.locator("main", { hasText: W.soon }).count()) >= 1, tg(`/welcome says "${W.soon}" where the drop zone was`));
+          check(!(await page.locator("main").innerText()).includes(W.signInToMake), tg(`/welcome does not say "${W.signInToMake}" while making is closed`));
           check((await page.getByRole("button", { name: /read (a|the) sample/i }).count()) === 0 && (await page.getByRole("link", { name: /^read a sample$/i }).count()) === 0, tg('/welcome has no "Read a sample" control when no public copy is installed'));
           await expectWrites(page, tg("clicking around /welcome (nothing to press)"), [], async () => {});
           await go(page, "/");
@@ -1232,12 +1234,12 @@ for (const theme of THEMES) {
         // ---- a public copy is installed: "Read a sample" is a link to its reader, never a button, and a click sends no write
         {
           const { ctx, page, errors } = await openContext(w, h, theme, who);
-          await ctx.route(`${API}/samples`, async (route) => {
+          await ctx.route(`${API}/samples`, untilClosed(async (route) => {
             if (route.request().method() !== "GET") return route.fallback();
             const res = await route.fetch();
             const list = await res.json();
             return route.fulfill({ response: res, json: list.map((x) => (x.id === "andersen" ? { ...x, installed: true, book_id: HAPPY, edition_id: EDITION } : x)) });
-          });
+          }));
           await go(page, "/welcome");
           await page.waitForTimeout(800);
           const link = page.getByRole("link", { name: /^read a sample$/i });

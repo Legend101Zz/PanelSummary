@@ -28,7 +28,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-import { errorBlock, launchChrome } from "./kit.mjs";
+import { errorBlock, launchChrome, untilClosed } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -123,7 +123,7 @@ async function openContext(theme, w, h, longTotal = 0) {
     const isEditionGet = (u) => new RegExp(`^${API.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/editions/${edition.id}(/pages/\\d+)?(\\?.*)?$`).test(u);
     await ctx.route(
       (url) => isEditionGet(url.href),
-      async (route) => {
+      untilClosed(async (route) => {
         const req = route.request();
         if (req.method() !== "GET") return route.fallback();
         const u = new URL(req.url());
@@ -140,7 +140,7 @@ async function openContext(theme, w, h, longTotal = 0) {
         const body = await res.json();
         const pages = Array.from({ length: longTotal }, (_, i) => ({ ...body.pages[i % body.pages.length], page_number: i + 1 }));
         return route.fulfill({ response: res, json: { ...body, page_total: longTotal, pages } });
-      },
+      }),
     );
   }
   await ctx.addInitScript((t) => {

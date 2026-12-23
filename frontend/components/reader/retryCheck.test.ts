@@ -67,6 +67,13 @@ describe("runRetry: what the reader knows after Retry failed pages", () => {
     expect(d.fetch).not.toHaveBeenCalled();
   });
 
+  it("a refusal with a code says all there is to say: the server's sentence, and no 'Try again in a moment.'", async () => {
+    for (const status of [409, 422]) {
+      const d = deps({ send: async () => Promise.reject(new ApiError("Free manga rest on Sundays.", status, { code: "FREE_LATER_RULE" })), fetch: async (id) => detail(id, "completed_with_failures", "j1") });
+      expect(await runRetry("retry", BEFORE, 3, d), String(status)).toMatchObject({ refusal: "Free manga rest on Sundays." });
+    }
+  });
+
   it("a 409 and a run found: the run is drawn, no refusal", async () => {
     const d = deps({ send: async () => Promise.reject(new ApiError("This edition is not waiting.", 409)) });
     const r = await runRetry("retry", BEFORE, 3, d);

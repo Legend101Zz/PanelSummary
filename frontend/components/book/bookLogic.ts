@@ -1,5 +1,5 @@
 // Pure logic of the book page (the control room). No React, no fetch: the page and its parts call these.
-import { isActive, type BookDetail, type BookParts, type BookRemaining, type BookSection, type GenerateBody, type EditionDetail, type EditionPageSummary, type EditionScope, type EditionStatus, type Preflight, type Timings } from "../../lib/api";
+import { ApiError, isActive, type BookDetail, type BookParts, type BookRemaining, type BookSection, type GenerateBody, type EditionDetail, type EditionPageSummary, type EditionScope, type EditionStatus, type Preflight, type Timings } from "../../lib/api";
 import { NEWER_PART_SHOWN, STOP_UNSURE, plural, type StopStage } from "../../lib/words";
 import { classifyFailure, type PaidKind } from "./startCheck";
 
@@ -269,6 +269,15 @@ export function actionErrorText(kind: ActionKind, reason: string, status: number
   // No connection: the next step already says what is wrong, so the raw reason is not repeated.
   const why = status !== 0 && reason.trim() ? ` ${reason.trim().replace(/\.?$/, ".")}` : "";
   return `${what}${why}${next}`.replace(/\s+/g, " ");
+}
+
+/**
+ * What a refused Resume or Retry says on the shelf and in the reader. `error`: what the request threw. With a code, also one this page does not know, it
+ * is the server's sentence and nothing after it: it says why and what to do, and "Try again in a moment." may be false.
+ */
+export function resumeRefusedText(r: { reason: string; status: number }, error: unknown): string {
+  const said = r.reason.trim();
+  return error instanceof ApiError && error.code && said ? said.replace(/([^.!?])$/, "$1.") : actionErrorText("resume", r.reason, r.status);
 }
 
 // ---------------------------------------------------------------------------

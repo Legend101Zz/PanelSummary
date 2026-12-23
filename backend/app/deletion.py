@@ -9,6 +9,7 @@ Logs name a person by id only: no email, no handle, no name.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import glob
 import logging
@@ -41,7 +42,7 @@ from app.documents import (
     utcnow,
 )
 from app.free_pages import settle
-from app.pdf_pages import unnamed_disk_faults
+from app.pdf_pages import is_whole, unnamed_disk_faults
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -71,12 +72,21 @@ def _set_aside(path: Path) -> list[Path]:
     return [one for one in path.parent.glob(f"{glob.escape(path.name)}.*.gone") if name.fullmatch(one.name)]
 
 
+def _put_back(aside: Path, path: Path) -> None:
+    """A book needs ``path``, and what was set aside may be the only copy, or the only good one."""
+    with contextlib.suppress(FileNotFoundError):  # its own removal took it meanwhile
+        if not path.exists() or (not is_whole(path) and is_whole(aside, path.stem)):
+            os.replace(aside, path)
+        else:
+            aside.unlink()
+
+
 async def remove_pdf_if_unused(book: LibraryBook, leaving: Optional[ObjectId] = None) -> None:
     """The file is shared by every book with the same PDF: it goes only when no book (but ``leaving``) and no kept book
     holds it, and only when it is a file of our own PDF folder.
 
-    An upload that finds the file there does not write it, so a new row can come to need it between the count and
-    the removal. The file is moved aside first and the rows are counted again: it goes back when one holds it now.
+    An upload that finds the file there whole does not write it, so a new row can come to need it between the count
+    and the removal. The file is moved aside first and the rows are counted again: it goes back when one holds it now.
     A removal that was stopped in between is finished here: what it set aside goes too, or back when it is held."""
     with unnamed_disk_faults():
         path = Path(book.pdf_path)
@@ -85,11 +95,10 @@ async def remove_pdf_if_unused(book: LibraryBook, leaving: Optional[ObjectId] = 
         left = _set_aside(path)  # looked for before the count: one set aside now is counted against rows as new
         held = await _pdf_is_held(book, leaving)
         for aside in left:
-            with contextlib.suppress(FileNotFoundError):  # its own removal took it meanwhile
-                if held and not path.exists():
-                    os.replace(aside, path)  # it may be the only copy
-                else:
-                    aside.unlink()
+            if held:
+                await asyncio.to_thread(_put_back, aside, path)
+            else:
+                aside.unlink(missing_ok=True)
         if held:
             return
         aside = path.with_name(f"{path.name}.{uuid.uuid4().hex}.gone")
@@ -145,12 +154,16 @@ async def _gives_money_back(book_id: str) -> AsyncIterator[set[str]]:
     then a start can still get through, and its run needs its money.
 
     A deletion that breaks off before that gives back for the editions whose rows it has deleted: no run comes of those,
-    and one that is repeated would not find them. The others are left to the repeat."""
+    and one that is repeated would not find them. The others are left to the repeat. Without the book row there is none
+    (a kept book has nobody who could ask for it), and no start gets through: then they get theirs back too."""
     found: set[str] = set()
     try:
         yield found
     except BaseException:  # also a request that is cut off
-        await _give_money_back(found - set(await _edition_ids(book_id)))
+        stored = set(await _edition_ids(book_id))
+        await _give_money_back(found - stored)
+        if not await _exists(LibraryBook, book_id):
+            await _give_money_back(stored)
         raise
     await _give_money_back(found)
 
