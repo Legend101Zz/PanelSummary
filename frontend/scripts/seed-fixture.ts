@@ -5,7 +5,7 @@
  *   export SEED_BOOKS_DIR=<folder with the three PDFs below>
  *   # from the repository root:
  *   apps/agent-worker/node_modules/.bin/tsx frontend/scripts/seed-fixture.ts \
- *     --storage <dir> [--state drawing|drawing-start|done|cancelled|complete|provider-stop|review|failed|empty|free-...] [--with-unreadable] [--with-reading] [--with-visitor-books] [--new-writer]
+ *     --storage <dir> [--state drawing|drawing-start|done|cancelled|complete|provider-stop|review|failed|empty|free-...] [--with-unreadable] [--with-reading] [--with-visitor-books] [--with-saves] [--new-writer]
  *
  * SEED_BOOKS_DIR (required for every state but "empty", which writes no book): the folder that holds the three PDFs the
  * fixture parses, by these names: happy-prince-and-other-tales.pdf, civil-disobedience.pdf, happy-prince-two-tales.pdf
@@ -30,6 +30,8 @@
  *   everyone but Sample Owner) and "Stopped Fixture Tales" (public, its run stopped by the model service: failed edition with a
  *   provider_stop, pages 1-6 drawn, 7 and 8 never tried). Their PDFs are the Happy Prince file with a few bytes added, so the
  *   hash differs (a person holds one book per PDF). Not combined with --state empty.
+ * - with --with-saves, each of the three people has saved every public manga of the others that has its first page: the shelf's second
+ *   row. With --state free-out all three have one, for in that state Sample Writer has made a manga too.
  * - with --new-writer, Sample Writer has never been here: the app asks them for their handle, as after a first sign-in.
  *
  * The fixture's source references (units u01..u12 on pages 1..6) are
@@ -66,7 +68,8 @@
  * else the run would keep the free lane closed on this database for good (backend/app/lanes.py). After it, the runner of the stack goes on
  * with the run: the fixture stack has the replay worker (scripts/look/README.md), so that costs nothing.
  *
- * Every book belongs to Sample Owner but the writer's two; all are public except the unreadable scan.
+ * Every book belongs to Sample Owner but the writer's two; all are public except the unreadable scan. A book whose first page is drawn is in
+ * the feed, as the server puts it there; of the others only their makers and the site owner know.
  *
  * Every run wipes its collections first (what is counted of free pages too) and uses stable ids, so a state replaces the
  * previous one and URLs survive a reseed. Nothing here calls a model.
@@ -234,8 +237,9 @@ function main() {
   const withUnreadable = process.argv.includes("--with-unreadable");
   const withReading = process.argv.includes("--with-reading");
   const withVisitorBooks = process.argv.includes("--with-visitor-books");
+  const withSaves = process.argv.includes("--with-saves");
   if (state === "empty") {
-    if (withUnreadable || withReading || withVisitorBooks) throw new Error("--state empty writes no books; leave out --with-unreadable, --with-reading and --with-visitor-books");
+    if (withUnreadable || withReading || withVisitorBooks || withSaves) throw new Error("--state empty writes no books; leave out --with-unreadable, --with-reading, --with-visitor-books and --with-saves");
     // the collections are wiped and nothing is written: the empty shelf
     const out = JSON.parse(python(["insert"], JSON.stringify({ storage_dir: path.resolve(storage), books: [], people })));
     console.log(JSON.stringify({ ...out, state }, null, 2));
@@ -899,6 +903,7 @@ function main() {
     edition_artifacts: runFailed ? [] : [...artifacts, ...copies.flatMap((v) => v.artifacts)],
     edition_pages: [...pageDocs, ...copies.flatMap((v) => v.pages)],
     people,
+    with_saves: withSaves,
     // the start that the run in line used; and the money of a day that is used up (free_daily_usd, backend/app/settings.py)
     started_today: free === "free-queued" ? ["writer"] : [],
     spent_today: free === "free-day" ? { [talesEditionId]: 10 } : {},

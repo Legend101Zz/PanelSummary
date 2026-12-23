@@ -65,6 +65,9 @@ COLLECTIONS = [
     "free_pages_records",
     "free_starts",
     "free_spend_days",
+    # they hang on a book, and the books of a reseed have the same ids
+    "saves",
+    "book_reports",
 ]
 # `users` and `sessions` are not wiped: the three sample people and their sessions are upserted, strangers are removed (see `insert`).
 
@@ -228,6 +231,31 @@ def free_rows(payload: dict, now: datetime) -> dict[str, list[dict]]:
     }
 
 
+def put_in_the_feed(payload: dict) -> None:
+    """What the server writes when page 1 of an edition is accepted (backend/app/feed.py): the newest such edition, since then.
+    Without it others do not see a book at all."""
+    books = {book["doc"]["_id"]: book["doc"] for book in payload["books"]}
+    first_pages = [page for page in payload.get("edition_pages", []) if page["page_number"] == 1 and page["status"] == "accepted"]
+    drawn = {page["edition_id"]: page["updated_at"] for page in first_pages}
+    for edition in sorted(payload.get("editions", []), key=lambda one: one["_id"]):
+        if edition["_id"] in drawn:
+            books[edition["book_id"]].update(feed_edition_id=edition["_id"], feed_at=drawn[edition["_id"]])
+
+
+def save_rows(payload: dict, now: datetime) -> list[dict]:
+    """With ``with_saves``, each of the three people saved every manga that the others show in the feed. The first book of the
+    payload is the newest save."""
+    if not payload.get("with_saves"):
+        return []
+    shown = [book["doc"] for book in payload["books"] if book["doc"].get("feed_at") and book["doc"]["visibility"] == "public"]
+    return [
+        {"user_id": SAMPLE_IDS[who], "book_id": book["_id"], "created_at": now - timedelta(minutes=n)}
+        for who in PEOPLE
+        for n, book in enumerate(shown)
+        if book["owner_id"] != SAMPLE_IDS[who]
+    ]
+
+
 def insert(payload: dict) -> None:
     from bson import ObjectId
     from pymongo import MongoClient
@@ -277,6 +305,8 @@ def insert(payload: dict) -> None:
         # Sample Owner's and public, unless the document says something else
         book["doc"].setdefault("owner_id", SAMPLE_OWNER_ID)
         book["doc"].setdefault("visibility", "public")
+    put_in_the_feed(payload)
+    saves = save_rows(payload, now)
 
     def put(collection: str, doc: dict) -> None:
         doc = _dates(doc, now)
@@ -299,7 +329,7 @@ def insert(payload: dict) -> None:
     users, sessions, tokens = people_and_sessions(now, kept)
     for who, row in zip(PEOPLE, users):
         row.update(payload.get("people", {}).get(who, {}))
-    for collection, rows in free_rows(payload, now).items():
+    for collection, rows in {**free_rows(payload, now), "saves": saves}.items():
         for row in rows:
             db[collection].insert_one(row)
     db["users"].delete_many({"_id": {"$nin": [row["_id"] for row in users]}})

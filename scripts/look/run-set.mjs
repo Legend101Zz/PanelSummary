@@ -88,7 +88,7 @@ export const CHECKS = [
   { name: "visitor", args: ["visitor-check.mjs", "--out", "{out}"], seed: "visitor", exclusive: false, limit: 20 * MIN },
   // the shelf in Chrome (WebKit is run by hand: it needs the browser download, see README.md)
   { name: "shelf", args: ["shelf-check.mjs", "--require-lamp", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
-  // runs alone: it measures swipes and motion, and it puts the seeded books in the feed itself (the migration step3; the seed does not do that yet)
+  // runs alone: it measures swipes and motion
   { name: "feed", args: ["feed-check.mjs", "--out", "{out}"], seed: "done", exclusive: true, limit: 20 * MIN },
   // fakes every API answer in the browser: it needs only the web server, no database state (seed "none": nothing is seeded for it)
   { name: "press", args: ["press-check.mjs", "--out", "{out}"], seed: "none", exclusive: false, limit: 15 * MIN },
