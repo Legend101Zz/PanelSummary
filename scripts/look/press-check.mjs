@@ -403,8 +403,18 @@ async function runCase(label, spec, width, body) {
     await page.goto(WEB + path, { waitUntil: "domcontentloaded" });
     await page.waitForSelector(selector, { timeout: 90000 });
     await S.settle();
-    const now = await page.evaluate(() => Date.now());
-    await page.clock.pauseAt(now + 400);
+    // The clock runs on while the script reads it: on a busy machine more than 400 ms can pass before it is stopped, and Playwright refuses that. The
+    // refused call has stopped the clock where it was, so read the time again and try once more. (Not further ahead than 400 ms: the clock can fall
+    // back by as much as it was moved ahead, see retryReady.)
+    for (let tries = 1; ; tries++) {
+      const now = await page.evaluate(() => Date.now());
+      try {
+        await page.clock.pauseAt(now + 400);
+        break;
+      } catch (e) {
+        if (tries === 4 || !String(e).includes("Cannot fast-forward to the past")) throw e;
+      }
+    }
     await S.settle();
   };
   S.eventually = async (fn, ms = 5000) => {
@@ -1330,8 +1340,10 @@ const retryButton = (S) => S.page.getByRole("button", { name: /^(Retry failed pa
 const retryOn = async (S) => (await retryButton(S).count()) > 0 && !(await retryButton(S).first().isDisabled());
 const retryText = async (S) => norm(await retryButton(S).first().innerText().catch(() => ""));
 /**
- * The reader's Retry has the book page's press guard (ReaderPaidButton): a press under 400 ms after it settled sends nothing. As S.press: let the
- * clock run first (what arrived while it stood still is a move the guard has not seen yet), then wait until the button says ready.
+ * The reader's Retry has the book page's press guard (ReaderPaidButton): a press under 400 ms after it settled sends nothing. The clock must run on
+ * first, also when the button says ready already: right after S.load has stopped it, Playwright's clock can stand up to 400 ms back (a step that was
+ * still under way sets it back), so the button says ready while the guard counts less than 400 ms and refuses the press. A real clock never goes
+ * back. Then, as S.press: what arrived while the clock stood still is a move, so wait until the button says ready.
  */
 const retryReady = async (S) => {
   await S.tick(500, 250);
