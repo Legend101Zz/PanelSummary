@@ -1,0 +1,272 @@
+/** Runs on a person's own key: their route, their places, and the thread that each of them gets. No model is called. */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { Writable } from "node:stream";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { answerOf, goal as runtimeGoal, OUR_KEY, relayError, ticketFor, twoServers } from "../../../packages/agent-runtime/test/two-servers.js";
+import { egressSnapshot } from "../src/egress.js";
+import { executeRelayGoal } from "../src/relay-run.js";
+import { executeDefinition, type GoalOutcome, type GoalRequest } from "../src/run-goal.js";
+import { buildServer, type ServerOptions } from "../src/server.js";
+
+const TOKEN = "k".repeat(40);
+const TICKET = ticketFor(1);
+const FLASH = "MiniMax-M3.1-Flash-Preview";
+const relay = { pair: "minimax-flash", ticket: TICKET };
+const body = (run_id: string, more: object = {}) => ({ run_id, goal_type: "MANGA_PAGE", input: {}, model: FLASH, ...more });
+
+const apps: ReturnType<typeof buildServer>[] = [];
+function server(options: Partial<ServerOptions> = {}) {
+  const app = buildServer({ token: TOKEN, maxConcurrentRuns: 4, maxRelayRuns: 4, ...options });
+  apps.push(app);
+  const post = (url: string, payload: unknown, authorization = `Bearer ${TOKEN}`) =>
+    app.inject({ method: "POST", url: `/internal/v2/${url}`, headers: { authorization, "content-type": "application/json" }, payload: typeof payload === "string" ? payload : JSON.stringify(payload) });
+  return { app, post };
+}
+beforeEach(() => void vi.stubEnv("RELAY_URL", "http://127.0.0.1:9"));
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  await Promise.all(apps.splice(0).map((app) => app.close()));
+});
+
+const done: GoalOutcome = { state: "SUCCEEDED", result: { value: "x" }, trace: undefined as never };
+/** Goals that end only when they are told to. */
+function held() {
+  const started: string[] = [];
+  let release!: () => void;
+  const over = new Promise<void>((ready) => (release = ready));
+  return { started, release, execute: async (request: GoalRequest) => (started.push(request.run_id), await over, done) };
+}
+
+describe("two routes", () => {
+  it("each takes its own kind of run only, and starts nothing else", async () => {
+    const ours = vi.fn(async () => done);
+    const own = vi.fn(async () => done);
+    const { post } = server({ execute: ours, executeRelay: own });
+
+    for (const wrong of [relay, null, {}, false]) {
+      const refused = await post("runs", body("a", { relay: wrong }));
+      expect([refused.statusCode, refused.json().error.code]).toEqual([400, "BAD_REQUEST"]);
+    }
+    for (const wrong of [undefined, null, {}, { pair: "minimax-flash" }, { pair: "other", ticket: TICKET }, { ...relay, url: "http://127.0.0.1:1" }, { ...relay, ticket: OUR_KEY }]) {
+      const refused = await post("relay-runs", body("b", { relay: wrong }));
+      expect([refused.statusCode, refused.json().error.code]).toEqual([400, "BAD_REQUEST"]);
+      expect(refused.body).not.toMatch(/relay-v1|made-up/);
+    }
+    for (const model of [undefined, "MiniMax-M3"]) expect((await post("relay-runs", body("b", { relay, model }))).statusCode).toBe(400);
+    expect([ours.mock.calls.length, own.mock.calls.length]).toEqual([0, 0]);
+
+    expect((await post("runs", body("a"))).json()).toMatchObject({ run_id: "a", state: "SUCCEEDED" });
+    expect((await post("relay-runs", body("b", { relay }))).json()).toMatchObject({ run_id: "b", state: "SUCCEEDED" });
+    expect([ours.mock.calls.length, own.mock.calls.length]).toEqual([1, 1]);
+    // An own-key run does not get what a run on our key made, nor the other way round.
+    expect((await post("relay-runs", body("a", { relay }))).statusCode).toBe(409);
+    expect((await post("runs", body("b"))).statusCode).toBe(409);
+    expect([ours.mock.calls.length, own.mock.calls.length]).toEqual([1, 1]);
+  });
+
+  it.each([undefined, "", "http://relay.example.org:8000", "https://api.minimax.io"])("own keys are closed with RELAY_URL %s, as in a worker from before", async (address) => {
+    vi.stubEnv("MINIMAX_API_KEY", OUR_KEY);
+    vi.stubEnv("RELAY_URL", address);
+    const own = vi.fn(async () => done);
+    const { app, post } = server({ executeRelay: own });
+    const closed = await post("relay-runs", body("a", { relay }));
+    const unknown = await post("no-such-route", {});
+    expect([closed.statusCode, closed.json()]).toEqual([404, { ...unknown.json(), message: "Route POST:/internal/v2/relay-runs not found" }]);
+    expect(own).not.toHaveBeenCalled();
+    expect((await app.inject({ url: "/readyz" })).statusCode).toBe(200);
+  });
+
+  it("needs the token", async () => {
+    const { post } = server({ executeRelay: async () => done });
+    expect((await post("relay-runs", body("a", { relay }), "Bearer wrong")).statusCode).toBe(401);
+  });
+
+  it("is ready as before", async () => {
+    vi.stubEnv("MINIMAX_API_KEY", undefined);
+    const { app } = server();
+    const ready = await app.inject({ url: "/readyz" });
+    expect([ready.statusCode, ready.json()]).toEqual([503, { ready: false, active_runs: 0 }]);
+  });
+
+  it("writes no ticket into its log or an answer, also when the request is broken", async () => {
+    let log = "";
+    const logger = { level: "trace", stream: new Writable({ write: (text, _coding, next) => ((log += text), next()) }) };
+    const { post } = server({ logger, executeRelay: async () => { throw new Error(`a fault that quotes ${TICKET}`); } });
+    const answers = await Promise.all([
+      post("relay-runs", body("a", { relay })),
+      post("relay-runs", body("b", { relay: { ...relay, pair: "x" } })),
+      post("runs", body("c", { relay })),
+      post("relay-runs", `${JSON.stringify(body("d", { relay })).slice(0, -1)},,`),
+      post("relay-runs", `"${TICKET}`),
+    ]);
+    expect(answers.map((answer) => answer.statusCode)).toEqual([200, 400, 400, 400, 400]);
+    expect(answers[0]!.json()).toMatchObject({ state: "FAILED", error: { code: "WORKER_ERROR" } });
+    expect(log).toContain("/internal/v2/relay-runs");
+    expect(log + answers.map((answer) => answer.body).join()).not.toContain("5555555");
+  });
+});
+
+describe("places", () => {
+  it("own-key runs have their own number of them, and neither kind waits for the other", async () => {
+    const ours = held();
+    const own = held();
+    const { app, post } = server({ execute: ours.execute, executeRelay: own.execute, maxRelayRuns: 2 });
+    const running = [...["a", "b"].map((id) => post("relay-runs", body(id, { relay }))), ...["c", "d", "e", "f"].map((id) => post("runs", body(id)))];
+    await vi.waitFor(() => expect([own.started.length, ours.started.length]).toEqual([2, 4]));
+    for (const [url, payload] of [["relay-runs", body("g", { relay })], ["runs", body("h")]] as const) {
+      const full = await post(url, payload);
+      expect([full.statusCode, full.json().error.code]).toEqual([429, "AT_CAPACITY"]);
+    }
+    own.release();
+    await Promise.all(running.slice(0, 2));
+    expect((await post("relay-runs", body("i", { relay }))).statusCode).toBe(200); // free again
+    expect((await post("runs", body("j"))).statusCode).toBe(429); // those of the others are still taken
+    ours.release();
+    await Promise.all(running);
+    expect((await app.inject({ url: "/readyz" })).json().active_runs).toBe(0);
+  });
+});
+
+const thread = (code: string) => new URL(`data:text/javascript,${encodeURIComponent(`import { parentPort, workerData } from "node:worker_threads"; ${code}`)}`);
+const request = { ...body("t"), relay } as unknown as GoalRequest;
+
+describe("the thread of an own-key run", () => {
+  it("has no key and no token of ours, and a limit of memory", async () => {
+    vi.stubEnv("MINIMAX_API_KEY", OUR_KEY);
+    vi.stubEnv("AGENT_WORKER_TOKEN", TOKEN);
+    const code = "import { resourceLimits } from 'node:worker_threads'; parentPort.postMessage({ outcome: { env: Object.keys(process.env), mb: resourceLimits.maxOldGenerationSizeMb } })";
+    const { env, mb } = (await executeRelayGoal(request, undefined, thread(code))) as unknown as { env: string[]; mb: number };
+    expect(env.filter((name) => name !== "TMPDIR")).toEqual(["RELAY_URL"]);
+    expect(mb).toBe(512);
+  });
+
+  it("is ended when it says nothing for a minute, and the worker works on meanwhile", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const run = executeRelayGoal(request, undefined, thread("for (;;) {}"));
+    await vi.advanceTimersByTimeAsync(59_900);
+    expect(await Promise.race([run, "still running"])).toBe("still running");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await run).toMatchObject({ state: "FAILED", error: { code: "OWN_KEY_BAD_ANSWER" } });
+  });
+
+  it("is ended when it takes too much memory, and the worker lives on", async () => {
+    const outcome = await executeRelayGoal(request, undefined, thread("const all = []; for (;;) all.push(new Array(1e5).fill(1.5));"));
+    expect(outcome).toMatchObject({ state: "FAILED", error: { code: "OWN_KEY_BAD_ANSWER" } });
+  });
+
+  it.each(["throw new Error(workerData.relay.ticket)", "process.exit(0)", "import('./nothing.mjs')"])("a fault in it fails the run without the text of the fault: %s", async (code) => {
+    const outcome = await executeRelayGoal(request, undefined, thread(code));
+    expect(outcome).toEqual({ state: "FAILED", error: { code: "RUNTIME_ERROR", message: "the goal failed inside the worker" } });
+  });
+
+  it("is told to stop, and is ended when it does not hear that", async () => {
+    const stop = new AbortController();
+    const polite = executeRelayGoal(request, stop.signal, thread("parentPort.on('message', () => parentPort.postMessage({ outcome: { state: 'CANCELLED', said: 1 } }))"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const deaf = executeRelayGoal(request, stop.signal, thread("for (;;) {}"));
+    stop.abort();
+    expect(await polite).toMatchObject({ state: "CANCELLED", said: 1 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await deaf).toEqual({ state: "CANCELLED", error: { code: "CANCELLED", message: "cancelled" } });
+  });
+
+  it("is ended a minute after its time is up, also when it says that it is alive", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let outcome: GoalOutcome | undefined;
+    void executeRelayGoal(request, undefined, thread("setInterval(() => parentPort.postMessage({ alive: true }), 1)")).then((it) => (outcome = it));
+    const minutes = async (count: number) => {
+      for (let i = 0; i < count * 6; i += 1) {
+        await new Promise<void>((ready) => { const real = setInterval(() => (clearInterval(real), ready()), 20); }); // so that it is heard
+        await vi.advanceTimersByTimeAsync(10_000);
+      }
+    };
+    await minutes(12.5);
+    expect(outcome).toBeUndefined();
+    await minutes(0.5);
+    expect(outcome).toEqual({ state: "FAILED", error: { code: "TIMEOUT", message: "timeout" } });
+  }, 60_000);
+});
+
+it("a fault after the answer was accepted is not quoted either", async () => {
+  const two = await twoServers();
+  const goal = {
+    defaults: {},
+    parseInput: () => ({}),
+    prepare: () => ({ ...runtimeGoal(), skillName: "book-understanding", finalize: () => { throw new Error("WORDS"); } }),
+  };
+  const outcome = await executeDefinition(goal as never, { ...request, input: {} });
+  await two.end();
+  expect(outcome).toMatchObject({ state: "FAILED", error: { code: "RUNTIME_ERROR", message: "the goal failed inside the worker" } });
+});
+
+describe("a real goal through the relay", () => {
+  const REPLAY = path.resolve(import.meta.dirname, "../../../scripts/fixtures/replays/happy-prince-two-tales");
+  const saved = (file: string) => JSON.parse(readFileSync(path.join(REPLAY, file), "utf8"));
+  const understanding = saved("understanding.json");
+  const units: { id: string; section_id: string }[] = saved("units.json");
+  const book = {
+    title: understanding.title,
+    author: understanding.author ?? "",
+    page_count: 26,
+    sections: understanding.sections.map((section: { id: string; title: string }) => ({ ...section, unit_ids: units.filter((unit) => unit.section_id === section.id).map((unit) => unit.id), page_start: 1, page_end: 26 })),
+    units,
+  };
+  const goal = { run_id: "real", goal_type: "BOOK_UNDERSTANDING", thinking: "low", model: FLASH, input: { book } };
+
+  let two: Awaited<ReturnType<typeof twoServers>>;
+  beforeEach(async () => void (two = await twoServers()));
+  afterEach(() => two.end());
+
+  it("is drawn in its thread, with the outcome that one on our key has", async () => {
+    const answer = () => ({ text: answerOf([{ thinking: "hm" }, { tool: "submit_understanding", args: JSON.stringify({ candidate_json: JSON.stringify(understanding) }) }]) });
+    two.answers.minimax = answer;
+    two.answers.relay = answer;
+    const { app, post } = server();
+    const [ours, own] = await Promise.all([post("runs", goal), post("relay-runs", { ...goal, run_id: "real-own", relay })]);
+    const same = ({ trace, ...outcome }: any) => ({ ...outcome, run_id: "", started_at: "", finished_at: "", trace: { ...trace, run_id: "", session_id: "", latency_ms: 0, tool_calls: trace.tool_calls.map((call: object) => ({ ...call, ms: 0 })) } });
+    expect(ours.json().state).toBe("SUCCEEDED");
+    expect(same(own.json())).toEqual(same(ours.json()));
+    expect(own.body).not.toContain("relay-v1");
+
+    expect(two.relay.map((got) => got.headers["x-api-key"])).toEqual([TICKET]);
+    expect(two.minimax.map((got) => got.headers["x-api-key"])).toEqual([OUR_KEY]);
+    expect(two.relay[0]!.text).toBe(two.minimax[0]!.text);
+    // What the thread asked for stands in the worker's list too.
+    expect((await app.inject({ url: "/internal/v2/egress", headers: { authorization: `Bearer ${TOKEN}` } })).json().hosts).toEqual(egressSnapshot());
+    expect(egressSnapshot()).toMatchObject({ [`127.0.0.1:${two.relayPort}/internal/relay/v1/messages`]: 1 });
+  }, 60_000);
+
+  it("is stopped at the address for every run, and hangs up at once", async () => {
+    two.answers.relay = () => ({ text: (async function* () { for (;;) { yield ": waiting\n\n"; await new Promise((ready) => setTimeout(ready, 50)); } })() });
+    const { post } = server();
+    const run = post("relay-runs", { ...goal, relay });
+    await vi.waitFor(() => expect(two.relay).toHaveLength(1), 30_000);
+    expect((await post("runs/real/cancel", {})).json()).toMatchObject({ run_id: "real", state: "CANCELLED", trace: { stop_reason: "cancelled" } });
+    await vi.waitFor(() => expect(two.relay[0]!.closed).toBe(true));
+    expect((await run).json().state).toBe("CANCELLED");
+  }, 60_000);
+
+  it("asks nothing when it is stopped before its thread is ready", async () => {
+    const { post } = server();
+    const run = post("relay-runs", { ...goal, relay });
+    await new Promise((ready) => setTimeout(ready, 50));
+    expect((await post("runs/real/cancel", {})).json().state).toBe("CANCELLED");
+    expect((await run).json().state).toBe("CANCELLED");
+    expect(two.relay).toHaveLength(0);
+  }, 60_000);
+
+  it("fails with a code of the list and no word of the provider", async () => {
+    two.answers.relay = () => relayError(401, "authentication_error", "WORDS of a stranger");
+    const failed = await server().post("relay-runs", { ...goal, relay });
+    expect(failed.json()).toMatchObject({
+      state: "FAILED",
+      error: { code: "OWN_KEY_WRONG", message: "authentication_error: the provider does not accept the key", provider_type: "authentication_error", http_status: 401 },
+      trace: { stop_reason: "provider_error" },
+    });
+    expect(failed.body).not.toMatch(/WORDS|relay-v1/);
+  }, 60_000);
+});

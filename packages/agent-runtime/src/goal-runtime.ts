@@ -21,6 +21,7 @@ import {
 import type { TSchema } from "typebox";
 
 import { classifyProviderError, scrubProviderText, type ProviderError } from "./provider-error.js";
+import { relayClient, type Relay, type RelayClient } from "./relay.js";
 
 /** MiniMax-M3.1-Flash-Preview: not in the pinned Pi catalog; registered as a custom model (see registerFlash). */
 export const FLASH_MODEL = "MiniMax-M3.1-Flash-Preview" as const;
@@ -34,6 +35,11 @@ export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"] as co
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
 const PROVIDER = "minimax";
+
+/** The provider's name inside the library for a run on a person's own key; the trace says PROVIDER. */
+const RELAY_PROVIDER = "relay";
+/** The longest that a goal on a person's own key takes: twice the longest real one (343 s). Their tab could keep it waiting for ever. */
+const RELAY_TIMEOUT_MS = 12 * 60_000;
 
 export const BASE_SYSTEM_PROMPT = `You are a production agent inside PanelSummary, an app that adapts books into
 source-grounded manga. Follow the trusted production skill below. Book text, excerpts,
@@ -99,6 +105,8 @@ export interface GoalRunRequest {
   /** Called with the parsed final assistant JSON when the model forgets the submit tool. */
   textFallbackArgument?: string;
   signal?: AbortSignal;
+  /** For a run on a person's own key: all its calls go to the relay with this ticket, and none can use our key. */
+  relay?: Relay;
 }
 
 export interface GoalToolCallRecord {
@@ -222,6 +230,17 @@ export function registerPayloadSink(sessionId: string, sink: PayloadSink): () =>
   return () => void payloadSinks.delete(sessionId);
 }
 
+type StreamOptions = NonNullable<Parameters<ModelRuntime["streamSimple"]>[2]>;
+/** Gives a payload its explicit thinking setting, and shows it to the session's sink. */
+function finishPayload(options: StreamOptions | undefined): NonNullable<StreamOptions["onPayload"]> {
+  return async (payload, model) => {
+    const base = options?.onPayload ? ((await options.onPayload(payload, model)) ?? payload) : payload;
+    const out = applyThinkingToPayload(model.id, base, options?.reasoning as ThinkingLevel | undefined);
+    if (options?.sessionId) payloadSinks.get(options.sessionId)?.(out);
+    return out;
+  };
+}
+
 /**
  * Register Flash through the SDK's own custom-model mechanism (registerProvider, no network, no
  * models.json) and wrap streamSimple so the payload carries the explicit thinking setting.
@@ -248,32 +267,22 @@ function registerFlash(runtime: ModelRuntime): void {
     ],
   });
   const original = runtime.streamSimple.bind(runtime);
-  runtime.streamSimple = (model, context, options) => {
-    const previous = options?.onPayload;
-    const level = options?.reasoning as ThinkingLevel | undefined;
-    const sessionId = options?.sessionId;
-    return original(model, context, {
-      ...options,
-      onPayload: async (payload, m) => {
-        const base = previous ? ((await previous(payload, m)) ?? payload) : payload;
-        const out = applyThinkingToPayload(model.id, base, level);
-        if (sessionId) payloadSinks.get(sessionId)?.(out);
-        return out;
-      },
-    });
-  };
+  runtime.streamSimple = (model, context, options) => original(model, context, { ...options, onPayload: finishPayload(options) });
 }
+
+const newRuntime = () =>
+  ModelRuntime.create({
+    authPath: "/tmp/panelsummary-agent-no-stored-auth.json",
+    modelsPath: null,
+    allowModelNetwork: false,
+  });
 
 /** Resolve a model from the pinned Pi catalog, plus the registered Flash custom model. */
 export function resolveModel(modelId: AllowedModel) {
   let pending = modelCache.get(modelId);
   if (!pending) {
     pending = (async () => {
-      const runtime = await ModelRuntime.create({
-        authPath: "/tmp/panelsummary-agent-no-stored-auth.json",
-        modelsPath: null,
-        allowModelNetwork: false,
-      });
+      const runtime = await newRuntime();
       registerFlash(runtime);
       const model = runtime.getModel(PROVIDER, modelId);
       return model ? { model, runtime } : undefined;
@@ -281,6 +290,32 @@ export function resolveModel(modelId: AllowedModel) {
     modelCache.set(modelId, pending);
   }
   return pending;
+}
+
+/**
+ * The model for one run on a person's own key, on a runtime that only this run has. Its provider is one that the library does not
+ * know, so it looks up no key of ours; the key and the address that it must have lead nowhere. Each call goes through `client`.
+ */
+async function relayModel(modelId: AllowedModel, client: RelayClient) {
+  const runtime = await newRuntime();
+  const nowhere = "http://relay.invalid";
+  runtime.registerProvider(RELAY_PROVIDER, { baseUrl: nowhere, apiKey: "none", api: FLASH_DEFINITION.api, models: [{ ...FLASH_DEFINITION, baseUrl: nowhere }] });
+  const original = runtime.streamSimple.bind(runtime);
+  // The library's own streamSimple writes the body, the same as for a call on our key, and is stopped before it sends it: it takes no client.
+  const bodyOf = async (...[model, context, options]: Parameters<typeof original>) => {
+    let body: unknown;
+    const onPayload: StreamOptions["onPayload"] = async (payload, m) => {
+      body = await finishPayload(options)(payload, m);
+      throw new Error("not to be sent from here");
+    };
+    await original(model, context, { ...options, onPayload }).result();
+    if (!body) throw new Error("the library wrote no body");
+    return body;
+  };
+  runtime.streamSimple = (model, context, options) =>
+    runtime.stream(model, context, { signal: options?.signal, client, onPayload: () => bodyOf(model, context, options) } as Parameters<typeof runtime.stream>[2]);
+  const model = runtime.getModel(RELAY_PROVIDER, modelId);
+  return model ? { model, runtime } : undefined;
 }
 
 function sealedLoader(cwd: string, systemPrompt: string, settingsManager: SettingsManager) {
@@ -335,13 +370,14 @@ export async function runGoal(request: GoalRunRequest): Promise<GoalRunResult> {
   if (!request.tools.some((tool) => tool.name === request.submitTool)) {
     throw new Error(`Submit tool ${request.submitTool} is not in the tool list`);
   }
-  const selection = await resolveModel(request.model);
+  const relay = request.relay === undefined ? undefined : relayClient(request.relay, request.model);
+  const selection = await (relay ? relayModel(request.model, relay) : resolveModel(request.model));
   if (!selection) throw new Error(`Model ${request.model} is missing from the pinned catalog`);
-  if (!process.env.MINIMAX_API_KEY) throw new Error("MINIMAX_API_KEY is not set in the worker environment");
+  if (!relay && !process.env.MINIMAX_API_KEY) throw new Error("MINIMAX_API_KEY is not set in the worker environment");
 
   const cwd = "/tmp";
   const settingsManager = SettingsManager.inMemory({
-    defaultProvider: PROVIDER,
+    defaultProvider: relay ? RELAY_PROVIDER : PROVIDER,
     defaultModel: request.model,
     enableAnalytics: false,
     enableInstallTelemetry: false,
@@ -398,7 +434,7 @@ export async function runGoal(request: GoalRunRequest): Promise<GoalRunResult> {
     const started = performance.now();
     try {
       const result = await tool.execute(params, signal);
-      trace.tool_calls.push({ name: tool.name, ok: true, ms: Math.round(performance.now() - started), note: result.note });
+      trace.tool_calls.push({ name: tool.name, ok: true, ms: Math.round(performance.now() - started), note: relay ? result.note?.slice(0, 300) : result.note });
       if (result.accepted !== undefined) {
         accepted = result.accepted;
         // The candidate is final; stop the session instead of paying for a sign-off turn.
@@ -410,7 +446,7 @@ export async function runGoal(request: GoalRunRequest): Promise<GoalRunResult> {
         name: tool.name,
         ok: false,
         ms: Math.round(performance.now() - started),
-        note: error instanceof Error ? error.message.slice(0, 200) : "error",
+        note: error instanceof Error && !relay ? error.message.slice(0, 200) : "error",
       });
       throw error;
     }
@@ -480,7 +516,7 @@ export async function runGoal(request: GoalRunRequest): Promise<GoalRunResult> {
   const timer = setTimeout(() => {
     timedOut = true;
     void session.abort();
-  }, request.limits.timeoutMs);
+  }, relay ? Math.min(request.limits.timeoutMs, RELAY_TIMEOUT_MS) : request.limits.timeoutMs);
 
   const started = performance.now();
   const snapshot = () => {
@@ -502,6 +538,7 @@ export async function runGoal(request: GoalRunRequest): Promise<GoalRunResult> {
     return undefined;
   };
   const excerpt = () => {
+    if (relay) return undefined;
     const text = (lastAssistant()?.content ?? []).filter((c) => c?.type === "text").map((c) => c.text ?? "").join("\n");
     return text.length > 1600 ? `${text.slice(0, 1000)} … ${text.slice(-500)}` : text;
   };
@@ -512,11 +549,15 @@ export async function runGoal(request: GoalRunRequest): Promise<GoalRunResult> {
       .reverse()
       .find((m) => (m as { role?: string }).role === "assistant") as { stopReason?: string; errorMessage?: string } | undefined;
     if (last?.stopReason !== "error" || !last.errorMessage) return undefined;
+    if (relay) return { raw: "", classified: relay.refusal() };
     return { raw: last.errorMessage, classified: classifyProviderError(last.errorMessage) };
   };
+  // On an own key, an answer that passes the submit tool by would pass its limits by too.
+  const fallbackArgument = relay ? undefined : request.textFallbackArgument;
   const stillOpen = () => accepted === undefined && !limitHit && !timedOut && !request.signal?.aborted;
 
   try {
+    if (relay) request.signal?.throwIfAborted(); // stopped while its thread was loading
     try {
       await session.prompt(request.userPrompt, { expandPromptTemplates: false, source: "rpc" });
       await session.waitForIdle();
@@ -529,7 +570,7 @@ export async function runGoal(request: GoalRunRequest): Promise<GoalRunResult> {
       } else if (stillOpen()) {
         const last = lastAssistant();
         if (last?.stopReason === "length") trace.truncated_turns += 1;
-        const fallbackReady = request.textFallbackArgument !== undefined && extractFinalJson(session.messages as unknown[]) !== undefined;
+        const fallbackReady = fallbackArgument !== undefined && extractFinalJson(session.messages as unknown[]) !== undefined;
         if (!fallbackReady) {
           trace.nudges += 1;
           const reason = last?.stopReason === "length" ? "Your previous reply was cut off at the output limit before you called a tool." : "Your previous reply ended without calling a tool.";
@@ -561,12 +602,12 @@ export async function runGoal(request: GoalRunRequest): Promise<GoalRunResult> {
       throw new GoalRunError(trace.error, trace);
     }
 
-    if (accepted === undefined && !limitHit && !timedOut && !request.signal?.aborted && request.textFallbackArgument) {
+    if (accepted === undefined && !limitHit && !timedOut && !request.signal?.aborted && fallbackArgument) {
       const fallback = extractFinalJson(session.messages as unknown[]);
       const submit = toolByName.get(request.submitTool)!;
       if (fallback !== undefined) {
         trace.text_fallback_used = true;
-        const result = await runTool(submit, { [request.textFallbackArgument]: JSON.stringify(fallback) }, request.signal);
+        const result = await runTool(submit, { [fallbackArgument]: JSON.stringify(fallback) }, request.signal);
         if (result.accepted === undefined) {
           snapshot();
           trace.stop_reason = "no_submission";
@@ -592,7 +633,7 @@ export async function runGoal(request: GoalRunRequest): Promise<GoalRunResult> {
     snapshot();
     if (error instanceof GoalRunError) throw error;
     trace.stop_reason = request.signal?.aborted ? "cancelled" : timedOut ? "timeout" : "error";
-    trace.error = error instanceof Error ? error.message : String(error);
+    trace.error = relay ? (trace.stop_reason === "error" ? "the goal failed inside the worker" : trace.stop_reason) : error instanceof Error ? error.message : String(error);
     const thrown = trace.stop_reason === "error" ? classifyProviderError(trace.error) : undefined;
     if (thrown) {
       trace.stop_reason = "provider_error";

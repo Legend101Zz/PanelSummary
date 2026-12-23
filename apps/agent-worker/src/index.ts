@@ -1,3 +1,5 @@
+import { relayAddress } from "@panelsummary/agent-runtime";
+
 import { installEgressRecorder } from "./egress.js";
 import { buildServer } from "./server.js";
 
@@ -14,10 +16,12 @@ function positiveInteger(name: string, fallback: number): number {
 const token = process.env.AGENT_WORKER_TOKEN ?? "";
 if (token.length < 32) throw new Error("AGENT_WORKER_TOKEN must be set (at least 32 characters)");
 if (!process.env.MINIMAX_API_KEY) console.warn("MINIMAX_API_KEY is not set; /readyz will report not ready");
+if (!relayAddress()) console.warn("RELAY_URL is not set to an address on this machine; runs on a person's own key are closed");
 
 const app = buildServer({
   token,
   maxConcurrentRuns: positiveInteger("AGENT_MAX_CONCURRENCY", 4),
+  maxRelayRuns: positiveInteger("RELAY_MAX_CONCURRENCY", 4),
   logger: true,
 });
 

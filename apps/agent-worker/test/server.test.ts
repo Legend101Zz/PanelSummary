@@ -34,7 +34,7 @@ async function until(check: () => boolean, ms = 2000) {
 
 const apps: ReturnType<typeof buildServer>[] = [];
 function server(execute: Execute, maxConcurrentRuns = 4) {
-  const app = buildServer({ token: TOKEN, maxConcurrentRuns, execute, retainMs: 60_000 });
+  const app = buildServer({ token: TOKEN, maxConcurrentRuns, maxRelayRuns: 1, execute, retainMs: 60_000 });
   apps.push(app);
   return app;
 }
