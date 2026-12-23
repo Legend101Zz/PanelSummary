@@ -166,10 +166,27 @@ async function* frames(body: ReadableStream<Uint8Array>): AsyncGenerator<[event:
   if (parse(last[1])) yield last; // whole but for its blank line: it counts. Half a frame does not.
 }
 
+/** So many rounds of escapes are undone. Our side undoes two (see passOn), and no saved answer needs more than one. */
+const ROUNDS = 4;
+/** Of many backslashes only the last belongs to an escape. The look leaves out the others. */
+const ESCAPE = /\\u([\da-f]{4})|%(?:25)*([\da-f]{2})/gi;
+/**
+ * A text with its JSON and percent escapes undone, again and again until none is left: the signs of an escape can be escapes themselves, of
+ * either form. Null when even the last round finds some: nobody has seen then what the text says.
+ */
+function undone(text: string): string | null {
+  for (let round = 1; text.search(ESCAPE) >= 0; round++) {
+    if (round === ROUNDS) return null;
+    text = text.replace(ESCAPE, (_, json, percent) => String.fromCharCode(parseInt(json ?? percent, 16)));
+  }
+  return text;
+}
+
 /**
  * Says whether a text holds the key, or enough of it: its last 8 characters, or one of the pieces of 16 that the key falls into, counted
- * from its end. Each is looked for as it is, in base64 and base64url at the three offsets, and in hex, after JSON and percent escapes are undone,
- * and a second time without all signs that no key has inside it: spaces, line ends, quotes. ("=" is one of them: it stands only at a key's end.)
+ * from its end. Each is looked for as it is, in base64 and base64url at the three offsets, and in hex, after all escapes are undone, and a
+ * second time without all signs that no key has inside it: spaces, line ends, quotes. ("=" is one of them: it stands only at a key's end.)
+ * A text that is still escaped after the last round counts as one that holds the key.
  *
  * The pieces lie at fixed places and count only as a whole, on purpose. A server that can make the model say what it likes sees which
  * answers are stopped. If any 8 characters in a row counted, it could go from the public start of a key to its end, one letter at a time.
@@ -192,24 +209,30 @@ function lookout(key: string): (text: string) => boolean {
       plain.push(base64, base64.replaceAll("+", "-").replaceAll("/", "_"));
     }
   }
-  const letter = (_: string, code: string) => String.fromCharCode(parseInt(code, 16));
+  let clean: string | undefined;
   return (text) => {
-    // A run of backslashes becomes one first: a search for \\+u would read a long run again from each of its signs, and the page would stand still.
-    const read = text.replace(/\\+/g, "\\").replace(/\\u([\da-f]{4})/gi, letter).replace(/%(?:25)*([\da-f]{2})/gi, letter);
+    if (text === clean) return false; // most frames have one text, and then all their runs are the same
+    const read = undone(text);
     // In the second one \n, \b and the like go as a whole: they are signs that were written as JSON once too often.
-    const both = [read.replace(/\\/g, ""), read.replace(/\\[bfnrt]?|[^\\\w.~+/-]+/g, "")];
+    const found =
+      read === null ||
+      [read.replace(/\\/g, ""), read.replace(/\\[bfnrt]?|[^\\\w.~+/-]+/g, "")].some((bare) => {
+        const lower = bare.toLowerCase();
+        return plain.some((p) => bare.includes(p)) || hex.some((h) => lower.includes(h));
+      });
     forget();
-    return both.some((bare) => {
-      const lower = bare.toLowerCase();
-      return plain.some((p) => bare.includes(p)) || hex.some((h) => lower.includes(h));
-    });
+    if (!found) clean = text;
+    return found;
   };
 }
 
 /** The types that a frame names. They stand between two pieces of an answer's text and are not part of it. */
 const TYPES = new Set([...EVENTS, "text_delta", "input_json_delta", "thinking_delta", "signature_delta", "text", "thinking", "tool_use"]);
-/** How much of a run is kept: more than a piece of the key has in any form above, also with the backslashes of three JSON texts inside each other. */
-const RUN = 200;
+/**
+ * How many signs of a run are kept. The longest form of a letter that our side undoes (see passOn) has 36: \u0061, with each of these 6 signs
+ * as an escape of 6 signs itself. The last 8 letters of the key take 288 of them then, and a piece of 16 takes 576.
+ */
+const RUN = 600;
 /** More runs than any real answer has. The number is bounded so that a stream can't fill this tab's memory. */
 const MAX_RUNS = 1000;
 /**
@@ -226,6 +249,11 @@ const PING = 'event: ping\ndata: {"type":"ping"}\n\n';
  * all the texts before it, those in the same field of the same block, and those in the same position of their frame. A text of a delta also
  * goes behind those of the same type in the same block. That is what our worker puts together (packages/agent-runtime/src/relay.ts), and it
  * drops the rest: nothing that it drops may stand between two pieces here. Who changes one of the two must look at the other.
+ *
+ * What stands in a tool's arguments is read as JSON twice behind the worker: by the library that runs the agent, and its candidate_json once
+ * more by parseCandidate in apps/agent-worker/src/goals/common.ts. Each reading undoes one round of escapes. Here all are undone (`undone`), and
+ * percent escapes too, which our side leaves as they are. Who adds a third reading there, or one that undoes another form, must look here:
+ * at ROUNDS, and at RUN, which holds two rounds.
  *
  * The key is looked for in each of these runs, and in the frame as a whole. This is against a provider that repeats the key carelessly. One
  * that sets out to hide it can still do it: with a "-" after every letter, for example. Not found either: any letters or digits between the
