@@ -19,7 +19,7 @@ export function SomeoneElseNotice({ placement = "content" }: { placement?: Notic
       {someoneElse ? (
         <div className={styles.box}>
           <Notice tone="needs" title={SOMEONE_ELSE.title} className={styles.notice}>
-            <Button variant="secondary" size="sm" onClick={() => window.location.reload()}>
+            <Button variant="secondary" size="sm" className={styles.again} onClick={() => window.location.reload()}>
               {SOMEONE_ELSE.press}
             </Button>
           </Notice>
