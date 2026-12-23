@@ -14,8 +14,9 @@ since step 1. When a step fails, the steps before it are undone, last first. Onl
 anything: the money is kept by edition, so a press that lost the claim would close the hold of the one that won.
 
 An open edition belongs to the job id that it names. When it has no job and was not written for a minute, its start is
-taken for dead: Resume may take it over, and Stop may close it. Whoever does so claims it first, and only then touches
-its money. A start that wakes up after that finds the edition no longer its own, and makes no job.
+taken for dead: Resume may take it over, and Stop may close it. Whoever does so claims the edition first, then takes the
+job id that it named, with a job that has already ended (``no_later_job``), and only then touches its money. A start that
+wakes up after that can make no job, wherever it hung.
 """
 
 from __future__ import annotations
@@ -58,7 +59,7 @@ from app.free_pages import (
     utc_day,
 )
 from app.jobs.generate import put_back_drawing_pages
-from app.preflight import estimate, high_cost
+from app.preflight import _budget, high_cost
 from app.scope import ScopeError, resolve_scope, scope_of
 from app.writes import RowGone
 
@@ -134,8 +135,9 @@ async def running(book_id: str) -> Optional[Started]:
 
 
 def _cost_of_all(words: int, sections: int, left: int) -> float:
-    """The reading, and as many pages as such a text gets, or as are left."""
-    return high_cost(words, min(left, estimate(words, sections)["estimated_manga_pages"]["high"]))
+    """The reading, and the most pages that the plan of such a text may have, or as many as are left."""
+    _, most = _budget(words, sections)
+    return high_cost(words, min(left, most))
 
 
 async def _cost_of_the_rest(edition: Edition, book: LibraryBook, left: int) -> float:
@@ -156,8 +158,8 @@ async def _cost_of_the_rest(edition: Edition, book: LibraryBook, left: int) -> f
 # --- the door ---
 
 
-async def _is_there(book: LibraryBook) -> bool:
-    return bool(await LibraryBook.get_motor_collection().count_documents({"_id": book.id}, limit=1))
+async def _is_there(book_id: Any) -> bool:
+    return bool(await LibraryBook.get_motor_collection().count_documents({"_id": ObjectId(book_id)}, limit=1))
 
 
 async def _check_person(book: LibraryBook, user: User, lane: str) -> None:
@@ -179,9 +181,13 @@ class _Start:
         self.now = utcnow()
         self.was: Optional[dict[str, Any]] = None  # the fields of an old edition before the claim; None for a new one
         self.put_back: Optional[Callable[[], Awaitable]] = None
+        self.alone = False  # no earlier start of the edition can make a job any more
         self.used_a_start = False
         self.went_on = False
-        self.held = False
+
+    @property
+    def _was_at_work(self) -> bool:
+        return self.was is not None and self.was["status"] in ACTIVE_EDITION_STATUSES
 
     @property
     def _ours(self) -> dict:
@@ -206,11 +212,21 @@ class _Start:
         self.was = {key: getattr(seen, key) for key in taken}
         return (await Edition.get_motor_collection().update_one(as_seen, {"$set": taken})).matched_count == 1
 
-    async def carry_out(self, message: str, cost: Callable[[], Awaitable[float]], before: Optional[Callable] = None) -> Started:
+    async def carry_out(
+        self,
+        message: str,
+        cost: Callable[[], Awaitable[float]],
+        before: Optional[Callable[[], Awaitable]] = None,
+        put_back: Optional[Callable[[], Awaitable]] = None,
+    ) -> Started:
         """The steps after the claim."""
         try:
+            if self._was_at_work:
+                await self._replace_the_old_start()
+            self.alone = True
             if before is not None:
-                self.put_back = await before()
+                self.put_back = put_back  # first: when the answer gets lost, the write may be there
+                await before()
             if self.lane == "free":
                 await self._claim_person()
                 await self._claim_money(await cost())
@@ -218,10 +234,23 @@ class _Start:
             await self._make_job(message)
             return await self._confirm()
         except Exception as error:
-            await self._undo(gone=isinstance(error, RowGone))
-            if isinstance(error, _TakenOver):
-                return await _as_it_is(self.edition)
-            raise
+            await self._undo(gone=isinstance(error, RowGone), stopped=isinstance(error, Stopped))
+            if not isinstance(error, _TakenOver):
+                raise
+            now = await _as_it_is(self.edition)
+            if now.edition.status == "cancelled" and not (now.job and now.job.attempts):
+                raise Stopped() from None  # nor did the one that took over come to a run
+            return now
+
+    async def _replace_the_old_start(self) -> None:
+        """The edition was taken over from a start that made no job in a minute. From here on it can make none. If it
+        woke up at this very moment and a runner has its job, that is the run: the edition goes back to it."""
+        if await no_later_job(self.edition):
+            return
+        # Whatever the runner has made of the status by now, only the job that the edition names is put right.
+        mine = {"_id": self.edition.id, "job_id": str(self.job_id)}
+        await Edition.get_motor_collection().update_one(mine, {"$set": {"job_id": self.was["job_id"]}})
+        raise _TakenOver()
 
     async def _claim_person(self) -> None:
         if self.was is not None:
@@ -242,19 +271,21 @@ class _Start:
         self.used_a_start = True
 
     async def _claim_money(self, usd: float) -> None:
-        self.held = True  # first: when the answer gets lost, the hold may be there
         if not await hold(str(self.edition.id), usd, self.now):
             raise refusal("FREE_DAY_BUDGET", self.now)
 
     async def _still_ours(self) -> None:
         """This start still has the edition, and has it for another minute."""
         editions = Edition.get_motor_collection()
-        if (await editions.update_one(self._ours, {"$set": {"updated_at": utcnow()}})).matched_count:
-            return
-        row = await editions.find_one({"_id": self.edition.id}, {"job_id": 1})
+        if not (await editions.update_one(self._ours, {"$set": {"updated_at": utcnow()}})).matched_count:
+            raise await self._why_not()
+
+    async def _why_not(self) -> Exception:
+        """What became of the edition that this start had claimed."""
+        row = await Edition.get_motor_collection().find_one({"_id": self.edition.id}, {"job_id": 1})
         if row is None or row["job_id"] is None:  # deleted, or cut loose from its person
-            raise RowGone()
-        raise Stopped() if row["job_id"] == str(self.job_id) else _TakenOver()
+            return RowGone()
+        return Stopped() if row["job_id"] == str(self.job_id) else _TakenOver()
 
     async def _make_job(self, message: str) -> None:
         job = GenerationJob(
@@ -269,41 +300,53 @@ class _Start:
         try:
             await job.insert()
         except DuplicateKeyError as error:
-            if "_id" in (error.details or {}).get("keyPattern", {}):  # Stop has taken the id: ``no_later_job``
-                raise Stopped() from None
+            if "_id" in (error.details or {}).get("keyPattern", {}):  # the id was taken: ``no_later_job``
+                raise await self._why_not() from None
             raise refusal("ONE_RUN", self.now) from None
 
     async def _confirm(self) -> Started:
         """The job is there. If the book is still there too, a deletion that comes now finds the job and the edition."""
         edition = await Edition.find_one(Edition.id == self.edition.id)
         job = await GenerationJob.find_one(GenerationJob.id == self.job_id)
-        if edition is None or edition.job_id is None or job is None or not await _is_there(self.book):
+        if edition is None or edition.job_id is None or job is None or not await _is_there(self.book.id):
             raise RowGone()
         if edition.job_id != str(self.job_id):
             raise _TakenOver()
-        if edition.status == "cancelled" and not job.attempts:  # stopped before a runner had it
+        if job.status == "cancelled" and not job.attempts:  # ended before a runner had it
             raise Stopped()
         return Started(edition, job, already_running=False)
 
-    async def _undo(self, *, gone: bool) -> None:
+    async def _undo(self, *, gone: bool, stopped: bool) -> None:
         jobs, editions = GenerationJob.get_motor_collection(), Edition.get_motor_collection()
         await jobs.delete_one({"_id": self.job_id} if gone else {"_id": self.job_id, "attempts": 0})
         if not gone and await jobs.count_documents({"_id": self.job_id}, limit=1):
             return  # a runner has it: this is a run now, and its end settles it
+        # Just written, the edition is not old, so nobody takes it over while its money is given back.
+        await editions.update_one(self._ours, {"$set": {"updated_at": utcnow()}})
         row = await editions.find_one({"_id": self.edition.id}, {"job_id": 1, "status": 1})
         taken_over = row is not None and row["job_id"] not in (None, str(self.job_id))
         if self.put_back is not None and not taken_over:
             await self.put_back()
-        if self.held and not (taken_over and row["status"] in ACTIVE_EDITION_STATUSES):  # else the money is the other's
+        # Also when this start did not come to the money, or never heard that it was set aside: what is open now was left by
+        # a start before it, and nobody else would close it. When another one has the edition at work, the money is theirs.
+        if self.alone and not (taken_over and row["status"] in ACTIVE_EDITION_STATUSES):
             await settle(str(self.edition.id))
         if self.used_a_start and not taken_over:  # else a run came of it
             await give_start_back(self.user, utc_day(self.now))
         if self.went_on:  # whoever took it over was counted too
             await give_again_back(self.user, utc_day(self.now))
-        if self.was is None:
-            await editions.delete_one(self._ours)
-        else:
+        if self._was_at_work and self.alone:
+            # The job id that it had is taken, so nothing is at work any more: it ends, as with a Stop.
+            if not taken_over:
+                await put_back_drawing_pages(str(self.edition.id))
+            ended = {**self.was, "status": "cancelled", "updated_at": utcnow()}
+            await editions.update_one(self._ours, {"$set": ended})
+        elif self.was is not None:
             await editions.update_one(self._ours, {"$set": self.was})
+        elif stopped:  # it was seen, and somebody asked something of it: it stays, as after any Stop
+            await editions.update_one(self._ours, {"$set": {"status": "cancelled", "updated_at": utcnow()}})
+        else:
+            await editions.delete_one(self._ours)
 
 
 async def start_new(book: LibraryBook, user: User, lane: str, edition: Edition, *, words: int, sections: int) -> Started:
@@ -328,16 +371,28 @@ async def start_new(book: LibraryBook, user: User, lane: str, edition: Edition, 
 
 
 async def start_again(
-    edition: Edition, book: LibraryBook, user: User, lane: str, message: str, *, before: Optional[Callable] = None
+    edition: Edition,
+    book: LibraryBook,
+    user: User,
+    lane: str,
+    message: str,
+    *,
+    before: Optional[Callable[[], Awaitable]] = None,
+    put_back: Optional[Callable[[], Awaitable]] = None,
 ) -> Started:
     """Go on with an edition: resume, approve, redraw. Its accepted artifacts and pages are used again.
 
-    ``before()`` runs once the edition is claimed and before the job exists; it answers how to undo what it did. When
-    the edition, or another one of the book, is at work, the answer is that one. Raises as ``start_new`` does; ``Stopped``
-    also when the edition is no longer as the caller read it."""
+    ``before()`` runs once the edition is claimed and before the job exists. ``put_back()`` undoes it when no run comes of
+    the start, also when ``before()`` broke off: it may not count on what ``before()`` wrote. When the edition, or another
+    one of the book, is at work, the answer is that one. Raises as ``start_new`` does; ``Stopped`` also when the edition is
+    no longer as the caller read it."""
     while True:
         if edition.status in ACTIVE_EDITION_STATUSES and not await _is_abandoned(edition):
-            return await _as_it_is(edition)
+            now = await _as_it_is(edition)
+            if now.edition.job_id == edition.job_id or now.edition.status in OPEN_EDITION_STATUSES:
+                return now
+            edition = now.edition  # the start that it was read in was refused and undone: this press asks for itself
+            continue
         await _check_person(book, user, lane)
         start = _Start(edition, book, user, lane)
         try:
@@ -348,12 +403,12 @@ async def start_again(
                 return other
             continue  # it ended meanwhile
         if claimed:
-            return await start.carry_out(message, lambda: _cost_of_the_rest(edition, book, pages_left(user)), before)
+            return await start.carry_out(message, lambda: _cost_of_the_rest(edition, book, pages_left(user)), before, put_back)
         now = await _as_it_is(edition)
         if (now.edition.status, now.edition.job_id) != (edition.status, edition.job_id):
             if now.edition.status in OPEN_EDITION_STATUSES:
                 return now
-            raise Stopped() if await _is_there(book) else RowGone()
+            raise Stopped() if await _is_there(book.id) else RowGone()
         edition = now.edition  # the press that was first was refused and put it back: this one asks for itself
 
 
@@ -362,7 +417,7 @@ async def start_again(
 
 async def stop_jobs(edition: Edition) -> bool:
     """Stop every job of the edition, the one that it names or not. One that waited is ended here. True when a runner has
-    one: that one is told, and ends the edition with it."""
+    one: that one is told, and ends the edition with it. In this order: a job may go from waiting to a runner in between."""
     jobs, of_it = GenerationJob.get_motor_collection(), {"kind": "generate", "edition_id": str(edition.id)}
     end = {"status": "cancelled", "cancel_requested": True, "finished_at": utcnow()}
     await jobs.update_many({**of_it, "status": "queued"}, {"$set": end})
@@ -376,38 +431,51 @@ async def has_no_job(edition: Edition) -> bool:
     return is_old(edition) or bool(await GenerationJob.get_motor_collection().count_documents(ended, limit=1))
 
 
+async def no_later_job(edition: Edition) -> bool:
+    """Take the job id that this edition named when it was read, so that the start it belongs to can make no job when it
+    wakes up. If that job is there already and waits, it is ended. False when a runner has it.
+
+    Only for whoever has just claimed the edition."""
+    jobs, named = GenerationJob.get_motor_collection(), _job_id(edition)
+    if named is None:
+        return True
+    ended = GenerationJob(
+        id=named,
+        kind="generate",
+        book_id=edition.book_id,
+        edition_id=str(edition.id),
+        status="cancelled",
+        stage="cancelled",
+        message="Cancelled",
+        cancel_requested=True,
+        lane=edition.lane,
+        started_by=edition.started_by,
+        finished_at=utcnow(),
+    )
+    try:
+        await ended.insert()
+    except DuplicateKeyError:
+        end = {"status": "cancelled", "cancel_requested": True, "finished_at": ended.finished_at}
+        await jobs.update_one({"_id": named, "status": "queued"}, {"$set": end})
+        return not await jobs.count_documents({"_id": named, "status": "running"}, limit=1)
+    # As for a new job: if the book is still there now, a deletion that comes later finds this row.
+    if not await _is_there(edition.book_id):
+        await jobs.delete_one({"_id": named})
+    return True
+
+
 async def close(edition: Edition) -> bool:
     """Cancel an edition at work that has no job. False when it is no longer as it was read: a later press has it, or it
-    has ended.
-
-    Its job id is taken by a job that has already ended, so that a start that wakes up later can make none."""
-    editions, jobs, named = Edition.get_motor_collection(), GenerationJob.get_motor_collection(), _job_id(edition)
+    has ended."""
+    editions = Edition.get_motor_collection()
     as_seen = {"_id": edition.id, "status": {"$in": list(ACTIVE_EDITION_STATUSES)}, "job_id": edition.job_id}
     # The claim: just written, the edition is not old, so nobody takes it over while its money is given back.
     if not (await editions.update_one(as_seen, {"$set": {"updated_at": utcnow()}})).matched_count:
         return False
-    if named is not None:
-        ended = GenerationJob(
-            id=named,
-            kind="generate",
-            book_id=edition.book_id,
-            edition_id=str(edition.id),
-            status="cancelled",
-            stage="cancelled",
-            message="Cancelled",
-            cancel_requested=True,
-            lane=edition.lane,
-            started_by=edition.started_by,
-            finished_at=utcnow(),
-        )
-        with contextlib.suppress(DuplicateKeyError):
-            await ended.insert()
+    await no_later_job(edition)
     if await stop_jobs(edition):
         return True  # the start came through at this very moment, and a runner has its job
     await settle(str(edition.id))
     await put_back_drawing_pages(str(edition.id))
-    if (await editions.update_one(as_seen, {"$set": {"status": "cancelled", "updated_at": utcnow()}})).matched_count:
-        return True
-    if not await editions.count_documents({"_id": edition.id, "job_id": edition.job_id}, limit=1):
-        await jobs.delete_one({"_id": named, "attempts": 0})  # its book was deleted, perhaps before the job was put there
-    return False
+    cancelled = {"status": "cancelled", "updated_at": utcnow()}
+    return (await editions.update_one(as_seen, {"$set": cancelled})).matched_count == 1

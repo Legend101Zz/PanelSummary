@@ -267,7 +267,7 @@ def test_a_start_that_races_a_book_deletion_leaves_nothing(monkeypatch, tmp_path
     [
         ("cancel", "deleted", 404, "Edition not found"),
         ("approve-plan", "deleted", 404, "Edition not found"),
-        ("cancel", "queued", 409, "The plan was approved at the same moment. Stop the edition again."),
+        ("cancel", "queued", 409, "It was started at the same moment. Press Stop again if you still want to stop it."),
         ("approve-plan", "queued", 409, "This edition is not waiting for a plan review"),
         ("cancel", "cancelled", 200, None),  # another press stopped it: that is what was asked
         ("approve-plan", "cancelled", 409, "This edition is not waiting for a plan review"),

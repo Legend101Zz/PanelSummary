@@ -933,7 +933,7 @@ def test_a_stop_between_the_approval_and_its_job_is_not_reported_as_done(monkeyp
             monkeypatch.setattr(starts._Start, "_make_job", stop_first)
             assert (await api.post(f"/editions/{edition.id}/approve-plan")).status_code == 200
             assert stops[0].status_code == 409
-            assert stops[0].json() == {"detail": "The plan was approved at the same moment. Stop the edition again."}
+            assert stops[0].json() == {"detail": "It was started at the same moment. Press Stop again if you still want to stop it."}
             assert (await api.post(f"/editions/{edition.id}/cancel")).status_code == 200  # again, as it says
         assert (await Edition.get(edition.id)).status == "cancelled"
         assert await GenerationJob.find(GenerationJob.status == "queued").count() == 0

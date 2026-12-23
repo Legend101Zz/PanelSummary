@@ -420,7 +420,7 @@ only when it says `data-paid="ready"`.
 **Not covered** (known, left as they are): the script's own short waits for an answer to be drawn use the real clock, so beside another heavy check (the
 run-set runs it with one) they take longer, not shorter; a 408 is not faked (the page treats it as no answer, as a proxy's); the run watch that the page starts
 when it finds an edition it cannot load (`lookForRun`, START_FOUND) is driven only through the cases above; a press made the instant a button appears is covered
-only by `book-check.mjs --guard`; Stop's own 409 (the plan was approved at the same moment, `editions.py` `cancel`) is not faked.
+only by `book-check.mjs --guard`; Stop's own 409 (it was started at the same moment, `editions.py` `cancel`) is not faked.
 
 ## A second stack
 

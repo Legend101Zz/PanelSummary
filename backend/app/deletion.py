@@ -106,10 +106,9 @@ async def _delete_dependents(book_id: str, known_edition_ids: list[str] | None =
     """The rows that hang on a book: its jobs, the pages, artifacts and understandings of its editions, the
     editions and the source. The book row itself stays. Answers the ids of the editions it removed rows for: the
     ones still stored, and the ones the caller already knew (a second pass has no edition rows left to look up)."""
-    await GenerationJob.get_motor_collection().delete_many({"book_id": book_id})
-    edition_ids = [str(row["_id"]) async for row in Edition.get_motor_collection().find({"book_id": book_id}, {"_id": 1})]
-    edition_ids += [known for known in known_edition_ids or [] if known not in edition_ids]
-    await _give_money_back(edition_ids)
+    of_jobs = await _delete_jobs(book_id)
+    edition_ids = await _edition_ids(book_id)
+    edition_ids += [known for known in {*(known_edition_ids or []), *of_jobs} if known not in edition_ids]
     if edition_ids:
         in_editions = {"$in": edition_ids}
         await EditionPage.get_motor_collection().delete_many({"edition_id": in_editions})
@@ -121,8 +120,18 @@ async def _delete_dependents(book_id: str, known_edition_ids: list[str] | None =
     return edition_ids
 
 
+async def _delete_jobs(book_id: str) -> set[str]:
+    """Delete the jobs of the book. Answers the editions they were for: one may have come, and gone, since the editions
+    were last listed. Each job is read as it is deleted, so that none goes unseen."""
+    jobs, edition_ids = GenerationJob.get_motor_collection(), set()
+    while (row := await jobs.find_one_and_delete({"book_id": book_id}, projection={"edition_id": 1})) is not None:
+        edition_ids.add(row.get("edition_id"))
+    return edition_ids - {None}
+
+
 async def _give_money_back(edition_ids: list[str]) -> None:
-    """The jobs of these editions were just deleted. One that no runner had yet would leave its hold in the day."""
+    """A run whose job was deleted before a runner had it would leave its hold in the day. Only once the book row is gone
+    and the jobs were deleted after it: until then a start can still get through, and its run needs its money."""
     for one in edition_ids:
         await settle(one)
 
@@ -146,7 +155,7 @@ async def delete_book(book: LibraryBook) -> None:
     await LibraryBook.get_motor_collection().delete_one({"_id": book.id})
     # again: a page image drawn just before the row went may have been written after the first removal
     shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
-    await _delete_dependents(book_id, edition_ids)
+    await _give_money_back(await _delete_dependents(book_id, edition_ids))
     await remove_pdf_if_unused(book)
 
 
@@ -167,10 +176,9 @@ async def _cut_loose(book_id: str, removed_before: list[str] | None = None) -> l
     """Take from a book that is being kept all that names a person or has no use without one: its jobs, the
     editions with no reading notes (and ``removed_before``, whose rows are gone but which a late write may still
     name), the link from each other edition to its job and starter, and the page images. Answers the ids of the
-    editions it removed."""
+    editions it removed, with ``removed_before``."""
     await GenerationJob.get_motor_collection().delete_many({"book_id": book_id})
     edition_ids = await _edition_ids(book_id)
-    await _give_money_back(edition_ids)
     read = await _with_reading_notes(edition_ids)
     removed = [one for one in edition_ids if one not in read]
     removed += [one for one in removed_before or [] if one not in edition_ids]
@@ -210,7 +218,9 @@ async def keep_book(book: LibraryBook) -> None:
     )
     removed = await _cut_loose(book_id)
     await LibraryBook.get_motor_collection().delete_one({"_id": book.id})
-    await _cut_loose(book_id, removed)
+    edition_ids = await _edition_ids(book_id)  # one that comes later finds no book, and gives its own money back
+    removed = await _cut_loose(book_id, removed)
+    await _give_money_back(list({*edition_ids, *removed}))
 
 
 async def let_go(book: LibraryBook) -> Literal["kept", "deleted"]:
