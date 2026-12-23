@@ -1,7 +1,7 @@
 "use client";
 
 import type { CSSProperties, ReactNode } from "react";
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { usePoll } from "@/lib/hooks";
 import { isMember, makingKnown, useMe } from "@/lib/me";
 import { rememberLast } from "@/lib/view";
@@ -49,9 +49,14 @@ export function ShelfScreen() {
   const signedIn = me.status === "ready" ? me.user : null;
   // a guest has no shelf of their own: they get the public list. Nothing is asked before we know who this is.
   const scope: "mine" | "public" = me.status === "ready" && !me.user ? "public" : "mine";
+  // Signed out in another tab: both rows can find it out at the same moment. One question, and both wait for its answer: of two that overlap only
+  // the newer one's counts, so the row whose question ends first would say that it failed.
+  const asking = useRef<Promise<void> | null>(null);
+  const { refresh: askWho } = me;
+  const signedOut = useCallback(() => (asking.current ??= askWho().finally(() => (asking.current = null))), [askWho]);
   // an id, or how it stands with somebody who has none here: "ready" is a guest, "offline" is nobody knows who
-  const { books, error, load } = useList(scope, me.status === "loading" ? null : (me.user?.id ?? me.status), isMember(me), signedIn ? me.refresh : undefined);
-  const saved = useList("saved", signedIn?.id ?? null, false, me.refresh);
+  const { books, error, load } = useList(scope, me.status === "loading" ? null : (me.user?.id ?? me.status), isMember(me), signedIn ? signedOut : undefined);
+  const saved = useList("saved", signedIn?.id ?? null, false, signedOut);
 
   // picking a volume up, from either row (nobody can save their own, so none stands on both): the dialog (in a portal) follows
   // the live book from the poll; a resume that went through after the volume was put back refreshes the shelf, so the spine

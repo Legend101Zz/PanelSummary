@@ -15,8 +15,9 @@ export const isBusy = (books: readonly ShelfBook[] | null): boolean => !!books?.
 
 /**
  * One row's list, asked for by itself, so neither row waits for the other. `who`: the one it is asked for, null while nothing is to be asked. A list
- * belongs to the one it was asked for: nobody else on this browser sees it, not for a moment. `signedOut`: the server's answer says that this person is
- * not signed in here any more (they signed out in another tab): ask who this is.
+ * belongs to the one it was asked for: when this tab hears that somebody else is here, it is gone at once. `signedOut`: the server's answer says that
+ * this person is not signed in here any more (they signed out in another tab): ask who this is. When somebody else has signed in there, no answer says
+ * so: until this tab is loaded again, it shows that person's own lists under the first one's name.
  */
 export function useList(scope: "mine" | "public" | "saved", who: string | null, member = false, signedOut?: () => Promise<void>) {
   const [answer, setAnswer] = useState<{ who: string; books: ShelfBook[] | null; error: LoadError | null } | null>(null);

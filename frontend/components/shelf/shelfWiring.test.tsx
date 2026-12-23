@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type LibraryBook, type MeUser } from "@/lib/api";
-import { MeContext, type MeState } from "@/lib/me";
+import { MeContext, meLoader, type MeState } from "@/lib/me";
 import { emptyPage, stage } from "@/lib/testing/stage";
 import { Button, Notice } from "@/components/ui";
 import { PickedVolume } from "./PickedVolume";
@@ -12,7 +12,7 @@ import type { ShelfBook } from "./spine";
 
 // The shelf and a picked-up volume on a stage: what they ask, and what they say after an answer.
 type Answer = unknown[] | Error | Promise<unknown[]>;
-const server = vi.hoisted(() => ({ books: [] as Answer, saved: [] as Answer, asked: [] as string[], resume: async (): Promise<unknown> => ({}), save: async (_: string, saved: boolean): Promise<unknown> => ({ saved }) }));
+const server = vi.hoisted(() => ({ books: [] as Answer, saved: [] as Answer, asked: [] as string[], me: (): Promise<unknown> => Promise.reject(new Error("no answer")), resume: async (): Promise<unknown> => ({}), save: async (_: string, saved: boolean): Promise<unknown> => ({ saved }) }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
 // what is drawn into <body> stands in the tree here
@@ -30,6 +30,7 @@ vi.mock("@/lib/api", async (original) => ({
   // an edition that does not answer: the shelf has only its own answer about it
   getEdition: async () => Promise.reject(new Error("no answer")),
   getStatus: async () => null,
+  getMe: () => server.me(),
   resumeEdition: () => server.resume(),
 }));
 
@@ -296,6 +297,24 @@ describe("the two rows of a shelf", () => {
         await open(me({ refresh }));
         expect(refresh).toHaveBeenCalledTimes(1);
       }
+    });
+    it("both rows find it out at the same moment: one question, and no word of a failure before its answer", async () => {
+      const asked: ((answer: object) => void)[] = [];
+      server.me = () => new Promise((r) => asked.push(r));
+      Object.assign(server, { books: [THEIRS], saved: new ApiError("Sign in first.", 401) });
+      // as the provider does it: when two questions overlap, only the answer to the newer one counts
+      const loader = meLoader(() => {
+        here = GUEST;
+        s.again({}, [[MeContext, here]]);
+      });
+      let here = me({ refresh: loader.refresh });
+      const { s } = await open(here);
+      const html = () => renderToStaticMarkup(createElement(MeContext.Provider, { value: here }, s.tree()));
+      asked[0]({ user: null, signup: "open", google: true, can_make: false });
+      await s.settle();
+      expect(words(html())).not.toContain("could not be loaded");
+      expect(html()).toContain(">Public manga</h1>");
+      expect(asked).toHaveLength(1);
     });
     it("only that answer asks: another failure does not, nor the public list of a guest or of somebody nobody knows", async () => {
       const refresh = vi.fn(async () => {});
