@@ -1224,7 +1224,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
       ],
       ["There are no tracking or analytics cookies, and no analytics or ads scripts."],
       [
-        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga (so the page does not jump while it loads), whether this browser has seen books on your shelf before, and whether you want to review the plan before drawing, once you chose that in Settings. Only the last of them goes to the server, when a drawing starts. The others stay on your device. After your account is deleted, your browser forgets whether you were signed in. All the rest stays there, until you clear this site's data in your browser.",
+        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga (so the page does not jump while it loads), whether this browser has seen books on your shelf before, and whether you want to review the plan before drawing, once you chose that in Settings. The last of them goes to the server when a drawing starts. When you read on in a manga, the number of that page is part of the address your browser asks for. The others stay on your device. After your account is deleted, your browser forgets whether you were signed in. All the rest stays there, until you clear this site's data in your browser.",
       ],
     ],
   },
