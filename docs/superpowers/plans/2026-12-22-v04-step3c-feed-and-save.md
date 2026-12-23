@@ -224,7 +224,7 @@ Those of `2026-12-22-v04-step3a-ready-for-makers.md`, and:
 - Produces: fixture state `feed`: 12 public manga by 4 sample makers, 3 of them saved by the sample reader, 1 private, 1 hidden, 1 with one page only.
 
 - [ ] **Step 1: Privacy**, pinned in the test: in "What we keep about you" `The manga you saved, and when. Nobody else sees that list.`; `Public manga can be read by anyone and show in the feed with your handle. Private ones only by their maker and the site owner.`; `If someone reports a manga we keep the reason and the note, not who sent it.`; in "Cookies and your browser" `If you press Save before you sign in, your browser remembers that one manga for up to 10 minutes, so that it can be saved when you come back.`; in "Deleting your account" the list of what goes gains `the list of manga you saved`. The Keep private switch's hint: `Public manga show in the feed with your handle.` The review checks each sentence against the code.
-- [ ] **Step 2: Go-live notes**: `python -m app.migrate step3` first without and then with `--apply`, after the new release has started; what to look at on `/feed`, `/` and `/shelf` afterwards.
+- [ ] **Step 2: Go-live notes**: `python -m app.migrate step3` first without and then with `--apply`, before the new release starts, and once more after; what to look at on `/feed`, `/` and `/shelf` afterwards.
 - [ ] **Step 3: Pictures for the owner**: feed (desktop, phone), FIN, Saved, sign-in from Save, both shelves, Reports; light and dark.
 - [ ] **Step 4: Run** every suite and the full look set. Expected: all pass.
 - [ ] **Step 5: Commit** `docs: the Privacy page, the fixtures and the go-live notes for the feed`.

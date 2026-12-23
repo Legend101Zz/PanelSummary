@@ -13,7 +13,7 @@
    one-line sentence 26.34 + gap 14 + the 56 px Sign in button), the member's one line is 26.34 px. The maker's block is the upload
    panel itself (zone, gap, limits line: 458.38 px at 390, 578.38 px at 1440), which is drawn inside as the panel's own room, so it has no
    fixed height here. Only min-height and display change with the view. */
-.makeRoom { --make-guest: 96.34px; --make-member: 26.34px; min-height: var(--make-guest); }
+.makeRoom, .guestLine { --make-guest: 96.34px; --make-member: 26.34px; min-height: var(--make-guest); }
 .makeRoomZone { display: none; }
 :global(html[data-view="member"]) .makeRoom { min-height: var(--make-member); }
 :global(html[data-view="maker"]) .makeRoom { min-height: 0; }

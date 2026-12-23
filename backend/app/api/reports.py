@@ -10,14 +10,12 @@ anything else of the request is looked at.
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
 from typing import Literal, Optional
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from pymongo import ReturnDocument
 
 from app import access, hiding, saves
 from app.access import current_user
@@ -30,7 +28,6 @@ router = APIRouter()
 
 NOTE_MAX = 300
 NOTES_KEPT = 20
-_TO_BE_SURE = timedelta(minutes=5)  # as for a save
 
 
 def _no_book() -> HTTPException:
@@ -47,22 +44,14 @@ class ReportBody(BaseModel):
 async def add_report(book_id: str, reason: str, note: str) -> None:
     """Raises ``RowGone`` when the book is gone by now: then nothing is kept. That no report stays of a book that is gone is
     done as for a save (``app/saves.py``): the row has an end until the mark on the book has shown that it is there."""
-    reports, now = BookReport.get_motor_collection(), utcnow()
+    now = utcnow()
     change = {
         "$inc": {f"reasons.{reason}": 1},
         "$push": {"notes": {"$each": [note] if note.strip() else [], "$slice": -NOTES_KEPT}},
         "$set": {"last_at": now, "open": True},
-        "$setOnInsert": {"first_at": now, "expires_at": now + _TO_BE_SURE},
+        "$setOnInsert": {"first_at": now},
     }
-    row = await reports.find_one_and_update(
-        {"book_id": book_id}, change, {"_id": 1}, upsert=True, return_document=ReturnDocument.AFTER
-    )
-    try:
-        await saves.mark(LibraryBook, book_id)
-    except RowGone:
-        await reports.delete_one(row)
-        raise
-    await reports.update_one(row, {"$unset": {"expires_at": ""}})  # by its id, as a save
+    await saves.keep(BookReport, {"book_id": book_id}, change, (LibraryBook, book_id))
 
 
 @router.post("/books/{book_id}/report")

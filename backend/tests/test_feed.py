@@ -306,7 +306,7 @@ def test_an_answer_is_mixed_and_the_place_is_not(monkeypatch, tmp_path):
 
 async def _never_shown(site_owner, writer) -> dict[str, object]:
     """Books that are in nobody's feed. All but the last three have a place in it."""
-    of_another = await _insert_book(writer, title="Never: another book")
+    of_another = await _insert_book(writer, title="Never: another book", feed_at=None)
     another = await _edition(of_another)
     return {
         "private": await _manga(writer, 1, visibility="private", title="Never: private"),
@@ -323,8 +323,8 @@ async def _never_shown(site_owner, writer) -> dict[str, object]:
         "the edition is another book's": await _manga(writer, 12, edition_id=another, title="Never: another's"),
         "the edition is no id": await _manga(writer, 13, edition_id="nothing", title="Never: no edition id"),
         "drawn, but not in the feed": of_another,
-        "the PDF could not be read": await _insert_book(writer, title="Never: unreadable"),
-        "never drawn": await _insert_book(writer, title="Never: not drawn"),
+        "the PDF could not be read": await _insert_book(writer, title="Never: unreadable", feed_at=None),
+        "never drawn": await _insert_book(writer, title="Never: not drawn", feed_at=None),
     }
 
 

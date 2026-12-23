@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     storage_dir: str = str(REPO_ROOT / "storage")
     max_pdf_size_mb: int = 60
     uploads_per_day: int = 5  # books a person may add in one UTC day; the site owner has no limit
-    # With less free room than this no upload is taken, and with less than twice this no page picture is kept.
+    # With less free room than this no upload is taken, and with less than twice this no page picture of a book is kept.
     min_free_disk_gb: float = 5.0
 
     # --- v0.1 size limits (D19). Generate refuses a book above either limit; upload stays open.

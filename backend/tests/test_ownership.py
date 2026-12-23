@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import fitz
 import pytest
@@ -16,6 +16,7 @@ from helpers import api_client, claim_next, make_user, owner_client, run_scenari
 from test_preflight import needs_mongo
 
 OWNER = "owner@example.test"
+DRAWN = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
 
 def _pdf(text: str = "one") -> bytes:
@@ -43,16 +44,19 @@ async def _member(**fields):
     return await make_user("member", **fields)
 
 
-async def _insert_book(owner, visibility="public", *, title="A book", pdf_hash=None, with_pdf=False, **fields):
-    """A parsed book straight in the database. `with_pdf` also stores a real PDF where the app reads it."""
+async def _insert_book(owner, visibility="public", *, title="A book", pdf_hash=None, with_pdf=False, feed_at=DRAWN, **fields):
+    """A parsed book straight in the database. `with_pdf` also stores a real PDF where the app reads it, each one with
+    the hash in its name unless `pdf_hash` says another. `feed_at`: since when it has a first page; None: it never had one, so
+    others do not see it."""
     from app.documents import LibraryBook
     from app.settings import get_settings
 
-    pdf_hash = pdf_hash or uuid.uuid4().hex
+    pdf = _pdf(title) + b"\n%" + uuid.uuid4().hex.encode()  # a comment at its end: no two are the same
+    pdf_hash = pdf_hash or hashlib.sha256(pdf).hexdigest()
     path = get_settings().pdf_dir / f"{pdf_hash}.pdf"
     if with_pdf:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(_pdf(title))
+        path.write_bytes(pdf)
     book = LibraryBook(
         title=title,
         pdf_hash=pdf_hash,
@@ -63,6 +67,7 @@ async def _insert_book(owner, visibility="public", *, title="A book", pdf_hash=N
         section_count=1,
         owner_id=str(owner.id) if owner is not None else None,
         visibility=visibility,
+        feed_at=feed_at,
         **fields,
     )
     await book.insert()
@@ -573,7 +578,8 @@ def test_the_owner_uploading_a_pdf_a_book_with_no_owner_holds_gets_that_book(mon
         body = response.json()
         assert body["cached"] is True and body["book"]["id"] == str(old.id)
         assert await LibraryBook.find_all().count() == 1 and await GenerationJob.find_all().count() == 0
-        assert not _pdf_dir(tmp_path).exists() or not any(_pdf_dir(tmp_path).iterdir())
+        # its file was not there, and the upload brings it back
+        assert [(file.name, file.read_bytes()) for file in _pdf_dir(tmp_path).iterdir()] == [(f"{old.pdf_hash}.pdf", data)]
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -885,6 +891,7 @@ def test_others_never_see_a_title_made_from_a_file_name(monkeypatch, tmp_path, u
     async def scenario():
         from app import samples
         from app.documents import Edition, EditionArtifact, LibraryBook
+        from app.feed import enter_feed
         from app.jobs.runner import execute
         from app.main import app
 
@@ -915,6 +922,7 @@ def test_others_never_see_a_title_made_from_a_file_name(monkeypatch, tmp_path, u
                 content={"title": FROM_FILE_NAME, "sections": [], "cast": []},  # as notes made before this held it
             ).insert()
             editions[state] = str(edition.id)
+            await enter_feed(book_id, editions[state], DRAWN)  # others see none of them before that
 
         source_is_open = uploader == "owner"
         viewers = [(None, False), (other, False), (me, True), (site_owner, True)]

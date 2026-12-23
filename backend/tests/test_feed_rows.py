@@ -70,8 +70,8 @@ def test_a_book_goes_into_the_feed_with_a_newer_edition_only(monkeypatch, tmp_pa
         from app.feed import enter_feed
 
         books = LibraryBook.get_motor_collection()
-        book = await _insert_book(await make_user("owner"))
-        other = await _insert_book(None)
+        book = await _insert_book(await make_user("owner"), feed_at=None)
+        other = await _insert_book(None, feed_at=None)
         assert await _feed(book.id) == (None, None)
         await books.update_one({"_id": book.id}, {"$unset": {"feed_at": "", "feed_edition_id": ""}})  # as older rows are
         for edition_id, minutes, then in (

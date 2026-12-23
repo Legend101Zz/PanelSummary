@@ -1,9 +1,9 @@
 """Who gets what from every route of the app (v0.4 step 2, task 11).
 
-Four viewers (a guest, another member, the member who made the manga, the site owner) meet three books (a public one, a
-private one, and a public one that the site owner hid; all the writer's), each with one finished edition of two pages
-and its jobs, once with MAKING=owner and once with MAKING=open. The table below is written out by hand, one row per
-route, so a route added without a row fails `test_every_route_has_a_row`.
+Four viewers (a guest, another member, the member who made the manga, the site owner) meet four books (a public one, a
+private one, a public one that the site owner hid, and a public one whose first page was never drawn; all the writer's),
+each with one finished edition of two pages and its jobs, once with MAKING=owner and once with MAKING=open. The table
+below is written out by hand, one row per route, so a route added without a row fails `test_every_route_has_a_row`.
 
 Nothing here reaches a model: no key is set, and the paid starts only queue jobs in the test database. The worker
 of the receipts route is a fake that counts its calls.
@@ -25,7 +25,8 @@ from test_preflight import needs_mongo
 OWNER = "owner@example.test"
 
 # (method, path, rule). The rule says what each viewer gets, see `_expected`:
-# A hidden book answers as a private one, whatever its visibility says: this is not said again below.
+# A hidden book answers as a private one, whatever its visibility says, and so does one whose first page was never drawn:
+# this is not said again below.
 #   open    anyone, whatever the book
 #   read    a public book to everyone; a private book to the writer and the site owner only (404 for the others)
 #   source  like read, but also 404 on a public book for those who may not edit it (the source, the receipts, the preflight)
@@ -88,12 +89,14 @@ BODIES = {
 }
 VIEWERS = ["guest", "member", "writer", "owner"]
 MAKING = ["owner", "open"]
+THEN = datetime(2026, 12, 20, tzinfo=timezone.utc)
 BOOKS = {  # how the book is stored
-    "public": {"visibility": "public"},
-    "private": {"visibility": "private"},
-    "hidden": {"visibility": "public", "hidden_at": datetime(2026, 12, 20, tzinfo=timezone.utc)},
+    "public": {"visibility": "public", "feed_at": THEN},
+    "private": {"visibility": "private", "feed_at": THEN},
+    "hidden": {"visibility": "public", "feed_at": THEN, "hidden_at": THEN},
+    "undrawn": {"visibility": "public", "feed_at": None},
 }
-CLOSED = ("private", "hidden")  # to everyone but its writer and the site owner
+CLOSED = ("private", "hidden", "undrawn")  # to everyone but its writer and the site owner
 
 
 def _expected(rule: str, viewer: str, book: str, making: str):
@@ -158,8 +161,9 @@ def test_every_row_has_a_rule_and_a_body_for_a_route_that_takes_one():
     assert set(BODIES) <= {path for _, path, _ in ROWS}
 
 
-async def _make_edition(book) -> dict:
-    """One finished edition of two pages, with a parse job and a generate job that carry events, an error and spend."""
+async def _make_edition(book, first: str = "accepted") -> dict:
+    """One finished edition of two pages, with a parse job and a generate job that carry events, an error and spend.
+    ``first``: how its first page ended."""
     from app.documents import Edition, EditionPage, GenerationJob, JobEvent, Totals
 
     book_id = str(book.id)
@@ -167,9 +171,9 @@ async def _make_edition(book) -> dict:
     await parse.insert()
     edition = Edition(
         book_id=book_id,
-        status="complete",
+        status="complete" if first == "accepted" else "completed_with_failures",
         page_total=2,
-        pages_accepted=2,
+        pages_accepted=2 if first == "accepted" else 1,
         totals=Totals(calls=4, cost_usd=0.5),
         policy={"harness": "secret-harness"},
     )
@@ -185,10 +189,9 @@ async def _make_edition(book) -> dict:
     await job.insert()
     edition.job_id = str(job.id)
     await edition.save()
-    for number in (1, 2):
-        await EditionPage(
-            edition_id=str(edition.id), page_number=number, section_id="s1", status="accepted", svg="<svg/>"
-        ).insert()
+    for number, status in ((1, first), (2, "accepted")):
+        svg = "<svg/>" if status == "accepted" else None
+        await EditionPage(edition_id=str(edition.id), page_number=number, section_id="s1", status=status, svg=svg).insert()
     return {"edition_id": str(edition.id), "job_id": str(job.id), "book_id": book_id}
 
 
@@ -227,7 +230,7 @@ def test_who_gets_what_from_every_route(monkeypatch, tmp_path, making, viewer, b
         site_owner = await make_user("owner")
         writer = await make_user("member", name="Sample Writer", email="writer@example.test", handle="writer")
         books = {kind: await _insert_book(writer, with_pdf=True, **stored) for kind, stored in BOOKS.items()}
-        ids = await _make_edition(books[book_kind])
+        ids = await _make_edition(books[book_kind], "failed" if book_kind == "undrawn" else "accepted")
         who = {"guest": None, "member": await make_user("member"), "writer": writer, "owner": site_owner}[viewer]
         assert await GenerationJob.find(GenerationJob.status == "queued").count() == 0
 

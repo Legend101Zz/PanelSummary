@@ -1,5 +1,6 @@
 """What the screens are told about free pages, the line of the free lane, and why a free run stopped: each as a guest,
-the writer (the member whose book it is), another member and the site owner. A view reads and writes nothing.
+the writer (the member whose book it is), another member and the site owner. The book had a first page before, so that the
+others see it during every run. A view reads and writes nothing.
 
 The fake worker of test_free_run.py: no model is called. Needs a MongoDB at $TEST_MONGODB_URL; skipped if none is
 reachable.
@@ -20,6 +21,7 @@ from test_free_run import (
     NOT_NOW, NOT_NOW_NO_PAGES, OUR_FAULT, OUR_FAULT_NO_PAGES, PAGE, PLAN, READING, Worker, _edition, _others_spend, _press, _set_used,
     _work,
 )  # fmt: skip
+from test_ownership import DRAWN
 
 pytestmark = journey.pytestmark
 
@@ -41,6 +43,7 @@ def _run(tmp_path, monkeypatch, scenario, **env):
     monkeypatch.setattr(generate, "CANCEL_TRACE_WAIT_SECONDS", 0.2)
 
     async def main(owner_api, worker, _book):
+        from app.feed import enter_feed
         from app.jobs.runner import execute
         from app.main import app
 
@@ -52,6 +55,7 @@ def _run(tmp_path, monkeypatch, scenario, **env):
             async with api_client(app, token=await sign_in(other)) as another, api_client(app) as guest:
                 up = (await writer.post("/upload", files={"file": ("theirs.pdf", pdf.read_bytes(), "application/pdf")})).json()
                 await execute(await claim_next())
+                await enter_feed(up["book"]["id"], "0" * 24, DRAWN)
                 who = SimpleNamespace(guest=guest, writer=writer, other=another, owner=owner_api)
                 await scenario(who, worker, up["book"]["id"], user)
 

@@ -2,10 +2,9 @@
  * Picking a volume up off the shelf (design notes shell-and-shelf.md B7, B9, B10): the timings, the flight path of the cover,
  * what the picked-up volume offers and the line that says where it stands. Pure: no DOM, no React.
  */
-import { actionErrorText } from "@/components/book/bookLogic";
+import { actionErrorText, resumeRefusedText } from "@/components/book/bookLogic";
 import { classifyFailure } from "@/components/book/startCheck";
-import { freeRefusal } from "@/components/book/freeLogic";
-import { backAt } from "@/lib/localTime";
+import { blockEnds, dayOver, freeRefusal, goOnBlock, type FreeBlock } from "@/components/book/freeLogic";
 import { FREE_DAY_ENDED, FREE_NOT_WORKING, IN_LINE, RESUME_UNSURE, VISITOR, failedReason, freeBlockWords, queueLine, ranOutAfter, readButton, stageLine, withNextStep } from "@/lib/words";
 import { finishedShort, gettingReady, spineColour, spineState, waitsInLine, type ShelfBook, type SpineColour } from "./spine";
 import { bookView } from "./views";
@@ -282,12 +281,31 @@ function providerSentence(code: string | null | undefined): string {
   }
 }
 
+/** Why a free manga may not go on, in the book page's words and in one line, with the time it ends. */
+function blockLine(b: FreeBlock, now: number, limit: number | null = null): string {
+  const words = freeBlockWords(b, { limit, when: blockEnds(b, now) });
+  return [words.title, ...words.more].join(" ");
+}
+
+/**
+ * Why a volume stopped, and for a free manga that waits for the day's shared pages when they come back. That is said only until then: the shelf's
+ * answer may be from before the day ended.
+ */
+function stoppedWhy(e: NonNullable<ShelfBook["latest_edition"]>, now: number): string {
+  const block = goOnBlock({ kind: "again", goOn: e.go_on, refused: null });
+  const day = block?.code === "FREE_DAY_BUDGET" && !dayOver(block.resetsAt, now) ? blockLine(block, now) : null;
+  const why = e.status === "cancelled" ? "You stopped drawing." : e.provider_stop ? providerSentence(e.provider_stop.code) : "Drawing stopped with an error.";
+  if (!day) return why;
+  // the same day's budget stopped it: one sentence says both
+  return e.status !== "cancelled" && e.provider_stop?.code === "FREE_DAY_CAP" ? day : `${why} ${day}`;
+}
+
 /**
  * The line under the title of the picked-up volume (B7). Empty for a finished volume with every page drawn. A reader of someone
  * else's book gets what can be read, never a stop reason, a plan or a provider: its stopped and not-drawn lines are theirs. Why a PDF
- * could not be read is in the line for whoever the server tells (`failedReason`).
+ * could not be read is in the line for whoever the server tells (`failedReason`). `now`: for the time of day that a line can name.
  */
-export function volumeLine(book: ShelfBook): string {
+export function volumeLine(book: ShelfBook, now: number = Date.now()): string {
   const e = book.latest_edition;
   const a = e?.pages_accepted ?? 0;
   const t = e?.page_total ?? 0;
@@ -311,10 +329,8 @@ export function volumeLine(book: ShelfBook): string {
         return t > 0 ? `${stage}. ${countLine(a, t)}` : `${stage}.`;
       }
       return pageOneReady(book) ? `${a} of ${t} pages drawn. Page 1 is ready.` : `${a} of ${t} pages drawn.`;
-    case "stopped": {
-      const why = e?.status === "cancelled" ? "You stopped drawing." : e?.provider_stop ? providerSentence(e.provider_stop.code) : "Drawing stopped with an error.";
-      return `${why} ${countLine(a, t)}`;
-    }
+    case "stopped":
+      return `${stoppedWhy(e!, now)} ${countLine(a, t)}`;
     case "unreadable":
       // the server's reason, and for a PDF with no text the next step
       return withNextStep(failedReason(book.error));
@@ -361,12 +377,9 @@ export async function resumeAndOpen(
   } catch (e) {
     const now = deps.now ?? Date.now();
     const free = freeRefusal(e, "resume", "", now);
-    if (free) {
-      const words = freeBlockWords(free.block, { limit: deps.limit, when: free.block.resetsAt ? backAt(free.block.resetsAt, new Date(now)) || null : null });
-      return [words.title, ...words.more].join(" ");
-    }
+    if (free) return blockLine(free.block, now, deps.limit);
     const failure = classifyFailure(e);
-    return failure.kind === "refused" ? actionErrorText("resume", failure.reason, failure.status) : RESUME_UNSURE;
+    return failure.kind === "refused" ? resumeRefusedText(failure, e) : RESUME_UNSURE;
   }
   deps.go(`/books/${book.id}`);
   return null;

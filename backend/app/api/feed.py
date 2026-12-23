@@ -56,16 +56,14 @@ def _place_of(book: LibraryBook) -> _Place:
 def _after(place: Optional[_Place]) -> dict:
     """The filter for what comes after this place (None: from the top)."""
     if place is None:
-        return {"feed_at": {"$ne": None}}
+        return {}
     at, book_id = place
     return {"feed_at": {"$lte": at}, "$or": [{"feed_at": {"$lt": at}}, {"_id": {"$lt": book_id}}]}
 
 
 async def _books(where: dict) -> list[LibraryBook]:
-    """In the order of the feed: what everybody may read (``access.is_private``). The first two are asked for as they
-    are in the index ``feed_order``, which then gives the order; with ``$ne`` it could not."""
-    everybodys = {"visibility": "public", "hidden_at": None, "owner_id": {"$ne": None}}
-    return await LibraryBook.find({**everybodys, **where}).sort("-feed_at", "-_id").limit(_AT_ONCE).to_list()
+    """In the order of the feed: what everybody may read."""
+    return await LibraryBook.find({**access.OPEN_TO_ALL, **where}).sort("-feed_at", "-_id").limit(_AT_ONCE).to_list()
 
 
 async def _drawn(books: list[LibraryBook], owners: dict[str, User]) -> list[_Manga]:
@@ -116,7 +114,7 @@ async def _one(book_id: str) -> Optional[_Manga]:
     """The manga of this book, when it is in the feed."""
     if not _ID.fullmatch(book_id):
         return None
-    books = await _books({"_id": ObjectId(book_id), "feed_at": {"$ne": None}})
+    books = await _books({"_id": ObjectId(book_id)})
     return next(iter(await _drawn(books, await owners_of(books))), None) if books else None
 
 

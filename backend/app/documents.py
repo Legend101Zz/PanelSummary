@@ -90,7 +90,8 @@ class LibraryBook(Document):
     # Since when the site owner has the book hidden. It is private then, whatever ``visibility`` says, and its owner cannot
     # undo it (app/hiding.py).
     hidden_at: Optional[datetime] = None
-    # The place in the feed: with which edition, and since when (app/feed.py). Private and hidden books have one too.
+    # The place in the feed: with which edition, and since when (app/feed.py). Private and hidden books have one too. A book
+    # that has none is seen by its owner and the site owner only (access.is_undrawn), and once it has one it keeps it.
     feed_at: Optional[datetime] = None
     feed_edition_id: Optional[str] = None
     # A random text, new with each save and each report of the book: it tells a deletion that one came in between

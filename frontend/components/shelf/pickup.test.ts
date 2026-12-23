@@ -630,6 +630,21 @@ describe("a member's free manga on the shelf", () => {
     expect(line("FREE_SOMETHING_NEW")).toBe("PanelSummary can't draw right now. 4 of 10 pages drawn.");
     for (const c of ["FREE_PAGES_OUT", "FREE_DAY_CAP", "FREE_NOT_WORKING"]) expect(line(c)).not.toMatch(/MiniMax|key|plan/i);
   });
+  it("the day's shared pages are used up: when they come back, for as long as that is true", () => {
+    const RESET = "2026-12-23T00:00:00Z";
+    const line = (over: Partial<ShelfEdition>, now = "2026-12-22T18:00:00Z") => volumeLine(stopped({ provider_stop: { code: "FREE_DAY_CAP" }, go_on: { ...no("FREE_DAY_BUDGET"), resets_at: RESET }, ...over }), Date.parse(now));
+    // as the reader and the book page say it: "for now" when the server's day ends on the reader's own today (ruling 20)
+    const back = /Free pages are used up for (now\. They come back today|today\. They come back tomorrow) at [^.]+\./;
+    expect(line({})).toMatch(new RegExp(`^${back.source} 4 of 10 pages drawn\\.$`));
+    // it stopped for another reason: that, and why it cannot go on
+    expect(line({ status: "cancelled", provider_stop: null })).toMatch(new RegExp(`^You stopped drawing\\. ${back.source} 4 of 10`));
+    expect(line({ provider_stop: { code: "FREE_NOT_WORKING" } })).toMatch(new RegExp(`^PanelSummary can't draw right now\\. ${back.source} 4 of 10`));
+    // the day has ended while the shelf was open: "They come back today at 5:30" is over
+    expect(line({}, "2026-12-23T00:00:01Z")).toBe("Free pages were used up for the day. 4 of 10 pages drawn.");
+    expect(line({ status: "cancelled", provider_stop: null }, "2026-12-23T00:00:01Z")).toBe("You stopped drawing. 4 of 10 pages drawn.");
+    // a reader of somebody else's book is told nothing of it
+    expect(volumeLine(asReader(stopped({ go_on: { ...no("FREE_DAY_BUDGET"), resets_at: RESET } })))).toBe("4 pages to read.");
+  });
   it("a manga that waits says where it stands in the line; with no place known, only that it is in line", () => {
     const waits = (over: Partial<ShelfEdition>) => volumeLine(book({ id: "mine" }, edition("queued", 0, 0, { lane: "free", ...over })));
     expect(waits({ queue: { ahead: 2, closed: false } })).toBe("In line: 2 books ahead of yours.");
@@ -650,6 +665,10 @@ describe("Resume drawing refused with the free pages' own reason", () => {
     await expect(refused("ONE_RUN", "You already have a manga being drawn. Wait until it is done, or stop it.")).resolves.toBe("You already have a manga being drawn. Wait until it is done, or stop it.");
     await expect(refused("FREE_AGAIN_TODAY", "You continued a free manga 5 times today. Try again tomorrow.", "2026-12-23T00:00:00Z")).resolves.toMatch(/^You continued a free manga 5 times today\. You can continue (today|tomorrow) at \d{1,2}:\d{2}( am| pm)?\.$/);
     await expect(refused("FREE_DAY_BUDGET", "Free pages are used up for today.", "2026-12-23T00:00:00Z")).resolves.toMatch(/^Free pages are used up for today\. They come back (today|tomorrow) at /);
+  });
+  it("a code that this page does not know: the server's own sentence, and nothing after it", async () => {
+    await expect(refused("FREE_LATER_RULE", "Free manga rest on Sundays")).resolves.toBe("Free manga rest on Sundays.");
+    await expect(refused("FREE_LATER_RULE", " ")).resolves.toBe("Drawing could not be resumed. Try again in a moment.");
   });
   it("another 409 keeps its words", async () => {
     await expect(resumeAndOpen(CANCELLED, { resume: vi.fn().mockRejectedValue(new ApiError("This edition is complete.", 409)), go })).resolves.toBe("Drawing could not be resumed. This edition is complete. Try again in a moment.");

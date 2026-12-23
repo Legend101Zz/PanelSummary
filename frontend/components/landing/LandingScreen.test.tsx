@@ -28,7 +28,7 @@ describe("/welcome: the drop zone belongs to the person who can make manga", () 
   });
 
   it("a guest where anyone may sign in gets the line and a Sign in button, and no upload control", () => {
-    const html = page(ME({ signup: "open" }));
+    const html = page(ME({ signup: "open", making: "open" }));
     expect(fileInputs(html)).toHaveLength(0);
     expect(html).not.toContain("Choose a PDF");
     expect(html).toContain(VISITOR.signInToMake);
@@ -44,6 +44,13 @@ describe("/welcome: the drop zone belongs to the person who can make manga", () 
       expect(html).not.toContain(VISITOR.soon);
     }
     expect(page(ME({ signup: "owner", making: "open" }))).toContain(VISITOR.soon);
+  });
+
+  it("while making is closed a guest reads the same line as a member, and is not asked to sign in for it", () => {
+    const html = page(ME({ signup: "open", making: "owner" }));
+    expect(html).toContain("Making new manga is closed right now.");
+    expect(html).not.toContain(VISITOR.signInToMake);
+    expect(html).not.toContain(SIGN_IN.railButton);
   });
 
   it("while we do not know who this is (loading, or the server did not answer) the place is kept with no control and no line", () => {
@@ -162,7 +169,7 @@ describe("/welcome: the facts are true for everyone who may make manga", () => {
       const html = page(me);
       expect(html).toContain("You see the estimated pages and time before you start.");
       expect(html).not.toContain("estimated cost");
-      expect(html).toContain("Nothing goes to anyone else until you press Generate. Then the text of your PDF and pictures of its drawn pages go to MiniMax, an AI service.");
+      expect(html).toContain("Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.");
     }
   });
 });

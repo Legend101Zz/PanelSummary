@@ -125,7 +125,7 @@ async def _library() -> tuple[dict, dict]:
     people = {"guest": None, "member": await _maker("reader"), "maker": maker, "site owner": await make_user("owner")}
     books = {
         "public": await _manga(maker, title="public"),
-        "never drawn": await _insert_book(maker, title="never drawn"),
+        "never drawn": await _insert_book(maker, title="never drawn", feed_at=None),
         "private": await _manga(maker, visibility="private", title="private"),
         "hidden": await _manga(maker, hidden_at=NOW, title="hidden"),
         "private and hidden": await _manga(maker, visibility="private", hidden_at=NOW, title="private and hidden"),
@@ -141,8 +141,8 @@ async def _library() -> tuple[dict, dict]:
 def test_who_may_save_what(monkeypatch, tmp_path):
     async def scenario():
         people, books = await _library()
-        for_all = {"public", "never drawn"}
-        ones_own = {"maker": {*for_all, "private", "hidden", "private and hidden"}, "site owner": {"no owner"}}
+        for_all = {"public"}
+        ones_own = {"maker": {*for_all, "never drawn", "private", "hidden", "private and hidden"}, "site owner": {"no owner"}}
         for who, person in people.items():
             async with await _as(person) as api:
                 for kind, book in books.items():
@@ -180,7 +180,7 @@ def test_taking_a_save_away_says_nothing_of_the_book(monkeypatch, tmp_path):
 
 
 @needs_mongo
-@pytest.mark.parametrize("now", [{"visibility": "private"}, {"hidden_at": NOW}, {"owner_id": None}])
+@pytest.mark.parametrize("now", [{"visibility": "private"}, {"hidden_at": NOW}, {"owner_id": None}, {"feed_at": None}])
 def test_ones_own_save_can_always_be_taken_away(monkeypatch, tmp_path, now):
     async def scenario():
         reader, other = await _maker("reader"), await _maker("other")
@@ -247,11 +247,12 @@ def test_a_saved_book_that_is_closed_leaves_the_shelf_without_a_word(monkeypatch
             await _save(api, goes)
             assert await _shelf(api) == ["goes", "stays"]
             private, hidden = {"visibility": "private"}, {"hidden_at": NOW}
-            for fields in (private, hidden, {**private, **hidden}, {"owner_id": None}, {"owner_id": str(ObjectId())}):
+            closed = (private, hidden, {**private, **hidden}, {"owner_id": None}, {"owner_id": str(ObjectId())}, {"feed_at": None})
+            for fields in closed:
                 await _set(goes, **fields)
                 now = await api.get("/books", params={"scope": "saved"})
                 assert (now.text, now.headers) == (without.text, without.headers), fields
-                await _set(goes, visibility="public", hidden_at=None, owner_id=str(maker.id))
+                await _set(goes, visibility="public", hidden_at=None, owner_id=str(maker.id), feed_at=goes.feed_at)
                 assert await _shelf(api) == ["goes", "stays"], fields  # it comes back, in its place
         async with await _as(maker) as api:
             assert (await api.post(f"/books/{goes.id}/remove")).json() == {"ok": True}
@@ -526,6 +527,8 @@ def test_a_save_and_a_deletion_in_every_order(monkeypatch, tmp_path, what):
         from app.documents import Edition, EditionArtifact, LibraryBook, Save, User, utcnow
         from app.writes import RowGone
 
+        # The second try of a press whose row went is a press like the first, and doubles the orders again and again.
+        monkeypatch.setattr(saves, "_TRIES", 1)
         writer, in_order, seen = await _maker("writer"), _InOrder(monkeypatch), Counter()
         another = str((await _insert_book(writer)).id)
         orders = [""]
@@ -581,21 +584,76 @@ def test_a_save_and_a_deletion_in_every_order(monkeypatch, tmp_path, what):
 @needs_mongo
 def test_a_press_is_sure_only_of_the_row_that_it_saw(monkeypatch, tmp_path):
     """Two presses of one person. The deletion takes the row of "a" away, "b" makes a new one, and "b" is cut off: "a"
-    looked for the person before the deletion and must not vouch for that new row."""
+    looked for the person before the deletion and must not vouch for that new row. It begins again, and finds nobody."""
 
     async def scenario():
         from app import deletion, saves
         from app.documents import User
+        from app.writes import RowGone
 
         reader, book = await _maker("reader"), await _manga(await _maker("writer"))
         press = functools.partial(saves.set_saved, str(reader.id), str(book.id), True)
 
         async def look(tasks):
-            assert tasks["a"].done() and tasks["d"].done() and await User.get(reader.id) is None
-            assert [row for row in await _rows() if "expires_at" not in row] == []
+            assert tasks["d"].done() and await User.get(reader.id) is None
+            assert isinstance(tasks["a"].exception(), RowGone) and await _rows() == []
 
         works = {"a": press, "b": press, "d": lambda: deletion.delete_account(reader)}
-        await _InOrder(monkeypatch).run("daaddddabad", works, look)
+        await _InOrder(monkeypatch).run("daaddddabad" + "aaa", works, look)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("times, want", [(1, (200, {"saved": True})), (100, (404, NOT_FOUND))])
+def test_a_press_whose_row_goes_before_it_is_sure(monkeypatch, tmp_path, times, want):
+    """The row of an earlier press, which was cut off, comes to its end between the marks and the last write. Saved is only
+    said when it is; and a press whose row is taken away each time gives up."""
+
+    async def scenario():
+        from app import saves
+        from app.documents import LibraryBook, Save
+
+        reader, book, gone = await _maker("reader"), await _manga(await _maker("writer")), []
+        real = saves.mark
+
+        async def then_its_row_ends(model, object_id):
+            await real(model, object_id)
+            if model is LibraryBook and len(gone) < times:
+                gone.append((await Save.get_motor_collection().delete_many({})).deleted_count)
+
+        monkeypatch.setattr(saves, "mark", then_its_row_ends)
+        async with await _as(reader) as api:
+            answer = await _press(api, book)
+            assert (answer.status_code, answer.json()) == want
+            assert set(gone) == {1} and len(gone) <= 5
+            assert [sorted(row) for row in await _rows()] == [["_id", "book_id", "created_at", "user_id"]] * (times == 1)
+            assert len(await _shelf(api)) == (times == 1)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_save_of_a_book_that_goes_at_that_moment(monkeypatch, tmp_path):
+    """After the request has read it. The answer is that to an id that nobody has."""
+
+    async def scenario():
+        from app import access
+
+        reader, book = await _maker("reader"), await _manga(await _maker("writer"))
+        real = access.book_for_read
+
+        async def then_removed(book_id, user):
+            found = await real(book_id, user)
+            await found.delete()
+            return found
+
+        async with await _as(reader) as api:
+            nobodys = await _press(api, "f" * 24)
+            monkeypatch.setattr(access, "book_for_read", then_removed)
+            answer = await _press(api, book)
+        assert (answer.status_code, answer.content, answer.headers) == (404, nobodys.content, nobodys.headers)
+        assert answer.json() == NOT_FOUND and await _rows() == []
 
     _run(monkeypatch, tmp_path, scenario)
 

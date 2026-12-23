@@ -108,7 +108,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { signInAs } from "./session.mjs";
-import { errorBlock, seedFixture, launchChrome } from "./kit.mjs";
+import { errorBlock, seedFixture, launchChrome, untilClosed } from "./kit.mjs";
 import { seedTargetProblem } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -1345,7 +1345,7 @@ if (guard) {
   if (continueMode) {
     // the fixture cannot reach "Continue with the next section" (its edition has no part after it): the parts GET says there is one
     rewrites = async (ctx) => {
-      await ctx.route(`${API}/books/${bookId}/parts`, async (route) => {
+      await ctx.route(`${API}/books/${bookId}/parts`, untilClosed(async (route) => {
         if (route.request().method() !== "GET") return route.fallback();
         const resp = await route.fetch();
         const body = await resp.json();
@@ -1353,13 +1353,13 @@ if (guard) {
         body.can_continue = true;
         body.continue_from = editionId;
         return route.fulfill({ response: resp, json: body });
-      });
+      }));
     };
   }
   if (costMode) {
     // 140 drawn pages (the fixture's six, again and again), so "Show page beats" puts 140 paid buttons on the page
     rewrites = async (ctx) => {
-      await ctx.route(new RegExp(`^${API.replace(/[.]/g, "\\.")}/editions/${editionId}(\\?.*)?$`), async (route) => {
+      await ctx.route(new RegExp(`^${API.replace(/[.]/g, "\\.")}/editions/${editionId}(\\?.*)?$`), untilClosed(async (route) => {
         if (route.request().method() !== "GET") return route.fallback();
         const resp = await route.fetch();
         const e = await resp.json();
@@ -1370,7 +1370,7 @@ if (guard) {
         e.pages_failed = 0;
         e.status = "complete";
         return route.fulfill({ response: resp, json: e });
-      });
+      }));
       await ctx.route(new RegExp(`^${API.replace(/[.]/g, "\\.")}/editions/${editionId}/pages/(\\d+)$`), (route) => {
         if (route.request().method() !== "GET") return route.fallback();
         const n = Number(new URL(route.request().url()).pathname.split("/").pop());
@@ -1381,14 +1381,14 @@ if (guard) {
   if (longChooser) {
     // 24 more sections in the book GET: the chooser's list grows past its right column, so that column (sticky) sticks
     rewrites = async (ctx) => {
-      await ctx.route(new RegExp(`^${API.replace(/[.]/g, "\\.")}/books/${bookId}(\\?.*)?$`), async (route) => {
+      await ctx.route(new RegExp(`^${API.replace(/[.]/g, "\\.")}/books/${bookId}(\\?.*)?$`), untilClosed(async (route) => {
         if (route.request().method() !== "GET") return route.fallback();
         const resp = await route.fetch();
         const b = await resp.json();
         const last = b.sections[b.sections.length - 1];
         for (let i = 1; i <= 24; i++) b.sections.push({ id: `look-extra-${i}`, title: `Extra section ${i}`, page_start: last.page_end, page_end: last.page_end, word_count: 100 });
         return route.fulfill({ response: resp, json: b });
-      });
+      }));
     };
   }
   const targets = costMode ? [] : guardTargets(editionId);
@@ -2003,11 +2003,11 @@ if (memberIs) {
   const api = API.replace(/[.]/g, "\\.");
   /** Rewrites the JSON of one GET, and nothing else. */
   const over = (ctx, path, change) =>
-    ctx.route(new RegExp(`^${api}${path}(\\?.*)?$`), async (route) => {
+    ctx.route(new RegExp(`^${api}${path}(\\?.*)?$`), untilClosed(async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
       const resp = await route.fetch();
       return route.fulfill({ response: resp, json: change(await resp.json()) });
-    });
+    }));
   const { left, start, run } = memberIs;
   const asRun = (e) => {
     if (!run) return e;

@@ -145,10 +145,9 @@ def test_who_may_report_what(monkeypatch, tmp_path):
 
     async def scenario():
         people, books = await _library()
-        for_all = {"public", "never drawn"}
-        readable = {who: set(for_all) for who in people}
-        readable["maker"] |= {"private", "hidden", "private and hidden"}
-        readable["site owner"] |= {"private", "hidden", "private and hidden", "no owner"}
+        readable = {who: {"public"} for who in people}
+        readable["maker"] |= {"never drawn", "private", "hidden", "private and hidden"}
+        readable["site owner"] |= {"never drawn", "private", "hidden", "private and hidden", "no owner"}
         sent = Counter()
         for who, person in people.items():
             async with await _as(person) as api:
@@ -422,9 +421,10 @@ def test_nobody_can_hold_a_removal_open(monkeypatch, tmp_path, how):
 
             monkeypatch.setattr(deletion, "stop_jobs", then_made_public)
             flood = [asyncio.create_task(again_and_again(press)) for press in presses]
-            while told[200] < 40:
-                await asyncio.sleep(0.01)
             try:
+                async with asyncio.timeout(15):
+                    while told[200] < 40:
+                        await asyncio.sleep(0.01)
                 async with asyncio.timeout(15):  # a moment is enough
                     if how == "the account is deleted":
                         answer = await maker.post("/auth/delete", json={"handle": "writer"})
@@ -453,11 +453,12 @@ def test_a_report_and_a_removal_in_every_order(monkeypatch, tmp_path, reported_b
     removes it, and a removal that is repeated leaves none."""
 
     async def scenario():
-        from app import deletion
+        from app import deletion, saves
         from app.api.reports import add_report
         from app.documents import BookReport, LibraryBook, utcnow
         from app.writes import RowGone
 
+        monkeypatch.setattr(saves, "_TRIES", 1)  # as for a save
         writer, in_order, seen = await _maker("writer"), _InOrder(monkeypatch, _COMMANDS), Counter()
         orders = [""]
         for order in orders:  # it grows
@@ -496,20 +497,49 @@ def test_a_report_and_a_removal_in_every_order(monkeypatch, tmp_path, reported_b
 @needs_mongo
 def test_a_report_is_sure_only_of_the_row_that_it_wrote(monkeypatch, tmp_path):
     """Two reports. The removal takes the row of "a" away, "b" makes a new one, and "b" is cut off: "a" looked for the book
-    before that and must not vouch for the new row."""
+    before that and must not vouch for the new row. It begins again, and finds no book."""
 
     async def scenario():
         from app import deletion
         from app.api.reports import add_report
+        from app.writes import RowGone
 
         book = await _insert_book(await _maker("writer"))
 
         async def look(tasks):
-            assert tasks["a"].done() and tasks["d"].done() and await _book(book) is None
-            assert [row for row in await _rows() if "expires_at" not in row] == []
+            assert tasks["d"].done() and await _book(book) is None
+            assert isinstance(tasks["a"].exception(), RowGone) and await _rows() == []
 
         works = {who: lambda: add_report(str(book.id), "other", "x") for who in "ab"} | {"d": lambda: deletion.let_go(book)}
-        await _InOrder(monkeypatch, _COMMANDS).run("aadddbad", works, look)
+        await _InOrder(monkeypatch, _COMMANDS).run("aadddbad" + "aaa", works, look)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("times, want", [(1, (200, {"ok": True})), (100, (404, NOT_FOUND))])
+def test_a_report_whose_row_goes_before_it_is_sure(monkeypatch, tmp_path, times, want):
+    """The row of a first report, which was cut off, comes to its end between the mark and the last write of the next one.
+    Thanks are only said for a report that is kept, and it counts once."""
+
+    async def scenario():
+        from app import saves
+        from app.documents import BookReport
+
+        book, gone, real = await _manga(await _maker("writer")), [], saves.mark
+
+        async def then_its_row_ends(model, object_id):
+            await real(model, object_id)
+            if len(gone) < times:
+                gone.append((await BookReport.get_motor_collection().delete_many({})).deleted_count)
+
+        monkeypatch.setattr(saves, "mark", then_its_row_ends)
+        async with await _as(None) as guest:
+            answer = await _send(guest, book, "harmful", note="why")
+        assert (answer.status_code, answer.json()) == want
+        assert set(gone) == {1} and len(gone) <= 5
+        rows = await _rows()
+        assert [(row["reasons"], row["notes"], row["open"], "expires_at" in row) for row in rows] == [({"harmful": 1}, ["why"], True, False)] * (times == 1)
 
     _run(monkeypatch, tmp_path, scenario)
 

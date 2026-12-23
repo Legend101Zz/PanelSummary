@@ -11,8 +11,11 @@ Needs a MongoDB at $TEST_MONGODB_URL; skipped if none is reachable.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from bson import ObjectId
@@ -110,7 +113,7 @@ def test_a_dry_run_takes_no_lock_and_ignores_one(monkeypatch, tmp_path):
 def test_apply_gives_every_book_to_the_owner_and_hides_all_but_the_sample(monkeypatch, tmp_path):
     async def scenario():
         from app import migrate
-        from app.access import is_private, is_site_owner, owns
+        from app.access import is_closed, is_site_owner, owns
         from app.documents import LibraryBook, User
 
         await _old_world()
@@ -130,7 +133,7 @@ def test_apply_gives_every_book_to_the_owner_and_hides_all_but_the_sample(monkey
         assert {title: book.owner_id for title, book in books.items()} == dict.fromkeys(books, str(user.id))
         assert all(isinstance(book.owner_id, str) for book in books.values())
         assert {title: book.visibility for title, book in books.items()} == {"sample": "public", "mine": "private", "another": "private"}
-        assert not is_private(books["sample"]) and is_private(books["mine"]) and is_private(books["another"])
+        assert not is_closed(books["sample"]) and is_closed(books["mine"]) and is_closed(books["another"])
         assert all(owns(book, user) for book in books.values())
         assert await _lock_rows() == []  # the lock is removed at the end
 
@@ -271,6 +274,10 @@ def test_the_owner_row_is_claimed_at_first_sign_in(monkeypatch, tmp_path):
         books = await LibraryBook.find_all().to_list()
         assert len(books) == 3 and all(owns(book, signed_in) for book in books)
         assert len(await books_for(signed_in, "mine")) == 3
+        assert await books_for(None, "public") == []  # step2 puts nothing in the feed: that is for step3
+        for book in books:  # each of them has its manga
+            await _add_edition(LibraryBook.get_motor_collection().database, book.id, 1, 5, ["accepted"])
+        assert (await migrate.step3(apply=True))["books_put_in_feed"] == 3
         assert [book.title for book in await books_for(None, "public")] == ["sample"]  # a guest sees the sample only
 
     _run(monkeypatch, tmp_path, scenario)
@@ -392,6 +399,10 @@ def test_the_command_prints_the_counts_as_lines(monkeypatch, tmp_path, capsys):
         _forget_settings()
 
 
+_NOBODY_MISSES = {"public_books_without_a_first_page": 0, "of_these_with_other_pages": 0}
+_NONE_LOST = [f"{key}: {value}" for key, value in _NOBODY_MISSES.items()]
+
+
 @needs_mongo
 def test_step3_counts_what_the_new_indexes_cannot_take(monkeypatch, tmp_path, capsys, caplog):
     from pymongo.errors import OperationFailure
@@ -405,7 +416,9 @@ def test_step3_counts_what_the_new_indexes_cannot_take(monkeypatch, tmp_path, ca
         database = client[name]
         old = {"created_at": NOW, "updated_at": NOW}
         editions = [("b1", "drawing"), ("b1", "awaiting_plan_review"), ("b1", "complete"), ("b2", "queued"), ("b2", "failed"), ("b3", "cancelled")]
-        kept = database["editions"].insert_many([{"book_id": book, "status": status, **old} for book, status in editions]).inserted_ids
+        ids = [ObjectId() for _ in editions][::-1]  # stored the youngest first: the older one is named first all the same
+        rows = [{"_id": one, "book_id": book, "status": status, **old} for one, (book, status) in zip(ids, editions)]
+        kept = database["editions"].insert_many(rows).inserted_ids
         runs = [("u1", "free", "queued"), ("u1", "free", "running"), ("u1", "own_key", "queued"), ("u2", "free", "failed"), ("u2", "free", "queued")]
         runs += [("u3", "owner", "queued"), ("u3", "owner", "running"), (None, None, "queued"), (None, None, "running")]
         rows = [{"kind": "generate", "book_id": "b", "started_by": who, "lane": lane, "status": status, **old} for who, lane, status in runs]
@@ -421,12 +434,12 @@ def test_step3_counts_what_the_new_indexes_cannot_take(monkeypatch, tmp_path, ca
             assert migrate.main(argv) == code
             said = capsys.readouterr()
             if code == 0:
-                counts = ["books_with_two_open_editions: 1", "people_with_two_open_runs: 2", "books_put_in_feed: 1"]
+                counts = ["books_with_two_open_editions: 1", "people_with_two_open_runs: 2", "books_put_in_feed: 1", *_NONE_LOST]
                 assert said.out.strip().splitlines() == counts
             else:  # one line that says why, and nothing that reads like a result
                 assert said.out == "" and len(said.err.strip().splitlines()) == 1
                 assert "books_with_two_open_editions: 1, people_with_two_open_runs: 2" in said.err
-            assert f"book=b1 editions={kept[0]} {kept[1]}" in caplog.text and "user=u1 lane=free" in caplog.text
+            assert f"book=b1 editions={kept[1]} {kept[0]}" in caplog.text and "user=u1 lane=free" in caplog.text
         assert {collection: list(database[collection].find()) for collection in database.list_collection_names()} == before
 
         def start():
@@ -450,12 +463,18 @@ def test_step3_counts_what_the_new_indexes_cannot_take(monkeypatch, tmp_path, ca
         nothing = ["books_with_two_open_editions: 0", "people_with_two_open_runs: 0"]
         assert migrate.main(["step3"]) == 0
         said = capsys.readouterr()
-        assert said.out.strip().splitlines() == [*nothing, "books_put_in_feed: 1"] and "nothing was written" in said.err
+        assert said.out.strip().splitlines() == [*nothing, "books_put_in_feed: 1", *_NONE_LOST] and "nothing was written" in said.err
+        assert "before the new release starts" in said.err
         assert database["library_books"].count_documents({"feed_edition_id": {"$ne": None}}) == 0
         assert migrate.main(["step3", "--apply"]) == 0
         said = capsys.readouterr()
-        assert said.out.strip().splitlines() == [*nothing, "books_put_in_feed: 1"] and "nothing was written" not in said.err
+        assert said.out.strip().splitlines() == [*nothing, "books_put_in_feed: 1", *_NONE_LOST] and "nothing was written" not in said.err
         assert database["library_books"].find_one({"_id": manga})["feed_edition_id"] == str(drawn)
+        assert migrate.main(["step3"]) == 0
+        assert "before the new release starts" not in capsys.readouterr().err  # nothing is left to do
+        with pytest.raises(SystemExit):
+            migrate.main(["step3", "--help"])
+        assert "BEFORE the new release starts" in " ".join(capsys.readouterr().out.split())
     finally:
         client.drop_database(name)
         client.close()
@@ -530,6 +549,7 @@ def test_step3_puts_every_book_with_a_first_page_in_the_feed(monkeypatch, tmp_pa
         before = await _all_rows(database)
 
         counts = {"books_with_two_open_editions": 0, "people_with_two_open_runs": 0, "books_put_in_feed": 4}
+        counts |= _NOBODY_MISSES  # none of them has an owner, so guests see none today
         for _ in range(2):
             assert await migrate.step3() == counts
         assert await _all_rows(database) == before  # the count writes nothing
@@ -583,7 +603,7 @@ def test_step3_writes_nothing_while_one_of_the_two_counts_is_not_zero(monkeypatc
         else:
             run = {"kind": "generate", "started_by": "u1", "lane": "free", "status": "queued"}
             await database["generation_jobs"].insert_many([{**run, "book_id": book} for book in ("b1", "b2")])
-        counts = {"books_with_two_open_editions": 0, "people_with_two_open_runs": 0, "books_put_in_feed": 1, in_the_way: 1}
+        counts = {"books_with_two_open_editions": 0, "people_with_two_open_runs": 0, "books_put_in_feed": 1, in_the_way: 1, **_NOBODY_MISSES}
         before = await _all_rows(database)
         assert await migrate.step3() == counts
         with pytest.raises(migrate.Refused, match=f"{in_the_way}: 1"):
@@ -591,6 +611,131 @@ def test_step3_writes_nothing_while_one_of_the_two_counts_is_not_zero(monkeypatc
         assert await _all_rows(database) == before
 
     _on_its_own(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_step3_finds_a_first_page_that_was_there_once(monkeypatch, tmp_path):
+    """Others saw the book, and go on seeing it: its page 1 was being drawn again when the release came, or that failed. Its
+    picture stays on the page (``generate.any_page_drawn``)."""
+
+    async def scenario(database):
+        from app import migrate
+
+        async def once(book, made: int, status: str) -> str:
+            edition_id = await _add_edition(database, book, made, made + 1, [status])
+            await database["edition_pages"].update_one({"edition_id": edition_id}, {"$set": {"svg": "<svg/>"}})
+            return edition_id
+
+        want = {}
+        for n, status in enumerate(("pending", "drawing", "failed")):
+            book = await _add_book(database, status)
+            await once(book, 10 * n, status)
+            want[status] = (await once(book, 10 * n + 5, status), _at(10 * n + 6))
+        mixed = await _add_book(database, "one that is there now is better")
+        want["one that is there now is better"] = (await _add_edition(database, mixed, 1, 2, ["accepted"]), _at(2))
+        newer = await once(mixed, 5, "failed")
+        never = await _add_book(database, "never")
+        await _add_edition(database, never, 1, 2, ["failed", "accepted"])
+        await database["edition_pages"].update_many({"svg": None}, {"$set": {"svg": None}})
+
+        assert (await migrate.step3())["books_put_in_feed"] == 4 == (await migrate.step3(apply=True))["books_put_in_feed"]
+        rows = await database["library_books"].find({"feed_at": {"$exists": True}}).to_list(None)
+        assert {row["title"]: (row["feed_edition_id"], row["feed_at"]) for row in rows} == want
+        assert (await migrate.step3(apply=True))["books_put_in_feed"] == 0
+        await database["edition_pages"].update_one({"edition_id": newer}, {"$set": {"status": "accepted"}})
+        assert (await migrate.step3(apply=True))["books_put_in_feed"] == 1
+
+    _on_its_own(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_step3_says_which_books_guests_will_not_see_any_more(monkeypatch, tmp_path, capsys, caplog):
+    """Two counts, and the ids in the log: nothing that names a book or a person. The same before and after ``--apply``."""
+
+    async def make(database) -> dict:
+        maker = str((await database["users"].insert_one({"email": "writer@example.test", "handle": "writer"})).inserted_id)
+        kinds = {
+            "no edition": [], "no page 1": [["failed", "accepted"], ["pending"]], "nothing drawn": [["failed", "pending"]],
+            "drawn": [["failed"], ["accepted"]], "private": [["failed", "accepted"]], "hidden": [], "no owner": [], "owner gone": [],
+        }  # fmt: skip
+        ids = {}
+        for n, (title, editions) in enumerate(kinds.items()):
+            owner = {"no owner": None, "owner gone": str(ObjectId())}.get(title, maker)
+            fields = {"private": {"visibility": "private"}, "hidden": {"visibility": "public", "hidden_at": NOW}}.get(title, {"visibility": "public"})
+            ids[title] = await _add_book(database, title, owner_id=owner, **fields)
+            for m, pages in enumerate(editions):
+                await _add_edition(database, ids[title], 10 * n + m, 10 * n + m, pages)
+        once = await _add_book(database, "drawn once", owner_id=maker, visibility="public")
+        edition_id = await _add_edition(database, once, 500, 501, ["failed"])
+        await database["edition_pages"].update_one({"edition_id": edition_id}, {"$set": {"svg": "<svg/>"}})
+        return ids
+
+    from motor.motor_asyncio import AsyncIOMotorClient
+
+    from app import migrate
+
+    name = _command_env(monkeypatch, tmp_path, OWNER_EMAIL="")
+    client = MongoClient(MONGO_URL)
+
+    async def main():
+        motor = AsyncIOMotorClient(MONGO_URL, tz_aware=True)
+        try:
+            return await make(motor[name])
+        finally:
+            motor.close()
+
+    try:
+        ids = asyncio.run(main())
+        lost = {str(ids["no edition"]): "no", str(ids["no page 1"]): "yes", str(ids["nothing drawn"]): "no"}
+        for argv, put in ((["step3"], 2), (["step3", "--apply"], 2), (["step3"], 0)):
+            caplog.clear()
+            assert migrate.main(argv) == 0
+            said = capsys.readouterr()
+            assert said.out.strip().splitlines() == [
+                "books_with_two_open_editions: 0", "people_with_two_open_runs: 0", f"books_put_in_feed: {put}",
+                "public_books_without_a_first_page: 3", "of_these_with_other_pages: 1",
+            ]  # fmt: skip
+            named = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+            assert sorted(named) == sorted(f"public book without a first page: book={one} other_pages={other}" for one, other in lost.items())
+            assert not any(text in said.out + said.err + caplog.text for text in [*ids, "writer"])
+    finally:
+        client.drop_database(name)
+        client.close()
+        _forget_settings()
+
+
+def _pdf_named(pdf: bytes) -> str:
+    return f"{hashlib.sha256(pdf).hexdigest()}.pdf"
+
+
+@pytest.fixture
+def leftovers(monkeypatch, tmp_path, capsys, caplog):
+    """A database and an empty PDF folder. ``leftovers.look()`` runs the command: its lines, and what the log says."""
+    from app import migrate
+    from app.settings import get_settings
+
+    name = _command_env(monkeypatch, tmp_path, OWNER_EMAIL="")
+    client = MongoClient(MONGO_URL)
+    database, folder = client[name], get_settings().pdf_dir
+    folder.mkdir(parents=True)
+
+    def everything():
+        files = {file.name: file.read_bytes() for file in folder.iterdir()}
+        return files, {one: list(database[one].find()) for one in database.list_collection_names()}
+
+    def look() -> tuple[list[str], str]:
+        before = everything()
+        caplog.clear()
+        assert migrate.main(["leftovers"]) == 0
+        assert everything() == before  # it only reads
+        return capsys.readouterr().out.strip().splitlines(), caplog.text
+
+    try:
+        yield SimpleNamespace(database=database, folder=folder, look=look)
+    finally:
+        client.drop_database(name)
+        client.close()
+        _forget_settings()
 
 
 @needs_mongo
@@ -611,7 +756,7 @@ def test_step3_never_takes_a_newer_edition_away(monkeypatch, tmp_path):
         deleted = await _add_book(database, "deleted meanwhile")
         await _add_edition(database, deleted, 1, 5, ["accepted"])
 
-        real = migrate._for_the_feed
+        real = migrate.missing
 
         async def meanwhile(database):
             found = await real(database)
@@ -620,12 +765,93 @@ def test_step3_never_takes_a_newer_edition_away(monkeypatch, tmp_path):
             return found
 
         assert (await migrate.step3())["books_put_in_feed"] == 2
-        monkeypatch.setattr(migrate, "_for_the_feed", meanwhile)
+        monkeypatch.setattr(migrate, "missing", meanwhile)
         assert (await migrate.step3(apply=True))["books_put_in_feed"] == 0
         rows = {row["title"]: (row["feed_edition_id"], row["feed_at"]) async for row in database["library_books"].find({})}
         assert rows == {"drawn again": tuple(in_the_feed.values()), "raced": tuple(by_the_runner.values())}
 
     _on_its_own(monkeypatch, tmp_path, scenario)
+
+
+def _numbers(files: int, unnamed: int, aside: int, books: int, gone: int) -> list[str]:
+    return [
+        f"pdf_files: {files}", f"pdf_files_that_no_row_names: {unnamed}", f"pdf_files_set_aside_that_a_book_needs: {aside}",
+        f"books: {books}", f"books_whose_owner_is_gone: {gone}",
+    ]  # fmt: skip
+
+
+@needs_mongo
+def test_leftovers_lists_files_and_books_and_changes_nothing(leftovers):
+    """A row names a file by the hash or by the path: old rows, and those of the sample, need not agree."""
+    person = leftovers.database["users"].insert_one({"email": "reader@example.test", "handle": "reader"}).inserted_id
+    names = {who: _pdf_named(who.encode()) for who in ("both", "hash", "path", "kept hash", "kept path", "gone", "nobody", "part")}
+    by_hash = lambda who: {"pdf_hash": names[who][:-4], "pdf_path": "/old/another.pdf"}  # noqa: E731
+    by_path = lambda who: {"pdf_hash": "aa" * 32, "pdf_path": f"/old/{names[who]}"}  # noqa: E731
+    old = _old_book("Mine", names["both"][:-4])
+    books = [{**old, "owner_id": str(person)}, {**old, **by_hash("hash"), "owner_id": None}, {**old, **by_path("path"), "owner_id": str(person)}]
+    books += [{**old, **by_hash("gone"), "title": "Secret name", "owner_id": "f" * 24, "visibility": "public"}]
+    gone = leftovers.database["library_books"].insert_many([{**book, "_id": ObjectId()} for book in books]).inserted_ids[3]
+    leftovers.database["kept_books"].insert_many([by_hash("kept hash"), by_path("kept path")])
+    for who, name in names.items():
+        (leftovers.folder / name).write_bytes(who.encode())
+    part = f"{names['both']}.{'0' * 32}.part"  # an upload that was cut off
+    (leftovers.folder / names["part"]).rename(leftovers.folder / part)
+    (leftovers.folder / names["nobody"]).write_bytes(b" " * 2_000_000)
+    said, log = leftovers.look()
+    assert said == _numbers(8, 2, 0, 4, 1)
+    assert f"no row names this file: {names['nobody']} 2.0 MB" in log and f"no row names this file: {part} " in log
+    assert log.count("no row names this file") == 2
+    assert f"the owner of this book is gone: {gone} public" in log and "Secret name" not in log
+
+
+@needs_mongo
+@pytest.mark.parametrize("in_its_place", ["nothing", "a part of it", "the whole PDF"])
+@pytest.mark.parametrize("held_by", ["library_books", "kept_books", None])
+def test_a_file_set_aside_is_no_leftover_while_a_book_needs_it(leftovers, in_its_place, held_by):
+    """A removal that was stopped in the middle leaves it: it can be the only copy of a book that is there."""
+    pdf = b"%PDF the only copy"
+    name = _pdf_named(pdf)
+    aside = f"{name}.{'0' * 32}.gone"
+    (leftovers.folder / aside).write_bytes(pdf)
+    if in_its_place != "nothing":
+        (leftovers.folder / name).write_bytes(pdf if "whole" in in_its_place else pdf[:9])
+    if held_by:
+        leftovers.database[held_by].insert_one({"pdf_hash": name[:-4], "pdf_path": f"/old/{name}"})
+    said, log = leftovers.look()
+    needed = held_by is not None and in_its_place != "the whole PDF"
+    there = 1 if in_its_place == "nothing" else 2
+    assert said == _numbers(there, 0 if needed else 1 if held_by else there, 1 if needed else 0, 1 if held_by == "library_books" else 0, 0)
+    assert (f"set aside, but a book still needs it: {aside} " in log) == needed
+    assert (f"no row names this file: {aside} " in log) == (not needed)
+
+
+@needs_mongo
+def test_leftovers_does_not_list_the_file_of_an_upload_that_ends_meanwhile(leftovers, monkeypatch):
+    """An upload stores the file and makes its row after that. So the files are read first."""
+    real, name = Path.iterdir, _pdf_named(b"%PDF")
+
+    def the_upload_ends(folder):
+        (leftovers.folder / name).write_bytes(b"%PDF")
+        found = list(real(folder))
+        leftovers.database["library_books"].insert_one(_old_book("New", name[:-4]))
+        return iter(found)
+
+    from app import migrate
+
+    monkeypatch.setattr(Path, "iterdir", the_upload_ends)
+    counts = asyncio.run(migrate.leftovers())
+    monkeypatch.undo()
+    assert (counts["pdf_files"], counts["pdf_files_that_no_row_names"], counts["books"]) == (1, 0, 1)
+
+
+@needs_mongo
+def test_leftovers_refuses_without_the_folder(leftovers, capsys):
+    """With another STORAGE_DIR than the service's no list would be true."""
+    from app import migrate
+
+    leftovers.folder.rmdir()
+    assert migrate.main(["leftovers"]) == 2
+    assert "STORAGE_DIR" in capsys.readouterr().err
 
 
 def _forget_settings():

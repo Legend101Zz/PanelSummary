@@ -161,8 +161,8 @@ const OTHER_REASON: (typeof REASON)[FreeBlock["code"]] = { tone: "wait", icon: <
  * The box that takes the place of a button the person pressed (`said`) takes its focus too: the button is gone, so the focus fell to the page.
  * A focus that is somewhere else stays there. The page moves only for somebody who sees the focus (the keyboard), and only when the box is off the screen.
  */
-function useTakesFocus(said: boolean) {
-  const box = useRef<HTMLDivElement>(null);
+export function useTakesFocus<T extends HTMLElement = HTMLDivElement>(said: boolean) {
+  const box = useRef<T>(null);
   useEffect(() => {
     const el = box.current;
     if (!said || !el || (document.activeElement && document.activeElement !== document.body)) return;

@@ -27,7 +27,7 @@ from starlette.formparsers import MultiPartException
 
 from app import access
 from app.documents import User, as_utc
-from app.pdf_pages import unnamed_disk_faults
+from app.pdf_pages import is_whole, unnamed_disk_faults
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -189,10 +189,11 @@ def _copy(raw, path: Path) -> None:
 
 
 async def store(file: UploadFile, path: Path) -> None:
-    """Put the PDF where its hash says, only when it is not there yet. Two people may hold one PDF, so the file is
-    shared and never rewritten: it is written next to its place under another name, then moved into place."""
+    """Put the PDF where its hash says, only when it is not there whole. Two people may hold one PDF, so the file is
+    shared and a good one is never rewritten. It is written next to its place under another name, then moved into place:
+    whoever opens a broken one meanwhile finds the old file or the new one."""
     with unnamed_disk_faults():
-        if not path.is_file():
+        if not await asyncio.to_thread(is_whole, path):
             await asyncio.to_thread(_copy, file.file, path)
 
 
@@ -231,8 +232,8 @@ def keep_free() -> int:
 
 
 def keep_free_of_pictures() -> int:
-    """The same for the saved page pictures. They stop long before uploads do: a picture that is not kept is drawn again,
-    and nobody's reading may take the room for new books."""
+    """The same for the saved page pictures of books. They stop long before uploads do: a picture that is not kept is
+    drawn again, and nobody's reading may take the room for new books."""
     return 2 * keep_free()
 
 
