@@ -60,6 +60,10 @@ UNUSABLE = "OWN_KEY_BAD_ANSWER"
 _SAID = OWN_KEY_STOPS | {UNUSABLE: ("The answers from {provider} could not be used. Try again later.",) * 2}
 _NOT_USABLE = "The answer could not be used."
 _TOO_MANY_PAGES = "The plan has more pages than this book can have."
+# A request that was turned down, by the provider for what is in the book perhaps, or on the way there: nobody knows whose
+# fault it is, so none is named.
+REFUSED = "OWN_KEY_BAD_REQUEST"
+NOT_TAKEN = "The model did not take this request."
 
 # About twice the longest real answers as they are stored: 84,898, 30,768 and 560,708 bytes.
 _MOST_BYTES = {"BOOK_UNDERSTANDING": 170_000, "ADAPTATION_PLAN": 62_000, "MANGA_PAGE": 1_200_000}
@@ -257,6 +261,8 @@ class OwnKeyRun:
             return {"code": code, "message": _words(code, self.pair.provider, drawn=False)}
         if code == UNUSABLE:
             return {"code": code, "message": _NOT_USABLE}
+        if code == REFUSED:
+            return {"code": code, "message": NOT_TAKEN}
         if code in ("NO_SUBMISSION", "LIMIT"):  # about the model's work on the book
             return {"code": code, "message": _text(error.get("message"), 300) or "failed"}
         return {"code": code, "message": "Something went wrong on our side."}

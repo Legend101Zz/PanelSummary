@@ -33,6 +33,7 @@ REPO = Path(__file__).resolve().parents[2]
 PAIR = "minimax-flash"
 OWN = {"lane": "own_key", "pair": PAIR}
 NOT_USABLE = "The answer could not be used."
+NOT_TAKEN = "The model did not take this request."
 NONE_USABLE = "The answers from MiniMax could not be used. Try again later."
 ONLY_OWN = "This manga is drawn with your own key, so it goes on with your own key."
 PART_BEFORE = "The part before was drawn with your own key, so this one needs your own key too."
@@ -550,7 +551,7 @@ def test_an_ordinary_failure_is_tried_again_and_told_plainly(tmp_path, monkeypat
     _run(tmp_path, monkeypatch, scenario)
 
 
-@pytest.mark.parametrize("code, words", [("OWN_KEY_BAD_ANSWER", NOT_USABLE), ("OWN_KEY_BAD_REQUEST", "Something went wrong on our side.")])
+@pytest.mark.parametrize("code, words", [("OWN_KEY_BAD_ANSWER", NOT_USABLE), ("OWN_KEY_BAD_REQUEST", NOT_TAKEN)])
 def test_what_the_worker_or_the_provider_turns_down_is_a_failed_try(tmp_path, monkeypatch, code, words):
     """The two codes of the worker for an own key that do not end the run: another try can go well."""
 
@@ -562,6 +563,29 @@ def test_what_the_worker_or_the_provider_turns_down_is_a_failed_try(tmp_path, mo
         assert (page.status, page.attempts, (await _edition(edition_id)).status) == ("accepted", 2, "complete")
         assert page.receipts[0]["error"] == {"code": code, "message": words}
         assert "what the browser said" not in await _everything_stored()
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("call, words", [((PAGE, 2), NOT_TAKEN), ((READING, None), f"{NOT_TAKEN} Try again later."), ((PLAN, None), f"{NOT_TAKEN} Try again later.")])
+def test_a_request_that_is_refused_twice_is_not_called_our_fault(tmp_path, monkeypatch, call, words):
+    """The provider says no with a 400, for the content of a book perhaps. Nobody knows here whose fault that is."""
+
+    async def scenario(api, worker, book_id, user):
+        def refused(answer):
+            return answer | {"state": "FAILED", "result": None, "error": {"code": "OWN_KEY_BAD_REQUEST", "message": "invalid params"}}
+
+        def first(answer):
+            worker.changes = {call: refused}
+            return refused(answer)
+
+        worker.changes = {call: first}
+        edition_id = await _press(api, book_id)
+        await _work()
+        view = await _view(api, edition_id)
+        told = view["pages"][1]["error"] if call[0] == PAGE else view["error"]
+        assert (told, view["provider_stop"], worker.asked.count(call)) == (words, None, 2)
+        assert "our side" not in await _everything_stored()
 
     _run(tmp_path, monkeypatch, scenario)
 

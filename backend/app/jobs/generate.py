@@ -41,7 +41,7 @@ from app.documents import (
 from app.feed import enter_feed
 from app.free_pages import not_now
 from app.jobs.free_run import FreeRun, Ticket, Tickets, settle_run, words_of
-from app.jobs.own_key_run import OWN_KEY_STOPS, PAGES_AT_ONCE, UNUSABLE, OwnKeyRun, places
+from app.jobs.own_key_run import NOT_TAKEN, OWN_KEY_STOPS, PAGES_AT_ONCE, REFUSED, UNUSABLE, OwnKeyRun, places
 from app.jobs.runner import BookGone, JobCancelled, JobContext, ProviderStop, taken_by_another
 from app.scope import resolve_scope, scope_of
 from app.settings import get_settings
@@ -83,6 +83,8 @@ def failure_text(ctx: JobContext, error: Optional[dict[str, Any]]) -> str:
     """Why an attempt failed, for the events and the errors that its person reads. The provider's words can be about our
     account with it, so a member never gets them: they are in the receipts."""
     error = error or {}
+    if ctx.own is not None and error.get("code") == REFUSED:
+        return NOT_TAKEN
     if ctx.for_a_member and error.get("code") not in _ABOUT_THE_WORK:
         return _TOO_LONG if error.get("code") == "TIMEOUT" else "Something went wrong on our side."
     return error.get("message", "failed")
@@ -577,7 +579,10 @@ async def _artifact_stage(
     code = (outcome.error or {}).get("code")
     if ctx.own is not None and code in _ABOUT_THE_WORK:  # the person has paid for both, and it was no fault of ours
         raise await _the_end_of(ctx, ctx.own.stop(UNUSABLE, kind))
-    raise RuntimeError(f"{kind} failed after 2 attempts: {code if ctx.for_a_member else last_error}")
+    failed = RuntimeError(f"{kind} failed after 2 attempts: {code if ctx.for_a_member else last_error}")
+    if ctx.own is not None and code == REFUSED:
+        failed.told = f"{NOT_TAKEN} Try again later."  # and not that it was our fault
+    raise failed
 
 
 async def _record_policy(edition: Edition, settings: Any) -> dict[str, Any]:
