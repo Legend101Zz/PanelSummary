@@ -7,8 +7,9 @@
 // NEXT_PUBLIC_API_URL the web server was started with), LOOK_OUT (the folder that holds the default screenshot folder). settings-check.mjs runs it too.
 //
 // At 390x844 and 1440x900, light and dark, a fresh browser for each: every state of the chapter, with its words, a picture, no sideways scroll,
-// targets of 44 px, texts of 16 px (sentences) and 14 px (labels), at most one orange control. Then (`stranger`, `signout`, `delete`, `tabs`, `leave`) what
-// happens to a key when somebody else is signed in meanwhile, and to a saved key when the person signs out, deletes the account, removes the key in another tab, or goes away during the test of a key.
+// targets of 44 px, texts of 16 px (sentences) and 14 px (labels), at most one orange control. Then (`password`, `stranger`, `signout`, `delete`, `tabs`, `leave`) what
+// happens to a key: whether Chrome wants to save it as a password (its own log says so), when somebody else is signed in meanwhile, when the
+// person signs out, deletes the account, removes the key in another tab, or goes away during the test of a key.
 //
 // THE KEY IS MADE UP, AND NOTHING LEAVES THIS MACHINE. The script answers for MiniMax (api.minimax.io) and for our own API in the browser. A request it
 // has no answer for is a FAIL and is aborted, and this Chrome finds no address but localhost, so one that slipped past would reach nobody.
@@ -16,6 +17,7 @@
 // After each state these are searched for the key, whole, in pieces, and written in another way (scripts/own-key-proof/scan.mjs): every request to
 // our own two addresses (address, headers, body), cookies, localStorage, sessionStorage, the address of the page, its markup, and the console. 0 places
 // may have it. Every request to MiniMax must have it once: in its Authorization header.
+import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -26,6 +28,8 @@ import { errorBlock, launchChrome, lookChecks } from "./kit.mjs";
 const KEY = "mmfake-Q7xK2vN9bT4mW8zR1cY6hD3pL5gJ0sF7uE2aZ9kXw3";
 const SECOND = "mmfake-Z1yX3wV5uT7sR9qP2oN4mL6kJ8iH0gF1eD3cB5aA7";
 const MINIMAX = "https://api.minimax.io";
+const OFFLINE = ["--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1"]; // Chrome finds no other address
+const { chromium } = createRequire(new URL("../../package.json", import.meta.url))("playwright-core");
 const VIEWS = [
   [390, 844, "light"],
   [390, 844, "dark"],
@@ -68,7 +72,7 @@ const refusal = (status, type) => [status, { type: "error", error: { type, messa
 
 export const CASES = [
   "off", "free", "empty", "typed", "shown", "testing", "works", "wrong", "no-credit", "limit", "no-answer", "no-storage", "not-sent", "not-saved", "saved", "another", "removed", "not-removed", "owner",
-  "stranger", "signout", "delete", "tabs", "leave",
+  "password", "stranger", "signout", "delete", "tabs", "leave",
 ];
 
 /** The keys in this browser's store: "account pair" and the key. Null: there is no store. */
@@ -97,14 +101,17 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
   mkdirSync(out, { recursive: true });
   const [webOrigin, apiOrigin] = [new URL(web).origin, new URL(api).origin];
   const scratch = mkdtempSync(join(tmpdir(), "model-key-"));
-  const browser = await launchChrome({ args: ["--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1"] });
+  const browser = await launchChrome({ args: OFFLINE });
 
   /** One browser with one tab on the chapter. `world` is what the two servers say in it; a case changes it while it runs. */
   async function open([w, h, theme], name, more = {}) {
     const world = { me: MEMBER, minimax: HELLO, writes: {}, ...more };
     const tag = `${name} ${w} ${theme}`;
     const said = (passed, what) => check(passed, `${tag}: ${what}`);
-    const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: "reduce", deviceScaleFactor: 1, serviceWorkers: "block" });
+    const look = { viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: "reduce", deviceScaleFactor: 1, serviceWorkers: "block" };
+    // Chrome keeps passwords only in a profile, not in the clean contexts of the other cases, and not while it says that it is automated
+    const profile = () => launchChrome({ args: OFFLINE, ignoreDefaultArgs: ["--enable-automation"], ...look }, { launch: (how) => chromium.launchPersistentContext(mkdtempSync(join(scratch, "profile-")), how) });
+    const ctx = name === "password" ? await profile() : await browser.newContext(look);
     const ours = []; // every request to our own two addresses, as text
     const asked = []; // the requests to MiniMax
     const lines = []; // the console
@@ -115,6 +122,7 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
     await ctx.route("**/*", async (route) => {
       const req = route.request();
       const url = new URL(req.url());
+      if (url.protocol === "chrome:") return route.continue(); // Chrome's own page, in `password`
       const all = { method: req.method(), url: req.url(), headers: await req.allHeaders().catch(() => req.headers()), body: req.postDataBuffer()?.toString("latin1") ?? null };
       if (url.origin === MINIMAX) {
         asked.push(all);
@@ -200,6 +208,7 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
         },
       };
     };
+    for (const page of ctx.pages()) await page.close(); // a profile opens with an empty tab
     const first = await tab();
     return {
       ...first, ctx, world, asked, tab, said, theme, w,
@@ -298,7 +307,7 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       s.said((await s.chapter.getByRole("combobox", { name: "Model" }).locator("option").allInnerTexts()).join() === "MiniMax M3.1 Flash", "the model is MiniMax M3.1 Flash");
       const field = s.page.getByLabel("MiniMax key", { exact: true });
       const has = await field.evaluate((e) => [e.type, e.getAttribute("autocomplete"), e.getAttribute("name"), e.form !== null, e.placeholder]);
-      s.said(JSON.stringify(has) === JSON.stringify(["password", "off", null, false, "Paste your key"]), `the field: ${JSON.stringify(has)}`);
+      s.said(JSON.stringify(has) === JSON.stringify(["password", "one-time-code", null, false, "Paste your key"]), `the field: ${JSON.stringify(has)}`);
       s.said((await s.chapter.getByRole("button", { name: "Test key" }).getAttribute("aria-disabled")) === "true", "Test key is off");
     },
     typed: async (s) => {
@@ -420,6 +429,49 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
     },
 
     // ---- where a saved key goes
+    password: async (s) => {
+      /** What Chrome's password manager writes down while `act` runs with a typed key. */
+      const log = async (act) => {
+        const page = await s.ctx.newPage();
+        await page.goto("chrome://password-manager-internals");
+        s.world.minimax = HELLO;
+        await s.reload();
+        await s.own();
+        await s.field.waitFor();
+        await act();
+        await s.page.waitForTimeout(1500);
+        const text = await page.evaluate(() => document.body.innerText);
+        await page.close();
+        if ((await s.stored())?.length) await s.press("Remove key from this browser").then(() => s.says(W.removed));
+        return { saw: text.includes("ProvisionallySaveForm"), asks: /Decision: ASK|Show password prompt/.test(text) };
+      };
+      const works = async () => {
+        await s.type(KEY);
+        await s.press("Test key");
+        await s.says(W.works, "status");
+      };
+      const old = await log(async () => {
+        await s.field.evaluate((e) => e.setAttribute("autocomplete", "off"));
+        await works();
+      });
+      s.said(old.saw && old.asks, "control: with autocomplete=off this Chrome wants to save the key as a password, and its log says so");
+      const now = await log(works);
+      s.said(now.saw && !now.asks, "Chrome does not offer to save a key that works");
+      const shown = await log(async () => {
+        await s.press("Show");
+        await works();
+      });
+      s.said(shown.saw && !shown.asks, "nor one that was shown");
+      const refused = await log(async () => {
+        s.world.minimax = refusal(401, "authentication_error");
+        await s.type(KEY);
+        await s.press("Test key");
+        await s.says(W.wrong, "alert");
+        await s.chapter.getByRole("radio", { name: "Free pages" }).check(); // the field goes off the page
+      });
+      s.said(refused.saw && !refused.asks, "nor one that was refused, when the field goes");
+      return { requests: 4, picture: false };
+    },
     stranger: async (s) => {
       // somebody else signs in, in another tab, while a key is typed here; then again while MiniMax is asked
       const isTheirs = async (when) => {
@@ -521,12 +573,15 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
   try {
     for (const name of CASES.filter((c) => only.includes(c))) {
       // the cases without a picture: once
-      for (const view of ["stranger", "signout", "delete", "tabs", "leave"].includes(name) ? [VIEWS[2]] : VIEWS) {
+      for (const view of ["password", "stranger", "signout", "delete", "tabs", "leave"].includes(name) ? [VIEWS[2]] : VIEWS) {
+        let s;
         try {
-          const s = await open(view, name, name === "off" ? { me: { ...MEMBER, own_key: false } } : name === "owner" ? { me: OWNER } : {});
+          s = await open(view, name, name === "off" ? { me: { ...MEMBER, own_key: false } } : name === "owner" ? { me: OWNER } : {});
           await s.finish((await run[name](s)) ?? {});
         } catch (e) {
           check(false, `${name} ${view[0]} ${view[2]}: it stopped: ${String(e).split("\n")[0].slice(0, 300)}`);
+        } finally {
+          await s?.ctx.close(); // a profile's Chrome is a browser of its own: left open, this script would never end
         }
       }
     }

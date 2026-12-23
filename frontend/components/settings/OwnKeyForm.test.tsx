@@ -143,10 +143,10 @@ const testTyped = async (p: Panel, key = KEY) => {
 };
 
 describe("the field", () => {
-  it("is a password field that no browser fills in, with no name and in no form", () => {
+  it("is a password field that no browser fills in and no password manager keeps, with no name and in no form", () => {
     const html = renderToStaticMarkup(createElement(OwnKeyForm, { person: ME })).replace(/&#x27;/g, "'");
     const input = html.match(/<input[^>]*>/)![0];
-    for (const part of ['type="password"', 'autoComplete="off"', 'spellCheck="false"', 'autoCapitalize="none"', 'placeholder="Paste your key"']) expect(input).toContain(part);
+    for (const part of ['type="password"', 'autoComplete="one-time-code"', 'data-1p-ignore=""', 'data-lpignore="true"', 'data-bwignore=""', 'spellCheck="false"', 'autoCapitalize="none"', 'placeholder="Paste your key"']) expect(input).toContain(part);
     expect(input).not.toMatch(/ name=| value=/);
     expect(html).not.toContain("<form");
     expect(html).toContain(`<label for="${input.match(/ id="([^"]+)"/)![1]}"`);

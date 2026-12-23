@@ -230,14 +230,19 @@ export function KeyOfPair({ person, pair }: { person: string; pair: PairId }) {
               {w.field}
             </label>
             <div className={styles.row}>
-              {/* No `value`: React would copy it into its state and into the page's markup. No `name` and no form: nothing here can be posted. */}
+              {/* No `value`: React would copy it into its state and into the page's markup. No `name` and no form: nothing here can be posted.
+                  "one-time-code", not "off": Chrome does not heed "off" (nor "new-password") on a password field, and offers to save the key in the
+                  person's Google account when the test is done. The data- marks say the same to the extensions of 1Password, LastPass and Bitwarden. */}
               <input
                 ref={field}
                 id={id}
                 className={cx(settings.inp, styles.key)}
                 type={view.shown ? "text" : "password"}
                 placeholder={w.paste}
-                autoComplete="off"
+                autoComplete="one-time-code"
+                data-1p-ignore=""
+                data-lpignore="true"
+                data-bwignore=""
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
