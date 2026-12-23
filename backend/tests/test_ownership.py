@@ -44,15 +44,17 @@ async def _member(**fields):
 
 
 async def _insert_book(owner, visibility="public", *, title="A book", pdf_hash=None, with_pdf=False, **fields):
-    """A parsed book straight in the database. `with_pdf` also stores a real PDF where the app reads it."""
+    """A parsed book straight in the database. `with_pdf` also stores a real PDF where the app reads it, each one with
+    the hash in its name unless `pdf_hash` says another."""
     from app.documents import LibraryBook
     from app.settings import get_settings
 
-    pdf_hash = pdf_hash or uuid.uuid4().hex
+    pdf = _pdf(title) + b"\n%" + uuid.uuid4().hex.encode()  # a comment at its end: no two are the same
+    pdf_hash = pdf_hash or hashlib.sha256(pdf).hexdigest()
     path = get_settings().pdf_dir / f"{pdf_hash}.pdf"
     if with_pdf:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(_pdf(title))
+        path.write_bytes(pdf)
     book = LibraryBook(
         title=title,
         pdf_hash=pdf_hash,

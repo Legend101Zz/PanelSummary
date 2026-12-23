@@ -28,6 +28,7 @@ from app.pdf_pages import (
     is_whole,
     kept_picture,
     picture_name,
+    render_pdf_page,
     tried_before,
     unless_tried,
     unnamed_disk_faults,
@@ -119,8 +120,11 @@ async def _repair(book: LibraryBook, file: UploadFile, pdf_path: Path) -> None:
     """The person of this book has sent its PDF again, and the stored one is broken or gone: they are who sees that."""
     uploads.require_room()
     await uploads.store(file, pdf_path)
+    # what came of the broken file: marks of pages that were too heavy, pictures that an earlier release kept, a count
+    await asyncio.to_thread(shutil.rmtree, _cache_folder(book), ignore_errors=True)
+    there = await LibraryBook.get_motor_collection().update_one({"_id": book.id}, {"$set": {"counted_pages": None}})
     # After the file, as with a new book. A deletion that is still under way looks at the file again at its end.
-    if not await LibraryBook.get_motor_collection().count_documents({"_id": book.id}, limit=1):
+    if not there.matched_count:
         await deletion.remove_pdf_if_unused(book)  # not when another book or a kept one has it
         raise HTTPException(status_code=404, detail="Book not found")
 
@@ -430,7 +434,11 @@ async def pdf_page(book_id: str, page_num: int, request: Request, user: Optional
             png = await asyncio.to_thread(kept_picture, cache)  # a request before this one may have drawn it
             if png is None:
                 pdf, keep_free = _pdf_path(book), uploads.keep_free_of_pictures()
-                png = await _from_the_pdf(book, marker, draw_page, pdf, cache, page_num, keep_free)
+                if await asyncio.to_thread(is_whole, pdf):
+                    png = await _from_the_pdf(book, marker, draw_page, pdf, cache, page_num, keep_free)
+                else:  # a page can be blank then: kept nowhere, so that it is right once the PDF is repaired
+                    png = await _from_the_pdf(book, marker, render_pdf_page, pdf, page_num)
+                    headers = {"Cache-Control": "no-store"}
     if png is None:
         raise HTTPException(status_code=404, detail="Page out of range")
     # Plain bytes, not FileResponse: it takes a long time over a long Range header, from anyone who may see the page.

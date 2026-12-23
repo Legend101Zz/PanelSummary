@@ -6,6 +6,7 @@ Needs a MongoDB at $TEST_MONGODB_URL (throwaway database); skipped if none is re
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 
 import pytest
@@ -996,6 +997,31 @@ def test_a_file_set_aside_by_a_stopped_deletion_goes_back_when_somebody_else_hol
         (pdfs / f"{shared}.pdf.{'1' * 32}.gone").write_bytes(b"left over")  # a second copy, beside the file
         await delete_book(theirs)
         assert list(pdfs.iterdir()) == []
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("in_place, aside, left", [("cut", "whole", "whole"), ("whole", "cut", "whole"), ("cut", "cut too", "cut"), (None, "cut", "cut")])
+def test_a_whole_file_set_aside_takes_the_place_of_a_cut_one(monkeypatch, tmp_path, in_place, aside, left):
+    """It can be the only good copy. A removal that looks at the file for another person must not take it."""
+
+    async def scenario():
+        from app.deletion import delete_book
+        from app.settings import get_settings
+
+        whole = b"%PDF the only good copy"
+        files = {"whole": whole, "cut": whole[:9], "cut too": whole[:7]}
+        shared = hashlib.sha256(whole).hexdigest()
+        mine, *_ = await _full_book(await make_user("member"), pdf_hash=shared, read=False)
+        await _full_book(await make_user("member", email="other@example.test", handle="other"), pdf_hash=shared, read=False)
+        path = get_settings().pdf_dir / f"{shared}.pdf"
+        path.unlink()
+        if in_place is not None:
+            path.write_bytes(files[in_place])
+        path.with_name(f"{path.name}.{'0' * 32}.gone").write_bytes(files[aside])
+        await delete_book(mine)
+        assert [(file.name, file.read_bytes()) for file in path.parent.iterdir()] == [(path.name, files[left])]
 
     _run(monkeypatch, tmp_path, scenario)
 

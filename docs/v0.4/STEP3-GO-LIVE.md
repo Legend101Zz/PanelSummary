@@ -638,7 +638,11 @@ Nothing is drawn any more, for the owner either. A deploy would start the runner
 ```sh
 sudo systemctl enable <runner service>
 sudo systemctl start <runner service>
+sudo systemctl restart <api service>
 ```
+
+The last line matters: until its restart the API still has `MAKING=open`, and people go on starting manga. Then check with the loop of step 8:
+`MAKING=owner` twice.
 
 # Going back to the release before
 
@@ -690,6 +694,9 @@ mongorestore --config <backup folder>/db.yaml --nsInclude '<DB_NAME>.*' --drop <
 
 The first line puts back only the PDF files that are missing. It changes none that is there, and it prints nothing when all goes well.
 
+**After a restore, do items 4, 5 and 6 again before any service starts.** A backup is older than those items: it brings back the free manga that
+waited, and the runner of the release before would draw them with no limit on the money. It brings back the public titles from file names, too.
+
 **To go forward again later**, start at step 5, with two differences:
 
 - **Step 6: skip item 4.** Members own books now. What "If not" says about it could give their books to the owner.
@@ -700,6 +707,7 @@ The first line puts back only the PDF files that are missing. It changes none th
   db.library_books.updateMany({ hidden_for_going_back: { $exists: true } }, { $unset: { hidden_for_going_back: "" } })
   ```
 
-  A book that its person has changed meanwhile stays as that person left it.
+  A book that its person has changed meanwhile stays as that person left it. A book that was still being read when you went back stays private,
+  too; its person can make it public again.
 
 A manga that was ended in item 4 keeps its pages, and its person can go on with it.

@@ -49,12 +49,12 @@ def unnamed_disk_faults() -> Iterator[None]:
         raise PdfNotRead(error.strerror) from None
 
 
-def is_whole(path: Path) -> bool:
-    """Whether the file holds the PDF that it is named after: ``<its SHA-256>.pdf``. False when it is not there, cannot
-    be read to its end, or was cut short or damaged."""
+def is_whole(path: Path, pdf_hash: Optional[str] = None) -> bool:
+    """Whether the file holds the PDF with this SHA-256; without one, the PDF that it is named after (``<SHA-256>.pdf``).
+    False when it is not there, cannot be read to its end, or was cut short or damaged."""
     try:
         with path.open("rb") as pdf:
-            return hashlib.file_digest(pdf, "sha256").hexdigest() == path.stem
+            return hashlib.file_digest(pdf, "sha256").hexdigest() == (pdf_hash or path.stem)
     except OSError:
         return False
 
