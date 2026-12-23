@@ -37,6 +37,9 @@ four minutes, `--mode both` and `--story all` three to nine minutes each, and `-
 
 `all` and `both` start two runs at a time.
 
+`stack.mjs` starts and ends the servers. `scripts/look/own-key-check.mjs` uses it too: there a manga is drawn in a real browser,
+with the site's own pages, and the same places are searched.
+
 ## What a run does
 
 1. It makes a folder in the temporary folder, two false keys (the site's and the user's) and one harmless random word.

@@ -22,7 +22,7 @@ export const plants = ({ ownKey }) => ({
   }),
 });
 
-const PYTHON = /^(api|runner|session|database-\w+|child-\d+)$/;
+const PYTHON = /^(api|runner|session(-\w+)?|database-\w+|child-\d+)$/;
 const WORKER = /^(worker|goal-\d+)$/;
 /**
  * What the unchanged product does that the guards refuse or cannot see into, and why that is no way out for a key.
