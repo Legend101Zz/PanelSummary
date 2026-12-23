@@ -573,7 +573,8 @@ def test_the_owner_uploading_a_pdf_a_book_with_no_owner_holds_gets_that_book(mon
         body = response.json()
         assert body["cached"] is True and body["book"]["id"] == str(old.id)
         assert await LibraryBook.find_all().count() == 1 and await GenerationJob.find_all().count() == 0
-        assert not _pdf_dir(tmp_path).exists() or not any(_pdf_dir(tmp_path).iterdir())
+        # its file was not there, and the upload brings it back
+        assert [(file.name, file.read_bytes()) for file in _pdf_dir(tmp_path).iterdir()] == [(f"{old.pdf_hash}.pdf", data)]
 
     _run(monkeypatch, tmp_path, scenario)
 

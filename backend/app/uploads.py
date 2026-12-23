@@ -27,7 +27,7 @@ from starlette.formparsers import MultiPartException
 
 from app import access
 from app.documents import User, as_utc
-from app.pdf_pages import unnamed_disk_faults
+from app.pdf_pages import is_whole, unnamed_disk_faults
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -188,26 +188,12 @@ def _copy(raw, path: Path) -> None:
         raise
 
 
-def _can_be_opened(path: Path) -> bool:
-    """Whether a PDF is there that can be read to its end. No PyMuPDF here: it says nothing about a page of it."""
-    try:
-        with path.open("rb") as pdf:
-            block = pdf.read(BLOCK)
-            if not block.startswith(b"%PDF"):  # what ``_measure`` asks of an upload
-                return False
-            while block:
-                block = pdf.read(BLOCK)
-    except OSError:
-        return False
-    return True
-
-
 async def store(file: UploadFile, path: Path) -> None:
-    """Put the PDF where its hash says, only when none that can be opened is there. Two people may hold one PDF, so the
-    file is shared and a good one is never rewritten. It is written next to its place under another name, then moved into
-    place: whoever opens a broken one meanwhile finds the old file or the new one."""
+    """Put the PDF where its hash says, only when it is not there whole. Two people may hold one PDF, so the file is
+    shared and a good one is never rewritten. It is written next to its place under another name, then moved into place:
+    whoever opens a broken one meanwhile finds the old file or the new one."""
     with unnamed_disk_faults():
-        if not await asyncio.to_thread(_can_be_opened, path):
+        if not await asyncio.to_thread(is_whole, path):
             await asyncio.to_thread(_copy, file.file, path)
 
 

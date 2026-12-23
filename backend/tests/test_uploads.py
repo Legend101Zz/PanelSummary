@@ -137,33 +137,40 @@ def test_a_file_that_does_not_start_like_a_pdf_is_refused(content):
     assert (refused.value.status_code, refused.value.message) == (400, "That file is not a PDF")
 
 
+WHOLE = b"%PDF" + b"text" * (MB // 2 - 1)  # 2 MB
+
+
+def _place_of(tmp_path, pdf: bytes = WHOLE) -> pathlib.Path:
+    return tmp_path / f"{hashlib.sha256(pdf).hexdigest()}.pdf"
+
+
 def test_store_leaves_a_pdf_that_is_there(tmp_path):
     from app.uploads import store
 
-    path = tmp_path / "a.pdf"
-    path.write_bytes(b"%PDF the first" + bytes(3 * MB))
+    path = _place_of(tmp_path)
+    path.write_bytes(WHOLE)
     before = path.stat()
     upload = _Upload(1)
     asyncio.run(store(upload, path))
     after = path.stat()
     assert (after.st_ino, after.st_mtime_ns, after.st_size) == (before.st_ino, before.st_mtime_ns, before.st_size)
-    assert upload.file.asked == [] and [p.name for p in tmp_path.iterdir()] == ["a.pdf"]
+    assert upload.file.asked == [] and list(tmp_path.iterdir()) == [path]
 
 
 def _nobody_may_read(monkeypatch, path):
-    path.write_bytes(b"%PDF of another day")
+    path.write_bytes(WHOLE)
     path.chmod(0)
 
 
 def _a_bad_place_in_the_middle(monkeypatch, path):
-    path.write_bytes(b"%PDF of another day" + bytes(2 * MB))
+    path.write_bytes(WHOLE)
     real = pathlib.Path.open
 
     class _Bad(io.FileIO):
-        def read(self, size=-1):
+        def readinto(self, block):
             if self.tell() >= MB:
                 raise OSError(errno.EIO, os.strerror(errno.EIO))
-            return super().read(size)
+            return super().readinto(block)
 
     monkeypatch.setattr(
         pathlib.Path, "open", lambda self, mode="r", *more: _Bad(self) if (self, mode) == (path, "rb") else real(self, mode, *more)
@@ -175,15 +182,18 @@ BROKEN = {
     "the disk has a bad place": _a_bad_place_in_the_middle,
     "it is empty": lambda _patch, path: path.write_bytes(b""),
     "it is all zeros": lambda _patch, path: path.write_bytes(bytes(2 * MB)),
+    "it was cut short": lambda _patch, path: path.write_bytes(WHOLE[:MB]),
+    "its second half is zeros": lambda _patch, path: path.write_bytes(WHOLE[:MB] + bytes(MB)),
+    "it is another PDF": lambda _patch, path: path.write_bytes(b"%PDF of another day"),
 }
 
 
 @pytest.mark.parametrize("how", BROKEN)
-def test_store_writes_a_file_again_that_cannot_be_opened(monkeypatch, tmp_path, how):
+def test_store_writes_a_file_again_that_is_not_whole(monkeypatch, tmp_path, how):
     """In one step: whoever opens it finds the old one or the new one, and an open one can be read to its end."""
     from app import uploads
 
-    path, upload, moves = tmp_path / "a.pdf", _Upload(2), []
+    path, upload, moves = _place_of(tmp_path), SimpleNamespace(file=io.BytesIO(WHOLE)), []
     real = os.replace
 
     def watched(old, new):
@@ -197,8 +207,8 @@ def test_store_writes_a_file_again_that_cannot_be_opened(monkeypatch, tmp_path, 
         for gone in ("unlink", "rename"):
             patch.setattr(pathlib.Path, gone, lambda *_args, **_kwargs: pytest.fail("a file was taken away"))
         asyncio.run(uploads.store(upload, path))
-    assert moves == [path] and [p.name for p in tmp_path.iterdir()] == ["a.pdf"]
-    assert path.read_bytes() == b"%PDF" + bytes(2 * MB - 4)
+    assert moves == [path] and list(tmp_path.iterdir()) == [path]
+    assert path.read_bytes() == WHOLE
 
 
 def test_a_broken_file_stays_when_it_cannot_be_written_again(tmp_path):
@@ -1037,6 +1047,110 @@ def test_a_broken_pdf_is_repaired_by_the_next_upload_of_it(monkeypatch, tmp_path
         mine = await LibraryBook.get(answer.json()["book"]["id"])
         assert (mine.owner_id, mine.status) == (str(writer.id), "parsed")
         assert await LibraryBook.get(theirs.id) == before
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("status", ["parsed", "uploaded"])
+def test_a_person_s_own_book_gets_its_pdf_back_from_their_upload(monkeypatch, tmp_path, status):
+    """The person who sees the fault is the one who has the book. Nothing else of it changes, and it is no new book."""
+
+    async def scenario():
+        from app.documents import GenerationJob, LibraryBook, User
+        from app.main import app
+
+        _members_can_make(monkeypatch)
+        pdf = untitled_pdf()
+        reader = await make_user("member")
+        book = await _insert_book(reader, pdf_hash=hashlib.sha256(pdf).hexdigest())
+        await LibraryBook.get_motor_collection().update_one({"_id": book.id}, {"$set": {"status": status}})
+        path = pathlib.Path(book.pdf_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(pdf[: len(pdf) // 2])
+        before = await LibraryBook.get(book.id)
+        async with api_client(app, token=await sign_in(reader)) as api:
+            for _ in range(2):  # the second one finds it whole
+                answer = await api.post("/upload", files=_file(pdf))
+                assert answer.status_code == 200 and answer.json()["cached"], answer.text
+                assert answer.json()["book"]["id"] == str(book.id)
+                assert path.read_bytes() == pdf and _files_on_disk(tmp_path) == [path.name]
+                written = path.stat().st_ino
+            assert path.stat().st_ino == written
+            assert (await api.get(f"/books/{book.id}/pdf/page/1")).content.startswith(b"\x89PNG")
+        assert await LibraryBook.find_all().to_list() == [before] and await GenerationJob.find_all().count() == 0
+        assert (await User.get(reader.id)).uploads_that_day == 0
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("moment", ["before the file is written", "after the file is written"])
+@pytest.mark.parametrize("goes", ["the book", "the account", "a book that is kept", "the account, and the book is kept"])
+def test_a_book_that_goes_while_its_pdf_is_repaired(monkeypatch, tmp_path, goes, moment):
+    """No file stays behind for a book that is gone, and a kept book has its file."""
+
+    async def scenario():
+        from app import uploads
+        from app.deletion import delete_account, let_go
+        from app.documents import GenerationJob, KeptBook, LibraryBook
+        from app.main import app
+        from test_kept_books import _processed_book
+
+        _members_can_make(monkeypatch)
+        pdf, reader = untitled_pdf(), await make_user("member")
+        pdf_hash, kept = hashlib.sha256(pdf).hexdigest(), "kept" in goes
+        book = (await _processed_book(reader, pdf_hash=pdf_hash))[0] if kept else await _insert_book(reader, pdf_hash=pdf_hash, with_pdf=True)
+        path = pathlib.Path(book.pdf_path)
+        path.write_bytes(pdf[: len(pdf) // 2])
+        real_store = uploads.store
+
+        async def it_goes():
+            await (delete_account(reader) if "account" in goes else let_go(book))
+
+        async def store(*args):
+            if moment.startswith("before"):
+                await it_goes()
+            await real_store(*args)
+            if moment.startswith("after"):
+                assert path.read_bytes() == pdf
+                await it_goes()
+
+        monkeypatch.setattr(uploads, "store", store)
+        async with api_client(app, token=await sign_in(reader)) as api:
+            answer = await api.post("/upload", files=_file(pdf))
+        assert (answer.status_code, answer.json()) == (404, {"detail": "Book not found"})
+        assert await LibraryBook.find_all().count() == 0 and await GenerationJob.find_all().count() == 0
+        assert await KeptBook.find_all().count() == (1 if kept else 0)
+        assert _files_on_disk(tmp_path) == ([path.name] if kept else [])
+        assert not kept or path.read_bytes() == pdf
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_full_disk_refuses_the_repair_and_nothing_else(monkeypatch, tmp_path):
+    async def scenario():
+        from app import uploads
+        from app.main import app
+
+        _members_can_make(monkeypatch)
+        real_measure, pdf, reader = uploads.measure, untitled_pdf(), await make_user("member")
+        path = pathlib.Path((await _insert_book(reader, pdf_hash=hashlib.sha256(pdf).hexdigest(), with_pdf=True)).pdf_path)
+
+        async def and_the_disk_is_full(*args):
+            digest = await real_measure(*args)
+            _full(monkeypatch)
+            return digest
+
+        monkeypatch.setattr(uploads, "measure", and_the_disk_is_full)
+        for stored, code in ((pdf[:99], 503), (pdf, 200)):
+            path.write_bytes(stored)
+            _a_disk_with(monkeypatch, lambda: 100 * 1024**3)
+            async with api_client(app, token=await sign_in(reader)) as api:
+                answer = await api.post("/upload", files=_file(pdf))
+            assert answer.status_code == code and path.read_bytes() == stored, answer.text
+        assert _files_on_disk(tmp_path) == [path.name]
 
     _run(monkeypatch, tmp_path, scenario)
 

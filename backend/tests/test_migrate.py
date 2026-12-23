@@ -10,8 +10,11 @@ Needs a MongoDB at $TEST_MONGODB_URL; skipped if none is reachable.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from bson import ObjectId
@@ -449,41 +452,119 @@ def test_step3_counts_what_the_new_indexes_cannot_take(monkeypatch, tmp_path, ca
         _forget_settings()
 
 
-@needs_mongo
-def test_leftovers_lists_files_and_books_and_changes_nothing(monkeypatch, tmp_path, capsys, caplog):
+def _pdf_named(pdf: bytes) -> str:
+    return f"{hashlib.sha256(pdf).hexdigest()}.pdf"
+
+
+@pytest.fixture
+def leftovers(monkeypatch, tmp_path, capsys, caplog):
+    """A database and an empty PDF folder. ``leftovers.look()`` runs the command: its lines, and what the log says."""
     from app import migrate
     from app.settings import get_settings
 
     name = _command_env(monkeypatch, tmp_path, OWNER_EMAIL="")
     client = MongoClient(MONGO_URL)
-    try:
-        database = client[name]
-        assert migrate.main(["leftovers"]) == 2  # with another STORAGE_DIR than the service's, no list would be true
-        assert "STORAGE_DIR" in capsys.readouterr().err
-        person = database["users"].insert_one({"email": "reader@example.test", "handle": "reader"}).inserted_id
-        books = [{**_old_book("Mine", "aa" * 32), "owner_id": str(person)}, {**_old_book("Moved", "bb" * 32), "owner_id": None}]
-        books += [{**_old_book("Secret name", "cc" * 32), "owner_id": "f" * 24, "visibility": "public"}]
-        gone = database["library_books"].insert_many(books).inserted_ids[2]
-        database["kept_books"].insert_one({"pdf_hash": "dd" * 32, "pdf_path": f"/old/{'dd' * 32}.pdf"})
-        folder = get_settings().pdf_dir
-        folder.mkdir(parents=True)
-        named, unnamed = [f"{two * 32}.pdf" for two in ("aa", "bb", "cc", "dd")], [f"{'ee' * 32}.pdf", f"{'aa' * 32}.pdf.{'0' * 32}.gone"]
-        for file in named + unnamed:
-            (folder / file).write_bytes(b"%PDF" + b" " * 2_000_000)
-        rows = {collection: list(database[collection].find()) for collection in database.list_collection_names()}
+    database, folder = client[name], get_settings().pdf_dir
+    folder.mkdir(parents=True)
+
+    def everything():
+        files = {file.name: file.read_bytes() for file in folder.iterdir()}
+        return files, {one: list(database[one].find()) for one in database.list_collection_names()}
+
+    def look() -> tuple[list[str], str]:
+        before = everything()
+        caplog.clear()
         assert migrate.main(["leftovers"]) == 0
-        said = capsys.readouterr().out.strip().splitlines()
-        assert said == ["pdf_files: 6", "pdf_files_that_no_row_names: 2", "books: 3", "books_whose_owner_is_gone: 1"]
-        for file in unnamed:
-            assert f"no row names this file: {file} 2.0 MB" in caplog.text
-        assert not any(f"file: {file} " in caplog.text for file in named)
-        assert f"the owner of this book is gone: {gone} public" in caplog.text and "Secret name" not in caplog.text
-        assert sorted(file.name for file in folder.iterdir()) == sorted(named + unnamed)
-        assert {collection: list(database[collection].find()) for collection in database.list_collection_names()} == rows
+        assert everything() == before  # it only reads
+        return capsys.readouterr().out.strip().splitlines(), caplog.text
+
+    try:
+        yield SimpleNamespace(database=database, folder=folder, look=look)
     finally:
         client.drop_database(name)
         client.close()
         _forget_settings()
+
+
+def _numbers(files: int, unnamed: int, aside: int, books: int, gone: int) -> list[str]:
+    return [
+        f"pdf_files: {files}", f"pdf_files_that_no_row_names: {unnamed}", f"pdf_files_set_aside_that_a_book_needs: {aside}",
+        f"books: {books}", f"books_whose_owner_is_gone: {gone}",
+    ]  # fmt: skip
+
+
+@needs_mongo
+def test_leftovers_lists_files_and_books_and_changes_nothing(leftovers):
+    """A row names a file by the hash or by the path: old rows, and those of the sample, need not agree."""
+    person = leftovers.database["users"].insert_one({"email": "reader@example.test", "handle": "reader"}).inserted_id
+    names = {who: _pdf_named(who.encode()) for who in ("both", "hash", "path", "kept hash", "kept path", "gone", "nobody", "part")}
+    by_hash = lambda who: {"pdf_hash": names[who][:-4], "pdf_path": "/old/another.pdf"}  # noqa: E731
+    by_path = lambda who: {"pdf_hash": "aa" * 32, "pdf_path": f"/old/{names[who]}"}  # noqa: E731
+    old = _old_book("Mine", names["both"][:-4])
+    books = [{**old, "owner_id": str(person)}, {**old, **by_hash("hash"), "owner_id": None}, {**old, **by_path("path"), "owner_id": str(person)}]
+    books += [{**old, **by_hash("gone"), "title": "Secret name", "owner_id": "f" * 24, "visibility": "public"}]
+    gone = leftovers.database["library_books"].insert_many([{**book, "_id": ObjectId()} for book in books]).inserted_ids[3]
+    leftovers.database["kept_books"].insert_many([by_hash("kept hash"), by_path("kept path")])
+    for who, name in names.items():
+        (leftovers.folder / name).write_bytes(who.encode())
+    part = f"{names['both']}.{'0' * 32}.part"  # an upload that was cut off
+    (leftovers.folder / names["part"]).rename(leftovers.folder / part)
+    (leftovers.folder / names["nobody"]).write_bytes(b" " * 2_000_000)
+    said, log = leftovers.look()
+    assert said == _numbers(8, 2, 0, 4, 1)
+    assert f"no row names this file: {names['nobody']} 2.0 MB" in log and f"no row names this file: {part} " in log
+    assert log.count("no row names this file") == 2
+    assert f"the owner of this book is gone: {gone} public" in log and "Secret name" not in log
+
+
+@needs_mongo
+@pytest.mark.parametrize("in_its_place", ["nothing", "a part of it", "the whole PDF"])
+@pytest.mark.parametrize("held_by", ["library_books", "kept_books", None])
+def test_a_file_set_aside_is_no_leftover_while_a_book_needs_it(leftovers, in_its_place, held_by):
+    """A removal that was stopped in the middle leaves it: it can be the only copy of a book that is there."""
+    pdf = b"%PDF the only copy"
+    name = _pdf_named(pdf)
+    aside = f"{name}.{'0' * 32}.gone"
+    (leftovers.folder / aside).write_bytes(pdf)
+    if in_its_place != "nothing":
+        (leftovers.folder / name).write_bytes(pdf if "whole" in in_its_place else pdf[:9])
+    if held_by:
+        leftovers.database[held_by].insert_one({"pdf_hash": name[:-4], "pdf_path": f"/old/{name}"})
+    said, log = leftovers.look()
+    needed = held_by is not None and in_its_place != "the whole PDF"
+    there = 1 if in_its_place == "nothing" else 2
+    assert said == _numbers(there, 0 if needed else 1 if held_by else there, 1 if needed else 0, 1 if held_by == "library_books" else 0, 0)
+    assert (f"set aside, but a book still needs it: {aside} " in log) == needed
+    assert (f"no row names this file: {aside} " in log) == (not needed)
+
+
+@needs_mongo
+def test_leftovers_does_not_list_the_file_of_an_upload_that_ends_meanwhile(leftovers, monkeypatch):
+    """An upload stores the file and makes its row after that. So the files are read first."""
+    real, name = Path.iterdir, _pdf_named(b"%PDF")
+
+    def the_upload_ends(folder):
+        (leftovers.folder / name).write_bytes(b"%PDF")
+        found = list(real(folder))
+        leftovers.database["library_books"].insert_one(_old_book("New", name[:-4]))
+        return iter(found)
+
+    from app import migrate
+
+    monkeypatch.setattr(Path, "iterdir", the_upload_ends)
+    counts = asyncio.run(migrate.leftovers())
+    monkeypatch.undo()
+    assert (counts["pdf_files"], counts["pdf_files_that_no_row_names"], counts["books"]) == (1, 0, 1)
+
+
+@needs_mongo
+def test_leftovers_refuses_without_the_folder(leftovers, capsys):
+    """With another STORAGE_DIR than the service's no list would be true."""
+    from app import migrate
+
+    leftovers.folder.rmdir()
+    assert migrate.main(["leftovers"]) == 2
+    assert "STORAGE_DIR" in capsys.readouterr().err
 
 
 def _forget_settings():

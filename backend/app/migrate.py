@@ -23,7 +23,8 @@ It names each of them in the log (ids only) and writes nothing, with ``--apply``
 person to decide.
 
 leftovers lists the files of the PDF folder that no book and no kept book names, and the books whose owner's row is
-gone. It only reads, and deletes nothing: the file of an upload that is under way is in the list too.
+gone. It only reads, and deletes nothing: the file of an upload that is under way is in the list too. A file that a
+stopped removal set aside, and that a book needs because its own is missing or broken, is listed apart.
 
 Run it only against the database you mean to change: the settings (``MONGODB_URL``, ``DB_NAME``) decide which.
 Logs carry the owner's user id only.
@@ -34,6 +35,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -45,6 +47,7 @@ from pymongo.errors import DuplicateKeyError, OperationFailure
 from app.accounts import free_handle
 from app.db import close_db, init_db
 from app.documents import LIVE_RUN, OPEN_EDITION, Edition, GenerationJob, LibraryBook, User
+from app.pdf_pages import is_whole
 from app.samples import sample_hashes
 from app.settings import get_settings
 
@@ -53,6 +56,7 @@ log = logging.getLogger(__name__)
 LOCK_ID = "step2"
 OLD_INDEX = "pdf_hash_1"
 _INDEX_NOT_FOUND = 27
+_SET_ASIDE = re.compile(r"(.+)\.[0-9a-f]{32}\.gone")  # how ``deletion.remove_pdf_if_unused`` names one
 
 
 class Refused(Exception):
@@ -183,16 +187,19 @@ async def leftovers() -> dict:
     finally:
         client.close()
     named = {name for row in [*books, *kept] for name in (f"{row['pdf_hash']}.pdf", Path(row["pdf_path"]).name)}
-    unnamed = [name for name in files if name not in named]
+    needed = [name for name in files if (aside := _SET_ASIDE.fullmatch(name)) and aside[1] in named and not is_whole(settings.pdf_dir / aside[1])]
+    unnamed = [name for name in files if name not in named and name not in needed]
     ownerless = [book for book in books if book.get("owner_id") is not None and book["owner_id"] not in people]
-    for name in unnamed:
-        size, written = files[name].st_size / 1e6, date.fromtimestamp(files[name].st_mtime)
-        log.warning("no row names this file: %s %.1f MB, written %s", name, size, written)
+    for what, names in (("set aside, but a book still needs it", needed), ("no row names this file", unnamed)):
+        for name in names:
+            size, written = files[name].st_size / 1e6, date.fromtimestamp(files[name].st_mtime)
+            log.warning("%s: %s %.1f MB, written %s", what, name, size, written)
     for book in ownerless:
         log.warning("the owner of this book is gone: %s %s", book["_id"], book.get("visibility", "public"))
     return {
         "pdf_files": len(files),
         "pdf_files_that_no_row_names": len(unnamed),
+        "pdf_files_set_aside_that_a_book_needs": len(needed),
         "books": len(books),
         "books_whose_owner_is_gone": len(ownerless),
     }

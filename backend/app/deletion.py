@@ -71,8 +71,8 @@ async def remove_pdf_if_unused(book: LibraryBook, leaving: Optional[ObjectId] = 
     """The file is shared by every book with the same PDF: it goes only when no book (but ``leaving``) and no kept book
     holds it, and only when it is a file of our own PDF folder.
 
-    An upload that finds the file there does not write it, so a new row can come to need it between the count and
-    the removal. The file is moved aside first and the rows are counted again: it goes back when one holds it now.
+    An upload that finds the file there whole does not write it, so a new row can come to need it between the count
+    and the removal. The file is moved aside first and the rows are counted again: it goes back when one holds it now.
     A removal that was stopped in between is finished here: what it set aside goes too, or back when it is held."""
     with unnamed_disk_faults():
         path = Path(book.pdf_path)
