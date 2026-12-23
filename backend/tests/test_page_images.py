@@ -33,6 +33,7 @@ from test_pdf_process import (
     never_ends,
     never_ends_with,
     new_line,
+    note,
     there,
 )
 from test_preflight import needs_mongo
@@ -365,6 +366,8 @@ def test_a_pdf_removed_while_the_request_waits_is_404(monkeypatch, tmp_path):
 
 
 async def _heavy_book(monkeypatch):
+    """The time limit is short from here on. It also holds for what a new child has to load before it draws: on a busy
+    machine that takes longer, so nothing that must succeed may be asked for under it."""
     from app.api import library
 
     monkeypatch.setattr(library, "PAGE_LIMIT_S", 0.5)
@@ -382,13 +385,14 @@ def test_a_page_that_is_too_heavy_is_tried_once(monkeypatch, tmp_path):
         from app.main import app
 
         async with await owner_client(app) as api:
-            book = await _heavy_book(monkeypatch)
-            url = f"/books/{book.id}/pdf/page/1"
-            both = [asyncio.create_task(api.get(url)) for _ in range(2)]
-            assert (await api.get("/health")).status_code == 200
-            assert not any(one.done() for one in both)  # while the page is being tried
-            for answer in await asyncio.gather(*both):
-                assert (answer.status_code, answer.json()) == TOO_HEAVY
+            with monkeypatch.context() as short_limit:
+                book = await _heavy_book(short_limit)
+                url = f"/books/{book.id}/pdf/page/1"
+                both = [asyncio.create_task(api.get(url)) for _ in range(2)]
+                assert (await api.get("/health")).status_code == 200
+                assert not any(one.done() for one in both)  # while the page is being tried
+                for answer in await asyncio.gather(*both):
+                    assert (answer.status_code, answer.json()) == TOO_HEAVY
             assert [(p.name, p.stat().st_size) for p in _cache_of(book).iterdir()] == [("page-1-2.0.heavy", 0)]
             marker = _cache_of(book) / "page-1-2.0.heavy"
             with monkeypatch.context() as patch:
@@ -452,10 +456,13 @@ def test_a_pdf_whose_pages_are_heavy_to_count_is_tried_once(monkeypatch, tmp_pat
     async def scenario():
         from app.api import library
         from app.main import app
+        from app.pdf_pages import unless_tried
 
         async with await owner_client(app) as api:
             book = await _book()
             await book.set({"page_count": 0})
+            # first the child loads what it needs: under the short limit it could be ended before it counts its try
+            await in_pdf_process(unless_tried, tmp_path / "none", note, tmp_path / "notes", "loaded", limit_s=8)
             monkeypatch.setattr(library, "PAGE_LIMIT_S", 0.8)
             monkeypatch.setattr(library, "count_pages", never_ends_with)
             tried = await asyncio.gather(*(api.get(f"/books/{book.id}/pdf/{what}") for what in ("info", "page/1")))
@@ -721,15 +728,30 @@ def test_the_pictures_of_a_sample_are_kept_and_belong_to_its_pdf(monkeypatch, tm
 
 @needs_mongo
 def test_a_book_that_goes_while_its_heavy_page_is_tried_leaves_no_marker(monkeypatch, tmp_path):
+    """However long the removal takes: the request goes on after it."""
+
     async def scenario():
         from app import deletion
+        from app.api import library
         from app.main import app
+
+        begun, removed = asyncio.Event(), asyncio.Event()
+
+        async def goes_on_after_the_removal(*args, limit_s):
+            begun.set()
+            try:
+                return await in_pdf_process(*args, limit_s=limit_s)
+            finally:
+                await removed.wait()
 
         async with await owner_client(app) as api:
             book = await _heavy_book(monkeypatch)
+            monkeypatch.setattr(library, "in_pdf_process", goes_on_after_the_removal)
             trying = asyncio.create_task(api.get(f"/books/{book.id}/pdf/page/1"))
-            await asyncio.sleep(0.2)
+            async with asyncio.timeout(10):
+                await begun.wait()
             await deletion.keep_book(book)
+            removed.set()
             answer = await trying
         assert (answer.status_code, answer.json()) == (404, {"detail": "Book not found"})
         assert not _cache_of(book).exists()
