@@ -1269,8 +1269,8 @@ export const KEEP_PRIVATE = {
   offMembersBook: "Public, anyone can find it on this site and read it",
   offUndrawnMembersBook: "Public once its first page is drawn: then anyone can find it on this site and read it",
   on: "Private, only you and the site owner can see it",
-  /** `on`, when the person looking is the site owner. */
-  onSiteOwner: "Private, only you see it",
+  /** `on`, when the person looking is the site owner. On a phone it takes two lines, as `off` does: the place of the longer line is held, so a shorter one would leave a gap. */
+  onSiteOwner: "Private, only you see it. It does not show in the feed.",
   /** `on`, when the site owner looks at a member's book: the server lets only its maker make it public (backend/app/api/library.py), so there is no switch. */
   onMembersBook: "Private, only the person who made it and you can see it. Only they can make it public again.",
 } as const;

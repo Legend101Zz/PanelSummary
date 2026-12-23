@@ -58,7 +58,7 @@ describe("KeepPrivate", () => {
   it("on, for the site owner: only you see it, and the line's place is held by that sentence", () => {
     const me = { status: "ready", user: { role: "owner" } } as unknown as MeState;
     const html = unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(KeepPrivate, { book: { id: "b1", visibility: "private", mine: true } }))));
-    expect(lineOf(html)).toContain("Private, only you see it");
+    expect(lineOf(html)).toContain("Private, only you see it. It does not show in the feed.");
     expect(html).not.toContain("site owner can see it");
   });
 

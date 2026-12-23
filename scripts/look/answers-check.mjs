@@ -64,7 +64,7 @@ const W = {
   saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
   public: "Public, anyone can read it. Public manga show in the feed with your handle.",
   publicMembers: "Public, anyone can find it on this site and read it",
-  privateOwner: "Private, only you see it",
+  privateOwner: "Private, only you see it. It does not show in the feed.",
   privateMembers: "Private, only the person who made it and you can see it. Only they can make it public again.",
   notYou: "You are signed out, or signed in with another account. Sign in again and look at your shelf.",
   removeFailed: "Removing did not work. Try again.",
