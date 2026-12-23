@@ -272,13 +272,16 @@ export function actionErrorText(kind: ActionKind, reason: string, status: number
 }
 
 /**
- * What a refused Resume or Retry says on the shelf and in the reader. `error`: what the request threw. With a code, also one this page does not know, it
- * is the server's sentence and nothing after it: it says why and what to do, and "Try again in a moment." may be false.
+ * What a refusal with a code says, also with one that this page does not know: the server's sentence and nothing after it. It says why and what to do, and
+ * "Try again in a moment." or "Choose a different book" may be false. `error`: what the request threw. null: no code, or no sentence.
  */
-export function resumeRefusedText(r: { reason: string; status: number }, error: unknown): string {
-  const said = r.reason.trim();
-  return error instanceof ApiError && error.code && said ? said.replace(/([^.!?])$/, "$1.") : actionErrorText("resume", r.reason, r.status);
+export function codedSentence(reason: string, error: unknown): string | null {
+  const said = reason.trim();
+  return error instanceof ApiError && error.code && said ? said.replace(/([^.!?])$/, "$1.") : null;
 }
+
+/** What a refused Resume or Retry says on the shelf and in the reader. `error`: what the request threw. */
+export const resumeRefusedText = (r: { reason: string; status: number }, error: unknown): string => codedSentence(r.reason, error) ?? actionErrorText("resume", r.reason, r.status);
 
 // ---------------------------------------------------------------------------
 // Continue with the next section (D38, D39)

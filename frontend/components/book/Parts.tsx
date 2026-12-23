@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getPreflight, type BookParts, type FreeStart, type Preflight } from "@/lib/api";
-import { useComeBack, usePoll } from "@/lib/hooks";
+import { createInOrder, useComeBack, usePoll } from "@/lib/hooks";
 import {
   CONTINUE_CHOOSE,
   CONTINUE_CHOOSE_DONE,
@@ -113,6 +113,7 @@ export function ContinueNext({
   const titles = parts.remaining.filter((s) => selected.includes(s.id)).map((s) => s.title);
   const [estimate, setEstimate] = useState<Preflight | null | undefined>(undefined);
   const key = selected.join(",");
+  const [askEstimate] = useState(createInOrder);
 
   // The estimate of a continuation is the estimate of its scope: the new text only (the prior adds a little reading).
   useEffect(() => {
@@ -123,10 +124,11 @@ export function ContinueNext({
     let live = true;
     setEstimate(undefined);
     const t = setTimeout(() => {
+      const take = askEstimate();
       // a failed estimate is no estimate (null): the held line then goes, it never stays as a blank
       getPreflight(bookId, { section_ids: key.split(",") })
-        .then((p) => live && setEstimate(p))
-        .catch(() => live && setEstimate(null));
+        .then((p) => live && take() && setEstimate(p))
+        .catch(() => live && take() && setEstimate(null));
     }, 200);
     return () => {
       live = false;
@@ -149,8 +151,9 @@ export function ContinueNext({
   const keyNow = useRef(key);
   keyNow.current = key;
   const askAgain = async () => {
+    const take = askEstimate();
     const p = await getPreflight(bookId, { section_ids: key.split(",") });
-    if (p && keyNow.current === key) setEstimate(p);
+    if (p && keyNow.current === key && take()) setEstimate(p);
   };
   usePoll(askAgain, FREE_ASK_MS, !!free && selected.length > 0 && mayEnd(block, free.now));
   useComeBack(askAgain, !!free && selected.length > 0 && !pending && !held);

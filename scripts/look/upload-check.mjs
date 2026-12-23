@@ -356,7 +356,7 @@ const STATES = [
   {
     name: "server-error",
     choose: true,
-    want: ["We can’t tell if this PDF was added", "The server answered 502. It may have been added: look at your shelf.", "Try again in a moment.", "Try again"],
+    want: ["We can’t tell if this PDF was added", "The server answered 502. Your PDF may have been added: look at your shelf.", "Try again in a moment.", "Try again"],
     alert: true,
     sim: () => ({ upload: json({}, 502), expectConsole: /Failed to load resource: the server responded with a status of 502/ }),
     make: async (page) => {

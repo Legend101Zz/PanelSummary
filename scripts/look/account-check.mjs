@@ -62,7 +62,8 @@ const W = {
   failed: "Sign-in did not work. Try again.",
   ownerOnly: "For now only the owner of this site can sign in.",
   notSetUp: "Sign-in is not set up on this server.",
-  saveFailed: "Saving did not work. Try again.",
+  // the save got no answer, and the server, asked again, has the old value: a slow one can still save it
+  saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
   signOutFailed: "Sign-out did not work. Try again.",
   handleLength: "A handle has 3 to 20 characters: letters a to z, numbers and _.",
   handleTitle: "This is your handle",
@@ -107,6 +108,7 @@ async function readStack(browser) {
 function stackProblem(seen) {
   const g = seen.guest;
   if (!g || g.user !== null || g.signup !== "open" || g.google !== true) return "the guest does not see sign-up open and Google set up (GET /auth/me says " + JSON.stringify(g) + ")";
+  if (g.making !== "owner") return "making is open, and this check reads what people see while it is closed: start the stack with MAKING=owner";
   if (seen.owner?.user?.handle === "sample_owner" && seen.owner.user.role !== "owner") return "the owner's session is Sample Owner but not the owner: the stack was probably started without OWNER_EMAIL=owner@example.test (see the start line in the README), so restart it with that";
   if (seen.owner?.user?.role !== "owner" || seen.owner.user.handle !== "sample_owner") return "the owner's session is not Sample Owner: seed the fixture again";
   if (seen.member?.user?.role !== "member" || seen.member.user.handle !== "sample") return "the member's session is not Sample Reader: seed the fixture again";
@@ -600,7 +602,7 @@ for (const [w, h] of SIZES) {
       await expectWrites(page, t("the privacy switch"), ["POST /auth/me"], async () => {
         await sw.click({ force: true });
       });
-      check((await page.locator("#privacy [role=alert]").innerText()).trim() === W.saveFailed && (await sw.isChecked()), t(`Privacy: the switch goes back and says "${W.saveFailed}"`));
+      check((await page.locator("#privacy [role=alert]").innerText()).trim() === W.saveUnclear && (await sw.isChecked()), t(`Privacy: the switch goes back and says "${W.saveUnclear}"`));
       await page.locator("#privacy").screenshot({ path: `${OUT}privacy-failed-${sz}.png` });
 
       await go(page, "/settings");
@@ -616,7 +618,7 @@ for (const [w, h] of SIZES) {
       await expectWrites(page, t("Save handle with a good handle"), ["POST /auth/me"], async () => {
         await saveHandle.click();
       });
-      check((await page.locator("#account [role=alert]").innerText()).trim() === W.saveFailed, t(`Account: the failed save says "${W.saveFailed}"`));
+      check((await page.locator("#account [role=alert]").innerText()).trim() === W.saveUnclear, t(`Account: the failed save says "${W.saveUnclear}"`));
 
       await go(page, "/settings");
       await expectWrites(page, t("Sign out"), ["POST /auth/signout"], async () => {
@@ -780,7 +782,7 @@ for (const [w, h] of SIZES) {
       await expectWrites(page, t("Save with a good handle"), ["POST /auth/me"], async () => {
         await dlg.getByRole("button", { name: "Save", exact: true }).click();
       });
-      check((await dlg.locator("[role=alert]").innerText()).trim() === W.saveFailed && (await dlg.count()) === 1, t(`the failed save leaves the dialog open and says "${W.saveFailed}"`));
+      check((await dlg.locator("[role=alert]").innerText()).trim() === W.saveUnclear && (await dlg.count()) === 1, t(`the failed save leaves the dialog open and says "${W.saveUnclear}"`));
       await checkLook(page, "[role=dialog]", t("dialog with the failed save"));
       await shot(page, `handle-dialog-failed-${sz}`);
 
@@ -789,7 +791,7 @@ for (const [w, h] of SIZES) {
       await expectWrites(page, t("Keep it"), ["POST /auth/me"], async () => {
         await dlg.getByRole("button", { name: "Keep it" }).click();
       });
-      check((await dlg.locator("[role=alert]").innerText()).trim() === W.saveFailed, t(`the failed Keep it says "${W.saveFailed}"`));
+      check((await dlg.locator("[role=alert]").innerText()).trim() === W.saveUnclear, t(`the failed Keep it says "${W.saveUnclear}"`));
 
       // Close, Esc and the scrim: the dialog goes at once, one POST goes out in the background (aborted)
       for (const [how, press] of [

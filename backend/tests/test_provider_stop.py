@@ -29,6 +29,10 @@ pytestmark = pytest.mark.skipif(not _mongo_up(), reason="no MongoDB for the prov
 LIMIT_TEXT = "Token Plan usage limit reached: Upgrade your Token Plan or purchase Credits for more usage. (2056)"
 
 
+WAIT_FOR_THE_OTHERS = 20
+"""Seconds. Pages that are not drawn side by side fail the test then, they do not hang it."""
+
+
 def _refusal(code: str, run_id: str, trace: dict | None = None) -> dict:
     messages = {
         "PROVIDER_LIMIT": ("rate_limit_error", 429, LIMIT_TEXT),
@@ -52,6 +56,19 @@ class RefusingWorker(FakeWorker):
         super().__init__(fail_pages=set())
         self.refuse: dict[str, tuple[str, set[int] | None]] = {}  # goal -> (code, pages or None for any call)
         self.refuse_once: set[tuple[str, int | None]] = set()
+        self.together = 0  # the first refused page calls are answered when so many of them have arrived (0: at once)
+        self.came_alone: list[int] = []  # the pages whose call waited in vain for the others
+        self._arrived = asyncio.Event()
+
+    async def _wait_for_the_others(self, page: int) -> None:
+        """A refusal that is back before the next page has asked stops that page, rightly: on a busy machine a worker that
+        answers at once would be too fast for pages that are drawn side by side."""
+        if len(_page_calls(self)) >= self.together:
+            self._arrived.set()
+        try:
+            await asyncio.wait_for(self._arrived.wait(), WAIT_FOR_THE_OTHERS)
+        except TimeoutError:
+            self.came_alone.append(page)
 
     async def runs(self, request: Request):
         body = await request.json()
@@ -60,6 +77,8 @@ class RefusingWorker(FakeWorker):
         rule = self.refuse.get(goal)
         if rule and (rule[1] is None or page in rule[1]):
             self.calls.append({k: body.get(k) for k in ("goal_type", "run_id", "model", "thinking", "vision")} | {"page": page})
+            if self.together and goal == "MANGA_PAGE":
+                await self._wait_for_the_others(page)
             return _refusal(rule[0], body["run_id"], {"provider": "minimax", "model": body["model"], "thinking": body["thinking"]})
         if (goal, page) in self.refuse_once:
             self.refuse_once.discard((goal, page))
@@ -197,9 +216,11 @@ def test_a_plan_limit_on_page_3_stops_the_job_and_resume_finishes(tmp_path, monk
 def test_parallel_pages_stop_after_the_in_flight_calls(tmp_path, monkeypatch):
     worker = RefusingWorker()
     worker.refuse["MANGA_PAGE"] = ("PROVIDER_LIMIT", {1, 2, 3, 4, 5})
+    worker.together = 3
 
     async def body(api, edition_id, run_next_job, edition, resume):
         await run_next_job()
+        assert not worker.came_alone, f"no three pages were drawn side by side: the calls for pages {worker.came_alone} waited {WAIT_FOR_THE_OTHERS} s for the others"
         e = await edition()
         assert e["status"] == "failed" and e["provider_stop"]["code"] == "PROVIDER_LIMIT"
         # Three pages were in flight when the first refusal came; the other two never started.

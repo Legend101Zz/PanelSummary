@@ -87,6 +87,28 @@ describe("who reads: only a member who may make this manga has free pages", () =
   });
 });
 
+describe("one press at a time", () => {
+  it("a second press while the first is out sends nothing; after its answer the next one does", async () => {
+    for (const person of [who("member"), who("owner")]) {
+      const answers: (() => void)[] = [];
+      server.resume = () => new Promise((_, reject) => answers.push(() => reject(new ApiError("No.", 422))));
+      const s = await open(person);
+      const { onRetry } = s.sheet();
+      onRetry("resume");
+      onRetry("resume"); // in the same tick: nothing was drawn between the two
+      await s.settle();
+      s.sheet().onRetry("retry");
+      await s.settle();
+      expect(answers).toHaveLength(1);
+      answers[0]();
+      await s.settle();
+      s.sheet().onRetry("resume");
+      await s.settle();
+      expect(answers).toHaveLength(2);
+    }
+  });
+});
+
 describe("a refused press", () => {
   it("of a member with a code of the free pages: the reason takes the place of the button, and the numbers are asked again", async () => {
     const s = await open();

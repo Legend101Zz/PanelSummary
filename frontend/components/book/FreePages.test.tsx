@@ -28,6 +28,7 @@ const BACK = String.raw`(today|tomorrow) at \d{1,2}:\d{2}( am| pm)?`;
 
 /** "today", or "now" where the day of the tests ends on the reader's own today. */
 const DAY = backAt(RESET, new Date(NOW)).startsWith("today") ? "now" : "today";
+const SHARED = DAY === "now" ? "it is used up for now" : "today's is gone";
 
 const free = (over: Partial<FreeState> = {}): FreeState => ({ limit: 10, used: 4, left: 6, goes_on_left: 5, resets_at: RESET, ...over });
 const view = (over: Partial<FreeView> = {}): FreeView => ({ state: free(), block: null, now: NOW, said: false, ...over });
@@ -276,7 +277,7 @@ describe("OUT OF INK", () => {
     const t = said(html);
     expect(html).toContain("OUT OF\nINK!");
     expect(t).toMatch(new RegExp(`Free pages are used up for ${DAY}\\. They come back ${BACK}\\.`));
-    expect(t).toContain("You still have 6 free pages. We share a daily limit across everyone, and today's is gone.");
+    expect(t).toContain(`You still have 6 free pages. We share a daily limit across everyone, and ${SHARED}.`);
     expect(orange(html)).toBe(0);
     expect(said(ink(block("FREE_DAY_BUDGET"), { state: free({ left: 1 }) }))).toContain("You still have 1 free page.");
     expect(said(ink(block("FREE_DAY_BUDGET"), { state: null }))).not.toContain("You still have");
@@ -405,7 +406,7 @@ describe("a free run that stopped in the middle", () => {
     const t = said(html);
     expect(html).toContain("OUT OF\nINK!");
     expect(t).toMatch(new RegExp(`Free pages are used up for ${DAY}\\. They come back ${BACK}\\.`));
-    expect(t).toContain("You still have 6 free pages. We share a daily limit across everyone, and today's is gone.");
+    expect(t).toContain(`You still have 6 free pages. We share a daily limit across everyone, and ${SHARED}.`);
     expect(t).toContain("The 2 pages drawn so far stay.");
     expect(t).not.toContain("Resume drawing");
     const next = panel("stopped", e, { free: view({ now: Date.parse(RESET) + 60_000 }) });

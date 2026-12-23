@@ -7,7 +7,9 @@
 //   --w 390,1440                  widths, any whole number from 320 to 2000; the height is 844 below 1000 and 900 from 1000 up
 //   --delay 0,800                 ms every API GET is held (0 = fast, 800 = a slow API)
 //   --pages shelf,welcome,book,reader,upload,settings,404
-//   --states finished,partial,stopped,private,not-drawn,drawing     (the book page's states)
+//   --states finished,partial,stopped,private,not-drawn,drawing,free-ready,free-queued,free-out,free-out-mid,free-day     (the book page's
+//                                 states; the free- ones are looked at by one person only, whatever --who says: Sample Writer, a member, on a
+//                                 book of their own. They need a stack with MAKING=open: on a closed one each prints a `skipped ...` line)
 //   --max 0.1                     a row fails above this score
 //   --json <file>                 every row with its value, its three largest moving parts and, on a book row, the height of the hero's .top
 //   --jobs 4                      how many rows are measured at once (1 to 8; each in its own browser contexts); the rows print in the order
@@ -26,15 +28,18 @@
 // The skeletons are checked too (SKELETONS below): each one is held on screen by holding the request that ends it, read, then the request
 // is let go and the settled page is read in the same load. A row fails when the two differ by more than 24 px (SK_MAX), or when either was
 // not found. `book:skeleton <who> <w>` (the hero's .top against the finished book's, at the widths asked for and always at 390, 1000 and
-// 1440; it needs the `complete` seed), `shelf:skeleton` (where the first plank is, under the top of <main>) and `upload:skeleton` (the
-// height of <main>), both at the widths asked for and always at 390 and 1440. The not-drawn book's skeleton is printed as info only.
+// 1440; it needs the `complete` seed), `book:skeleton-own writer <w>` (the same on a member's own finished book, with making open),
+// `shelf:skeleton` (where the first plank is, under the top of <main>) and `upload:skeleton` (the height of <main>), both at the widths
+// asked for and always at 390 and 1440. The not-drawn book's skeleton is printed as info only, and so are Sample Reader's while making is
+// open (MEMBER_MAKER says why).
 //
 // What a row is: (page, state, who, width, delay). At the start of each seed group, one warm-up load for each page path and person (not
 // measured: it keeps the dev server's compile time out of the number; the warm-ups run side by side too). Then, for each row, two measured
 // loads, each in a NEW context (nothing cached); up to --jobs rows are measured at the same time. The row's value is the
-// worse of the two. A measured load: the person is signed in, localStorage["ps-view"] holds the person's own view (`maker` for the owner,
-// else `member` or `guest`: what the app will remember from the last visit), the layout-shift observer is installed before the page starts
-// (buffered; it sums the entries that no click or key caused, and keeps the three largest moving parts), and every API GET is held `delay`
+// worse of the two. A measured load: the person is signed in, localStorage["ps-view"] holds the person's own view (`maker` for the owner
+// and, while making is open, for a member; else `member` or `guest`: what the app will remember from the last visit), the layout-shift
+// observer is installed before the page starts (buffered; it sums the entries that no click or key caused, and keeps the three largest
+// moving parts), and every API GET is held `delay`
 // ms. The score is read 2500 + 2 x delay ms after the network went idle.
 //
 // The safety part comes first: as a guest with `ps-view` = `maker` stored and GET /auth/me held for 3 s, /welcome, /upload, /, /settings and
@@ -46,6 +51,7 @@
 //                                the pages that need no state
 //   `complete`                   finished (Happy Prince)
 //   `drawing`                    drawing (Happy Prince)
+//   `free-ready` and the other four   the writer's book in that state (see frontend/scripts/seed-fixture.ts)
 // It ends by seeding plain `done` again. The seed runs with a clean environment: only the variables the seed reads (SEED_BOOKS_DIR, and
 // SEED_MONGODB_URL when it is set, with PATH and HOME for the tools), never PANELSUMMARY_*, DB_NAME or MONGODB_URL, which belong to the stack.
 // Each seed has a limit of 90 s and is tried once more (a printed line says so); a second failure fails the run with its reason. When
@@ -102,7 +108,11 @@ const WIDTHS = (() => {
 })();
 const DELAYS = list("delay", [0, 800], Number);
 const PAGES = list("pages", SHIFT_PAGES);
-const STATES = list("states", ["finished", "partial", "stopped", "private", "not-drawn", "drawing"]);
+/** The writer's own book in each state with free pages: which of the two that the seed gives them (their ids are in what the seed prints). */
+const ESSAY = "Writer Fixture Essay";
+const TALES = "Writer Fixture Tales";
+const FREE_STATES = { "free-ready": ESSAY, "free-queued": ESSAY, "free-out": ESSAY, "free-out-mid": TALES, "free-day": TALES };
+const STATES = list("states", ["finished", "partial", "stopped", "private", "not-drawn", "drawing", ...Object.keys(FREE_STATES)]);
 const SK_MAX = 24; // a skeleton and the settled page it stands for differ by at most this (px)
 const MAX = Number(option("max", "0.1"));
 if (!Number.isFinite(MAX) || MAX < 0) stop("shift-check: --max is a number such as 0.1.");
@@ -201,8 +211,9 @@ async function openContext(browser, { w, h, who, view, delay = 0, hold = null, o
 
 const hideDev = (page) => page.addStyleTag({ content: "nextjs-portal{display:none!important}" }).catch(() => {});
 const sizeOf = (w) => ({ w, h: w >= 1000 ? 900 : 844 });
-/** What the app will remember of the person: the maker's view for the owner, else their own. */
-const viewOf = (who) => (who === "owner" ? "maker" : who);
+/** What the app will remember of the person (lib/view.ts): the maker's view for whoever can make manga, also a member while making is open. Set below, from the server's answer. */
+let membersMake = false;
+const viewOf = (who) => (who === "owner" || (who !== "guest" && membersMake) ? "maker" : who === "writer" ? "member" : who);
 
 // ---------------------------------------------------------------------------- the safety part
 const lines = [];
@@ -363,11 +374,25 @@ async function measure(browser, { w, h, who, delay, path, wantTop }) {
  */
 const SKELETONS = [
   { name: "book:skeleton", page: "book", state: "finished", group: "complete", path: `/books/${HAPPY}`, hold: `/books/${HAPPY}`, read: "top", what: "top", widths: [390, 1000, 1440] },
-  { name: "book:skeleton-not-drawn", page: "book", state: "not-drawn", group: "done", path: `/books/${CIVIL}`, hold: `/books/${CIVIL}`, read: "top", what: "top", widths: [390, 1440], info: true },
+  // the maker's skeleton stands for a book of one's own: for a member who can make manga that is theirs, not Sample Owner's (see skInfo)
+  { name: "book:skeleton-own", page: "book", state: "free-out", group: "free-out", own: TALES, who: ["writer"], read: "top", what: "top", widths: [390, 1000, 1440] },
+  { name: "book:skeleton-not-drawn", page: "book", state: "not-drawn", group: "done", path: `/books/${CIVIL}`, hold: `/books/${CIVIL}`, read: "top", what: "top", widths: [390, 1440], info: "one skeleton stands for this book and the finished one" },
   { name: "shelf:skeleton", page: "shelf", group: "done", path: "/", hold: "/auth/me", read: "plank", what: "first plank", widths: [390, 1440] },
   { name: "upload:skeleton", page: "upload", group: "done", path: "/upload", hold: "/auth/me", read: "main", what: "main", widths: [390, 1440] },
 ];
 const skWidths = (sk) => [...new Set([...WIDTHS, ...sk.widths])].sort((a, b) => a - b);
+
+/**
+ * Why a skeleton row is printed and not judged, or null. A member who can make manga is remembered as a maker, so their skeletons are the ones
+ * of Sample Owner's screens: a book of one's own, a shelf with books, an upload page without the member's lines. Sample Reader's screens are
+ * not those. How much their pages jump is judged all the same, by the layout-shift rows; their own finished book by `book:skeleton-own`.
+ */
+const MEMBER_MAKER = {
+  "book:skeleton": "a maker's skeleton, and this is somebody else's book",
+  "shelf:skeleton": "a maker's skeleton has books, and this member has none yet",
+  "upload:skeleton": "a member's page has more lines under the place for the PDF",
+};
+const skInfo = (sk, who) => sk.info ?? (who === "member" && membersMake ? MEMBER_MAKER[sk.name] ?? null : null);
 
 /** In the page: what a skeleton row compares (`read`), on the skeleton (phase "skeleton": the <main> that is aria-busy) or on the settled page. px, or null when not found. */
 function readPart({ read, phase }) {
@@ -414,17 +439,18 @@ async function skeletonVsPage(browser, { w, h, who, sk }) {
 function skeletonRow(sk, who, w, got) {
   const tag = `${sk.name} ${who} ${w}`;
   const record = { row: tag, page: sk.page, state: "skeleton", who, w };
+  const info = skInfo(sk, who);
   if (got.error) {
-    if (sk.info) console.log(`info ${tag} could not be measured (${got.error})`);
+    if (info) console.log(`info ${tag} could not be measured (${got.error})`);
     else say(false, `${tag} could not be measured (${got.error})`);
-    results.push({ ...record, error: got.error, ok: sk.info ? null : false });
+    results.push({ ...record, error: got.error, ok: info ? null : false });
     return;
   }
   const v = skeletonVerdict(got, SK_MAX);
   const nums = `[skeleton ${got.skeleton ?? "-"} px, page ${got.real ?? "-"} px, ${v.diff === null ? "-" : `${v.diff > 0 ? "+" : ""}${v.diff}`} px]`;
-  results.push({ ...record, skeleton: got.skeleton, real: got.real, diff: v.diff, ok: sk.info ? null : v.ok });
-  if (sk.info) {
-    console.log(`info ${tag} ${nums} (not judged: one skeleton stands for this book and the finished one)`);
+  results.push({ ...record, skeleton: got.skeleton, real: got.real, diff: v.diff, ok: info ? null : v.ok });
+  if (info) {
+    console.log(`info ${tag} ${nums} (not judged: ${info})`);
     return;
   }
   const why = v.missing
@@ -480,6 +506,20 @@ async function measureRow(browser, { r, who, w, delay }) {
   };
 }
 
+/** The id of the writer's own book of this title, as the server lists it for them. */
+async function writersBook(browser, title) {
+  const ctx = await browser.newContext();
+  try {
+    await signInAs(ctx, "writer");
+    const books = await (await ctx.request.get(`${API}/books`)).json();
+    const book = books.find((b) => b.mine && b.title === title);
+    if (!book) throw new Error(`shift-check: the writer has no "${title}" after the seed`);
+    return book.id;
+  } finally {
+    await ctx.close();
+  }
+}
+
 // ---------------------------------------------------------------------------- the rows
 const started = Date.now();
 // Playwright would exit on SIGINT/SIGTERM by itself, before the run could end on the done seed: the run handles both signals itself.
@@ -527,6 +567,7 @@ try {
   const problem = stackProblem(seen);
   if (problem) throw new Error(`The stack is not as this check needs it: ${problem}.`);
   const ids = seen.ids;
+  membersMake = seen.member.can_make === true;
 
   await safety(browser, [
     ["/welcome", "/welcome"],
@@ -548,7 +589,7 @@ try {
   const SIMPLE = { shelf: "/", welcome: "/welcome", reader: `/books/${HAPPY}/read?edition=${EDITION}&page=1`, upload: "/upload", settings: "/settings", 404: "/no-such-page" };
   const rows = [];
   for (const p of PAGES) {
-    if (p === "book") for (const s of STATES) rows.push({ name: `book:${s}`, page: "book", state: s, group: BOOK[s].group, path: `/books/${BOOK[s].id}` });
+    if (p === "book") for (const s of STATES.filter((s) => BOOK[s])) rows.push({ name: `book:${s}`, page: "book", state: s, group: BOOK[s].group, path: `/books/${BOOK[s].id}` });
     else rows.push({ name: p, page: p, state: null, group: "done", path: SIMPLE[p] });
   }
   const groups = [
@@ -556,31 +597,40 @@ try {
     { id: "complete", seed: ["complete", "--state", "complete"] },
     { id: "drawing", seed: ["drawing", "--state", "drawing"] },
   ];
+  // a member who can make manga, on a book of their own: each state is a seed, and its one row has the book's address once it is seeded
+  for (const s of PAGES.includes("book") ? STATES.filter((s) => FREE_STATES[s]) : []) {
+    groups.push({ id: s, seed: [s, "--state", s], free: FREE_STATES[s] });
+    rows.push({ name: `book:${s}`, page: "book", state: s, group: s, who: ["writer"], path: null });
+  }
+  /** Who looks at a row. */
+  const lookers = (r) => r.who ?? WHO;
   for (const g of groups) {
     const mine = rows.filter((r) => r.group === g.id);
     // the skeletons of the pages (and book states) asked for, in the seed that holds their page
     const sks = SKELETONS.filter((sk) => sk.group === g.id && PAGES.includes(sk.page) && (!sk.state || STATES.includes(sk.state)));
     if (!mine.length && !sks.length) continue;
-    if (!RESEED && !g.seeded) {
-      // one line for every row that is not measured, so a run with --no-reseed says what it did not measure
-      const why = `--no-reseed: it needs the ${g.id} seed, and the database holds the done seed`;
-      for (const r of mine) for (const who of WHO) for (const w of WIDTHS) for (const delay of DELAYS) console.log(`skipped ${r.name} ${who} ${w} ${delay}ms (${why})`);
-      for (const sk of sks) for (const who of WHO) for (const w of skWidths(sk)) console.log(`skipped ${sk.name} ${who} ${w} (${why})`);
+    if ((!RESEED && !g.seeded) || (g.free && !membersMake)) {
+      // one line for every row that is not measured, so the run says what it did not measure
+      const why = g.free && !membersMake ? "making is closed on this stack: start it with MAKING=open" : `--no-reseed: it needs the ${g.id} seed, and the database holds the done seed`;
+      for (const r of mine) for (const who of lookers(r)) for (const w of WIDTHS) for (const delay of DELAYS) console.log(`skipped ${r.name} ${who} ${w} ${delay}ms (${why})`);
+      for (const sk of sks) for (const who of lookers(sk)) for (const w of skWidths(sk)) console.log(`skipped ${sk.name} ${who} ${w} (${why})`);
       continue;
     }
     if (RESEED && !g.seeded) await seed(...g.seed);
+    if (g.free) for (const r of mine) r.path = `/books/${await writersBook(browser, g.free)}`;
+    for (const sk of sks) if (sk.own) sk.path = sk.hold = `/books/${await writersBook(browser, sk.own)}`;
     // one warm-up for each page path and person at the start of the group (side by side); then the rows, then the skeletons
     const warm = [];
-    for (const x of [...mine, ...sks]) for (const who of WHO) if (!warm.some((y) => y.path === x.path && y.who === who)) warm.push({ path: x.path, who });
+    for (const x of [...mine, ...sks]) for (const who of lookers(x)) if (!warm.some((y) => y.path === x.path && y.who === who)) warm.push({ path: x.path, who });
     await orderedPool(warm, JOBS, (x) => warmUp(browser, { ...sizeOf(WIDTHS[0]), who: x.who, path: x.path }));
     const units = [];
-    for (const r of mine) for (const who of WHO) for (const w of WIDTHS) for (const delay of DELAYS) units.push({ r, who, w, delay });
+    for (const r of mine) for (const who of lookers(r)) for (const w of WIDTHS) for (const delay of DELAYS) units.push({ r, who, w, delay });
     await orderedPool(units, JOBS, (u) => measureRow(browser, u), ({ ok, text, record }) => {
       say(ok, text);
       results.push(record);
     });
     const skUnits = [];
-    for (const sk of sks) for (const who of WHO) for (const w of skWidths(sk)) skUnits.push({ sk, who, w });
+    for (const sk of sks) for (const who of lookers(sk)) for (const w of skWidths(sk)) skUnits.push({ sk, who, w });
     await orderedPool(
       skUnits,
       JOBS,

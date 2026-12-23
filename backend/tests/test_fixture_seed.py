@@ -14,7 +14,7 @@ import os
 import re
 import stat
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -486,6 +486,55 @@ def test_every_fixture_book_belongs_to_sample_owner_and_the_old_pdf_index_goes(s
             client.close()
     finally:
         _drop(db_name)
+
+
+@needs_mongo
+def test_a_seed_can_give_the_writer_a_book_pages_a_start_and_a_day_and_the_next_one_takes_them_back(seed, monkeypatch, tmp_path, capsys):
+    """The states with free pages. What the seed writes is read back by the server's own code, and nothing of it stays."""
+
+    async def scenario():
+        from app.documents import FreeStart, KeptBook, LibraryBook, SpendDay, User, utcnow
+        from app.free_pages import committed_on, left_today, pages_left, utc_day
+
+        from test_preflight import MONGO_URL
+
+        name = os.environ["DB_NAME"]
+        monkeypatch.setattr(seed, "FIXTURE_URLS", (MONGO_URL,))
+        monkeypatch.setattr(seed, "FIXTURE_DB", name)
+        monkeypatch.setattr(seed, "SESSIONS_FILE", tmp_path / ".dev" / "fixture-sessions.json")
+        payload = _book_payload(tmp_path, private=False)
+        payload["books"][0]["doc"]["owner_id"] = seed.SAMPLE_IDS["writer"]
+        edition = "5a3b0000000000000000abcd"
+        payload["people"] = {"writer": {"free_pages_used": 6, "welcomed": False}}
+        payload["started_today"] = ["writer"]
+        payload["spent_today"] = {edition: 10}
+        seed.insert(payload)
+
+        writer = await User.find_one(User.handle == "writer")
+        member = await User.find_one(User.handle == "sample")
+        assert sorted([b.owner_id async for b in LibraryBook.find()]) == [seed.SAMPLE_OWNER_ID, str(writer.id)]
+        now = utcnow()
+        assert (pages_left(writer), pages_left(member)) == (4, 10) and not writer.welcomed and member.welcomed
+        assert await left_today(writer, now) == (0, 5) and await left_today(member, now) == (1, 5)
+        assert await committed_on(utc_day(now)) == 10
+        assert (await SpendDay.find_one()).runs[edition].open is False
+        start = await FreeStart.find_one()
+        assert timedelta(days=1) <= start.expires_at.replace(tzinfo=timezone.utc) - now <= timedelta(days=2)
+
+        await KeptBook.get_motor_collection().insert_one({"pdf_hash": "x"})  # left by a removed book of the last use
+        seed.insert({"storage_dir": str(tmp_path / "storage"), "books": []})
+        writer = await User.get(writer.id)
+        assert pages_left(writer) == 10 and writer.welcomed and await left_today(writer, now) == (1, 5)
+        assert await committed_on(utc_day(now)) == 0 and await KeptBook.find_one() is None
+
+        for wrong in ({"people": {"writer": {"role": "owner"}}}, {"people": {"nobody": {}}}, {"started_today": ["nobody"]}, {"books": _book_payload(tmp_path, private=False)["books"], "owner": "5a3b000000000000000000ff"}):
+            if stranger := wrong.pop("owner", None):
+                wrong["books"][1]["doc"]["owner_id"] = stranger
+            with pytest.raises(SystemExit):
+                seed.insert({"storage_dir": str(tmp_path / "storage"), "books": [], **wrong})
+            assert await LibraryBook.count() == 0 and await User.count() == 3  # it said no before it wrote anything
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_fixseed", COOKIE_SECURE="false", OWNER_EMAIL="owner@example.test")
 
 
 @needs_mongo

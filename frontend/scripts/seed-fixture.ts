@@ -5,7 +5,7 @@
  *   export SEED_BOOKS_DIR=<folder with the three PDFs below>
  *   # from the repository root:
  *   apps/agent-worker/node_modules/.bin/tsx frontend/scripts/seed-fixture.ts \
- *     --storage <dir> [--state drawing|drawing-start|done|cancelled|complete|provider-stop|review|failed|empty] [--with-unreadable] [--with-reading] [--with-visitor-books]
+ *     --storage <dir> [--state drawing|drawing-start|done|cancelled|complete|provider-stop|review|failed|empty|free-...] [--with-unreadable] [--with-reading] [--with-visitor-books] [--new-writer]
  *
  * SEED_BOOKS_DIR (required for every state but "empty", which writes no book): the folder that holds the three PDFs the
  * fixture parses, by these names: happy-prince-and-other-tales.pdf, civil-disobedience.pdf, happy-prince-two-tales.pdf
@@ -30,6 +30,7 @@
  *   everyone but Sample Owner) and "Stopped Fixture Tales" (public, its run stopped by the model service: failed edition with a
  *   provider_stop, pages 1-6 drawn, 7 and 8 never tried). Their PDFs are the Happy Prince file with a few bytes added, so the
  *   hash differs (a person holds one book per PDF). Not combined with --state empty.
+ * - with --new-writer, Sample Writer has never been here: the app asks them for their handle, as after a first sign-in.
  *
  * The fixture's source references (units u01..u12 on pages 1..6) are
  * re-pointed at the real PDF: each fixture unit is matched to the PDF page
@@ -52,13 +53,26 @@
  *                   crash: "RuntimeError: understanding failed after 2 attempts: ..."), no plan, no pages, job failed
  * --state empty     no books at all: the empty shelf (not combined with --with-unreadable)
  *
- * Every book belongs to Sample Owner (the database side sets `owner_id`); all are public except the unreadable scan.
+ * A member's free pages (the stack must run with MAKING=open, as ./start.sh does; signInAs(context, "writer")). Sample Writer's own books are
+ * "Writer Fixture Essay" (not drawn) and "Writer Fixture Tales" (a copy of the Happy Prince run, drawn with free pages):
+ * --state free-ready    the essay can be drawn: 10 of 10 free pages left
+ * --state free-queued   the essay waits in line behind Sample Owner's Happy Prince, which is being drawn (as in the state "drawing")
+ * --state free-out      0 of 10 left: the tales are done (6 pages), the essay can't be drawn (OUT OF INK)
+ * --state free-out-mid  the tales stopped at page 7, when the free pages were used up
+ * --state free-day      everybody's money of the day is used up: the tales stopped at page 7 for it, the essay can't be drawn today, and 4 of 10
+ *                       are left. It ends at the next 00:00 UTC, as on the real site
  *
- * Every run wipes its six collections first and uses stable ids, so a state replaces the
+ * A run "at work" belongs to its lane and has a lease of LEASE_HOURS, so no job runner takes it up while somebody looks at it. The lease ends,
+ * else the run would keep the free lane closed on this database for good (backend/app/lanes.py). After it, the runner of the stack goes on
+ * with the run: the fixture stack has the replay worker (scripts/look/README.md), so that costs nothing.
+ *
+ * Every book belongs to Sample Owner but the writer's two; all are public except the unreadable scan.
+ *
+ * Every run wipes its collections first (what is counted of free pages too) and uses stable ids, so a state replaces the
  * previous one and URLs survive a reseed. Nothing here calls a model.
  *
  * Every run (also "empty") also writes three signed-in people, "Sample Owner" (role owner, handle sample_owner),
- * "Sample Reader" (role member, handle sample) and "Sample Writer" (role member, handle writer; owns no book), a session
+ * "Sample Reader" (role member, handle sample) and "Sample Writer" (role member, handle writer; owns a book in the free states only), a session
  * for each, and the three cookie tokens to .dev/fixture-sessions.json at the repository root:
  * {"cookie": "ps_session", "owner": "<token>", "member": "<token>", "writer": "<token>"}
  * (mode 600, git-ignored; the same tokens on every reseed while the file holds all three people; the tokens are never printed). scripts/look/session.mjs reads it.
@@ -96,6 +110,16 @@ function bookPaths(): Record<keyof typeof BOOK_FILES, string> {
 
 const STATES = ["drawing", "drawing-start", "done", "cancelled", "complete", "provider-stop", "review", "failed", "empty"] as const;
 type State = (typeof STATES)[number];
+/** The states of a member with free pages, and the state of Sample Owner's own manga in each. */
+const FREE_STATES = { "free-ready": "done", "free-queued": "drawing", "free-out": "complete", "free-out-mid": "done", "free-day": "done" } as const satisfies Record<string, State>;
+type FreeState = keyof typeof FREE_STATES;
+const isFree = (state: string): state is FreeState => Object.hasOwn(FREE_STATES, state);
+
+/** The sample people's ids (SAMPLE_IDS in seed_fixture_db.py). */
+const OWNER_ID = "5a3b00000000000000000001";
+const WRITER_ID = "5a3b00000000000000000003";
+/** How long a seeded run "at work" is left alone by a job runner. */
+const LEASE_HOURS = 2;
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -202,15 +226,18 @@ const OMITTED = [{ claim: "c15", reason: "A side remark about the Charity Childr
 function main() {
   const storage = arg("storage");
   if (!storage) throw new Error("--storage <dir> is required (the backend's STORAGE_DIR)");
-  const state = (arg("state") ?? "drawing") as State;
-  if (!(STATES as readonly string[]).includes(state)) throw new Error(`unknown --state ${state} (one of ${STATES.join(", ")})`);
+  const asked = arg("state") ?? "drawing";
+  const free = isFree(asked) ? asked : null;
+  const state: State = free ? FREE_STATES[free] : (asked as State);
+  if (!(STATES as readonly string[]).includes(state)) throw new Error(`unknown --state ${asked} (one of ${[...STATES, ...Object.keys(FREE_STATES)].join(", ")})`);
+  const people = { writer: { ...(process.argv.includes("--new-writer") ? { welcomed: false } : {}), ...(free === "free-out" || free === "free-out-mid" ? { free_pages_used: 10 } : free === "free-day" ? { free_pages_used: 6 } : {}) } };
   const withUnreadable = process.argv.includes("--with-unreadable");
   const withReading = process.argv.includes("--with-reading");
   const withVisitorBooks = process.argv.includes("--with-visitor-books");
   if (state === "empty") {
     if (withUnreadable || withReading || withVisitorBooks) throw new Error("--state empty writes no books; leave out --with-unreadable, --with-reading and --with-visitor-books");
     // the collections are wiped and nothing is written: the empty shelf
-    const out = JSON.parse(python(["insert"], JSON.stringify({ storage_dir: path.resolve(storage), books: [] })));
+    const out = JSON.parse(python(["insert"], JSON.stringify({ storage_dir: path.resolve(storage), books: [], people })));
     console.log(JSON.stringify({ ...out, state }, null, 2));
     return;
   }
@@ -544,9 +571,10 @@ function main() {
     message: finished ? finishedMessage : drawingStart ? `0 of ${pageTotal} pages ready` : `Page 6 is ready (6 of ${pageTotal})`,
     error: providerStop ? providerReason : runFailed ? runError : null,
     cancel_requested: cancelled,
-    // a far-future lease: a job runner started for upload tests never adopts this job
+    lane: "owner",
+    started_by: OWNER_ID,
     lease_owner: finished ? null : "frontend-fixture",
-    lease_expires_at: finished ? null : { $ahead: 10 * 365 * 86400 },
+    lease_expires_at: finished ? null : { $ahead: LEASE_HOURS * 3600 },
     attempts: 1,
     events: finished ? [...events, { at: minutes(1), stage: jobStatus, message: finishedMessage }] : events,
     created_at: minutes(24),
@@ -574,6 +602,8 @@ function main() {
     book_id: princeBookId,
     status: review ? "awaiting_plan_review" : complete ? "complete" : providerStop || runFailed ? "failed" : done ? "completed_with_failures" : cancelled ? "cancelled" : "drawing",
     job_id: genJobId,
+    lane: "owner",
+    started_by: OWNER_ID,
     policy,
     understanding_id: runFailed ? null : understandingId,
     plan_id: runFailed ? null : planId,
@@ -756,16 +786,28 @@ function main() {
   const stoppedBookId = oid("book:stopped-fixture-tales");
   const privateEditionId = oid("edition:private-fixture-tales:1");
   const stoppedEditionId = oid("edition:stopped-fixture-tales:1");
-  const visitorBooks = (() => {
-    if (!withVisitorBooks) return null;
-    const one = (tag: string, bookId: string, editionId: string, title: string, created: number, stopped: boolean) => {
+  type Stop = { error: string; message: string; provider_stop: Record<string, unknown> };
+  const providerStopped: Stop = {
+    error: `MiniMax refused the request: ${providerMessage}. Nothing more was sent. Resume when the limit resets or after you add credits.`,
+    message: "Stopped: the model provider refused the request",
+    provider_stop: { code: "PROVIDER_LIMIT", type: "rate_limit_error", http_status: 429, message: providerMessage, at: new Date(Date.now() - 2 * 60 * 1000).toISOString(), stage: "drawing", page: 7 },
+  };
+  /** A free run that stopped by itself at page 7, as the job runner records it (backend/app/jobs/free_run.py, stop). */
+  const freeStopped = (code: "FREE_PAGES_OUT" | "FREE_DAY_CAP"): Stop => {
+    const day = 86_400_000;
+    const said = code === "FREE_PAGES_OUT" ? "You used your 10 free pages." : "Free pages are used up for today.";
+    const resets_at = code === "FREE_PAGES_OUT" ? null : new Date((Math.floor(Date.now() / day) + 1) * day).toISOString();
+    return { error: said, message: said, provider_stop: { code, at: new Date(Date.now() - 2 * 60 * 1000).toISOString(), stage: "drawing", page: 7, resets_at } };
+  };
+  /** A copy of the Happy Prince run with ids of its own: in the state of that run, or stopped after page 6. `whose`: a member's, drawn with free pages. */
+  const copyOfTheRun = (tag: string, bookId: string, editionId: string, title: string, created: number, visibility: "public" | "private", stop: Stop | null, whose?: string) => {
       const jobId = oid(`job:generate:${tag}`);
       const understandingId2 = oid(`artifact:understanding:${tag}`);
       const planId2 = oid(`artifact:plan:${tag}`);
       const book = bookDoc(bookId, prince, "happy-prince-and-other-tales.pdf", created);
       book.doc.title = title;
-      const doc = { ...book.doc, visibility: stopped ? "public" : "private" };
-      const stopReason = `MiniMax refused the request: ${providerMessage}. Nothing more was sent. Resume when the limit resets or after you add credits.`;
+      const doc = { ...book.doc, visibility, ...(whose ? { owner_id: whose } : {}) };
+      const lane = whose ? { lane: "free", started_by: whose } : {};
       return {
         // the Happy Prince file with a marker added after its end: the same pages, another hash
         pdf_source: HAPPY_PRINCE_PDF,
@@ -778,8 +820,9 @@ function main() {
           _id: jobId,
           book_id: bookId,
           edition_id: editionId,
-          ...(stopped
-            ? { status: "failed", stage: "failed", message: "Stopped: the model provider refused the request", error: stopReason, cancel_requested: false, lease_owner: null, lease_expires_at: null, finished_at: minutes(1) }
+          ...lane,
+          ...(stop
+            ? { status: "failed", stage: "failed", message: stop.message, error: stop.error, cancel_requested: false, lease_owner: null, lease_expires_at: null, finished_at: minutes(1) }
             : {}),
         },
         edition: {
@@ -789,16 +832,10 @@ function main() {
           job_id: jobId,
           understanding_id: understandingId2,
           plan_id: planId2,
-          ...(stopped
-            ? {
-                status: "failed",
-                error: stopReason,
-                coverage: {},
-                pages_failed: 0,
-                finished_at: minutes(1),
-                provider_stop: { code: "PROVIDER_LIMIT", type: "rate_limit_error", http_status: 429, message: providerMessage, at: new Date(Date.now() - 2 * 60 * 1000).toISOString(), stage: "drawing", page: 7 },
-              }
-            : {}),
+          ...lane,
+          // what the job runner notes of every run now: the page says how long it took, and when page 1 was ready
+          ...(whose ? { active_seconds: 21 * 60, timings: { generate_started_at: minutes(22), drawing_started_at: minutes(19), first_page_at: minutes(17), page_1_at: minutes(17) } } : {}),
+          ...(stop ? { status: "failed", error: stop.error, coverage: {}, pages_failed: 0, finished_at: minutes(1), provider_stop: stop.provider_stop } : {}),
         },
         artifacts: artifacts.map((a) => ({ ...structuredClone(a), _id: a.kind === "plan" ? planId2 : understandingId2, edition_id: editionId })),
         pages: pageDocs.map((p) => ({
@@ -806,15 +843,44 @@ function main() {
           _id: oid(`page:${tag}:${p.page_number}`),
           edition_id: editionId,
           // a stopped run: the pages that were not drawn were never tried
-          ...(stopped && p.status !== "accepted" ? { status: "pending", attempts: 0, error: null, receipts: [] } : {}),
+          ...(stop && p.status !== "accepted" ? { status: "pending", attempts: 0, error: null, receipts: [] } : {}),
         })),
       };
+  };
+  const visitorBooks = withVisitorBooks
+    ? [
+        copyOfTheRun("stopped-fixture-tales", stoppedBookId, stoppedEditionId, STOPPED_TITLE, 20, "public", providerStopped),
+        copyOfTheRun("private-fixture-tales", privateBookId, privateEditionId, PRIVATE_TITLE, 25, "private", null),
+      ]
+    : [];
+
+  // Sample Writer's own books, in the states with free pages (see the head of this file).
+  const essayId = oid("book:writer-fixture-essay");
+  const essayEditionId = oid("edition:writer-fixture-essay:1");
+  const talesId = oid("book:writer-fixture-tales");
+  const talesEditionId = oid("edition:writer-fixture-tales:1");
+  const writerTales =
+    free === "free-out" || free === "free-out-mid" || free === "free-day"
+      ? [copyOfTheRun("writer-fixture-tales", talesId, talesEditionId, "Writer Fixture Tales", 40, "public", free === "free-out" ? null : freeStopped(free === "free-day" ? "FREE_DAY_CAP" : "FREE_PAGES_OUT"), WRITER_ID)]
+      : [];
+  const writerEssay = (() => {
+    if (!free || free === "free-out-mid") return null;
+    const book = bookDoc(essayId, civil, "civil-disobedience.pdf", 10);
+    const waits = { _id: oid("job:generate:writer-fixture-essay"), book_id: essayId, lane: "free", started_by: WRITER_ID, created_at: minutes(1) };
+    return {
+      book: { pdf_source: CIVIL_PDF, pdf_extra: "\n% fixture copy: writer-fixture-essay\n", ...book, doc: { ...book.doc, title: "Writer Fixture Essay", owner_id: WRITER_ID } },
+      parse: parseJob(essayId, civil, 10),
+      // the rows a press of Generate makes: nothing has begun
+      run:
+        free === "free-queued"
+          ? {
+              edition: { _id: essayEditionId, book_id: essayId, status: "queued", job_id: waits._id, policy, lane: waits.lane, started_by: WRITER_ID, created_at: waits.created_at, updated_at: waits.created_at },
+              job: { ...waits, kind: "generate", edition_id: essayEditionId, status: "queued", stage: "queued", message: "Queued", events: [] },
+            }
+          : null,
     };
-    return [
-      one("stopped-fixture-tales", stoppedBookId, stoppedEditionId, STOPPED_TITLE, 20, true),
-      one("private-fixture-tales", privateBookId, privateEditionId, PRIVATE_TITLE, 25, false),
-    ];
   })();
+  const copies = [...visitorBooks, ...writerTales];
 
   const payload = {
     storage_dir: path.resolve(storage),
@@ -822,15 +888,20 @@ function main() {
       // the shelf lists newest first: the scan was added last
       ...(withReading ? [readingBook] : []),
       ...(withUnreadable ? [scanBook] : []),
-      ...(visitorBooks ?? []).map(({ pdf_source, pdf_extra, doc, source }) => ({ pdf_source, pdf_extra, doc, source })),
+      ...(writerEssay ? [writerEssay.book] : []),
+      ...copies.map(({ pdf_source, pdf_extra, doc, source }) => ({ pdf_source, pdf_extra, doc, source })),
       // the shelf lists newest first: Civil Disobedience was added after
       { pdf_source: CIVIL_PDF, ...bookDoc(civilBookId, civil, "civil-disobedience.pdf", 30) },
       { pdf_source: HAPPY_PRINCE_PDF, ...bookDoc(princeBookId, prince, "happy-prince-and-other-tales.pdf", 60) },
     ],
-    generation_jobs: [parseJob(princeBookId, prince, 60), parseJob(civilBookId, civil, 30), ...(withUnreadable ? [scanParseJob] : []), ...(withReading ? [readingParseJob] : []), ...(visitorBooks ?? []).flatMap((v) => [v.job, v.generateJob]), generateJob],
-    editions: [edition, ...(visitorBooks ?? []).map((v) => v.edition)],
-    edition_artifacts: runFailed ? [] : [...artifacts, ...(visitorBooks ?? []).flatMap((v) => v.artifacts)],
-    edition_pages: [...pageDocs, ...(visitorBooks ?? []).flatMap((v) => v.pages)],
+    generation_jobs: [parseJob(princeBookId, prince, 60), parseJob(civilBookId, civil, 30), ...(withUnreadable ? [scanParseJob] : []), ...(withReading ? [readingParseJob] : []), ...copies.flatMap((v) => [v.job, v.generateJob]), ...(writerEssay ? [writerEssay.parse] : []), ...(writerEssay?.run ? [writerEssay.run.job] : []), generateJob],
+    editions: [edition, ...copies.map((v) => v.edition), ...(writerEssay?.run ? [writerEssay.run.edition] : [])],
+    edition_artifacts: runFailed ? [] : [...artifacts, ...copies.flatMap((v) => v.artifacts)],
+    edition_pages: [...pageDocs, ...copies.flatMap((v) => v.pages)],
+    people,
+    // the start that the run in line used; and the money of a day that is used up (free_daily_usd, backend/app/settings.py)
+    started_today: free === "free-queued" ? ["writer"] : [],
+    spent_today: free === "free-day" ? { [talesEditionId]: 10 } : {},
   };
 
   const out = JSON.parse(python(["insert"], JSON.stringify(payload)));
@@ -839,9 +910,10 @@ function main() {
     JSON.stringify(
       {
         ...out,
-        state,
+        state: asked,
         books: { happy_prince: princeBookId, civil_disobedience: civilBookId, ...(withUnreadable ? { jataka_tales_scan: scanBookId } : {}), ...(withReading ? { two_tales_reading: readingBookId } : {}), ...(withVisitorBooks ? { private_fixture_tales: privateBookId, stopped_fixture_tales: stoppedBookId } : {}) },
         edition: editionId,
+        ...(writerEssay || writerTales.length ? { writer: { ...(writerEssay ? { essay: essayId } : {}), ...(writerTales.length ? { tales: talesId, tales_edition: talesEditionId } : {}) } } : {}),
         ...(withVisitorBooks ? { visitor_editions: { private_fixture_tales: privateEditionId, stopped_fixture_tales: stoppedEditionId } } : {}),
         pages: pageDocs.map((p) => `${p.page_number}:${p.status}`).join(" "),
         unit_pages: unitReport,

@@ -20,8 +20,8 @@
 // The run always ends on the plain `done` seed (also on a signal; a check that is stopped is asked to end first, so no seed is left running, and
 // the database is on `done` only when the check that left it there passed), and its last line is `RUN-SET END pass` or `RUN-SET END fail`; the exit
 // code is 1 on any FAIL. Safety: this script opens no page itself; every check keeps its own rule that aborts requests that write, and the
-// exceptions are the ones README.md lists ("The safety rule"; `upload-send` is the one that lets the upload through, and runs only when
-// named). The second stack: set LOOK_URL, LOOK_API and SEED_MONGODB_URL (README.md).
+// exceptions are the ones README.md lists ("The safety rule"; `upload-send` and `journey` are the ones that let writes through, and run only
+// when named). The second stack: set LOOK_URL, LOOK_API and SEED_MONGODB_URL (README.md).
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -92,6 +92,8 @@ export const CHECKS = [
   { name: "feed", args: ["feed-check.mjs", "--out", "{out}"], seed: "done", exclusive: true, limit: 20 * MIN },
   // fakes every API answer in the browser: it needs only the web server, no database state (seed "none": nothing is seeded for it)
   { name: "press", args: ["press-check.mjs", "--out", "{out}"], seed: "none", exclusive: false, limit: 15 * MIN },
+  // a new member's whole way with the replay worker: it lets that way's writes through and needs a stack with MAKING=open (README.md)
+  { name: "journey", args: ["journey-check.mjs", "--out", "{out}"], seed: "own", exclusive: true, writes: true, leaves: "done", limit: 60 * MIN, optional: true },
   { name: "upload-send", args: ["upload-check.mjs", "upload-send", "--upload"], seed: "done", exclusive: true, writes: true, limit: 20 * MIN, optional: true },
 ];
 

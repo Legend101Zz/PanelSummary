@@ -5,7 +5,7 @@ import { mayHaveWorked } from "./deleteAccount";
 /** A save that the server refused because nobody is signed in any more (signed out in another tab, session expired). */
 export const isUnauthorized = (e: unknown): boolean => e instanceof ApiError && e.status === 401;
 
-/** The answer was lost, and the server, asked again, has something else than what was sent (`now`): nothing was saved. */
+/** The answer was lost, and the server, asked again, has something else than what was sent (`now`): nothing is saved so far. A slow save can still come. */
 export class NotSaved<T = unknown> extends Error {
   constructor(readonly now: T) {
     super("not saved");
@@ -17,10 +17,10 @@ const maybeSaved = (e: unknown): boolean => mayHaveWorked(e) && !isUnauthorized(
 
 /**
  * What to say when a save did not come back as done: the server's own sentence for a value it refused (422); "did not work" where nothing can
- * have been saved; and that we could not tell where it may have been (the second look failed too: `saveOrRead`).
+ * have been saved; and that we could not tell where it may have been or still may be: also when the second look (`saveOrRead`) found the old
+ * value, because a server that is slow can save after that look.
  */
 export function saveError(e: unknown): string {
-  if (e instanceof NotSaved) return ACCOUNT.saveFailed;
   if (e instanceof ApiError && e.status === 422 && !/^The server answered \d+$/.test(e.message)) return e.message;
   return maybeSaved(e) ? ACCOUNT.saveUnclear : ACCOUNT.saveFailed;
 }
