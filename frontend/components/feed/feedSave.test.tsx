@@ -23,7 +23,7 @@ async function open(search: string) {
   const page = emptyPage({ window: site });
   vi.stubGlobal("window", page.window);
   vi.stubGlobal("document", page.document);
-  const list = { scrollTop: 0, clientHeight: 800, querySelectorAll: () => [], querySelector: (slot: string) => ({ offsetTop: 800 * Number(/\d+/.exec(slot)![0]) }), addEventListener: () => {}, removeEventListener: () => {} };
+  const list = { scrollTop: 0, clientHeight: 800, scrollHeight: 4000, style: { setProperty: () => {} }, getBoundingClientRect: () => ({ height: 800 }), querySelectorAll: () => [], querySelector: (slot: string) => ({ offsetTop: 800 * Number(/\d+/.exec(slot)![0]) }), addEventListener: () => {}, removeEventListener: () => {} };
   const s = stage(FeedScreen, {}, [[MeContext, ME]], () => list);
   await s.settle();
   const cards = () => s.all(FeedCard).map((c) => c.props as unknown as Parameters<typeof FeedCard>[0]);
@@ -36,6 +36,7 @@ beforeEach(() => {
   server.asks = 0;
   server.items = [item("a"), item("b", { saved: true }), item("c")];
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   return () => vi.unstubAllGlobals();
 });
 

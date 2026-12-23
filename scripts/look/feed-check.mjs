@@ -2,7 +2,7 @@
 // From the repo root:
 //   node scripts/look/feed-check.mjs [--out <dir>] [--only <case>,<case>] [--browser chrome|webkit]
 // WebKit (the engine of the iPhone) needs PLAYWRIGHT_BROWSERS_PATH, the folder its download was put in (README.md). It runs the cases sizes,
-// states, place, reach and motion; the others need Chrome's touch input or its layout shift numbers.
+// low, turn, long, states, place, reach and motion; the others need Chrome's touch input or its layout shift numbers.
 // Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (the folder that holds the default
 // screenshot folder; --out names the screenshot folder itself).
 //
@@ -14,7 +14,12 @@
 //   light    opening asks for one feed answer and at most two pages, and for nothing else; through fifty manga, by finger and by key, at
 //            most three slots hold a drawing, no page is asked for before its card is next, and no book shows twice
 //   hand     a swipe up or down moves by one manga and leaves the page; a sideways drag turns the page and leaves the list where it is, a
-//            short one comes back; one notch of the wheel is one manga; a card always ends exactly in its place
+//            short one comes back; one notch of the wheel is one manga; a card always ends exactly in its place, and the card that can be
+//            used, its name and the address are the ones of the slot on the screen
+//   low      low windows: the page has a size to look at, and the end scrolls where it does not fit
+//   turn     the same after the phone was turned and turned back on a late card, and when the height changes at rest or under a finger
+//   long     after more pages of one manga than the tab keeps, the next manga still has its page; and at the end of the list a window that
+//            gets higher does not lead back to the last manga
 //   still    nothing moves when a page comes, when the next manga come, and when we learn who this is (layout shift 0)
 //   states   gone (404), not loaded, the next ones not loaded, five answers with nothing in them, empty, the end: the words and the way on
 //   place    the address follows the card and the page; Read, then Back, comes to the same card and page; "Previous manga" on a card that
@@ -122,10 +127,14 @@ async function open(size, server, { path = "/feed", theme = "light", reduced = f
       writes.push(`${req.method()} ${new URL(req.url()).pathname}`);
       return route.abort();
     }
-    if (!req.url().startsWith(API)) return route.continue();
+    if (!req.url().startsWith(API)) {
+      if (server.slow?.test(req.url())) await sleep(2500);
+      return route.continue().catch(() => {});
+    }
     const url = new URL(req.url());
     asked.push(url.pathname + url.search);
     const say = (json, status = 200) => route.fulfill({ status, json, headers: CORS }).catch(() => {});
+    if (url.pathname === "/auth/google/start" && !server.google) return route.abort("aborted"); // the page stays
     if (url.pathname === "/auth/me") {
       await sleep(server.meDelay ?? 0);
       return say(server.me ?? me);
@@ -140,7 +149,7 @@ async function open(size, server, { path = "/feed", theme = "light", reduced = f
     if (url.pathname === "/feed") {
       await sleep(server.feedDelay ?? 0);
       if (server.hold) await server.hold;
-      if (server.fail) return say({ detail: "broken" }, 500);
+      if (server.fail) return say({ detail: "broken" }, server.fail === true ? 500 : server.fail);
       const { items, per = 8 } = server;
       const start = url.searchParams.get("start");
       const from = url.searchParams.has("cursor") ? Number(url.searchParams.get("cursor")) : Math.max(0, items.findIndex((i) => i?.book_id === start));
@@ -199,6 +208,17 @@ const until = async (page, test, ms = 8000) => {
 };
 const settled = (page, slot) => until(page, (s) => s.slot === slot && s.off < 1 && s.live);
 const drawn = (page, slot = 0) => until(page, (s) => s.slot === slot && s.off < 1 && s.live && s.art);
+/** "" when the manga that belongs in this slot is there: exactly in its place, the only one that can be used, with its own name, and in the address. */
+async function stands(page, slot, of = "b") {
+  await settled(page, slot);
+  await sleep(450); // the address follows after a rest of 300 ms
+  const now = await look(page);
+  const live = await page.evaluate(() => [...document.querySelectorAll("main [data-slot] > :not([inert])")].map((e) => Number(e.parentElement.dataset.slot)));
+  const at = new URLSearchParams(new URL(page.url()).search).get("book");
+  const book = `${of}${String(slot).padStart(3, "0")}`;
+  const bad = [now.slot !== slot && `slot ${now.slot} is on the screen`, now.off >= 1 && `${now.off} px off`, live.join() !== String(slot) && `the card that can be used is ${live.join() || "none"}`, now.title !== `Manga number ${slot}` && `it is called ${now.title}`, at !== book && `the address says ${at}`];
+  return bad.filter(Boolean).join(", ");
+}
 const button = (page, name) => page.locator(`main [data-slot] > :not([inert]) button, main header button, main [class*="switcherBox"] button`).and(page.getByRole("button", { name, exact: true })).locator("visible=true").first();
 const place = (page) => page.evaluate(() => location.pathname + location.search);
 const shifts = (page) => page.evaluate(() => window.__shift.filter((s) => !s.hadRecentInput));
@@ -245,7 +265,7 @@ async function checkFit(page, tag, size, { sheet = false } = {}) {
 }
 
 // ---------------------------------------------------------------------------- a finger
-async function finger(page, from, to, { steps = 8, ms = 12, hold = 0 } = {}) {
+async function finger(page, from, to, { steps = 20, ms = 16, hold = 0 } = {}) {
   const cdp = await page.context().newCDPSession(page);
   const at = (k) => [{ x: from[0] + ((to[0] - from[0]) * k) / steps, y: from[1] + ((to[1] - from[1]) * k) / steps }];
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
@@ -254,10 +274,17 @@ async function finger(page, from, to, { steps = 8, ms = 12, hold = 0 } = {}) {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(k) });
   }
   await sleep(hold);
-  const during = await look(page);
+  const during = hold ? await look(page) : null; // a look takes time, and a finger that stands still before it leaves has no speed any more
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await cdp.detach();
   return during;
+}
+
+/** A swipe at an exact speed, by Chrome's own finger: `dy` px, up when it is below 0. 3000 px a second is a hard flick of a person. */
+async function swipe(page, dy, speed) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.synthesizeScrollGesture", { x: 190, y: dy < 0 ? 640 : 120, yDistance: dy, speed, preventFling: false, gestureSourceType: "touch" });
+  await cdp.detach();
 }
 
 // ---------------------------------------------------------------------------- the cases
@@ -266,7 +293,7 @@ const onlyAt = argv.indexOf("--only");
 const only = onlyAt >= 0 ? (argv[onlyAt + 1] ?? "").split(",") : null;
 async function part(name, run) {
   if (only && !only.includes(name)) return;
-  if (WEBKIT && !["sizes", "states", "place", "reach", "motion", "save"].includes(name)) return;
+  if (WEBKIT && !["sizes", "low", "turn", "long", "states", "place", "reach", "motion", "save"].includes(name)) return;
   const from = Date.now();
   await run().catch((e) => check(false, `${name}: the case broke off: ${String(e).split("\n")[0]}`));
   console.log(`     (${name}: ${Math.round((Date.now() - from) / 1000)} s)`);
@@ -335,6 +362,54 @@ await part("sizes", async () => {
   }
 });
 
+await part("low", async () => {
+  // a phone that was turned, small ones, and a laptop at 200 percent: the end scrolls inside its slot, and nothing of it is out of reach
+  for (const size of [[667, 375], [844, 390], [683, 325], [360, 640]]) {
+    const sz = size.join("x");
+    const s = await open(size, { items: [manga(0, { pages: upTo(18) })] }, { me: MAKER, path: "/feed?book=b000&page=3" });
+    const { page } = s;
+    await drawn(page);
+    const sheet = await page.evaluate(() => [...document.querySelectorAll('main [data-slot="0"] [class*="sheet"]')].map((e) => e.getBoundingClientRect()).find((r) => r.width).toJSON());
+    const least = size[0] < 560 ? 200 : 85;
+    check(sheet.width >= least, `low, ${sz}: the page is no stamp (${Math.round(sheet.width)} x ${Math.round(sheet.height)}, at least ${least} wide)`);
+    await page.screenshot({ path: `${OUT}low-${sz}.png` });
+    await page.keyboard.press("ArrowDown");
+    await settled(page, 1);
+    await sleep(400); // the slide
+    const out = await page.evaluate(() => {
+      const box = document.querySelector("[data-fill]:not([inert])") ?? document.querySelector('main [data-slot="1"] > *');
+      const room = box.getBoundingClientRect();
+      const bad = [];
+      for (const e of box.querySelectorAll("h1, a, button")) {
+        if (!e.getClientRects().length) continue;
+        box.scrollTop = 0;
+        const r = e.getBoundingClientRect();
+        box.scrollTop = r.top - room.top;
+        const now = e.getBoundingClientRect();
+        if (now.top < room.top - 1 || now.bottom > room.bottom + 1) bad.push(e.textContent.trim());
+      }
+      box.scrollTop = 0;
+      return bad;
+    });
+    check(!out.length, `low, ${sz}: all of the end can be reached (${out.join(", ") || "nothing is cut"})`);
+    if (!WEBKIT && size[1] < 380) {
+      // a mouse: a notch of the wheel scrolls the end to its last button first, and at its top the next one goes back to the manga
+      const end = () => page.evaluate(() => document.querySelector("[data-fill]:not([inert])")?.scrollTop ?? null);
+      await page.mouse.move(size[0] / 2, size[1] / 2);
+      await page.mouse.wheel(0, 100);
+      await sleep(500);
+      const down = [await end(), (await look(page)).slot];
+      await page.mouse.wheel(0, -100);
+      await sleep(500);
+      const up = [await end(), (await look(page)).slot];
+      await page.mouse.wheel(0, -100);
+      const back = await settled(page, 0);
+      check(down[0] > 0 && down[1] === 1 && up[0] === 0 && up[1] === 1 && back.slot === 0, `low, ${sz}: the wheel scrolls the end first, then the list (${down[0]} px down, ${up[0]} px back, slot ${back.slot})`);
+    }
+    await s.end(`low, ${sz}`);
+  }
+});
+
 await part("light", async () => {
   for (const [how, size] of [["by finger", PHONE], ["by key", DESKTOP]]) {
     const tag = `fifty manga ${how}`;
@@ -393,37 +468,59 @@ await part("hand", async () => {
     const cdp = await page.context().newCDPSession(page);
     const stroke = async (points) => {
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: points[0][0], y: points[0][1] }] });
-      let most = 0;
-      for (const [x, y] of points.slice(1)) {
-        await sleep(14);
-        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] });
-        most = Math.max(most, (await look(page)).scroll);
+      await page.evaluate(() => {
+        const box = document.querySelector("main [data-slot]").parentElement;
+        window.most = 0;
+        box.onscroll = () => (window.most = Math.max(window.most, box.scrollTop));
+      });
+      // in small steps, like a finger: over steps of 100 px and more Chrome guesses the way ahead, too far, and the list is past a card at the lift
+      for (let k = 1; k < points.length; k++) {
+        for (const part of [0.25, 0.5, 0.75, 1]) {
+          const [x, y] = [0, 1].map((n) => points[k - 1][n] + (points[k][n] - points[k - 1][n]) * part);
+          await sleep(14);
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] });
+        }
       }
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-      return most;
+      await sleep(100);
+      return page.evaluate(() => window.most);
     };
     const most = await stroke([[320, 500], [290, 500], [250, 498], [200, 480], [150, 400], [130, 320], [120, 250]]);
     now = await until(page, (x) => x.page === "Page 3 of 6");
     check(now.page === "Page 3 of 6" && now.slot === 0 && most === 0, `hand: a drag that begins sideways never moves the list, however it goes on (${now.page}, list at most at ${most})`);
-    await stroke([[300, 560], [300, 530], [296, 480], [240, 400], [160, 300], [90, 200]]);
+    await stroke([[300, 640], [300, 600], [296, 540], [240, 430], [160, 300], [90, 160]]);
     now = await settled(page, 1);
     check(now.slot === 1, `hand: a swipe that begins upwards goes to the next manga, however it goes on (slot ${now.slot})`);
-    await finger(page, [190, 200], [194, 560]);
+    await finger(page, [190, 140], [194, 640]);
     now = await settled(page, 0);
     check(now.slot === 0 && now.page === "Page 3 of 6", `hand: a swipe down goes back, and the page is where it was left (${now.page})`);
     await finger(page, [120, 300], [320, 300]);
     now = await until(page, (x) => x.page === "Page 2 of 6");
     check(now.page === "Page 2 of 6", `hand: a drag to the right turns back (${now.page})`);
-    await finger(page, [190, 600], [190, 130], { steps: 4, ms: 8 });
-    now = await settled(page, 1);
-    await sleep(400);
-    now = await look(page);
-    check(now.slot === 1 && now.off < 1, `hand: a hard flick is one manga too (slot ${now.slot})`);
-    await page.setViewportSize({ width: 390, height: 700 });
-    await sleep(500);
-    now = await look(page);
-    check(now.slot === 1 && now.off < 1, `hand: when the window changes its height the card stays in its place (slot ${now.slot}, ${now.off} px off)`);
+    await finger(page, [190, 640], [190, 420], { hold: 150 });
+    now = await settled(page, 0);
+    check(now.slot === 0 && now.off < 1, `hand: a finger that goes a third of the card and stops there leaves it where it was (slot ${now.slot}, ${now.off} px off)`);
     await s.end("hand");
+  }
+  {
+    // On a page of its own: right after a finger from Input.dispatchTouchEvent Chrome loses this swipe, on a page without any script too.
+    // Each of these from the card where the one before ended.
+    const s = await open(PHONE, { items: fifty.slice(0, 6) });
+    const { page } = s;
+    await drawn(page);
+    await sleep(500);
+    for (const [what, dy, speed, slot] of [
+      ["a slow drag over half the card goes on", -470, 500, 1],
+      ["a hard flick is one manga", -470, 3000, 2],
+      ["and one more", -470, 3000, 3],
+      ["and back", 470, 3000, 2],
+      ["a quick swipe is one too", -400, 1200, 3],
+    ]) {
+      await swipe(page, dy, speed);
+      const bad = await stands(page, slot);
+      check(!bad, `hand: ${what} (${Math.abs(dy)} px at ${speed} px/s; ${bad || `slot ${slot}`})`);
+    }
+    await s.end("hand, the speeds");
   }
   {
     const s = await open(DESKTOP, { items: fifty.slice(0, 6).map((i) => ({ ...i, pages: upTo(6) })) });
@@ -448,6 +545,154 @@ await part("hand", async () => {
   }
 });
 
+await part("turn", async () => {
+  const six = (n) => fifty.slice(0, n).map((i) => ({ ...i, pages: upTo(6) }));
+  const goTo = async (page, slot) => {
+    await drawn(page);
+    for (let i = 0; i < slot; i++) await page.keyboard.press("ArrowDown").then(() => sleep(40));
+    return stands(page, slot);
+  };
+  for (const [what, of, slot, sizes] of [
+    ["the phone is turned and turned back", 10, 7, [[844, 390], [390, 844]]],
+    ["the same on the last manga but one", 10, 8, [[844, 390], [390, 844]]],
+    ["the same on the last manga", 10, 9, [[844, 390], [390, 844]]],
+    ["the window gets lower and higher", 10, 5, [[390, 640], [390, 844], [390, 700]]],
+    ["the same far down the list", 50, 40, [[390, 760], [390, 844], [390, 700]]],
+  ]) {
+    const s = await open(PHONE, { items: six(of), per: 50 });
+    const bad = [await goTo(s.page, slot)];
+    for (const [width, height] of sizes) {
+      await s.page.setViewportSize({ width, height });
+      await sleep(500);
+      bad.push(await stands(s.page, slot).then((b) => b && `${width}x${height}: ${b}`));
+    }
+    check(!bad.some(Boolean), `turn: ${what} (manga ${slot} of ${of}; ${bad.filter(Boolean).join("; ") || "it stays"})`);
+    await s.end(`turn, ${slot} of ${of}`);
+  }
+  {
+    // the end is the last slot: when the list gets higher again the browser itself takes the place back a little
+    const s = await open(PHONE, { items: six(10) });
+    await drawn(s.page);
+    for (let i = 0; i < 10; i++) await s.page.keyboard.press("ArrowDown").then(() => sleep(40));
+    const at = [await settled(s.page, 10)];
+    for (const [width, height] of [[844, 390], [390, 844]]) {
+      await s.page.setViewportSize({ width, height });
+      await sleep(600);
+      at.push(await look(s.page));
+    }
+    check(at.every((x) => x.slot === 10 && x.off < 1), `turn: the phone is turned and turned back at the end (slots ${at.map((x) => `${x.slot}, ${x.off} px off`).join("; ")})`);
+    await s.end("turn, the end");
+  }
+  if (WEBKIT) return; // it takes no finger from a script
+  /** The slots are as high as the list, or two cut cards are on the screen. */
+  const tall = async (page) => {
+    const [slot, list] = await page.evaluate(() => { const e = document.querySelector("main [data-slot]"); return [e, e.parentElement].map((x) => Math.round(x.getBoundingClientRect().height)); });
+    return slot !== list && `slots of ${slot} px in a list of ${list} px`;
+  };
+  {
+    // a finger that turned the page lifts from a drawing that is no longer there. From the second page on only the drawing goes, not what holds it
+    const s = await open(PHONE, { items: six(10) });
+    const { page } = s;
+    const bad = [await goTo(page, 6)];
+    for (const n of [2, 3]) {
+      await finger(page, [300, 300], [120, 300]);
+      const turned = await until(page, (x) => x.page === `Page ${n} of 6` && x.art);
+      bad.push(turned.page !== `Page ${n} of 6` && `${turned.page} in place of ${n}`);
+      await sleep(600);
+    }
+    for (const [width, height] of [[844, 390], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await sleep(500);
+      bad.push(await stands(page, 6), await tall(page));
+    }
+    await page.keyboard.press("ArrowDown");
+    bad.push(await stands(page, 7));
+    await page.setViewportSize({ width: 390, height: 640 });
+    await sleep(500);
+    bad.push(await stands(page, 7), await tall(page));
+    check(!bad.some(Boolean), `turn: two pages turned by finger, then the phone turned and turned back, then a key and a lower window (${bad.filter(Boolean).join("; ") || "it stays"})`);
+    await s.end("turn, after a finger");
+  }
+  {
+    // a thumb that rests on the tab bar is not on the list
+    const s = await open(PHONE, { items: six(10) });
+    const { page } = s;
+    const bad = [await goTo(page, 6)];
+    // the events of the standard, sent by hand: Chrome's protocol lifts all fingers or none
+    await page.evaluate(() => {
+      const sheet = document.elementFromPoint(190, 300);
+      const thumb = new Touch({ identifier: 1, target: document.body, clientX: 30, clientY: 820 });
+      const finger = new Touch({ identifier: 2, target: sheet, clientX: 190, clientY: 300 });
+      const send = (type, touches) => sheet.dispatchEvent(new TouchEvent(type, { bubbles: true, composed: true, touches, targetTouches: touches.filter((t) => t === finger), changedTouches: [finger] }));
+      send("touchstart", [thumb, finger]);
+      send("touchend", [thumb]);
+    });
+    await page.keyboard.press("ArrowDown");
+    bad.push(await stands(page, 7));
+    await page.setViewportSize({ width: 390, height: 640 });
+    await sleep(500);
+    bad.push(await stands(page, 7), await tall(page));
+    check(!bad.some(Boolean), `turn: the height changes while a thumb rests on the tab bar (${bad.filter(Boolean).join("; ") || "it stays"})`);
+    await s.end("turn, a thumb");
+  }
+  for (const [first, then, low, wait] of [[110, 100, 720, 80], [110, 0, 780, 80], [260, 0, 700, 600], [420, 20, 660, 600]]) {
+    const s = await open(PHONE, { items: six(50), per: 50 });
+    const { page } = s;
+    const before = await goTo(page, 40);
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: 190, y }] });
+    const where = () => page.evaluate(() => { const slot = document.querySelector("main [data-slot]"); return slot.parentElement.scrollTop / slot.getBoundingClientRect().height; });
+    await touch("touchStart", 600);
+    for (let y = 590; y >= 600 - first; y -= 10) await sleep(16).then(() => touch("touchMove", y));
+    const from = await where();
+    await page.evaluate((h) => { const main = document.querySelector("main"); main.style.maxHeight = `${h - 40}px`; main.parentElement.style.height = `${h}px`; }, low);
+    await sleep(wait);
+    const to = await where();
+    for (let y = 590 - first; y >= 600 - first - then; y -= 10) await sleep(16).then(() => touch("touchMove", y));
+    await touch("touchEnd");
+    await sleep(1500);
+    const at = (await look(page)).slot;
+    const bad = [before, Math.abs(to - from) > 0.02 && `it went from ${from.toFixed(2)} to ${to.toFixed(2)} under the finger`, ![40, 41].includes(at) && `slot ${at} after it`, await stands(page, at)].filter(Boolean).join("; ");
+    check(!bad, `turn: the height changes under a finger that went ${first} px and goes ${then} px more after ${wait} ms (from 40, ${bad || `to ${at}`})`);
+    await s.end(`turn, under a finger, ${first}`);
+  }
+});
+
+await part("long", async () => {
+  const s = await open(DESKTOP, { items: [manga(0, { pages: upTo(80) }), manga(1), manga(2)] });
+  await drawn(s.page);
+  for (let n = 2; n <= 72; n++) {
+    await s.page.keyboard.press("ArrowRight");
+    await until(s.page, (x) => x.page === `Page ${n} of 80` && x.art);
+  }
+  await s.page.keyboard.press("ArrowDown");
+  const next = await drawn(s.page, 1);
+  check(next.slot === 1 && next.art, `long: after 72 pages of one manga the next one has its page (${next.art ? "drawn" : "it still loads after 8 s"})`);
+  await s.page.keyboard.press("ArrowUp");
+  const back = await drawn(s.page, 0);
+  check(back.page === "Page 72 of 80" && back.art, `long: and the long one its own (${back.page})`);
+  await s.end("long");
+
+  // At the end, the last of the slots: a list that gets higher can no longer be scrolled that far until its slots are higher too. That is no way back.
+  for (const [what, size, heights, rest = 600] of [
+    ["a window made higher in the very moment of the last key", [1440, 420], [900], 0],
+    ["a window pulled higher", [1440, 420], [440, 470, 510, 560, 620, 690, 770, 860, 960]],
+    ["a window made low and high again", [1440, 900], [420, 900]],
+    ["three quick changes", [1440, 900], [420, 700, 520]],
+  ]) {
+    const e = await open(size, { items: fifty.slice(0, 5) });
+    await drawn(e.page);
+    for (let i = 0; i < 5; i++) await sleep(40).then(() => e.page.keyboard.press("ArrowDown"));
+    const at = rest ? [await settled(e.page, 5)] : [];
+    await sleep(rest);
+    for (const height of heights) await e.page.setViewportSize({ width: 1440, height }).then(() => sleep(60));
+    await sleep(600);
+    at.push(await look(e.page));
+    check(at.every((x) => x.slot === 5 && x.off < 1 && x.live), `long: ${what} at the end of the list leaves the end there, and it can be used (${at.map((x) => `slot ${x.slot}, ${Math.round(x.off)} px off${x.live ? "" : ", dead"}`).join("; ")})`);
+    await e.end(`long, ${what}`);
+  }
+});
+
 await part("still", async () => {
   for (const [size, name] of [[PHONE, "phone"], [DESKTOP, "desktop"]]) {
     const server = { items: fifty.slice(0, 12), per: 3, meDelay: 1200, feedDelay: 500, pageDelay: 700 };
@@ -462,6 +707,8 @@ await part("still", async () => {
       await page.keyboard.press("ArrowDown");
       waiting = await settled(page, i);
     }
+    const said = await page.locator("main > [role=status]").innerText();
+    check(said === "Loading the next manga", `still, ${name}: the wait is announced (${said || "nothing"})`);
     const came = await until(page, (x) => x.title !== null && x.art);
     await sleep(700);
     check(waiting.title === null && came.slot === waiting.slot && came.scroll === waiting.scroll && came.title === `Manga number ${waiting.slot}`, `still, ${name}: the manga that was waited for takes the place of its loading view (slot ${waiting.slot}, then ${came.title})`);
@@ -482,6 +729,7 @@ await part("states", async () => {
     await page.getByText("This page could not be loaded.").waitFor();
     server.lost.clear();
     await button(page, "Try again").click();
+    check(await page.evaluate(() => document.activeElement?.matches("[data-focus]")), "states: after Try again the focus is on the page, for the button is gone");
     let now = await until(page, (x) => x.page === "Page 2 of 2" && x.art);
     check(now.art, "states: a page that did not load says so in its place, and Try again draws it");
     await button(page, "Next manga").focus();
@@ -532,6 +780,38 @@ await part("states", async () => {
     now = await drawn(s.page, 2);
     check(now.title === "Manga number 2", `states: and Try again goes on from there (${now.title})`);
     await s.end("states, empty answers");
+  }
+  // opened anew from a later card, as the tab Feed and Back do: the list is empty until the answer comes, and what stands there is the first slot
+  for (const [what, size, from, inside] of [["card 4 on a phone", PHONE, 4], ["card 4 with the focus in it", DESKTOP, 4, true], ["card 1 on a phone", PHONE, 1]]) {
+    const server = { items: fifty.slice(0, 8) };
+    const s = await open(size, server);
+    const { page } = s;
+    const anew = async () => {
+      await drawn(page);
+      for (let i = 0; i < from; i++) await page.keyboard.press("ArrowDown").then(() => sleep(40));
+      await stands(page, from);
+      if (inside) await page.locator(`[data-slot="${from}"] a`).first().focus();
+      await page.evaluate(() => window.next.router.push("/feed"));
+    };
+    server.feedDelay = 2500;
+    await anew();
+    await sleep(1000);
+    const waits = await page.evaluate(() => {
+      const sheet = document.querySelector('main[aria-busy=true] [data-slot="0"] [class*="sheet"]')?.getBoundingClientRect();
+      return sheet ? Math.round(sheet.height) : 0;
+    });
+    check(waits > 200, `states: opened anew from ${what}, slow answer: the loading view is there (${waits ? `a sheet of ${waits} px` : "nothing is on the screen"})`);
+    let now = await drawn(page, 0);
+    check(now.slot === 0 && now.live && now.title === "Manga number 0", `states: and then the first manga (${now.title})`);
+    Object.assign(server, { feedDelay: 0, fail: 503 });
+    await anew();
+    now = await until(page, (x) => x.title === "The feed could not be loaded.", 4000);
+    check(now?.title === "The feed could not be loaded." && now.live, `states: opened anew from ${what}, answer 503: it says so (${now?.title ?? "nothing is on the screen"})`);
+    server.fail = false;
+    const pressed = await button(page, "Try again").click({ timeout: 3000 }).then(() => true, () => false);
+    now = pressed ? await drawn(page, 0) : null;
+    check(now?.title === "Manga number 0" && now.live, `states: and Try again brings the feed (${now?.title ?? "there is no such button"})`);
+    await s.end(`states, anew from ${what}`);
   }
   for (const [who, me, ways] of [
     ["a guest while making is open", GUEST, ["Make your own manga"]],
@@ -597,6 +877,50 @@ await part("place", async () => {
     now = await drawn(odd.page);
     check(now.title === "Manga number 0" && now.page === "Page 1 of 6", `place: a book that is not in the feed opens the top (${now.title}, ${now.page})`);
     await odd.end("place, unknown book");
+
+    // past the last manga the address names that one, so that Back and a new load don't open an older one
+    const last = await open(DESKTOP, { items });
+    await drawn(last.page);
+    for (let i = 0; i < items.length; i++) await last.page.keyboard.press("ArrowDown").then(() => sleep(40));
+    await settled(last.page, items.length);
+    await sleep(500);
+    check((await place(last.page)) === "/feed?book=b004&page=1", `place: at the end the address names the last manga (${await place(last.page)})`);
+    await last.end("place, the end");
+
+    // a slow line: the feed must not take a navigation back that is on its way
+    const slow = await open(DESKTOP, { items, slow: /\/settings/ }, { me: MAKER });
+    await drawn(slow.page);
+    await slow.page.keyboard.press("ArrowDown");
+    await settled(slow.page, 1);
+    await slow.page.getByRole("link", { name: "Settings", exact: true }).first().click();
+    await sleep(200);
+    await slow.page.keyboard.press("ArrowDown");
+    const left = await slow.page.waitForURL(/\/settings/, { timeout: 12000 }).then(() => true, () => false);
+    check(left, `place: Settings opens on a slow line, also when the list still moves (${await place(slow.page)})`);
+    if (left) {
+      await slow.page.goBack();
+      await slow.page.waitForURL(/\/feed/);
+      now = await drawn(slow.page);
+      check(now.title === REAL.title, `place: and Back comes to the card where it was pressed (${now.title})`);
+    }
+    await slow.end("place, slow line");
+
+    // Back from Google: the browser may bring this page back as it was left (`pageshow`). No page is kept here, so the way there is cut off and the
+    // event is sent by hand. The address must follow the list again.
+    const away = await open(DESKTOP, { items });
+    await drawn(away.page);
+    await sleep(500);
+    await away.page.getByRole("button", { name: "Sign in", exact: true }).first().click();
+    await away.page.locator('[data-account-modal] a[href*="/auth/google/start"]').click();
+    await sleep(300);
+    await away.page.keyboard.press("Escape");
+    await away.page.locator("[data-account-modal]").waitFor({ state: "detached" }); // until then the keys rest
+    await away.page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await away.page.keyboard.press("ArrowDown");
+    const again = await settled(away.page, 1);
+    await sleep(600);
+    check(again.slot === 1 && (await place(away.page)) === `/feed?book=${HAPPY}&page=1`, `place: back from Google the address follows the list again (slot ${again.slot}, ${await place(away.page)})`);
+    await away.end("place, back from Google");
   }
 });
 

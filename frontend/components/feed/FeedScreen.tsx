@@ -2,15 +2,12 @@
 
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import type { FeedItem } from "@/lib/api";
 import { useReducedMotion } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
 import { keepMark, withoutMark } from "@/lib/pendingSave";
 import { FEED } from "@/lib/words";
-import { FLIP_EASING } from "@/components/book/flip";
 import { ArrowDownIcon, ArrowUpIcon, Button, IconButton, RetryIcon } from "@/components/ui";
-import { translateOf } from "@/components/ui/paidGuard";
 import { FeedCard } from "./FeedCard";
 import { FeedEmpty, FeedEnd, FeedNote } from "./FeedEnd";
 import { cardAfter, feedHref, holdsArt, pageShown, readFeedPlace, wantsMore } from "./feedLogic";
@@ -20,11 +17,9 @@ import { SaveButton } from "./SaveButton";
 import { useFeed } from "./useFeed";
 import { useKeys } from "./useKeys";
 import { useSaves } from "./useSaves";
-import { FADE_MS } from "./usePageDrag";
+import { useSlots } from "./useSlots";
 import styles from "./feed.module.css";
 
-/** The slide to the next manga, when a key, a button or a notch of the wheel moves the list. A finger or a trackpad moves it by the browser's own scrolling. */
-const SLIDE_MS = 280;
 /** The address follows the card and the page after this rest. */
 const REST_MS = 300;
 
@@ -55,6 +50,7 @@ export function FeedScreen() {
   // ---- the address: read when it changes from outside (the first load, Back, a link to the feed), written when the card or the page has rested
   const address = useRef<string | null>(null);
   const after = useRef<string | null>(null);
+  const leaving = useRef(false);
   const openAt = useCallback(
     (from: string) => {
       address.current = from;
@@ -82,9 +78,11 @@ export function FeedScreen() {
     setCurrent(to);
   }, [items]);
 
-  const href = card && feedHref(card.book_id, pageOf(card));
+  // past the last manga (and on one that is gone) it is the one before: Back and a new load come to where the person was
+  const stood = card ?? items.slice(0, current).findLast((i) => !isGone(i));
+  const href = stood && feedHref(stood.book_id, pageOf(stood));
   const write = () => {
-    if (!href || href === `/feed${address.current}`) return;
+    if (leaving.current || !href || href === `/feed${address.current}`) return;
     window.history.replaceState(null, "", keepMark(href));
     address.current = withoutMark(window.location.search);
   };
@@ -94,18 +92,25 @@ export function FeedScreen() {
     const timer = window.setTimeout(() => writeNow.current(), REST_MS);
     return () => window.clearTimeout(timer);
   }, [href]);
-
-  // ---- which card is on the screen
+  // A press on a link: the address is written at once, for Back returns to it, and then no more when the link leaves the feed. Next gives up a
+  // navigation that is on its way when the address is written.
   useEffect(() => {
-    const box = list.current!;
-    const seenBy = new IntersectionObserver(
-      // the place of the list now: what the observer saw can be a frame old, and a key may have moved the list since
-      (entries) => entries.some((e) => e.intersectionRatio >= 0.6) && setCurrent(Math.round(box.scrollTop / box.clientHeight)),
-      { root: box, threshold: 0.6 },
-    );
-    box.querySelectorAll("[data-slot]").forEach((slot) => seenBy.observe(slot));
-    return () => seenBy.disconnect();
-  }, [items.length]);
+    const onClick = (e: MouseEvent) => {
+      writeNow.current();
+      const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (link && link.target !== "_blank" && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) leaving.current = link.pathname !== window.location.pathname;
+    };
+    // back from another site the browser may bring this page back as it was left
+    const onShow = () => void (leaving.current = false);
+    document.addEventListener("click", onClick, true);
+    window.addEventListener("pageshow", onShow);
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      window.removeEventListener("pageshow", onShow);
+    };
+  }, []);
+
+  const go = useSlots(list, items.length, current, setCurrent, reduced);
   useEffect(() => {
     if (card) setSeen((s) => [...s.filter((i) => i.book_id !== card.book_id), card].slice(-3));
   }, [card]);
@@ -113,63 +118,15 @@ export function FeedScreen() {
     if (wantsMore(current, items.length, cursor)) more();
   }, [current, items.length, cursor, more]);
 
-  // ---- to another card by a key or a button: the list is there at once, and what is in it slides into place
-  const go = (to: number) => {
-    const box = list.current!;
-    const slot = box.querySelector<HTMLElement>(`[data-slot="${to}"]`);
-    if (!slot) return;
-    const moving = box.querySelector(`[data-slot="${current}"] > *`);
-    const from = slot.offsetTop - box.scrollTop + (moving ? translateOf(getComputedStyle(moving).transform).y : 0);
-    box.scrollTop = slot.offsetTop;
-    flushSync(() => setCurrent(to));
-    // pressed again and again: never further away than the next card, which is all that is drawn
-    const start = Math.max(-slot.offsetHeight, Math.min(slot.offsetHeight, from));
-    for (const el of box.querySelectorAll("[data-slot] > *")) {
-      el.getAnimations().forEach((a) => a.cancel());
-      if (reduced) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS });
-      else el.animate([{ transform: `translateY(${start}px)` }, { transform: "none" }], { duration: SLIDE_MS, easing: FLIP_EASING });
-    }
-  };
   const canPrevious = current > 0 || hasNewer;
   const previous = () => {
     if (current > 0) return go(current - 1);
-    if (!hasNewer) return;
+    if (!hasNewer || leaving.current) return;
     window.history.replaceState(null, "", "/feed");
     openAt("");
   };
   const next = () => go(current + 1);
   useKeys(true, { ArrowUp: previous, ArrowDown: next });
-
-  // Tab ends a slide. The browser scrolls to what gets the focus, and it would look for a card that still slides where it is drawn, not where it stands.
-  useEffect(() => {
-    const onTab = (e: KeyboardEvent) => {
-      if (e.key === "Tab") list.current!.querySelectorAll("[data-slot] > *").forEach((el) => el.getAnimations().forEach((a) => a.finish()));
-    };
-    window.addEventListener("keydown", onTab);
-    return () => window.removeEventListener("keydown", onTab);
-  }, []);
-
-  // A mouse wheel moves by notches, each far less than half a card, so the browser would snap the list back to where it was: here one notch is one
-  // manga. A trackpad begins with small steps; it keeps the browser's own scrolling.
-  const byWheel = useRef(go);
-  byWheel.current = (by) => go(current + by);
-  useEffect(() => {
-    const box = list.current!;
-    let last = -Infinity;
-    let moved = -Infinity;
-    let notched = false;
-    const onWheel = (e: WheelEvent) => {
-      if (e.timeStamp - last > 200) notched = e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50;
-      last = e.timeStamp;
-      if (!notched || e.ctrlKey || !e.deltaY) return;
-      e.preventDefault();
-      if (e.timeStamp - moved < SLIDE_MS) return;
-      moved = e.timeStamp;
-      byWheel.current(Math.sign(e.deltaY));
-    };
-    box.addEventListener("wheel", onWheel, { passive: false });
-    return () => box.removeEventListener("wheel", onWheel);
-  }, []);
 
   // ---- focus: what had it can be out of reach after a change (another card, a list that was opened anew). Then the card on the screen has it.
   const focused = useRef<Element | null>(null);
@@ -199,7 +156,7 @@ export function FeedScreen() {
     );
   const loading = !items.length && ending === null;
   const waiting = !here && !loading && ending === null;
-  const says = loading ? "Loading the feed" : card ? `${card.title}, made by @${card.owner_handle}` : here ? FEED.gone : ending;
+  const says = loading ? "Loading the feed" : card ? `${card.title}, made by @${card.owner_handle}` : here ? FEED.gone : (ending ?? "Loading the next manga");
 
   return (
     <main
@@ -210,7 +167,6 @@ export function FeedScreen() {
       aria-busy={loading || undefined}
       onFocusCapture={(e) => (focused.current = e.target)}
       onBlurCapture={() => (focused.current = null)}
-      onClickCapture={write} // a link may leave this page, and Back returns to the address as it stands then
     >
       <p role="status" className="sr-only">
         {says}
@@ -259,7 +215,7 @@ export function FeedScreen() {
                   onGone={() => setGone((g) => new Set(g).add(item.book_id))}
                 />
               ) : (
-                <div className={styles.fill} inert={i !== current}>
+                <div data-fill="" className={styles.fill} inert={i !== current}>
                   {item ? (
                     <FeedNote title={FEED.gone}>
                       <Button variant="primary" size="lg" iconStart={<ArrowDownIcon size={22} />} onClick={next}>

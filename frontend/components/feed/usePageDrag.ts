@@ -18,6 +18,8 @@ const SLOP = 10;
 export function usePageDrag(sheet: RefObject<HTMLElement | null>, reduced: boolean, can: (by: -1 | 1) => boolean, turn: (by: -1 | 1) => void) {
   const drag = useRef<{ id: number; x: number; y: number; on: boolean; dx: number } | null>(null);
 
+  /** Not a second finger, which may come and go. */
+  const mine = (e: ReactPointerEvent) => drag.current?.id === e.pointerId;
   const end = (width: number | null) => {
     const d = drag.current;
     drag.current = null;
@@ -37,6 +39,7 @@ export function usePageDrag(sheet: RefObject<HTMLElement | null>, reduced: boole
     onPointerMove(e: ReactPointerEvent<HTMLElement>) {
       const d = drag.current;
       if (!d || d.id !== e.pointerId || !sheet.current) return;
+      if (!e.buttons) return end(null); // let go outside, where nobody told us
       d.dx = e.clientX - d.x;
       if (!d.on) {
         if (Math.abs(d.dx) < SLOP || Math.abs(d.dx) <= Math.abs(e.clientY - d.y)) return;
@@ -46,7 +49,7 @@ export function usePageDrag(sheet: RefObject<HTMLElement | null>, reduced: boole
       // no page on that side: it gives a little and comes back
       sheet.current.style.transform = `translateX(${can(d.dx < 0 ? 1 : -1) ? d.dx : d.dx / 4}px)`;
     },
-    onPointerUp: (e: ReactPointerEvent<HTMLElement>) => end(e.currentTarget.clientWidth),
-    onPointerCancel: () => end(null),
+    onPointerUp: (e: ReactPointerEvent<HTMLElement>) => mine(e) && end(e.currentTarget.clientWidth),
+    onPointerCancel: (e: ReactPointerEvent<HTMLElement>) => mine(e) && end(null),
   };
 }
