@@ -358,9 +358,9 @@ describe("words for a hosted site", () => {
       expect(t).not.toMatch(/start\.sh|stop\.sh|MINIMAX_API_KEY|your computer|backend|MongoDB/);
     }
   });
-  it("the 404 line follows accounts: private or deleted manga exist only with them", async () => {
+  it("the 404 line follows accounts: private or removed manga exist only with them", async () => {
     const { notFoundLine } = await import("./words");
-    expect(notFoundLine({ accounts: true, feed: false, share: false })).toBe("The link may be old, or the manga was made private or deleted.");
+    expect(notFoundLine({ accounts: true, feed: false, share: false })).toBe("The link may be old, or the manga was made private or removed.");
     expect(notFoundLine({ accounts: false, feed: false, share: true })).toBe("The link may be old, or the address may be mistyped.");
   });
   it("a manga that is not there or not for this person", async () => {
@@ -376,7 +376,7 @@ describe("words for a hosted site", () => {
     expect(ACCOUNT.deleteTitle).toBe("Delete your account?");
     expect(ACCOUNT.deleteBody).toEqual([
       "This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.",
-      "Books that MiniMax has already read stay with us, private ones too: the PDF, its text, the reading notes and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
+      "Books that MiniMax, the AI service, may have read, because you pressed Generate for them, stay with us, private ones too: the PDF, its text, the reading notes, the plans and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
       "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
     ]);
     expect(ACCOUNT.deleteUnclear).toBe("We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.");
@@ -454,7 +454,7 @@ describe("words for people who cannot make manga", () => {
     const { KEEP_PRIVATE } = await import("./words");
     expect(KEEP_PRIVATE.on).toBe("Private, only you and the site owner can see it");
     expect(KEEP_PRIVATE.onSiteOwner).toBe("Private, only you see it");
-    expect(KEEP_PRIVATE.off).toBe("Public, anyone with the link can read it");
+    expect(KEEP_PRIVATE.off).toBe("Public, anyone can find it on this site and read it");
   });
 });
 

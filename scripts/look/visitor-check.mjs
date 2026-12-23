@@ -402,7 +402,7 @@ for (const [w, h] of SIZES) {
     // ---- position 1: off (the book is public). Pressing the switch sends the POST, which is aborted: the switch goes back and says so
     await go(page, `/books/${HAPPY}`);
     check((await keep.count()) === 1 && (await keep.getAttribute("data-keep-private")) === "public" && !(await sw.isChecked()), t("Keep private is there, off, and the book says it is public"));
-    check((await keep.innerText()).includes("Public, anyone with the link can read it"), t("the line under the switch says the book is public"));
+    check((await keep.innerText()).includes("Public, anyone can find it on this site and read it"), t("the line under the switch says the book is public"));
     await checkLook(page, "main", t("the book page, Keep private off"));
     await shot(page, `owner-keep-private-off-${sz}`);
     await expectWrites(page, t("pressing Keep private (off to on)"), [visibilityPost], async () => {
@@ -474,7 +474,7 @@ for (const [w, h] of SIZES) {
 // ===================================================================== the owner: "Remove this book…" and its dialog
 const REMOVE_WORDS = [
   "It leaves your shelf and the site. You can't undo this.",
-  "If MiniMax has already read this book, we keep the PDF, its text, the reading notes and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
+  "If you pressed Generate for this book, MiniMax, the AI service that reads it, may have read it. Then we keep the PDF, its text, the reading notes, the plans and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
 ];
 const UNCLEAR = "We could not tell whether the book was removed. Load this page again to see.";
 const SAMPLE_STAYS = "The sample book can't be removed.";

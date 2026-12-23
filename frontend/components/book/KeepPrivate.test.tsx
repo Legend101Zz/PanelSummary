@@ -16,7 +16,7 @@ describe("KeepPrivate", () => {
     expect(html).toContain('role="switch"');
     expect(html).not.toMatch(/<input[^>]*checked/);
     expect(html).toContain(KEEP_PRIVATE.label);
-    expect(lineOf(html)).toContain("Public, anyone with the link can read it");
+    expect(lineOf(html)).toContain("Public, anyone can find it on this site and read it");
     expect(lineOf(html)).not.toContain("Private,");
     expect(html).toContain('data-keep-private="public"');
   });
@@ -25,7 +25,7 @@ describe("KeepPrivate", () => {
     const html = unescape(render("private"));
     expect(html).toMatch(/<input[^>]*checked/);
     expect(lineOf(html)).toContain("Private, only you and the site owner can see it");
-    expect(lineOf(html)).not.toContain("anyone with the link");
+    expect(lineOf(html)).not.toContain("anyone can find it");
     expect(lineOf(html)).toMatch(/<svg[^>]*><rect[^>]*x="5" y="10"/); // the lock icon is drawn beside the line
     expect(html).toContain('data-keep-private="private"');
   });

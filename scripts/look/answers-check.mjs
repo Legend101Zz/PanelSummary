@@ -53,7 +53,7 @@ const W = {
   deleted: "Your account was deleted.",
   saveFailed: "Saving did not work. Try again.",
   saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
-  public: "Public, anyone with the link can read it",
+  public: "Public, anyone can find it on this site and read it",
   privateOwner: "Private, only you see it",
   privateMembers: "Private, only the person who made it and you can see it. Only they can make it public again.",
   notYou: "You are signed out, or signed in with another account. Sign in again and look at your shelf.",

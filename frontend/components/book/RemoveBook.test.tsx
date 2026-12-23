@@ -11,7 +11,7 @@ const dialog = (more: { closing?: boolean } = {}) =>
   unescape(renderToStaticMarkup(createElement(RemoveBookDialog, { bookId: "b1", person: { id: "u1", handle: "sample" }, editions: new Set<string>(), refresh: async () => {}, onClose: () => undefined, ...more })));
 
 const FIRST = "It leaves your shelf and the site. You can't undo this.";
-const SECOND = "If MiniMax has already read this book, we keep the PDF, its text, the reading notes and the drawn pages, without your account on them. Nobody can open them on the site, not even you.";
+const SECOND = "If you pressed Generate for this book, MiniMax, the AI service that reads it, may have read it. Then we keep the PDF, its text, the reading notes, the plans and the drawn pages, without your account on them. Nobody can open them on the site, not even you.";
 
 describe("RemoveBook: who sees the button", () => {
   it("the person who has the book sees one quiet button with the bin", () => {

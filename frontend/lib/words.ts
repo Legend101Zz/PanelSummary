@@ -759,11 +759,11 @@ export function partStatusWord(status: string, failed: number): string | null {
 }
 
 /**
- * The sentence under the 404 title: only what is true today. With accounts on, a manga can be made private or deleted, and a
+ * The sentence under the 404 title: only what is true today. With accounts on, a manga can be made private or removed, and a
  * private one answers 404 to everyone else; without accounts nothing can be, so the old link or a typo is all there is.
  */
 export function notFoundLine(f: Features): string {
-  return f.accounts ? "The link may be old, or the manga was made private or deleted." : "The link may be old, or the address may be mistyped.";
+  return f.accounts ? "The link may be old, or the manga was made private or removed." : "The link may be old, or the address may be mistyped.";
 }
 
 /** The line at the top of the Sources drawer. Without the right to see the PDF, there is no "where it comes from in the PDF". */
@@ -808,7 +808,7 @@ export const SIGN_IN = {
   title: "Sign in to keep your shelf",
   body: "Sign in to keep your own shelf of manga.",
   button: "Continue with Google",
-  smallPrint: "We use your Google name, photo and email. We never post to your Google account.",
+  smallPrint: "We keep your Google name, email address, photo address and account id. We never post to your Google account.",
   railGuest: "Read as a guest. Sign in to keep your own shelf.",
   railButton: "Sign in",
   /** The server refused: only the owner may sign in for now. */
@@ -853,7 +853,7 @@ export const ACCOUNT = {
   /** What goes and what stays, before the person presses. The second paragraph is set apart. Each sentence must stay true of app/deletion.py. */
   deleteBody: [
     "This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.",
-    "Books that MiniMax has already read stay with us, private ones too: the PDF, its text, the reading notes and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
+    "Books that MiniMax, the AI service, may have read, because you pressed Generate for them, stay with us, private ones too: the PDF, its text, the reading notes, the plans and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
     "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
   ],
   deleteField: (handle: string): string => `Type @${handle} to confirm`,
@@ -881,7 +881,7 @@ export const REMOVE_BOOK = {
   title: "Remove this book?",
   body: [
     "It leaves your shelf and the site. You can't undo this.",
-    "If MiniMax has already read this book, we keep the PDF, its text, the reading notes and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
+    "If you pressed Generate for this book, MiniMax, the AI service that reads it, may have read it. Then we keep the PDF, its text, the reading notes, the plans and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
   ],
   cancel: "Cancel",
   confirm: "Remove it",
@@ -953,7 +953,7 @@ export function kickerParts(author: string | null | undefined, handle: string | 
 /** The Keep private switch of a book: its label, and the line under it for each state. The switch itself says On or Off. */
 export const KEEP_PRIVATE = {
   label: "Keep private",
-  off: "Public, anyone with the link can read it",
+  off: "Public, anyone can find it on this site and read it",
   on: "Private, only you and the site owner can see it",
   /** `on`, when the person looking is the site owner. */
   onSiteOwner: "Private, only you see it",
@@ -1003,7 +1003,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "We ask Google only for your basic profile and email address: not your contacts, not your Drive, not your Gmail. From Google's answer we keep four things: your name, email address, profile photo address and Google account id.",
       ],
       [
-        "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and so that deleting an account does not bring back free pages. Other people see only your handle, next to the manga you make. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
+        "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and so that deleting an account does not bring back free pages. Other people see only your handle, next to the manga you make. A public manga also shows the title and the author that are written in the PDF. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
       ],
       [
         "PanelSummary's use of information received from Google APIs adheres to the ",
@@ -1020,10 +1020,10 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; a count of the free pages you used, which is zero for everyone for now; the day you last added a book and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
       ],
       [
-        "Your sessions, one for each time you sign in. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself.",
+        "Your sessions, one for each time you sign in. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself. While you sign in, we also keep a short record of that sign-in, for about 10 minutes.",
       ],
       [
-        "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each run: who started it, when, which model was used and what it cost. Today only the site owner can add books and make manga. Public manga can be read by anyone. Private ones only by their maker and the site owner.",
+        "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each run: who started it, when, which model was used and what it cost. We also store pictures of your PDF's pages with the book, and they go with it. Today only the site owner can add books and make manga. Public manga can be read by anyone. Private ones only by their maker and the site owner.",
       ],
     ],
   },
@@ -1036,7 +1036,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
       ],
       ["There are no tracking or analytics cookies, and no analytics or ads scripts."],
       [
-        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here as a guest, a member or the site owner (so the page does not jump while it loads), and whether this browser has seen books on the shelf before. These stay on your device. The site owner's choice to review the plan before drawing is kept there too, and goes to the server when a drawing starts.",
+        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here as a guest, a member or the site owner (so the page does not jump while it loads), and whether this browser has seen books on the shelf before. These stay on your device. The last page you read in each manga stays there after your account is deleted too, until you clear this site's data in your browser. The site owner's choice to review the plan before drawing is kept there too, and goes to the server when a drawing starts.",
       ],
     ],
   },
@@ -1046,7 +1046,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     paragraphs: [
       ["Google, when you sign in: your browser goes to Google's sign-in page, and our server then asks Google who you are."],
       [
-        "MiniMax, the AI model service that reads a book and plans its manga pages. When manga is made from a book, MiniMax receives the book's text and can look at pictures of the pages it plans. It never gets your name, email address or anything else from your Google account. Today only the site owner can make manga.",
+        "MiniMax, the AI model service that reads a book and plans its manga pages. When manga is made from a book, MiniMax receives the book's text and can look at pictures of the pages it plans. We never send it your name, email address or anything else from your Google account. But it gets everything written in the PDF, with its title and author, so if your name is in there, MiniMax gets it. We can't delete what MiniMax has already received. Today only the site owner can make manga.",
       ],
       ["No other outside service is part of the app. Its fonts and pictures come from this site, and it loads no scripts from anywhere else."],
     ],
@@ -1068,7 +1068,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has not read yet are deleted too, with their PDF file, unless another book we hold uses the very same file.`,
       ],
       [
-        "Books that MiniMax has already read stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. We keep them so that if someone adds the same PDF later, it does not have to be read and drawn again.",
+        "Books that MiniMax has already read stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. With each of these books we also note the date it was taken off your account. We keep them because reading and drawing a book costs money, and we may use that work again if someone adds the same PDF. The site does not do that yet.",
       ],
       [
         "You can also remove one book, from its page. The same happens to it: if MiniMax has already read it, it stays with no owner; if not, it is deleted.",
