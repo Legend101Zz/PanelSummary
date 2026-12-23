@@ -509,9 +509,9 @@ it, a "preflight", without it). Now filter the list by the site's own address, a
 the middle of the key: their addresses, headers and bodies. Do the same while a manga draws, also in the messages of the
 socket `relay`. You find what each step sends and gets, and no key.
 
-**In the code.** Four files read the key: `keyStore.ts`, `pairs.ts`, `relayTab.ts` and `testKey.ts` in
-[`frontend/lib/ownKey/`](frontend/lib/ownKey). It goes into a request in one place, the function `ask` in `relayTab.ts`, and
-the only address there is MiniMax's. Tests hold that, and that nothing on the site wraps `fetch` or installs a service
+**In the code.** The field in Settings (`frontend/components/settings/OwnKeyForm.tsx`) hands the key to four files, `keyStore.ts`,
+`pairs.ts`, `relayTab.ts` and `testKey.ts` in [`frontend/lib/ownKey/`](frontend/lib/ownKey), which keep it and use it. It goes into a
+request in one place, the function `ask` in `relayTab.ts`, and the only address there is MiniMax's. Tests hold that, and that nothing on the site wraps `fetch` or installs a service
 worker, which could see that request (`frontend/lib/ownKey/source.test.ts`, `frontend/lib/csp.test.ts`).
 
 **With the proof.** A program draws mangas with the real API, job runner and worker, a made-up key and a fake provider. It
