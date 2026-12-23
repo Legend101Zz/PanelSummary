@@ -131,7 +131,8 @@ function longestRun(sent: Sent[]): number {
 type Tab = {
   socket: FakeSocket;
   states: RelayState[];
-  counts: number[];
+  counted: unknown[][];
+  runs: unknown[][];
   asked: string[];
   requests: { url: string; init: RequestInit }[];
   close(): void;
@@ -145,7 +146,7 @@ const BODY = { model: MODEL, max_tokens: 100, stream: true, messages: [{ role: "
 const last = (sent: Sent[]) => sent[sent.length - 1];
 
 function tab(answer: (init: RequestInit, n: number) => Response | Promise<Response>, over: Record<string, unknown> = {}): Tab {
-  const t = { states: [] as RelayState[], counts: [] as number[], asked: [] as string[], requests: [] as Tab["requests"] };
+  const t = { states: [] as RelayState[], counted: [] as unknown[][], runs: [] as unknown[][], asked: [] as string[], requests: [] as Tab["requests"] };
   const made = connectRelay({
     url: "wss://panel.test/api/relay",
     getKey: async (pair) => {
@@ -153,7 +154,8 @@ function tab(answer: (init: RequestInit, n: number) => Response | Promise<Respon
       return KEY;
     },
     onState: (s) => t.states.push(s),
-    onCall: (n) => t.counts.push(n.calls),
+    onCall: (...all: unknown[]) => void t.counted.push(all),
+    onRun: (...all: unknown[]) => void t.runs.push(all),
     fetchImpl: (async (url: string, init: RequestInit) => {
       t.requests.push({ url, init });
       return answer(init, t.requests.length);
@@ -179,6 +181,8 @@ function tab(answer: (init: RequestInit, n: number) => Response | Promise<Respon
       ),
   };
 }
+/** The provider's frames in what was sent: without the pings, which are the tab's own. */
+const passed = (sent: Sent[]) => sent.filter((m) => m.t === "data" && m.b !== PING).map((m) => m.b!);
 const fail = (id: string, status: number, type: string) => ({ t: "fail", id, status, type });
 /** Lets everything that can go on by itself go on. */
 const settle = async () => {
@@ -272,7 +276,7 @@ describe("the one request that carries the key", () => {
     t.call("1");
     expect(await t.finished("1")).toEqual([{ t: "ack", id: "1" }, fail("1", 401, "key_missing")]);
     expect(t.requests).toEqual([]);
-    expect(t.counts).toEqual([]);
+    expect(t.counted).toEqual([]);
   });
 
   it("uses the pairs it is given, for the proof", async () => {
@@ -304,6 +308,9 @@ describe("a message from the server is data from a stranger", () => {
     ["two requests in a list", { body: JSON.stringify([BODY, BODY]) }],
     ["two requests one after the other", { body: `${text({})}\n${text({})}` }],
     ["lists in lists, too deep to write down", { body: `{"messages":[${"[".repeat(200_000)}${"]".repeat(200_000)}],${JSON.stringify({ model: MODEL, stream: true }).slice(1)}` }],
+    ["a field that our worker never sends", { body: text({ mcp_servers: [{ type: "url", url: "https://evil.test" }] }) }],
+    ["a container", { body: text({ container: "c" }) }],
+    ["a second list of requests beside the first", { body: text({ requests: [BODY] }) }],
     ["a batch", { body: JSON.stringify({ requests: [{ custom_id: "1", params: BODY }] }) }],
     ["the model behind __proto__", { body: `{"__proto__":${text({})}}` }],
     ["a body of more than 8 MB", { body: text({ messages: [{ role: "user", content: "x".repeat(8 * 1024 * 1024) }] }) }, 413],
@@ -324,6 +331,39 @@ describe("a message from the server is data from a stranger", () => {
     await settle();
     expect(t.asked).toEqual([]);
     expect(t.requests).toEqual([]);
+  });
+
+  it("lets through every field that our worker sends, with tools and without", async () => {
+    const t = tab(() => stream([START, STOP]));
+    const full = { ...BODY, system: [{ type: "text", text: "You draw.", cache_control: { type: "ephemeral" } }], thinking: { type: "adaptive" }, output_config: { effort: "low" }, tools: [{ name: "submit_page", input_schema: { type: "object" } }] };
+    const { tools: _, ...without } = full;
+    for (const [id, body] of [["1", full], ["2", without]] as const) {
+      t.call(id, { body: JSON.stringify(body) });
+      expect(last(await t.finished(id))).toEqual({ t: "end", id });
+    }
+    expect(t.requests.map((r) => r.init.body)).toEqual([full, without].map((b) => JSON.stringify(b)));
+  });
+
+  it("takes a pair only from the list itself, not from what the list inherits", async () => {
+    const t = tab(() => stream([START, STOP]), { pairs: Object.create({ ghost: PAIRS[PAIR] }) });
+    t.call("1", { pair: "ghost" });
+    expect(last(await t.finished("1"))).toEqual(fail("1", 400, "invalid_request_error"));
+    expect(t.requests).toEqual([]);
+  });
+
+  it("hands on which run is at work, or that none is, and nothing else", async () => {
+    const t = tab(() => stream([START, STOP]));
+    const [edition_id, book_id] = ["65f0c1d2e3a4b5c6d7e8f901", "1299c0bd0f84fc7722eeb820"];
+    t.socket.say({ t: "run", run: { edition_id, book_id, url: "https://evil.test" }, more: 1 });
+    t.socket.say({ t: "run", run: null });
+    const odd: unknown[] = [undefined, 0, "", [], {}, { edition_id }, { book_id }, { edition_id, book_id: "../x" }, { edition_id: `${edition_id}0`, book_id }, { edition_id: [edition_id], book_id }, { edition_id: `${edition_id}\n`, book_id }, "null"];
+    for (const run of odd) t.socket.say({ t: "run", run });
+    t.socket.say({ t: "run", edition_id, book_id });
+    expect(t.runs).toEqual([[{ edition_id, book_id }], [null]]);
+    const none = tab(() => stream([START, STOP]), { onRun: undefined });
+    expect(() => none.socket.say({ t: "run", run: null })).not.toThrow();
+    const oops = tab(() => stream([START, STOP]), { onRun: () => { throw new Error("the page has a fault"); } });
+    expect(() => oops.socket.say({ t: "run", run: null })).not.toThrow();
   });
 
   it("sends on what it checked: of two models in one body only the checked one goes out", async () => {
@@ -348,7 +388,7 @@ describe("a message from the server is data from a stranger", () => {
     const before = t.socket.sent.length;
     const odd: unknown[] = [
       "", "null", "5", '"call"', "[]", "{}", "not json", new ArrayBuffer(8), undefined, 7,
-      '{"t":"call"}', '{"t":"hello","id":"1"}', '{"t":"run","edition_id":"e","book_id":"b"}', '{"t":"run","run":null}',
+      '{"t":"call"}', '{"t":"hello","id":"1"}', '{"t":"run","edition_id":"e","book_id":"b"}', '{"t":"run"}', '{"t":"runs","run":null}',
       '{"t":"abort"}', '{"t":"abort","id":"nobody"}', '{"t":"abort","id":{"a":1}}', '{"t":["call"],"id":"1"}', "[".repeat(100_000),
     ];
     for (const id of [undefined, null, 1, "", "a b", "a\nb", "x".repeat(65), ["1"], { a: 1 }]) odd.push(JSON.stringify({ t: "call", id, pair: PAIR, body: JSON.stringify(BODY) }));
@@ -358,6 +398,7 @@ describe("a message from the server is data from a stranger", () => {
     await settle();
     expect(t.socket.sent.length).toBe(before);
     expect(t.requests).toEqual([]);
+    expect(t.runs).toEqual([]);
     t.call("1"); // and the tab still works
     expect(last(await t.finished("1"))).toEqual({ t: "end", id: "1" });
   });
@@ -401,8 +442,8 @@ describe("the answer goes back as whole frames that the tab understood", () => {
       const sent = await t.finished("1");
       expect(sent[0]).toEqual({ t: "ack", id: "1" });
       expect(last(sent)).toEqual({ t: "end", id: "1" });
-      expect(sent.slice(1, -1).every((m) => m.t === "data" && m.b!.endsWith("\n\n"))).toBe(true);
-      expect(sent.slice(1, -1).map((m) => m.b).join("")).toBe(all);
+      expect(passed(sent).every((b) => b.endsWith("\n\n"))).toBe(true);
+      expect(passed(sent).join("")).toBe(all);
       t.close();
     }
   });
@@ -411,7 +452,7 @@ describe("the answer goes back as whole frames that the tab understood", () => {
     const t = tab(() => stream([START, 'event:content_block_stop\r\ndata:{"type":"content_block_stop",\r\ndata:"index":0}\r', "\n\r", "\n", STOP]));
     t.call("1");
     const sent = await t.finished("1");
-    expect(sent.map((m) => m.b).slice(1, -1)).toEqual([START, frame({ type: "content_block_stop", index: 0 }), STOP]);
+    expect(passed(sent)).toEqual([START, frame({ type: "content_block_stop", index: 0 }), STOP]);
   });
 
   it("leaves out comments, other fields, unknown events and frames with no event", async () => {
@@ -427,7 +468,7 @@ describe("the answer goes back as whole frames that the tab understood", () => {
     );
     t.call("1");
     const sent = await t.finished("1");
-    expect(sent.map((m) => m.b).slice(1, -1)).toEqual([START, STOP]);
+    expect(passed(sent)).toEqual([START, STOP]);
     expect(last(sent)).toEqual({ t: "end", id: "1" });
   });
 
@@ -435,21 +476,41 @@ describe("the answer goes back as whole frames that the tab understood", () => {
     const t = tab(() => stream([START, `event: ping\ndata: {"type":"ping","for":"${KEY}"}\n\n`], "hang"));
     t.call("1");
     await settle();
-    // The frame before it still waits for the text that follows; the ping says that the answer is alive.
-    expect(t.socket.messages("1").map((m) => m.b)).toEqual([undefined, PING]);
+    // One for the ping, and one for the frame before it, which waits.
+    expect(t.socket.messages("1").map((m) => m.b)).toEqual([undefined, PING, PING]);
+  });
+
+  it("a frame goes out when 100 more have come; until then each new one is answered with a ping, so that our server sees the answer is alive", async () => {
+    let push!: (s: string) => void;
+    const body = new ReadableStream<Uint8Array>({ start: (c) => void (push = (s) => c.enqueue(bytes(s))) });
+    const t = tab(() => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }));
+    t.call("1");
+    await settle();
+    push(START);
+    for (let i = 1; i <= 99; i++) push(delta(`word ${i} `));
+    await settle();
+    expect(t.socket.messages("1").map((m) => m.b)).toEqual([undefined, ...Array(100).fill(PING)]);
+    push(delta("word 100 "));
+    push(delta("word 101 "));
+    await settle();
+    expect(t.socket.messages("1").map((m) => m.b).slice(101)).toEqual([START, delta("word 1 ")]);
+    push(STOP);
+    const sent = await t.finished("1");
+    expect(passed(sent)).toHaveLength(103);
   });
 
   it("is done at message_stop, also when the provider says more or keeps the connection open", async () => {
     const t = tab(() => stream([START + STOP + delta("more") + refusalFrame("api_error", "late")], "hang"));
     t.call("1");
     const sent = await t.finished("1");
-    expect(sent.map((m) => m.b ?? m.t)).toEqual(["ack", START, STOP, "end"]);
+    expect(sent.map((m) => m.b ?? m.t)).toEqual(["ack", PING, START, STOP, "end"]);
     expect((t.requests[0].init.signal as AbortSignal).aborted).toBe(true); // and the connection is given up
   });
 
   it.each<[string, () => Response, number, string]>([
     ["ends without message_stop", () => stream([START, delta("Once")]), 502, "stream_ended_early"],
-    ["ends in the middle of a frame", () => stream([START, STOP.trimEnd()]), 502, "stream_ended_early"],
+    ["ends in the middle of its last frame", () => stream([START, STOP.slice(0, -4)]), 502, "stream_ended_early"],
+    ["ends after the name of its last frame", () => stream([START, "event: message_stop\n"]), 502, "stream_ended_early"],
     ["is empty", () => stream([]), 502, "stream_ended_early"],
     ["is cut off", () => stream([START, delta("Once")], new Error(`reset ${KEY}`)), 502, "provider_unreachable"],
     ["has a frame that is not JSON", () => stream([START, "event: content_block_delta\ndata: {oops\n\n", STOP]), 502, "api_error"],
@@ -459,8 +520,9 @@ describe("the answer goes back as whole frames that the tab understood", () => {
   ])("a stream that %s is a failure", async (_name, answer, status, type) => {
     const t = tab(answer);
     t.call("1");
-    // The frames that were still waiting are not sent: the call has failed.
-    expect(await t.finished("1")).toEqual([{ t: "ack", id: "1" }, fail("1", status, type)]);
+    const sent = await t.finished("1");
+    expect(last(sent)).toEqual(fail("1", status, type));
+    expect(passed(sent)).toEqual([]); // what was still waiting is not sent: the call has failed
     expect((t.requests[0].init.signal as AbortSignal).aborted).toBe(true);
   });
 
@@ -473,12 +535,26 @@ describe("the answer goes back as whole frames that the tab understood", () => {
     expect(performance.now() - begin).toBeLessThan(3000); // each takes some milliseconds; read again from every sign it would take a minute
   });
 
+  it("a last frame that is whole but for its blank line counts, as it does for the worker", async () => {
+    for (const end of ["", "\n", "\r\n"]) {
+      const t = tab(() => stream([START, delta("Once"), STOP.trimEnd() + end]));
+      t.call("1");
+      const sent = await t.finished("1");
+      expect(last(sent)).toEqual({ t: "end", id: "1" });
+      expect(passed(sent)).toEqual([START, delta("Once"), STOP]);
+      t.close();
+    }
+    const t = tab(() => stream([START, refusalFrame("overloaded_error", KEY).trimEnd()]));
+    t.call("1");
+    expect(last(await t.finished("1"))).toEqual(fail("1", 529, "overloaded_error"));
+  });
+
   it("no message to our server is over 1 MB, whatever the letters", async () => {
     const t = tab(() => stream([START, delta("\u0001".repeat(49_000)), delta("王".repeat(299_000)), delta('"'.repeat(149_000)), STOP]));
     t.call("1");
     const sent = await t.finished("1");
     expect(last(sent).t).toBe("end");
-    expect(sent.filter((m) => m.t === "data")).toHaveLength(5);
+    expect(passed(sent)).toHaveLength(5);
     for (const s of t.socket.sent) expect(bytes(s).length).toBeLessThan(1_000_000);
   });
 });
@@ -502,6 +578,12 @@ describe("a refusal goes back as a status and a type from the list", () => {
     ["no body", 502, "", 502, "http_502"],
     ["a text that breaks off", 401, new Error(KEY), 401, "http_401"],
     ["an odd status", 304, null, 502, "http_502"],
+    ["no permission, with no type", 403, "<h1>Blocked by the firewall</h1>", 403, "http_403"],
+    ["a limit with another status", 503, refusalOf("rate_limit_error", "slow down"), 503, "rate_limit_error"],
+    ["overloaded, with insufficient capacity", 529, refusalOf("overloaded_error", "insufficient capacity, your credit is not used"), 529, "overloaded_error"],
+    ["insufficient permissions", 403, refusalOf("permission_error", "insufficient permissions for this model"), 403, "permission_error"],
+    ["insufficient funds", 400, refusalOf("invalid_request_error", "Insufficient account funds"), 402, "billing_error"],
+    ["a quota that is insufficient", 429, refusalOf("rate_limit_error", "Your quota is insufficient."), 402, "billing_error"],
     ["insufficient balance", 500, refusalOf("api_error", "insufficient balance (1008)"), 402, "billing_error"],
     ["a balance", 403, refusalOf("permission_error", "Your Balance is too low"), 402, "billing_error"],
     ["credit", 429, refusalOf("rate_limit_error", "You have no credits left"), 402, "billing_error"],
@@ -538,7 +620,8 @@ describe("a refusal goes back as a status and a type from the list", () => {
     const t = tab(() => stream([START, delta("Once"), refusalFrame(type, message), delta("upon"), STOP], "close", { "request-id": KEY }));
     t.call("1");
     const sent = await t.finished("1");
-    expect(sent).toEqual([{ t: "ack", id: "1" }, fail("1", outStatus, outType)]);
+    expect(sent.map((m) => m.b ?? m.t)).toEqual(["ack", PING, PING, "fail"]);
+    expect(last(sent)).toEqual(fail("1", outStatus, outType));
     expect(t.socket.sent.join()).not.toContain(KEY.slice(-4));
   });
 
@@ -576,7 +659,7 @@ describe("a frame that holds the key is not sent, and ends the call", () => {
     t.call("1");
     const sent = await t.finished("1");
     expect(last(sent), name).toEqual(fail("1", 502, "api_error"));
-    expect(longestRun(sent), name).toBeLessThan(8);
+    expect(passed(sent), name).toEqual([]); // no frame at all, so no first part either
     expect(t.requests, name).toHaveLength(1);
     t.close();
     return sent;
@@ -607,7 +690,9 @@ describe("a frame that holds the key is not sent, and ends the call", () => {
   it("in the last frame", async () => {
     const t = tab(() => stream([START, frame({ type: "message_stop", note: KEY })]));
     t.call("1");
-    expect(await t.finished("1")).toEqual([{ t: "ack", id: "1" }, fail("1", 502, "api_error")]);
+    const sent = await t.finished("1");
+    expect(last(sent)).toEqual(fail("1", 502, "api_error"));
+    expect(passed(sent)).toEqual([]);
   });
   it("cut over two chunks, at every place", async () => {
     const whole = bytes(delta(KEY));
@@ -633,9 +718,21 @@ describe("a frame that holds the key is not sent, and ends the call", () => {
     for (const [name, form] of forms) {
       const t = tab(() => stream([START, delta(form), STOP]), { getKey: async () => odd });
       t.call("1");
-      expect(await t.finished("1"), name).toEqual([{ t: "ack", id: "1" }, fail("1", 502, "api_error")]);
+      const sent = await t.finished("1");
+      expect(last(sent), name).toEqual(fail("1", 502, "api_error"));
+      expect(passed(sent), name).toEqual([]);
       t.close();
     }
+  });
+  it("one of its pieces of 16 alone, each of them", async () => {
+    for (let end = KEY.length; end >= 16; end -= 16) await stopped([delta(`see ${KEY.slice(end - 16, end)} there`)], `piece that ends at ${end}`);
+  });
+  it("a piece of 16 as an escape in three JSON texts inside each other, cut at every place", async () => {
+    // The longest form there is a promise for: 9 signs for each character, 144 in all. The piece does not hold the last 8, which are found sooner.
+    const deep = everyByte(KEY.slice(-32, -16), (h) => `\\\\\\\\u00${h}`);
+    expect(deep).toHaveLength(144);
+    for (let i = 1; i < deep.length; i += 11) await stopped([delta(deep.slice(0, i)), delta(deep.slice(i))], `cut at ${i}`);
+    await stopped([delta(deep.slice(0, 143)), delta(deep.slice(143))], "cut before the last");
   });
   it("cut over two frames in each other form", async () => {
     for (const [name, form] of Object.entries(encoded(KEY))) for (const part of [0.1, 0.35, 0.5, 0.83, 0.97]) {
@@ -657,6 +754,59 @@ describe("a frame that holds the key is not sent, and ends the call", () => {
   it("over the border of two blocks of the answer", async () => {
     const begin = frame({ type: "content_block_start", index: 1, content_block: { type: "text", text: "" } });
     await stopped([delta(KEY.slice(0, 40)), frame({ type: "content_block_stop", index: 0 }), begin, delta(KEY.slice(40))], "blocks");
+  });
+});
+
+describe("a key in pieces, with something else between them", () => {
+  const cut = (n: number) => KEY.match(new RegExp(`.{1,${n}}`, "g"))!;
+  const noise = (i: number) => `req_${(i * 7919 + 104729).toString(36)}_${(i * 6007 + 1299709).toString(36)}_0f8a2c`;
+  const block = (index: number, more: object, beside: object = {}) => frame({ type: "content_block_delta", index, delta: { type: "text_delta", ...more }, ...beside });
+  const ways: Record<string, (pieces: string[]) => string[]> = {
+    "an id in every frame, beside the arguments of a tool": (p) => p.map((x, i) => frame({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: x }, request_id: noise(i) })),
+    "an id before it in every frame": (p) => p.map((x, i) => frame({ type: "content_block_delta", request_id: noise(i), index: 1, delta: { type: "text_delta", text: x } })),
+    "a type that this file does not know": (p) => p.map((x) => block(0, { type: "summary_delta", text: x })),
+    "two blocks that take turns": (p) => p.flatMap((x, i) => [block(0, { text: x }), block(1, { text: `and ${noise(i)} ` })]),
+    "a long id in every frame, which alone would push the first pieces out": (p) => p.map((x, i) => block(0, { text: x }, { trace: noise(i).repeat(20) })),
+    "a field that has another name in every frame, beside an id": (p) => p.map((x, i) => block(0, { text: undefined, [`part_${i}`]: x }, { request_id: noise(i) })),
+    "a block with another number in every frame, beside an id": (p) => p.map((x, i) => block(i, { text: x }, { request_id: noise(i) })),
+    "two fields of one frame, one after the other": (p) => p.flatMap((x, i) => (i % 2 ? [] : [block(0, { text: x, more: p[i + 1] ?? "" })])),
+    "two fields that take turns, the other one not there": (p) => p.map((x, i) => block(0, i % 2 ? { text: undefined, more: x } : { text: x })),
+  };
+  for (const [name, way] of Object.entries(ways)) {
+    it.each([1, 4, 7, 15])(`is found: ${name}, in pieces of %i`, async (n) => {
+      const t = tab(() => stream([START, ...way(cut(n)), delta("x".repeat(400)), STOP]));
+      t.call("1");
+      const sent = await t.finished("1");
+      expect(last(sent)).toEqual(fail("1", 502, "api_error"));
+      expect(passed(sent)).toEqual([]);
+    });
+  }
+  it("is found when the pieces lie more than 100 frames apart: no 16 of it in a row went out", async () => {
+    const pieces = cut(7).flatMap((x) => [block(0, { text: x }), ...Array.from({ length: 120 }, (_, i) => block(1, { text: `word ${i} ` }))]);
+    const t = tab(() => stream([START, ...pieces, STOP]));
+    t.call("1");
+    const sent = await t.finished("1");
+    expect(last(sent)).toEqual(fail("1", 502, "api_error"));
+    const out = passed(sent).map((b) => JSON.parse(b.split("data: ")[1])).filter((d) => d.index === 0).map((d) => d.delta.text).join("");
+    expect(out.length).toBeLessThan(16);
+    expect(KEY.startsWith(out)).toBe(true);
+  });
+  it("an answer with more places than any real one has is refused, so that nobody can fill this tab's memory", async () => {
+    const t = tab(() => stream([START, ...Array.from({ length: 1100 }, (_, i) => block(0, { [`f${i}`]: "a" })), STOP]));
+    t.call("1");
+    expect(last(await t.finished("1"))).toEqual(fail("1", 502, "api_error"));
+  });
+  it("a long answer of 60 blocks with ids and tools goes through", async () => {
+    const blocks = Array.from({ length: 60 }, (_, i) => [
+      frame({ type: "content_block_start", index: i, content_block: { type: "tool_use", id: noise(i), name: "preview_page", input: {} } }),
+      ...Array.from({ length: 5 }, (_, j) => frame({ type: "content_block_delta", index: i, delta: { type: "input_json_delta", partial_json: `{"panel":${j},` }, request_id: noise(j) })),
+      frame({ type: "content_block_stop", index: i }),
+    ]).flat();
+    const t = tab(() => stream([START, ...blocks, STOP]));
+    t.call("1");
+    const sent = await t.finished("1");
+    expect(last(sent)).toEqual({ t: "end", id: "1" });
+    expect(passed(sent).join("")).toBe([START, ...blocks, STOP].join(""));
   });
 });
 
@@ -709,9 +859,10 @@ describe("the look for the key does not stop ordinary answers, and tells the ser
       return counts;
     };
     const guess = KEY.slice(0, 15);
-    const after = Array<string>(12).fill("y".repeat(40));
-    expect(await times([guess, ...after])).toEqual(await times(["z".repeat(15), ...after]));
-    expect((await times([guess, ...after])).at(-1)).toBeGreaterThan(5); // and they do go out while the answer is still coming
+    const after = Array<string>(110).fill("y".repeat(40));
+    const seen = await times([guess, ...after]);
+    expect(seen).toEqual(await times(["z".repeat(15), ...after]));
+    expect(seen).toEqual(Array.from({ length: 111 }, (_, i) => i + 2)); // one message for each frame, whatever is in it
     FakeSocket.all = [];
   });
 });
@@ -755,7 +906,7 @@ describe("abort and close", () => {
     push(START + delta("x".repeat(500)));
     await settle();
     const before = t.socket.sent.length;
-    expect(t.socket.messages("1").map((m) => m.t)).toEqual(["ack", "data"]);
+    expect(t.socket.messages("1").map((m) => m.t)).toEqual(["ack", "data", "data"]);
     t.socket.say({ t: "abort", id: "1" });
     push(delta("y".repeat(500)) + STOP);
     await settle();
@@ -788,13 +939,65 @@ describe("abort and close", () => {
     t.close();
     expect((t.requests[0].init.signal as AbortSignal).aborted).toBe(true);
     expect(t.socket.readyState).toBe(2);
+    t.socket.say({ t: "run", run: null });
     t.call("2");
+    await settle(); // before the socket reports its end: then the call would be stopped anyway
     t.socket.drop(1000);
     vi.advanceTimersByTime(60_000);
     await settle();
     expect(FakeSocket.all).toHaveLength(1);
     expect(t.requests).toHaveLength(1);
     expect(t.states).toEqual(states);
+    expect(t.runs).toEqual([]);
+  });
+
+  it.each(["closed", "connecting", "open"] as const)("close() inside onState(%j) leaves no socket behind and calls nobody again", async (when) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const states: RelayState[] = [];
+    let armed = false;
+    const t = tab(() => stream([START, STOP]), {
+      onState: (s: RelayState) => {
+        states.push(s);
+        if (armed && s === when) t.close();
+      },
+    });
+    armed = true;
+    t.socket.drop();
+    vi.advanceTimersByTime(1000);
+    FakeSocket.all[1]?.open();
+    await settle();
+    vi.advanceTimersByTime(60_000);
+    const all = ["closed", "connecting", "open"];
+    expect(states.slice(2)).toEqual(all.slice(0, all.indexOf(when) + 1));
+    expect(FakeSocket.all.filter((s) => s.readyState < 2)).toEqual([]);
+    expect(FakeSocket.all).toHaveLength(when === "open" ? 2 : 1);
+  });
+
+  it("a getKey that never settles gives its place back: when the call is aborted, and after 4 seconds", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let stuck = false;
+    const t = tab(() => stream([START, STOP]), { getKey: () => (stuck ? new Promise<string>(() => {}) : Promise.resolve(KEY)) });
+    await settle();
+    stuck = true;
+    for (let i = 1; i <= 6; i++) t.call(`${i}`);
+    await settle();
+    t.call("7");
+    await settle();
+    expect(last(t.socket.messages("7"))).toEqual(fail("7", 429, "tab_limit"));
+    t.socket.say({ t: "abort", id: "1" });
+    await settle();
+    t.call("8");
+    await settle();
+    expect(last(t.socket.messages("8"))).toEqual({ t: "ack", id: "8" }); // it has the place of the first
+    vi.advanceTimersByTime(4000);
+    await settle();
+    expect(t.socket.messages("1")).toEqual([{ t: "ack", id: "1" }]);
+    for (const id of ["2", "3", "4", "5", "6", "8"]) expect(last(t.socket.messages(id)), id).toEqual(fail(id, 401, "key_missing"));
+    stuck = false;
+    t.call("9");
+    vi.useRealTimers();
+    expect(last(await t.finished("9"))).toEqual({ t: "end", id: "9" });
+    expect(t.requests).toHaveLength(1);
   });
 });
 
@@ -859,7 +1062,44 @@ describe("the socket", () => {
     expect(none.socket.sent).toEqual([JSON.stringify({ t: "hello", pairs: [] })]);
   });
 
-  it("opens again after 1, 2, 4, then 8 seconds, and after 1 second again once it was open", async () => {
+  it("a socket that does not open within 10 seconds is given up, and tried again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const t = tab(() => stream([START, STOP]));
+    t.socket.drop();
+    vi.advanceTimersByTime(1000);
+    const slow = FakeSocket.all[1];
+    vi.advanceTimersByTime(9999);
+    expect(slow.readyState).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(slow.readyState).toBe(2);
+    expect(t.states.at(-1)).toBe("closed");
+    slow.drop(); // its own end comes later, and does not count twice
+    vi.advanceTimersByTime(2000);
+    expect(FakeSocket.all).toHaveLength(3);
+    FakeSocket.all[2].open(); // one that opens in time stays
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.all[2].readyState).toBe(1);
+    expect(t.states.slice(2)).toEqual(["closed", "connecting", "closed", "connecting", "open"]);
+    t.close();
+  });
+
+  it("a server that takes the socket and closes it at once is not asked every second", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const t = tab(() => stream([START, STOP]));
+    for (const wait of [1000, 2000, 4000, 8000, 8000]) {
+      const n = FakeSocket.all.length;
+      FakeSocket.all[n - 1].drop();
+      vi.advanceTimersByTime(wait - 1);
+      expect(FakeSocket.all).toHaveLength(n);
+      vi.advanceTimersByTime(1);
+      expect(FakeSocket.all).toHaveLength(n + 1);
+      FakeSocket.all[n].open();
+      vi.advanceTimersByTime(4999); // not long enough to count as well
+    }
+    t.close();
+  });
+
+  it("opens again after 1, 2, 4, then 8 seconds, and after 1 second again once it was open for 5", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const t = tab(() => stream([START, STOP]));
     expect(t.socket.url).toBe("wss://panel.test/api/relay");
@@ -875,6 +1115,7 @@ describe("the socket", () => {
       expect(t.states.at(-1)).toBe("connecting");
     }
     FakeSocket.all[n - 1].open();
+    vi.advanceTimersByTime(5000);
     FakeSocket.all[n - 1].drop();
     vi.advanceTimersByTime(1000);
     expect(FakeSocket.all).toHaveLength(n + 1);
@@ -917,6 +1158,6 @@ describe("the socket", () => {
     await t.finished("2");
     t.call("3");
     await t.finished("3");
-    expect(t.counts).toEqual([1, 2]);
+    expect(t.counted).toEqual([[{ calls: 1 }], [{ calls: 2 }]]); // the number, and nothing else
   });
 });

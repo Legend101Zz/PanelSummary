@@ -16,11 +16,17 @@ const ERRORS: Record<string, number> = {
   authentication_error: 401, permission_error: 403, rate_limit_error: 429, billing_error: 402,
   overloaded_error: 529, api_error: 500, invalid_request_error: 400, not_found_error: 404,
 };
+/** The fields that a request of our worker has. With any other the tab makes no request: a server could ask the provider for things that nobody here knows of. */
+const FIELDS = new Set(["model", "max_tokens", "stream", "system", "messages", "tools", "thinking", "output_config"]);
 const MAX_BODY = 8 * 1024 * 1024; // the same limit as on the API's side of the relay
 const MAX_FRAME = 300_000; // characters: under 1 MB on the socket in any script, which is all that our API takes
 const AT_ONCE = 6;
 const A_DAY = 24 * 60 * 60 * 1000;
 const CALLS_A_DAY = 1500;
+// Milliseconds.
+const KEY_WITHIN = 4000; // our server waits 5 seconds for the first answer to a call
+const OPEN_WITHIN = 10_000;
+const STEADY_AFTER = 5000;
 
 // A brake against faults of our own, kept for as long as the page lives. It counts the calls of all sockets of this tab.
 let atWork = 0;
@@ -45,6 +51,7 @@ const quietly = (call: () => void) => {
 function readRequest(body: unknown, model: string): string | null {
   const request = typeof body === "string" ? parse(body) : null;
   if (request?.model !== model || request.stream !== true || !Array.isArray(request.messages)) return null;
+  if (!Object.keys(request).every((field) => FIELDS.has(field))) return null;
   try {
     return JSON.stringify(request);
   } catch {
@@ -81,32 +88,39 @@ export async function readText(res: Response): Promise<string> {
   return text;
 }
 
+/** Words for an account with no money in it. "Insufficient" alone is not one: capacity and permissions can be insufficient too. */
+const NO_CREDIT = /credit|balance(?!r)|insufficient.{0,20}(quota|fund)|(quota|fund).{0,20}insufficient/i;
+
 /** What a refusal comes to: a status and a type from the list. The text is read for its type and for words about money, and goes no further. */
 export function refusal(text: string, status?: number): [status: number, type: string] {
   const type = parse(text)?.error?.type;
   // A plan at its limit speaks of buying credits too, but it is a limit: it ends by itself.
-  if (/insufficient|credit|balance(?!r)/i.test(text) && !/usage limit/i.test(text)) return [402, "billing_error"];
+  if (type !== "overloaded_error" && NO_CREDIT.test(text) && !/usage limit/i.test(text)) return [402, "billing_error"];
   const known = typeof type === "string" && Object.hasOwn(ERRORS, type);
   if (status === undefined) return known ? [ERRORS[type], type] : [502, "api_error"];
   const sent = status >= 400 && status < 600 ? status : 502;
   return [sent, known ? type : `http_${sent}`];
 }
 
-/** The frames of an SSE stream, each as its event and its data. Comments and other fields are left out. */
+/** The frames of an SSE stream, each as its event and its data; null for one that is too long. Comments and other fields are left out. */
 async function* frames(body: ReadableStream<Uint8Array>): AsyncGenerator<[event: string, data: string] | null> {
+  const read = (frame: string): [event: string, data: string] => {
+    const lines = frame.split(/\r?\n/);
+    const field = (name: string) => lines.filter((l) => l.startsWith(name)).map((l) => l.slice(name.length).replace(/^ /, ""));
+    return [field("event:").pop() ?? "", field("data:").join("\n")];
+  };
   const reader = body.getReader();
   const decoder = new TextDecoder();
-  for (let held = ""; ; ) {
+  let held = "";
+  for (;;) {
     const { value, done } = await reader.read();
-    if (done) return; // what is held now is not a whole frame
+    if (done) break;
     held += decoder.decode(value, { stream: true });
-    for (let end; (end = /\r?\n\r?\n/.exec(held)); held = held.slice(end.index + end[0].length)) {
-      const lines = held.slice(0, end.index).split(/\r?\n/);
-      const field = (name: string) => lines.filter((l) => l.startsWith(name)).map((l) => l.slice(name.length).replace(/^ /, ""));
-      yield [field("event:").pop() ?? "", field("data:").join("\n")];
-    }
+    for (let end; (end = /\r?\n\r?\n/.exec(held)); held = held.slice(end.index + end[0].length)) yield read(held.slice(0, end.index));
     if (held.length > MAX_FRAME) yield null;
   }
+  const last = read(held);
+  if (parse(last[1])) yield last; // whole but for its blank line: it counts. Half a frame does not.
 }
 
 /**
@@ -124,8 +138,12 @@ function lookout(key: string): (text: string) => boolean {
   for (const piece of pieces) {
     plain.push(piece);
     hex.push(Array.from(piece, (c) => c.charCodeAt(0).toString(16)).join(""));
+    // Base64 writes 3 characters as 4 letters, so what comes out depends on how many characters stand before the piece: 0, 1 or 2 (then it
+    // begins again). Only the letters that the piece alone decides count. For the piece "abcdefgh", with "." for what stands before it:
+    //   "abcdefgh" is YWJjZGVmZ2g   the last letter also depends on what follows      looked for: YWJjZGVmZ2
+    //  ".abcdefgh" is LmFiY2RlZmdo  the first 2 letters also depend on the "."        looked for: FiY2RlZmdo
+    // "..abcdefgh" is Li5hYmNkZWZnaA  the first 3 and the last are shared             looked for: hYmNkZWZna
     for (const before of [0, 1, 2]) {
-      // Only the letters that the piece alone decides: not those it shares with what stands before or after it.
       const base64 = btoa("\0".repeat(before) + piece).slice(before && before + 1, Math.floor(((before + piece.length) * 4) / 3));
       plain.push(base64, base64.replace(/\+/g, "-").replace(/\//g, "_"));
     }
@@ -141,21 +159,29 @@ function lookout(key: string): (text: string) => boolean {
 
 /** The types that a frame names. They stand between two pieces of an answer's text and are not part of it. */
 const TYPES = new Set([...EVENTS, "text_delta", "input_json_delta", "thinking_delta", "signature_delta", "text", "thinking", "tool_use"]);
-/**
- * A frame waits until this many characters have come after it. A piece of the key is shorter than that in every form above, also with the
- * backslashes of three JSON texts inside each other, so none can begin in a frame that is gone and end in one that is looked at.
- */
-const WAIT = 200;
+/** How much of a run is kept: more than a piece of the key has in any form above, also with the backslashes of three JSON texts inside each other. */
+const RUN = 200;
+/** More runs than any real answer has. The number is bounded so that a stream can't fill this tab's memory. */
+const MAX_RUNS = 1000;
+/** So many frames wait. A key in pieces is found after 31 of its letters at the latest: with one or more in each frame, the first is still here then. */
+const WAITING = 100;
+const PING = 'event: ping\ndata: {"type":"ping"}\n\n';
 
 /**
  * Reads the provider's stream and hands on the frames in order. The result is null when the answer is whole, else the refusal to send.
- * Every frame waits for the same number of characters, whatever it says: a wait that depended on the key would tell the server about it.
+ *
+ * A key can come in pieces, a few letters in each frame, with other text between them. So every text of a frame is put behind three others:
+ * all the texts before it, those in the same field of the same block, and those in the same position of their frame. The key is looked for in
+ * each of these runs, and in the frame as a whole. A provider that sets out to hide the key can still do it (a sign between every two
+ * letters is enough). This is against one that repeats it carelessly.
+ *
+ * Each frame of the provider makes one message, whatever it says: a ping of our own while the first ones wait, then the oldest frame. If
+ * that depended on the text, a server could learn about the key from it.
  */
 async function passOn(body: ReadableStream<Uint8Array>, key: string, send: (frame: string) => void): Promise<[number, string] | null> {
   const holdsKey = lookout(key);
-  const waiting: { frame: string; end: number }[] = [];
-  let tail = "";
-  let length = 0;
+  const runs = new Map<string, string>();
+  const waiting: string[] = [];
   for await (const frame of frames(body)) {
     if (!frame) return [502, "api_error"];
     const [event, text] = frame;
@@ -164,22 +190,27 @@ async function passOn(body: ReadableStream<Uint8Array>, key: string, send: (fram
     if (!EVENTS.has(event)) continue;
     if (data?.type !== event) return [502, "api_error"];
     if (event === "ping") {
-      send('event: ping\ndata: {"type":"ping"}\n\n'); // at once, so that our server sees the answer is alive; nothing of the provider's is in it
+      send(PING); // nothing of the provider's is in it
       continue;
     }
-    let said = "";
-    const json = JSON.stringify(data, (name, value) => {
-      if (typeof value === "string" && !(name === "type" && TYPES.has(value))) said += value;
+    let found = false;
+    let position = 0;
+    const json = JSON.stringify(data, (field, value) => {
+      if (typeof value !== "string" || (field === "type" && TYPES.has(value))) return value;
+      for (const place of ["all", `${data.index}/${field}`, `#${position++}`]) {
+        const run = (runs.get(place) ?? "") + value;
+        if (holdsKey(run)) found = true;
+        runs.set(place, run.slice(-RUN));
+      }
       return value;
     });
-    // In the frame itself, and in the text that runs on from the frames before it.
-    if (json.length > MAX_FRAME || holdsKey(json) || holdsKey(tail + said)) return [502, "api_error"];
-    tail = (tail + said).slice(-WAIT);
-    length += said.length;
-    waiting.push({ frame: `event: ${event}\ndata: ${json}\n\n`, end: length });
-    const whole = event === "message_stop";
-    while (waiting.length && (whole || length - waiting[0].end >= WAIT)) send(waiting.shift()!.frame);
-    if (whole) return null;
+    if (found || holdsKey(json) || json.length > MAX_FRAME || runs.size > MAX_RUNS) return [502, "api_error"];
+    waiting.push(`event: ${event}\ndata: ${json}\n\n`);
+    if (event === "message_stop") {
+      waiting.forEach(send);
+      return null;
+    }
+    send(waiting.length > WAITING ? waiting.shift()! : PING);
   }
   return [502, "stream_ended_early"];
 }
@@ -189,6 +220,7 @@ export function connectRelay({
   getKey,
   onState,
   onCall,
+  onRun,
   pairs = PAIRS,
   fetchImpl = (...request) => fetch(...request),
   WebSocketImpl = WebSocket,
@@ -199,6 +231,8 @@ export function connectRelay({
   onState: (s: RelayState) => void;
   /** How many calls of this connection went to the provider. */
   onCall?: (n: { calls: number }) => void;
+  /** The run that our server draws through this tab now, or null when there is none. */
+  onRun?: (run: { edition_id: string; book_id: string } | null) => void;
   pairs?: Record<string, Pair>;
   fetchImpl?: typeof fetch;
   WebSocketImpl?: typeof WebSocket;
@@ -209,13 +243,17 @@ export function connectRelay({
   let timer: ReturnType<typeof setTimeout> | undefined;
   let leave = () => {};
   const tell = (state: RelayState) => quietly(() => onState(state));
-  const readKey = async (pair: string) => {
-    try {
-      return usableKey(await getKey(pair as PairId));
-    } catch {
-      return null;
-    }
-  };
+  /** The key, or null: there is none, it can't be read, reading it takes too long, or the call has ended meanwhile. */
+  const readKey = (pair: string, ended?: AbortSignal) =>
+    new Promise<string | null>((resolve) => {
+      const late = setTimeout(resolve, KEY_WITHIN, null);
+      const settle = (key: string | null) => {
+        clearTimeout(late);
+        resolve(key);
+      };
+      ended?.addEventListener("abort", () => settle(null));
+      Promise.resolve(pair as PairId).then(getKey).then(usableKey).then(settle, () => settle(null));
+    });
 
   /** One call of the server. `running` holds the calls of its own socket; `say` sends on that socket only. */
   async function call(message: any, running: Map<string, AbortController>, say: (message: object) => void) {
@@ -238,7 +276,7 @@ export function connectRelay({
     started.push(now);
     running.set(id, stop);
     try {
-      const key = await readKey(pair);
+      const key = await readKey(pair, stop.signal);
       if (stop.signal.aborted) return;
       if (!key) return fail(401, "key_missing");
       calls++;
@@ -261,8 +299,16 @@ export function connectRelay({
     }
   }
 
+  /** The run in a message of our server, made again from its two ids; undefined when it is not one. */
+  function readRun(run: any): { edition_id: string; book_id: string } | null | undefined {
+    if (run === null) return null;
+    const isId = (id: unknown) => typeof id === "string" && /^[\da-f]{24}$/i.test(id);
+    return isId(run?.edition_id) && isId(run.book_id) ? { edition_id: run.edition_id, book_id: run.book_id } : undefined;
+  }
+
   function open() {
     tell("connecting");
+    if (closed) return; // by the page, in its onState
     let ws: WebSocket;
     try {
       ws = new WebSocketImpl(url);
@@ -278,9 +324,26 @@ export function connectRelay({
       stopAll();
       ws.close();
     };
-    ws.onopen = async () => {
+    let lost = false;
+    const lose = (code?: number) => {
+      if (lost) return;
+      lost = true;
+      clearTimeout(timer);
+      stopAll();
       if (closed) return;
-      tries = 0;
+      if (code === 4401 || code === 4403) tell("refused");
+      else again();
+    };
+    timer = setTimeout(() => {
+      ws.close();
+      lose(); // now, and not when the browser reports the end
+    }, OPEN_WITHIN);
+    ws.onclose = ({ code }) => lose(code);
+    ws.onopen = async () => {
+      if (closed || lost) return;
+      clearTimeout(timer);
+      // A server that takes the socket and closes it at once does not get a new one every second.
+      timer = setTimeout(() => (tries = 0), STEADY_AFTER);
       tell("open");
       const ready: string[] = [];
       for (const pair of Object.keys(pairs)) if (await readKey(pair)) ready.push(pair);
@@ -292,23 +355,21 @@ export function connectRelay({
       const message = parse(data);
       if (message?.t === "call") void call(message, running, say);
       else if (message?.t === "abort") running.get(message.id)?.abort();
-    };
-    ws.onclose = ({ code }) => {
-      stopAll();
-      if (closed) return;
-      if (code === 4401 || code === 4403) tell("refused");
-      else again();
+      else if (message?.t === "run") {
+        const run = readRun(message.run);
+        if (run !== undefined) quietly(() => onRun?.(run));
+      }
     };
   }
 
   function again() {
     tell("closed");
-    timer = setTimeout(open, Math.min(1000 * 2 ** tries++, 8000));
+    if (!closed) timer = setTimeout(open, Math.min(1000 * 2 ** tries++, 8000));
   }
 
   open();
   return {
-    /** Ends the socket and every call at work. onState and onCall are not called after it. */
+    /** Ends the socket and every call at work. No callback is called after it, also when it is called in one. */
     close() {
       closed = true;
       clearTimeout(timer);

@@ -26,6 +26,14 @@ describe("the source of the code that reads a person's key", () => {
     for (const f of parts) expect(read(join(here, f)), f).not.toContain(word);
   });
 
+  it.each(["globalThis", "window", "self", "navigator", "cookieStore", "Image", "Worker"])("has no word %s: no other way out, and no place where another script finds the key", (word) => {
+    for (const f of parts) expect(read(join(here, f)), f).not.toMatch(new RegExp(`\\b${word}\\b`));
+  });
+
+  it("sends nothing from the key store or the list of pairs", () => {
+    for (const f of ["keyStore.ts", "pairs.ts"]) for (const word of ["fetch", "WebSocket", "http:", "import("]) expect(read(join(here, f)), `${f}: ${word}`).not.toContain(word);
+  });
+
   it("imports from this folder only", () => {
     for (const f of parts) {
       const from = [...read(join(here, f)).matchAll(/\bfrom\s*["']([^"']+)["']|\bimport\s*\(?\s*["']([^"']+)["']/g)].map((m) => m[1] ?? m[2]);

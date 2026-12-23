@@ -22,12 +22,12 @@ export async function testKey(pair: PairId, key: string): Promise<KeyAnswer> {
       const answer = JSON.parse(text);
       // 16 tokens can all go into thinking: then the content may be empty, but the answer still says that it was written.
       if (answer.type === "message" && answer.role === "assistant" && (answer.content?.length > 0 || answer.usage?.output_tokens > 0)) return "works";
-      if (!answer.error) return "unreachable";
     }
     const [status, type] = refusal(text, res.ok ? undefined : res.status);
     if (status === 402) return "no-credit";
     if (status === 429 || type === "rate_limit_error") return "limit";
-    if (status === 401 || status === 403 || type === "authentication_error" || type === "permission_error") return "wrong";
+    // A 403 without MiniMax's own type can be a firewall on the way: it says nothing about the key.
+    if (status === 401 || type === "authentication_error" || type === "permission_error") return "wrong";
   } catch {} // no connection, no answer in time, or a 200 that is not JSON
   return "unreachable";
 }

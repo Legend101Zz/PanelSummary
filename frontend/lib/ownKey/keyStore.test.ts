@@ -53,6 +53,14 @@ class Origin {
     };
   }
 
+  /** Another tab keeps a write transaction going: all others wait until the function that this gives back is called. */
+  hold() {
+    let done!: () => void;
+    const db = this.dbs.get("ps-own-key")!;
+    db.queue = db.queue.then(() => new Promise<void>((r) => (done = r)));
+    return () => done();
+  }
+
   private connect(name: string) {
     const db = () => this.dbs.get(name)!;
     const keyOf = (key: unknown) => {
@@ -71,6 +79,7 @@ class Origin {
         const tx: Record<string, unknown> = {};
         const waiting: (() => void)[] = [];
         let aborted = false;
+        let over = false;
         const ask = (work: () => unknown) => {
           const request: { result?: unknown; onsuccess?: () => void } = {};
           waiting.push(() => {
@@ -83,7 +92,10 @@ class Origin {
           if (mode !== "readwrite") throw new DOMException("read only", "ReadOnlyError");
           return ask(work);
         };
-        tx.abort = () => void (aborted = true);
+        tx.abort = () => {
+          if (over) throw new DOMException("finished", "InvalidStateError");
+          aborted = true;
+        };
         tx.objectStore = () => ({
           get: (key: unknown) => {
             const k = keyOf(key);
@@ -103,6 +115,7 @@ class Origin {
             waiting.shift()!();
             await new Promise((r) => setImmediate(r));
           }
+          over = true;
           if (aborted || (mode === "readwrite" && this.failCommit)) {
             db().data = before;
             (tx.onabort as (() => void) | undefined)?.();
@@ -117,6 +130,9 @@ class Origin {
 }
 
 let origin: Origin;
+const turns = async () => {
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+};
 /** The module as one tab loads it. */
 async function openTab(): Promise<Store> {
   vi.resetModules();
@@ -224,6 +240,27 @@ describe("two tabs", () => {
     await Promise.all([store.removeKeys(), other.markTested("ann", PAIR, AT), other.keyState("ann", PAIR)]);
     expect(await other.readKey("ann", PAIR)).toBeNull();
     expect(origin.dbs.get("ps-own-key")!.data.size).toBe(0);
+  });
+
+  it("a write in another tab that does not end: an error after 5 seconds, and what was asked does not happen later", async () => {
+    await store.saveKey("ann", PAIR, KEY);
+    const letGo = origin.hold();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const ends: string[] = [];
+    const all = [store.removeKeys(), store.saveKey("bob", PAIR, OTHER), store.readKey("ann", PAIR)].map((p) => p.then(() => ends.push("done"), (e: Error) => ends.push(e.name)));
+    await turns();
+    vi.advanceTimersByTime(4999);
+    await turns();
+    expect(ends).toEqual([]);
+    vi.advanceTimersByTime(1);
+    await Promise.all(all);
+    expect(ends).toEqual(["KeyStoreError", "KeyStoreError", "KeyStoreError"]);
+    expect(origin.openConns()).toBe(0);
+    letGo();
+    vi.useRealTimers();
+    await turns();
+    expect(await store.readKey("ann", PAIR)).toBe(KEY); // not removed behind the back of a page that was told it failed
+    expect(await store.readKey("bob", PAIR)).toBeNull();
   });
 
   it("holds no connection between two uses, also after a failure", async () => {

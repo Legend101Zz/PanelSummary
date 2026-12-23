@@ -3,7 +3,7 @@ import type { PairId } from "./pairs";
 
 const DATABASE = "ps-own-key";
 const STORE = "keys";
-const OPEN_WITHIN = 5000; // a browser that never answers must not hold up a sign-out
+const WITHIN = 5000; // milliseconds: a browser that never answers, or another tab that keeps writing, must not hold up a sign-out
 
 interface Saved {
   key: string;
@@ -18,39 +18,50 @@ export class KeyStoreError extends Error {
   }
 }
 
-function open(): Promise<IDBDatabase> {
+function open(limit: AbortSignal): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    let late = false;
-    const giveUp = () => {
-      late = true;
-      reject(new KeyStoreError());
-    };
-    const timer = setTimeout(giveUp, OPEN_WITHIN);
+    limit.addEventListener("abort", reject);
     const request = indexedDB.open(DATABASE, 1);
+    let blocked = false;
     request.onupgradeneeded = () => void request.result.createObjectStore(STORE);
-    request.onerror = request.onblocked = giveUp;
+    request.onerror = reject;
+    request.onblocked = () => {
+      blocked = true;
+      reject();
+    };
     request.onsuccess = () => {
-      clearTimeout(timer);
-      if (late) request.result.close();
+      if (blocked || limit.aborted) request.result.close(); // too late: nobody waits for it any more
       else resolve(request.result);
     };
   });
 }
 
-/** One transaction on a connection of its own, so that no tab holds the database open. It is done only when the browser says that all of it is. */
+/**
+ * One transaction on a connection of its own, so that no tab holds the database open. It is done only when the browser says that all of it
+ * is. When the time is up it is taken back, so that nothing happens later that a page was told has failed.
+ */
 async function transact<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), WITHIN);
   let database: IDBDatabase | undefined;
   try {
-    const db = (database = await open());
+    const db = (database = await open(limit.signal));
     return await new Promise<T>((resolve, reject) => {
       const transaction = db.transaction(STORE, mode, { durability: "strict" });
       const request = work(transaction.objectStore(STORE));
       transaction.oncomplete = () => resolve(request.result);
       transaction.onabort = reject;
+      limit.signal.addEventListener("abort", () => {
+        reject();
+        try {
+          transaction.abort();
+        } catch {} // it is just being finished
+      });
     });
   } catch {
     throw new KeyStoreError();
   } finally {
+    clearTimeout(timer);
     database?.close();
   }
 }
@@ -67,7 +78,10 @@ export async function readKey(userId: string, pair: PairId): Promise<string | nu
   return (await find(userId, pair))?.key ?? null;
 }
 
-/** Takes the keys of every account out of this browser. It resolves when they are gone, also for other open tabs, and throws when they may not be. */
+/**
+ * Removes the keys of every account. When it resolves, no page of this site can read them any more, in no open tab; it throws when that is not
+ * sure. The browser may keep the old bytes in files of its own for a while: to end a key for certain, delete it at the provider.
+ */
 export async function removeKeys(): Promise<void> {
   await transact("readwrite", (store) => store.clear());
 }
