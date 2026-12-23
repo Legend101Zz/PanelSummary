@@ -23,8 +23,9 @@
 //
 // Then the reports, at every size and theme, with a list that the script makes up: nothing moves when it comes, the open ones stand first,
 // the number of them is in the contents and at the chapter's name, strangers' notes are text inside their card, hiding asks once, "Show it
-// again" and "Nothing wrong" are one press, after each press the list is asked for again, and what was done has the focus and is in view. There
-// the script answers GET /reports, POST /reports/<id>/close and POST /books/<id>/hidden itself.
+// again" and "Nothing wrong" are one press, after each press the list is asked for again, and what was done has the focus and is in view. While a
+// press is under way every other button looks off. A double press closes one report, a newer one is not closed unread, and coming back to the tab
+// asks for the list again. There the script answers GET /reports, POST /reports/<id>/close and POST /books/<id>/hidden itself.
 //
 // Never presses anything that draws. Every other request that is not a GET or a HEAD, to any host, is aborted before it leaves the
 // browser, counted, and fails the run. The route is on the context before any page exists.
@@ -596,7 +597,12 @@ const REPORTED = [
 /** The server's side of the reports. `heard`: what was asked of it; `answer`: a status other than 200, or "lost". */
 function desk() {
   const side = { list: structuredClone(REPORTED), heard: [], answer: 200, hold: null };
-  const change = (id, now) => (side.list = side.list.map((r) => (r.book_id === id ? { ...r, ...now } : r)).sort((a, b) => Number(b.open) - Number(a.open)));
+  const change = (id, now) => (side.list = side.list.map((r) => (r.book_id === id ? { ...r, ...now } : r)).sort((a, b) => Number(b.open) - Number(a.open) || b.last_at.localeCompare(a.last_at)));
+  /** Somebody reports it now. */
+  side.news = (n, note) => {
+    const { book_id: id, notes, last_at } = side.list.find((r) => r.book_id[0] === String(n));
+    change(id, { open: true, notes: [...notes, note], last_at: last_at.replace(/T\d\d/, "T23") });
+  };
   side.answers = async (route, method, path, body) => {
     const say = (json, status = 200) => route.fulfill({ status, json, headers: { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" } }).then(() => true);
     if (method === "GET" && path === "/reports") {
@@ -609,12 +615,22 @@ function desk() {
     side.heard.push(what === "close" ? `close ${id[0]}` : `${body.hidden ? "hide" : "show"} ${id[0]}`);
     if (side.answer === "lost") return route.abort("failed").then(() => true);
     if (side.answer !== 200) return say({ detail: "No." }, side.answer);
+    await side.slow;
+    if (what === "close" && body.last_at !== side.list.find((r) => r.book_id === id).last_at) return say({ detail: "A new report came in." }, 409);
     change(id, what === "close" ? { open: false } : body.hidden ? { hidden: true, open: false } : { hidden: false });
     return say({ ok: true });
   };
   return side;
 }
 const card = (page, title) => page.locator("#reports li").filter({ has: page.getByRole("heading", { name: title }) });
+/** The buttons of the reports: how many there are, look off and are at work, and where each stands. */
+const presses = (page) =>
+  page.locator("#reports li button:not([aria-expanded])").evaluateAll((all) => ({
+    n: all.length,
+    off: all.filter((e) => e.getAttribute("aria-disabled") === "true" && getComputedStyle(e).borderTopStyle === "dashed" && getComputedStyle(e).boxShadow === "none").length,
+    busy: all.filter((e) => e.getAttribute("aria-busy") === "true").length,
+    at: JSON.stringify(all.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y + scrollY, r.width, r.height].map(Math.round); })),
+  }));
 /** The line that says what was done: its words, and whether it has the focus and can be seen. */
 const done = (page) =>
   page.locator("#reports [data-said]").evaluate((e) => {
@@ -672,6 +688,15 @@ for (const [w, h] of SIZES) {
         check(!side.heard.includes("hide 1") && (await page.evaluate(() => document.activeElement.textContent.trim())) === "Hide this manga", `${tag}: Escape hides nothing, and the focus is back on the button`);
         await card(page, "Four Tales").getByRole("button", { name: "Hide this manga" }).click();
         await ask.waitFor();
+        // the second press of a double one on Cancel, where a button of the page is
+        await ask.getByRole("button", { name: "Cancel" }).click();
+        await page.locator("[role=dialog]").waitFor({ state: "detached" });
+        const behind = await card(page, "Four Tales").getByRole("button", { name: "Nothing wrong" }).boundingBox();
+        await page.mouse.click(behind.x + behind.width / 2, behind.y + behind.height / 2);
+        await page.waitForTimeout(700);
+        check(side.heard.join() === "list" && (await presses(page)).off === 0, `${tag}: a second press after Cancel does nothing on the page behind (${side.heard.join(", ")})`);
+        await card(page, "Four Tales").getByRole("button", { name: "Hide this manga" }).click();
+        await ask.waitFor();
       }
       await ask.getByRole("button", { name: "Hide this manga" }).dblclick();
       await page.locator("[role=dialog]").waitFor({ state: "detached" });
@@ -681,11 +706,50 @@ for (const [w, h] of SIZES) {
       await page.screenshot({ path: `${OUT}reports-hidden-${w}x${h}-${theme}.png` });
       await card(page, "Four Tales").getByRole("button", { name: "Show it again" }).click();
       await page.getByText("Shown again: Four Tales").waitFor();
-      await card(page, "The Extraordinary").getByRole("button", { name: "Nothing wrong" }).click();
+      const wrong = (title) => card(page, title).getByRole("button", { name: "Nothing wrong" });
+
+      // a report that came since: it is not closed unread
+      side.news(2, "Page 9 shows a real person.");
+      await wrong("The Extraordinary").click();
+      await page.getByText("A new report came in. Read it first.").waitFor();
+      const newer = await done(page);
+      check(newer.focus && newer.seen && (await page.locator("#reports li h3").first().innerText()).startsWith("The Extraordinary") && (await card(page, "The Extraordinary").getByText("Page 9 shows a real person.").isVisible()), `${tag}: a newer report stays open, stands first with its note, and it says so in view (${JSON.stringify(newer)})`);
+      check((await wrong("The Extraordinary").count()) === 1 && (await page.locator("[data-open-reports]").getAttribute("data-open-reports")) === "1", `${tag}: and it still counts as open`);
+      await page.waitForTimeout(700);
+      await page.screenshot({ path: `${OUT}reports-newer-${w}x${h}-${theme}.png` });
+
+      // the site owner comes back to the tab: the list is new, and another card can be under the finger
+      side.news(1, "Again.");
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await card(page, "Four Tales").getByText("Again.").waitFor();
+      check((await page.locator("[data-open-reports]").getAttribute("data-open-reports")) === "2", `${tag}: coming back to the tab brings what is new`);
+
+      // while one press is under way the other buttons look off, and none of them moves
+      await page.waitForTimeout(700);
+      const free = await presses(page);
+      let end;
+      side.slow = new Promise((r) => (end = r));
+      await wrong("Four Tales").click();
+      await page.waitForTimeout(200);
+      const waiting = await presses(page);
+      check(free.off === 0 && waiting.off === waiting.n && waiting.busy === 1 && waiting.at === free.at, `${tag}: while a press is under way every button looks off, one is at work, and none moves (${free.off}, then ${waiting.off} of ${waiting.n}, ${waiting.busy})`);
+      end();
+      // the second tap of a double one, on the card that has come up
+      await page.getByText("Closed: Four Tales").waitFor();
+      const next = await wrong("The Extraordinary").evaluate((e) => {
+        e.scrollIntoView({ block: "center" }); // on a phone the tab bar can lie on it
+        const r = e.getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+      });
+      await page.mouse.click(...next);
+      await page.waitForTimeout(700);
+      check(!side.heard.slice(-2).includes("close 2") && (await wrong("The Extraordinary").count()) === 1 && (await presses(page)).off === 0, `${tag}: a second tap does not close the next report, and then its buttons take a press again`);
+
+      await wrong("The Extraordinary").click();
       await page.getByText("Closed: The Extraordinary").waitFor();
       const closed = await done(page);
       check(closed.focus && closed.seen, `${tag}: what was done is said in view, also from a card further down (${JSON.stringify(closed)})`);
-      check(side.heard.join() === "list,hide 1,list,show 1,list,close 2,list", `${tag}: "Show it again" and "Nothing wrong" are one press, and after each the list is asked for again (${side.heard.join(", ")})`);
+      check(side.heard.join() === "list,hide 1,list,show 1,list,close 2,list,list,close 1,list,close 2,list", `${tag}: "Show it again" and "Nothing wrong" are one press, and after each the list is asked for again (${side.heard.join(", ")})`);
       check((await page.locator("[data-open-reports]").getAttribute("data-open-reports")) === "0" && (await page.locator("#reports").getByText(/\d open/).count()) === 0, `${tag}: no number is left when none is open`);
       for (const answer of [500, "lost"]) {
         side.answer = answer;

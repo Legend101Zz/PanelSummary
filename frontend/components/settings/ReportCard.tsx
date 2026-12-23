@@ -17,6 +17,8 @@ export interface ReportCardProps {
   report: ReportedBook;
   /** The press that is under way on this one. */
   busy: ReportPress | null;
+  /** No press is taken now, on any card. */
+  off: boolean;
   /** Why the last press did not work. */
   problem: string;
   onPress: (what: ReportPress, from: HTMLElement) => void;
@@ -36,12 +38,12 @@ function Notes({ notes }: { notes: string[] }) {
 }
 
 /** Everything that was reported about one manga, and what can be done about it. One that is closed or hidden needs nothing more, and looks so. */
-export function ReportCard({ report, busy, problem, onPress }: ReportCardProps) {
+export function ReportCard({ report, busy, off, problem, onPress }: ReportCardProps) {
   const { open, hidden } = report;
   const notes = [...report.notes].reverse();
   const older = notes.slice(OPEN_NOTES);
   const about = [madeByLine(null, report.owner_handle), REPORTS.last(DAY.format(new Date(report.last_at)))].filter(Boolean).join(" · ");
-  const press = (what: ReportPress) => ({ size: "sm", loading: busy === what, onClick: (e: { currentTarget: HTMLElement }) => onPress(what, e.currentTarget) }) as const;
+  const press = (what: ReportPress) => ({ size: "sm", loading: busy === what, disabled: off, onClick: (e: { currentTarget: HTMLElement }) => onPress(what, e.currentTarget) }) as const;
   return (
     <li className={styles.report} data-rest={open ? undefined : ""}>
       <div className={styles.head}>

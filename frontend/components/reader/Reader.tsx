@@ -213,6 +213,12 @@ export function Reader({ bookId }: { bookId: string }) {
     };
   }, [fatal, bookId]);
 
+  // that screen takes the place of all that was here, also of the button that had the focus
+  const fatalRef = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (fatal) fatalRef.current?.focus({ preventScroll: true });
+  }, [fatal]);
+
   const total = edition ? edition.page_total || edition.pages.length : 0;
   // FIN needs a finished manga with at least one drawn page; it counts the pages that were drawn (read) and those that are missing
   const drawnPages = edition ? edition.pages.filter((p) => p.status === "accepted").length : 0;
@@ -723,8 +729,10 @@ export function Reader({ bookId }: { bookId: string }) {
     return (
       <div className={styles.reader}>
         <div className={styles.fatal}>
-          {end.lines.map((line) => (
-            <p key={line}>{line}</p>
+          {end.lines.map((line, i) => (
+            <p key={i} ref={i === 0 ? fatalRef : undefined} tabIndex={i === 0 ? -1 : undefined}>
+              {line}
+            </p>
           ))}
           <Link href={backToBook ? bookHref : "/shelf"} className="btn btn-ink">
             {backToBook ? "Back to the book" : shelfButton(signedIn)}

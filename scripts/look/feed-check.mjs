@@ -31,7 +31,8 @@
 //            /feed?book=...&after=1 opens on the manga after that one
 //   menu     "More about this manga" beside the other buttons, not on one's own manga: the menu and the report's dialog at every size, light and dark,
 //            inside the window and with doubled text; nothing moves; by key, with the focus back on the button; the keys of an open menu turn
-//            nothing; one press is one report; a press with nothing chosen, a refusal, a lost answer and "not here any more"
+//            nothing; one press is one report; a press with nothing chosen, a refusal, a lost answer (after 12 s; until then the dialog stays) and
+//            "not here any more"
 //   motion   280 ms and 220 ms; with reduced motion a 120 ms fade and no movement
 //   server   GET /feed of the real server holds the fixture's finished book, and the screen shows it
 //
@@ -1262,7 +1263,7 @@ function hearing(over = {}) {
     reporting: async (route, book, { reason, note }) => {
       heard.push([book, reason, note].join("|"));
       await sleep(server.reportDelay ?? 0);
-      if (server.answer === "lost") return route.abort("failed");
+      if (server.answer === "lost") return route.abort("failed").catch(() => {}); // the page may have given up
       return route.fulfill({ status: server.answer, json: {}, headers: CORS });
     },
     ...over,
@@ -1398,8 +1399,18 @@ await part("menu", async () => {
     await dialog(page).getByText("Something else").click();
     await dialog(page).getByRole("textbox").fill("The pages are upside down.");
     server.answer = "lost";
+    server.reportDelay = 14_000;
+    const sent = Date.now();
     await send(page).click();
+    await sleep(300);
+    await page.keyboard.press("Escape");
+    await page.mouse.click(5, 5);
+    await sleep(400);
+    check((await dialog(page).count()) === 1 && (await dialog(page).getByRole("textbox").inputValue()) === "The pages are upside down.", "menu: the dialog does not close while the report is being sent");
     await dialog(page).getByRole("alert").waitFor();
+    const waited = Date.now() - sent;
+    check(waited > 11_000 && waited < 13_500, `menu: a server that says nothing is given 12 s (${waited} ms)`);
+    server.reportDelay = 0;
     await sleep(1500);
     check((await dialog(page).getByRole("alert").innerText()) === "We could not tell if this was sent. Try again." && server.heard.length === 1, `menu: a lost answer is not sent again by itself (${server.heard.length})`);
     server.answer = 404;

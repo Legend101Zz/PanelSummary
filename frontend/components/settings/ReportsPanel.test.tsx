@@ -2,20 +2,23 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type ReportedBook } from "@/lib/api";
-import { emptyPage, stage } from "@/lib/testing/stage";
+import { addressed, emptyPage, stage } from "@/lib/testing/stage";
 import { REPORTS } from "@/lib/words";
 import { Button } from "@/components/ui";
 import { HideDialog } from "./HideDialog";
 import { ReportCard } from "./ReportCard";
-import { ReportsPanel } from "./ReportsPanel";
+import { HOLD_MS, ReportsPanel } from "./ReportsPanel";
 
 const server = vi.hoisted(() => ({ asked: [] as string[], answer: async (): Promise<unknown> => ({}) }));
+/** `back`: the site owner comes back to the tab. `later`: what waits for that long runs. */
+const page = vi.hoisted(() => ({ back: () => undefined as unknown, later: (_: number) => {}, waiting: () => 0 }));
+vi.mock("@/lib/hooks", async (original) => ({ ...(await original<typeof import("@/lib/hooks")>()), useComeBack: (task: () => unknown) => void (page.back = task) }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("react-dom", async (original) => ({ ...(await original<typeof import("react-dom")>()), createPortal: (node: unknown) => node }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   setHidden: (id: string, hidden: boolean) => (server.asked.push(`${hidden ? "hide" : "show"}:${id}`), server.answer()),
-  closeReport: (id: string) => (server.asked.push(`close:${id}`), server.answer()),
+  closeReport: (id: string, lastAt: string) => (server.asked.push(`close:${id}:${lastAt.slice(8, 10)}`), server.answer()),
 }));
 
 const report = (over: Partial<ReportedBook> = {}): ReportedBook => ({
@@ -27,14 +30,22 @@ const words = (html: string) => unescape(html.replace(/<[^>]+>/g, " ").replace(/
 
 beforeEach(() => {
   Object.assign(server, { asked: [], answer: async () => ({}) });
-  const page = emptyPage();
-  vi.stubGlobal("window", page.window);
-  vi.stubGlobal("document", page.document);
+  const { later, setTimeout: set, clearTimeout: clear, ...rest } = addressed("/settings");
+  const waiting = new Set<number>();
+  const start = (run: () => void, ms: number) => {
+    const id = set(() => (waiting.delete(id), run()), ms);
+    waiting.add(id);
+    return id;
+  };
+  const empty = emptyPage({ window: { ...rest, setTimeout: start, clearTimeout: (id: number) => (waiting.delete(id), clear(id)) } });
+  Object.assign(page, { later, waiting: () => waiting.size });
+  vi.stubGlobal("window", empty.window);
+  vi.stubGlobal("document", empty.document);
   return () => vi.unstubAllGlobals();
 });
 
 describe("one report", () => {
-  const card = (over: Partial<ReportedBook> = {}) => renderToStaticMarkup(createElement(ReportCard, { report: report(over), busy: null, problem: "", onPress: () => undefined }));
+  const card = (over: Partial<ReportedBook> = {}) => renderToStaticMarkup(createElement(ReportCard, { report: report(over), busy: null, off: false, problem: "", onPress: () => undefined }));
   const buttons = (html: string) => [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map((m) => words(m[1]).trim());
 
   it("names the manga with a way to it, its maker, how often each reason came, and the day of the last one", () => {
@@ -65,6 +76,15 @@ describe("one report", () => {
     // its maker, who still sees it, or somebody at the same moment
     expect(buttons(card({ hidden: true }))).toEqual(["Show it again", "Nothing wrong"]);
   });
+  it("its buttons look off while they do nothing, and only the one that was pressed is at work", () => {
+    const state = (over: object) => {
+      const html = renderToStaticMarkup(createElement(ReportCard, { report: report(), busy: null, off: false, problem: "", onPress: () => undefined, ...over }));
+      return [...html.matchAll(/<button\b[^>]*>/g)].map(([tag]) => [tag.includes('aria-disabled="true"'), tag.includes('aria-busy="true"')]);
+    };
+    expect(state({})).toEqual([[false, false], [false, false]]);
+    expect(state({ off: true })).toEqual([[true, false], [true, false]]);
+    expect(state({ off: true, busy: "close" })).toEqual([[true, false], [true, true]]);
+  });
 });
 
 function panel(first: ReportedBook[] | null | undefined, next: () => ReportedBook[] | null = () => first ?? []) {
@@ -75,7 +95,8 @@ function panel(first: ReportedBook[] | null | undefined, next: () => ReportedBoo
     if (answer) reports = answer;
     return answer;
   });
-  const props = () => ({ reports, load, handle: "sample_owner" });
+  const change = vi.fn();
+  const props = () => ({ reports, load, change, handle: "sample_owner" });
   const s = stage(ReportsPanel, props(), [], (el) => ({ focus: () => focused.push(String(el.props["data-said"] ?? el.type)) }));
   const settle = async () => {
     await s.settle();
@@ -83,7 +104,9 @@ function panel(first: ReportedBook[] | null | undefined, next: () => ReportedBoo
     await s.settle();
   };
   const cards = () => s.all(ReportCard).map((c) => c.props as unknown as Parameters<typeof ReportCard>[0]);
-  return { ...s, load, focused, settle, cards, press: (id: string, what: "hide" | "show" | "close") => cards().find((c) => c.report.book_id === id)!.onPress(what, {} as HTMLElement), said: () => s.all("p").find((p) => p.props["data-said"] !== undefined)?.props.children, dialog: () => s.props(HideDialog) };
+  /** The moment after a press is over. */
+  const free = () => (page.later(HOLD_MS), s.draw());
+  return { ...s, load, change, focused, settle, cards, free, off: () => cards().map((c) => c.off), press: (id: string, what: "hide" | "show" | "close") => cards().find((c) => c.report.book_id === id)!.onPress(what, {} as HTMLElement), said: () => s.all("p").find((p) => p.props["data-said"] !== undefined)?.props.children, dialog: () => s.props(HideDialog) };
 }
 
 describe("the list of reports", () => {
@@ -103,7 +126,7 @@ describe("the list of reports", () => {
   });
 
   it("nothing wrong, and show it again: one press each, then the list is asked for again and it says what was done", async () => {
-    for (const [what, sent, says] of [["close", "close:b1", "Closed: Two Tales"], ["show", "show:b1", "Shown again: Two Tales"]] as const) {
+    for (const [what, sent, says] of [["close", "close:b1:22", "Closed: Two Tales"], ["show", "show:b1", "Shown again: Two Tales"]] as const) {
       server.asked = [];
       const p = panel([report({ hidden: what === "show" })], () => [report({ open: false })]);
       p.press("b1", what);
@@ -146,9 +169,12 @@ describe("the list of reports", () => {
     p.press("b1", "close");
     await p.settle();
     expect(p.cards()[0].problem).toBe(says);
+    p.free();
     p.press("b1", "hide");
     p.draw();
-    expect(await p.dialog()!.onHide()).toBe(says);
+    // the dialog stays: another press sends again, at once
+    for (const _ of [1, 2]) expect(await p.dialog()!.onHide()).toBe(says);
+    expect(server.asked).toEqual(["close:b1:22", "hide:b1", "hide:b1"]);
   });
 
   it("the answer was lost, and the list says that it worked", async () => {
@@ -165,5 +191,137 @@ describe("the list of reports", () => {
     p.press("b1", "close");
     await p.settle();
     expect(JSON.stringify(p.said())).toContain("This manga is not here any more.");
+  });
+
+  const two = () => [report(), report({ book_id: "b2", title: "Next" })];
+  it.each(["close", "hide"] as const)("a double press: %s leaves the next one alone, which has come under the finger", async (what) => {
+    const p = panel(two(), () => [two()[1], report({ open: false, hidden: what === "hide" })]);
+    p.press("b1", what);
+    p.draw();
+    if (what === "hide") await p.dialog()!.onHide();
+    await p.settle();
+    expect(p.cards().map((c) => c.report.book_id)).toEqual(["b2", "b1"]);
+    for (const again of ["close", "hide"] as const) p.press("b2", again);
+    await p.settle();
+    expect([server.asked.length, p.dialog()?.title, p.off()]).toEqual([1, what === "hide" ? "Two Tales" : undefined, [true, true]]);
+    p.free();
+    expect(p.off()).toEqual([false, false]);
+    p.press("b2", "close");
+    await p.settle();
+    expect(server.asked[1]).toBe("close:b2:22");
+  });
+
+  it("while a press is under way no other button takes one, and they look so", async () => {
+    let come = (_: unknown) => {};
+    server.answer = () => new Promise((r) => (come = r));
+    const p = panel(two());
+    p.press("b1", "close");
+    p.draw();
+    expect(p.cards().map((c) => [c.busy, c.off])).toEqual([["close", true], [null, true]]);
+    p.press("b2", "hide");
+    p.draw();
+    expect(p.dialog()).toBeUndefined();
+    come({});
+    await p.settle();
+  });
+
+  const newer = () => report({ last_at: "2026-12-23T10:00:00+00:00", notes: ["first", "second", "third"] });
+  it.each<[string, () => Promise<unknown>]>([
+    ["came in since the list", async () => Promise.reject(new ApiError("A new report came in.", 409))],
+    ["came in right after it was closed", async () => ({})],
+    ["came in, and the answer was lost", async () => Promise.reject(new ApiError("x", 0))],
+  ])("a newer report that %s is open, and the panel asks to read it: nothing is closed before the next press", async (_, answer) => {
+    server.answer = answer;
+    const p = panel(two(), () => [newer(), two()[1]]);
+    p.press("b1", "close");
+    await p.settle();
+    expect(JSON.stringify(p.said())).toContain("A new report came in. Read it first.");
+    expect(p.cards()[0]).toMatchObject({ report: { open: true, notes: ["first", "second", "third"] }, problem: "" });
+    p.press("b1", "close"); // the second of a double press
+    expect(server.asked).toEqual(["close:b1:22"]);
+    p.free();
+    p.press("b1", "close");
+    expect(server.asked).toEqual(["close:b1:22", "close:b1:23"]);
+  });
+  it("a newer report, and the list did not come: it says that it did not work, and closes nothing", async () => {
+    server.answer = async () => Promise.reject(new ApiError("A new report came in.", 409));
+    const p = panel([report()], () => null);
+    p.press("b1", "close");
+    await p.settle();
+    expect([p.cards()[0].problem, p.change.mock.calls]).toEqual([REPORTS.failed, []]);
+  });
+
+  it.each([
+    ["close", { open: false }, "Closed: Two Tales"],
+    ["hide", { hidden: true, open: false }, "Hidden: Two Tales"],
+    ["show", { hidden: false }, "Shown again: Two Tales"],
+  ] as const)("it worked but the list did not come (%s): the row is changed here", async (what, now, says) => {
+    const p = panel([report({ hidden: what === "show" })], () => null);
+    p.press("b1", what);
+    p.draw();
+    if (what === "hide") await p.dialog()!.onHide();
+    await p.settle();
+    expect(p.change.mock.calls).toEqual([["b1", now]]);
+    expect(JSON.stringify(p.said())).toContain(says);
+  });
+
+  it("coming back to the tab asks for the list again, but not while a press is under way", async () => {
+    const p = panel(two());
+    await page.back();
+    expect([p.load.mock.calls.length, p.off()]).toEqual([1, [false, false]]);
+    let come = (_: unknown) => {};
+    server.answer = () => new Promise((r) => (come = r));
+    p.press("b1", "close");
+    await page.back();
+    expect(p.load).toHaveBeenCalledTimes(1);
+    come({});
+    await p.settle();
+    expect(p.load).toHaveBeenCalledTimes(2);
+  });
+  it("a list that has changed meanwhile takes no press at once: another card can be under the finger", async () => {
+    const p = panel(two(), () => [report({ book_id: "b3" }), ...two()]);
+    await page.back();
+    await p.settle();
+    p.press("b3", "close");
+    expect([server.asked, p.off()]).toEqual([[], [true, true, true]]);
+    p.free();
+    expect(p.off()).toEqual([false, false, false]);
+  });
+  it("which does not count for the dialog: it stays where it is, and its press is sent, and holds to its end", async () => {
+    const p = panel(two(), () => [report({ book_id: "b3" }), ...two()]);
+    p.press("b1", "hide");
+    p.draw();
+    await page.back();
+    await p.settle();
+    let come = (_: unknown) => {};
+    server.answer = () => new Promise((r) => (come = r));
+    void p.dialog()!.onHide();
+    p.free(); // the time of the new list is over, the press is not
+    expect([server.asked, p.off()]).toEqual([["hide:b1"], [true, true, true]]);
+    come({});
+    await p.settle();
+  });
+  it("a double press on Cancel, Close or beside the dialog closes it, and no report behind it", async () => {
+    const p = panel(two());
+    p.press("b1", "hide");
+    p.draw();
+    p.dialog()!.onClose();
+    p.draw();
+    for (const what of ["close", "hide"] as const) p.press("b2", what);
+    p.draw();
+    expect([server.asked, p.dialog()?.title, p.dialog()?.closing, p.off()]).toEqual([[], "Two Tales", true, [true, true]]);
+    p.free();
+    p.press("b2", "close");
+    await p.settle();
+    expect(server.asked).toEqual(["close:b2:22"]);
+  });
+  it("closed right after a new list came: the pause is a whole one", async () => {
+    const p = panel(two(), () => [report({ book_id: "b3" }), ...two()]);
+    p.press("b1", "hide");
+    p.draw();
+    await page.back();
+    await p.settle();
+    p.dialog()!.onClose();
+    expect(page.waiting()).toBe(1);
   });
 });

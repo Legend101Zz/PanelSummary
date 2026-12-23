@@ -130,8 +130,8 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
   // the server's own facts, costs included, are the owner role's; for anyone else the Drawing chapter is the plan-review choice alone
   const serverFacts = showsServerFacts({ user, canMake });
 
-  const { reports, load: loadReports } = useReports(features.accounts && isSiteOwner({ user }), () => void me.refresh());
-  const openReports = reports?.filter((r) => r.open).length ?? 0;
+  const reported = useReports(features.accounts && isSiteOwner({ user }), () => void me.refresh());
+  const openReports = reported.reports?.filter((r) => r.open).length ?? 0;
 
   const panels: Record<string, ReactNode> = {
     reading: (
@@ -170,7 +170,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
     privacy: user ? <PrivacyPanel key={user.id} user={user} refresh={me.refresh} /> : null,
     account: <AccountPanel me={me} />,
     model: <ModelPanel />,
-    reports: user ? <ReportsPanel reports={reports} load={loadReports} handle={user.handle} /> : null,
+    reports: user ? <ReportsPanel {...reported} handle={user.handle} /> : null,
     drawing: (
       <>
         <Switch

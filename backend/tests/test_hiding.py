@@ -19,7 +19,7 @@ from test_feed import NOW, _ask, _edition, _maker, _manga
 from test_kept_books import _processed_book
 from test_ownership import _file, _insert_book, _pdf
 from test_preflight import needs_mongo
-from test_reports import NO_REPORT, _list, _report
+from test_reports import NO_REPORT, _close, _list, _report
 from test_saves import NOT_FOUND, _as, _InOrder, _save, _shelf
 
 OWNER = "owner@example.test"
@@ -157,7 +157,7 @@ def test_hiding_closes_the_report(monkeypatch, tmp_path):
             assert [(one["open"], one["hidden"]) for one in await _list(owner)] == [(False, False)]
             await _hide(owner, quiet)
             assert len(await _list(owner)) == 1  # and hiding makes no report
-            assert (await owner.post(f"/reports/{quiet.id}/close")).json() == NO_REPORT
+            assert (await _close(owner, quiet, NOW.isoformat())).json() == NO_REPORT
             await _report(maker, quiet, note="why?")  # its maker can still read it, so they can write to the site owner
             assert [(one["title"], one["open"], one["hidden"]) for one in await _list(owner)][0] == ("not reported", True, True)
             await _hide(owner, quiet, False)  # which closes nothing either

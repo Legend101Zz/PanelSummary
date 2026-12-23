@@ -104,7 +104,7 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
   const lineId = useId();
   const me = useMe();
   const [asked, setAsked] = useState<"public" | "private" | null>(null); // null: what the book says
-  useEffect(() => setAsked(null), [book.visibility]); // the page has caught up with the answer
+  useEffect(() => setAsked((a) => (a === book.visibility ? null : a)), [book.visibility]); // the page has caught up with the answer, not only with an older one
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(0);
   const visibility = asked ?? book.visibility;

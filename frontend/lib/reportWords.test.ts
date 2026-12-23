@@ -21,7 +21,7 @@ describe("the words of a report", () => {
 
 describe("the words of the site owner's list", () => {
   it("are the ones that were agreed", () => {
-    expect(REPORTS).toMatchObject({ title: "Reports", empty: "No reports.", hide: "Hide this manga", show: "Show it again", nothingWrong: "Nothing wrong" });
+    expect(REPORTS).toMatchObject({ title: "Reports", empty: "No reports.", hide: "Hide this manga", show: "Show it again", nothingWrong: "Nothing wrong", newer: "A new report came in. Read it first." });
   });
   it("count each reason, the most first; a reason that this page does not know is something else", () => {
     expect(reasonCounts({ harmful: 1, copyright: 3 })).toEqual([
