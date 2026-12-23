@@ -966,7 +966,7 @@ export const FEED = {
   end: "You’re caught up.",
   endLine: "That’s every new manga in the feed for now.",
   /** The second sentence of the end, where there is room for it (from 821 px up). */
-  endMore: "New ones show up here when people finish them.",
+  endMore: "New ones show up here as people make them.",
   make: "Make your own manga",
   readToday: "Read today",
   retry: "Try again",

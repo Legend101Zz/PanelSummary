@@ -26,7 +26,7 @@ describe("the end of the feed", () => {
   it("says so in one heading, and what comes next", () => {
     const html = end(PEOPLE.maker);
     expect(html).toMatch(/<h1[^>]*>You’re caught up\.<\/h1>/);
-    expect(text(html)).toContain("That’s every new manga in the feed for now. New ones show up here when people finish them.");
+    expect(text(html)).toContain("That’s every new manga in the feed for now. New ones show up here as people make them.");
     expect(html).toMatch(/<span aria-hidden="true"[^>]*>FIN<\/span>/);
   });
 
