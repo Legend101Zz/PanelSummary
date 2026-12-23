@@ -3,6 +3,9 @@ import { PAIRS, usableKey } from "./pairs";
 
 const KEY = "mmfake-Q7xK2vN9bT4mW8zR1cY6hD3pL5gJ0sF7uE2aZ9kXw3";
 
+/** What the browser itself keeps of the last text that a regular expression matched. Every script of the page can read it. */
+const traces = () => ["input", "$_", "lastMatch", "lastParen", "leftContext", "rightContext", ...Array.from({ length: 9 }, (_, i) => `$${i + 1}`)].map((name) => (RegExp as unknown as Record<string, string>)[name]).join("\n");
+
 describe("the fixed pairs", () => {
   it("is MiniMax with the model every live manga is drawn with, and nothing else", () => {
     expect(Object.keys(PAIRS)).toEqual(["minimax-flash"]);
@@ -26,6 +29,17 @@ describe("the fixed pairs", () => {
 });
 
 describe("usableKey", () => {
+  it("leaves nothing of the key where another script of the page could read it", () => {
+    /mm(fake)/.test(`before ${KEY} after`);
+    expect(traces()).toContain(KEY); // so the look is right
+    for (const text of [KEY, ` ${KEY}\n`, `Bearer ${KEY}`, KEY.slice(0, 15)]) {
+      /mm(fake)/.test(`before ${KEY} after`);
+      usableKey(text);
+      const kept = traces();
+      expect(kept.trim(), text).toBe("");
+    }
+  });
+
   it("takes the space around a pasted key away", () => {
     expect(usableKey(KEY)).toBe(KEY);
     expect(usableKey(` \t${KEY}\r\n`)).toBe(KEY);

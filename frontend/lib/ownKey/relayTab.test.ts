@@ -10,6 +10,16 @@ const PAIR = "minimax-flash";
 const URL_MM = "https://api.minimax.io/anthropic/v1/messages";
 const MODEL = "MiniMax-M3.1-Flash-Preview";
 
+/** What the browser itself keeps of the last text that a regular expression matched. Every script of the page can read it. */
+const traces = () => ["input", "$_", "lastMatch", "lastParen", "leftContext", "rightContext", ...Array.from({ length: 9 }, (_, i) => `$${i + 1}`)].map((name) => (RegExp as unknown as Record<string, string>)[name]).join("\n");
+/** The places where the module called this file while a trace of the key was left. */
+let left: string[] = [];
+const PARTS = [TAIL, ...[1, 2, 3].map((n) => KEY.slice(KEY.length - 16 * n, KEY.length - 16 * n + 16))];
+const look = (where: string) => {
+  const text = traces();
+  if (PARTS.some((part) => text.includes(part))) left.push(where);
+};
+
 type Sent = { t: string; id?: string; b?: string; status?: number; type?: string; pairs?: string[] };
 
 /** A socket that never leaves this file: the test is the server. */
@@ -27,6 +37,7 @@ class FakeSocket {
     FakeSocket.all.push(this);
   }
   send(text: string) {
+    look(`send ${text.slice(0, 40)}`);
     if (this.readyState !== 1) throw new Error("not open");
     this.sent.push(text);
     const { t, id } = JSON.parse(text) as Sent;
@@ -70,6 +81,7 @@ function stream(chunks: (string | Uint8Array)[], after: "close" | "hang" | Error
   let i = 0;
   const body = new ReadableStream<Uint8Array>({
     pull(c) {
+      look("the next piece of the stream");
       if (i < chunks.length) {
         const chunk = chunks[i++];
         c.enqueue(typeof chunk === "string" ? bytes(chunk) : chunk);
@@ -156,16 +168,18 @@ const last = (sent: Sent[]) => sent[sent.length - 1];
 
 function tab(answer: (init: RequestInit, n: number) => Response | Promise<Response>, over: Record<string, unknown> = {}): Tab {
   const t = { states: [] as RelayState[], counted: [] as unknown[][], runs: [] as unknown[][], asked: [] as string[], requests: [] as Tab["requests"] };
+  /^/.test(""); // what the test itself matched before does not count
   const made = connectRelay({
     url: "wss://panel.test/api/relay",
     getKey: async (pair) => {
       t.asked.push(pair);
       return KEY;
     },
-    onState: (s) => t.states.push(s),
-    onCall: (...all: unknown[]) => void t.counted.push(all),
+    onState: (s) => (look(`onState ${s}`), t.states.push(s)),
+    onCall: (...all: unknown[]) => (look("onCall"), void t.counted.push(all)),
     onRun: (...all: unknown[]) => void t.runs.push(all),
     fetchImpl: (async (url: string, init: RequestInit) => {
+      look("fetch");
       t.requests.push({ url, init });
       return answer(init, t.requests.length);
     }) as unknown as typeof fetch,
@@ -212,6 +226,7 @@ beforeEach(async () => {
   vi.stubGlobal("WebSocket", toTheInternet);
   vi.spyOn(Socket.prototype, "connect").mockImplementation(toTheInternet as never);
   FakeSocket.all = [];
+  left = [];
   vi.resetModules(); // the limits live in the module's memory: each test starts with a new module
   ({ connectRelay } = await import("./relayTab"));
 });
@@ -219,6 +234,7 @@ afterEach(() => {
   vi.useRealTimers();
   // Whatever a test was about: the key is in nothing that went over a socket.
   for (const s of FakeSocket.all) expect(longestRun(s.messages())).toBeLessThan(8);
+  expect(left).toEqual([]);
   expect(toTheInternet).not.toHaveBeenCalled();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -617,8 +633,8 @@ describe("the answer goes back as whole frames that the tab understood", () => {
     );
     t.call("1");
     const sent = await t.finished("1");
-    expect(passed(sent)).toEqual([START, STOP]);
-    expect(last(sent)).toEqual({ t: "end", id: "1" });
+    // A ping for each of them, so that an answer that goes on never looks silent.
+    expect(sent.map((m) => m.b ?? m.t)).toEqual(["ack", PING, PING, PING, PING, PING, START, STOP, "end"]);
   });
 
   it("sends a ping of its own at once, with nothing of the provider's in it", async () => {
@@ -919,6 +935,13 @@ describe("a key in pieces, with something else between them", () => {
     "a field that has another name in every frame, beside an id": (p) => p.map((x, i) => block(0, { text: undefined, [`part_${i}`]: x }, { request_id: noise(i) })),
     "a block with another number in every frame, beside an id": (p) => p.map((x, i) => block(i, { text: x }, { request_id: noise(i) })),
     "two fields of one frame, one after the other": (p) => p.flatMap((x, i) => (i % 2 ? [] : [block(0, { text: x, more: p[i + 1] ?? "" })])),
+    "each piece written as JSON once too often": (p) => p.map((x) => block(0, { text: JSON.stringify(x) })),
+    "each piece with a line end": (p) => p.map((x) => block(0, { text: `${x}\r\n` })),
+    "each piece with a line end, written as JSON once too often": (p) => p.map((x) => block(0, { text: JSON.stringify(`${x}\n`) })),
+    "the same twice": (p) => p.map((x) => block(0, { text: JSON.stringify(JSON.stringify(`${x}\t`)) })),
+    "a space between the pieces, in frames of its own": (p) => p.flatMap((x) => [block(0, { text: x }), block(0, { text: " " })]),
+    "a list, in one frame": (p) => [block(0, { text: JSON.stringify(p, null, 2) })],
+    "in hex, with a colon after each piece": (p) => p.map((x) => block(0, { text: `${Buffer.from(x).toString("hex")}:` })),
     "two fields that take turns, the other one not there": (p) => p.map((x, i) => block(0, i % 2 ? { text: undefined, more: x } : { text: x })),
   };
   for (const [name, way] of Object.entries(ways)) {
@@ -939,6 +962,29 @@ describe("a key in pieces, with something else between them", () => {
     const out = passed(sent).map((b) => JSON.parse(b.split("data: ")[1])).filter((d) => d.index === 0).map((d) => d.delta.text).join("");
     expect(out.length).toBeLessThan(16);
     expect(KEY.startsWith(out)).toBe(true);
+  });
+  it.each([
+    ["a key that ends in =", "mmfake7Xc9Kq2vBz1R==", (key: string) => [block(0, { text: `the key ${key} is wrong` })]],
+    ["the last 8 of it", "mmfake7Xc9Kq2vBz1R==", (key: string) => [block(0, { text: `it ends in ${key.slice(-8)}` })]],
+    ["a key with many signs, in quoted pieces", "mm/fake~a~~b/~c~~~~d~~/~~e~~~~/f~x+.-", (key: string) => key.match(/.{1,5}/g)!.map((x) => block(0, { text: JSON.stringify(x) }))],
+  ])("is found: %s", async (_name, key, way) => {
+    const t = tab(() => stream([START, ...way(key), STOP]), { getKey: async () => key });
+    t.call("1");
+    const sent = await t.finished("1");
+    expect(last(sent)).toEqual(fail("1", 502, "api_error"));
+    expect(passed(sent)).toEqual([]);
+  });
+  it("letter by letter, more than 100 frames apart: what is out before the stop is at most the rest of the length by 16, and 15 more", async () => {
+    const long = `${KEY}w4Vb8NcXe1RtYu`;
+    expect(long.length % 16).toBe(15); // the worst length
+    const pieces = [...long].flatMap((x) => [block(0, { text: x }), ...Array.from({ length: 110 }, (_, i) => block(1, { text: `word ${i} ` }))]);
+    const t = tab(() => stream([START + pieces.join("") + STOP]), { getKey: async () => long });
+    t.call("1");
+    const sent = await t.finished("1");
+    expect(last(sent)).toEqual(fail("1", 502, "api_error"));
+    const out = passed(sent).map((b) => JSON.parse(b.split("data: ")[1])).filter((d) => d.index === 0).map((d) => d.delta.text).join("");
+    expect(out).toBe(long.slice(0, 15 + 15));
+    FakeSocket.all = []; // the search after each test would find these 30
   });
   it("an answer with more places than any real one has is refused, so that nobody can fill this tab's memory", async () => {
     const t = tab(() => stream([START, ...Array.from({ length: 1100 }, (_, i) => block(0, { [`f${i}`]: "a" })), STOP]));
@@ -989,30 +1035,77 @@ describe("the look for the key does not stop ordinary answers, and tells the ser
     expect(await guess(TAIL)).toBe("fail");
     // And a piece of 8 in the middle is no guess that is answered.
     for (let i = 0; i < KEY.length - 8; i++) expect(await guess(KEY.slice(i, i + 8)), `at ${i}`).toBe("end");
+    // The same with signs between the letters.
+    const spaced = (text: string) => [...text].join('" ');
+    for (let n = 1; n <= 15; n++) expect(await guess(spaced(KEY.slice(0, n))), `first ${n}, spaced`).toBe("end");
+    for (let n = 1; n <= 7; n++) expect(await guess(spaced(KEY.slice(-n))), `last ${n}, spaced`).toBe("end");
+    for (let i = 0; i < KEY.length - 8; i++) expect(await guess(spaced(KEY.slice(i, i + 8))), `at ${i}, spaced`).toBe("end");
+    expect(await guess(spaced(TAIL))).toBe("fail");
     FakeSocket.all = [];
   });
 
-  it("holds frames back for the same time, whatever they say", async () => {
-    const times = async (texts: string[]) => {
+  it("answers each frame with one message, a ping 100 times and then the oldest frame, whatever the text says and wherever", async () => {
+    const answers = async (texts: string[]) => {
       let push!: (s: string) => void;
       const body = new ReadableStream<Uint8Array>({ start: (c) => void (push = (s) => c.enqueue(bytes(s))) });
       const t = tab(() => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }));
       t.call("1");
-      const counts: number[] = [];
+      const seen: string[] = [];
       for (const text of texts) {
+        const before = t.socket.sent.length;
         push(delta(text));
         await settle();
-        counts.push(t.socket.messages("1").length);
+        seen.push(t.socket.messages("1").slice(before - t.socket.sent.length).map((m) => (m.b === PING ? "ping" : m.t)).join());
       }
+      push(STOP); // so that its place is free again
+      await t.finished("1");
       t.close();
-      return counts;
+      return seen;
     };
-    const guess = KEY.slice(0, 15);
-    const after = Array<string>(110).fill("y".repeat(40));
-    const seen = await times([guess, ...after]);
-    expect(seen).toEqual(await times(["z".repeat(15), ...after]));
-    expect(seen).toEqual(Array.from({ length: 111 }, (_, i) => i + 2)); // one message for each frame, whatever is in it
+    const right = [...Array(99).fill("ping"), ...Array(41).fill("data")];
+    right[0] = "ack,ping";
+    right.splice(99, 0, "ping");
+    right.pop();
+    const like = [KEY.slice(0, 15), KEY.slice(-7), KEY.slice(-31, -16), '"', "z".repeat(400)]; // as near to the key as can be, and other text
+    for (const at of [0, 50, 99, 100, 101, 125]) {
+      for (const text of like) {
+        const texts = Array<string>(140).fill("y ");
+        texts[at] = text;
+        expect(await answers(texts), `${text.slice(0, 4)} at ${at}`).toEqual(right);
+      }
+    }
     FakeSocket.all = [];
+  });
+});
+
+describe("the browser keeps the last text that a regular expression matched", () => {
+  it("nothing of the key in it while an answer comes, also not in base64", async () => {
+    const odd = "mm/fake~a~~b/~c~~~~d~~/~~e~~~~/f~x"; // its base64 has "+" and "/", which base64url writes in another way
+    const t = tab(() => stream([], "hang"), { getKey: async () => odd });
+    t.call("1");
+    await settle();
+    expect(t.requests).toHaveLength(1);
+    const text = traces();
+    for (const part of [odd, odd.slice(-16), odd.slice(-32, -16)]) for (const [name, form] of Object.entries(encoded(part))) expect(text.includes(form.slice(4, -4)), `${name} of ${part}`).toBe(false);
+    t.close();
+  });
+
+  it.each<[string, () => Response]>([
+    ["a refusal that quotes it", () => json(401, refusalOf("authentication_error", `no credit for ${KEY}`))],
+    ["a refusal in the stream", () => stream([START, frame(refusalOf("api_error", `your credit: ${KEY}`))])],
+    ["an answer that is stopped", () => stream([START, delta(`${KEY}\\u0041 %41`), STOP])],
+    ["a comment, and then nothing", () => stream([START, `: ${KEY}\r\n\r\n`], "hang")],
+    ["an unknown event, in one chunk with others", () => stream([`event: x\ndata: ${KEY}\n\n${START}event: y\ndata: ${KEY}\n\n`], "hang")],
+    ["a frame that is not whole", () => stream([`${START}event: x\ndata: ${KEY}`], "hang")],
+    ["a frame that breaks off", () => stream([START, `event: x\ndata: ${KEY}\n`])],
+  ])("nothing of the key in it after %s", async (_name, answer) => {
+    const t = tab(answer);
+    t.call("1");
+    await settle();
+    const text = traces();
+    expect(t.requests).toHaveLength(1);
+    for (const part of PARTS) expect(text).not.toContain(part);
+    t.close();
   });
 });
 

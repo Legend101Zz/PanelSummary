@@ -34,6 +34,11 @@ describe("the source of the code that reads a person's key", () => {
     for (const f of ["keyStore.ts", "pairs.ts"]) for (const word of ["fetch", "WebSocket", "http:", "import("]) expect(read(join(here, f)), `${f}: ${word}`).not.toContain(word);
   });
 
+  it("lets exactly these eight fields of a request through", () => {
+    const list = /const FIELDS = new Set\((\[[^\]]*\])\)/.exec(read(join(here, "relayTab.ts")))![1];
+    expect(JSON.parse(list).sort()).toEqual(["max_tokens", "messages", "model", "output_config", "stream", "system", "thinking", "tools"]);
+  });
+
   it("imports from this folder only", () => {
     for (const f of parts) {
       const from = [...read(join(here, f)).matchAll(/\bfrom\s*["']([^"']+)["']|\bimport\s*\(?\s*["']([^"']+)["']/g)].map((m) => m[1] ?? m[2]);

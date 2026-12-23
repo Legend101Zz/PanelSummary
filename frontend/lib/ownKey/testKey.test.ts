@@ -8,6 +8,9 @@ const ANSWER = { id: "m", type: "message", role: "assistant", content: [{ type: 
 const refusal = (type: string, message: string) => ({ type: "error", error: { type, message } });
 const json = (status: number, body: unknown) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
 
+/** What the browser itself keeps of the last text that a regular expression matched. Every script of the page can read it. */
+const traces = () => ["input", "$_", "lastMatch", "lastParen", "leftContext", "rightContext", ...Array.from({ length: 9 }, (_, i) => `$${i + 1}`)].map((name) => (RegExp as unknown as Record<string, string>)[name]).join("\n");
+
 const provider = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
 const connect = vi.fn(() => {
   throw new Error("a test tried to open a connection");
@@ -26,6 +29,18 @@ afterEach(() => {
 });
 
 describe("testKey", () => {
+  it.each<[string, () => Response]>([
+    ["an answer", () => json(200, ANSWER)],
+    ["a refusal that quotes the key", () => json(401, refusal("authentication_error", `no credit for ${KEY}`))],
+    ["a 200 that quotes it", () => json(200, `usage limit ${KEY}`)],
+  ])("leaves nothing of the key where another script of the page could read it: %s", async (_name, answer) => {
+    let during = "";
+    provider.mockImplementation(async () => ((during = traces()), answer()));
+    await testKey(PAIR, KEY);
+    const after = traces();
+    for (const text of [during, after]) expect(text).not.toContain(KEY.slice(-8));
+  });
+
   it("makes one short request, only to the pair's own address", async () => {
     provider.mockResolvedValue(json(200, ANSWER));
     expect(await testKey(PAIR, ` ${KEY}\n`)).toBe("works");

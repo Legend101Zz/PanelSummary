@@ -21,8 +21,16 @@ export const PAIRS: Readonly<Record<PairId, Pair>> = Object.freeze({
   } as const),
 });
 
+/**
+ * A browser keeps the last text that a regular expression matched, and every script of the page can read it (RegExp.input). So whatever matches
+ * the key, or a text that may quote it, calls this right after: the empty text takes its place.
+ */
+export const forget = (): void => void /^/.test("");
+
 /** The key without the space around it, or null when it can't be one: a Bearer token has these characters only (RFC 6750). */
 export function usableKey(key: unknown): string | null {
   const text = typeof key === "string" ? key.trim() : "";
-  return /^[\w.~+/-]{16,}=*$/.test(text) ? text : null;
+  const good = /^[\w.~+/-]{16,}=*$/.test(text);
+  forget();
+  return good ? text : null;
 }

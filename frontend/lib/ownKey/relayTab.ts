@@ -6,10 +6,12 @@
  * The messages on the socket, each a JSON text:
  *
  *   from the server              when                                      what the tab does
- *   {t:"call", id, pair}         the worker wants an answer of the model   says ack or fail at once: is the pair known, is a place free, is there a key
+ *   {t:"call", id, pair}         the worker wants an answer of the model   says ack or fail, within 4 seconds: is the pair known, is a place free,
+ *                                                                          is there a key
  *   {t:"body", id, body}         after the ack, within 2 minutes           checks the body, reads the key, calls the provider
  *   {t:"abort", id}              any time after the call                   stops, and says nothing more about this id
- *   {t:"run", run}               a run begins or ends                      tells the page; run is {edition_id, book_id} or null
+ *   {t:"run", run}               a run begins or ends                      tells the page; run is null or {edition_id, book_id}, each 24 hex letters.
+ *                                                                          Any other run is ignored
  *
  *   from the tab                 when
  *   {t:"hello", pairs}           once for each socket, when it is open: the pairs that have a key in this browser
@@ -21,12 +23,23 @@
  *
  * An id is 1 to 64 letters, digits, "_" or "-". A body is the request as a text, 8 MB at most. A call ends with end or fail, or with nothing
  * more after an abort, after 2 minutes without a body, and when the socket is lost. The tab ignores what is not in this table, a call with an
- * id that is at work, and a body that no call waits for. The server ends the socket for good with the code 4401 or 4403.
+ * id that is at work, and a body that no call waits for. One message of the tab stays under 1 MB.
+ *
+ *   status and type of a fail
+ *   before the ack               400 invalid_request_error (the pair), 429 tab_limit, 401 key_missing
+ *   after it, no request made    413 or 400 invalid_request_error (the body), 401 key_missing (it is gone meanwhile)
+ *   the provider refuses         its own status with one of the types in ERRORS, or http_ and the status when it names none of them; inside a
+ *                                200 the status that stands in ERRORS; 402 billing_error when its text speaks of no credit
+ *   its answer can't be used     502 with provider_unreachable, not_a_stream, stream_ended_early, or api_error (it held the key, a frame that is
+ *                                too long or not JSON, or an unknown error)
+ *
+ * The server ends the socket for good with the code 4401 or 4403, once it has accepted it: a refusal before that reaches a browser as 1006. After
+ * any other code the tab comes back in 1 to 8 seconds.
  *
  * This file and pairs.ts also run in Node as they are, so that a test can put them against real servers: they import nothing from outside this folder.
  */
 // @ts-expect-error TS5097: Node finds the file only by its full name, and the site's tsconfig does not allow the ending. The types are still checked.
-import { PAIRS, usableKey, type Pair, type PairId } from "./pairs.ts";
+import { PAIRS, forget, usableKey, type Pair, type PairId } from "./pairs.ts";
 
 /** "closed": the socket is lost and opens again by itself. "refused": the server does not want this tab, and nothing more is tried. */
 export type RelayState = "connecting" | "open" | "closed" | "refused";
@@ -117,7 +130,9 @@ const NO_CREDIT = /credit|balance(?!r)|insufficient.{0,20}(quota|fund)|(quota|fu
 export function refusal(text: string, status?: number): [status: number, type: string] {
   const type = parse(text)?.error?.type;
   // A plan at its limit speaks of buying credits too, but it is a limit: it ends by itself.
-  if (type !== "overloaded_error" && NO_CREDIT.test(text) && !/usage limit/i.test(text)) return [402, "billing_error"];
+  const noCredit = type !== "overloaded_error" && NO_CREDIT.test(text) && !/usage limit/i.test(text);
+  forget(); // a refusal can quote the key
+  if (noCredit) return [402, "billing_error"];
   const known = typeof type === "string" && Object.hasOwn(ERRORS, type);
   if (status === undefined) return known ? [ERRORS[type], type] : [502, "api_error"];
   const sent = status >= 400 && status < 600 ? status : 502;
@@ -129,7 +144,9 @@ async function* frames(body: ReadableStream<Uint8Array>): AsyncGenerator<[event:
   const read = (frame: string): [event: string, data: string] => {
     const lines = frame.split(/\r?\n/);
     const field = (name: string) => lines.filter((l) => l.startsWith(name)).map((l) => l.slice(name.length).replace(/^ /, ""));
-    return [field("event:").pop() ?? "", field("data:").join("\n")];
+    const parts: [string, string] = [field("event:").pop() ?? "", field("data:").join("\n")];
+    forget();
+    return parts;
   };
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -147,7 +164,8 @@ async function* frames(body: ReadableStream<Uint8Array>): AsyncGenerator<[event:
 
 /**
  * Says whether a text holds the key, or enough of it: its last 8 characters, or one of the pieces of 16 that the key falls into, counted
- * from its end. Each is looked for as it is, in base64 and base64url at the three offsets, and in hex, after JSON and percent escapes are undone.
+ * from its end. Each is looked for as it is, in base64 and base64url at the three offsets, and in hex, after JSON and percent escapes are undone,
+ * and a second time without all signs that no key has inside it: spaces, line ends, quotes. ("=" is one of them: it stands only at a key's end.)
  *
  * The pieces lie at fixed places and count only as a whole, on purpose. A server that can make the model say what it likes sees which
  * answers are stopped. If any 8 characters in a row counted, it could go from the public start of a key to its end, one letter at a time.
@@ -167,15 +185,20 @@ function lookout(key: string): (text: string) => boolean {
     // "..abcdefgh" is Li5hYmNkZWZnaA  the first 3 and the last are shared             looked for: hYmNkZWZna
     for (const before of [0, 1, 2]) {
       const base64 = btoa("\0".repeat(before) + piece).slice(before && before + 1, Math.floor(((before + piece.length) * 4) / 3));
-      plain.push(base64, base64.replace(/\+/g, "-").replace(/\//g, "_"));
+      plain.push(base64, base64.replaceAll("+", "-").replaceAll("/", "_"));
     }
   }
   const letter = (_: string, code: string) => String.fromCharCode(parseInt(code, 16));
   return (text) => {
     // A run of backslashes becomes one first: a search for \\+u would read a long run again from each of its signs, and the page would stand still.
-    const bare = text.replace(/\\+/g, "\\").replace(/\\u([\da-f]{4})/gi, letter).replace(/%(?:25)*([\da-f]{2})/gi, letter).replace(/\\/g, "");
-    const lower = bare.toLowerCase();
-    return plain.some((p) => bare.includes(p)) || hex.some((h) => lower.includes(h));
+    const read = text.replace(/\\+/g, "\\").replace(/\\u([\da-f]{4})/gi, letter).replace(/%(?:25)*([\da-f]{2})/gi, letter);
+    // In the second one \n, \r and \t go as a whole: they are line ends and tabs that were written as JSON once too often.
+    const both = [read.replace(/\\/g, ""), read.replace(/\\[nrt]?|[^\\\w.~+/-]+/g, "")];
+    forget();
+    return both.some((bare) => {
+      const lower = bare.toLowerCase();
+      return plain.some((p) => bare.includes(p)) || hex.some((h) => lower.includes(h));
+    });
   };
 }
 
@@ -185,7 +208,10 @@ const TYPES = new Set([...EVENTS, "text_delta", "input_json_delta", "thinking_de
 const RUN = 200;
 /** More runs than any real answer has. The number is bounded so that a stream can't fill this tab's memory. */
 const MAX_RUNS = 1000;
-/** So many frames wait. A key in pieces is found after 31 of its letters at the latest: with one or more in each frame, the first is still here then. */
+/**
+ * So many frames wait. A key in pieces is found with its first whole piece of 16, after 31 of its letters at the latest: with one or more in
+ * each frame, the first is still here then. If they lie further apart, (length of the key mod 16) + 15 letters at the most are out by then.
+ */
 const WAITING = 100;
 const PING = 'event: ping\ndata: {"type":"ping"}\n\n';
 
@@ -194,8 +220,9 @@ const PING = 'event: ping\ndata: {"type":"ping"}\n\n';
  *
  * A key can come in pieces, a few letters in each frame, with other text between them. So every text of a frame is put behind three others:
  * all the texts before it, those in the same field of the same block, and those in the same position of their frame. The key is looked for in
- * each of these runs, and in the frame as a whole. A provider that sets out to hide the key can still do it (a sign between every two
- * letters is enough). This is against one that repeats it carelessly.
+ * each of these runs, and in the frame as a whole. This is against a provider that repeats the key carelessly. One that sets out to hide it
+ * can still do it: with a "-" after every letter, for example. Not found either: a gateway that puts the frames of another service into the
+ * text, so that words stand between the pieces, and single letters that are sent twice.
  *
  * Each frame of the provider makes one message, whatever it says: a ping of our own while the first ones wait, then the oldest frame. If
  * that depended on the text, a server could learn about the key from it.
@@ -209,7 +236,10 @@ async function passOn(body: ReadableStream<Uint8Array>, key: string, send: (fram
     const [event, text] = frame;
     const data = parse(text);
     if (event === "error" || data?.type === "error") return refusal(text);
-    if (!EVENTS.has(event)) continue;
+    if (!EVENTS.has(event)) {
+      send(PING); // a comment or an unknown event: our server sees that the answer goes on
+      continue;
+    }
     if (data?.type !== event) return [502, "api_error"];
     if (event === "ping") {
       send(PING); // nothing of the provider's is in it
@@ -410,7 +440,7 @@ export function connectRelay({
 
   open();
   return {
-    /** Ends the socket and every call at work. No callback is called after it, also when it is called in one. */
+    /** Ends the socket and every call at work. onState, onCall and onRun are not called after it, also when it is called in one of them. */
     close() {
       closed = true;
       clearTimeout(timer);
