@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { FocusEvent, ReactNode } from "react";
-import { Button, ChapterLabel, CheckIcon, ExternalIcon, ProblemIcon, RetryIcon, Switch, cx } from "@/components/ui";
+import { Button, ChapterLabel, CheckIcon, ExternalIcon, ProblemIcon, RadioList, RetryIcon, Switch } from "@/components/ui";
 import { useMe } from "@/lib/me";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
 import { useServerStatus } from "@/components/shelf/useServerStatus";
@@ -64,23 +64,6 @@ const READING_OPTIONS: { value: ReaderMode; label: string }[] = [
 
 /** The chapters that have something in them today. Privacy and Account show only when accounts are on (and Privacy only for a signed-in person). */
 const BUILT: readonly SettingsChapterId[] = ["reading", "look", "privacy", "drawing", "model", "account", "about"];
-
-/** One choice out of a few: real radio inputs in a fieldset, so the arrow keys move between them. */
-function RadioList<V extends string>({ legend, name, options, value, onChange }: { legend: string; name: string; options: { value: V; label: string }[]; value: V | null; onChange: (v: V) => void }) {
-  return (
-    <fieldset className={styles.fieldset}>
-      <legend className={styles.legend}>{legend}</legend>
-      <div className={styles.radios}>
-        {options.map((o) => (
-          <label key={o.value} className={cx(styles.radio, value === o.value && styles.on)}>
-            <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} />
-            {o.label}
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  );
-}
 
 function Sub({ title, children }: { title: string; children: ReactNode }) {
   const id = `sub-${title.replace(/\W+/g, "-").toLowerCase()}`;

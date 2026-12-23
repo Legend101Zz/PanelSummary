@@ -1,0 +1,40 @@
+/* The report's own pieces: the dialog, its title and the small print are Modal.module.css. */
+/* The title runs clear of the Close button in the corner. */
+.title { margin-right: 40px; }
+.form { display: flex; flex-direction: column; gap: 16px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.labels { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; line-height: 1.4; }
+.label { font-size: 16px; font-weight: 700; }
+.left { font-size: 14px; font-weight: 700; color: var(--app-ink2); }
+.left[data-off] { visibility: hidden; }
+.note {
+  display: block;
+  width: 100%;
+  min-height: 92px;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  resize: vertical;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: var(--app-radius);
+  background: var(--app-card);
+  color: var(--app-ink);
+  font-family: var(--app-font-ui);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.note:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+.foot { display: flex; align-items: center; gap: 16px; }
+.says { flex: 1 1 0; min-width: 0; display: grid; font-size: 16px; font-weight: 700; line-height: 1.4; }
+.says > * { grid-area: 1 / 1; margin: 0; }
+.reserve { visibility: hidden; }
+
+.ended { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; }
+.outcome { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.4; text-wrap: balance; }
+.outcome:focus { outline: none; }
+
+@media (max-width: 820px) {
+  .form { gap: 14px; }
+  .foot { flex-direction: column; align-items: stretch; gap: 10px; }
+  .says { flex: none; }
+}

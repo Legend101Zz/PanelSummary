@@ -1,14 +1,17 @@
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedItem } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
 import { leaveSave } from "@/lib/pendingSave";
 import { addressed, elementsWith, emptyPage, stage } from "@/lib/testing/stage";
+import { CardMenu, type CardMenuProps } from "./CardMenu";
 import { FeedCard } from "./FeedCard";
+import { FeedNote } from "./FeedEnd";
 import { FeedScreen } from "./FeedScreen";
 import type { SaveButtonProps } from "./SaveButton";
 import { sendSave } from "./sendSave";
 
-// What the feed gives to Save on each card, that it keeps what Save says, and the card it opens on after a book.
+// What the feed gives to Save and to the menu on each card, that it keeps what Save says, and the card it opens on after a book.
 const server = vi.hoisted(() => ({ items: [] as unknown[], search: "", later: null as Promise<unknown> | null, asks: 0, saving: null as Promise<unknown> | null }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(server.search) }));
@@ -74,6 +77,27 @@ describe("Save on the cards of the feed", () => {
     s.draw();
     await s.settle();
     expect(s.save("a").saved).toBe(false);
+  });
+});
+
+describe("the menu on the cards of the feed", () => {
+  const menu = (s: Awaited<ReturnType<typeof open>>, id: string) => s.cards().find((c) => c.item.book_id === id)!.menu as ReactElement<CardMenuProps> | undefined;
+  it("is on somebody else's manga, for a guest too, and not on their own", async () => {
+    server.items = [item("a"), item("b", { mine: true })];
+    const s = await open("");
+    expect(menu(s, "a")).toMatchObject({ type: CardMenu, props: { bookId: "a", current: true } });
+    expect(menu(s, "b")).toBeUndefined();
+  });
+  it("knows that its card has left the screen", async () => {
+    const s = await open("?book=a&after=1");
+    expect([menu(s, "a")!.props.current, menu(s, "b")!.props.current]).toEqual([false, true]);
+  });
+  it("a manga that has gone by the time it is reported leaves its card", async () => {
+    const s = await open("");
+    menu(s, "a")!.props.onGone();
+    await s.settle();
+    expect(s.cards().map((c) => c.item.book_id)).not.toContain("a");
+    expect(s.props(FeedNote)!.title).toBe("This manga is not here any more.");
   });
 });
 

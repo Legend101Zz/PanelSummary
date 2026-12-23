@@ -991,6 +991,71 @@ export const SAVE = {
   },
 } as const;
 
+/** Telling the site owner about a manga: the menu on a card of the feed and in the reader's bar, and its dialog. What it says about the sender must stay true of backend/app/api/reports.py. */
+export const REPORT = {
+  menu: "More about this manga",
+  item: "Report this manga",
+  title: "Report this manga",
+  reasons: { copyright: "It copies a book it should not", harmful: "It is harmful or hateful", other: "Something else" },
+  note: "Say more, if you like",
+  left: (n: number): string => `${plural(n, "letter")} left`,
+  smallPrint: "The site owner reads this. It does not say who sent it.",
+  send: "Send report",
+  sending: "Sending",
+  /** Send was pressed with nothing chosen. */
+  choose: "First choose what is wrong.",
+  /** Nothing was kept. */
+  failed: "Sending did not work. Try again.",
+  /** The answer was lost. */
+  unclear: "We could not tell if this was sent. Try again.",
+  burst: "SENT!",
+  sent: "Thank you. The site owner will look at it.",
+} as const;
+
+/** The site owner's list of reports, in Settings. */
+export const REPORTS = {
+  title: "Reports",
+  empty: "No reports.",
+  loadFailed: "The reports could not be loaded.",
+  open: (n: number): string => `${n} open`,
+  /** The state of one that needs nothing more. */
+  closed: "Closed",
+  hidden: "Hidden",
+  last: (date: string): string => `Last report on ${date}`,
+  moreNotes: (n: number): string => plural(n, "older note"),
+  hide: "Hide this manga",
+  show: "Show it again",
+  nothingWrong: "Nothing wrong",
+  ask: {
+    title: "Hide this manga?",
+    /** `alone`: it is the site owner's own, or nobody's. */
+    body: (alone: boolean): string => `Only ${alone ? "you" : "you and the person who made it"} can see it then. It leaves the feed, the public shelf and the shelf of everyone who saved it. You can show it again here.`,
+    cancel: "Cancel",
+  },
+  /** After a press, with the title. */
+  did: { hide: (title: string): string => `Hidden: ${title}`, show: (title: string): string => `Shown again: ${title}`, close: (title: string): string => `Closed: ${title}` },
+  failed: "That did not work. Try again.",
+  /** The answer was lost, and so was the list that would tell. */
+  unclear: "We could not tell if this worked. Try again.",
+} as const;
+
+/** How often each reason was given, the most first. One that this page has no words for counts as "Something else". */
+export function reasonCounts(reasons: Partial<Record<string, number>>): { label: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const [reason, n = 0] of Object.entries(reasons)) {
+    const label = reason in REPORT.reasons ? REPORT.reasons[reason as keyof typeof REPORT.reasons] : REPORT.reasons.other;
+    if (n > 0) counts.set(label, (counts.get(label) ?? 0) + n);
+  }
+  return [...counts].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
+}
+
+/** Where the Keep private switch of a book was, when the site owner hid it (`hidden`): to its maker, and to the site owner on a member's book and on their own. */
+export const HIDDEN = {
+  maker: { title: "The site owner hid this manga.", line: "Only you and the site owner can see it." },
+  siteOwner: { title: "You hid this manga.", line: "Only you and the person who made it can see it." },
+  siteOwnersOwn: { title: "You hid this manga.", line: "Only you can see it." },
+} as const;
+
 /**
  * The reader's dead ends. `load`: the manga could not be loaded; `missing`: no such edition (or one that is another book's, or
  * private: a private one answers like a missing one); `empty`: the book has no edition. The maker's words say what to do next;
