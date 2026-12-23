@@ -30,7 +30,7 @@ import { createInOrder, useComeBack, useMedia, useNow, usePoll } from "@/lib/hoo
 import { continuePage, readPosition } from "@/lib/position";
 import { readReviewPlan } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
-import { isSiteOwner, useCanMake, useMe } from "@/lib/me";
+import { isSiteOwner, useMe, useSignedIn } from "@/lib/me";
 import { OUT_OF_INK_SAID, PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton, shelfLabel } from "@/lib/words";
 import { BottomBar, Button, Notice, PaidButton, PencilIcon, StepList, TextLink } from "@/components/ui";
 import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero";
@@ -119,7 +119,7 @@ export default function BookPage() {
   const narrow = useMedia("(max-width: 820px)");
   // only the person who runs the site is told to check the server
   const hints = useOperatorHints();
-  const canMake = useCanMake();
+  const signedIn = useSignedIn();
   const [book, setBook] = useState<BookDetail | null>(null);
   const [edition, setEdition] = useState<EditionDetail | null>(null);
   const [editionsLoaded, setEditionsLoaded] = useState(false);
@@ -712,7 +712,7 @@ export default function BookPage() {
     return (
       <main id="main" className={styles.main}>
         <div>
-          <TextLink href="/" kind="back">{shelfLabel(canMake)}</TextLink>
+          <TextLink href="/shelf" kind="back">{shelfLabel(signedIn)}</TextLink>
         </div>
         <div className={styles.loadError}>
           <Notice tone="needs" role="alert" title="The book could not be loaded.">

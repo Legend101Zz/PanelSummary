@@ -932,16 +932,21 @@ export const NOT_HERE = {
   pdfGone: "The manga pages are still here.",
 } as const;
 
-/** The line under a not-here title: the maker has a shelf of their own, everyone else has "the shelf". */
-export const notHereHint = (canMake: boolean): string => `Check the link, or go to ${canMake ? "your" : "the"} shelf.`;
+/** The line under a not-here title: a signed-in person has a shelf of their own, everyone else has "the shelf". */
+export const notHereHint = (signedIn: boolean): string => `Check the link, or go to ${signedIn ? "your" : "the"} shelf.`;
 
-/** The word for the shelf in the rail, the tab bar and the back links. "My shelf" is the maker's only; before we know who this is, it is "Shelf". */
-export const shelfLabel = (canMake: boolean): string => (canMake ? "My shelf" : "Shelf");
+/** The word for the shelf in the rail, the tab bar and the back links. A signed-in person has "My shelf", with what they made and what they saved; before we know who this is, it is "Shelf". */
+export const shelfLabel = (signedIn: boolean): string => (signedIn ? "My shelf" : "Shelf");
 /** The button that goes to the shelf, on the 404, the Make screens and the reader's dead end. */
-export const shelfButton = (canMake: boolean): string => (canMake ? "Go to my shelf" : "Go to the shelf");
+export const shelfButton = (signedIn: boolean): string => (signedIn ? "Go to my shelf" : "Go to the shelf");
 
 /** The feed: what it says when there is nothing to show, and at the end. */
 export const FEED = {
+  /** Its name in the rail, on the tab bar and in the back link of a book that stands in it. */
+  label: "Feed",
+  /** The ways to it: from a screen that has nothing more to offer, and from the end of a manga that stands in it. */
+  go: "Go to the feed",
+  back: "Back to the feed",
   empty: "No manga here yet.",
   failed: "The feed could not be loaded.",
   nextFailed: "The next manga could not be loaded.",
@@ -979,16 +984,16 @@ export const SAVE = {
  * The reader's dead ends. `load`: the manga could not be loaded; `missing`: no such edition (or one that is another book's, or
  * private: a private one answers like a missing one); `empty`: the book has no edition. The maker's words say what to do next;
  * a visitor's say nothing of making, and a missing edition reads like every other not-here page. `canMake` comes from the book
- * (null when there is no such book); `viewerCanMake` comes from the person and picks "your shelf" or "the shelf" in the hint of a
+ * (null when there is no such book); `signedIn` comes from the person and picks "your shelf" or "the shelf" in the hint of a
  * not-here page, so the hint and the button under it (`shelfButton`) agree.
  */
 export type ReaderEndKind = "load" | "missing" | "empty";
-export function readerEnd(kind: ReaderEndKind, canMake: boolean, hints: boolean, viewerCanMake = false): { lines: string[] } {
+export function readerEnd(kind: ReaderEndKind, canMake: boolean, hints: boolean, signedIn = false): { lines: string[] } {
   if (kind === "load") {
     const way = hints ? "Check that the PanelSummary server is running." : "Try again in a minute.";
     return { lines: [`The manga could not be loaded. ${way}`] };
   }
-  if (kind === "missing") return { lines: canMake ? ["This edition does not exist."] : [NOT_HERE.title, notHereHint(viewerCanMake)] };
+  if (kind === "missing") return { lines: canMake ? ["This edition does not exist."] : [NOT_HERE.title, notHereHint(signedIn)] };
   return { lines: [canMake ? "This book has no manga yet. Generate it from the book's page." : VISITOR.noManga] };
 }
 
@@ -1002,13 +1007,15 @@ export const SIGN_IN = {
   saveBody: "Sign in to save manga to your shelf.",
   button: "Continue with Google",
   smallPrint: "We keep your Google name, email address, photo address and account id. We never post to your Google account.",
-  railGuest: "Read as a guest. Sign in to keep your own shelf.",
   railButton: "Sign in",
   /** The server refused: only the owner may sign in for now. */
   closed: "Sign-in for everyone opens soon.",
   /** The sign-in did not finish (Google or the server). */
   failed: "Sign-in did not work. Try again.",
 } as const;
+
+/** The line for a guest in the rail, over the Sign in button. Nobody is asked to sign in for making while it is closed. */
+export const railGuest = (making: "owner" | "open"): string => `Read as a guest. Sign in to save manga${making === "open" ? " or make your own" : ""}.`;
 
 /** The free pages a new account gets, for a guest: nobody has a number of their own before they sign in. The server's setting is `free_pages_per_account`
  * (backend/app/settings.py); a test keeps the two the same. A signed-in person's number is always the server's. */
@@ -1121,7 +1128,7 @@ export const VISITOR = {
   /** Under the stand for a signed-in member, and the title of the Make screen. */
   soon: "Making your own manga opens soon.",
   /** Under the "opens soon" title on /upload for a member who cannot make manga yet. */
-  soonLine: "Until then, read the public manga on the shelf.",
+  soonLine: "Until then, read the public manga in the feed.",
   /** Over the sign-in dialog on /upload for a guest. */
   signInToMake: "Sign in to make your own manga.",
   /** The volume's accessible name and tip for a private book. */

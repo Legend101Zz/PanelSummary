@@ -117,7 +117,7 @@ export function RemoveBookDialog({ bookId, person, editions, refresh, onClose, r
     try {
       await submitRemove(bookId, editions, person);
       // a full load, in place of this page: nothing of the book stays on screen, and Back does not return to it
-      window.location.replace("/");
+      window.location.replace("/shelf");
     } catch (err) {
       setStranger(err instanceof NotYou);
       if (err instanceof NotYou) void refresh();

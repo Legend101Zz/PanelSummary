@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { Button, RetryIcon, ShelfIcon, TextLink } from "@/components/ui";
-import { useCanMake } from "@/lib/me";
+import { useSignedIn } from "@/lib/me";
 import { GITHUB_URL, shelfButton } from "@/lib/words";
 import { PageShell } from "./PageShell";
 import { StateScreen } from "./StateScreen";
@@ -17,7 +17,7 @@ export function ErrorScreen({ error }: { error: Error & { digest?: string } }) {
     document.title = "Error | PanelSummary";
     console.error(error);
   }, [error]);
-  const canMake = useCanMake();
+  const signedIn = useSignedIn();
   return (
     <PageShell>
       <StateScreen
@@ -29,8 +29,8 @@ export function ErrorScreen({ error }: { error: Error & { digest?: string } }) {
             <Button variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={() => window.location.reload()}>
               Reload
             </Button>
-            <Button href="/" variant="secondary" size="lg" iconStart={<ShelfIcon size={22} />}>
-              {shelfButton(canMake)}
+            <Button href="/shelf" variant="secondary" size="lg" iconStart={<ShelfIcon size={22} />}>
+              {shelfButton(signedIn)}
             </Button>
           </>
         }

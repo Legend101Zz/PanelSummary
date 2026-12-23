@@ -8,7 +8,7 @@ import { FEATURES } from "@/lib/features";
 import { MeContext, type MeState } from "@/lib/me";
 import type { UploadFlow } from "@/components/shelf/useUploadFlow";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/", useRouter: () => ({ push: () => undefined }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/shelf", useRouter: () => ({ push: () => undefined }) }));
 
 import { LandingScreen, MakeArea } from "@/components/landing/LandingScreen";
 import { AddBookScreen } from "@/components/shelf/AddBookScreen";

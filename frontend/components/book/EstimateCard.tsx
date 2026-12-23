@@ -212,7 +212,7 @@ export function EstimateCard({
         {WHOLE_BLOCKED_SOFT.lead}
         <TextLink href="/upload">{WHOLE_BLOCKED_SOFT.add}</TextLink>
         {WHOLE_BLOCKED_SOFT.or}
-        <TextLink href="/">{WHOLE_BLOCKED_SOFT.shelf}</TextLink>
+        <TextLink href="/shelf">{WHOLE_BLOCKED_SOFT.shelf}</TextLink>
         {WHOLE_BLOCKED_SOFT.end}
       </p>,
     );

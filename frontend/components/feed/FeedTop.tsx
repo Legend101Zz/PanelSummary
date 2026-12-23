@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { useMe } from "@/lib/me";
 import { SIGN_IN } from "@/lib/words";
 import { useSignIn } from "@/components/account/SignInProvider";
+import { homeHref } from "@/components/shell/nav";
 import { IconButton, Mark, PersonIcon } from "@/components/ui";
 import styles from "./feed.module.css";
 
@@ -18,7 +19,7 @@ export function FeedTop({ children }: { children?: ReactNode }) {
   const guest = me.status === "ready" && !me.user && me.signup === "open" && me.google;
   return (
     <header className={styles.top}>
-      <Link href="/" aria-label="PanelSummary, home" className={styles.home}>
+      <Link href={homeHref(me)} aria-label="PanelSummary, home" className={styles.home}>
         <Mark size={36} />
       </Link>
       {children}

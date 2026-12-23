@@ -194,7 +194,7 @@ describe("a free manga cannot start: the reason is in the button's place", () =>
   it("another manga of theirs is at work: the server's sentence and the way to the shelf", () => {
     const html = shut(block("ONE_RUN", { message: "You already have a manga being drawn. Wait until it is done, or stop it." }));
     expect(said(html)).toContain("You already have a manga being drawn. Wait until it is done, or stop it. See my shelf");
-    expect(html).toMatch(/<a[^>]*href="\/"[^>]*>(?:(?!<\/a>).)*See my shelf/);
+    expect(html).toMatch(/<a[^>]*href="\/shelf"[^>]*>(?:(?!<\/a>).)*See my shelf/);
     expect(html).not.toContain("Generate manga");
     expect(orange(html)).toBe(0);
   });

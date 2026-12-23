@@ -18,6 +18,6 @@ export function withoutDeletedMark(state: unknown): unknown {
  * carries the mark (a reload keeps the state of its entry), so Back does not return to the settings of an account that is gone.
  */
 export function landAfterDelete(win: Pick<Window, "history" | "location"> = window): void {
-  win.history.replaceState({ ...(win.history.state as object | null), [MARK]: true }, "", "/");
+  win.history.replaceState({ ...(win.history.state as object | null), [MARK]: true }, "", "/shelf");
   win.location.reload();
 }

@@ -42,7 +42,7 @@ export function DeleteAccountField({ id, value, busy, errorId, onChange }: { id:
 
 /**
  * "Delete your account?": what goes and what stays, a field to type the handle in, Cancel and the danger button, off until the handle matches.
- * The server deletes the account and clears the session (what it keeps: app/deletion.py); then the page is loaded again at `/` (nothing of the
+ * The server deletes the account and clears the session (what it keeps: app/deletion.py); then the shelf is loaded (nothing of the
  * person stays in memory). A refusal shows as a plain line here. It is never opened over another dialog (see anotherModalOpen).
  */
 export function DeleteAccountDialog({ handle, refresh, onClose, returnFocusTo = null, closing = false }: DeleteAccountDialogProps) {

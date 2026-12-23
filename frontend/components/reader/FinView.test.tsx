@@ -6,9 +6,10 @@ import { MeContext, type MeState } from "@/lib/me";
 import { Fin } from "./FinView";
 
 const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {}, ...over });
-const MAKER = ME({ canMake: true });
+const USER = { id: "u1" } as unknown as MeState["user"];
+const MAKER = ME({ canMake: true, user: USER });
 const render = (pages = 18, missing = 0, madeBy: { mine: boolean; owner_handle: string | null } = { mine: true, owner_handle: "sample_owner" }, me: MeState = MAKER, save: ReactNode = createElement("button", null, "Save")) =>
-  renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(Fin, { title: "Four Tales", pages, missing, lastPageSvg: null, bookHref: "/books/abc", nextHref: "/feed?book=abc&after=1", save, madeBy })));
+  renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(Fin, { title: "Four Tales", pages, missing, lastPageSvg: null, bookHref: "/books/abc", nextHref: "/feed?book=abc&after=1", feedHref: "/feed?book=abc", save, madeBy })));
 const WRITER = { mine: false, owner_handle: "writer" };
 
 const BOOK_ICON = "M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3z"; // the open book of the kit
@@ -43,13 +44,14 @@ describe("Fin", () => {
     const out = render();
     const links = [...out.matchAll(/<a [^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/g)].map((m) => [m[1], m[2].replace(/<[^>]*>/g, "")]);
     expect(links.filter(([, t]) => t === "Book page")).toEqual([["/books/abc", "Book page"]]);
-    expect(links.filter(([, t]) => t === "My shelf")).toEqual([["/", "My shelf"]]);
+    expect(links.filter(([, t]) => t === "My shelf")).toEqual([["/shelf", "My shelf"]]);
   });
-  it("says only Shelf to a reader who cannot make manga, and while we do not know who this is", () => {
-    for (const me of [ME({}), ME({ status: "loading", canMake: true })]) {
-      const out = render(18, 0, { mine: false, owner_handle: "sample_owner" }, me);
+  it("says My shelf to its maker while they can't make manga, and only Shelf while we do not know who this is", () => {
+    expect(render(18, 0, undefined, ME({ user: USER }))).toContain("My shelf");
+    for (const me of [ME({}), ME({ status: "loading", canMake: true, user: USER })]) {
+      const out = render(18, 0, undefined, me);
       const links = [...out.matchAll(/<a [^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/g)].map((m) => [m[1], m[2].replace(/<[^>]*>/g, "")]);
-      expect(links.filter(([, t]) => t === "Shelf")).toEqual([["/", "Shelf"]]);
+      expect(links.filter(([, t]) => t === "Shelf")).toEqual([["/shelf", "Shelf"]]);
       expect(out).not.toContain("My shelf");
     }
   });
@@ -59,15 +61,17 @@ describe("Fin", () => {
     expect(link("Book page")).toContain(BOOK_ICON);
     expect(link("My shelf")).toContain(SHELF_ICON);
   });
-  it("on somebody else's manga goes on: Next manga, the one orange control, and Save beside it", () => {
+  it("on somebody else's manga goes on: Next manga, the one orange control, Save beside it, and the quiet way back to its place in the feed", () => {
     const out = render(18, 0, WRITER);
     const links = [...out.matchAll(/<a [^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/g)].map((m) => [m[1], m[2].replace(/<[^>]*>/g, ""), /primary/.test(m[0])]);
-    expect(links).toEqual([["/feed?book=abc&amp;after=1", "Next manga", true], ["/", "My shelf", false]]);
+    expect(links).toEqual([["/feed?book=abc&amp;after=1", "Next manga", true], ["/feed?book=abc", "Back to the feed", false]]);
     expect(out).toContain("</a><button>Save</button>");
     expect(render(18, 0, WRITER, MAKER, null)).toContain("Next manga");
+    for (const me of [ME({}), ME({ status: "loading" }), ME({ status: "offline" })]) expect(render(18, 0, WRITER, me)).toContain("Back to the feed");
+    expect(out.replace(/<[^>]*>/g, " ")).not.toMatch(/shelf/i);
   });
   it("while nobody has told whose manga it is, the book page is the way on", () => {
-    const out = renderToStaticMarkup(createElement(Fin, { title: "Four Tales", pages: 2, missing: 0, lastPageSvg: null, bookHref: "/books/abc", nextHref: "/feed?book=abc&after=1", save: createElement("button", null, "Save") }));
+    const out = renderToStaticMarkup(createElement(Fin, { title: "Four Tales", pages: 2, missing: 0, lastPageSvg: null, bookHref: "/books/abc", nextHref: "/feed?book=abc&after=1", feedHref: "/feed?book=abc", save: createElement("button", null, "Save") }));
     expect(out).toContain("Book page");
     expect(out).not.toMatch(/Next manga|Save/);
   });

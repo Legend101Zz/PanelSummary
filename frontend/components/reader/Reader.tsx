@@ -21,7 +21,7 @@ import { isReachedPage, readPreference, savePosition, savePreference } from "@/l
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
 import { PAID_AGAIN, freeRetryNote, freeStoppedNote, memberReason, plainReason, plural, providerStopLines, queueLine, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
-import { isSiteOwner, useCanMake, useMe } from "@/lib/me";
+import { isSiteOwner, useMe, useSignedIn } from "@/lib/me";
 import { freeStop, freeStopRest, freeStopTitle, stopSaysWhy, useTakesFocus, wordsOf, type FreeView } from "@/components/book/FreePages";
 import { FREE_ASK_MS, freeRefusal, goOnBlock, isFreeMember, mayEnd, refusalAfter, type FreeRefusal } from "@/components/book/freeLogic";
 import { inLine } from "@/components/book/pageState";
@@ -43,7 +43,7 @@ import {
   type StartCheck,
 } from "@/components/book/startCheck";
 import { SaveButton } from "@/components/feed/SaveButton";
-import { nextMangaHref } from "@/components/feed/feedLogic";
+import { feedHref, nextMangaHref } from "@/components/feed/feedLogic";
 import { SvgPage } from "@/components/SvgPage";
 import { Sheet } from "@/components/Paper";
 import { PageIcon, ZoomReset } from "@/components/Icons";
@@ -131,7 +131,7 @@ export function Reader({ bookId }: { bookId: string }) {
   const rig = useCameraRig();
   const reduced = useReducedMotion();
   const wide = useMedia("(min-width: 1024px)", true);
-  const canMake = useCanMake(); // the dead end's way back is "my shelf" for the maker only
+  const signedIn = useSignedIn(); // the dead end's way back is "my shelf" for a signed-in person
 
   // After a client navigation Next.js focuses the first element, the "Skip to content" link. Move that focus to the main region. A direct load is left alone, so Tab from the top still reaches the skip link.
   const mainRef = useRef<HTMLDivElement>(null);
@@ -694,7 +694,7 @@ export function Reader({ bookId }: { bookId: string }) {
 
   if (fatal) {
     const mayMake = book?.can_make === true;
-    const end = readerEnd(fatal, mayMake, hints, canMake);
+    const end = readerEnd(fatal, mayMake, hints, signedIn);
     // "Back to the book" only where the book page is there for this person: the maker's, or a book that loaded
     const backToBook = mayMake || !!book || fatal === "load";
     return (
@@ -703,8 +703,8 @@ export function Reader({ bookId }: { bookId: string }) {
           {end.lines.map((line) => (
             <p key={line}>{line}</p>
           ))}
-          <Link href={backToBook ? bookHref : "/"} className="btn btn-ink">
-            {backToBook ? "Back to the book" : shelfButton(canMake)}
+          <Link href={backToBook ? bookHref : "/shelf"} className="btn btn-ink">
+            {backToBook ? "Back to the book" : shelfButton(signedIn)}
           </Link>
         </div>
       </div>
@@ -842,6 +842,7 @@ export function Reader({ bookId }: { bookId: string }) {
             lastPageSvg={accepted && page ? page.svg : null}
             bookHref={bookHref}
             nextHref={nextMangaHref(bookId)}
+            feedHref={feedHref(bookId)}
             save={canSave(book) ? <SaveButton bookId={bookId} saved={book.saved === true} mine={false} bookHref={bookHref} onChange={(saved) => setBook((b) => (b?.id === bookId ? { ...b, saved } : b))} /> : null}
             madeBy={book ? { mine: book.mine, owner_handle: book.owner_handle } : null}
           />

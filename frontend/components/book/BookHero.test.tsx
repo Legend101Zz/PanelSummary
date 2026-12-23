@@ -98,19 +98,28 @@ describe("BookHero", () => {
     expect(render(book({ section_count: 1, page_count: 31, word_count: 9240 }), "before")).toContain("PDF: 31 pages, 1 section, 9,240 words");
   });
 
-  it("the back link says My shelf for the maker and goes to the shelf", () => {
-    const html = renderFor(ME({ canMake: true }), book());
-    expect(html).toMatch(/<a[^>]*href="\/"[^>]*>[\s\S]*?My shelf/);
-    expect(html).not.toContain("Your shelf");
-  });
-
-  it("the back link says only Shelf to a visitor, and while we do not know who this is", () => {
-    for (const me of [ME({}), ME({ user: { id: "u", name: "A", handle: "a", email: "a@example.test", role: "member", default_visibility: "private", welcomed: true, handle_can_change_on: null } }), ME({ status: "loading", canMake: true })]) {
-      const html = renderFor(me, book({ mine: false, can_make: false, can_edit: false }), { handle: "sample_owner" });
-      expect(html).toMatch(/<a[^>]*href="\/"[^>]*>[\s\S]*?<span[^>]*>Shelf<\/span><\/a>/);
-      expect(html).not.toContain("My shelf");
-    }
-    expect(render(book(), "before")).not.toContain("My shelf"); // no provider: the server has not answered
+  describe("the back link goes to where the book stands", () => {
+    const MEMBER = ME({ user: { id: "u", name: "A", handle: "a", email: "a@example.test", role: "member", default_visibility: "private", welcomed: true, handle_can_change_on: null } });
+    const others = (over: Partial<BookDetail> = {}) => book({ mine: false, can_make: false, can_edit: false, ...over });
+    const back = (me: MeState, b: BookDetail) => {
+      const [, href, inner] = /<a[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/.exec(renderFor(me, b, b.mine ? undefined : { handle: "sample_owner" }))!;
+      return `${inner.replace(/<[^>]*>/g, "")} -> ${href}`;
+    };
+    it("their own, and one they saved: My shelf", () => {
+      expect(back(ME({ canMake: true, user: MEMBER.user }), book())).toBe("My shelf -> /shelf");
+      expect(back(MEMBER, book({ can_make: false }))).toBe("My shelf -> /shelf");
+      expect(back(MEMBER, others({ saved: true }))).toBe("My shelf -> /shelf");
+    });
+    it("somebody else's that is not saved: its place in the feed, whoever looks", () => {
+      for (const me of [ME({}), MEMBER, ME({ status: "loading" })]) expect(back(me, others())).toBe("Feed -> /feed?book=1299c0bd0f84fc7722eeb820");
+    });
+    it("a member's book that is not in the feed, for the site owner: the shelf", () => {
+      for (const over of [{ visibility: "private" as const }, { undrawn: true }]) expect(back(MEMBER, others({ can_edit: true, ...over }))).toBe("My shelf -> /shelf");
+    });
+    it("only Shelf while we do not know who this is", () => {
+      expect(back(ME({ status: "loading", canMake: true, user: MEMBER.user }), book())).toBe("Shelf -> /shelf");
+      expect(render(book(), "before")).not.toContain("My shelf"); // no provider: the server has not answered
+    });
   });
 
   it("the kicker keeps the handle apart, as typed, in its own part", () => {

@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import type { FeedItem } from "@/lib/api";
-import { useMe } from "@/lib/me";
+import { useMe, useSignedIn } from "@/lib/me";
 import { FEED, shelfButton } from "@/lib/words";
 import { makeSlot } from "@/components/shell/nav";
 import { Burst, Button, PlusIcon, Sfx, ShelfIcon } from "@/components/ui";
@@ -31,10 +31,10 @@ function MakeButton() {
   );
 }
 function ShelfButton({ main }: { main: boolean }) {
-  const me = useMe();
+  const signedIn = useSignedIn();
   return (
-    <Button variant={main ? "primary" : "secondary"} size="lg" href="/" iconStart={<ShelfIcon size={22} />}>
-      {shelfButton(me.status === "ready" && me.canMake)}
+    <Button variant={main ? "primary" : "secondary"} size="lg" href="/shelf" iconStart={<ShelfIcon size={22} />}>
+      {shelfButton(signedIn)}
     </Button>
   );
 }

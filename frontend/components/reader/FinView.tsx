@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
-import { useCanMake } from "@/lib/me";
+import { useSignedIn } from "@/lib/me";
 import { FEED, shelfLabel } from "@/lib/words";
 import { SvgPage } from "@/components/SvgPage";
-import { ArrowRightIcon, BookIcon, Burst, Button, ShelfIcon } from "@/components/ui";
+import { ArrowRightIcon, BookIcon, Burst, Button, FeedIcon, ShelfIcon } from "@/components/ui";
 import { finLine, finSentence } from "./fin";
 import styles from "./fin.module.css";
 
@@ -20,6 +20,8 @@ export interface FinProps {
   bookHref: string;
   /** The manga after this one: the one main action on somebody else's. */
   nextHref: string;
+  /** This manga's place in the feed: the quiet way back from somebody else's. */
+  feedHref: string;
   /** Save, on somebody else's manga that can be saved. */
   save?: ReactNode;
   /** Who made the book, as the server says it for this reader. Null until the book is known. */
@@ -32,10 +34,11 @@ export interface FinProps {
  * It fills the reading area and sits over the page, which stays where it was. A screen reader hears the heading:
  * focus moves to it when FIN opens (it is not a button, so nothing can be pressed by mistake).
  */
-export function Fin({ title, pages, missing, lastPageSvg, bookHref, nextHref, save, madeBy = null }: FinProps) {
+export function Fin({ title, pages, missing, lastPageSvg, bookHref, nextHref, feedHref, save, madeBy = null }: FinProps) {
   // the last page of the plan, drawn or not
   const lastPage = pages + missing;
-  const canMake = useCanMake();
+  const signedIn = useSignedIn();
+  const others = !!madeBy && !madeBy.mine;
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true });
@@ -59,7 +62,7 @@ export function Fin({ title, pages, missing, lastPageSvg, bookHref, nextHref, sa
         <p className={styles.line}>{finLine(title, pages, madeBy)}</p>
         <p className={styles.read}>{finSentence(pages, missing)}</p>
         <div className={styles.actions}>
-          {madeBy && !madeBy.mine ? (
+          {others ? (
             <>
               <Button variant="primary" size="lg" href={nextHref} iconEnd={<ArrowRightIcon size={22} />} className={styles.main}>
                 {FEED.next}
@@ -72,8 +75,8 @@ export function Fin({ title, pages, missing, lastPageSvg, bookHref, nextHref, sa
             </Button>
           )}
         </div>
-        <Button variant="quiet" size="sm" href="/" iconStart={<ShelfIcon size={20} />} className={styles.shelf}>
-          {shelfLabel(canMake)}
+        <Button variant="quiet" size="sm" href={others ? feedHref : "/shelf"} iconStart={others ? <FeedIcon size={20} /> : <ShelfIcon size={20} />} className={styles.shelf}>
+          {others ? FEED.back : shelfLabel(signedIn)}
         </Button>
       </div>
     </section>

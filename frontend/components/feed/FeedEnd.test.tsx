@@ -31,9 +31,10 @@ describe("the end of the feed", () => {
   });
 
   it("invites to make a manga only who can make one; the shelf is a way on for everybody", () => {
-    expect(links(end(PEOPLE.maker))).toEqual([MAKE, "Go to my shelf -> /"]);
-    expect(links(end(PEOPLE["guest while making is open"]))).toEqual([MAKE, "Go to the shelf -> /"]);
-    for (const who of ["guest while making is closed", "member who cannot make", "nobody we know (the server did not answer)"] as const) expect(links(end(PEOPLE[who])), who).toEqual(["Go to the shelf -> /"]);
+    expect(links(end(PEOPLE.maker))).toEqual([MAKE, "Go to my shelf -> /shelf"]);
+    expect(links(end(PEOPLE["guest while making is open"]))).toEqual([MAKE, "Go to the shelf -> /shelf"]);
+    expect(links(end(PEOPLE["member who cannot make"]))).toEqual(["Go to my shelf -> /shelf"]);
+    for (const who of ["guest while making is closed", "nobody we know (the server did not answer)"] as const) expect(links(end(PEOPLE[who])), who).toEqual(["Go to the shelf -> /shelf"]);
   });
 
   it("shows the manga of this visit, each named with its page, and no empty row", () => {
@@ -50,7 +51,7 @@ describe("a feed with nothing in it", () => {
       const html = show(me, createElement(FeedEmpty));
       expect(html, who).toMatch(/<h1[^>]*>No manga here yet\.<\/h1>/);
       const can = who === "maker" || who === "guest while making is open";
-      expect(links(html), who).toEqual([can ? MAKE : "Go to the shelf -> /"]);
+      expect(links(html), who).toEqual([can ? MAKE : `Go to ${me.user ? "my" : "the"} shelf -> /shelf`]);
     }
   });
 });

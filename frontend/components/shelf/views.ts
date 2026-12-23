@@ -8,7 +8,7 @@ import type { MeState } from "@/lib/me";
  */
 const unknown = (me: Pick<MeState, "status">): boolean => me.status !== "ready";
 
-/** The shelf at `/`: the maker's own, the one stand of public manga (a guest, or a member with no books yet), or a member's own books. */
+/** The shelf: the maker's own, the one stand of public manga (a guest, or a member with no books yet), or a member's own books. */
 export type ShelfView = "loading" | "maker" | "member-empty" | "member" | "guest";
 
 export function shelfView(me: Pick<MeState, "status" | "user" | "canMake">, books: readonly LibraryBook[]): ShelfView {

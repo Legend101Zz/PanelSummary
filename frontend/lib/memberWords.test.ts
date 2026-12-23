@@ -57,7 +57,7 @@ describe("making is known only from a ready answer", () => {
 describe("a person who cannot make manga", () => {
   it("is told that making is closed when the server says so, else that it opens soon", () => {
     expect(makeLater("owner")).toEqual({ title: "Making new manga is closed right now.", line: "Until it opens, read the public manga." });
-    for (const m of ["open", null] as const) expect(makeLater(m)).toEqual({ title: "Making your own manga opens soon.", line: "Until then, read the public manga on the shelf." });
+    for (const m of ["open", null] as const) expect(makeLater(m)).toEqual({ title: "Making your own manga opens soon.", line: "Until then, read the public manga in the feed." });
   });
 });
 

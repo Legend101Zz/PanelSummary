@@ -423,7 +423,7 @@ describe("readerEnd: the reader's dead ends say nothing of making to a visitor (
 });
 
 describe("words for people who cannot make manga", () => {
-  it("the shelf words are the maker's own only", () => {
+  it("a signed-in person has a shelf of their own, a guest reads on the shelf", () => {
     expect([shelfLabel(true), shelfLabel(false)]).toEqual(["My shelf", "Shelf"]);
     expect([shelfButton(true), shelfButton(false)]).toEqual(["Go to my shelf", "Go to the shelf"]);
     expect(notHereHint(false)).toBe("Check the link, or go to the shelf.");

@@ -28,10 +28,10 @@ const screenFor = (me: MeState) => unescape(renderToStaticMarkup(createElement(M
 const OWNER_ME = ME({ user: { ...MEMBER, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" }, canMake: true });
 
 describe("/upload for a person who cannot make manga", () => {
-  it("a member gets MakeSoon: the title, the way back, and no upload control", () => {
+  it("a member gets MakeSoon: the title, the way to what there is to read, and no upload control", () => {
     const html = screenFor(ME({ user: MEMBER }));
     expect(html).toContain(">Making new manga is closed right now.</h1>");
-    expect(html).toMatch(new RegExp(`<a[^>]*href="/"[^>]*>(?:(?!</a>).)*${shelfButton(false)}`));
+    expect(html).toMatch(/<a[^>]*href="\/feed"[^>]*>(?:(?!<\/a>).)*Go to the feed/);
     expect(inputs(html)).toHaveLength(0);
     expect(html).not.toContain("Choose a PDF");
     expect(html).not.toContain("Add a book");
@@ -41,7 +41,7 @@ describe("/upload for a person who cannot make manga", () => {
     const html = screenFor(ME({ signup: "open", making: "open" }));
     expect(html).toContain(`>${VISITOR.signInToMake}</h1>`);
     expect(html).toContain(SIGN_IN.railButton);
-    expect(html).toContain("Go to the shelf");
+    expect(html).toMatch(new RegExp(`<a[^>]*href="/shelf"[^>]*>(?:(?!</a>).)*${shelfButton(false)}`));
     expect(html).not.toContain("my shelf");
     expect(inputs(html)).toHaveLength(0);
     expect(html).not.toContain("Choose a PDF");
@@ -107,7 +107,7 @@ describe("Add a book, the first view (/upload)", () => {
   });
 
   it("the phone's back link is named for where it goes", () => {
-    expect(html).toMatch(/<a[^>]*aria-label="Back to My shelf"[^>]*href="\/"|<a[^>]*href="\/"[^>]*aria-label="Back to My shelf"/);
+    expect(html).toMatch(/<a[^>]*aria-label="Back to My shelf"[^>]*href="\/shelf"|<a[^>]*href="\/shelf"[^>]*aria-label="Back to My shelf"/);
   });
   it("shows the title in the page heading and the lede of the frame", () => {
     expect(html).toContain(">Add a book</h1>");

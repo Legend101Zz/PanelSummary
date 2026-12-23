@@ -260,7 +260,7 @@ export function Gallery() {
           <TextLink href="/dev/components">See progress</TextLink>
           <TextLink href="/dev/components" kind="nav" current>My shelf</TextLink>
           <TextLink href="/dev/components" kind="nav">Settings</TextLink>
-          <TextLink href="/" kind="back">My shelf</TextLink>
+          <TextLink href="/shelf" kind="back">My shelf</TextLink>
           <TextLink href="/settings" kind="secondary">Settings / About</TextLink>
         </div>
         <div className={styles.row}>

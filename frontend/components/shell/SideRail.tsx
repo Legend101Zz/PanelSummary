@@ -3,13 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Features } from "@/lib/features";
-import { useMe } from "@/lib/me";
+import { useMe, useSignedIn } from "@/lib/me";
 import { APP_VERSION } from "@/lib/version";
-import { PRIVACY_LINK, SIGN_IN } from "@/lib/words";
+import { PRIVACY_LINK, SIGN_IN, railGuest } from "@/lib/words";
 import { useSignIn } from "@/components/account/SignInProvider";
 import { Button, FeedIcon, Mark, PersonIcon, PlusIcon, SettingsIcon, ShelfIcon, TextLink, Wordmark } from "@/components/ui";
 import type { NavId } from "./nav";
-import { currentNav, makeSlot, railItems } from "./nav";
+import { currentNav, homeHref, makeSlot, railItems } from "./nav";
 import styles from "./shell.module.css";
 
 const ICONS: Record<NavId, typeof ShelfIcon> = { feed: FeedIcon, shelf: ShelfIcon, make: PlusIcon, settings: SettingsIcon };
@@ -30,17 +30,17 @@ export function SideRail({ features }: { features: Features }) {
   const signIn = useSignIn();
   const user = features.accounts && me.status === "ready" ? me.user : null;
   const make = makeSlot(me);
-  const canMake = me.status === "ready" && me.canMake;
+  const signedIn = useSignedIn();
   const guest = features.accounts && me.status === "ready" && !me.user && me.signup === "open" && me.google;
   return (
     <aside className={styles.rail}>
-      <Link href="/" className={styles.home} aria-label="PanelSummary, home">
+      <Link href={homeHref(me)} className={styles.home} aria-label="PanelSummary, home">
         <Mark size={32} />
         {/* Frame value is 15 px, but with the real Dela Gothic One it measures 180 px wide (PANEL block 76 + gap 3 + SUMMARY 102): 32 + 10 + 180 = 222 px, more than the 205 px inside the rail's padding. 12 px measures about 144 px and fits. */}
         <Wordmark size={12} />
       </Link>
       <nav aria-label="Main" className={styles.navlist}>
-        {railItems(features, canMake).map((item) => {
+        {railItems(features, signedIn).map((item) => {
           const Icon = ICONS[item.id];
           return (
             <Link key={item.id} href={item.href} className={styles.nav} aria-current={cur === item.id ? "page" : undefined}>
@@ -72,7 +72,7 @@ export function SideRail({ features }: { features: Features }) {
         ) : null}
         {guest ? (
           <div className={styles.guest}>
-            <p className={styles.guestLine}>{SIGN_IN.railGuest}</p>
+            <p className={styles.guestLine}>{railGuest(me.making)}</p>
             <Button fullWidth iconStart={<PersonIcon size={20} />} onClick={(e) => signIn.open(e.currentTarget)}>
               {SIGN_IN.railButton}
             </Button>
