@@ -207,6 +207,23 @@ describe("the two rows of a shelf", () => {
     expect(server.asked.sort()).toEqual(["mine", "saved"]);
   });
 
+  it("what stands here sizes the next loading view: the first run, only what was saved, or the ordinary shelf again", async () => {
+    const kept: Record<string, string> = {};
+    vi.stubGlobal("localStorage", { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => void (kept[k] = v), removeItem: (k: string) => void delete kept[k] });
+    const seen = async (person: MeState, books: Answer) => {
+      server.books = books;
+      await open(person);
+      return kept["ps-view-shelf"] ?? null;
+    };
+    expect(await seen(me(), [])).toBe("first");
+    expect(await seen(me(CLOSED), [])).toBe("saved");
+    // a question that failed says nothing about the shelf
+    expect(await seen(me(), new ApiError("no", 500))).toBe("saved");
+    expect(await seen(me(), [DONE])).toBeNull();
+    kept["ps-view-shelf"] = "first";
+    expect(await seen(me({ user: null, canMake: false }), [])).toBeNull();
+  });
+
   describe("off the shelf again", () => {
     const picked = async () => {
       Object.assign(server, { books: [DONE], saved: [JUST, saved("jataka", "Thirteen Jataka Tales")] });

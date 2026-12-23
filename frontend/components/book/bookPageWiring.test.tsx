@@ -77,6 +77,17 @@ describe("Stop drawing for a person who may not make on the book", () => {
   });
 });
 
+describe("the next loading view is sized by the book that was seen last", () => {
+  it("a reader's page after somebody else's book, the maker's after one's own", async () => {
+    const kept: Record<string, string> = {};
+    vi.stubGlobal("localStorage", { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => void (kept[k] = v), removeItem: (k: string) => void delete kept[k] });
+    await page(book({}), "member");
+    expect(kept).toEqual({ "ps-view-book": "other" });
+    await page(book({ mine: true, can_edit: true, can_make: true }), "member");
+    expect(kept).toEqual({});
+  });
+});
+
 describe("Keep private says who sees the book now", () => {
   const undrawn = async (over: Partial<BookDetail>, firstPage: string) => {
     server.edition = { ...running, pages: [{ page_number: 1, status: firstPage }, { page_number: 2, status: "accepted" }] };

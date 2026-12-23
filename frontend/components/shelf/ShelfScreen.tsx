@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, listBooks } from "@/lib/api";
 import { usePoll } from "@/lib/hooks";
 import { isMember, makingKnown, useMe } from "@/lib/me";
+import { rememberLast } from "@/lib/view";
 import { Button, Notice, Skeleton, UploadIcon, cx } from "@/components/ui";
 import { SHELF_LOAD_ERROR, VISITOR, limitsSentence, makeLater, shelfIntro, shelfLabel, type LimitValues } from "@/lib/words";
 import { FirstRun } from "./FirstRun";
@@ -96,6 +97,11 @@ export function ShelfScreen() {
   };
   // a member who made nothing has only the second row
   const alone = view === "member" && books?.length === 0;
+  // what stands here sizes the loading view of the next visit; undefined while that is not known
+  const shape = !books || view === "loading" ? undefined : alone ? "saved" : view === "maker" && books.length === 0 ? "first" : null;
+  useEffect(() => {
+    if (shape !== undefined) rememberLast("shelf", shape);
+  }, [shape]);
   // the words of the first row's failure, over the page, are for both
   const savedRow = signedIn ? <SavedRow books={saved.books} failed={saved.failed && !(error && !books)} onRetry={saved.load} onPick={pick} outId={pickedId} number={alone ? "01" : undefined} /> : null;
   const told = (
@@ -185,11 +191,13 @@ export function ShelfFrame({ busy = false, error = null, onRetry, publicCols = f
           </Button>
         </div>
       ) : null}
+      {/* the loading view's room for the words over a shelf with nothing made yet (FirstRun): it stands in for the title column */}
+      {busy ? <div className={styles.skFirst} aria-hidden="true" data-reserve="first-run" /> : null}
       <div className={cx(styles.cols, publicCols && styles.publicCols)}>
         {head}
         {/* the stand is always there: a shelf that could not load shows it bare, so the books arrive onto it and nothing else moves */}
         <div className={styles.standCol}>
-          <StandFrame plate={plate}>{shelf}</StandFrame>
+          <StandFrame plate={plate} loading={busy}>{shelf}</StandFrame>
           {hint ? <p className={styles.tapHint}>Tap a volume to pick it up.</p> : null}
         </div>
       </div>
@@ -322,7 +330,7 @@ function ShelfHead({ volumes, saved = 0, limits, loading = false, canAdd = true,
   const known = !loading && volumes !== null;
   const intro = known ? shelfIntro(volumes, saved) : "";
   return (
-    <header className={styles.head}>
+    <header className={cx(styles.head, loading && styles.skHead)} aria-hidden={loading || undefined}>
       {loading ? (
         // no heading words before /auth/me has answered ("My shelf" is the maker's): the heading's line is held, hidden from assistive technology
         <span aria-hidden="true" className={styles.h1} data-reserve="title">
@@ -373,7 +381,7 @@ function ShelfHead({ volumes, saved = 0, limits, loading = false, canAdd = true,
   );
 }
 
-/** The skeleton spines of B12: the shelf's widths (phone widths after them), stepping down in height. */
+/** The skeleton spines of B12, the first shelf's six and the second's three: the shelf's widths (phone widths after them), stepping down in height. */
 const SKELETON: { w: number; h: number; wp: number; hp: number }[] = [
   { w: 72, h: 270, wp: 50, hp: 226 },
   { w: 94, h: 256, wp: 60, hp: 212 },
@@ -382,6 +390,33 @@ const SKELETON: { w: number; h: number; wp: number; hp: number }[] = [
   { w: 90, h: 256, wp: 72, hp: 212 },
   { w: 91, h: 242, wp: 0, hp: 0 },
 ];
+const SKELETON_SAVED = [
+  { w: 72, h: 270, wp: 74, hp: 226 },
+  { w: 72, h: 256, wp: 74, hp: 212 },
+  { w: 119, h: 242, wp: 88, hp: 198 },
+];
+
+/** One shelf of the skeleton: its blank plate, flat blocks and its plank. */
+function SkeletonShelf({ spines, second = false }: { spines: typeof SKELETON; second?: boolean }) {
+  return (
+    <>
+      <ShelfLabel loading />
+      <div className={cx(stand.skRow, second ? stand.skRowTwo : stand.skRowOne)} aria-hidden="true">
+        {spines.map((s, i) => (
+          <span
+            key={i}
+            className={cx(stand.skSpine, s.wp === 0 && stand.skSix, (second || i > 0) && stand.skMore)}
+            aria-hidden="true"
+            style={{ "--w": `${s.w}px`, "--h": `${s.h}px`, "--w-phone": `${s.wp}px`, "--h-phone": `${s.hp}px` } as CSSProperties}
+          >
+            <Skeleton shape="block" />
+          </span>
+        ))}
+      </div>
+      <Plank />
+    </>
+  );
+}
 
 /**
  * The shelf while it loads (B3ShelfLoading): flat blocks with a sheen on the stand, no words but "Loading" for screen readers.
@@ -397,19 +432,11 @@ function loadingFrame(): ShelfFrameProps {
     head: <ShelfHead volumes={0} loading />,
     shelf: (
       <>
-        <ShelfLabel loading />
-        <div className={stand.skRow} aria-hidden="true">
-          {SKELETON.map((s, i) => (
-            <span
-              key={i}
-              className={cx(stand.skSpine, s.wp === 0 && stand.skSix)}
-              style={{ "--w": `${s.w}px`, "--h": `${s.h}px`, "--w-phone": `${s.wp}px`, "--h-phone": `${s.hp}px` } as CSSProperties}
-            >
-              <Skeleton shape="block" />
-            </span>
-          ))}
+        <SkeletonShelf spines={SKELETON} />
+        {/* the saved row's room: only this browser's last visit says that somebody with a shelf of their own looks */}
+        <div className={stand.skSecond} aria-hidden="true">
+          <SkeletonShelf spines={SKELETON_SAVED} second />
         </div>
-        <Plank />
       </>
     ),
   };

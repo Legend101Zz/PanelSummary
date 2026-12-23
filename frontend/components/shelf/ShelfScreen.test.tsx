@@ -29,6 +29,7 @@ const BOOK: LibraryBook = {
 const view = (books: LibraryBook[] | null, error: { message: string; offline: boolean } | null) =>
   renderToStaticMarkup(createElement(ShelfView, { books, error, onRetry: () => undefined, onPick: () => undefined }));
 
+const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
 const unescape = (s: string) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 
 describe("ShelfView when the shelf could not be loaded", () => {
@@ -227,15 +228,49 @@ describe("the shelf's skeleton stands where the shelf will (shift-check's shelf:
     expect(css).toMatch(/\.skRow\s*\{[^}]*height:\s*var\(--row-h\)/);
     expect(phone).not.toMatch(/\.skRow\s*\{[^}]*height:/);
   });
-  it("on a phone its plate shows only for the remembered maker view: the public shelf has none there", () => {
-    expect(phone).toMatch(/\.skLabel\s*\{[^}]*display:\s*none/);
-    expect(phone).toMatch(/:global\(html\[data-view="maker"\]\)\s*\.skLabel\s*\{[^}]*display:\s*block/);
+  it("on a phone its plate stands for everyone but a guest: the public shelf has none there", () => {
+    expect(phone).toMatch(/:global\(html\[data-view="guest"\]\)\s*\.skLabel\s*\{[^}]*display:\s*none/);
+    expect(phone.match(/\.skLabel/g)).toHaveLength(1);
   });
-  it("on a phone the limits block keeps the maker's two lines, and only a stub for everyone else (the public shelf has no limits line)", () => {
+  it("holds the second row for a signed-in person, but not where only the saved row stood the last time", () => {
+    const html = renderToStaticMarkup(createElement(ShelfLoading));
+    expect(html).toMatch(/<div class="[^"]*skSecond[^"]*" aria-hidden="true">/);
+    expect(count(html, /class="[^"]*skBlank/g)).toBe(2);
+    const at = (rule: string) => css.indexOf(rule);
+    expect(css).toMatch(/\n\.skSecond \{ display: none; \}/);
+    const both = at(':global(html[data-view="maker"]) .skSecond,\n:global(html[data-view="member"]) .skSecond { display: block; }');
+    expect(both).toBeGreaterThan(-1);
+    expect(at(':global(html[data-view-shelf="saved"]) .skSecond { display: none; }')).toBeGreaterThan(both);
+  });
+  it("where nothing was made yet it has the first run's shape: its head gives way to the first run's words over a stand as wide as the page", () => {
+    const html = renderToStaticMarkup(createElement(ShelfLoading));
+    expect(html).toMatch(/<div class="[^"]*skFirst[^"]*" aria-hidden="true" data-reserve="first-run"><\/div>/);
+    expect(html).toMatch(/<header class="[^"]*skHead[^"]*" aria-hidden="true"/);
+    const sheet = readFileSync(new URL("./shelf.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(sheet).toContain('.skFirst { display: none; }');
+    expect(sheet).toContain(':global(html[data-view-shelf="first"]) .skHead { display: none; }');
+    // the settled shelf has neither
+    expect(view([BOOK], null)).not.toMatch(/skFirst|skHead/);
+  });
+  it("the first shelf hangs where a stand of its rows is in the middle, before and after the answer", () => {
+    const hang = [...css.matchAll(/([^{}]*\.(?:h|skH)ang)\s*\{[^}]*height:\s*calc\(var\(--(drop[a-z-]*), 0px\) \+ var\(--lean\)\)/g)].map((m) => [m[1].trim(), m[2]]);
+    expect(hang).toEqual([
+      [".hang", "drop"],
+      // the public stand and a lone saved row have one shelf; the loading view goes by what was seen last
+      ['.stand[data-plate="wide"] .hang,\n.stand[data-plate="saved"] .hang', "drop-one"],
+      [':global(html[data-view="guest"]) .skHang,\n:global(html[data-view-shelf="saved"]) .skHang', "drop-one"],
+      [':global(html[data-view-shelf="first"]) .skHang', "drop-first"],
+    ]);
+    // what was seen last says nothing about a shelf that is there
+    expect(renderToStaticMarkup(createElement(ShelfLoading))).toMatch(/class="[^"]*skHang/);
+    expect(view([BOOK], null)).not.toMatch(/skHang/);
+  });
+  it("on a phone the limits block keeps the maker's two lines, a member's one, and nothing for a guest (the public shelf has no limits line)", () => {
     const sheet = readFileSync(new URL("./shelf.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const small = sheet.slice(sheet.indexOf("@media (max-width: 820px)"));
     expect(small).toMatch(/\.head \.limitsSk\s*\{[^}]*height:\s*46\.4px/);
-    expect(small).toMatch(/:global\(html\[data-view="guest"\]\)\s*\.limitsSk,\s*:global\(html\[data-view="member"\]\)\s*\.limitsSk\s*\{[^}]*height:\s*20px/);
+    expect(small).toMatch(/:global\(html\[data-view="member"\]\)\s*\.limitsSk\s*\{[^}]*height:\s*23\.2px/);
+    expect(sheet).toMatch(/:global\(html\[data-view="guest"\]\)\s*\.limitsSk\s*\{[^}]*display:\s*none/);
   });
 });
 
@@ -304,6 +339,14 @@ function lampPath(node: unknown, slot = "0"): string[] | null {
   const path = lampPath(inner);
   return path ? [here, ...path] : null;
 }
+
+describe("the line that counts both rows never moves what is under it", () => {
+  const sheet = readFileSync(new URL("./shelf.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  it("it, its skeleton and its empty place have one height at every width where something is under it: the second count can come later", () => {
+    expect(sheet).toMatch(/\.intro,\s*\.introSk\s*\{[^}]*min-height:\s*78\.3px/);
+    expect(sheet).toMatch(/@media \(min-width: 821px\) and \(max-width: 1280px\) \{[^@]*\.head \.intro,\s*\.head \.introSk,\s*\.head \.introRoom\s*\{[^}]*min-height:\s*52\.2px/);
+  });
+});
 
 describe("the lamp is one element from the loading shelf to the books (it keeps focus; the skeleton holds no control of its own)", () => {
   const noop = () => undefined;

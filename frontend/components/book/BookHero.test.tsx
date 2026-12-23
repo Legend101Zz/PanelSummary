@@ -242,6 +242,13 @@ describe("the real top keeps its own height; only the skeleton holds one (book-h
     expect(css).toMatch(/@media \(max-width: 820px\) \{[^@]*\.skTop \{ min-height: \d+px; \}\s*:global\(html\[data-view="maker"\]\) \.skTop \{ min-height: \d+px; \}/);
   });
 
+  it("after somebody else's book the skeleton is a reader's again, whoever looks: at each width the rule comes after the maker's, with a guest's height", () => {
+    const heights = [...css.matchAll(/(^|\n)\s*(\.skTop|:global\(html\[data-view="maker"\]\) \.skTop|:global\(html\[data-view-book="other"\]\) \.skTop) \{ min-height: (\d+)px; \}/g)].map((m) => [m[2].includes("other") ? "other" : m[2].includes("maker") ? "maker" : "guest", m[3]]);
+    expect(heights.map(([who]) => who)).toEqual(["guest", "maker", "other", "guest", "maker", "other", "guest", "maker", "other"]);
+    for (let i = 0; i < 9; i += 3) expect(heights[i + 2][1]).toBe(heights[i][1]);
+    expect(css.lastIndexOf(':global(html[data-view-book="other"]) .skCard { display: none; }')).toBeGreaterThan(css.lastIndexOf(':global(html[data-view="maker"]) .skCard { display: block;'));
+  });
+
   it("the skeleton's top is an aria-hidden box with no control in it, marked as a reserve; the real top is not", () => {
     const skeleton = renderToStaticMarkup(createElement(BookSkeleton));
     const box = /<div class="[^"]*skTop[^"]*"[^>]*>/.exec(skeleton)?.[0] ?? "";

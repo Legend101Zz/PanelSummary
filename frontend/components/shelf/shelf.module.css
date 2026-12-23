@@ -40,6 +40,9 @@
 .publicH1 { white-space: nowrap; }
 .publicHead { flex-basis: 420px; }
 .intro { margin: 0; font-size: 18px; line-height: 1.45; }
+/* three lines, the longest the sentence gets beside the stand: how many are saved can be known later than how many were made, and nothing under it moves then */
+.intro,
+.introSk { min-height: 78.3px; }
 .limitsLine { margin: 0; font-size: 16px; line-height: 1.45; color: var(--app-ink2); }
 /* Plain, not orange: on the full shelf nothing is the one main action. */
 .head .addButton { min-height: 56px; padding: 0 24px; font-size: 18px; }
@@ -49,6 +52,13 @@
 :global(html[data-view="maker"]) .addRoom { display: block; min-height: 56px; }
 /* the loading view: a block stands for the limits line (two lines), so what is under it does not move when the line arrives */
 .head .limitsSk { height: 46px; }
+/* a guest's column has no such line */
+:global(html[data-view="guest"]) .limitsSk { display: none; }
+/* nothing made yet, the last time: the first run has its words over a stand as wide as the page, so the title column gives way to their height
+   (.skFirst; the page's gap comes under it). Measured on the first-run page of a member (shift-check.mjs, shelf:skeleton-first) */
+.skFirst { display: none; }
+:global(html[data-view-shelf="first"]) .skHead { display: none; }
+:global(html[data-view-shelf="first"]) .skFirst { display: block; height: 83px; }
 /* the loading view's two intro lines: one box, so its height can follow the real intro's (see the 821 to 1280 block) */
 .introSk { display: flex; flex-direction: column; gap: 18px; }
 .keys { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px 12px; font-size: 16px; color: var(--app-ink2); }
@@ -72,9 +82,8 @@
 }
 .tapHint { display: none; }
 /* A shelf that could not load keeps the room of what is not there yet, as empty boxes (no words), so the books arrive onto the same
-   page: the line of the intro (two lines up to 1024 px, one from 1025 px; the limits under it are one line from 1100 px), and the
-   key hints of the public title column where it sits above the stand (1281 to 1363 px). They show nowhere else: beside the stand or
-   on a phone nothing under them moves. */
+   page: the line of the intro, and the key hints of the public title column where it sits above the stand (1281 to 1363 px). They show
+   nowhere else: beside the stand or on a phone nothing under them moves. */
 .introRoom, .keysRoom { display: none; }
 
 .block { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 70ch; }
@@ -112,18 +121,18 @@
   .head .addButton, .head .addRoom { grid-column: 2; grid-row: 1 / span 3; }
   .h1 { font-size: 40px; }
   .head .keys { display: none; }
-  /* The intro is 18 px lines at 1.45 and the limits 16 px lines at 1.45: two lines each at the narrow end, one each from 1025 px (intro)
-     and 1100 px (limits), measured on the fixture shelf. The loading view and a shelf that could not load hold the same heights. */
+  /* The intro has two 18 px lines at 1.45 (one would do for a short sentence on the wider half), the limits 16 px lines at 1.45: two at the
+     narrow end, one from 1100 px, measured on the fixture shelf. The loading view, a shelf that could not load and a member's shorter line
+     hold the same heights. */
+  .head .intro,
+  .head .introSk,
   .head .introRoom { display: block; min-height: 52.2px; }
-  .head .introSk { height: 52.2px; gap: 8px; overflow: hidden; }
+  .head .introSk { display: flex; height: 52.2px; gap: 8px; overflow: hidden; }
+  .head .limitsLine { min-height: 46.4px; }
   .head .limitsSk { height: 46.4px; }
 }
-@media (min-width: 1025px) and (max-width: 1280px) {
-  .head .introRoom { min-height: 26.1px; }
-  .head .introSk { height: 26.1px; }
-  .head .introSk > :nth-child(2) { display: none; }
-}
 @media (min-width: 1100px) and (max-width: 1280px) {
+  .head .limitsLine { min-height: 23.2px; }
   .head .limitsSk { height: 23.2px; }
 }
 /* What the page holds above and below the stand, per layout: the stand places its shelves from the window's height less this
@@ -140,24 +149,26 @@
   .standCol { --stand-chrome: 220px; }
 }
 @media (min-width: 1100px) and (max-width: 1280px) {
-  .standCol { --stand-chrome: 171px; }
+  .standCol { --stand-chrome: 197px; }
 }
 @media (min-width: 821px) and (max-width: 1280px) {
   .publicCols > .standCol { --stand-chrome: 109px; }
 }
-/* the first-run page: its words wrap onto more lines on the narrower widths. Each range starts at its width and the next one
-   takes over, with no max-width, so no window width (a fractional one under browser zoom included) falls between two. */
+/* the first-run page, and the loading view that goes by it: its words wrap onto more lines on the narrower widths. Each range starts at
+   its width and the next one takes over, with no max-width, so no window width (a fractional one under browser zoom included) falls
+   between two. Its second row has nothing on it and is lower than a row of volumes (B2ShelfEmpty), so both and the words fit one window. */
 @media (min-width: 821px) {
-  .emptyMain { --stand-chrome: calc(248px + var(--key-notice, 0px)); --row-tall: 388px; }
+  .main, .emptyMain { --first-chrome: 248px; --first-tall: 388px; --first-saved: 150px; }
+  .emptyMain { --stand-chrome: calc(var(--first-chrome) + var(--key-notice, 0px)); --row-tall: var(--first-tall); --saved-h: var(--first-saved); }
 }
 @media (min-width: 833px) {
-  .emptyMain { --stand-chrome: calc(220px + var(--key-notice, 0px)); --row-tall: 362px; }
+  .main, .emptyMain { --first-chrome: 220px; --first-tall: 362px; }
 }
 @media (min-width: 894px) {
-  .emptyMain { --stand-chrome: calc(196px + var(--key-notice, 0px)); }
+  .main, .emptyMain { --first-chrome: 196px; }
 }
 @media (min-width: 1281px) {
-  .emptyMain { --stand-chrome: calc(205px + var(--key-notice, 0px)); }
+  .main, .emptyMain { --first-chrome: 205px; }
 }
 @media (min-width: 1281px) and (max-width: 1363px) {
   .publicCols > .standCol { --stand-chrome: 260px; }
@@ -183,9 +194,9 @@
   .head .introSk { display: none; }
   .head .limitsLine { order: 3; flex: 1 1 100%; padding-bottom: 10px; }
   .head .limitsSk { order: 3; flex: 1 1 100%; height: 46.4px; margin-bottom: 10px; }
-  /* a guest's and a member's public shelf has no limits line on a phone (just the title): its skeleton keeps only a stub of it, so the first plank
-     stands within 24 px of where it will (shift-check shelf:skeleton). The maker's skeleton keeps the full two lines above. */
-  :global(html[data-view="guest"]) .limitsSk, :global(html[data-view="member"]) .limitsSk { height: 20px; }
+  /* a member's line is one, the limits of a PDF are two */
+  :global(html[data-view="member"]) .limitsSk { height: 23.2px; }
+  :global(html[data-view-shelf="first"]) .skFirst { height: 300px; }
   .head .addButton { min-height: 44px; padding: 0 14px; font-size: 16px; box-shadow: 3px 3px 0 var(--app-shadow); }
   .head .addRoom { width: 144.2px; }
   :global(html[data-view="maker"]) .addRoom { min-height: 44px; }

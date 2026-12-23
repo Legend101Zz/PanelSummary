@@ -21,15 +21,16 @@ export type PlateShows = "always" | "wide" | "saved";
  * reaches the shelf's own stop first. What stands on it is one slot between the light and the lamp: when it changes (the
  * skeleton, the books, the bare shelf), React keeps the lamp, so it stays the same element and keeps focus.
  * On a tall wall the shelves stand in the middle: the part above them, where the lamp's cord hangs (data-cord), is half of what
- * a one-row shelf leaves free in the window. It is worked out from the window, not from what is on the shelf, so the first row
- * does not move when the books arrive, and further rows grow below it (stand.module.css). The field below starts at the shelves
+ * its shelves with one row each leave free in the window. It is worked out from the window, not from what is on the shelves, so the
+ * first row does not move when the books arrive, and further rows grow below it (stand.module.css). `loading`: how many shelves
+ * are coming is what this browser saw last. The field below starts at the shelves
  * and holds them, the light and the lamp. With no free wall, and on a page that does not say what it holds around the stand,
  * the shelves start at the top.
  */
-export function StandFrame({ children, className, plate = "always" }: { children: ReactNode; className?: string; plate?: PlateShows }) {
+export function StandFrame({ children, className, plate = "always", loading = false }: { children: ReactNode; className?: string; plate?: PlateShows; loading?: boolean }) {
   return (
     <div className={cx(styles.stand, className)} data-stand="" data-plate={plate}>
-      <div aria-hidden="true" className={styles.hang} data-cord="">
+      <div aria-hidden="true" className={cx(styles.hang, loading && styles.skHang)} data-cord="">
         <svg focusable="false" viewBox="0 0 60 1" preserveAspectRatio="none">
           <path d="M30 0 V1" />
         </svg>

@@ -77,7 +77,7 @@ describe("the remembered view sizes empty space and shows nothing", () => {
 // A rule that sizes by the remembered view may only ever reach a box with nothing in it.
 // ---------------------------------------------------------------------------------------------
 
-/** The local classes that a `:global(html[data-view=...]) .name` rule in any stylesheet targets. */
+/** The local classes that a `:global(html[data-view...=...]) .name` rule in any stylesheet targets. */
 function targetedClasses(): string[] {
   const found = new Set<string>();
   const walk = (dir: string) => {
@@ -87,7 +87,7 @@ function targetedClasses(): string[] {
         if (name !== "node_modules" && name !== ".next") walk(p);
       } else if (name.endsWith(".css")) {
         const css = readFileSync(p, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-        for (const m of css.matchAll(/data-view="[a-z]+"\]\)\s+\.([A-Za-z0-9]+)/gi)) found.add(m[1]);
+        for (const m of css.matchAll(/data-view(?:-shelf|-book)?="[a-z]+"\]\)\s+\.([A-Za-z0-9]+)/gi)) found.add(m[1]);
       }
     }
   };

@@ -28,6 +28,7 @@ import {
 } from "@/lib/api";
 import { createInOrder, useComeBack, useMedia, useNow, usePoll } from "@/lib/hooks";
 import { continuePage, readPosition } from "@/lib/position";
+import { rememberLast } from "@/lib/view";
 import { readReviewPlan } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
 import { isSiteOwner, useMe, useSignedIn } from "@/lib/me";
@@ -191,6 +192,11 @@ export default function BookPage() {
       setLoadError((before) => afterFailedLoad(before, e));
     }
   }, [bookId]);
+  // a book that this person can draw more of has a taller page: the next loading view is sized by the last one
+  const readerOnly = book ? bookView(book) !== "maker" : null;
+  useEffect(() => {
+    if (readerOnly !== null) rememberLast("book", readerOnly ? "other" : null);
+  }, [readerOnly]);
   const gone = loadError?.kind === "notfound";
   // A 404 to anything about the book may mean that the book went (removed in another tab): the book itself is asked.
   const askIfGone = useCallback(

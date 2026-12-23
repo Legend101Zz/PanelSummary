@@ -335,7 +335,6 @@ describe("the empty shelf's height above the stand: no width between two ranges"
     }
     return value;
   };
-  const chrome = (px: number) => `calc(${px}px + var(--key-notice, 0px))`;
 
   it.each([
     [821, 248, "388px"],
@@ -348,8 +347,11 @@ describe("the empty shelf's height above the stand: no width between two ranges"
     [1280.5, 196, "362px"],
     [1281, 205, "362px"],
   ])("at %s px", (width, px, row) => {
-    expect(at("--stand-chrome", width)).toBe(chrome(px));
-    expect(at("--row-tall", width)).toBe(row);
+    expect(at("--first-chrome", width)).toBe(`${px}px`);
+    expect(at("--first-tall", width)).toBe(row);
+    // the page itself counts the notice that there is no key as well
+    expect(at("--stand-chrome", width)).toBe("calc(var(--first-chrome) + var(--key-notice, 0px))");
+    expect(at("--row-tall", width)).toBe("var(--first-tall)");
   });
 });
 
