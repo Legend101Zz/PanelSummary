@@ -503,10 +503,10 @@ export function whatHappensNext(member: boolean, usedUp: boolean): { bold: strin
 
 /** Before a member chooses a PDF: what is sent and when, and what is kept. The Privacy page says the same at length; both must stay true. */
 export const UPLOAD_TOLD = {
-  sent: "Nothing goes to anyone else until you press Generate. Then the text of your PDF and pictures of its drawn pages go to MiniMax, an AI service.",
+  sent: "Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.",
   kept: "If you remove a book after MiniMax has made reading notes from it, we keep it without your account on it. Nobody can open it on the site.",
 } as const;
-/** In place of the lede of /upload, for a member with no free page left. `limit` is the server's number. */
+/** For a member with no free page left, in place of the promise to draw a PDF: the lede of /upload, the title of the zone on /welcome. `limit` is the server's number. */
 export const usedUpLine = (limit: number): string => `You used your ${plural(limit, "free page")}, so a new book can't be drawn.`;
 
 /** Settings, "Model and key": whose key draws. `own` only while people can add a key of their own. */

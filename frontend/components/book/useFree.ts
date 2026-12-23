@@ -2,27 +2,37 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getMe, type FreeState } from "@/lib/api";
+import { usePoll } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
+import { FREE_ASK_MS } from "./freeLogic";
 
 /**
  * The numbers of a member's free pages on the book page. The app asks who is signed in once, when it opens; a run uses pages up after that. So
  * this page asks again when it was opened from another page of the app, when a run on it ends, and when `ask` is called (a refused press, a reason
  * that ended). Until an answer is here the numbers are not known (null) and no sentence has one: an old number is never shown. A question that
- * fails leaves them unknown and says nothing about being offline. Nobody but a member who may draw this book asks: `member` is false for the
+ * fails leaves them unknown, says nothing about being offline, and is asked again until it is answered. Nobody but a member who may draw this book asks: `member` is false for the
  * site owner, and for the reader of a book of somebody else.
  */
 export function useFree(member: boolean, active: boolean): { state: FreeState | null; ask: () => void } {
   const me = useMe();
   // undefined: the app's own answer counts (it came after this page opened)
   const [asked, setAsked] = useState<FreeState | null | undefined>(() => (me.status === "ready" ? null : undefined));
+  const [failed, setFailed] = useState(false);
   const count = useRef(0);
   const ask = useCallback(() => {
     const mine = ++count.current;
-    getMe().then(
-      (a) => mine === count.current && setAsked(a.free ?? null),
-      () => undefined,
+    return getMe().then(
+      (a) => {
+        if (mine !== count.current) return;
+        setAsked(a.free ?? null);
+        setFailed(false);
+      },
+      () => {
+        if (mine === count.current) setFailed(true);
+      },
     );
   }, []);
+  usePoll(ask, FREE_ASK_MS, member && failed);
   const opened = useRef(false);
   useEffect(() => {
     if (!member || opened.current) return;

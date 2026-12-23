@@ -45,6 +45,7 @@
 .tileOver { width: 110px; height: 130px; background: var(--app-card); box-shadow: 6px 6px 0 var(--app-shadow); transform: translateY(-10px) rotate(6deg); }
 
 .title { margin: 0; font-family: var(--app-font-display); font-weight: 400; font-size: 40px; line-height: 1.1; letter-spacing: 0.005em; overflow-wrap: anywhere; }
+.sentence { margin: 0; max-width: 24em; font-size: 20px; font-weight: 700; line-height: 1.35; text-wrap: balance; }
 .sub { margin: 0; font-size: 18px; line-height: 1.4; color: var(--app-ink2); }
 .narrow { display: none; }
 
@@ -115,6 +116,7 @@
   .tile { width: 76px; height: 76px; }
   .tileIcon { width: 38px; height: 38px; }
   .title { font-size: 28px; }
+  .sentence { font-size: 18px; }
   .sub { font-size: 16px; }
   .wide { display: none; }
   .narrow { display: inline; }

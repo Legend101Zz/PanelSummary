@@ -8,7 +8,7 @@ import { isMember, useCanMake, useMe } from "@/lib/me";
 import { useSignIn } from "@/components/account/SignInProvider";
 import { useFree } from "@/components/book/useFree";
 import { ArrowLeftIcon, BookIcon, Button, ChapterLabel, FileIcon, PagesIcon, PersonIcon, Skeleton, TextLink, UploadIcon } from "@/components/ui";
-import { ADD_BOOK_LEDE, LOADING, PRIVACY_LINK, SIGN_IN, UPLOAD_TOLD, VISITOR, shelfButton, usedUpLine, whatHappensNext, whatWorks, type LimitValues, type WorksIcon } from "@/lib/words";
+import { ADD_BOOK_LEDE, LOADING, NEW_MANGA_PUBLIC, PRIVACY_LINK, SIGN_IN, UPLOAD_TOLD, VISITOR, shelfButton, usedUpLine, whatHappensNext, whatWorks, type LimitValues, type WorksIcon } from "@/lib/words";
 import { MakeSoon } from "./MakeSoon";
 import { OfflineGate } from "./OfflineGate";
 import { UploadPanel, lostUpload } from "./UploadPanel";
@@ -20,7 +20,7 @@ import styles from "./add.module.css";
 const WORKS_ICON: Record<WorksIcon, typeof FileIcon> = { file: FileIcon, book: BookIcon, upload: UploadIcon, pages: PagesIcon };
 
 /**
- * /upload. Only the person who can make manga gets the upload screen (makeView): a guest where anyone may sign in gets the
+ * /upload. Only the person who can make manga gets the upload screen (makeView): a guest who may make manga once signed in gets the
  * sign-in dialog over one line, anyone else gets "Making new manga is closed right now." (or that it opens soon). While we are still asking who this is, a hidden skeleton.
  * If the server did not answer, the page title, the offline band and a way to ask again (no making control: we do not know who this is).
  */
@@ -97,12 +97,14 @@ function AddBook() {
   const limits = status?.limits;
   const flow = useUploadFlow(limits?.max_pdf_size_mb);
   const offline = status === null || (flow.phase.kind === "error" && flow.phase.offline);
-  const member = isMember(useMe());
+  const me = useMe();
+  const member = isMember(me);
   const { state: free } = useFree(member, false);
   return (
     <AddBookView
       member={member}
       free={free}
+      startsPublic={me.user?.default_visibility !== "private"}
       flow={flow}
       limits={limits}
       offline={offline}
@@ -123,10 +125,12 @@ export interface AddBookViewProps {
   member?: boolean;
   /** Their free pages as the server says now; null while that is not known: then nothing is said about them. */
   free?: FreeState | null;
+  /** A new manga of theirs is public from the start (Settings, Privacy): only then they read that it is. */
+  startsPublic?: boolean;
 }
 
 /** The screen for a given flow. The zone changes with the phase of the upload; the two panels beside it stay. */
-export function AddBookView({ flow, limits, offline, onRetry, member = false, free = null }: AddBookViewProps) {
+export function AddBookView({ flow, limits, offline, onRetry, member = false, free = null, startsPublic = true }: AddBookViewProps) {
   const kind = flow.phase.kind;
   // a file goes up or is read (the frames of these states have no "What works" on a phone); a book already on the shelf is a result
   const busy = kind === "uploading" || kind === "reading" || (flow.phase.kind === "done" && !flow.phase.already);
@@ -153,6 +157,7 @@ export function AddBookView({ flow, limits, offline, onRetry, member = false, fr
           {member ? (
             <div className={styles.told}>
               <p>{UPLOAD_TOLD.sent}</p>
+              {startsPublic ? <p>{NEW_MANGA_PUBLIC}</p> : null}
               <p>{UPLOAD_TOLD.kept}</p>
               {/* on a line of its own: the link is as tall as a target must be, and inside the text it would push the lines apart */}
               <div>

@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { makingKnown, useMe } from "@/lib/me";
+import { isMember, makingKnown, useMe } from "@/lib/me";
 import { useSignIn } from "@/components/account/SignInProvider";
+import { useFree } from "@/components/book/useFree";
 import { Button, PageFrame, PersonIcon, Skeleton, TextLink, cx } from "@/components/ui";
 import { CoverSvg } from "@/components/CoverArt";
 import { SvgPage } from "@/components/SvgPage";
@@ -14,7 +15,7 @@ import { useServerStatus } from "@/components/shelf/useServerStatus";
 import { useUploadFlow, type UploadFlow } from "@/components/shelf/useUploadFlow";
 import { samplePdfPageUrl } from "@/lib/api";
 import { ANDERSEN_SAMPLE_ID } from "@/components/shelf/sampleFacts";
-import { type LimitValues, FALLBACK_LIMITS, FIDELITY_LABEL, GITHUB_URL, PRIVACY_LINK, SIGN_IN, UPLOAD_TOLD, VISITOR, makeLater, plural, sampleLandingSentence, voiceLabel } from "@/lib/words";
+import { type LimitValues, FALLBACK_LIMITS, FIDELITY_LABEL, GITHUB_URL, PRIVACY_LINK, SIGN_IN, UPLOAD_TOLD, VISITOR, makeLater, plural, sampleLandingSentence, usedUpLine, voiceLabel } from "@/lib/words";
 import styles from "./landing.module.css";
 
 /** A closed book (the frames use it on "Read a sample"; the upload arrow belongs to adding a file). Same 20 px grid and stroke as the shared icons. */
@@ -250,15 +251,16 @@ export function SampleButton({ sample }: { sample: Sample }) {
 }
 
 /**
- * The drop zone belongs to the person who can make manga (the same cases as /upload). A guest where anyone may sign in gets the
- * line and a sign-in button, anyone else the line that making is closed (or opens soon). While we do not know who this is, the place is an empty,
+ * The drop zone belongs to the person who can make manga (the same cases as /upload); with no free page left it does not promise to draw what is
+ * dropped. A guest who may make manga once signed in gets the line and a sign-in button, anyone else the line that making is closed (or opens soon). While we do not know who this is, the place is an empty,
  * hidden room with no control.
  */
 export function MakeArea({ flow, limits }: { flow: UploadFlow; limits?: LimitValues }) {
   const me = useMe();
   const view = makeView(me);
   const signIn = useSignIn();
-  if (view === "maker") return <UploadPanel flow={flow} limits={limits} />;
+  const { state: free } = useFree(view === "maker" && isMember(me), false);
+  if (view === "maker") return <UploadPanel flow={flow} limits={limits} sentence={free?.left === 0 ? usedUpLine(free.limit) : undefined} />;
   if (view === "sign-in") {
     return (
       <div className={styles.makeLine}>
@@ -269,7 +271,8 @@ export function MakeArea({ flow, limits }: { flow: UploadFlow; limits?: LimitVal
       </div>
     );
   }
-  if (view === "soon") return <p className={styles.body}>{makeLater(makingKnown(me)).title}</p>;
+  // a guest's line has the height of their sign-in block: that is the room this place held while we asked, and the page under it stays where it is
+  if (view === "soon") return <p className={cx(styles.body, !me.user && styles.guestLine)}>{makeLater(makingKnown(me)).title}</p>;
   // while the answer is on its way the place is one box with nothing in it (no control, no word, hidden from a screen reader). The
   // stylesheet sizes it for the view this browser last saw: the guest's sign-in block, the member's line, or the maker's panel room
   // (shown inside). That is space only: what is drawn here still waits for the answer. When the server did not answer, no panel is

@@ -25,6 +25,7 @@ import {
 } from "@/components/ui";
 import { KeepPrivate } from "@/components/book/KeepPrivate";
 import { resumeEdition } from "@/lib/api";
+import { useNow } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
 import { readPosition } from "@/lib/position";
 import {
@@ -285,11 +286,17 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
     setSavedPage(editionId ? readPosition(editionId) : null);
   }, [editionId]);
 
-  const line = volumeLine(book);
+  // the line of a stopped volume can name a time of day ("They come back today at 5:30 am")
+  const line = volumeLine(book, useNow(30_000, state === "stopped"));
   const actions = actionsFor(book, savedPage);
   // Keep private is for the book's owner, on a finished volume only
   const keepPrivate = state === "finished" && bookView(book) !== "visitor";
   const author = authorLine(book.author ?? "");
+
+  // what a press said is about the volume that rests: once the shelf shows it drawing, "could not confirm" is over (also when the shelf knew first)
+  useClientLayoutEffect(() => {
+    if (state !== "stopped") setError(null);
+  }, [state, error]);
 
   const putBack = useCallback(() => {
     if (closingRef.current) return;

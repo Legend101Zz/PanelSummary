@@ -18,13 +18,16 @@ export function shelfView(me: Pick<MeState, "status" | "user" | "canMake">, book
   return books.length === 0 ? "member-empty" : "member";
 }
 
-/** The screen at `/upload`: the maker's, the sign-in dialog for a guest where anyone may sign in, or "opens soon". */
+/**
+ * The screen at `/upload`: the maker's, the sign-in dialog for a guest, or "soon": making is closed, or opens soon. A guest is asked to sign in only
+ * where that would let them make manga: anyone may sign in, and the server says that making is open to them.
+ */
 export type MakeView = "loading" | "maker" | "sign-in" | "soon";
 
-export function makeView(me: Pick<MeState, "status" | "user" | "canMake" | "signup">): MakeView {
+export function makeView(me: Pick<MeState, "status" | "user" | "canMake" | "signup" | "making">): MakeView {
   if (unknown(me)) return "loading";
   if (me.canMake) return "maker";
-  if (!me.user && me.signup === "open") return "sign-in";
+  if (!me.user && me.signup === "open" && me.making === "open") return "sign-in";
   return "soon";
 }
 
