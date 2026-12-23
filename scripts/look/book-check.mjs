@@ -107,7 +107,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-import { fixtureBooks, signInAs } from "./session.mjs";
+import { fixtureBooks, ownerHeaders, signInAs } from "./session.mjs";
 import { errorBlock, seedFixture, launchChrome, untilClosed } from "./kit.mjs";
 import { seedTargetProblem } from "./lib.mjs";
 
@@ -1338,7 +1338,10 @@ if (guard) {
   await assertFixture();
   // the book's newest edition in this state (none before a run: Generate manga's endpoint needs none)
   seed(guard);
-  const editions = await (await fetch(`${API}/books/${bookId}/editions`)).json().catch(() => []);
+  // the seed held this process up for seconds, and the API closed the connection meanwhile: Node must hear of that before it asks again
+  await new Promise((heard) => setTimeout(heard, 100));
+  // as the site owner: nobody else sees a book before its first page is drawn
+  const editions = await (await fetch(`${API}/books/${bookId}/editions`, { headers: ownerHeaders() })).json().catch(() => []);
   const editionId = Array.isArray(editions) && editions.length ? editions[0].id : null;
   if (continueMode) {
     // the fixture cannot reach "Continue with the next section" (its edition has no part after it): the parts GET says there is one

@@ -486,7 +486,7 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
         const dialog = s.page.getByRole("dialog", { name: "Delete your account?" });
         await dialog.getByRole("textbox").fill("sample");
         await dialog.getByRole("button", { name: "Delete my account" }).click();
-        await s.page.waitForURL((u) => u.pathname === "/", { timeout: 15000 });
+        await s.page.waitForURL((u) => u.pathname === "/shelf", { timeout: 15000 });
       });
       s.said((await s.page.locator("body").innerText()).includes("Your account was deleted."), "beside the word that the account was deleted");
       s.world.me = MEMBER;
@@ -606,7 +606,7 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       await dialog.getByRole("button", { name: "Delete my account" }).click();
       for (let i = 0; i < 60 && !then; i++) await s.page.waitForTimeout(100);
       s.said(then?.length === 0, `the key was gone before our server was asked to delete the account (${then?.length ?? "not asked"})`);
-      await s.page.waitForTimeout(500);
+      await s.page.getByText("Your account was deleted.").waitFor({ timeout: 20000 }); // the page loads again on the shelf: what follows reads the new one
       return { requests: 1, picture: false };
     },
     tabs: async (s) => {
@@ -635,8 +635,8 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
       await s.press("Test key");
       await s.says(W.testing, "status");
       const field = await s.field.elementHandle();
-      await s.page.locator('a[href="/"]:visible').first().click();
-      await s.page.waitForURL((u) => u.pathname === "/", { timeout: 20000 });
+      await s.page.locator('a[href="/shelf"]:visible').first().click();
+      await s.page.waitForURL((u) => u.pathname === "/shelf", { timeout: 20000 });
       await s.page.waitForFunction(() => !document.querySelector("#model"), null, { timeout: 10000 });
       s.world.answer(HELLO);
       await s.page.waitForTimeout(700);
