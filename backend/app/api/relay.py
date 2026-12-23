@@ -20,7 +20,7 @@ import logging
 from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse, StreamingResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import relay
 from app.body_limit import BodyLimitMiddleware
@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 ROUTE = "/internal/relay/v1/messages"
+NOT_THERE = JSONResponse({"detail": "Not Found"}, status_code=404)  # as for an address without a route
 
 
 # --- the tab ---
@@ -132,19 +133,18 @@ class RelayDoor:
             return
         ticket = await _good_ticket(Request(scope))
         if ticket is None:
-            await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
+            await NOT_THERE(scope, receive, send)
             return
         await BodyLimitMiddleware(functools.partial(_answer, ticket), most=relay.MAX_BODY)(scope, receive, send)
 
 
 async def _good_ticket(request: Request) -> Ticket | None:
-    """The ticket of this call, when its person has a run at work and it is for that run: a ticket ends with its run."""
+    """The ticket of this call, when it is good and its run is at work."""
     # The path of the scope and not of `request.url`, which is made with the Host header: a stranger can write anything there.
     if request.method != "POST" or request.scope["path"] != ROUTE or get_settings().own_key == "off":
         return None
     ticket = relay.read_ticket(request.headers.get("x-api-key", ""), utcnow())
-    run = await relay.run_of(ticket.user_id) if ticket else None
-    return ticket if run and run["edition_id"] == ticket.edition_id else None
+    return ticket if ticket and await relay.is_at_work(ticket) else None
 
 
 async def _answer(ticket: Ticket, scope: Scope, receive: Receive, send: Send) -> None:
@@ -155,7 +155,21 @@ async def _answer(ticket: Ticket, scope: Scope, receive: Receive, send: Send) ->
     except UnicodeDecodeError:
         await JSONResponse({"detail": "That is no text."}, status_code=400)(scope, receive, send)
         return
+    held: list[Message] = []
+
+    async def send_late(message: Message) -> None:
+        """The status waits for the first piece. When the run ended while the call waited for a tab there is none, and the worker
+        gets the answer that the door gives after the end of a run."""
+        if message["type"] == "http.response.start":
+            held.append(message)
+        elif held and not message.get("more_body"):
+            await NOT_THERE(scope, receive, send)
+        else:
+            if held:
+                await send(held.pop())
+            await send(message)
+
     # Closed here whatever happens: when the worker goes away in the middle, that is what tells the tab. (The list lets go of the
     # body, so that the call alone holds it, and only until it is sent.)
     async with contextlib.aclosing(tabs.call(ticket, body.pop())) as answer:
-        await StreamingResponse(answer, media_type="text/event-stream")(scope, receive, send)
+        await StreamingResponse(answer, media_type="text/event-stream")(scope, receive, send_late)

@@ -681,6 +681,7 @@ def test_a_tab_is_asked_for_the_pair_of_the_ticket():
 
 def test_the_time_for_a_new_tab_begins_when_the_last_one_is_lost(monkeypatch):
     _times(monkeypatch, RELAY_ACK_SECONDS="5", RELAY_TAB_WAIT_SECONDS="1")
+    _looks(monkeypatch, OURS)
 
     async def scenario():
         tabs = Tabs()
@@ -693,6 +694,133 @@ def test_the_time_for_a_new_tab_begins_when_the_last_one_is_lost(monkeypatch):
         id_ = json.loads(await asyncio.wait_for(second.outbox.get(), 5))["id"]
         _heard(second, "fail", id_, status=401, type="key_missing")
         assert _error_in(await call) == (401, "key_missing")
+
+    _run(scenario())
+
+
+OURS, ANOTHER = {"edition_id": EDITION, "book_id": "b" * 24}, {"edition_id": "e" * 24, "book_id": "b" * 24}
+
+
+def _looks(monkeypatch, run: Optional[dict]) -> list[str]:
+    """What the database says about everybody's run. The list has whom it was asked about."""
+    asked: list[str] = []
+
+    async def run_of(user_id: str) -> Optional[dict]:
+        asked.append(user_id)
+        return run
+
+    monkeypatch.setattr(relay, "run_of", run_of)
+    return asked
+
+
+def _nothing_is_left(tabs: Tabs, *opened: Tab) -> None:
+    assert tabs._bodies() == 0 and all(tab.calls == {} and tab.on_the_way == {} for tab in opened)
+
+
+@pytest.mark.parametrize("run", [OURS, None, ANOTHER], ids=["at work", "stopped", "another edition"])
+def test_a_call_that_waited_for_a_tab_gets_one_only_if_its_run_is_still_there(monkeypatch, run):
+    _times(monkeypatch, RELAY_ACK_SECONDS="5", RELAY_TAB_WAIT_SECONDS="5")
+
+    async def scenario():
+        asked = _looks(monkeypatch, run)
+        tabs = Tabs()
+        call = asyncio.create_task(_called(tabs))
+        await asyncio.sleep(0.3)
+        assert not call.done() and asked == []
+        tab = _open(tabs)
+        if run is OURS:
+            _heard(tab, "fail", json.loads(await asyncio.wait_for(tab.outbox.get(), 5))["id"], status=401, type="key_missing")
+            assert _error_in(await call) == (401, "key_missing")
+        else:
+            assert await asyncio.wait_for(call, 5) == ""  # the door makes a 404 of it
+        assert asked == [USER] and tab.outbox.empty()
+        _nothing_is_left(tabs, tab)
+
+    _run(scenario())
+
+
+def test_a_call_that_finds_its_tab_at_once_costs_no_second_look(monkeypatch):
+    async def scenario():
+        asked = _looks(monkeypatch, None)
+        tabs = Tabs()
+        whole = [{"t": "data", "b": b} for b in (START, STOP)] + [{"t": "end"}]
+        assert await _relayed(tabs, _open(tabs), whole) == START + STOP and asked == []
+
+    _run(scenario())
+
+
+@pytest.mark.parametrize("run", [OURS, None], ids=["at work", "stopped"])
+@pytest.mark.parametrize("first", ["silent", "lost"])
+def test_the_next_tab_gets_a_call_only_if_its_run_is_still_there(monkeypatch, first, run):
+    _times(monkeypatch, RELAY_ACK_SECONDS="0.3", RELAY_TAB_WAIT_SECONDS="5")
+
+    async def scenario():
+        asked = _looks(monkeypatch, run)
+        tabs = Tabs()
+        other, newest = _open(tabs), _open(tabs)
+        call = asyncio.create_task(_called(tabs))
+        assert json.loads(await newest.outbox.get())["t"] == "call"
+        if first == "lost":
+            tabs.remove(newest)
+        if run:
+            _heard(other, "fail", json.loads(await asyncio.wait_for(other.outbox.get(), 5))["id"], status=401, type="key_missing")
+        answer = await asyncio.wait_for(call, 5)
+        assert _error_in(answer) == (401, "key_missing") if run else answer == ""
+        assert asked == [USER] and other.outbox.empty()
+        _nothing_is_left(tabs, other, newest)
+
+    _run(scenario())
+
+
+def test_a_tab_that_goes_while_the_database_is_asked_gets_no_call(monkeypatch):
+    _times(monkeypatch, RELAY_ACK_SECONDS="5", RELAY_TAB_WAIT_SECONDS="5")
+
+    async def scenario():
+        asked: list[str] = []
+
+        async def run_of(user_id: str) -> dict:
+            asked.append(user_id)
+            if len(asked) == 1:
+                tabs.remove(first)
+            await asyncio.sleep(0)
+            return OURS
+
+        monkeypatch.setattr(relay, "run_of", run_of)
+        tabs = Tabs()
+        call = asyncio.create_task(_called(tabs))
+        await asyncio.sleep(0.2)
+        first = _open(tabs)
+        await asyncio.sleep(0.5)
+        assert len(asked) == 1 and first.outbox.empty()
+        second = _open(tabs)
+        _heard(second, "fail", json.loads(await asyncio.wait_for(second.outbox.get(), 5))["id"], status=401, type="key_missing")
+        assert _error_in(await call) == (401, "key_missing") and len(asked) == 2  # it has waited again
+
+    _run(scenario())
+
+
+@pytest.mark.parametrize("run", [OURS, None], ids=["at work", "stopped"])
+def test_a_tab_that_is_slow_to_take_a_call_gets_the_body_only_if_the_run_is_still_there(monkeypatch, run):
+    monkeypatch.setattr(relay, "SLOW_ACK", 0.2, raising=False)
+
+    async def scenario():
+        asked = _looks(monkeypatch, run)
+        tabs = Tabs()
+        tab = _open(tabs)
+        call = asyncio.create_task(_called(tabs))
+        id_ = json.loads(await tab.outbox.get())["id"]
+        await asyncio.sleep(0.4)
+        _heard(tab, "ack", id_)
+        then = await asyncio.wait_for(tab.outbox.get(), 5)
+        if run:
+            assert json.loads(then.take_body()) == {"t": "body", "id": id_, "body": "{}"}
+            _heard(tab, "fail", id_, status=401, type="key_missing")
+            assert _error_in(await call) == (401, "key_missing")
+        else:
+            assert isinstance(then, str) and json.loads(then) == {"t": "abort", "id": id_}
+            assert await asyncio.wait_for(call, 5) == ""
+        assert asked == [USER]
+        _nothing_is_left(tabs, tab)
 
     _run(scenario())
 
@@ -1368,6 +1496,46 @@ def test_after_stop_no_call_begins_and_the_one_at_work_ends(serve):
             theirs = asyncio.create_task(ask(api, other.ticket()))  # nobody else is stopped
             await another.answer((await another.take())[0])
             assert (await theirs).status_code == 200
+
+    play(api, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("meanwhile", ["nothing", "Stop", "another edition"])
+def test_a_call_that_was_waiting_when_stop_came_reaches_no_tab(serve, meanwhile):
+    from app.starts import stop_jobs
+
+    api = serve(**FAST | {"RELAY_TAB_WAIT_SECONDS": "20"})
+
+    async def scenario():
+        person = await a_person()
+        nowhere = _same(await ask(api, None))
+        old = person.ticket()
+        calls = [asyncio.create_task(ask(api, old, "waiting")) for _ in range(3)]
+        await asyncio.sleep(1)
+        assert _same(await ask(api, None)) == nowhere and not any(call.done() for call in calls)  # they are past the door
+        if meanwhile != "nothing":
+            assert await stop_jobs(SimpleNamespace(id=person.edition)) is True
+        if meanwhile == "another edition":
+            await person.stop_run()  # as the runner ends it
+            await person.run(edition=str(ObjectId()))
+        async with tab_of(api, person) as tab:
+            if meanwhile == "nothing":
+                for _ in calls:
+                    id_, body = await tab.take()
+                    assert body == "waiting"
+                    await tab.answer(id_)
+                assert {(a.status_code, _without_comments(a.text)) for a in await asyncio.gather(*calls)} == {(200, START + STOP)}
+                return
+            assert [_same(answer) for answer in await asyncio.wait_for(asyncio.gather(*calls), 10)] == [nowhere] * 3
+            if meanwhile == "another edition":  # and its own calls find all six places free
+                new = [asyncio.create_task(ask(api, person.ticket(), "new")) for _ in range(6)]
+                taken = [await tab.take() for _ in new]
+                assert {body for _, body in taken} == {"new"}
+                for id_, _ in taken:
+                    await tab.answer(id_)
+                assert {answer.status_code for answer in await asyncio.gather(*new)} == {200}
+            assert tab.got["call"].empty() and tab.got["body"].empty()
 
     play(api, scenario)
 
