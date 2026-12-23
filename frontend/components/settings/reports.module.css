@@ -42,7 +42,7 @@
 .notes > li { padding-left: 12px; border-left: 4px solid var(--app-ink2); overflow: clip; overflow-wrap: anywhere; unicode-bidi: isolate; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; }
 /* with a phone's largest text the words go onto a second line, not out of the card */
-.actions > button { max-width: 100%; white-space: normal; }
+.actions > button { max-width: 100%; padding-block: 4px; white-space: normal; }
 .problem { font-weight: 700; color: var(--app-ink); }
 
 /* The dialog that asks before a manga is hidden; its title is Modal.module.css. */
