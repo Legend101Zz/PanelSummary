@@ -37,14 +37,17 @@ function cleanEnvironment() {
   return env;
 }
 
-/** Starts one process in a group of its own, in an empty folder (so no .env file is near), with its output in a log. */
-export function start(name, command, args, env = {}) {
+/**
+ * Starts one process in a group of its own, in an empty folder (so no .env file is near), with its output in a log. With
+ * `talks` it has no log: this process writes to its input and reads its output.
+ */
+export function start(name, command, args, env = {}, { talks = false } = {}) {
   if (over && name !== lastTask?.name) throw new Error("the run is over");
-  const log = openSync(inFolder("logs", `${name}.log`), "a");
+  const log = talks ? undefined : openSync(inFolder("logs", `${name}.log`), "a");
   const all = { ...cleanEnvironment(), ...env };
   if (SERVERS.includes(name)) writeFileSync(inFolder(`environment-${name}.json`), JSON.stringify({ command: [command, ...args], environment: all }, null, 1));
-  const child = spawn(command, args, { cwd: inFolder("cwd"), env: all, detached: true, stdio: ["ignore", log, log] });
-  closeSync(log);
+  const child = spawn(command, args, { cwd: inFolder("cwd"), env: all, detached: true, stdio: talks ? ["pipe", "pipe", "inherit"] : ["ignore", log, log] });
+  if (!talks) closeSync(log);
   const entry = { name, child, stopping: false };
   entry.ended = new Promise((done) => {
     child.once("error", (error) => done(`could not start: ${error.message}`));
@@ -61,7 +64,10 @@ export function start(name, command, args, env = {}) {
   return entry;
 }
 
-const lastLines = (name) => readFileSync(inFolder("logs", `${name}.log`), "utf8").trim().split("\n").slice(-15).join("\n");
+const lastLines = (name) => {
+  const log = inFolder("logs", `${name}.log`);
+  return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").slice(-15).join("\n") : "(it has no log)";
+};
 
 /** A tool that has to end well by itself. Answers its output. */
 export async function runTool(name, command, args, env) {

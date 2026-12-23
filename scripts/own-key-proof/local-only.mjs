@@ -3,7 +3,7 @@
  *
  * 1. The program does not leave this machine through Node's own network: a connection, a name lookup or a datagram to
  *    anywhere else throws. With PROOF_MAY_REACH ("8123,8124") only these ports of this machine are open, so no log and no
- *    copy can go to another local program. What a thread or another process does is not held back, only noted (3).
+ *    copy can go to another local program. What another process does is not held back, only noted (3).
  * 2. With PROOF_PROVIDER, a request to MiniMax goes to that address instead, as it is. The worker has no setting for the
  *    provider's address, and must not get one: it could send the site's key to a wrong place.
  *    In the same way the file in which the agent library stores a login goes into the run's folder, where it is searched.
@@ -12,6 +12,9 @@
  *    connection, what Node's permission system refuses, a thread, another process, native code. report.mjs says
  *    which notes are known; any other fails the run. Every path that the program gives to node:fs goes into a second file
  *    (names-*.txt), so a name is searched too when its file is gone.
+ *
+ * A thread of the program loads this file too. It gets files of its own for its notes and names, and of the ports only those
+ * in PROOF_THREADS_MAY_REACH. It does not get PROOF_PROVIDER: a thread that asks the provider is refused.
  */
 import childProcess from "node:child_process";
 import dgram from "node:dgram";
@@ -25,7 +28,7 @@ import v8 from "node:v8";
 import workerThreads from "node:worker_threads";
 
 const { appendFileSync } = fs; // as it is now, for the guard's own files
-const { PROOF_FOLDER, PROOF_MAY_REACH, PROOF_PROVIDER, PROOF_GUARD_LOG, PROOF_WORD } = process.env;
+const { PROOF_FOLDER, PROOF_MAY_REACH, PROOF_THREADS_MAY_REACH = "", PROOF_PROVIDER, PROOF_GUARD_LOG, PROOF_WORD } = process.env;
 const PROVIDER = "https://api.minimax.io";
 const LOCAL = new Set(["127.0.0.1", "localhost", "::1"]);
 const ports = PROOF_MAY_REACH?.split(",").map(Number);
@@ -40,9 +43,9 @@ function caller() {
 }
 
 let tested; // while the guard tests itself: the notes of the test
-function note(kind, what) {
+function note(kind, what, more) {
   if (tested) tested.push(kind);
-  else if (PROOF_GUARD_LOG) appendFileSync(PROOF_GUARD_LOG, `${JSON.stringify({ note: `${kind}: ${what}`, from: caller() })}\n`);
+  else if (PROOF_GUARD_LOG) appendFileSync(PROOF_GUARD_LOG, `${JSON.stringify({ note: `${kind}: ${what}`, from: caller(), ...more })}\n`);
 }
 function refuse(what) {
   note("refused", what);
@@ -105,10 +108,16 @@ function noteThreadsAndProcesses() {
       return original.call(this, command, args, ...rest);
     };
   }
+  const { SHARE_ENV } = workerThreads;
+  let threads = 0;
   workerThreads.Worker = class Worker extends workerThreads.Worker {
     constructor(program, options) {
-      note("thread", program);
-      super(program, options);
+      const log = PROOF_GUARD_LOG.replace(/\.json$/, `-thread-${(threads += 1)}.json`);
+      note("thread", program, { guard: path.basename(log) });
+      const given = !options?.env || options.env === SHARE_ENV ? process.env : options.env;
+      const env = { ...given, PROOF_FOLDER, PROOF_WORD, PROOF_GUARD_LOG: log, PROOF_MAY_REACH: PROOF_THREADS_MAY_REACH };
+      delete env.PROOF_PROVIDER;
+      super(program, { ...options, env });
     }
   };
   const { register } = module; // its hooks run in a thread

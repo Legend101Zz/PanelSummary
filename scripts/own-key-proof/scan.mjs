@@ -114,6 +114,12 @@ function numbers(data, patterns) {
   return hits;
 }
 
+/** Every place that has 16 or more characters in a row of one of these texts: the signatures of the relay's tickets, 64 in hex. */
+export function searchSignatures(paths, signatures) {
+  const all = signatures.map((text) => ({ name: "its signature", bytes: Buffer.from(text), piece: 16 }));
+  return paths.flatMap((file) => pieces(readFileSync(file), all).map(({ form, at }) => ({ file, form, at })));
+}
+
 /** Every place where the key is. The pieces are looked for only in a file that does not have a whole form. */
 export function search(paths, key) {
   const all = written(checked(key));

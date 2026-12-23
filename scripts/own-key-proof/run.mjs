@@ -19,17 +19,18 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { startProvider } from "./fake-provider.mjs";
+import { once, refusal, startProvider } from "./fake-provider.mjs";
+import { drawOneManga, WAYS } from "./person.mjs";
 import { clearUp, freePorts, inFolder, interrupt, interrupted, openFolder, plantRuns, problems, runTool, setLastTask, start, stop, until } from "./processes.mjs";
-import { recordWire } from "./wire.mjs";
 import { look, NAMES, places, PLANTS, printHits, printTable, readGuards } from "./report.mjs";
+import { recordWire } from "./wire.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
 const REPLAY = path.join(ROOT, "scripts/fixtures/replays/happy-prince-two-tales");
 const BOOK = path.join(ROOT, "scripts/acceptance/books/happy-prince-two-tales.pdf");
 const PAGES = JSON.parse(readFileSync(path.join(REPLAY, "plan.json"), "utf8")).pages.length;
-const TIME_LIMIT_S = 240;
+const TIME_LIMIT_S = 540; // on a busy machine a run has taken 231 s
 const CAUGHT = "The planted key was found where it was put";
 
 const { values: options } = parseArgs({
@@ -48,6 +49,7 @@ const randomText = (bytes) => randomBytes(bytes).toString("base64url").replace(/
 const word = randomText(18); // the harmless word that must be found everywhere
 const siteKey = randomText(36);
 const userKey = randomText(36);
+const ownKey = options.mode === "own-key";
 const started = Date.now();
 
 // ---------------------------------------------------------------- the servers
@@ -96,7 +98,7 @@ function findProgram(name) {
 async function startServers(provider) {
   const [mongoPort, workerPort, apiPort] = await freePorts(3);
   await startDatabase(mongoPort);
-  const token = randomBytes(32).toString("hex");
+  const token = randomBytes(32).toString("hex"); // between our servers
   const servers = { worker: `http://127.0.0.1:${workerPort}`, api: `http://127.0.0.1:${apiPort}`, token, web: "http://localhost:9" };
 
   // As start.sh starts them. Added: the guards, the recorder, and that Node itself refuses the worker any file outside our folder.
@@ -107,17 +109,19 @@ async function startServers(provider) {
   start("worker", process.execPath, [...permission, ...loadedFirst, path.join(worker, "src/index.ts")], {
     ...guard("worker", [provider.port]),
     PROOF_PROVIDER: `http://127.0.0.1:${provider.port}`,
+    PROOF_THREADS_MAY_REACH: String(apiPort), // a goal on a person's own key runs in one, and asks only our API
     MINIMAX_API_KEY: siteKey,
     AGENT_WORKER_TOKEN: token,
     AGENT_WORKER_PORT: String(workerPort),
     AGENT_WORKER_HOST: "127.0.0.1",
     AGENT_MAX_CONCURRENCY: "4",
+    RELAY_URL: `${servers.api}/internal/relay`,
   });
   // The API and the runner do not talk to the worker itself, but to the recorder of the wire.
   wire = await recordWire({ to: workerPort, asked: inFolder("wire-asked.txt"), answered: inFolder("wire-answered.txt") });
   servers.wire = `http://127.0.0.1:${wire.port}`;
-  const backend = { AGENT_WORKER_URL: servers.wire, AGENT_WORKER_TOKEN: token, STORAGE_DIR: inFolder("storage"), CORS_ORIGINS: servers.web, MAKING: "owner" };
-  start("api", options.python, ["-m", "uvicorn", "recording_app:app", "--host", "127.0.0.1", "--port", String(apiPort)], {
+  const backend = { AGENT_WORKER_URL: servers.wire, AGENT_WORKER_TOKEN: token, STORAGE_DIR: inFolder("storage"), CORS_ORIGINS: servers.web, MAKING: "owner", OWN_KEY: ownKey ? "owner" : "off" };
+  start("api", options.python, ["-m", "app.serve", "recording_app:app", "--host", "127.0.0.1", "--port", String(apiPort)], {
     ...pythonEnvironment("api", [wire.port]),
     ...backend,
     WEB_ORIGIN: servers.web,
@@ -135,98 +139,53 @@ async function startServers(provider) {
   return servers;
 }
 
-// ---------------------------------------------------------------- one manga, as a person makes it
+// ---------------------------------------------------------------- what the worker keeps
 
-/** The word through every way a request can carry something: the recording must have each. */
-const WAYS = ["address", "header", "body", "refused-body", "socket-text", "socket-bytes", "socket-unread"];
+const count = (text, pattern) => [...text.matchAll(pattern)].length;
 
-async function sayTheWordOnSockets(servers) {
-  const address = `${servers.api.replace("http", "ws")}/own-key-proof`;
-  await new Promise((done, failed) => {
-    const socket = new WebSocket(`${address}/deaf-socket`); // it reads nothing, and closes after a moment
-    socket.onopen = () => socket.send(`${word}-socket-unread`);
-    socket.onclose = done;
-    socket.onerror = () => failed(new Error("the deaf test socket of the recorder did not open"));
+/** What the worker keeps of every run, read from the worker itself. Which runs there were is on the wire. */
+async function readOutcomes(servers) {
+  const worker = async (address, init, server = servers.worker) =>
+    (await fetch(`${server}/internal/v2/${address}`, { ...init, headers: { authorization: `Bearer ${servers.token}`, "content-type": "application/json" } })).json();
+  const runsInTheLog = () => count(readFileSync(inFolder("logs/worker.log"), "utf8"), /"method":"POST","url":"\/internal\/v2\/(relay-)?runs"/g);
+  let onTheWire;
+  await until("each run of the worker on the wire", 30, () => {
+    onTheWire = readFileSync(inFolder("wire-asked.txt"), "latin1");
+    return count(onTheWire, /^POST \/internal\/v2\/(relay-)?runs HTTP/gm) === runsInTheLog();
   });
-  await new Promise((done, failed) => {
-    const socket = new WebSocket(`${address}/socket`);
-    let answers = 0;
-    socket.onopen = () => {
-      socket.send(`${word}-socket-text`);
-      socket.send(Buffer.from(`${word}-socket-bytes`));
-    };
-    socket.onmessage = () => (answers += 1) === 2 && socket.close(1000);
-    socket.onclose = () => (answers === 2 ? done() : failed(new Error("the test socket of the recorder closed early")));
-    socket.onerror = () => failed(new Error("the test socket of the recorder did not open"));
-  });
-}
+  const asked = Object.keys((await worker("egress")).hosts);
+  const may = ownKey ? `${new URL(servers.api).host}/internal/relay/v1/messages` : "api.minimax.io/anthropic/v1/messages";
+  if (asked.join() !== may) problems.push(`the worker says that it asked: ${asked.join(", ") || "nobody"}`);
 
-async function drawOneManga(servers) {
-  const sessionFile = inFolder("session.json");
-  await runPython("session", ["-m", "app.dev_session", "owner", "--out", sessionFile], { DEV_SESSIONS: "1" });
-  const session = JSON.parse(readFileSync(sessionFile, "utf8"));
-  const send = (address, init = {}) =>
-    fetch(servers.api + address, { ...init, headers: { cookie: `${session.cookie}=${session.token}`, origin: servers.web, "x-proof": `${word}-header`, ...init.headers } });
-  const api = async (address, init) => {
-    const response = await send(address, init);
-    if (!response.ok) throw new Error(`${init?.method ?? "GET"} ${address}: ${response.status} ${(await response.text()).slice(0, 300)}`);
-    return response.json();
-  };
-
-  await sayTheWordOnSockets(servers);
-  const large = await send("/own-key-proof", { method: "POST", body: "x".repeat(100_000) + `${word}-refused-body` });
-  if (large.status !== 413) problems.push(`the API answered a too large body with ${large.status}, not 413: the recording of refused bodies is not tested`);
-
-  const form = new FormData(); // the word as a comment at the end of the PDF: so it is also in the stored file
-  form.append("file", new File([readFileSync(BOOK), `\n%${word}-body\n`], `${word}.pdf`, { type: "application/pdf" }));
-  const { book } = await api("/upload", { method: "POST", body: form });
-  await until("the reading of the PDF", 60, async () => {
-    const { status } = await api(`/books/${book.id}`);
-    if (status === "failed") throw new Error("the PDF could not be read");
-    return status === "parsed";
-  });
-  if (options.plant === "request") await send(`/books/${book.id}`, { headers: { authorization: `Bearer ${userKey}` } });
-  const { edition } = await api(`/books/${book.id}/editions`, { method: "POST" });
-  const manga = await until("the manga", 180, async () => {
-    const now = await api(`/editions/${edition.id}`);
-    return ["complete", "completed_with_failures", "failed", "cancelled"].includes(now.status) && now.job?.finished_at && now;
-  });
-  if (manga.status !== "complete" || manga.pages_accepted !== PAGES) {
-    const failed = manga.pages.filter((page) => page.status !== "accepted").map((page) => `page ${page.page_number}: ${page.error ?? page.status}`);
-    problems.push(`the manga is ${manga.status}, with ${manga.pages_accepted} of ${PAGES} pages. ${manga.error ?? ""} ${failed.join("; ")}`);
-  }
-  const receipts = await api(`/editions/${edition.id}/receipts`);
-  writeFileSync(inFolder("receipts.json"), JSON.stringify({ exported_for: word, ...receipts }, null, 1));
-  const outside = Object.keys(receipts.worker_egress ?? {});
-  if (outside.join() !== "api.minimax.io/anthropic/v1/messages") problems.push(`the worker says that it called: ${outside.join(", ") || "nobody"}`);
-  return { manga, receipts };
-}
-
-/** What the worker keeps of every run, read from the worker itself. */
-async function readOutcomes(servers, receipts) {
-  const worker = async (address, init, server = servers.worker) => (await fetch(`${server}/internal/v2/runs${address}`, { ...init, headers: { authorization: `Bearer ${servers.token}`, "content-type": "application/json" } })).json();
   // A run without a book: the worker refuses it before any call and keeps it like the others, with the word in its id.
   // It goes the runner's way, so the word is on the wire too.
-  await worker("", { method: "POST", body: JSON.stringify({ run_id: word, goal_type: "MANGA_PAGE", input: {} }) }, servers.wire);
-  if (options.plant === "log") await worker(`/${userKey}`); // its address goes into the log line of the request
-  const ids = [...receipts.calls.map((call) => call.run_id), word];
+  await worker("runs", { method: "POST", body: JSON.stringify({ run_id: word, goal_type: "MANGA_PAGE", input: {} }) }, servers.wire);
+  if (options.plant === "log") await worker(`runs/${userKey}`); // its address goes into the log line of the request
+  const ids = new Set(Array.from(onTheWire.matchAll(/"run_id": ?"([^"]+)"/g), (match) => match[1])).add(word);
   const outcomes = [];
-  for (const id of ids) outcomes.push(await worker(`/${id}`));
+  for (const id of ids) outcomes.push(await worker(`runs/${id}`));
   writeFileSync(inFolder("outcomes.json"), outcomes.map((outcome) => `${JSON.stringify(outcome)}\n`).join(""));
   if (outcomes.some((outcome) => !outcome.state)) problems.push("the worker no longer has the outcome of every run");
-  const runs = readFileSync(inFolder("logs/worker.log"), "utf8").split('"method":"POST","url":"/internal/v2/runs"').length - 1;
-  if (runs !== ids.length) problems.push(`the worker did ${runs} runs, but only ${ids.length} outcomes were read`);
 }
 
 // ---------------------------------------------------------------- the run
 
+/** The signature of each ticket for the relay that the runner gave to the worker. No other part of a ticket is a secret. */
+function ticketsOnTheWire() {
+  const found = readFileSync(inFolder("wire-asked.txt"), "latin1").matchAll(/"relay-v1\|[^"]*\|([0-9a-f]{64})"/g);
+  const signatures = [...new Set(Array.from(found, (match) => match[1]))];
+  if (signatures.length === 0) problems.push("no ticket was seen on the wire");
+  return signatures;
+}
+
 async function prove() {
   openFolder(word, { keep: options.keep });
-  const refuseOnce = options.plant === "trace" ? { page: 5, message: `invalid request: ${userKey} cannot be used here` } : undefined;
-  const provider = await startProvider({ replay: REPLAY, record: inFolder("provider-received.txt"), refuseOnce });
+  const plantedInAnError = once("page 5", () => refusal(400, "invalid_request_error", `invalid request: ${userKey} cannot be used here`));
+  const provider = await startProvider({ replay: REPLAY, record: inFolder("provider-received.txt"), word, trouble: options.plant === "trace" ? plantedInAnError : undefined });
   const servers = await startServers(provider);
-  const { manga, receipts } = await drawOneManga(servers);
-  await readOutcomes(servers, receipts);
+  const { manga } = await drawOneManga({ servers, provider, runPython, book: BOOK, pages: PAGES, word, userKey, ownKey, plant: options.plant });
+  await readOutcomes(servers);
+  await stop("tab");
   await stop("runner", "worker", "api");
   await provider.close();
   await wire.close();
@@ -237,16 +196,17 @@ async function prove() {
 
   const recording = readFileSync(inFolder("api-received.txt"));
   for (const way of WAYS) if (!recording.includes(`${word}-${way}`)) problems.push(`the recording of the API has no ${way}`);
-  const strangers = provider.calls.filter((call) => call.key !== siteKey).length;
-  if (strangers) problems.push(`${strangers} calls came to the provider without the site's key`);
-  const { pdfProcesses, known } = readGuards();
+  const rightKey = ownKey ? userKey : siteKey;
+  const strangers = provider.calls.filter((call) => call.key !== rightKey).length;
+  if (strangers) problems.push(`${strangers} calls came to the provider without the ${ownKey ? NAMES.user : NAMES.site}`);
+  const { pdfProcesses, threads, known } = readGuards({ ownKey });
 
-  const texts = { word, user: userKey, site: siteKey };
-  const results = places({ rowsInDatabase, ownDatabase: !options["mongo-url"] }).map((place) => look(place, texts));
+  const texts = { word, user: userKey, site: siteKey, ...(ownKey && { ticket: ticketsOnTheWire() }) };
+  const results = places({ rowsInDatabase, ownDatabase: !options["mongo-url"], ownKey }).map((place) => look(place, texts));
   printTable(results);
   printHits(results);
   console.log(`\nThe manga: ${manga.status}, ${manga.pages_accepted} of ${PAGES} pages, ${provider.calls.length} calls to the fake provider.`);
-  console.log(`The guards in the API, the runner, the worker and ${pdfProcesses} PDF processes noted these known things, and what is a PROBLEM below:`);
+  console.log(`The guards in the API, the runner, the worker, ${threads} threads of it and ${pdfProcesses} PDF processes noted these known things, and what is a PROBLEM below:`);
   for (const line of known) console.log(`  ${line}`);
   for (const problem of problems) console.log(`PROBLEM: ${problem}`);
 
@@ -288,10 +248,6 @@ async function proveThatItCanFail() {
 async function main() {
   if (!["direct", "own-key"].includes(options.mode)) throw new Error("--mode is direct or own-key");
   if (options.plant !== undefined && options.plant !== "all" && !(options.plant in PLANTS)) throw new Error(`--plant is one of ${Object.keys(PLANTS).join(", ")}, all`);
-  if (options.mode === "own-key") {
-    console.log("own-key runs do not exist yet");
-    return false;
-  }
   if (options.plant === "all") return proveThatItCanFail();
   setTimeout(() => interrupt(`its time limit of ${TIME_LIMIT_S} s`), TIME_LIMIT_S * 1000).unref();
   console.log(`own-key proof: mode ${options.mode}${options.plant ? `, with a planted ${options.plant}` : ""}\n`);
