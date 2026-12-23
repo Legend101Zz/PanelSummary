@@ -8,6 +8,7 @@ import { RelayContext, type Ready, type Relay } from "@/components/relay/RelayPr
 import BookPage from "@/app/(app)/books/[id]/page";
 import { EstimateCard } from "./EstimateCard";
 import { OutOfInk } from "./FreePages";
+import { AddKeyButton } from "./OwnKeyRun";
 import { OwnStart } from "./OwnEstimate";
 import { ContinueNext, type OwnNext } from "./Parts";
 import { PagesGrid } from "./PagesGrid";
@@ -311,6 +312,11 @@ describe("the next part", () => {
       const must = await card({ needs: true, own: { key: none, instead }, estimate: NEEDED });
       expect(must.before).toMatchObject({ door: "no-key", instead: null });
       expect(elementsWith(must.s.tree(), "children").map((e) => e.props.children)).toContain(NEEDED.free.message);
+    });
+    it("no key here: Add my key is not orange, the page over this card has its orange button", async () => {
+      const { s } = await card({ own: { key: { saved: false, tested_at: null } } });
+      const inside = stage(OwnStart, s.props(OwnStart)!);
+      expect(inside.props(AddKeyButton)).toMatchObject({ main: false });
     });
     it("not chosen, or not possible for this person: as before", async () => {
       for (const o of [{ own: null }, { estimate: { ...ESTIMATE, own_key: null } }]) expect((await card(o)).before).toBeUndefined();

@@ -285,6 +285,7 @@ export function ContinueNext({
           view={{ now: free?.now ?? Date.now() }}
           told={null}
           button={button}
+          main={false}
         />
       ) : null}
       <div className={styles.actions}>

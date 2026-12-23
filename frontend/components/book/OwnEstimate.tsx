@@ -84,8 +84,8 @@ export interface OwnBefore {
   said: boolean;
 }
 
-/** What stands under the estimate: the button (`told` before it), or what is in its place. */
-export function OwnStart({ before, view, told, button }: { before: OwnBefore; view: Pick<FreeView, "now">; told: ReactNode; button: ReactNode }) {
+/** What stands under the estimate: the button (`told` before it), or what is in its place. `main`: this is the page's one orange control (not on the Continue card). */
+export function OwnStart({ before, view, told, button, main = true }: { before: OwnBefore; view: Pick<FreeView, "now">; told: ReactNode; button: ReactNode; main?: boolean }) {
   const { door } = before;
   return (
     <div className={page.freeStart}>
@@ -94,7 +94,7 @@ export function OwnStart({ before, view, told, button }: { before: OwnBefore; vi
         <>
           <NoKeyLine />
           <div className={page.actions}>
-            <AddKeyButton />
+            <AddKeyButton main={main} />
             {before.instead ? (
               <Button variant="secondary" size="lg" onClick={before.instead.onPress}>
                 {before.instead.label}
