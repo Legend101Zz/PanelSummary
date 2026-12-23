@@ -14,13 +14,14 @@ public. Every fact here comes from `ci.yml` and `live-journey.yml` at the commit
 | Manual | `workflow_dispatch` (works only after the file is on the default branch, see below) |
 
 A new push to the same pull request or branch cancels the run that is still going. Every job has
-a 20-minute timeout.
+a 20-minute timeout, `own-key proof` one of 10 minutes.
 
 | Job | What it runs |
 |---|---|
 | `backend (pytest)` | Python 3.12, a `mongo:7` service, `uv pip install -r backend/requirements.txt`, then `python -m pytest tests -q` in `backend/` with `TEST_MONGODB_URL=mongodb://127.0.0.1:27017`, then the judge tool tests (stdlib only): `python3 -m unittest discover -s scripts/acceptance/judge` from the repository root. |
 | `typescript (tsc + vitest)` | Node 22.19.0, `pnpm install --frozen-lockfile`, then `npx tsc --noEmit && npx vitest run` in `packages/agent-runtime`, `packages/manga-render` and `apps/agent-worker`. |
 | `frontend (tsc + build)` | Node 22.19.0, `npm ci`, `npx tsc --noEmit`, `npm test` (the `vitest run` script), `npm run build` in `frontend/`. The tests include the token checks in `frontend/lib/tokens.test.ts`. |
+| `own-key proof` | Python 3.12, Node 22.19.0 and a `mongo:7` service. It draws one manga with the real API, runner and worker and a fake provider, then searches all they received and wrote for a key: `node scripts/own-key-proof/run.mjs`. Then the same with a key planted in four places (`--plant all`): each must be found. See [`scripts/own-key-proof/README.md`](../../scripts/own-key-proof/README.md). |
 
 To get the same result on your Mac, use the commands in the "Verify" section of `README.md`.
 
