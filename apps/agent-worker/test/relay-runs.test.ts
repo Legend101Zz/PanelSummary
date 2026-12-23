@@ -1,9 +1,10 @@
 /** Runs on a person's own key: their route, their places, and the process that each of them gets. No model is called. */
-import { ChildProcess, execFileSync, spawn } from "node:child_process";
+import { ChildProcess, execFileSync, fork, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { tmpdir, totalmem } from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
@@ -163,6 +164,11 @@ const realTimeout = globalThis.setTimeout;
 async function until(what: () => boolean) {
   while (!what()) await new Promise((ready) => realTimeout(ready, 10));
 }
+/** The number of the real process that a worker has started. Behind the name of its program stands nothing. */
+function childOf(worker: number): number {
+  const shown = execFileSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,args="]).toString();
+  return Number(new RegExp(`^ *(\\d+) +${worker} .*relay-child\\.mjs$`, "m").exec(shown)![1]);
+}
 const isThere = (pid: number) => {
   try {
     return process.kill(pid, 0);
@@ -211,11 +217,28 @@ describe("the process of an own-key run", { timeout: 60_000 }, () => {
     expect(await run).toMatchObject({ state: "FAILED", error: { code: "OWN_KEY_BAD_ANSWER" } });
   });
 
-  it.each([
-    ["in JavaScript, bit by bit", "const all = []; for (;;) all.push(new Array(1e5).fill(1.5));"],
-    ["outside JavaScript, as pictures do", "watch.on('online', () => { const all = []; for (;;) all.push(Buffer.alloc(2e7, 1)); })"],
-  ])("is ended when it takes too much memory %s", async (_name, code) => {
+  it("is ended when it takes too much memory in JavaScript, bit by bit", async () => {
+    expect(await executeRelayGoal(request, undefined, child("const all = []; for (;;) all.push(new Array(1e5).fill(1.5));"))).toEqual(TOO_MUCH);
+  });
+
+  // 1.5 GB and no more: without an end the system would stop it, and nobody would see that relay-watch.mjs does not look.
+  const tooSmall = Math.min(totalmem(), process.constrainedMemory() || Infinity) < 3 * 2 ** 30;
+  if (tooSmall) console.error("NOT TESTED: the limit of the memory outside JavaScript. This machine has less than 3 GB.");
+  it.skipIf(tooSmall)("is ended when it takes too much memory outside JavaScript, as pictures do, and then only waits", async () => {
+    const code = `
+      const all = Array.from({ length: 75 }, () => Buffer.alloc(2e7, 1));
+      setInterval(() => all.forEach((one) => { for (let i = 0; i < one.length; i += 4096) one[i] += 1; }), 200); // or a full machine puts it aside`;
     expect(await executeRelayGoal(request, undefined, child(code))).toEqual(TOO_MUCH);
+  });
+
+  it("says every 5 s that it is alive", async () => {
+    const real = fork(path.resolve(import.meta.dirname, "../src/relay-child.mjs"), [], { env: {}, execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"] });
+    try {
+      const [first] = await once(real, "message", { signal: AbortSignal.timeout(50_000) }); // as a rule after 6 s; after 60 s it would be ended
+      expect(first).toEqual({ alive: true });
+    } finally {
+      real.kill("SIGKILL");
+    }
   });
 
   it.each(['process.once("message", (request) => { throw new Error(request.relay.ticket); })', "process.exit(0)", 'import("./nothing.mjs")', "process.abort()"])(
@@ -277,6 +300,17 @@ describe("the process of an own-key run", { timeout: 60_000 }, () => {
     const outcome = (letters: number) => ({ state: "SUCCEEDED", result: "x".repeat(letters), trace }) as const;
     expect(sendable(outcome(7_999_000))).toEqual(outcome(7_999_000));
     expect(sendable(outcome(8_000_000))).toEqual({ ...TOO_MUCH, trace });
+  });
+
+  it("asks that of the outcome of every goal", async () => {
+    // The real program, with a goal in the place of ours that gives this outcome: no real one is so large.
+    const goal = "data:text/javascript,export const executeGoal = async () => ({ state: 'SUCCEEDED', result: 'x'.repeat(8e6), trace: { cost_usd: 1 } })";
+    const hooks = `export const resolve = (name, context, next) => (name.endsWith("/run-goal.ts") ? { url: ${JSON.stringify(goal)}, shortCircuit: true } : next(name, context));`;
+    const code = `
+      const { register } = await import("node:module");
+      register(${JSON.stringify(`data:text/javascript,${encodeURIComponent(hooks)}`)});
+      await import(${JSON.stringify(new URL("../src/relay-child.mjs", import.meta.url))});`;
+    expect(await executeRelayGoal(request, undefined, child(code))).toEqual({ ...TOO_MUCH, trace: { cost_usd: 1 } });
   });
 });
 
@@ -359,6 +393,19 @@ describe("a real goal through the relay", () => {
     expect((await run).json().state).toBe("CANCELLED");
   }, 60_000);
 
+  it.each(["SIGTERM", "SIGINT"] as const)("goes on after a %s to its process: a restart of the worker sends one to all, and the answer is paid for", async (signal) => {
+    let answered!: () => void;
+    const later = new Promise<void>((ready) => (answered = ready));
+    two.answers.relay = () => ({ text: (async function* () { await later; yield answerOf([{ tool: "submit_understanding", args: JSON.stringify({ candidate_json: JSON.stringify(understanding) }) }]); })() });
+    const { post } = server();
+    const run = post("relay-runs", { ...goal, relay });
+    await vi.waitFor(() => expect(two.relay).toHaveLength(1), 30_000);
+    process.kill(childOf(process.pid), signal);
+    await new Promise((ready) => setTimeout(ready, 500));
+    answered();
+    expect((await run).json().state).toBe("SUCCEEDED");
+  }, 60_000);
+
   it("asks nothing when it is stopped before its process is ready", async () => {
     const { post } = server();
     const run = post("relay-runs", { ...goal, relay });
@@ -389,13 +436,12 @@ describe("a real goal through the relay", () => {
       await vi.waitFor(() => expect(two.relay).toHaveLength(1), 60_000);
       expect((await real("/internal/v2/relay-runs", { ...goal, run_id: "second", relay })).status).toBe(429);
 
-      const shown = execFileSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,args="]).toString();
-      const [, pid] = new RegExp(`^ *(\\d+) +${worker.pid} .*relay-child\\.mjs$`, "m").exec(shown)!.map(Number); // and nothing behind it
+      const pid = childOf(worker.pid!);
       const cpu = () => execFileSync("ps", ["-o", "cputime=", "-p", String(pid)]).toString();
       const before = cpu();
       await vi.waitFor(() => expect(cpu()).not.toBe(before), { timeout: 30_000, interval: 500 }); // it is busy
       worker.kill("SIGKILL");
-      await vi.waitFor(() => expect(isThere(pid!)).toBe(false), { timeout: 20_000, interval: 100 });
+      await vi.waitFor(() => expect(isThere(pid)).toBe(false), { timeout: 20_000, interval: 100 });
     } finally {
       worker.kill("SIGKILL");
     }

@@ -196,6 +196,17 @@ describe("what a run on an own key sends", () => {
     expect(trace.submits).toBe(1); // the second one: "both" compares the rest with a run on our key
   });
 
+  it("reads an answer as ours does in which each block has the number of the one before, and each gets a piece and an end too late", async () => {
+    const late = frame("content_block_delta", { index: 0, delta: { type: "text_delta", text: "LATE" } }) + frame("content_block_stop", { index: 0 });
+    const text = answerOf([{ thinking: "hm" }, { text: "Here:" }, { tool: "submit", args: '{"candidate_json":"no"}' }])
+      .replaceAll(/"index":\d/g, '"index":0')
+      .replaceAll(/event: content_block_stop\n.*\n\n/g, (end) => end + late);
+    await both((_got, all) => (all.length === 1 ? { text } : submits("{}")));
+    expect(two.relay).toHaveLength(2);
+    expect(two.relay[1]!.text).toContain("Here:");
+    expect(two.relay[1]!.text).not.toContain("LATE");
+  });
+
   it("has only fields that the tab lets through, and a pair and a model that it knows", async () => {
     await runGoal(relayed({ thinking: "high" }));
     const read = (file: string) => readFileSync(new URL(`../../../frontend/lib/ownKey/${file}`, import.meta.url), "utf8");
@@ -307,7 +318,7 @@ describe("an invented answer", () => {
     ["a piece whose number is a text", with9(text(9), says("9"))],
     ["an end whose number is a text", with9(text(9), closes("9"))],
     ["a block that starts again while it is open", with9(text(9), text(9))],
-    ["a block that starts again after its end", with9(text(9), closes(9), text(9))],
+    ["a block that starts again after its end, and then once more while it is open", with9(text(9), closes(9), text(9), text(9))],
     ["a block of an unknown type that starts again", with9(frame("content_block_start", { index: 9, content_block: { type: "new" } }), text(9))],
     ["a piece of a block that never started", with9(says(9))],
     ["negative output", () => submits("{}", { output: -5_000_000_000 })],

@@ -181,8 +181,10 @@ async function read(body: ReadableStream<Uint8Array>, answer: Answer, most: { in
       answer.usage[field] = tokens;
     }
   };
-  /** Each block that has started. Undefined: it has ended, or it is of a type that we don't know. */
+  /** The blocks that are open; undefined is one of a type that we don't know. As in the library, a number is free when its block has ended. */
   const blocks = new Map<unknown, Block | undefined>();
+  /** All numbers until now: a piece that comes too late for its block is left out, one of a block that never was is refused. */
+  const known = new Set<unknown>();
   for await (const data of framesOf(body, signal)) {
     switch (data.type) {
       case "message_start":
@@ -192,6 +194,7 @@ async function read(body: ReadableStream<Uint8Array>, answer: Answer, most: { in
         const { type, id, name, data: hidden } = data.content_block;
         if (!Number.isInteger(data.index) || blocks.has(data.index)) throw new Refused("unusable_answer");
         blocks.set(data.index, undefined);
+        known.add(data.index);
         const block: Block = { start: { type }, deltas: {} };
         if (type === "tool_use") Object.assign(block.start, { id: text(id), name: text(name) });
         else if (type === "redacted_thinking") block.start.data = text(hidden);
@@ -202,14 +205,14 @@ async function read(body: ReadableStream<Uint8Array>, answer: Answer, most: { in
       }
       case "content_block_delta": {
         const type = data.delta.type as keyof typeof DELTAS;
-        if (!blocks.has(data.index)) throw new Refused("unusable_answer");
+        if (!known.has(data.index)) throw new Refused("unusable_answer");
         const block = blocks.get(data.index);
         if (block && Object.hasOwn(DELTAS, type)) block.deltas[type] = (block.deltas[type] ?? "") + text(data.delta[DELTAS[type]]);
         break;
       }
       case "content_block_stop":
         if (!Number.isInteger(data.index)) throw new Refused("unusable_answer");
-        if (blocks.has(data.index)) blocks.set(data.index, undefined);
+        blocks.delete(data.index);
         break;
       case "message_delta":
         count(data.usage);

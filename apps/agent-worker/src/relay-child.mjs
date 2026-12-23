@@ -7,6 +7,9 @@ import { register } from "tsx/esm/api";
 const request = new Promise((ready) => process.once("message", ready));
 const stop = new AbortController();
 process.on("message", (message) => message === "stop" && stop.abort());
+// A restart of the worker can send these to all of its processes. The worker lets its runs finish first: the person has paid for the
+// answer that this one waits for. When the worker is gone, relay-watch.mjs ends it.
+for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => {});
 setInterval(() => process.send({ alive: true }), 5_000); // it says nothing while something keeps the process busy
 new Worker(new URL("./relay-watch.mjs", import.meta.url));
 try {
