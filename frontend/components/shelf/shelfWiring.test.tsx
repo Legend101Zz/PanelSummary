@@ -205,14 +205,38 @@ describe("the two rows of a shelf", () => {
     expect(server.asked).not.toContain("saved");
   });
 
-  it("another person on this browser never sees the saves of the one before", async () => {
-    server.saved = [JUST];
-    const { s } = await open(me());
-    server.saved = new Promise(() => undefined);
+  it("another person on this browser never sees either row of the one before, also when that answer comes late", async () => {
+    Object.assign(server, { books: [DONE], saved: [JUST] });
+    const { s, html } = await open(me());
+    expect([html().includes('data-stop="prince"'), html().includes('data-stop="justso"')]).toEqual([true, true]);
+    let late = (_: unknown[]) => {};
+    server.books = new Promise<unknown[]>((r) => (late = r));
+    (s.all(ShelfFrame)[0].props.onRetry as () => void)();
+    Object.assign(server, { books: new Promise(() => undefined), saved: new Promise(() => undefined) });
     const other = me({ user: { id: "u2", role: "member" } as MeUser });
     s.again({}, [[MeContext, other]]);
-    const html = renderToStaticMarkup(createElement(MeContext.Provider, { value: other }, s.tree()));
-    expect(html).not.toContain('data-stop="justso"');
+    const seen = () => renderToStaticMarkup(createElement(MeContext.Provider, { value: other }, s.tree()));
+    expect(seen()).not.toMatch(/data-stop="(prince|justso)"/);
+    late([DONE]);
+    await s.settle();
+    expect(seen()).not.toMatch(/data-stop="(prince|justso)"/);
+    expect(seen()).toContain('aria-busy="true"');
+  });
+
+  it("nor when their own answers fail, or only one of them is there", async () => {
+    const never = new Promise<unknown[]>(() => undefined);
+    const no = new ApiError("no", 500);
+    for (const [books, saves] of [[no, no], [[], never], [[], no]] as [Answer, Answer][]) {
+      Object.assign(server, { books: [DONE], saved: [JUST] });
+      const { s } = await open(me());
+      Object.assign(server, { books, saved: saves });
+      const other = me({ user: { id: "u2", role: "member" } as MeUser });
+      s.again({}, [[MeContext, other]]);
+      await s.settle();
+      const html = renderToStaticMarkup(createElement(MeContext.Provider, { value: other }, s.tree()));
+      expect(html).not.toContain('aria-busy="true"');
+      expect(html).not.toMatch(/data-stop="(prince|justso)"/);
+    }
   });
 
   it("a saved manga that is still drawn keeps both rows fresh", async () => {

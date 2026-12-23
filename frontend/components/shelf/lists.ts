@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getEdition, isActive, listBooks, type LibraryBook } from "@/lib/api";
+import { ApiError, getEdition, isActive, listBooks, type LibraryBook } from "@/lib/api";
+import { SHELF_LOAD_ERROR } from "@/lib/words";
 import { liveBook, type ShelfBook } from "./spine";
+import type { LoadError } from "./views";
 
 /** The list with what each running edition says of itself now (liveBook): asked once per load, and a question that fails changes nothing. */
 export async function withLiveEditions(list: LibraryBook[], member: boolean): Promise<ShelfBook[]> {
@@ -12,20 +14,27 @@ export async function withLiveEditions(list: LibraryBook[], member: boolean): Pr
 export const isBusy = (books: readonly ShelfBook[] | null): boolean => !!books?.some((b) => b.status === "uploaded" || b.status === "parsing" || isActive(b.latest_edition?.status));
 
 /**
- * What a person saved from the feed, a list of its own: asked beside the first row's, so neither waits for the other. `who` is the person's id, null
- * for nobody: then nothing is asked. A list belongs to the person it was asked for.
+ * One row's list, asked for by itself, so neither row waits for the other. `who`: the one it is asked for, null while nothing is to be asked. A list
+ * belongs to the one it was asked for: nobody else on this browser sees it, not for a moment.
  */
-export function useSaved(who: string | null) {
-  const [answer, setAnswer] = useState<{ who: string; books: ShelfBook[] | null; failed: boolean } | null>(null);
-  // only the last question's answer counts: one from before a volume was taken off would bring it back
+export function useList(scope: "mine" | "public" | "saved", who: string | null, member = false) {
+  const [answer, setAnswer] = useState<{ who: string; books: ShelfBook[] | null; error: LoadError | null } | null>(null);
+  // only the last question's answer counts: one from before a volume was taken off would bring it back, and one of the person before would hide this one's
   const turn = useRef(0);
   const load = useCallback(async () => {
     if (!who) return;
     const mine = ++turn.current;
-    const books = await listBooks("saved").then((list) => withLiveEditions(list, false), () => null);
+    let books: ShelfBook[] | null = null;
+    let error: LoadError | null = null;
+    try {
+      books = await withLiveEditions(await listBooks(scope), member);
+    } catch (e) {
+      error = { message: SHELF_LOAD_ERROR, offline: e instanceof ApiError && e.status === 0 };
+    }
     if (mine !== turn.current) return;
-    setAnswer((was) => (books ? { who, books, failed: false } : { who, books: was?.who === who ? was.books : null, failed: true }));
-  }, [who]);
+    // what is on the shelf already stays when a later question fails
+    setAnswer((was) => ({ who, books: books ?? (was?.who === who ? was.books : null), error }));
+  }, [scope, who, member]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -38,5 +47,5 @@ export function useSaved(who: string | null) {
     [load],
   );
   const now = answer?.who === who ? answer : null;
-  return { books: now?.books ?? null, failed: now?.failed ?? false, load, drop };
+  return { books: now?.books ?? null, error: now?.error ?? null, load, drop };
 }
