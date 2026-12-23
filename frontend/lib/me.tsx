@@ -38,13 +38,20 @@ export async function loadMe(): Promise<MeData> {
   }
 }
 
-/** Whether the person a page was loaded for is still the one who is signed in: another tab can have signed them out, and somebody else in. "unknown": the server did not say. */
-export async function stillHere(person: string): Promise<"yes" | "no" | "unknown"> {
+/** Who is signed in now, seen from the person a page was loaded for: another tab can have signed them out, and somebody else in. "unknown": the server did not say. */
+export async function whoIsHere(person: string): Promise<"same" | "other" | "nobody" | "unknown"> {
   try {
-    return (await getMe()).user?.id === person ? "yes" : "no";
+    const { user } = await getMe();
+    return !user ? "nobody" : user.id === person ? "same" : "other";
   } catch {
     return "unknown";
   }
+}
+
+/** Whether the person a page was loaded for is still the one who is signed in. */
+export async function stillHere(person: string): Promise<"yes" | "no" | "unknown"> {
+  const who = await whoIsHere(person);
+  return who === "same" ? "yes" : who === "unknown" ? who : "no";
 }
 
 /** Whether the provider asks the server when it mounts: not when a value was handed in (tests), which is used as it is. */

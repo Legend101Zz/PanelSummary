@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, type BookStatus, type EditionStatus } from "@/lib/api";
+import { ApiError, type BookStatus, type EditionStatus, type Lane } from "@/lib/api";
 import { spineColour, spineWord, waitsInLine, type ShelfBook, type ShelfEdition } from "./spine";
 import {
   RESUME_GUARD_MS,
@@ -329,7 +329,7 @@ describe("a volume that was drawn on the person's own key", () => {
   it("Keep drawing when the key is here, and the request names lane and model", () => {
     expect(labels(own("OWN_KEY_AWAY"))).toEqual(["Keep drawing", "Read the drawn pages"]);
     expect(goesOn(own("OWN_KEY_AWAY"), SAVED)).toEqual({ who: { lane: "own_key", pair: "minimax-flash" } });
-    expect(resumeTarget(own("OWN_KEY_AWAY"), SAVED)).toBe("e1");
+    expect(resumeTarget(own("OWN_KEY_AWAY"), SAVED)).toBe("e1 own_key");
   });
   it("no key here, a wrong key, or today's starts used up: the book page says it", () => {
     const today = { can_start: false, code: "OWN_KEY_TODAY", message: "Later.", resets_at: null } as ShelfEdition["go_on"];
@@ -500,6 +500,13 @@ describe("when Resume drawing appeared", () => {
     expect(nextResumeSince(null, null, "e1", 8000)).toBe(8000); // back: a new 400 ms
   });
 
+  it("the same edition, and another payer: the clock restarts, and a press that began before is none", () => {
+    const stopped = (lanes: Lane[]) => resumeTarget(book({ id: "prince" }, edition("cancelled", 56, 13, { go_on_lanes: lanes, go_on: null })), { saved: true, tested_at: "2026-12-20T10:00:00Z" });
+    const [free, own] = [stopped(["free", "own_key"]), stopped(["own_key", "free"])];
+    expect(free).not.toBe(own);
+    expect(nextResumeSince(100, free, own, 9000)).toBe(9000);
+    expect(nextResumeSince(100, own, stopped(["own_key"]), 9000)).toBe(100);
+  });
   it("nextResumeSince: the clock restarts when the edition behind Resume drawing changes", () => {
     expect(nextResumeSince(100, "e1", "e2", 9000)).toBe(9000);
   });

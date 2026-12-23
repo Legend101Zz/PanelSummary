@@ -1185,17 +1185,17 @@ export function PageState({
     );
     if (toKey) action = toKey;
     if (canResume) {
-      // keyed by page: a page turn is a new button, so its 400 ms guard starts again (ReaderPaidButton.tsx)
+      // keyed by page and by who pays: a page turn, or another payer, is a new button, so its 400 ms guard starts again (ReaderPaidButton.tsx)
       action = (
         <ReaderPaidButton
-          key={`retry:${pageNumber}`}
+          key={`retry:${pageNumber}:${ways.first}`}
           again={PAID_AGAIN.retry}
           className="btn btn-redpen"
           onPress={() => onRetry("retry")}
           disabled={retryHeld}
           describedBy={retryHeld && retryNote ? START_NOTE_ID : undefined}
         >
-          {retrying ? "Retrying" : "Retry failed pages"}
+          {retrying ? "Retrying" : own ? OWN_KEY.retryOwn : "Retry failed pages"}
         </ReaderPaidButton>
       );
     }
@@ -1246,7 +1246,7 @@ export function PageState({
     if (canResume) {
       action = (
         <ReaderPaidButton
-          key={`resume:${pageNumber}`}
+          key={`resume:${pageNumber}:${ways.first}`}
           again={own ? PAID_AGAIN.keep : PAID_AGAIN.resume}
           className="btn"
           onPress={() => onRetry("resume")}

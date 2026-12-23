@@ -76,14 +76,17 @@ export function hasResume(actions: readonly VolumeAction[]): boolean {
   return actions.some((a) => a.action === "resume");
 }
 
-/** What Resume drawing would resume: the edition's id, or null when the volume does not offer it. */
+/** What Resume drawing would resume, and who would pay: the edition's id with the lane, where the server names one. Null when the volume does not offer it. */
 export function resumeTarget(book: ShelfBook, key: KeyHere = NO_KEY_HERE): string | null {
-  return hasResume(actionsFor(book, null, key)) ? (book.latest_edition?.id ?? null) : null;
+  const id = book.latest_edition?.id;
+  if (!id || !hasResume(actionsFor(book, null, key))) return null;
+  const who = goesOn(book, key)?.who;
+  return who ? `${id} ${who.lane}` : id;
 }
 
 /**
  * The resume clock after what Resume drawing would resume changed (`before` -> `after`, from resumeTarget): set when it
- * appears, kept while it stays on the same edition, restarted when the edition changes, cleared when it goes.
+ * appears, kept while it stays on the same edition and payer, restarted when one of them changes, cleared when it goes.
  */
 export function nextResumeSince(since: number | null, before: string | null, after: string | null, now: number): number | null {
   if (after === null) return null;

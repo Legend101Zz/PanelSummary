@@ -201,11 +201,18 @@ describe("the end, on the own key", () => {
     expect(t).toContain("Your cost was about $0.38. The bill of MiniMax can be a little higher.");
     expect(t).not.toMatch(/free page|\$0\.42/i);
   });
-  it("some pages failed: Retry failed pages on the key, and who sends the bill", () => {
+  it("some pages failed: the button says whose money it spends, and who sends the bill", () => {
     const html = panel("partial", edition("completed_with_failures", [A, F, A]), { canRead: true });
-    expect(said(html)).toContain("Retry failed pages");
+    expect(said(html)).toContain("Retry with my key");
+    expect(said(html)).not.toContain("Retry failed pages");
+    expect(said(html)).toContain("Retry with my key tries the missing pages again.");
     expect(said(html)).toContain("Your provider bills you for each page it draws.");
     expect(orange(html)).toEqual(["Read the drawn pages"]);
+  });
+  it("it failed before a page: the sentence names the button that is there", () => {
+    const html = panel("run-failed", edition("failed", [P, P], { error: "It broke." }));
+    expect(orange(html)).toEqual(["Try again with my key"]);
+    expect(said(html)).toContain("Press Try again with my key.");
   });
   it("every page was refused by the provider: each says that it could not be drawn, and nothing blames PanelSummary's plan", () => {
     const e = edition("completed_with_failures", [F, F]);
@@ -220,6 +227,8 @@ describe("the end, on the own key", () => {
     const grid = (key: KeyHere) => said(draw(createElement(PagesGrid, { bookId: BOOK.id, edition: e, defaultBeats: true, sectionTitles: {}, narrow: false, canRedraw: true, onRedraw: () => {}, held: false, free: free(), redrawOn: oneWay(ways(e, { key })) } as unknown as Parameters<typeof PagesGrid>[0])));
     expect(grid(SAVED)).toContain("Your provider bills you about $0.01.");
     expect(grid(NONE)).toContain("There is no key in this browser.");
+    expect(grid(SAVED)).toContain("Draw again with my key");
+    expect(grid(SAVED)).not.toContain("Draw this page again");
     expect(grid(NONE)).not.toContain("Draw this page again");
   });
 });
@@ -227,11 +236,11 @@ describe("the end, on the own key", () => {
 describe("a plan that waits for the person, made with their own key", () => {
   const e = edition("awaiting_plan_review", [P, P], { draw_estimate_usd: { low: 0.2, high: 0.6 }, own_draw_estimate_usd: { low: 0.1, high: 0.3 }, own_key_cost_usd: 0.05, plan: null } as unknown as Partial<EditionDetail>);
   const review = (o: Case) => draw(createElement(PlanReview, { book: BOOK, edition: e, pending: null, actionError: null, stopError: null, held: false, note: null, narrow: !!o.narrow, onApprove: () => {}, onStop: () => {}, free: free(), ways: ways(e, o) } as unknown as Parameters<typeof PlanReview>[0]));
-  it("Draw the pages is on the key, with what the provider will ask for it", () => {
+  it("Draw with my own key, with what the provider will ask for it", () => {
     const html = review({});
     expect(said(html)).toContain("Draws with your own key (MiniMax M3.1 Flash). Your provider bills you about $0.10 to $0.30.");
     expect(said(html)).toContain("Your cost so far is about $0.05.");
-    expect(orange(html)).toEqual(["Draw the pages"]);
+    expect(orange(html)).toEqual(["Draw with my own key"]);
     expect(said(html)).not.toMatch(/free page/i);
   });
   it("no key in this browser: Add my key, also in the bar of a phone", () => {
@@ -239,7 +248,7 @@ describe("a plan that waits for the person, made with their own key", () => {
     expect(orange(html)).toEqual(["Add my key"]);
     expect(said(html)).toContain("There is no key in this browser.");
     const bar = (key: KeyHere) => draw(createElement(PhoneBarContent, { kind: "review", book: BOOK, edition: e, choice: WHOLE_BOOK, limits: null, generateButton: null, free: free(), ways: ways(e, { key }), pending: null, onApprove: () => {}, runState: null, readHref: "#", readLabel: "", stopping: false, onStop: () => {} } as unknown as Parameters<typeof PhoneBarContent>[0]));
-    expect(bar(SAVED)).toContain("Draw the pages");
+    expect(bar(SAVED)).toContain("Draw with my own key");
     expect(bar(NONE)).toContain("There is no key in this browser.");
   });
 });

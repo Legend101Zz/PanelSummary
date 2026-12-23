@@ -7,9 +7,9 @@
  *   node scripts/look/own-key-check.mjs [--only run|tabs|stops|background] [--out <folder for the pictures>] [--minutes 20] [--keep]
  *
  *   run         the key goes into Settings, a manga is started, the person moves to the shelf and to the reader, reloads in the middle of a call,
- *               closes the tab (paused within 15 seconds), opens it again and presses Keep drawing until it is finished
+ *               closes the tab (paused within 15 seconds), opens it again and presses Keep drawing until it is finished; then the card of the next part
  *   tabs        two tabs with the same manga: the newest is closed and the other goes on. Another browser without the key says so. The site owner,
- *               and a press after somebody else has signed in
+ *               and a press after somebody else has signed in, on the book page and in the reader
  *   stops       a wrong key, no credit, a limit, no answer: the words of each, and the way on
  *   background  the tab lies behind another one while the manga is drawn, for more than `--minutes`
  *
@@ -160,6 +160,14 @@ async function picture(page, name, { orange = 1, whole = true } = {}) {
         const found = await page.locator("main a, main button, [data-bar] a, [data-bar] button").evaluateAll((all) =>
           all.filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && getComputedStyle(e).backgroundColor === "rgb(242, 107, 29)").map((e) => e.innerText.trim()));
         check(found.length <= orange, `${name} ${width}: at most ${orange} orange control (${found.join(", ") || "none"})`);
+        const wide = await page.locator('main [class*="btn"]:visible').evaluateAll((all) =>
+          all.filter((e) => {
+            const [box, words] = [e.getBoundingClientRect(), document.createRange()];
+            words.selectNodeContents(e);
+            const inside = words.getBoundingClientRect();
+            return inside.left < box.left || inside.right > box.right;
+          }).map((e) => e.innerText.trim()));
+        check(wide.length === 0, `${name} ${width}: the words of each button are inside it${wide.length ? `. Not: ${wide.join(", ")}` : ""}`);
       }
       if (!options.out) continue;
       // A window as high as the page (`whole`): then the bars at the bottom of a phone hide nothing.
@@ -271,7 +279,23 @@ async function run() {
   await until("the line to close", 20, () => again.relays.at(-1).isClosed()).catch(() => {});
   check(again.relays.at(-1).isClosed(), "the line to our server is closed when the manga is finished");
   await picture(again, "4-finished");
-  return [ctx];
+
+  // The next part, with a key here and without. The sample was drawn whole, so these browsers are told that a section is left; the rest is the server's.
+  const { sections } = await ask(`/books/${book}`);
+  const other = await openBrowser();
+  for (const one of [ctx, other])
+    await one.route(`${api}/books/${book}/parts`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), can_continue: true, continue_from: done.id, needs_own_key: true, remaining: sections.slice(-1) } });
+    });
+  await go(again, `/books/${book}`);
+  await saysNow(again, "My own key, MiniMax M3.1 Flash Change in Settings", "the next part");
+  await again.locator("button[data-paid=ready]").filter({ hasText: "Continue" }).first().waitFor({ timeout: 30_000 });
+  await picture(again, "16-next-part");
+  const away = await openTab(other, `/books/${book}`);
+  await saysNow(away, "There is no key in this browser.", "the next part");
+  await picture(away, "17-next-part-no-key");
+  return [ctx, other];
 }
 
 async function tabs() {
@@ -315,6 +339,19 @@ async function tabs() {
   await saysNow(away, "Draw with free pages", "a new manga");
   await picture(away, "8-no-key-estimate");
 
+  // another tab signs somebody else in while the reader is open: a press starts nothing, and the page says who it is not for
+  const before = provider.calls.length;
+  await go(page, `/books/${book}/read`);
+  await page.waitForTimeout(1000);
+  await page.keyboard.press("End");
+  await signIn(ctx, people.owner);
+  await press(page, "Keep drawing");
+  await saysNow(page, "Someone else is signed in here now, so nothing was started.", "the reader");
+  await saysNow(page, "Someone else is signed in here now. Load this page again", "the reader");
+  await picture(page, "20-somebody-else-in-the-reader", { whole: false });
+  check(since(before) === 0, `and nothing was asked of MiniMax (${since(before)} questions)`);
+  await signIn(ctx, people.member);
+
   // the site owner has a choice between two keys, and reads whose key draws
   const owner = await readyToDraw(people.owner);
   await picture(owner.page, "14-owner-own-key");
@@ -325,6 +362,11 @@ async function tabs() {
   await sleep(6000);
   const made = await ask(`/books/${owner.book}/editions`, {}, people.owner);
   check(made.length === 0 && since(asked) === 0 && owner.page.relays.length === 0, `somebody else is signed in: a press starts nothing (${made.length} manga, ${since(asked)} questions, ${owner.page.relays.length} lines)`);
+  await saysNow(owner.page, "Someone else is signed in here now. Load this page again", "a page that was loaded for another person");
+  await picture(owner.page, "19-somebody-else");
+  await Promise.all([owner.page.waitForEvent("load"), owner.page.getByRole("button", { name: "Load this page again" }).click()]);
+  await sleep(3000);
+  check(!(await text(owner.page)).includes("Someone else is signed in"), "loaded again, it is the page of the person who is here now");
   await signIn(owner.ctx, people.owner);
   await go(owner.page, "/settings#model");
   await owner.page.locator("#model").getByRole("radio", { name: "PanelSummary's key" }).check();
@@ -365,8 +407,13 @@ async function stops() {
   await until("the end", 120, async () => !["drawing", "planning"].includes((await edition(book)).status)).catch(() => {});
   const end = await edition(book);
   check(!end.provider_stop && end.pages.some((p) => p.status === "failed"), `pages refused with a 400 are pages that could not be drawn, not a stop (${end.status}, ${end.pages.filter((p) => p.status === "failed").length} failed)`);
-  await saysNow(page, "Retry failed pages");
+  await saysNow(page, "Retry with my key");
   await picture(page, "13-pages-refused");
+  await go(page, `/books/${book}/read`);
+  await page.waitForTimeout(1000);
+  await page.keyboard.press("End");
+  await saysNow(page, "Retry with my key", "the reader");
+  await picture(page, "18-refused-in-the-reader", { whole: false });
   says = undefined;
   return [ctx];
 }

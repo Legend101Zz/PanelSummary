@@ -1305,6 +1305,13 @@ export const KEY_STAYED = {
   next: (provider: string): string => `To be sure, delete the key at ${provider}.`,
 } as const;
 
+/** Another person signed in, in another tab, behind a page that was loaded for the one before (SomeoneElseNotice, and a press on an own key). */
+export const SOMEONE_ELSE = {
+  title: "Someone else is signed in here now.",
+  press: "Load this page again",
+  notStarted: "Someone else is signed in here now, so nothing was started. Load this page again.",
+} as const;
+
 /** Settings, for a person who may not use a key of their own now (own keys are off, or making is closed) and still has one in this browser. */
 export const OWN_KEYS_OFF = "You can't use your own key right now. Your key is still in this browser.";
 
@@ -1381,6 +1388,8 @@ export const ownKeyDrawing = (provider: string, label: string) => {
     keep: KEEP,
     keepOwn: "Keep drawing with my key",
     retryOwn: "Retry with my key",
+    tryAgainOwn: "Try again with my key",
+    redrawOwn: "Draw again with my key",
     drawOwn: "Draw with my own key",
     /** Beside Draw this page again, and Retry failed pages. */
     redraw: "Your provider bills you about $0.01.",

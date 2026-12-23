@@ -3,7 +3,7 @@
 import type { EditionDetail, GoOn, Lane, OwnKeyStart, ProviderStop, WhoPays } from "../../lib/api";
 import type { DrawWith } from "../../lib/prefs";
 import { OWN_KEY } from "../../lib/words";
-import type { KeyHere } from "../relay/RelayProvider";
+import type { KeyHere, Relay } from "../relay/RelayProvider";
 import { blockOf, blockRow, type FreeBlock, type FreeRefusal } from "./freeLogic";
 
 /** What stands where the own key would draw. "look": this browser has not said yet whether it has a key, and the place is held. `said`: the reason is the answer to a press. */
@@ -21,6 +21,15 @@ export interface Ways {
 export const ONLY_OURS: Ways = { own: null, ours: true, first: "ours" };
 
 const isOwn = (r: FreeRefusal | null): r is FreeRefusal => r?.lane === "own_key";
+
+/**
+ * Where a run at work on the own key is drawn from. Null: not known, and nothing is said. A key here says "here" only while this tab has its line to our
+ * server; and no key here says "elsewhere", but not of the run that stopped here just now because its key was taken out.
+ */
+export function drawsFrom(relay: Pick<Relay, "state" | "key" | "stoppedHere">, edition: string): "here" | "elsewhere" | null {
+  if (relay.key.saved) return relay.state === "off" ? null : "here";
+  return relay.key.saved === false && relay.stoppedHere !== edition ? "elsewhere" : null;
+}
 
 export function waysOn(o: {
   lanes: Lane[] | null | undefined;

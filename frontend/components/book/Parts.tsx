@@ -197,10 +197,12 @@ export function ContinueNext({
   );
   const button = (
     <PaidButton
+      key={byOwn ? "own" : "ours"} // another payer is a new button with a new guard; WhoDraws over it says who that is
       again={PAID_AGAIN.continueNext}
       variant="secondary"
       size="md"
       fullWidth={narrow}
+      className={styles.go}
       loading={pending}
       accessibleName={pending ? "Continue: starting" : undefined}
       disabled={off || (byOwn && estimate === undefined)}
@@ -284,6 +286,7 @@ export function ContinueNext({
           view={{ now: free?.now ?? Date.now() }}
           told={null}
           button={button}
+          main={false}
         />
       ) : null}
       <div className={styles.actions}>

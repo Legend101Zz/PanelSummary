@@ -3,10 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type BookDetail, type MeUser } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
 import { elementsWith, emptyPage, stage } from "@/lib/testing/stage";
+import { PaidButton } from "@/components/ui";
 import { RelayContext, type Ready, type Relay } from "@/components/relay/RelayProvider";
 import BookPage from "@/app/(app)/books/[id]/page";
 import { EstimateCard } from "./EstimateCard";
 import { OutOfInk } from "./FreePages";
+import { AddKeyButton } from "./OwnKeyRun";
 import { OwnStart } from "./OwnEstimate";
 import { ContinueNext, type OwnNext } from "./Parts";
 import { PagesGrid } from "./PagesGrid";
@@ -141,6 +143,14 @@ describe("Generate manga", () => {
     await generate(s);
     expect(server.sent).toEqual([["generate", "b1", { lane: "free" }]]);
   });
+  it("in the bar of a phone too, another payer is another button: its guard starts anew", async () => {
+    const keys = [];
+    for (const choice of ["own", "ours"] as const) {
+      server.choice = choice;
+      keys.push(((await open()).props(EstimateCard)!.button as ReactElement).key);
+    }
+    expect(new Set(keys).size).toBe(2);
+  });
   it("no key here and no free page left: there is nothing to go back to", async () => {
     server.free = { ...FREE, used: 10, left: 0 };
     server.estimate = { ...ESTIMATE, free: { ...START, can_start: false, code: "FREE_PAGES_OUT" } };
@@ -244,6 +254,19 @@ describe("a run on the own key that the page finds at work", () => {
     expect(relay.began).toEqual([]);
     expect(s.props(RunPanel)!.own).toEqual({ at: "elsewhere", calls: 3 });
   });
+  it.each<[string, Partial<Relay>, "here" | "elsewhere" | null]>([
+    ["it is connecting", { state: "connecting" }, "here"],
+    ["the line was lost, and it tries again", { state: "lost" }, "here"],
+    ["there is no line: nothing is drawn from here now", { state: "off" }, null],
+    ["there is no key here", { state: "off", key: { saved: false, tested_at: null } }, "elsewhere"],
+    ["the key was taken out of this browser while it drew: no other browser draws it", { state: "off", key: { saved: false, tested_at: null }, stoppedHere: "e1" }, null],
+    ["another manga stopped that way: this one is drawn somewhere else", { state: "off", key: { saved: false, tested_at: null }, stoppedHere: "e0" }, "elsewhere"],
+    ["nobody has looked for the key yet", { state: "off", key: { saved: null, tested_at: null } }, null],
+  ])("%s", async (_, over, at) => {
+    server.edition = AT_WORK;
+    tab(over);
+    expect((await open()).props(RunPanel)!.own!.at).toBe(at);
+  });
   it("a free manga opens no line", async () => {
     server.edition = { ...AT_WORK, lane: "free" };
     const s = await open();
@@ -303,8 +326,17 @@ describe("the next part", () => {
       expect(must.before).toMatchObject({ door: "no-key", instead: null });
       expect(elementsWith(must.s.tree(), "children").map((e) => e.props.children)).toContain(NEEDED.free.message);
     });
+    it("no key here: Add my key is not orange, the page over this card has its orange button", async () => {
+      const { s } = await card({ own: { key: { saved: false, tested_at: null } } });
+      const inside = stage(OwnStart, s.props(OwnStart)!);
+      expect(inside.props(AddKeyButton)).toMatchObject({ main: false });
+    });
     it("not chosen, or not possible for this person: as before", async () => {
       for (const o of [{ own: null }, { estimate: { ...ESTIMATE, own_key: null } }]) expect((await card(o)).before).toBeUndefined();
+    });
+    it("another payer is another button: its guard starts anew, and the line over it says whose key it is", async () => {
+      const button = async (own: null | undefined) => (await card({ own })).s.all(PaidButton)[0];
+      expect((await button(undefined)).key).not.toBe((await button(null)).key);
     });
     it("no estimate came: the press still names the key that the card names", async () => {
       server.estimate = null;

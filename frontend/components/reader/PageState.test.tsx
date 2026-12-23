@@ -115,9 +115,10 @@ describe("PageState: a manga on the person's own key", () => {
     expect(wrong).toMatch(/href="\/settings#model">Check my key/);
     for (const html of [none, wrong]) expect(html).not.toContain("<button");
   });
-  it("a page that failed: Retry failed pages, and who sends the bill", () => {
+  it("a page that failed: the button says whose money it spends, and who sends the bill", () => {
     const html = show(own({ status: "completed_with_failures", provider_stop: null }), { pg: page("failed") });
-    expect(html).toContain("Retry failed pages");
+    expect(html).toContain("Retry with my key");
+    expect(html).not.toContain("Retry failed pages");
     expect(html).toContain("Your provider bills you for each page it draws.");
     expect(html).not.toMatch(/free page|Technical detail/i);
   });

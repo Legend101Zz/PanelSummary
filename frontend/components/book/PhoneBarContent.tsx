@@ -83,7 +83,7 @@ export function PhoneBarContent(p: PhoneBarContentProps) {
             <p className={styles.barStatus} aria-hidden="true">
               {line ? <PaidLineText>{line}</PaidLineText> : p.heldLine ? p.heldLine : stageLine("awaiting_plan_review", edition.pages, edition.page_total || edition.pages.length)}
             </p>
-            {reason ? <BarReason size="sm">{reason}</BarReason> : <PlanReviewBarButton pending={p.pending} onApprove={() => p.onApprove(on === "own" ? "own" : "ours")} held={p.held} />}
+            {reason ? <BarReason size="sm">{reason}</BarReason> : <PlanReviewBarButton key={on} own={on === "own"} pending={p.pending} onApprove={() => p.onApprove(on === "own" ? "own" : "ours")} held={p.held} />}
           </>
         )}
       </PaidLineSlot>

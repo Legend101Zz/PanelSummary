@@ -476,6 +476,7 @@ export function RunPanel(p: RunPanelProps) {
     // the frame: "The run failed while planning the pages: MiniMax didn't answer." (the first sentence of the reason;
     // any more of it goes under the title). An unknown reason: the stage only, the raw text behind Technical detail.
     const canPress = own ? ways.own?.does === "draw" : !block;
+    const press = own ? OWN_KEY.tryAgainOwn : "Try again";
     const [first, ...more] = known ? r.plain.split(/(?<=[.!?])\s+/) : [""];
     const title = known ? `The run failed while ${what}: ${lowerFirst(first)}` : `The run failed while ${what}.`;
     return (
@@ -484,7 +485,7 @@ export function RunPanel(p: RunPanelProps) {
           {why || !canPress ? (
             more.length > 0 && <p>{more.join(" ")}</p>
           ) : (
-            <p>{more.length ? ((free || own) && /^Try again/.test(more[more.length - 1]) ? more.join(" ") : `${more.join(" ")} Then press Try again.`) : "Press Try again. If it fails again, wait a few minutes."}</p>
+            <p>{more.length ? ((free || own) && /^Try again/.test(more[more.length - 1]) ? more.join(" ") : `${more.join(" ")} Then press ${press}.`) : `Press ${press}. If it fails again, wait a few minutes.`}</p>
           )}
         </RunNote>
         {why}
@@ -556,7 +557,7 @@ export function RunPanel(p: RunPanelProps) {
       <p className={styles.soft}>Drawing is starting again, and these pages will be tried again.</p>
     ) : state === "partial" && !why && (!own || ways.own?.does === "draw") ? (
       <p className={styles.soft}>
-        {missing.length > 0 ? "Retry failed pages tries the missing pages again. The pages that are drawn stay as they are." : "Retry failed pages tries the run again. The pages that are drawn stay as they are."}
+        {own ? `${OWN_KEY.retryOwn} tries` : "Retry failed pages tries"} the {missing.length > 0 ? "missing pages" : "run"} again. The pages that are drawn stay as they are.
         {own ? ` ${OWN_KEY.eachPage}` : free ? ` ${freeRetryNote(missing.length, free.state?.left ?? null)}` : null}
       </p>
     ) : null;
