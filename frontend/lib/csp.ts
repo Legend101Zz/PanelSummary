@@ -3,12 +3,14 @@ import { PAIRS } from "@/lib/ownKey/pairs";
 /**
  * The Content Security Policy of every page (middleware.ts sends it). A person's own model key lies in this browser: this policy keeps every foreign
  * script out, so that none is there to read it. It is no wall around a script that runs already: that one can load a script from any host ('strict-dynamic'
- * trusts it) and take along what it knows; hostsPolicy() closes that way. It can still leave the page for another address or use WebRTC, which no policy
- * stops. scripts/look/csp-check.mjs shows what is blocked and what is not.
+ * trusts it) and take along what it knows; hostsPolicy() closes that way. Others stay open, and what it knows can go out on each: it can leave the page for
+ * another address (one that answers 204 leaves the page as it is, and nobody sees a thing), have an address fetched ahead by speculation rules (no sign
+ * either), or use WebRTC. scripts/look/csp-check.mjs shows what is blocked and what is not.
  *
  * - `script-src`: only a script that carries this request's nonce runs, and what it loads itself. (A browser that knows 'strict-dynamic' ignores
  *   'self'; an old one goes by 'self' and the nonce.)
- * - `connect-src`: our own address, the API with its socket, and the hosts of PAIRS, so that a new pair can't be forgotten here.
+ * - `connect-src`: our own address, the API with its socket, and the exact address of each of PAIRS, so that a new pair can't be forgotten here. Not the
+ *   pair's host: with a model key of their own, a stranger could have a person's key sent to another address there, an upload for example.
  * - `img-src`: pages of a PDF come from the API, the band on a spine is a blob: picture.
  *
  * `api` is API_URL (lib/api.ts): in development another origin than the page's, on the live site the page's own, written in full or as a path.
@@ -16,7 +18,7 @@ import { PAIRS } from "@/lib/ownKey/pairs";
  */
 export function policy({ nonce, api, dev }: { nonce: string; api: string; dev: boolean }): string {
   const origins = apiOrigins(api);
-  const pairs = new Set(Object.values(PAIRS).map((pair) => new URL(pair.url).origin));
+  const pairs = new Set(Object.values(PAIRS).map((pair) => pair.url));
   // next dev builds its modules with eval, puts no nonce on the script of a loading screen (so 'self' must count there, and it does only without
   // 'strict-dynamic'), and tells the page of a change over a socket.
   const loaded = dev ? "'unsafe-eval'" : "'strict-dynamic'";

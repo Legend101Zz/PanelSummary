@@ -368,7 +368,8 @@ every check that runs `book-check.mjs` (the guard and scroll runs, the `bc-*` an
 
 Opens every page of a **production build** and checks its Content Security Policy (`frontend/lib/csp.ts`, sent by `frontend/middleware.ts`). It needs only the
 web server: it answers for the API itself, with the page art of `backend/samples`, and for MiniMax, so nothing is sent there. A development server is
-refused, because its policy allows `eval`. It is not in `run-set.mjs`, which runs against the development server.
+refused, because its policy allows `eval`. It is not in `run-set.mjs`, which runs against the development server. CI runs `--only headers,strangers` on every
+pull request (the job `frontend`); the rest is yours to run.
 
 ```zsh
 cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8150 npx next build && npx next start -p 3150        # nothing listens on 8150
@@ -383,7 +384,9 @@ on the live site. Run it after every change to the policy, the middleware, `next
   and no script wraps it; no service worker.
 - `strangers`: what a hole in a page would let in (a script tag, an `onerror`, a frame, a form, ...) is blocked. Each case is shown twice: without the policy
   it must work, else the check proves nothing. The list `OPEN` in the script names what this policy lets through, and the check fails when that changes.
-- `ways-out`: MiniMax and the API's socket are allowed. Its `info` line says what no policy stops.
+  A call to the pair's own address at MiniMax gets through, one to any other address there does not.
+- `ways-out`: the pair's address and the API's socket are allowed. Its `info` line names the ways that stay open to a script that already runs: leaving the
+  page, going to an address that answers 204 and fetching one ahead by speculation rules (both show nothing on the page), and WebRTC.
 
 ## The press check: `press-check.mjs`
 
