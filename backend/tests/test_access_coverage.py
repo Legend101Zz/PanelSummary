@@ -6,7 +6,7 @@ import inspect
 import re
 from pathlib import Path
 
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, APIWebSocketRoute
 
 ACCESS_CALLS = (
     "book_for_read(",
@@ -49,6 +49,27 @@ def test_every_handler_calls_the_access_module():
         if not any(call in inspect.getsource(route.endpoint) for call in ACCESS_CALLS):
             missing.append(f"{sorted(route.methods)} {route.path}")
     assert not missing, f"these routes never ask the access module who is asking: {missing}"
+
+
+def test_the_one_socket_asks_who_is_there():
+    """The middleware sees HTTP only, so a socket has to check the Origin and the session itself. A new one needs a look too."""
+    from app import relay
+    from app.main import app
+
+    sockets = {route.path: route.endpoint for route in app.routes if isinstance(route, APIWebSocketRoute)}
+    assert list(sockets) == ["/relay"]
+    source = inspect.getsource(sockets["/relay"])
+    assert 'ws.headers.get("origin") in get_settings().cors_origins_list' in source and "relay.standing(token)" in source
+    standing = inspect.getsource(relay.standing)
+    assert "session_user(" in standing and "can_use_own_key(" in standing
+
+
+def test_the_worker_s_way_in_is_no_route():
+    """It is answered in front of the Origin check and the body limit (app/api/relay.py). A route under this address would
+    be answered there too: with a 404."""
+    from app.main import app
+
+    assert not [route.path for route in app.routes if getattr(route, "path", "").startswith("/internal")]
 
 
 def test_the_open_routes_are_real_routes():
