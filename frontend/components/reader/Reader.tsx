@@ -16,7 +16,7 @@ import {
   type EditionPage,
 } from "@/lib/api";
 import { useMedia, useNow, usePoll, useReducedMotion } from "@/lib/hooks";
-import { leftSave } from "@/lib/pendingSave";
+import { dropSave, leftSave } from "@/lib/pendingSave";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
@@ -44,6 +44,7 @@ import {
 } from "@/components/book/startCheck";
 import { SaveButton } from "@/components/feed/SaveButton";
 import { feedHref, nextMangaHref } from "@/components/feed/feedLogic";
+import { useSaves } from "@/components/feed/useSaves";
 import { SvgPage } from "@/components/SvgPage";
 import { Sheet } from "@/components/Paper";
 import { PageIcon, ZoomReset } from "@/components/Icons";
@@ -157,11 +158,13 @@ export function Reader({ bookId }: { bookId: string }) {
 
   // ---------------------------------------------------------------- data
 
+  const { saves, keep: keepSave, anew: savesAnew } = useSaves();
   useEffect(() => {
+    savesAnew();
     getBook(bookId)
       .then((b) => setBook(b))
       .catch(() => undefined);
-  }, [bookId]);
+  }, [bookId, savesAnew]);
 
   useEffect(() => {
     if (editionId) return;
@@ -398,10 +401,13 @@ export function Reader({ bookId }: { bookId: string }) {
   useEffect(() => {
     if (!finReady) setFinOpen(false);
   }, [finReady]);
-  // back from a sign-in that began with Save on FIN, which the address does not name: FIN is there again, and its button does the save
+  // back from a sign-in that began with Save on FIN, which the address does not name: FIN is there again, and its button does the save. Where there is
+  // no button for this person (it is their own, it is not public or not there any more, it has no end now), what waited is over
+  const noSave = fatal === "missing" || (!!edition && !finReady) || (!!book && !canSave(book));
   useEffect(() => {
-    if (finReady && canSave(book) && leftSave(Date.now()) === bookId) setFinOpen(true);
-  }, [finReady, book, bookId]);
+    if (noSave) dropSave();
+    else if (finReady && book && leftSave(Date.now()) === bookId) setFinOpen(true);
+  }, [noSave, finReady, book, bookId]);
   const finWas = useRef(false);
   useEffect(() => {
     if (finWas.current && !finOpen) {
@@ -843,7 +849,7 @@ export function Reader({ bookId }: { bookId: string }) {
             bookHref={bookHref}
             nextHref={nextMangaHref(bookId)}
             feedHref={feedHref(bookId)}
-            save={canSave(book) ? <SaveButton bookId={bookId} saved={book.saved === true} mine={false} bookHref={bookHref} onChange={(saved) => setBook((b) => (b?.id === bookId ? { ...b, saved } : b))} /> : null}
+            save={canSave(book) ? <SaveButton bookId={bookId} saved={saves[bookId] ?? book.saved === true} mine={false} bookHref={bookHref} onChange={(saved) => keepSave(bookId, saved)} /> : null}
             madeBy={book ? { mine: book.mine, owner_handle: book.owner_handle } : null}
           />
         ) : null}

@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import type { FeedItem } from "@/lib/api";
 import { useReducedMotion } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
+import { keepMark, withoutMark } from "@/lib/pendingSave";
 import { FEED } from "@/lib/words";
 import { FLIP_EASING } from "@/components/book/flip";
 import { ArrowDownIcon, ArrowUpIcon, Button, IconButton, RetryIcon } from "@/components/ui";
@@ -18,6 +19,7 @@ import { FeedTop } from "./FeedTop";
 import { SaveButton } from "./SaveButton";
 import { useFeed } from "./useFeed";
 import { useKeys } from "./useKeys";
+import { useSaves } from "./useSaves";
 import { FADE_MS } from "./usePageDrag";
 import styles from "./feed.module.css";
 
@@ -39,7 +41,7 @@ export function FeedScreen() {
   const [current, setCurrent] = useState(0);
   // both live as long as this screen: nothing about what a person reads is stored or sent
   const [pages, setPages] = useState<Record<string, number>>({});
-  const [saves, setSaves] = useState<Record<string, boolean>>({}); // what changed since the list was asked for
+  const { saves, keep: keepSave, anew: savesAnew } = useSaves();
   const [seen, setSeen] = useState<FeedItem[]>([]);
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const main = useRef<HTMLElement>(null);
@@ -60,14 +62,15 @@ export function FeedScreen() {
       after.current = past ? book : null;
       if (book) setPages((p) => ({ ...p, [book]: page }));
       setGone(new Set());
-      setSaves({});
+      savesAnew();
       setCurrent(0);
       open(book);
     },
-    [open],
+    [open, savesAnew],
   );
   useEffect(() => {
-    if (window.location.search !== address.current) openAt(window.location.search);
+    const from = withoutMark(window.location.search);
+    if (from !== address.current) openAt(from);
   }, [search, openAt]);
 
   // the address asked for the manga after a book: the list starts with that book, and stands on the next one
@@ -82,8 +85,8 @@ export function FeedScreen() {
   const href = card && feedHref(card.book_id, pageOf(card));
   const write = () => {
     if (!href || href === `/feed${address.current}`) return;
-    window.history.replaceState(null, "", href);
-    address.current = window.location.search;
+    window.history.replaceState(null, "", keepMark(href));
+    address.current = withoutMark(window.location.search);
   };
   const writeNow = useRef(write);
   writeNow.current = write;
@@ -248,7 +251,7 @@ export function FeedScreen() {
                       bookHref={`/books/${item.book_id}`}
                       next={feedHref(item.book_id, pageOf(item))}
                       current={i === current}
-                      onChange={(saved) => setSaves((s) => ({ ...s, [item.book_id]: saved }))}
+                      onChange={(saved) => keepSave(item.book_id, saved)}
                     />
                   }
                   next={items[i + 1] && !isGone(items[i + 1]) ? items[i + 1] : null}

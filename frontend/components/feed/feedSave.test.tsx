@@ -1,34 +1,39 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedItem } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
-import { elementsWith, emptyPage, stage } from "@/lib/testing/stage";
+import { leaveSave } from "@/lib/pendingSave";
+import { addressed, elementsWith, emptyPage, stage } from "@/lib/testing/stage";
 import { FeedCard } from "./FeedCard";
 import { FeedScreen } from "./FeedScreen";
 import type { SaveButtonProps } from "./SaveButton";
+import { sendSave } from "./sendSave";
 
 // What the feed gives to Save on each card, that it keeps what Save says, and the card it opens on after a book.
-const server = vi.hoisted(() => ({ items: [] as unknown[], search: "", later: null as Promise<unknown> | null }));
+const server = vi.hoisted(() => ({ items: [] as unknown[], search: "", later: null as Promise<unknown> | null, asks: 0, saving: null as Promise<unknown> | null }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(server.search) }));
-vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), getFeed: async (from: { cursor?: string }) => (from.cursor ? server.later : { items: server.items, next_cursor: server.later && "more", has_newer: false }) }));
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), saveBook: () => server.saving, getFeed: async (from: { cursor?: string }) => (server.asks++, from.cursor ? server.later : { items: server.items, next_cursor: server.later && "more", has_newer: false }) }));
 
 const item = (id: string, over: Partial<FeedItem> = {}): FeedItem => ({ book_id: id, edition_id: `e-${id}`, title: id, author: "", owner_handle: "writer", pages: [1, 2, 3], drawing: false, mine: false, saved: false, ...over });
 const ME: MeState = { status: "ready", user: null, signup: "open", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {} };
 
 async function open(search: string) {
   server.search = search;
-  const page = emptyPage({ window: { location: { search } } });
+  const site = addressed(`/feed${search}`);
+  const page = emptyPage({ window: site });
   vi.stubGlobal("window", page.window);
   vi.stubGlobal("document", page.document);
   const list = { scrollTop: 0, clientHeight: 800, querySelectorAll: () => [], querySelector: (slot: string) => ({ offsetTop: 800 * Number(/\d+/.exec(slot)![0]) }), addEventListener: () => {}, removeEventListener: () => {} };
   const s = stage(FeedScreen, {}, [[MeContext, ME]], () => list);
   await s.settle();
   const cards = () => s.all(FeedCard).map((c) => c.props as unknown as Parameters<typeof FeedCard>[0]);
-  return { ...s, list, cards, save: (id: string) => elementsWith(cards().find((c) => c.item.book_id === id)!.save, "bookId")[0].props as unknown as SaveButtonProps };
+  return { ...s, list, cards, site, save: (id: string) => elementsWith(cards().find((c) => c.item.book_id === id)!.save, "bookId")[0].props as unknown as SaveButtonProps };
 }
 
 beforeEach(() => {
   server.later = null;
+  server.saving = null;
+  server.asks = 0;
   server.items = [item("a"), item("b", { saved: true }), item("c")];
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
   return () => vi.unstubAllGlobals();
@@ -64,10 +69,54 @@ describe("Save on the cards of the feed", () => {
     s.save("a").onChange(true);
     await s.settle();
     server.search = "?book=b";
-    (window.location as { search: string }).search = "?book=b";
+    s.site.go("/feed?book=b");
     s.draw();
     await s.settle();
     expect(s.save("a").saved).toBe(false);
+  });
+});
+
+describe("a save that is under way when the list is asked for", () => {
+  it("is newer than what the list says, and so is how it ends", async () => {
+    let done = (_: unknown) => {};
+    server.items = [item("a"), item("b")];
+    server.saving = new Promise((r) => (done = r));
+    void sendSave("a", true, () => {});
+    const s = await open("");
+    expect([s.save("a").saved, s.save("b").saved]).toEqual([true, false]);
+    done({ saved: false }); // whatever the server says in the end
+    await s.settle();
+    expect(s.save("a").saved).toBe(false);
+  });
+});
+
+describe("the mark of a sign-in that began with Save", () => {
+  beforeEach(() => vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} }));
+  it("goes without a new question for the list, also when the person has done nothing yet", async () => {
+    const s = await open("?book=a&page=2&back=save0a1b2c3d");
+    s.site.go("/feed?book=a&page=2");
+    server.search = "?book=a&page=2";
+    s.draw();
+    await s.settle();
+    expect(server.asks).toBe(1);
+  });
+  it("stays when the feed writes its address, and the list is not asked for again when it goes", async () => {
+    leaveSave("a", "back=save0a1b2c3d", Date.now());
+    const s = await open("?book=a&page=2&back=save0a1b2c3d");
+    expect([s.save("a").next, server.asks]).toEqual(["/feed?book=a&page=2", 1]);
+    s.cards()[0].onPage(3);
+    await s.settle();
+    s.site.later();
+    expect(s.site.location.search).toBe("?book=a&page=3&back=save0a1b2c3d");
+    s.site.go("/feed?book=a&page=3");
+    server.search = "?book=a&page=3";
+    s.draw();
+    await s.settle();
+    expect([server.asks, s.save("a").next]).toEqual([1, "/feed?book=a&page=3"]);
+    s.cards()[0].onPage(1);
+    await s.settle();
+    s.site.later();
+    expect(s.site.location.search).toBe("?book=a&page=1");
   });
 });
 
