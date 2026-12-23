@@ -139,6 +139,7 @@ export async function modelKeyChecks({ web, api, out, check, only = CASES }) {
         const what = `${req.method()} ${url.pathname}`;
         if (what === "GET /auth/me") return world.me === "lost" ? route.abort().catch(() => undefined) : answer(route, [200, world.me]);
         if (what === "GET /status") return answer(route, [200, { api: "ok", limits: LIMITS, plan_review_default: false }]);
+        if (what === "GET /reports") return answer(route, world.me.user?.role === "owner" ? [200, []] : [404, { detail: "Not here." }]); // the owner's Settings have a chapter for them
         if (what === "GET /books") return answer(route, [200, []]);
         if (what === "GET /samples" || what.startsWith("GET /samples/")) return answer(route, [404, { detail: "Not found" }]); // the shelf, in `leave`
         if (world.writes[what]) return answer(route, await world.writes[what]());
