@@ -202,6 +202,7 @@ export function ContinueNext({
       variant="secondary"
       size="md"
       fullWidth={narrow}
+      className={styles.go}
       loading={pending}
       accessibleName={pending ? "Continue: starting" : undefined}
       disabled={off || (byOwn && estimate === undefined)}
