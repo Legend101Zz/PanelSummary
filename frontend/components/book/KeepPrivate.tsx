@@ -18,8 +18,8 @@ export interface KeepPrivateProps {
 }
 
 /**
- * The one line under the switch. It says what the state means; when a save was refused, the refusal takes the same line's place, so the
- * page keeps its height. Only the refusal is an alert.
+ * The one line under the switch. It says what the state means; when a save was refused, or nobody can tell whether it was saved, that is
+ * said in the same line's place. Only that is an alert.
  */
 export function keepPrivateLine(on: boolean, error: string | null, onLine: string = KEEP_PRIVATE.on): { text: string; alert: boolean } {
   if (error) return { text: error, alert: true };
@@ -27,10 +27,12 @@ export function keepPrivateLine(on: boolean, error: string | null, onLine: strin
 }
 
 /**
- * The line's place. In the same grid cell as the line, four invisible copies: the private hint, the public hint, the fixed refusal and the
- * longer line that nobody can tell whether it was saved. The cell is as tall as the tallest of them at this width, so switching and a failed save never move the page, whatever the width. A
- * longer refusal from the server may grow the cell; it is never cut. The copies are hidden, aria-hidden, hold nothing to press and are
- * marked as a reserve (as the estimate box's copy is).
+ * The line's place. In the same grid cell as the line, three invisible copies: the private hint, the public hint and the fixed refusal. The
+ * cell is as tall as the tallest of them at this width, so switching and a failed save never move the page, whatever the width. No room is
+ * held for "We could not tell whether this was saved...": it is a line longer on a phone, and every private book would show that line empty
+ * for a sentence that almost nobody sees. When it comes, after the person's own press, the page may grow by one line. A longer refusal from
+ * the server may grow the cell too; nothing is ever cut. The copies are hidden, aria-hidden, hold nothing to press and are marked as a
+ * reserve (as the estimate box's copy is).
  */
 function LineReserve({ onLine }: { onLine: string }) {
   return (
@@ -42,11 +44,9 @@ function LineReserve({ onLine }: { onLine: string }) {
       <span className={cx(styles.line, styles.reserve)} aria-hidden="true" data-reserve="keep-private-line">
         {KEEP_PRIVATE.off}
       </span>
-      {[ACCOUNT.saveFailed, ACCOUNT.saveUnclear].map((said) => (
-        <span key={said} className={cx(styles.line, styles.alert, styles.reserve)} aria-hidden="true" data-reserve="keep-private-line">
-          {said}
-        </span>
-      ))}
+      <span className={cx(styles.line, styles.alert, styles.reserve)} aria-hidden="true" data-reserve="keep-private-line">
+        {ACCOUNT.saveFailed}
+      </span>
     </>
   );
 }
