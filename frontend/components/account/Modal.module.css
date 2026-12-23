@@ -17,7 +17,12 @@
   padding: 28px 28px 24px;
   border: var(--app-border) solid var(--app-line);
   border-radius: 10px;
-  background: var(--app-card);
+  /* A shade on the lower edge while there is more below it. It stays with the edge; the card colour over it moves with the text (local), so at the
+     end, and in a dialog that does not scroll, it is covered. */
+  background:
+    linear-gradient(transparent, var(--app-card) 40%) left bottom / 100% 56px no-repeat local,
+    linear-gradient(transparent, var(--app-scrim)) left bottom / 100% 28px no-repeat scroll,
+    var(--app-card);
   box-shadow: 8px 8px 0 var(--app-shadow);
   color: var(--app-ink);
   font-family: var(--app-font-ui);
