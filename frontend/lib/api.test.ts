@@ -121,7 +121,7 @@ describe("reports", () => {
     ["a report has the reason and the words, and nothing about who sends it", () => reportBook("b1", "copyright", "It is in the shops."), "/books/b1/report", { reason: "copyright", note: "It is in the shops." }],
     ["hide", () => setHidden("b1", true), "/books/b1/hidden", { hidden: true }],
     ["show again", () => setHidden("b1", false), "/books/b1/hidden", { hidden: false }],
-    ["nothing wrong", () => closeReport("b1"), "/reports/b1/close", undefined],
+    ["nothing wrong: with the newest report that was read", () => closeReport("b1", "2026-12-22T10:00:00.123000+00:00"), "/reports/b1/close", { last_at: "2026-12-22T10:00:00.123000+00:00" }],
   ])("%s", async (_, send, path, body) => {
     const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => answer({ ok: true }));
     vi.stubGlobal("fetch", fetchMock);

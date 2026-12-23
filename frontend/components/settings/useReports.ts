@@ -26,5 +26,7 @@ export function useReports(siteOwner: boolean, onRefused: () => void) {
   useEffect(() => {
     if (siteOwner) void load();
   }, [siteOwner, load]);
-  return { reports, load };
+  /** Change one row here: the server did it, and no list came that shows it. */
+  const change = useCallback((bookId: string, now: Partial<ReportedBook>) => setReports((all) => all && all.map((r) => (r.book_id === bookId ? { ...r, ...now } : r))), []);
+  return { reports, load, change };
 }

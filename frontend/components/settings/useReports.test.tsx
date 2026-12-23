@@ -53,4 +53,13 @@ describe("useReports", () => {
     await u.settle();
     expect(u.now().reports).toEqual(["new"]);
   });
+  it("a row can be changed here, when the server did it and no list came", async () => {
+    server.answers = [async () => [{ book_id: "a", open: true }, { book_id: "b", open: true }]];
+    const u = used(true);
+    u.now().change("a", { open: false }); // no list yet
+    await u.settle();
+    u.now().change("a", { open: false });
+    await u.settle();
+    expect(u.now().reports).toEqual([{ book_id: "a", open: false }, { book_id: "b", open: true }]);
+  });
 });

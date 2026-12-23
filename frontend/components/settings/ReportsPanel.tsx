@@ -1,35 +1,67 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { closeReport, setHidden, type ReportedBook } from "@/lib/api";
+import { useComeBack } from "@/lib/hooks";
 import { FEED, REPORTS } from "@/lib/words";
 import { anotherModalOpen, mayHaveWorked } from "@/components/account/deleteAccount";
 import { usePresence } from "@/components/account/presence";
-import { Button, CheckIcon, RetryIcon, Skeleton } from "@/components/ui";
+import { Button, CheckIcon, InfoIcon, RetryIcon, Skeleton } from "@/components/ui";
 import { HideDialog } from "./HideDialog";
 import { ReportCard, type ReportPress } from "./ReportCard";
 import styles from "./reports.module.css";
 
-const SEND: Record<ReportPress, (bookId: string) => Promise<unknown>> = { hide: (id) => setHidden(id, true), show: (id) => setHidden(id, false), close: closeReport };
+const SEND: Record<ReportPress, (report: ReportedBook) => Promise<unknown>> = {
+  hide: (r) => setHidden(r.book_id, true),
+  show: (r) => setHidden(r.book_id, false),
+  close: (r) => closeReport(r.book_id, r.last_at),
+};
+/** What a press that worked changes. */
+const DONE: Record<ReportPress, Partial<ReportedBook>> = { hide: { hidden: true, open: false }, show: { hidden: false }, close: { open: false } };
 const isDone = (what: ReportPress, now: ReportedBook) => (what === "hide" ? now.hidden : what === "show" ? !now.hidden : !now.open);
+/** Which cards stand where, and what they tell. */
+const looks = (reports: ReportedBook[] | null | undefined) => JSON.stringify(reports?.map((r) => [r.book_id, r.last_at, r.open, r.hidden]));
+
+/** After the list has changed no press counts for so long: the second tap of a double one would meet the card that has come under the finger. */
+export const HOLD_MS = 600;
 
 export interface ReportsPanelProps {
   /** undefined: on its way; null: it could not be loaded. */
   reports: ReportedBook[] | null | undefined;
   /** Ask for the list again: what came, or null. */
   load: () => Promise<ReportedBook[] | null>;
+  /** Change one here, when the list that would show it did not come. */
+  change: (bookId: string, now: Partial<ReportedBook>) => void;
   /** The site owner's own handle. */
   handle: string;
 }
 
 /** What people reported, for the site owner: the open ones, then those that need nothing more. After each press the list is asked for again, and has the last word. */
-export function ReportsPanel({ reports, load, handle }: ReportsPanelProps) {
-  const [work, setWork] = useState<{ id: string; what: ReportPress } | null>(null);
+export function ReportsPanel({ reports, load, change, handle }: ReportsPanelProps) {
+  /** The press that is under way; "held": none, and none is taken. The ref is for a second press before the next draw. */
+  const [work, setWork] = useState<{ id: string; what: ReportPress } | "held" | null>(null);
   const underWay = useRef(false);
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const free = () => {
+    underWay.current = false;
+    setWork(null);
+  };
+  const hold = () => {
+    underWay.current = true;
+    setWork("held");
+    timer.current = window.setTimeout(free, HOLD_MS);
+  };
+  useComeBack(async () => {
+    if (underWay.current) return;
+    const list = await load();
+    if (list && !underWay.current && looks(list) !== looks(reports)) hold();
+  }, true);
+
   const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
   // the button that was pressed goes with its card, so what was done takes the focus, and comes into view. An object: the same words twice are said twice
-  const [said, setSaid] = useState<{ text: string } | null>(null);
+  const [said, setSaid] = useState<{ text: string; done: boolean } | null>(null);
   const saidRef = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
     if (said) saidRef.current?.focus();
@@ -39,23 +71,28 @@ export function ReportsPanel({ reports, load, handle }: ReportsPanelProps) {
   const { mounted, closing } = usePresence(ask?.open === true);
   const closeAsk = () => setAsk((a) => a && { ...a, open: false });
 
-  /** Why it did not work; "" when it did, or when the manga is not there any more. */
-  async function run({ book_id: id, title }: ReportedBook, what: ReportPress): Promise<string> {
-    if (underWay.current) return "";
+  /** Why it did not work; "" when there is nothing to try again: it worked, the manga is not there any more, or a newer report has to be read first. */
+  async function run(report: ReportedBook, what: ReportPress): Promise<string> {
+    const { book_id: id, title } = report;
+    window.clearTimeout(timer.current);
     underWay.current = true;
     setWork({ id, what });
     setProblem(null);
     setSaid(null);
     let error: unknown = null;
-    await SEND[what](id).catch((e: unknown) => (error = e ?? new Error("no reason")));
+    await SEND[what](report).catch((e: unknown) => (error = e ?? new Error("no reason")));
     const list = await load();
     const now = list?.find((r) => r.book_id === id);
-    underWay.current = false;
-    setWork(null);
-    if (!error || (now && isDone(what, now))) setSaid({ text: REPORTS.did[what](title) });
-    else if (list && !now) setSaid({ text: FEED.gone });
-    else return !list && mayHaveWorked(error) ? REPORTS.unclear : REPORTS.failed;
-    return "";
+    let text = "";
+    if (what === "close" && now?.open && now.last_at !== report.last_at) setSaid({ text: REPORTS.newer, done: false });
+    else if (!error || (now && isDone(what, now))) setSaid({ text: REPORTS.did[what](title), done: true });
+    else if (list && !now) setSaid({ text: FEED.gone, done: false });
+    else text = !list && mayHaveWorked(error) ? REPORTS.unclear : REPORTS.failed;
+    if (!error && !list) change(id, DONE[what]);
+    // the dialog stays where it is when it did not work, and takes the next press at once
+    if (text && what === "hide") free();
+    else hold();
+    return text;
   }
   const press = async (report: ReportedBook, what: ReportPress, from: HTMLElement) => {
     if (underWay.current) return;
@@ -94,7 +131,7 @@ export function ReportsPanel({ reports, load, handle }: ReportsPanelProps) {
         <p ref={saidRef} tabIndex={-1} className={styles.said} data-said="">
           {said ? (
             <>
-              <CheckIcon size={18} strokeWidth={3} />
+              {said.done ? <CheckIcon size={18} strokeWidth={3} /> : <InfoIcon size={18} />}
               <span>{said.text}</span>
             </>
           ) : null}
@@ -104,7 +141,14 @@ export function ReportsPanel({ reports, load, handle }: ReportsPanelProps) {
       {parts.map((part) => (
         <ul key={part[0].open ? "open" : "closed"} className={styles.reports}>
           {part.map((r) => (
-            <ReportCard key={r.book_id} report={r} busy={work?.id === r.book_id ? work.what : null} problem={problem?.id === r.book_id ? problem.text : ""} onPress={(what, from) => void press(r, what, from)} />
+            <ReportCard
+              key={r.book_id}
+              report={r}
+              busy={work && work !== "held" && work.id === r.book_id ? work.what : null}
+              off={work !== null}
+              problem={problem?.id === r.book_id ? problem.text : ""}
+              onPress={(what, from) => void press(r, what, from)}
+            />
           ))}
         </ul>
       ))}

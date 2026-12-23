@@ -1034,6 +1034,8 @@ export const REPORTS = {
   },
   /** After a press, with the title. */
   did: { hide: (title: string): string => `Hidden: ${title}`, show: (title: string): string => `Shown again: ${title}`, close: (title: string): string => `Closed: ${title}` },
+  /** "Nothing wrong" closes only what was read. */
+  newer: "A new report came in. Read it first.",
   failed: "That did not work. Try again.",
   /** The answer was lost, and so was the list that would tell. */
   unclear: "We could not tell if this worked. Try again.",

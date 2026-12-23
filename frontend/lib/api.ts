@@ -579,8 +579,8 @@ export interface ReportedBook {
 }
 /** Site owner only. The open ones first, and in both parts the newest first. */
 export const getReports = () => request<ReportedBook[]>("/reports");
-/** Site owner only: there is nothing wrong with the manga. */
-export const closeReport = (bookId: string) => post<{ ok: boolean }>(`/reports/${bookId}/close`);
+/** Site owner only: there is nothing wrong with the manga. `lastAt`: `last_at` of the report that was read. 409 when a newer one came since: it stays open. */
+export const closeReport = (bookId: string, lastAt: string) => post<{ ok: boolean }>(`/reports/${bookId}/close`, { last_at: lastAt });
 /** Site owner only: hide a manga from everybody but its maker, which closes its report, or show it again. */
 export const setHidden = (bookId: string, hidden: boolean) => post<{ hidden: boolean }>(`/books/${bookId}/hidden`, { hidden });
 
