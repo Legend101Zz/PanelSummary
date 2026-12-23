@@ -163,13 +163,15 @@ def most_pages(words: int, sections: int, left: int) -> int:
 
 def free_plan_pages(words: int, sections: int, left: int, *, core_claims: int = 0) -> dict[str, int]:
     """What the plan goal is told of its page budget in a free run. Many core claims would give it more pages than were
-    promised: the maximum stays. The rest is the goal's own when its own maximum fits. If not, the claims do not raise
-    the minimum either: the goal refuses a plan outside the two, and every refusal is a paid turn."""
+    promised: the maximum stays. The rest is the goal's own when its own maximum fits; its range is two wide or more.
+
+    A cut plan has the same room below its most: the goal refuses a plan outside the two numbers, and every refusal is a
+    paid turn. So neither the claims nor a long text raise the minimum to the maximum. The plan aims for the most."""
     most = most_pages(words, sections, left)
     if page_budget(words + _AS_THE_GOAL_ROUNDS, sections, core_claims)[1] <= most:
         return {"max": most}
     minimum, _ = page_budget(words + _AS_THE_GOAL_ROUNDS, sections)
-    return {"min": min(minimum, most), "max": most, "target": most}
+    return {"min": max(1, min(minimum, most - 2)), "max": most, "target": most}
 
 
 def check_limits(
