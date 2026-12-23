@@ -484,26 +484,37 @@ def test_a_book_that_is_removed_while_the_sample_is_installed_stays_away(tmp_pat
 
 
 @needs_mongo
-def test_a_book_that_was_kept_only_for_the_edition_of_the_sample_is_not_kept(tmp_path, monkeypatch):
-    """Removed at the very end of the install: the notes of the sample make it a processed book by then."""
+@pytest.mark.parametrize("held_by_another", [False, True])
+@pytest.mark.parametrize("after, what_it_does", [("LibraryBook", "deleted"), ("Edition", "kept")])
+def test_nothing_stays_of_a_sample_whose_book_was_removed_during_the_install(tmp_path, monkeypatch, after, what_it_does, held_by_another):
+    """Removed at the very start of the install, which then writes the PDF again, or at its very end: the notes of the sample
+    make it a processed book by then, which is kept. The PDF stays only when somebody else has it."""
 
     async def scenario(api: httpx.AsyncClient):
+        from app import documents
         from app.deletion import let_go
-        from app.documents import Edition, LibraryBook
+        from app.documents import LibraryBook
+        from app.settings import get_settings
 
-        real_insert = Edition.insert
+        _, pdf_hash = _sample_pdf()
+        path = get_settings().pdf_dir / f"{pdf_hash}.pdf"
+        if held_by_another:
+            await LibraryBook(title="Theirs", pdf_hash=pdf_hash, pdf_path=str(path), owner_id=str((await make_user("member")).id)).insert()
+        model = getattr(documents, after)
+        real_insert = model.insert
 
-        async def then_removed(edition, *args, **kwargs):
-            made = await real_insert(edition, *args, **kwargs)
-            assert await let_go(await LibraryBook.find_one()) == "kept"
+        async def then_removed(row, *args, **kwargs):
+            made = await real_insert(row, *args, **kwargs)
+            assert await let_go(await LibraryBook.find_one({"title": {"$ne": "Theirs"}})) == what_it_does
             return made
 
         with monkeypatch.context() as patched:
-            patched.setattr(Edition, "insert", then_removed)
+            patched.setattr(model, "insert", then_removed)
             answer = await api.post("/samples/andersen")
         assert (answer.status_code, answer.json()) == REMOVED
-        assert await _rows() == {}
-        assert (await api.post("/samples/andersen")).status_code == 200
+        assert await _rows() == ({"LibraryBook": 1} if held_by_another else {})
+        assert [one.name for one in path.parent.iterdir()] == ([path.name] if held_by_another else [])
+        assert (await api.post("/samples/andersen")).status_code == 200 and path.is_file()
 
     _run(monkeypatch, tmp_path, scenario)
 

@@ -19,7 +19,7 @@ from test_feed import NOW, _maker, _manga
 from test_kept_books import _processed_book
 from test_ownership import _insert_book
 from test_preflight import needs_mongo
-from test_saves import NOT_FOUND, _as, _InOrder, _library
+from test_saves import NOT_FOUND, _as, _InOrder, _library, _press
 
 OWNER = "owner@example.test"
 NO_ROUTE = {"detail": "Not Found"}
@@ -343,6 +343,35 @@ def test_a_report_goes_with_its_book(monkeypatch, tmp_path, how):
 
 
 @needs_mongo
+@pytest.mark.parametrize("press", ["report", "hide", "show"])
+def test_a_book_that_goes_right_after_it_was_looked_up(monkeypatch, tmp_path, press):
+    async def scenario():
+        from app import access, deletion
+        from app.documents import User
+
+        site_owner, writer = await make_user("owner"), await _maker("writer")
+        book = await _insert_book(writer, with_pdf=True, hidden_at=NOW if press == "show" else None)
+        real = access.book_for_read
+
+        async def then_removed(*args):
+            found = await real(*args)
+            await deletion.let_go(found)
+            return found
+
+        monkeypatch.setattr(access, "book_for_read", then_removed)
+        async with await _as(site_owner) as api:
+            if press == "report":
+                answer = await _send(api, book, note="x")
+            else:
+                answer = await api.post(f"/books/{book.id}/hidden", json={"hidden": press == "hide"})
+        assert (answer.status_code, answer.json()) == (404, NOT_FOUND)
+        assert await _book(book) is None and await _rows() == []
+        assert (await User.get(writer.id)).hidden_pdfs == []
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_reports_that_meet_a_removal(monkeypatch, tmp_path):
     """Really at the same time, with nobody cut off: nothing at all is left."""
 
@@ -365,9 +394,55 @@ def test_reports_that_meet_a_removal(monkeypatch, tmp_path):
     _run(monkeypatch, tmp_path, scenario)
 
 
+@needs_mongo
+@pytest.mark.parametrize("how", ["removed", "removed and kept", "the account is deleted"])
+def test_nobody_can_hold_a_removal_open(monkeypatch, tmp_path, how):
+    """Twenty reports and saves are on their way at every moment, for as long as it takes. And in the middle of the removal
+    its maker makes the book public again."""
+
+    async def scenario():
+        from app import deletion
+        from app.documents import LibraryBook, Save
+
+        writer = await _maker("writer")
+        book = await _insert_book(writer, with_pdf=True) if how == "removed" else (await _processed_book(writer))[0]
+        told, over = Counter(), asyncio.Event()
+
+        async def again_and_again(press):
+            while not over.is_set():
+                told[(await press()).status_code] += 1
+
+        async with await _as(None) as guest, await _as(await _maker("reader")) as reader, await _as(writer) as maker:
+            presses = [lambda: _send(guest, book, note="x")] * 15 + [lambda: _press(reader, book)] * 5
+            real = deletion.stop_jobs
+
+            async def then_made_public(book):
+                await real(book)
+                assert (await maker.post(f"/books/{book.id}/visibility", json={"visibility": "public"})).status_code == 200
+
+            monkeypatch.setattr(deletion, "stop_jobs", then_made_public)
+            flood = [asyncio.create_task(again_and_again(press)) for press in presses]
+            while told[200] < 40:
+                await asyncio.sleep(0.01)
+            try:
+                async with asyncio.timeout(15):  # a moment is enough
+                    if how == "the account is deleted":
+                        answer = await maker.post("/auth/delete", json={"handle": "writer"})
+                    else:
+                        answer = await maker.post(f"/books/{book.id}/remove")
+                assert answer.json() == {"ok": True}
+            finally:
+                over.set()
+                await asyncio.gather(*flood)
+        assert set(told) == {200, 404} and await LibraryBook.find_all().count() == 0
+        assert await _rows() == [] and await Save.find_all().count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
 _COMMANDS = {
     "book_reports.find_one_and_update", "book_reports.update_one", "book_reports.delete_one",
-    "library_books.find_one", "library_books.update_one", "library_books.delete_one",
+    "library_books.find_one_and_update", "library_books.update_one", "library_books.delete_one",
 }  # fmt: skip
 
 
@@ -403,7 +478,7 @@ def test_a_report_and_a_removal_in_every_order(monkeypatch, tmp_path, reported_b
                     if "d" not in order:
                         (row,) = rows
                         assert "expires_at" not in row and row["reasons"]["other"] == 1 + reported_before
-                seen["began again"] += order.count("d") > 3
+                seen["began again"] += order.count("d") > 4
                 if there:
                     seen["repeated"] += 1
                     await deletion.let_go(book)
@@ -434,7 +509,7 @@ def test_a_report_is_sure_only_of_the_row_that_it_wrote(monkeypatch, tmp_path):
             assert [row for row in await _rows() if "expires_at" not in row] == []
 
         works = {who: lambda: add_report(str(book.id), "other", "x") for who in "ab"} | {"d": lambda: deletion.let_go(book)}
-        await _InOrder(monkeypatch, _COMMANDS).run("aaddbad", works, look)
+        await _InOrder(monkeypatch, _COMMANDS).run("aadddbad", works, look)
 
     _run(monkeypatch, tmp_path, scenario)
 

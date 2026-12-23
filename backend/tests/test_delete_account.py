@@ -905,7 +905,7 @@ def _stop_before_write(patched, number: int) -> list:
     for name in ("LibraryBook", "KeptBook", "Edition", "EditionPage", "EditionArtifact", "BookUnderstanding", "BookSource",
                  "GenerationJob", "Session", "User", "FreePagesRecord"):
         rows = getattr(documents, name).get_motor_collection()
-        for method in ("delete_one", "delete_many", "update_one", "update_many", "find_one_and_delete"):
+        for method in ("delete_one", "delete_many", "update_one", "update_many", "find_one_and_delete", "find_one_and_update"):
             patched.setattr(rows, method, stopping(getattr(rows, method), f"{name}.{method}"))
     pdfs, path_type = get_settings().pdf_dir, type(get_settings().pdf_dir)
     for method in ("rename", "unlink"):
@@ -947,6 +947,39 @@ def test_a_deletion_stopped_before_any_write_leaves_the_book_or_no_file(monkeypa
                 assert list(pdfs.iterdir()) == [], stopped_at[-1]
                 assert await LibraryBook.get(book.id) is None
         assert {"file.rename", "file.unlink", "LibraryBook.delete_one", "User.find_one_and_delete"} <= set(stopped_at)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("read", [False, True])  # deleted, or kept with no owner
+def test_a_removal_stopped_before_any_write_leaves_a_private_book(monkeypatch, tmp_path, read):
+    """Private from its first write on. And that the site owner had hidden the book is never lost."""
+
+    async def scenario():
+        from app.deletion import let_go
+        from app.documents import LibraryBook, User, utcnow
+
+        stopped_at, me = [], await make_user("member")
+        for number in range(1, 100):
+            book, *_ = await _full_book(me, pdf_hash=f"{number:064x}", read=read)
+            await LibraryBook.get_motor_collection().update_one(
+                {"_id": book.id}, {"$set": {"visibility": "public", "hidden_at": utcnow()}}
+            )
+            with monkeypatch.context() as patched:
+                writes = _stop_before_write(patched, number)
+                try:
+                    await let_go(book)
+                except _Stopped:
+                    stopped_at.append(writes[-1])
+                else:
+                    break
+            row = await LibraryBook.get(book.id)
+            if row is None:
+                assert book.pdf_hash in (await User.get(me.id)).hidden_pdfs, writes
+            else:
+                assert row.visibility == ("public" if number == 1 else "private") and row.hidden_at is not None, writes
+        assert stopped_at[0] == "LibraryBook.update_one" and "LibraryBook.delete_one" in stopped_at
 
     _run(monkeypatch, tmp_path, scenario)
 

@@ -1115,11 +1115,13 @@ def test_a_form_that_names_a_charset_is_refused_unread(monkeypatch, tmp_path, pa
 
 
 @needs_mongo
+@pytest.mark.parametrize("fails", ["the insert", "the look for a hidden one before it"])
 @pytest.mark.parametrize("held_by_another", [False, True])
-def test_a_book_that_cannot_be_inserted_leaves_no_file_of_its_own(monkeypatch, tmp_path, held_by_another):
+def test_a_book_that_cannot_be_inserted_leaves_no_file_of_its_own(monkeypatch, tmp_path, held_by_another, fails):
     async def scenario():
         from pymongo.errors import DocumentTooLarge
 
+        from app import hiding
         from app.documents import LibraryBook
         from app.main import app
 
@@ -1128,10 +1130,10 @@ def test_a_book_that_cannot_be_inserted_leaves_no_file_of_its_own(monkeypatch, t
         if held_by_another:
             await _insert_book(await make_user("member"), pdf_hash=pdf_hash)
 
-        async def refuse(book, *args, **kwargs):
+        async def refuse(*args, **kwargs):
             raise DocumentTooLarge("too large")
 
-        monkeypatch.setattr(LibraryBook, "insert", refuse)
+        monkeypatch.setattr(*((LibraryBook, "insert") if fails == "the insert" else (hiding, "from_the_start")), refuse)
         async with await owner_client(app) as api:
             with pytest.raises(DocumentTooLarge):
                 await api.post("/upload", files=_file(data))

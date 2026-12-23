@@ -155,14 +155,25 @@ async def _gives_money_back(book_id: str) -> AsyncIterator[set[str]]:
     await _give_money_back(found)
 
 
+_PRIVATE = {"$set": {"visibility": "private"}}
+
+
+async def _close_to_others(book: LibraryBook) -> None:
+    """The first write of every removal makes the book private: from here on only its person and the site owner find it, so
+    that no flood of saves and reports holds the removal open. A removal that breaks off leaves a private book."""
+    await LibraryBook.get_motor_collection().update_one({"_id": book.id}, _PRIVATE)
+
+
 async def _delete_saves_and_row(book_id: ObjectId) -> None:
     """Everybody's saves of the book and its report, and then its row, which goes only when no save and no report came in
-    between: a stop leaves the book, to delete again, or nothing of the two (``app/saves.py``).
+    between: a stop leaves the book, to delete again, or nothing of the two (``app/saves.py``). Each pass makes the book
+    private again, for its person may have made it public meanwhile.
 
     That a hidden book was hidden is remembered before its row goes (``app/hiding.py``), and the row goes only when it was
     not hidden or shown in between. Once remembered, it is not forgotten here: only the site owner's press does that."""
     books = LibraryBook.get_motor_collection()
-    while (row := await books.find_one({"_id": book_id}, {"save_mark": 1, "hidden_at": 1, "owner_id": 1, "pdf_hash": 1})) is not None:
+    needed = {"save_mark": 1, "hidden_at": 1, "owner_id": 1, "pdf_hash": 1}
+    while (row := await books.find_one_and_update({"_id": book_id}, _PRIVATE, needed)) is not None:
         await Save.get_motor_collection().delete_many({"book_id": str(book_id)})
         await BookReport.get_motor_collection().delete_one({"book_id": str(book_id)})
         hidden_at = row.get("hidden_at")
@@ -180,11 +191,12 @@ async def delete_book(book: LibraryBook) -> None:
     of the other dies after its row went and before the file is looked at once more (which also takes a file that an
     upload wrote back meanwhile).
 
-    The jobs go first: a running job then loses its lease and stops. A job that ends while this runs can still write a
-    row after the first pass (its own guard sees the book until the row is gone), so the dependent rows are deleted once
-    more after the book row, for the editions the first pass found as well (their rows are gone by then, but a running
-    job's late pages and artifacts still name them)."""
+    The book is made private, and then the jobs go: a running job loses its lease and stops. A job that ends while this
+    runs can still write a row after the first pass (its own guard sees the book until the row is gone), so the dependent
+    rows are deleted once more after the book row, for the editions the first pass found as well (their rows are gone by
+    then, but a running job's late pages and artifacts still name them)."""
     book_id = str(book.id)
+    await _close_to_others(book)
     await stop_jobs(book)
     async with _gives_money_back(book_id) as found:
         await _delete_dependents(book_id, found)
@@ -241,9 +253,10 @@ async def _cut_loose(book_id: str, found: set[str]) -> None:
 
 async def keep_book(book: LibraryBook) -> None:
     """Cut a processed book loose from its person: a ``KeptBook`` takes the place of the book row. Its source,
-    editions with reading notes and PDF file stay. The kept row is made first and the book row goes last, so a run
+    editions with reading notes and PDF file stay. The kept row is made early and the book row goes last, so a run
     that stops half way can be run again. A job that was still writing is cleaned up after once more."""
     book_id = str(book.id)
+    await _close_to_others(book)
     await stop_jobs(book)
     await KeptBook.get_motor_collection().update_one(
         {"_id": book.id},

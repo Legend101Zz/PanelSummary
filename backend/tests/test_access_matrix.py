@@ -73,7 +73,7 @@ ROWS = [
     ("GET", "/reports", "site owner"),
     ("POST", "/reports/{book_id}/close", "site owner"),  # after the report
     ("POST", "/books/{book_id}/hidden", "site owner"),
-    ("POST", "/books/{book_id}/visibility", "write"),  # "private": the site owner may hide a member's book
+    ("POST", "/books/{book_id}/visibility", "write"),  # "private": the site owner may make a member's book private
     ("POST", "/books/{book_id}/visibility?public", "own"),  # "public"
     ("POST", "/books/{book_id}/remove", "own"),
 ]
