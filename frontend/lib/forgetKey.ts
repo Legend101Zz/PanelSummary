@@ -1,6 +1,11 @@
 /**
- * Takes the person's own model key out of this browser: first every open page of the site stops using it, in this tab and in the others, then
- * it is removed. The key itself never comes through here, and the message to the other tabs has nothing in it.
+ * Takes the person's own model key out of this browser. First this page stops using it and the other open tabs are told, then it is removed. The
+ * key itself never comes through here, and the message to the other tabs has nothing in it.
+ *
+ * Nobody waits for the other tabs. A tab that sleeps or is busy hears the message late, perhaps long after the key is gone, or never. Until then:
+ *   - a request to the provider that is already out keeps its key, and goes on;
+ *   - a new one finds no key: whoever makes a request must read the key from the store for it, and never keep it from one to the next;
+ *   - what such a tab saves is not covered. It must ask who is signed in first (stillHere), and look at the store again when the message comes.
  */
 import { removeKeys } from "@/lib/ownKey/keyStore";
 
@@ -25,7 +30,7 @@ const stopHere = () => {
   }
 };
 
-/** `stop` ends what a page does with the key. It is called just before the key is removed, by this tab or by another. The result ends the listening. */
+/** `stop` ends what a page does with the key. It is called just before this tab removes the key; for a removal in another tab, when this tab gets round to it (see above). The result ends the listening. */
 export function onKeyGoing(stop: () => void): () => void {
   if (!tabs && (tabs = open())) tabs.onmessage = stopHere;
   here.add(stop);
