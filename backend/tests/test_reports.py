@@ -24,6 +24,7 @@ from test_saves import NOT_FOUND, _as, _InOrder, _library, _press
 OWNER = "owner@example.test"
 NO_ROUTE = {"detail": "Not Found"}
 NO_REPORT = {"detail": "Report not found"}
+NEWER = {"detail": "A new report came in."}
 
 
 def _run(monkeypatch, tmp_path, scenario):
@@ -49,6 +50,15 @@ async def _list(api) -> list[dict]:
     answer = await api.get("/reports")
     assert answer.status_code == 200, answer.text
     return answer.json()
+
+
+async def _read(api, book) -> dict:
+    """The report of this book, as the list has it now."""
+    return next(one for one in await _list(api) if one["book_id"] == str(book.id))
+
+
+async def _close(api, book, last_at: str):
+    return await api.post(f"/reports/{getattr(book, 'id', book)}/close", json={"last_at": last_at})
 
 
 def _whole(answer) -> tuple:
@@ -229,7 +239,7 @@ def test_the_list(monkeypatch, tmp_path):
             await _report(api, nobodys)
             await _report(guest, a, "harmful", note="second")
             for book in (b, d):
-                assert (await api.post(f"/reports/{book.id}/close")).json() == {"ok": True}
+                assert (await _close(api, book, (await _read(api, book))["last_at"])).json() == {"ok": True}
             books = LibraryBook.get_motor_collection()
             await books.update_one({"_id": c.id}, {"$set": {"hidden_at": NOW}})
             await books.update_one({"_id": orphan.id}, {"$set": {"owner_id": str(ObjectId())}})
@@ -261,15 +271,73 @@ def test_a_new_report_opens_a_closed_row_again(monkeypatch, tmp_path):
         book, quiet = await _manga(await _maker("writer")), await _manga(await _maker("another"))
         async with await _as(await make_user("owner")) as api, await _as(None) as guest:
             await _report(guest, book, note="one")
+            last_at = (await _read(api, book))["last_at"]
             for _ in range(2):  # closing a closed one is fine
-                assert (await api.post(f"/reports/{book.id}/close")).json() == {"ok": True}
+                assert (await _close(api, book, last_at)).json() == {"ok": True}
                 assert [(one["open"], one["notes"]) for one in await _list(api)] == [(False, ["one"])]
             await _report(guest, book, note="two")
             assert [(one["open"], one["notes"], one["reasons"]) for one in await _list(api)] == [(True, ["one", "two"], {"other": 2})]
             for nothing, said in ((quiet.id, NO_REPORT), ("f" * 24, NOT_FOUND), ("nothing", NOT_FOUND)):
-                answer = await api.post(f"/reports/{nothing}/close")
+                answer = await _close(api, nothing, last_at)
                 assert (answer.status_code, answer.json()) == (404, said)
         assert len(await _rows()) == 1  # and that made no row
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_only_what_the_site_owner_has_read_is_closed(monkeypatch, tmp_path):
+    async def scenario():
+        from app import access
+
+        book = await _manga(await _maker("writer"))
+        async with await _as(await make_user("owner")) as api, await _as(None) as guest:
+            await _report(guest, book, note="one")
+            one = await _read(api, book)
+            await _report(guest, book, "harmful", note="two")
+            before = await _rows()
+            for moment in (one["last_at"], "2030-01-01T00:00:00Z"):
+                answer = await _close(api, book, moment)
+                assert (answer.status_code, answer.json()) == (409, NEWER)
+            assert await _rows() == before and before[0]["open"]
+
+            # one that comes while it is being closed
+            two, real = await _read(api, book), access.book_for_read
+
+            async def then_reported(*args):
+                found = await real(*args)
+                monkeypatch.setattr(access, "book_for_read", real)
+                await _report(guest, book, note="three")
+                return found
+
+            monkeypatch.setattr(access, "book_for_read", then_reported)
+            assert (await _close(api, book, two["last_at"])).status_code == 409
+            three = await _read(api, book)
+            assert (three["open"], three["notes"]) == (True, ["one", "two", "three"])
+
+            # the same moment, however it is written
+            moment = datetime.fromisoformat(three["last_at"]).astimezone(timezone(timedelta(hours=5, minutes=30)))
+            assert (await _close(api, book, moment.isoformat())).json() == {"ok": True}
+            assert (await _read(api, book))["open"] is False
+            assert (await _close(api, book, two["last_at"])).status_code == 409  # a list from before says nothing about a closed one either
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_closing_needs_the_moment_that_was_read(monkeypatch, tmp_path):
+    async def scenario():
+        book = await _manga(await _maker("writer"))
+        async with await _as(await make_user("owner")) as api, await _as(None) as guest:
+            await _report(guest, book)
+            good = json.dumps((await _read(api, book))["last_at"]).encode()
+            bad = [b"", b"{", b"\xff", b"null", b"[]", b"{}", good, b'{"last_at": %s, "why": "x"}' % good]
+            bad += [b'{"last_at": %s}' % one for one in (b"null", b"true", b"1766222222", b'""', b'"yesterday"', b'"2026-12-20T10:00:00"')]
+            for body in bad:
+                for book_id in (book.id, "f" * 24):
+                    answer = await api.post(f"/reports/{book_id}/close", content=body)
+                    assert answer.status_code == 422 and answer.json()["detail"][0]["loc"][0] == "body", body
+            assert (await _read(api, book))["open"] is True
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -289,7 +357,8 @@ def test_everybody_else_is_told_that_there_is_no_such_route(monkeypatch, tmp_pat
         async with await _as(None) as guest:
             await _report(guest, book)
         before = await _rows()
-        bodies = [b'{"hidden": true}', b'{"hidden": "perhaps"}', b"{}", b"{", b"", b"\xff", b"x" * 70_000]
+        read = json.dumps({"last_at": before[0]["last_at"].isoformat()}).encode()
+        bodies = [read, b'{"last_at": "2030-01-01T00:00:00Z"}', b'{"hidden": true}', b'{"hidden": "perhaps"}', b"{}", b"{", b"", b"\xff", b"x" * 70_000]
         tokens = {"guest": None, "a dead session": "x" * 43, "member": await sign_in(await _maker("reader")), "maker": await sign_in(writer)}
         for who, token in tokens.items():
             async with api_client(app, token=token) as api:

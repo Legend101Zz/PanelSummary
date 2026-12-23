@@ -83,6 +83,7 @@ BODIES = {
     "/books/{book_id}/save": {"json": {"saved": True}},
     "/books/{book_id}/save?away": {"json": {"saved": False}},
     "/books/{book_id}/report": {"json": {"reason": "other", "note": "a note"}},
+    "/reports/{book_id}/close": {"json": {"last_at": "2026-12-20T00:00:00Z"}},
     "/books/{book_id}/hidden": {"json": {"hidden": True}},
     "/books/{book_id}/visibility": {"json": {"visibility": "private"}},
     "/books/{book_id}/visibility?public": {"json": {"visibility": "public"}},
