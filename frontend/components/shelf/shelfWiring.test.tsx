@@ -91,6 +91,41 @@ describe("Resume drawing on a picked-up volume", () => {
     expect(said()).toEqual(["You used your 10 free pages."]);
     expect(onResumed).toHaveBeenCalledTimes(1);
   });
+  it("a second press while the first is out sends nothing", async () => {
+    const answers: (() => void)[] = [];
+    server.resume = () => new Promise((_, reject) => answers.push(() => reject(new ApiError("No.", 409, { code: "ONE_RUN" }))));
+    const { s, press } = pickedUp();
+    // both presses find the button as it was drawn before the first: two clicks in one tick
+    const key = s.all(Button).find((b) => b.props.children === "Resume drawing")!;
+    await press();
+    const el = {};
+    (key.props.onPointerDown as (e: object) => void)({ isPrimary: true, button: 0, currentTarget: el });
+    (key.props.onClick as (e: object) => void)({ currentTarget: el });
+    await s.settle();
+    expect(answers).toHaveLength(1);
+    // the first was refused: the next press is a new one
+    answers[0]();
+    await s.settle();
+    await press();
+    expect(answers).toHaveLength(2);
+  });
+  it("its line follows the clock: when the day has ended it no longer says that the pages come back", async () => {
+    const ticks: (() => void)[] = [];
+    vi.stubGlobal("setInterval", (run: () => void) => ticks.push(run));
+    vi.stubGlobal("clearInterval", () => undefined);
+    const began = Date.parse("2026-12-22T18:00:00Z");
+    const now = vi.spyOn(Date, "now").mockReturnValue(began);
+    const day = book("failed", { provider_stop: { code: "FREE_DAY_CAP" }, go_on: { can_start: false, code: "FREE_DAY_BUDGET", message: "Free pages are used up for today.", resets_at: "2026-12-23T00:00:00Z" } });
+    const { s, show } = pickedUp();
+    show(day);
+    await s.settle();
+    const line = () => s.all("p").map((p) => p.props.children).find((c) => typeof c === "string" && /4 of 10 pages/.test(c));
+    expect(line()).toMatch(/come back/);
+    now.mockReturnValue(Date.parse("2026-12-23T00:00:30Z"));
+    ticks.forEach((run) => run());
+    await s.settle();
+    expect(line()).not.toMatch(/come back/);
+  });
   it("no clear answer, and then the shelf shows the run: it no longer says that it could not confirm it", async () => {
     server.resume = async () => Promise.reject(new ApiError("Bad gateway", 502));
     const { s, press, said, show } = pickedUp();
