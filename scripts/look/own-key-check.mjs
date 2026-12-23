@@ -8,7 +8,8 @@
  *
  *   run         the key goes into Settings, a manga is started, the person moves to the shelf and to the reader, reloads in the middle of a call,
  *               closes the tab (paused within 15 seconds), opens it again and presses Keep drawing until it is finished
- *   tabs        two tabs with the same manga: the newest is closed and the other goes on. Another browser without the key says so
+ *   tabs        two tabs with the same manga: the newest is closed and the other goes on. Another browser without the key says so. The site owner,
+ *               and a press after somebody else has signed in
  *   stops       a wrong key, no credit, a limit, no answer: the words of each, and the way on
  *   background  the tab lies behind another one while the manga is drawn, for more than `--minutes`
  *
@@ -98,10 +99,11 @@ const consoles = [];
 const errors = [];
 const dialogs = [];
 
+const signIn = (ctx, { cookie, token }) => ctx.addCookies([{ name: cookie, value: token, domain: "localhost", path: "/", httpOnly: true, sameSite: "Lax", secure: false }]);
 /** One browser of a person, signed in. Each has a key store of its own. */
-async function openBrowser({ cookie, token } = people.member) {
+async function openBrowser(who = people.member) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, ignoreHTTPSErrors: true, reducedMotion: "reduce", serviceWorkers: "block" });
-  await ctx.addCookies([{ name: cookie, value: token, domain: "localhost", path: "/", httpOnly: true, sameSite: "Lax", secure: false }]);
+  await signIn(ctx, who);
   ctx.on("request", async (request) => {
     if (new URL(request.url()).origin !== web) return;
     const headers = await request.allHeaders().catch(() => request.headers());
@@ -316,10 +318,18 @@ async function tabs() {
   // the site owner has a choice between two keys, and reads whose key draws
   const owner = await readyToDraw(people.owner);
   await picture(owner.page, "14-owner-own-key");
+  // another tab has signed somebody else in, and this page does not know it yet
+  const asked = provider.calls.length;
+  await signIn(owner.ctx, people.member);
+  await press(owner.page, "Generate manga");
+  await sleep(6000);
+  const made = await ask(`/books/${owner.book}/editions`, {}, people.owner);
+  check(made.length === 0 && since(asked) === 0 && owner.page.relays.length === 0, `somebody else is signed in: a press starts nothing (${made.length} manga, ${since(asked)} questions, ${owner.page.relays.length} lines)`);
+  await signIn(owner.ctx, people.owner);
   await go(owner.page, "/settings#model");
   await owner.page.locator("#model").getByRole("radio", { name: "PanelSummary's key" }).check();
   await go(owner.page, `/books/${owner.book}`);
-  await saysNow(owner.page, "Draw with PanelSummary's key", "the site owner's estimate");
+  await saysNow(owner.page, "PanelSummary's key Change in Settings", "the site owner's estimate");
   await picture(owner.page, "15-owner-site-key");
   return [ctx, other, owner.ctx];
 }
@@ -435,7 +445,7 @@ async function searchAll({ stack, servers }, contexts) {
   printHits(results);
   const wrong = results.filter((result) => result.wrong.length > 0);
   const ours = results.filter((result) => !result.name.startsWith("OUTSIDE"));
-  const found = ours.reduce((sum, result) => sum + result.hits.user.length, 0);
+  const found = ours.filter((result) => result.hits.user.length > 0).length;
   check(found === 0, `the key is in ${found} of the ${ours.length} places of our side and of the browser that were searched (${goals} goals)`);
   check(wrong.length === 0, `each place was searched and had what it must have${wrong.length ? `. Not: ${wrong.map((result) => `${result.name} (${result.wrong.join(", ")})`).join("; ")}` : ""}`);
   check(provider.calls.every((call) => call.key === key), `each of the ${provider.calls.length} questions to MiniMax had the person's key`);

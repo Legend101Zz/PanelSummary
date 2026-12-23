@@ -22,7 +22,13 @@ describe("sendWith: a paid request, and who pays for it", () => {
   });
 
   it("sends nothing without a key, a line or the person, and says why: it counts as refused", async () => {
-    for (const [ready, code, words] of [["no-key", "NO_KEY_HERE", /There is no key in this browser/], ["no-line", "NOT_CONNECTED", /could not connect to PanelSummary, so nothing was started/], ["no-answer", "NOT_CONNECTED", /^PanelSummary did not answer, so nothing was started/], ["gone", "SIGNED_OUT", /not signed in here any more, so nothing was started/]] as const) {
+    const all = [
+      ["no-key", "NO_KEY_HERE", /There is no key in this browser/],
+      ["no-line", "NOT_CONNECTED", /could not connect to PanelSummary, so nothing was started/],
+      ["no-answer", "NOT_CONNECTED", /^PanelSummary did not answer, so nothing was started/],
+      ["gone", "SIGNED_OUT", /not signed in here any more, so nothing was started/],
+    ] as const;
+    for (const [ready, code, words] of all) {
       const send = vi.fn();
       const failure = await sendWith(relay(ready), OWN, send).catch((e: unknown) => e);
       expect(failure).toBeInstanceOf(ApiError);

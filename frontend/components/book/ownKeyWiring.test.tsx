@@ -87,8 +87,14 @@ describe("Generate manga", () => {
     expect(server.sent).toEqual([["generate", "b1", OWN]]);
     expect(relay.began).toEqual([{ edition_id: "e9", book_id: "b1" }]);
   });
-  it("no key, or no line: nothing is sent, and the page says why", async () => {
-    for (const [answers, words] of [["no-key", "There is no key in this browser."], ["no-line", "This browser could not connect to PanelSummary, so nothing was started. Try again in a moment."]] as const) {
+  it("no key, no line, or nobody who says that the person is still here: nothing is sent, and the page says why", async () => {
+    const said = [
+      ["no-key", "There is no key in this browser."],
+      ["no-line", "This browser could not connect to PanelSummary, so nothing was started. Try again in a moment."],
+      ["no-answer", "PanelSummary did not answer, so nothing was started. Check your connection, then try again."],
+      ["gone", "You are not signed in here any more, so nothing was started."],
+    ] as const;
+    for (const [answers, words] of said) {
       tab({ answers });
       const s = await open();
       await generate(s);

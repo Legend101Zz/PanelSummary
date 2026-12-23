@@ -31,3 +31,8 @@
 @media (max-width: 820px) {
   .here, .noKey { font-size: 16px; }
 }
+/* Not enough room for both on one line: each has its own, and no dot hangs at the end of the first. */
+@media (max-width: 440px) {
+  .calls { flex-direction: column; align-items: flex-start; }
+  .calls > [aria-hidden] { display: none; }
+}
