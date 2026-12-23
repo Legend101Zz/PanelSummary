@@ -8,9 +8,11 @@ from __future__ import annotations
 import asyncio
 import gzip
 import hashlib
+import itertools
 import json
 import re
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -373,6 +375,145 @@ def test_install_adopts_a_copy_with_no_owner_and_the_owners_copy_wins(tmp_path, 
         assert (await api.post("/samples/andersen")).json() == ids
         assert (await api.get("/samples")).json()[0]["book_id"] == ids["book_id"]
         assert (await LibraryBook.get(again.id)).owner_id is None  # left as it was
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+# --- what happens to the book while the sample is being installed ---
+
+
+def _meanwhile(monkeypatch, name: str, turn: int, happens) -> None:
+    """``happens()`` once, right after the ``turn``-th call of ``samples.<name>``."""
+    from app import samples
+
+    real, calls = getattr(samples, name), itertools.count(1)
+
+    async def and_then(*args):
+        answer = await real(*args)
+        if next(calls) == turn:
+            await happens()
+        return answer
+
+    monkeypatch.setattr(samples, name, and_then)
+
+
+# Both are between a read of the book and a write to it.
+TAKEN_OVER = ("_sample_copy", 2)  # a copy that is there becomes the sample
+READING_NAMED = ("_find_sample_edition", 1)  # a new book gets the job of its reading
+
+
+async def _owners_copy(**fields):
+    from app.documents import LibraryBook, User
+
+    owner = await User.find_one(User.email == "owner@example.test")
+    _, pdf_hash = _sample_pdf()
+    book = LibraryBook(title="My copy", pdf_hash=pdf_hash, pdf_path="x.pdf", owner_id=str(owner.id), status="parsed", **fields)
+    await book.insert()
+    return book
+
+
+@needs_mongo
+@pytest.mark.parametrize("moment", [TAKEN_OVER, READING_NAMED])
+def test_an_install_writes_only_its_own_fields(tmp_path, monkeypatch, moment):
+    async def scenario(api: httpx.AsyncClient):
+        from app.documents import GenerationJob, LibraryBook
+
+        books = LibraryBook.get_motor_collection()
+        if moment == TAKEN_OVER:
+            await _owners_copy()
+        now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+        others = {"hidden_at": now, "feed_edition_id": "f" * 24, "feed_at": now}  # another edition, newer than the sample's
+
+        async def hidden_and_in_the_feed():
+            assert (await books.update_one({}, {"$set": others})).matched_count == 1
+
+        _meanwhile(monkeypatch, *moment, hidden_and_in_the_feed)
+        assert (await api.post("/samples/andersen")).status_code == 200
+        row = await books.find_one({})
+        assert {key: row[key] for key in others} == others
+        reading = await GenerationJob.find_one(GenerationJob.kind == "parse")
+        assert (row["title"], row["visibility"]) == ("Four Tales by Hans Christian Andersen", "public")
+        assert row["parse_job_id"] == str(reading.id)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("case", ["taken over", "reading named", "nothing more to write", "kept"])
+def test_a_book_that_is_removed_while_the_sample_is_installed_stays_away(tmp_path, monkeypatch, case):
+    async def scenario(api: httpx.AsyncClient):
+        from app.deletion import let_go
+        from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, KeptBook, LibraryBook
+
+        async def rows() -> dict:
+            models = (LibraryBook, KeptBook, BookSource, Edition, EditionPage, EditionArtifact, GenerationJob)
+            return {m.__name__: n for m in models if (n := await m.get_motor_collection().count_documents({}))}
+
+        left, moment = {}, {"taken over": TAKEN_OVER, "reading named": READING_NAMED}.get(case, ("_find_sample_edition", 2))
+        if case == "taken over":
+            await _owners_copy()
+        elif case != "reading named":  # it was read when it was uploaded: the install names no other reading
+            copy = await _owners_copy(parse_job_id="a" * 24)
+            if case == "kept":  # what let_go keeps of it is not the install's to take away
+                await BookSource(book_id=str(copy.id), parser="p", content_hash="h").insert()
+                own = Edition(book_id=str(copy.id), status="complete")
+                await own.insert()
+                notes = {"kind": "understanding", "schema_id": "s", "content": {}, "content_hash": "other", "receipt": {}}
+                await EditionArtifact(edition_id=str(own.id), **notes).insert()
+                left = {"KeptBook": 1, "BookSource": 1, "Edition": 1, "EditionArtifact": 1}
+
+        async def removed():
+            await let_go(await LibraryBook.find_one())
+
+        _meanwhile(monkeypatch, *moment, removed)
+        answer = await api.post("/samples/andersen")
+        assert await rows() == left
+        assert answer.status_code == 409
+        assert answer.json()["detail"] == "The book was removed while the sample was being installed. Try again."
+
+        again = await api.post("/samples/andersen")
+        assert again.status_code == 200
+        assert (await api.get(f"/editions/{again.json()['edition_id']}/pages/1")).status_code == 200
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_two_installs_at_once_that_both_bring_the_source(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.documents import BookSource
+
+        real_insert = BookSource.insert
+
+        async def after_the_other_request(source, *args, **kwargs):
+            await real_insert(BookSource(**source.model_dump(exclude={"id"})))
+            return await real_insert(source, *args, **kwargs)
+
+        monkeypatch.setattr(BookSource, "insert", after_the_other_request)
+        answer = await api.post("/samples/andersen")
+        assert answer.status_code == 200
+        assert await BookSource.find_all().count() == 1
+        assert (await api.get(f"/editions/{answer.json()['edition_id']}")).json()["status"] == "complete"
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_copy_that_was_read_gets_the_source_of_the_sample(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.documents import BookSource, LibraryBook
+
+        sources = BookSource.get_motor_collection()
+        await api.post("/samples/andersen")
+        new = await sources.find_one({}, {"_id": 0, "book_id": 0})
+        assert len(new["sections"]) == 4 and new["units"] and isinstance(new["created_at"], datetime)
+        for model in (LibraryBook, BookSource):
+            await model.find_all().delete()
+
+        copy = await _owners_copy()
+        await BookSource(book_id=str(copy.id), parser="p", content_hash="h", title="My copy").insert()
+        assert (await api.post("/samples/andersen")).status_code == 200
+        assert await sources.find({}, {"_id": 0}).to_list(None) == [{**new, "book_id": str(copy.id)}]
 
     _run(monkeypatch, tmp_path, scenario)
 

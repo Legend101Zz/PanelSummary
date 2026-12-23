@@ -194,7 +194,8 @@ async def _for_the_feed(database) -> list[tuple[str, str, datetime]]:
             if edition_id <= (book.get("feed_edition_id") or ""):
                 break  # it is in the feed with this one, or with a newer one
             if await pages.count_documents({"edition_id": edition_id, "page_number": 1, "status": "accepted"}, limit=1):
-                found.append((str(book["_id"]), edition_id, edition.get("finished_at") or edition["created_at"]))
+                at = edition.get("finished_at") or edition.get("created_at") or edition["_id"].generation_time
+                found.append((str(book["_id"]), edition_id, at))
                 break
     return found
 

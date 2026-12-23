@@ -261,7 +261,13 @@ async def _execute(job: GenerationJob) -> None:
     # Before anything else, a late Stop too: it would turn a manga that is complete into a cancelled one.
     if job.kind == "generate" and (over := await ended_before(job)) is not None:
         logger.info("job %s had nothing left to do: its edition had ended", job.id)
-        await make_sure_of_the_feed(job)
+        try:
+            await make_sure_of_the_feed(job)
+        except Exception as error:  # noqa: BLE001
+            # Caught here and not at the end of a run below: this job was taken up again only for what was left to do.
+            # Taken up without end, it would keep its person from another run, and the site owner's would close the free
+            # lane. ``python -m app.migrate step3 --apply`` puts the book in the feed later.
+            logger.warning("book %s is not in the feed with edition %s: %s", job.book_id, job.edition_id, type(error).__name__)
         await finish(job.id, *over)
         return
     ctx = JobContext(job)

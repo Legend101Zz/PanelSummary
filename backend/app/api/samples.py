@@ -16,6 +16,7 @@ from app.settings import get_settings
 from app.sources.pdf_source import MAX_PAGES
 from app.turns import own_turn
 from app.uploads import keep_free_of_pictures
+from app.writes import RowGone
 
 router = APIRouter()
 
@@ -38,7 +39,11 @@ async def install_sample(sample_id: str, user: Optional[User] = Depends(current_
     user = access.require_site_owner(user)
     if samples.sample_info(sample_id) is None:
         raise HTTPException(status_code=404, detail="No such sample")
-    return await samples.install_sample(sample_id, user)
+    try:
+        return await samples.install_sample(sample_id, user)
+    except RowGone:
+        detail = "The book was removed while the sample was being installed. Try again."
+        raise HTTPException(status_code=409, detail=detail) from None
 
 
 @router.get("/samples/{sample_id}/preview")

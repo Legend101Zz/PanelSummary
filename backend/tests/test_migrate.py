@@ -556,6 +556,44 @@ def test_step3_puts_every_book_with_a_first_page_in_the_feed(monkeypatch, tmp_pa
 
 
 @needs_mongo
+def test_step3_takes_the_time_of_the_id_when_an_edition_says_none(monkeypatch, tmp_path):
+    async def scenario(database):
+        from app import migrate
+
+        book = await _add_book(database, "no time")
+        edition_id = await _add_edition(database, book, 5, None, ["accepted"])
+        await database["editions"].update_one({}, {"$unset": {"finished_at": "", "created_at": ""}})
+        assert (await migrate.step3(apply=True))["books_put_in_feed"] == 1
+        row = await database["library_books"].find_one({})
+        assert (row["feed_edition_id"], row["feed_at"]) == (edition_id, _at(5))
+
+    _on_its_own(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("in_the_way", ["books_with_two_open_editions", "people_with_two_open_runs"])
+def test_step3_writes_nothing_while_one_of_the_two_counts_is_not_zero(monkeypatch, tmp_path, in_the_way):
+    async def scenario(database):
+        from app import migrate
+
+        await _add_edition(database, await _add_book(database, "it could go into the feed"), 1, 5, ["accepted"])
+        if in_the_way == "books_with_two_open_editions":
+            for minute in (1, 2):
+                await _add_edition(database, "b" * 24, minute, None, [], "drawing")
+        else:
+            run = {"kind": "generate", "started_by": "u1", "lane": "free", "status": "queued"}
+            await database["generation_jobs"].insert_many([{**run, "book_id": book} for book in ("b1", "b2")])
+        counts = {"books_with_two_open_editions": 0, "people_with_two_open_runs": 0, "books_put_in_feed": 1, in_the_way: 1}
+        before = await _all_rows(database)
+        assert await migrate.step3() == counts
+        with pytest.raises(migrate.Refused, match=f"{in_the_way}: 1"):
+            await migrate.step3(apply=True)
+        assert await _all_rows(database) == before
+
+    _on_its_own(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_step3_never_takes_a_newer_edition_away(monkeypatch, tmp_path):
     """The new release is running: it puts a book in the feed before the migration comes to it, and while it is at it."""
 

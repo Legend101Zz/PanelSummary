@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from bson import ObjectId
-from pymongo.errors import AutoReconnect
+from pymongo.errors import AutoReconnect, WriteError
 
 import test_generate_journey as journey
 from helpers import api_client, claim_next, make_user, owner_client, run_scenario, sign_in
@@ -348,6 +348,39 @@ def test_the_job_is_not_over_before_the_book_is_in_the_feed(tmp_path, monkeypatc
     _run_in(lane, tmp_path, monkeypatch, scenario)
 
 
+@pytest.mark.parametrize("lane", LANES)
+def test_an_entry_that_is_always_refused_holds_no_run_open(tmp_path, monkeypatch, lane):
+    """The job is taken up once more, and that is the end of it. While it is open its person can start no other run, and
+    one of the site owner's closes the free lane."""
+
+    async def scenario(api, worker, book_id, user):
+        from app.documents import LibraryBook
+        from app.lanes import claimable
+        from app.migrate import step3
+
+        database = LibraryBook.get_motor_collection().database
+        await database.command("collMod", "library_books", validator={"feed_edition_id": None})
+        edition_id = await _press(api, book_id)
+        task = await _runner_takes_it()
+        await asyncio.wait({task}, timeout=20)
+        assert isinstance(task.exception(), WriteError)
+        await _die(task)
+        assert ((await _edition(edition_id)).status, (await _job(edition_id)).status) == ("complete", "running")
+
+        paid = len(worker.paid)
+        await _work()
+        assert (len(worker.paid), (await _job(edition_id)).status) == (paid, "succeeded")
+        assert await claim_next() is None and await claimable("free")
+        assert await _feed(book_id) == (None, None)
+        assert await _press(api, book_id) != edition_id
+
+        await database.command("collMod", "library_books", validator={})
+        assert (await step3(apply=True))["books_put_in_feed"] == 1
+        assert await _feed(book_id) == (edition_id, (await _edition(edition_id)).finished_at)
+
+    _run_in(lane, tmp_path, monkeypatch, scenario, FREE_RUNS_PER_DAY="5")
+
+
 # --- the sample ---
 
 
@@ -367,6 +400,7 @@ def test_an_installed_sample_is_in_the_feed(monkeypatch, tmp_path):
 
         before = utcnow() - timedelta(seconds=1)
         both = await asyncio.gather(api.post("/samples/andersen"), api.post("/samples/andersen"))
+        assert [answer.status_code for answer in both] == [200, 200]
         ids = both[0].json()
         assert await LibraryBook.find_all().count() == 1
         edition_id, at = await _feed(ids["book_id"])
