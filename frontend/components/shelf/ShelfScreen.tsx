@@ -1,8 +1,7 @@
 "use client";
 
 import type { CSSProperties, ReactNode } from "react";
-import { useCallback, useEffect, useState } from "react";
-import { ApiError, listBooks } from "@/lib/api";
+import { useCallback, useEffect, useRef } from "react";
 import { usePoll } from "@/lib/hooks";
 import { isMember, makingKnown, useMe } from "@/lib/me";
 import { rememberLast } from "@/lib/view";
@@ -13,15 +12,15 @@ import { OfflineGate } from "./OfflineGate";
 import { usePickUp } from "./PickedVolume";
 import { SavedRow } from "./SavedRow";
 import { BareShelf, Plank, ShelfLabel, StandBooks, StandFrame, type PlateShows } from "./Stand";
-import { isBusy, useSaved, withLiveEditions } from "./lists";
+import { isBusy, useList } from "./lists";
 import type { ShelfBook } from "./spine";
 import { useServerStatus } from "./useServerStatus";
-import { makeView, shelfView, type LoadError } from "./views";
+import { makeView, shelfView } from "./views";
 import stand from "./stand.module.css";
 import styles from "./shelf.module.css";
 
 const HAD_BOOKS_KEY = "ps.shelf-had-books";
-/** Per-viewer convenience only: did this browser ever see books on the shelf? Without it, an unreachable server shows the first run. */
+/** Per-viewer convenience only: did this browser ever see books on the person's own shelf, made or saved? Without it, an unreachable server shows the first run. */
 function readHadBooks(): boolean {
   try {
     return window.localStorage.getItem(HAD_BOOKS_KEY) === "1";
@@ -45,26 +44,19 @@ function writeHadBooks(had: boolean) {
  */
 export function ShelfScreen() {
   const me = useMe();
-  const [books, setBooks] = useState<ShelfBook[] | null>(null);
-  const [error, setError] = useState<LoadError | null>(null);
   const { status, refresh } = useServerStatus();
   const view = shelfView(me);
-  const member = isMember(me);
   const signedIn = me.status === "ready" ? me.user : null;
-  const saved = useSaved(signedIn?.id ?? null);
   // a guest has no shelf of their own: they get the public list. Nothing is asked before we know who this is.
   const scope: "mine" | "public" = me.status === "ready" && !me.user ? "public" : "mine";
-  const asked = me.status !== "loading";
-
-  const load = useCallback(async () => {
-    if (!asked) return;
-    try {
-      setBooks(await withLiveEditions(await listBooks(scope), member));
-      setError(null);
-    } catch (e) {
-      setError({ message: SHELF_LOAD_ERROR, offline: e instanceof ApiError && e.status === 0 });
-    }
-  }, [asked, scope, member]);
+  // Signed out in another tab: both rows can find it out at the same moment. One question, and both wait for its answer: of two that overlap only
+  // the newer one's counts, so the row whose question ends first would say that it failed.
+  const asking = useRef<Promise<void> | null>(null);
+  const { refresh: askWho } = me;
+  const signedOut = useCallback(() => (asking.current ??= askWho().finally(() => (asking.current = null))), [askWho]);
+  // an id, or how it stands with somebody who has none here: "ready" is a guest, "offline" is nobody knows who
+  const { books, error, load } = useList(scope, me.status === "loading" ? null : (me.user?.id ?? me.status), isMember(me), signedIn ? signedOut : undefined);
+  const saved = useList("saved", signedIn?.id ?? null, false, signedOut);
 
   // picking a volume up, from either row (nobody can save their own, so none stands on both): the dialog (in a portal) follows
   // the live book from the poll; a resume that went through after the volume was put back refreshes the shelf, so the spine
@@ -72,14 +64,13 @@ export function ShelfScreen() {
   const onShelf = books || saved.books ? [...(books ?? []), ...(saved.books ?? [])] : null;
   const { pickedId, pick, dialog, said } = usePickUp(onShelf, { onResumed: load, onVisibility: load, onUnsaved: saved.drop });
 
+  // on their own shelf, made or saved; none is known only when both rows have answered
+  const had = !signedIn ? null : books?.length || saved.books?.length ? true : books && saved.books ? false : null;
   useEffect(() => {
-    load();
-  }, [load]);
-  useEffect(() => {
-    if (books && scope === "mine") writeHadBooks(books.length > 0);
-  }, [books, scope]);
+    if (had !== null) writeHadBooks(had);
+  }, [had]);
 
-  const askSaved = isBusy(saved.books) || saved.failed;
+  const askSaved = isBusy(saved.books) || !!saved.error;
   // keep polling while the server cannot be reached: the band goes by itself when the next request works
   usePoll(
     () => {
@@ -93,7 +84,7 @@ export function ShelfScreen() {
   const askAgain = () => {
     if (me.status === "offline") void me.refresh();
     void load();
-    if (saved.failed) void saved.load();
+    if (saved.error) void saved.load();
   };
   // a member who made nothing has only the second row
   const alone = view === "member" && books?.length === 0;
@@ -103,7 +94,7 @@ export function ShelfScreen() {
     if (shape !== undefined) rememberLast("shelf", shape);
   }, [shape]);
   // the words of the first row's failure, over the page, are for both
-  const savedRow = signedIn ? <SavedRow books={saved.books} failed={saved.failed && !(error && !books)} onRetry={saved.load} onPick={pick} outId={pickedId} number={alone ? "01" : undefined} /> : null;
+  const savedRow = signedIn ? <SavedRow books={saved.books} failed={!!saved.error && !(error && !books)} onRetry={saved.load} onPick={pick} outId={pickedId} number={alone ? "01" : undefined} /> : null;
   const told = (
     <p role="status" className="sr-only">
       {said}

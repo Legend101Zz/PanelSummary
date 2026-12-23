@@ -21,8 +21,10 @@
 // Previous, All pages and Next must each be the topmost thing at their own centre, no page-strip segment may lie outside the strip or over
 // those buttons, and the top bar must say "of 60". At 1440x900 the 60-page strip must be shown and inside its box. The 60-page phone
 // picture is saved as reader-60-pages-390x844-light.png.
+// Somebody else's manga (the book's own answer rewritten): the menu in the top bar by key, whole and with nothing moved, one report, which the
+// script answers itself, and the menu at FIN.
 // Never presses "Retry failed pages", "Resume drawing" or any other paid control (it only counts them: at most one copy of each).
-// Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser, counted, and fails the run.
+// Every other request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser, counted, and fails the run.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -95,7 +97,7 @@ const readerUrl = (n) => `${WEB}/books/${bookId}/read?edition=${edition.id}&page
 /** The paper of the manga page, per theme: it must be the same in both. */
 const pagePaper = new Map();
 
-async function openContext(theme, w, h, longTotal = 0) {
+async function openContext(theme, w, h, longTotal = 0, strangers = null) {
   const ctx = await browser.newContext({
     viewport: { width: w, height: h },
     colorScheme: theme,
@@ -105,6 +107,7 @@ async function openContext(theme, w, h, longTotal = 0) {
   });
   // nothing but GET and HEAD leaves the browser, to any host: the route is on the context before any page exists
   ctx.on("requestfinished", (req) => {
+    if (strangers && req.url().endsWith("/report")) return; // the script answered it
     if (req.method() !== "GET" && req.method() !== "HEAD") fail(`a ${req.method()} reached the network: ${req.url()}`);
   });
   await ctx.route("**/*", (route) => {
@@ -140,6 +143,23 @@ async function openContext(theme, w, h, longTotal = 0) {
         const body = await res.json();
         const pages = Array.from({ length: longTotal }, (_, i) => ({ ...body.pages[i % body.pages.length], page_number: i + 1 }));
         return route.fulfill({ response: res, json: { ...body, page_total: longTotal, pages } });
+      }),
+    );
+  }
+  // Somebody else's manga: the book's own answer, rewritten, and the report, which the script answers itself
+  if (strangers) {
+    await ctx.route(
+      (url) => url.href.startsWith(`${API}/books/${bookId}`),
+      untilClosed(async (route) => {
+        const req = route.request();
+        const path = new URL(req.url()).pathname;
+        if (req.method() === "POST" && path.endsWith("/report")) {
+          strangers.push(req.postDataJSON());
+          return route.fulfill({ json: { ok: true }, headers: { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" } });
+        }
+        if (req.method() !== "GET" || !path.endsWith(bookId)) return route.fallback();
+        const res = await route.fetch();
+        return route.fulfill({ response: res, json: { ...(await res.json()), mine: false, owner_handle: "writer" } });
       }),
     );
   }
@@ -604,7 +624,83 @@ async function longRun(w, h, theme, n, { shotName = "" } = {}) {
   }
 }
 
+/** Somebody else's manga: the menu in the top bar, by key, and one report. */
+async function strangerRun(w, h, theme) {
+  const tag = `${w}x${h} ${theme}, somebody else's`;
+  const heard = [];
+  const { ctx, page, errors } = await openContext(theme, w, h, 0, heard);
+  const at = () => page.evaluate(() => JSON.stringify(Array.from(document.querySelectorAll("header :is(a,button,p)")).filter((e) => !e.closest("[role=menu]")).map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); })));
+  const focused = () => page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent.trim());
+  try {
+    if (!(await openReader(page, 2, tag))) return;
+    const m = await measure(page);
+    check(m.small.length === 0 && m.offscreen.length === 0 && m.scrollW <= m.vw, `${tag}: the bar still has room for all its controls (${[...m.small, ...m.offscreen].join("; ") || "all"})`);
+    check(m.topTitle.sh <= m.topTitle.ch, `${tag}: and its title is not clipped`);
+    const before = await at();
+    const dots = page.getByRole("button", { name: "More about this manga" });
+    for (const key of ["Enter", "Space", "ArrowDown"]) {
+      await dots.focus();
+      await page.keyboard.press(key);
+      await page.waitForTimeout(150);
+      const on = await focused();
+      for (const k of ["ArrowRight", "ArrowLeft", "ArrowDown", "PageDown", "End"]) await page.keyboard.press(k);
+      await page.waitForTimeout(250);
+      const item = await page.evaluate(() => {
+        const e = document.querySelector("[role=menuitem]");
+        const r = e?.getBoundingClientRect();
+        return !!r && r.height >= 44 && [[r.left + 3, r.top + 3], [r.right - 3, r.bottom - 3]].every(([x, y]) => e.contains(document.elementFromPoint(x, y)));
+      });
+      check(on === "Report this manga" && item && /page=2(&|$)/.test(page.url()) && (await at()) === before, `${tag}: ${key} opens the menu, whole; the reader's keys turn nothing and the bar does not move`);
+      if (key === "Enter") await shot(page, `${w}x${h}-${theme}-6-menu`);
+      await page.keyboard.press("Escape");
+      check((await page.getByRole("menu").count()) === 0 && (await focused()) === "More about this manga", `${tag}: Escape closes it, and the focus is back on the button`);
+    }
+    await dots.click();
+    await page.getByRole("menuitem").click();
+    const dialog = page.getByRole("dialog", { name: "Report this manga" });
+    await dialog.getByText("It is harmful or hateful").click();
+    await page.waitForTimeout(300);
+    await shot(page, `${w}x${h}-${theme}-7-report`);
+    await dialog.getByRole("textbox").fill("Page 2.");
+    await page.keyboard.press("End");
+    await dialog.getByRole("button", { name: "Send report" }).click();
+    await dialog.getByText("Thank you.").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator("[role=dialog]").waitFor({ state: "detached" });
+    check(JSON.stringify(heard) === '[{"reason":"harmful","note":"Page 2."}]' && (await focused()) === "More about this manga" && /page=2(&|$)/.test(page.url()), `${tag}: one report, and the reader is on the same page (${JSON.stringify(heard)})`);
+    if (await openReader(page, total, tag)) {
+      await chooseMode(page, "Page");
+      await page.keyboard.press("ArrowRight");
+      await page.waitForTimeout(700);
+      const end = await measure(page);
+      check(!expectFin || (end.fin !== null && (await dots.isVisible()) && end.small.length === 0 && end.offscreen.length === 0), `${tag}: the menu is in the bar at FIN too`);
+      await shot(page, `${w}x${h}-${theme}-8-fin`);
+    }
+    check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);
+    if (await openReader(page, 2, tag)) {
+      // it goes away under the person who reads it: what the browser says of a 404 is no error here
+      await ctx.route((url) => url.href.startsWith(`${API}/`) && /^\/(books|editions)\//.test(url.pathname), (route) => route.fulfill({ status: 404, json: { detail: "Not found" }, headers: { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" } }));
+      await dots.click();
+      await page.getByRole("menuitem").click();
+      await dialog.getByText("Something else").click();
+      await dialog.getByRole("button", { name: "Send report" }).click();
+      await dialog.getByText("This manga is not here any more.").waitFor();
+      await page.keyboard.press("Escape");
+      await page.getByRole("link", { name: "Back to the book" }).or(page.getByRole("link", { name: /shelf/i })).first().waitFor();
+      await page.waitForTimeout(500);
+      const on = await focused();
+      check(on === "This manga is not here.", `${tag}: the screen that takes its place takes the focus (${on})`);
+      await shot(page, `${w}x${h}-${theme}-9-gone`);
+    }
+  } catch (e) {
+    fail(`${tag}: the script stopped: ${String(e).slice(0, 300)}`);
+  } finally {
+    await ctx.close();
+  }
+}
+
 for (const [w, h] of sizes) for (const theme of ["light", "dark"]) await runFor(w, h, theme);
+for (const [w, h] of [...sizes, [360, 640], [1024, 768]]) for (const theme of ["light", "dark"]) await strangerRun(w, h, theme);
 {
   await longRun(390, 844, "light", 60, { shotName: "reader-60-pages-390x844-light" });
   await longRun(360, 740, "light", 60);

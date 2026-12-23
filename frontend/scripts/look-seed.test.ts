@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error a plain .mjs module, not typed
-import { cleanSeedEnv, endSeeds, errorBlock, errorText, seedFixture } from "../../scripts/look/kit.mjs";
+import { HAPPY, PRIVATE_TITLE, STOPPED_TITLE, cleanSeedEnv, endSeeds, errorBlock, errorText, seedFixture, stackProblem } from "../../scripts/look/kit.mjs";
 
 /**
  * Is this process running? A killed process whose parent has not collected it yet is a zombie: it is dead, but `process.kill(pid, 0)` still
@@ -236,5 +236,24 @@ describe("errorText and errorBlock", () => {
     expect(block).toContain("e4");
     expect(block).not.toContain("e5");
     expect(block).toMatch(/3 more console errors/);
+  });
+});
+
+describe("stackProblem (is this the stack and the seed that the check needs?)", () => {
+  const happy = { id: HAPPY, title: "The Happy Prince and Other Tales", visibility: "public", undrawn: false, latest_edition: { id: "e", status: "completed_with_failures" } };
+  const person = (role: string, handle: string) => ({ user: { role, handle }, signup: "open", google: true });
+  const seen = (over: object) => ({
+    guest: { user: null, signup: "open", google: true },
+    owner: person("owner", "sample_owner"),
+    member: person("member", "sample"),
+    ids: { priv: PRIVATE_TITLE, privEdition: "e1", privJob: "j1", stopped: STOPPED_TITLE, stoppedEdition: "e2" },
+    books: [{ ...happy, ...over }],
+  });
+  it("is content with a finished, public Happy Prince that is in the feed", () => {
+    expect(stackProblem(seen({}))).toBeNull();
+  });
+  it("names an old seed at once: a book that is not in the feed is not there for a guest or a member", () => {
+    expect(stackProblem(seen({ undrawn: true }))).toMatch(/not in the feed.*seed the fixture again/);
+    expect(stackProblem(seen({ undrawn: undefined }))).toMatch(/not in the feed/); // a server that does not know the feed
   });
 });

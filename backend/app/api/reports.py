@@ -10,12 +10,13 @@ anything else of the request is looked at.
 from __future__ import annotations
 
 import logging
-from typing import Literal, Optional
+from datetime import datetime
+from typing import Literal, Optional, TypeVar
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
 from app import access, hiding, saves
 from app.access import current_user
@@ -25,6 +26,7 @@ from app.writes import RowGone
 
 log = logging.getLogger(__name__)
 router = APIRouter()
+B = TypeVar("B", bound=BaseModel)
 
 NOTE_MAX = 300
 NOTES_KEPT = 20
@@ -95,17 +97,38 @@ async def list_reports(user: Optional[User] = Depends(current_user)) -> list[dic
     return out
 
 
-async def _close(book_id: str) -> bool:
-    """Whether there is a report of this book."""
-    closed = await BookReport.get_motor_collection().update_one({"book_id": book_id}, {"$set": {"open": False}})
+async def _close(book_id: str, **read: datetime) -> bool:
+    """Close the report of this book. ``read``: only if it still has these values. Whether there was such a report."""
+    closed = await BookReport.get_motor_collection().update_one({"book_id": book_id, **read}, {"$set": {"open": False}})
     return bool(closed.matched_count)
 
 
+async def _body(request: Request, model: type[B]) -> B:
+    """For the routes of the site owner. They have no body parameter: FastAPI would check the body before it is known who asks,
+    and its 422 would tell of the route. This one is like that of FastAPI for any other route, but the body is read as JSON
+    whatever its content type says."""
+    try:
+        return model.model_validate_json(await request.body())
+    except ValidationError as error:
+        raise RequestValidationError([{**one, "loc": ("body", *one["loc"])} for one in error.errors()]) from None
+
+
+class CloseBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    last_at: AwareDatetime = Field(strict=True)
+
+
 @router.post("/reports/{book_id}/close")
-async def close_report(book_id: str, user: Optional[User] = Depends(current_user)) -> dict:
-    book = await access.book_for_read(book_id, access.only_the_site_owner(user))
-    if not await _close(str(book.id)):
-        raise HTTPException(status_code=404, detail="Report not found")
+async def close_report(book_id: str, request: Request, user: Optional[User] = Depends(current_user)) -> dict:
+    """Close the report that the site owner has read: ``last_at`` as the list gave it. When a newer one came since, it stays open."""
+    user = access.only_the_site_owner(user)
+    body = await _body(request, CloseBody)
+    book = await access.book_for_read(book_id, user)
+    if not await _close(str(book.id), last_at=body.last_at):
+        if await BookReport.find_one({"book_id": str(book.id)}) is None:
+            raise HTTPException(status_code=404, detail="Report not found")
+        raise HTTPException(status_code=409, detail="A new report came in.")
     return {"ok": True}
 
 
@@ -115,20 +138,11 @@ class HiddenBody(BaseModel):
     hidden: bool
 
 
-async def _hidden_body(request: Request) -> HiddenBody:
-    """The 422 is like that of FastAPI for any other route. But this reads the body as JSON whatever its content type says."""
-    try:
-        return HiddenBody.model_validate_json(await request.body())
-    except ValidationError as error:
-        raise RequestValidationError([{**one, "loc": ("body", *one["loc"])} for one in error.errors()]) from None
-
-
 @router.post("/books/{book_id}/hidden")
 async def hide_book(book_id: str, request: Request, user: Optional[User] = Depends(current_user)) -> dict:
     """Hide a manga, which closes its report, or show it again (``app/hiding.py``)."""
-    # No body parameter: FastAPI would check the body before it is known who asks, and its 422 would tell of the route.
     user = access.only_the_site_owner(user)
-    body = await _hidden_body(request)
+    body = await _body(request, HiddenBody)
     book = await access.book_for_read(book_id, user)
     try:
         await hiding.set_hidden(book, body.hidden)

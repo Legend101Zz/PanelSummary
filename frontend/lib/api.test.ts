@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, approvePlan, generateEdition, deleteAccount, getFeed, getMe, getPreflight, listBooks, loadPage, loadedPage, redrawPage, resumeEdition, saveBook, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
+import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, approvePlan, closeReport, deleteAccount, generateEdition, getFeed, getMe, getPreflight, getReports, listBooks, loadPage, loadedPage, redrawPage, reportBook, resumeEdition, saveBook, setHidden, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -116,6 +116,28 @@ describe("saveBook", () => {
   });
 });
 
+describe("reports", () => {
+  it.each([
+    ["a report has the reason and the words, and nothing about who sends it", () => reportBook("b1", "copyright", "It is in the shops."), "/books/b1/report", { reason: "copyright", note: "It is in the shops." }],
+    ["hide", () => setHidden("b1", true), "/books/b1/hidden", { hidden: true }],
+    ["show again", () => setHidden("b1", false), "/books/b1/hidden", { hidden: false }],
+    ["nothing wrong: with the newest report that was read", () => closeReport("b1", "2026-12-22T10:00:00.123000+00:00"), "/reports/b1/close", { last_at: "2026-12-22T10:00:00.123000+00:00" }],
+  ])("%s", async (_, send, path, body) => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => answer({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    await send();
+    expect(fetchMock.mock.calls).toHaveLength(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect([url, init.method, init.body && JSON.parse(String(init.body))]).toEqual([`${API_URL}${path}`, "POST", body]);
+  });
+  it("the site owner's list is a plain read", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => answer([]));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await getReports()).toEqual([]);
+    expect([fetchMock.mock.calls[0][0], fetchMock.mock.calls[0][1].method]).toEqual([`${API_URL}/reports`, undefined]);
+  });
+});
+
 describe("leaving takes a save that waits with it", () => {
   it.each([["signOut", () => signOut()], ["deleteAccount", () => deleteAccount("sample")]])("%s, also when its answer is lost", async (_name, leave) => {
     const data: Record<string, string> = { "ps:pending-save": "x" };
@@ -180,6 +202,7 @@ describe("no request waits for ever", () => {
   it.each([
     ["a GET", () => listBooks(), 20_000],
     ["a POST", () => setVisibility("b1", "private"), 30_000],
+    ["a report, whose dialog stays open meanwhile", () => reportBook("b1", "other", ""), 12_000],
     ["deleting the account", () => deleteAccount("sample"), 120_000],
   ])("%s that gets no answer ends as offline at its limit, not before", async (_name, call, limit) => {
     vi.useFakeTimers();

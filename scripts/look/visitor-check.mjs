@@ -410,7 +410,7 @@ for (const [w, h] of SIZES) {
     // ---- position 1: off (the book is public). Pressing the switch sends the POST, which is aborted: the switch goes back and says so
     await go(page, `/books/${HAPPY}`);
     check((await keep.count()) === 1 && (await keep.getAttribute("data-keep-private")) === "public" && !(await sw.isChecked()), t("Keep private is there, off, and the book says it is public"));
-    check((await keep.innerText()).includes("Public, anyone can find it on this site and read it"), t("the line under the switch says the book is public"));
+    check((await keep.innerText()).includes("Public, anyone can read it. Public manga show in the feed with your handle."), t("the line under the switch says the book is public"));
     await checkLook(page, "main", t("the book page, Keep private off"));
     await shot(page, `owner-keep-private-off-${sz}`);
     await expectWrites(page, t("pressing Keep private (off to on)"), [visibilityPost], async () => {

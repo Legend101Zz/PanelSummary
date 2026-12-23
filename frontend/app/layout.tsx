@@ -4,6 +4,7 @@ import "./globals.css";
 import "./tokens.css";
 import { SignInProvider } from "@/components/account/SignInProvider";
 import { RelayProvider } from "@/components/relay/RelayProvider";
+import { BackKeeper } from "@/components/BackKeeper";
 import { ThemeColorKeeper } from "@/components/ThemeColorKeeper";
 import { MeProvider } from "@/lib/me";
 import { THEME_SCRIPT } from "@/lib/theme";
@@ -54,6 +55,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body>
         <ThemeColorKeeper />
+        <BackKeeper />
         <MeProvider>
           <RelayProvider>
             <SignInProvider>{children}</SignInProvider>

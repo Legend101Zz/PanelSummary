@@ -657,10 +657,11 @@ def test_step3_says_which_books_guests_will_not_see_any_more(monkeypatch, tmp_pa
         kinds = {
             "no edition": [], "no page 1": [["failed", "accepted"], ["pending"]], "nothing drawn": [["failed", "pending"]],
             "drawn": [["failed"], ["accepted"]], "private": [["failed", "accepted"]], "hidden": [], "no owner": [], "owner gone": [],
+            "owner damaged": [],
         }  # fmt: skip
         ids = {}
         for n, (title, editions) in enumerate(kinds.items()):
-            owner = {"no owner": None, "owner gone": str(ObjectId())}.get(title, maker)
+            owner = {"no owner": None, "owner gone": str(ObjectId()), "owner damaged": "not an id"}.get(title, maker)
             fields = {"private": {"visibility": "private"}, "hidden": {"visibility": "public", "hidden_at": NOW}}.get(title, {"visibility": "public"})
             ids[title] = await _add_book(database, title, owner_id=owner, **fields)
             for m, pages in enumerate(editions):

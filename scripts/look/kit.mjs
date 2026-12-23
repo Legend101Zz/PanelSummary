@@ -226,6 +226,7 @@ export function stackProblem(seen) {
   const happy = seen.books.find((b) => b.id === HAPPY);
   if (!happy?.latest_edition || !["completed_with_failures", "complete"].includes(happy.latest_edition.status)) return "the Happy Prince book is not finished: seed the state done or complete";
   if (happy.visibility !== "public") return "the Happy Prince book is not public";
+  if (happy.undrawn !== false) return "the Happy Prince book is not in the feed, so a guest and a member cannot see it (undrawn): seed the fixture again";
   return null;
 }
 

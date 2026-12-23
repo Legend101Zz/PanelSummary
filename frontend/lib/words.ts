@@ -968,7 +968,7 @@ export const FEED = {
   end: "You’re caught up.",
   endLine: "That’s every new manga in the feed for now.",
   /** The second sentence of the end, where there is room for it (from 821 px up). */
-  endMore: "New ones show up here when people finish them.",
+  endMore: "New ones show up here as people make them.",
   make: "Make your own manga",
   readToday: "Read today",
   retry: "Try again",
@@ -991,6 +991,73 @@ export const SAVE = {
     /** The answer was lost, and the server could not be asked afterwards either. */
     unclear: "We could not tell if this worked. Try again.",
   },
+} as const;
+
+/** Telling the site owner about a manga: the menu on a card of the feed and in the reader's bar, and its dialog. What it says about the sender must stay true of backend/app/api/reports.py. */
+export const REPORT = {
+  menu: "More about this manga",
+  item: "Report this manga",
+  title: "Report this manga",
+  reasons: { copyright: "It copies a book it should not", harmful: "It is harmful or hateful", other: "Something else" },
+  note: "Say more, if you like",
+  left: (n: number): string => `${plural(n, "letter")} left`,
+  smallPrint: "The site owner reads this. It does not say who sent it.",
+  send: "Send report",
+  sending: "Sending",
+  /** Send was pressed with nothing chosen. */
+  choose: "First choose what is wrong.",
+  /** Nothing was kept. */
+  failed: "Sending did not work. Try again.",
+  /** The answer was lost. */
+  unclear: "We could not tell if this was sent. Try again.",
+  burst: "SENT!",
+  sent: "Thank you. The site owner will look at it.",
+} as const;
+
+/** The site owner's list of reports, in Settings. */
+export const REPORTS = {
+  title: "Reports",
+  empty: "No reports.",
+  loadFailed: "The reports could not be loaded.",
+  open: (n: number): string => `${n} open`,
+  /** The state of one that needs nothing more. */
+  closed: "Closed",
+  hidden: "Hidden",
+  last: (date: string): string => `Last report on ${date}`,
+  moreNotes: (n: number): string => plural(n, "older note"),
+  hide: "Hide this manga",
+  show: "Show it again",
+  nothingWrong: "Nothing wrong",
+  ask: {
+    title: "Hide this manga?",
+    /** `alone`: it is the site owner's own, or nobody's. */
+    body: (alone: boolean): string => `Only ${alone ? "you" : "you and the person who made it"} can see it then. It leaves the feed, the public shelf and the shelf of everyone who saved it. You can show it again here.`,
+    cancel: "Cancel",
+  },
+  /** After a press, with the title. */
+  did: { hide: (title: string): string => `Hidden: ${title}`, show: (title: string): string => `Shown again: ${title}`, close: (title: string): string => `Closed: ${title}` },
+  /** "Nothing wrong" closes only what was read. */
+  newer: "A new report came in. Read it first.",
+  failed: "That did not work. Try again.",
+  /** The answer was lost, and so was the list that would tell. */
+  unclear: "We could not tell if this worked. Try again.",
+} as const;
+
+/** How often each reason was given, the most first. One that this page has no words for counts as "Something else". */
+export function reasonCounts(reasons: Partial<Record<string, number>>): { label: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const [reason, n = 0] of Object.entries(reasons)) {
+    const label = reason in REPORT.reasons ? REPORT.reasons[reason as keyof typeof REPORT.reasons] : REPORT.reasons.other;
+    if (n > 0) counts.set(label, (counts.get(label) ?? 0) + n);
+  }
+  return [...counts].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
+}
+
+/** Where the Keep private switch of a book was, when the site owner hid it (`hidden`): to its maker, and to the site owner on a member's book and on their own. */
+export const HIDDEN = {
+  maker: { title: "The site owner hid this manga.", line: "Only you and the site owner can see it." },
+  siteOwner: { title: "You hid this manga.", line: "Only you and the person who made it can see it." },
+  siteOwnersOwn: { title: "You hid this manga.", line: "Only you can see it." },
 } as const;
 
 /**
@@ -1052,6 +1119,9 @@ export function signInWords(making: "owner" | "open" | null, f: Pick<Features, "
   };
 }
 
+/** Beside the switches that make a manga public: where it shows, and what it shows of the person. */
+const SHOWS_IN_FEED = "Public manga show in the feed with your handle.";
+
 /** The handle dialog, the Account and Privacy chapters of Settings, and signing out. */
 export const ACCOUNT = {
   /** The two sentences the server uses for a handle (backend/app/accounts.py); a test keeps them the same. */
@@ -1069,7 +1139,7 @@ export const ACCOUNT = {
   signOutFailed: "Sign-out did not work. Try again.",
   privacyTitle: "Privacy",
   privacySwitch: "New manga are public",
-  privacyHint: "Each manga also has its own Keep private switch.",
+  privacyHint: `${SHOWS_IN_FEED} Each manga also has its own Keep private switch.`,
   accountTitle: "Account",
   displayName: "Display name",
   handle: "Handle",
@@ -1194,9 +1264,12 @@ export function kickerParts(author: string | null | undefined, handle: string | 
 /** The Keep private switch of a book: its label, and the line under it for each state. The switch itself says On or Off. */
 export const KEEP_PRIVATE = {
   label: "Keep private",
-  off: "Public, anyone can find it on this site and read it",
+  off: `Public, anyone can read it. ${SHOWS_IN_FEED}`,
   /** `off`, while no first page was ever drawn: nobody else sees the book yet (`undrawn`, backend/app/access.py). */
-  offUndrawn: "Public once its first page is drawn: then anyone can find it on this site and read it",
+  offUndrawn: `Public once its first page is drawn. ${SHOWS_IN_FEED}`,
+  /** The same two when the site owner looks at a member's book: the handle is not theirs. */
+  offMembersBook: "Public, anyone can find it on this site and read it",
+  offUndrawnMembersBook: "Public once its first page is drawn: then anyone can find it on this site and read it",
   on: "Private, only you and the site owner can see it",
   /** `on`, when the person looking is the site owner. */
   onSiteOwner: "Private, only you see it",
@@ -1407,7 +1480,16 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each reading and each drawing: who started it and when, and for a drawing also whether it used free pages, which model was used and what it cost. We also store pictures of your PDF's pages with the book, and they go with it.",
       ],
       [
-        "Public manga can be read by anyone. Private ones only by their maker and the site owner. A book that you add is public, unless you chose in Settings that new manga start private, but other people see it only once its first page is drawn. Until then only you and the site owner see it. You can make it private on its page. The PDF itself can be opened only by you and the site owner. Only the PDF of the site's own sample is open to everyone.",
+        "The manga you saved, and when. Nobody else sees that list. When someone else's manga becomes private or hidden, your list does not show it until it is public again. When it is removed, or you take it off your list, we delete that you saved it.",
+      ],
+      [
+        "Public manga can be read by anyone and show in the feed with your handle. Private ones only by their maker and the site owner. A book that you add is public, unless you chose in Settings that new manga start private, but other people see it only once its first page is drawn. Until then only you and the site owner see it. You can make it private on its page. The PDF itself can be opened only by you and the site owner. Only the PDF of the site's own sample is open to everyone.",
+      ],
+      [
+        "If someone reports a manga we keep the reason and the note, and when the first and the last report of it came, not who sent it. Only the site owner sees that. It is deleted when the manga is removed.",
+      ],
+      [
+        "The site owner can hide a manga. Then only its maker and the site owner see it. If you remove a manga of yours while it is hidden, your account keeps a fingerprint of its PDF, a code made from the file, so that the same PDF starts hidden when you add it again. The site owner can end that. The fingerprint is deleted with your account.",
       ],
       [
         "On a day you start a free manga, go on with one or have a page of one drawn again, we also keep a one-way code made from your Google account id, with that date and how often you did so. A start that was refused can leave this record too. It stays when you delete your account, so that a new account does not get more that day. It is deleted after two days at the most.",
@@ -1426,7 +1508,10 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
       ],
       ["There are no tracking or analytics cookies, and no analytics or ads scripts."],
       [
-        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga (so the page does not jump while it loads), whether this browser has seen books on your shelf before, and whether you want to review the plan before drawing, once you chose that in Settings. The last of them goes to the server when a drawing starts. When you read on in a manga, the number of that page is part of the address your browser asks for. The others stay on your device. After your account is deleted, your browser forgets whether you were signed in. All the rest stays there, until you clear this site's data in your browser.",
+        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga, and what kind of shelf and book page you saw last (both so that the page does not jump while it loads), whether this browser has seen books on your shelf before, and whether you want to review the plan before drawing, once you chose that in Settings. The last of them goes to the server when a drawing starts. When you read on in a manga, the number of that page is part of the address your browser asks for. The others stay on your device. When you sign out or delete your account, your browser forgets whether you were signed in and what kind of shelf and book page you saw last. All the rest stays there, until you clear this site's data in your browser.",
+      ],
+      [
+        "If you press Save and then sign in, your browser remembers that one manga, so that it can be saved when you come back. That works for 10 minutes. Your browser forgets the manga when you are back on this site, or else when you close the tab.",
       ],
     ],
   },
@@ -1446,7 +1531,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Server logs and backups",
     paragraphs: [
       [
-        "The web server's log and the app's own log hold IP addresses and the pages asked for. The web server's log also holds the browser name, and the app's log notes each sign-in and each account deletion by account id, and the steps of each reading and each drawing by its number. Both are kept for 14 days. Nightly backups of the database and the stored files are kept for 7 days, on the same server. Before a large change of the site we also make a backup by hand, and keep it until about two weeks after that change. Logs and backups are not sent anywhere else.",
+        "The web server's log and the app's own log hold IP addresses and the pages asked for. The web server's log also holds the browser name, and the app's log notes each sign-in and each account deletion by account id, each report of a manga and its reason, each time the site owner hides a manga or shows it again, by the manga's number, and the steps of each reading and each drawing by its number. Both are kept for 14 days. So for 14 days the logs can show which IP address reported which manga, and when. Nightly backups of the database and the stored files are kept for 7 days, on the same server. Before a large change of the site we also make a backup by hand, and keep it until about two weeks after that change. Logs and backups are not sent anywhere else.",
       ],
     ],
   },
@@ -1455,7 +1540,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Deleting your account",
     paragraphs: [
       [
-        `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has made no reading notes for are deleted too, with their PDF file, unless another book we hold uses the very same file.`,
+        `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account, the list of manga you saved and all your sessions (you are signed out everywhere). Books that MiniMax has made no reading notes for are deleted too, with their PDF file, unless another book we hold uses the very same file. All your books leave the lists of the people who saved them, and reports about them are deleted. Reports that you sent stay: they do not say who sent them.`,
       ],
       [
         "Books that MiniMax has read and made reading notes for stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. With each of these books we also note the date it was taken off your account. We keep them because reading and drawing a book costs money, and we may use that work again if someone adds the same PDF. The site does not do that yet.",

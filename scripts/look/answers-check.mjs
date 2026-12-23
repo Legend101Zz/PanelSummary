@@ -62,7 +62,8 @@ const W = {
   deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted. If you are asked to choose a handle, it was deleted, and this is a new account.",
   deleted: "Your account was deleted.",
   saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
-  public: "Public, anyone can find it on this site and read it",
+  public: "Public, anyone can read it. Public manga show in the feed with your handle.",
+  publicMembers: "Public, anyone can find it on this site and read it",
   privateOwner: "Private, only you see it",
   privateMembers: "Private, only the person who made it and you can see it. Only they can make it public again.",
   notYou: "You are signed out, or signed in with another account. Sign in again and look at your shelf.",
@@ -586,7 +587,7 @@ const cases = {
     const sw = page.getByRole("switch", { name: "Keep private" });
     const height = () => page.evaluate(() => [document.querySelector("[data-keep-private]").getBoundingClientRect().height, document.documentElement.scrollHeight].map(Math.round).join("/"));
     await go(page, `/books/${HAPPY}`);
-    check((await sw.count()) === 1 && !(await sw.isChecked()) && (await text(keep.locator("p"))) === W.public, t("public: the switch is there, off"));
+    check((await sw.count()) === 1 && !(await sw.isChecked()) && (await text(keep.locator("p"))) === W.publicMembers, t("public: the switch is there, off, and the line has no word about a handle of ours"));
     const before = await height();
     await sw.focus();
     await page.keyboard.press("Space");
@@ -869,7 +870,7 @@ const cases = {
     for (const [name, run, left, says, button] of [
       ["in-line", asRun("drawing", { queue: { ahead: 1, closed: false } }), 6, ["Page 5 is waiting to be drawn", "In line: 1 book ahead of yours."], null],
       ["ran-out", asRun("failed", { stop: "FREE_PAGES_OUT", go_on: PAGES_OUT }), 0, ["Your free pages ran out after page 4.", "The 4 pages drawn so far stay."], null],
-      ["day-over", asRun("failed", { stop: "FREE_DAY_CAP", go_on: no("FREE_DAY_BUDGET", "Free pages are used up for today.", DAY_ENDS) }), 6, ["Free pages are used up for today. They come back", "The 4 pages drawn so far stay."], null],
+      ["day-over", asRun("failed", { stop: "FREE_DAY_CAP", go_on: no("FREE_DAY_BUDGET", "Free pages are used up for today.", DAY_ENDS) }), 6, [/Free pages are used up for (now\. They come back today|today\. They come back tomorrow) at /, "The 4 pages drawn so far stay."], null],
       ["stopped", asRun("cancelled", { go_on: yes }), 6, ["Drawing stopped before this page."], "Resume drawing"],
     ]) {
       const page5 = (p) => ({ ...p, page_number: 5, status: "pending", svg: null, error: null });
@@ -878,7 +879,7 @@ const cases = {
         scope: main,
         ready: main,
         then: async (o, said) => {
-          check(says.every((x) => said.includes(x)) && !/MiniMax|is being drawn/.test(said), t(`reader, ${name}: ${JSON.stringify(says)} (${JSON.stringify(said.slice(0, 260))})`));
+          check(says.every((x) => (x instanceof RegExp ? x.test(said) : said.includes(x))) && !/MiniMax|is being drawn/.test(said), t(`reader, ${name}: ${says.join(" | ")} (${JSON.stringify(said.slice(0, 260))})`));
           const paid = (await buttons(o.page.locator(main))).filter((x) => /Resume|Retry/.test(x));
           check(paid.join() === (button ?? ""), t(`reader, ${name}: ${button ? `"${button}" is there` : "no paid button"} (${paid.join(", ")})`));
           if (!button || paid.join() !== button) return;

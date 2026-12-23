@@ -210,7 +210,7 @@ async def _not_seen_any_more(database, get_a_place: set[str]) -> dict[str, int]:
     editions, pages = database[Edition.Settings.name], database[EditionPage.Settings.name]
     undrawn = database[LibraryBook.Settings.name].find({**OPEN_TO_ALL, "feed_at": None}, {"owner_id": 1})
     owner_of = {str(book["_id"]): book["owner_id"] async for book in undrawn if str(book["_id"]) not in get_a_place}
-    there = {"_id": {"$in": [ObjectId(one) for one in set(owner_of.values())]}}
+    there = {"_id": {"$in": [ObjectId(one) for one in set(owner_of.values()) if ObjectId.is_valid(one)]}}
     owners = {str(user["_id"]) async for user in database[User.Settings.name].find(there, {"_id": 1})}
     books = sorted(book for book, owner in owner_of.items() if owner in owners)  # of the others nobody sees a thing today
     book_of = {str(one["_id"]): one["book_id"] async for one in editions.find({"book_id": {"$in": books}}, {"book_id": 1})}

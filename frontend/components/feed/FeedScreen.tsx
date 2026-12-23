@@ -8,6 +8,7 @@ import { useMe } from "@/lib/me";
 import { keepMark, withoutMark } from "@/lib/pendingSave";
 import { FEED } from "@/lib/words";
 import { ArrowDownIcon, ArrowUpIcon, Button, IconButton, RetryIcon } from "@/components/ui";
+import { CardMenu } from "./CardMenu";
 import { FeedCard } from "./FeedCard";
 import { FeedEmpty, FeedEnd, FeedNote } from "./FeedEnd";
 import { cardAfter, feedHref, holdsArt, pageShown, readFeedPlace, wantsMore } from "./feedLogic";
@@ -43,6 +44,7 @@ export function FeedScreen() {
   const list = useRef<HTMLDivElement>(null);
 
   const isGone = (i: FeedItem) => gone.has(i.book_id);
+  const leave = (i: FeedItem) => setGone((g) => new Set(g).add(i.book_id));
   const pageOf = (i: FeedItem) => pageShown(i, pages[i.book_id]);
   const here = items[current];
   const card = here && !isGone(here) ? here : null;
@@ -60,6 +62,8 @@ export function FeedScreen() {
       setGone(new Set());
       savesAnew();
       setCurrent(0);
+      // at once: when the answer is there before the browser draws again, it never sees the empty list, and keeps the place of the card before
+      list.current!.scrollTop = 0;
       open(book);
     },
     [open, savesAnew],
@@ -137,6 +141,11 @@ export function FeedScreen() {
     to.focus({ preventScroll: true });
   });
 
+  const again = () => {
+    if (me.status === "offline") void me.refresh();
+    retry();
+  };
+
   // ---- what comes after the list: null while more is on its way (also while we do not know who this is: the empty feed's button depends on it)
   const failed = state === "failed";
   const ending = failed ? (items.length || cursor ? FEED.nextFailed : FEED.failed) : cursor || state === "asking" ? null : items.length ? FEED.end : me.status === "loading" ? null : FEED.empty;
@@ -145,7 +154,7 @@ export function FeedScreen() {
       <FeedSkeleton />
     ) : failed ? (
       <FeedNote title={ending}>
-        <Button variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={retry}>
+        <Button variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={again}>
           {FEED.retry}
         </Button>
       </FeedNote>
@@ -210,9 +219,10 @@ export function FeedScreen() {
                       onChange={(saved) => keepSave(item.book_id, saved)}
                     />
                   }
+                  menu={item.mine ? undefined : <CardMenu bookId={item.book_id} current={i === current} onGone={() => leave(item)} />}
                   next={items[i + 1] && !isGone(items[i + 1]) ? items[i + 1] : null}
                   onNext={next}
-                  onGone={() => setGone((g) => new Set(g).add(item.book_id))}
+                  onGone={() => leave(item)}
                 />
               ) : (
                 <div data-fill="" className={styles.fill} inert={i !== current}>

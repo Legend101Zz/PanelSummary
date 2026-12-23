@@ -1,0 +1,39 @@
+/* The three dots, and the menu that opens from them over what is around it: nothing moves. */
+.root { position: var(--menu-root, relative); }
+/* as high as the button beside it */
+.root > button { height: 100%; min-height: 44px; }
+.menu {
+  position: absolute;
+  z-index: 4;
+  inset: var(--menu-inset, calc(100% + 8px) 0 auto auto);
+  width: max-content;
+  max-width: var(--menu-max, calc(100vw - 32px));
+  box-sizing: border-box;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: var(--app-radius);
+  background: var(--app-card);
+  color: var(--app-ink);
+  box-shadow: 4px 4px 0 var(--app-shadow);
+}
+.item {
+  composes: hoverLine from "../ui/interact.module.css";
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 16px 8px 14px;
+  box-sizing: border-box;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.item svg { flex: none; }
+.item:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }

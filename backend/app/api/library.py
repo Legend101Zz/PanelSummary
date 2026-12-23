@@ -227,6 +227,13 @@ async def _is_saved(book: LibraryBook, user: Optional[User]) -> bool:
     return not access.owns(book, user) and bool(await saves.saved_among(user, [str(book.id)]))
 
 
+async def _in_the_feed(books: list[LibraryBook]) -> dict[tuple[str, Optional[str]], Edition]:
+    """The editions that the feed shows of these books, by book and edition: one question for all of them."""
+    ids = [ObjectId(book.feed_edition_id) for book in books if ObjectId.is_valid(book.feed_edition_id or "")]
+    found = await Edition.find({"_id": {"$in": ids}}).to_list() if ids else []
+    return {(edition.book_id, str(edition.id)): edition for edition in found}
+
+
 @router.get("/books")
 async def list_books(
     scope: Literal["mine", "public", "saved"] = "mine", user: Optional[User] = Depends(current_user)
@@ -239,12 +246,16 @@ async def list_books(
         saved = await saves.saved_among(user, [str(book.id) for book in books if not access.owns(book, user)])
     owners = await owners_of(books)
     standing = standing_of(user) if user is not None else None
+    # A manga of somebody else stands there with what is drawn, as in the feed, also while its maker has the next part made.
+    drawn = await _in_the_feed([book for book in books if not access.owns(book, user)])
     out = []
     for book in books:
         if book.owner_id and book.owner_id not in owners:  # the owner's row is gone (see access.owner_missing)
             continue
         view = book_view(book, user, owners.get(book.owner_id or ""), saved=str(book.id) in saved)
-        latest = await Edition.find(Edition.book_id == str(book.id)).sort("-created_at").first_or_none()
+        latest = drawn.get((str(book.id), book.feed_edition_id))
+        if latest is None:
+            latest = await Edition.find(Edition.book_id == str(book.id)).sort("-created_at").first_or_none()
         view["latest_edition"] = (
             {
                 "id": str(latest.id),

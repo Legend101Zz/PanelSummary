@@ -2,7 +2,7 @@
 // From the repo root:
 //   node scripts/look/feed-check.mjs [--out <dir>] [--only <case>,<case>] [--browser chrome|webkit]
 // WebKit (the engine of the iPhone) needs PLAYWRIGHT_BROWSERS_PATH, the folder its download was put in (README.md). It runs the cases sizes,
-// low, turn, long, states, place, reach and motion; the others need Chrome's touch input or its layout shift numbers.
+// low, turn, long, states, place, reach, motion, save and menu; the others need Chrome's touch input or its layout shift numbers.
 // Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (the folder that holds the default
 // screenshot folder; --out names the screenshot folder itself).
 //
@@ -16,34 +16,36 @@
 //   hand     a swipe up or down moves by one manga and leaves the page; a sideways drag turns the page and leaves the list where it is, a
 //            short one comes back; one notch of the wheel is one manga; a card always ends exactly in its place, and the card that can be
 //            used, its name and the address are the ones of the slot on the screen
-//   low      low windows: the page has a size to look at, and the end scrolls where it does not fit
+//   low      low windows: the page has a size to look at, and the end scrolls where it does not fit; on every turned phone (667 to 932 px wide) each
+//            button of the card lies inside the box, with Save and the menu, on one's own manga and with the longest names
 //   turn     the same after the phone was turned and turned back on a late card, and when the height changes at rest or under a finger
 //   long     after more pages of one manga than the tab keeps, the next manga still has its page; and at the end of the list a window that
 //            gets higher does not lead back to the last manga
 //   still    nothing moves when a page comes, when the next manga come, and when we learn who this is (layout shift 0)
 //   states   gone (404), not loaded, the next ones not loaded, five answers with nothing in them, empty, the end: the words and the way on
 //   place    the address follows the card and the page; Read, then Back, comes to the same card and page; "Previous manga" on a card that
-//            was opened by its address goes to the top of the feed
+//            was opened by its address goes to the top of the feed; the tab Feed on a later card goes there too, however soon the answer comes;
+//            Read says that it is at work while the reader does not come; after a press on "Skip to content" Back still leads back
 //   reach    Tab never enters a card that is not on the screen; focus is never lost when the card changes; the keys rest while a dialog is open
 //   save     Save beside Read, "SAVED!" and the words of a save that did not work: at every size, light and dark, inside the card and off the page,
 //            and nothing moves; a guest saves the second card on page 3, signs in, and is back there with it saved, once; nothing is saved after
 //            a sign-in that failed, was refused, was left by Back or by closing the dialog, nor for another manga; the same from the reader's end;
 //            /feed?book=...&after=1 opens on the manga after that one
+//   menu     "More about this manga" beside the other buttons, not on one's own manga: the menu and the report's dialog at every size, light and dark,
+//            inside the window and with doubled text; nothing moves; by key, with the focus back on the button; the keys of an open menu turn
+//            nothing; one press is one report; a press with nothing chosen, a refusal, a lost answer (after 12 s; until then the dialog stays) and
+//            "not here any more"
 //   motion   280 ms and 220 ms; with reduced motion a 120 ms fade and no movement
 //   server   GET /feed of the real server holds the fixture's finished book, and the screen shows it
 //
-// Every request that is not a GET or a HEAD is aborted before it leaves the browser and counted. No case expects one. In `save` the script answers
-// POST /books/<id>/save itself, and it stands in for Google: the link to /auth/google/start is answered with the redirect that a sign-in ends with.
-import { spawnSync } from "node:child_process";
+// Every request that is not a GET or a HEAD is aborted before it leaves the browser and counted. No case expects one. In `save` and `menu` the script
+// answers POST /books/<id>/save and POST /books/<id>/report itself, and it stands in for Google: the link to /auth/google/start is answered with the redirect that a sign-in ends with.
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { HAPPY, launchChrome, lookChecks as kitLook } from "./kit.mjs";
-import { seedTargetProblem } from "./lib.mjs";
+import { join, resolve } from "node:path";
+import { HAPPY, focusInChecks, launchChrome, lookChecks as kitLook } from "./kit.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
 const WEB = (process.env.LOOK_URL ?? "http://localhost:3100").replace(/\/+$/, "");
@@ -64,25 +66,6 @@ const checkAll = (pairs) => pairs.forEach(([cond, msg]) => check(cond, msg));
 
 /** "Book by ..." is a 14 px label in the design, however long the name. */
 const lookChecks = (page, tag) => kitLook(page, "main", tag, { labelLines: '[class*="kicker"]' });
-
-// ---------------------------------------------------------------------------- the fixture's books in the feed
-const inFeed = async () => (await fetch(`${API}/feed`).then((res) => res.json()).catch(() => null))?.items ?? [];
-if (!(await inFeed()).length) {
-  // The seed does not put its books in the feed yet, and until then nobody but their maker sees them, their pages neither. Put them in as a
-  // release does (backend/app/migrate.py), in the fixture database of this machine and in no other.
-  const database = process.env.SEED_MONGODB_URL || "mongodb://127.0.0.1:27018";
-  const problem = seedTargetProblem(process.env) ?? (/^mongodb:\/\/(127\.0\.0\.1|localhost):\d+/.test(database) ? null : "feed-check: SEED_MONGODB_URL is not on this machine. Nothing was written.");
-  if (problem) {
-    console.log(problem);
-    process.exit(1);
-  }
-  spawnSync(join(ROOT, "backend/.venv/bin/python"), ["-m", "app.migrate", "step3", "--apply"], {
-    cwd: join(ROOT, "backend"),
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, MONGODB_URL: database, DB_NAME: "ps_frontend_fixture" },
-    stdio: "ignore",
-    timeout: 60_000,
-  });
-}
 
 // ---------------------------------------------------------------------------- the made-up feed
 const ART = [];
@@ -123,6 +106,7 @@ async function open(size, server, { path = "/feed", theme = "light", reduced = f
   await page.route("**/*", async (route) => {
     const req = route.request();
     if (server.saving && req.method() === "POST" && /^\/books\/[^/]+\/save$/.test(new URL(req.url()).pathname)) return server.saving(route, new URL(req.url()).pathname.split("/")[2], req.postDataJSON().saved);
+    if (server.reporting && req.method() === "POST" && /^\/books\/[^/]+\/report$/.test(new URL(req.url()).pathname)) return server.reporting(route, new URL(req.url()).pathname.split("/")[2], req.postDataJSON());
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method())) {
       writes.push(`${req.method()} ${new URL(req.url()).pathname}`);
       return route.abort();
@@ -252,7 +236,7 @@ const fits = (page) =>
       if (r.width && (r.right > box.right + 0.5 || r.bottom > floor + 0.5 || r.top < box.top - 0.5)) bad.push(`the text "${e.textContent.trim().slice(0, 30)}" is cut off`);
     }
     const sheet = main.querySelector("[data-slot] > :not([inert]) [data-focus][role=group]")?.getBoundingClientRect();
-    return { bad, count: rects.length, sheet: sheet ? { x: sheet.x, y: sheet.y, w: sheet.width, h: sheet.height } : null };
+    return { bad, count: rects.length, names: rects.map((r) => r.name), sheet: sheet ? { x: sheet.x, y: sheet.y, w: sheet.width, h: sheet.height } : null };
   });
 async function checkFit(page, tag, size, { sheet = false } = {}) {
   const f = await fits(page);
@@ -293,7 +277,7 @@ const onlyAt = argv.indexOf("--only");
 const only = onlyAt >= 0 ? (argv[onlyAt + 1] ?? "").split(",") : null;
 async function part(name, run) {
   if (only && !only.includes(name)) return;
-  if (WEBKIT && !["sizes", "low", "turn", "long", "states", "place", "reach", "motion", "save"].includes(name)) return;
+  if (WEBKIT && !["sizes", "low", "turn", "long", "states", "place", "reach", "motion", "save", "menu"].includes(name)) return;
   const from = Date.now();
   await run().catch((e) => check(false, `${name}: the case broke off: ${String(e).split("\n")[0]}`));
   console.log(`     (${name}: ${Math.round((Date.now() - from) / 1000)} s)`);
@@ -407,6 +391,21 @@ await part("low", async () => {
       check(down[0] > 0 && down[1] === 1 && up[0] === 0 && up[1] === 1 && back.slot === 0, `low, ${sz}: the wheel scrolls the end first, then the list (${down[0]} px down, ${up[0]} px back, slot ${back.slot})`);
     }
     await s.end(`low, ${sz}`);
+  }
+  // Read, Save and the menu of a turned phone: nothing scrolls there, so what is cut off can't be pressed
+  for (const size of [[667, 375], [844, 390], [852, 393], [896, 414], [915, 412], [932, 430]]) {
+    const sz = size.join("x");
+    const s = await open(size, { items: [manga(0, { saved: true }), manga(1, LONG), manga(2, { mine: true })] }, { me: MAKER });
+    for (const [i, what] of ["a card", "the longest names", "one's own manga"].entries()) {
+      if (i) await s.page.keyboard.press("ArrowDown");
+      await drawn(s.page, i);
+      await sleep(350);
+      const { names } = await checkFit(s.page, `low, ${sz}, ${what}`, size);
+      const missing = [/^Read from page/, ...(i === 2 ? [/^Book page$/] : [/^Save/, /^More about this manga$/])].filter((name) => !names.some((n) => name.test(n)));
+      check(!missing.length, `low, ${sz}, ${what}: Read and the buttons beside it are there (${missing.join(", ") || "all"})`);
+    }
+    await s.page.screenshot({ path: `${OUT}low-buttons-${sz}.png` });
+    await s.end(`low, ${sz}, the buttons`);
   }
 });
 
@@ -922,6 +921,66 @@ await part("place", async () => {
     check(again.slot === 1 && (await place(away.page)) === `/feed?book=${HAPPY}&page=1`, `place: back from Google the address follows the list again (slot ${again.slot}, ${await place(away.page)})`);
     await away.end("place, back from Google");
   }
+  // the tab Feed on a later card, with an answer that is there before the browser draws again (the list is never seen empty then)
+  for (const size of [PHONE, DESKTOP]) {
+    const s = await open(size, { items: fifty.slice(0, 8) });
+    const { page } = s;
+    await drawn(page);
+    await page.evaluate(async (feed) => {
+      const answer = await (await fetch(feed)).text();
+      const real = window.fetch;
+      window.fetch = (url, how) => (url === feed ? Promise.resolve(new Response(answer)) : real(url, how));
+    }, `${API}/feed`);
+    const blank = [];
+    for (let n = 1; n <= 5; n++) {
+      for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown").then(() => sleep(40));
+      await stands(page, 3);
+      await page.locator('nav a[href="/feed"]').locator("visible=true").first().click();
+      const now = await until(page, (x) => x.slot === 0 && x.off < 1 && x.live && x.art, 2000);
+      if (now.title !== "Manga number 0" || !now.art) blank.push(`${n}: slot ${now.slot}, ${now.title ?? "nothing is on the screen"}`);
+      await page.evaluate(() => (document.querySelector("main [data-slot]").parentElement.scrollTop = 0));
+      await stands(page, 0);
+    }
+    check(!blank.length, `place, ${size.join("x")}: the tab Feed on a later card leads to the first manga, also when the answer comes at once (${blank.join("; ") || "5 of 5"})`);
+    await s.end(`place, the tab Feed, ${size.join("x")}`);
+  }
+  {
+    // the reader takes its time: the button says so, in its place and size
+    const s = await open(PHONE, { items: [REAL], slow: /\/read\?/ });
+    const { page } = s;
+    await drawn(page);
+    await sleep(500);
+    const read = page.getByRole("link", { name: "Read from page 1", exact: true });
+    const icon = () => read.evaluate((e) => ({ svg: e.querySelector("svg").innerHTML, box: JSON.stringify(e.getBoundingClientRect()) }));
+    const before = await icon();
+    await read.click();
+    await sleep(400);
+    const during = await icon();
+    check((await place(page)).startsWith("/feed") && during.svg !== before.svg && during.box === before.box, `place: Read shows that it is at work while the reader is on its way, and nothing moves (${during.svg === before.svg ? "it looks as before" : "three dots"})`);
+    await page.screenshot({ path: `${OUT}read-waits-390x844.png` });
+    const there = await page.waitForURL(/\/read/, { timeout: 12000 }).then(() => true, () => false);
+    check(there, "place: and then the reader is there");
+    await s.end("place, a slow reader");
+  }
+  {
+    // a plain link within the page ("Skip to content") makes a step in the history too: Back must lead back to it from the next page
+    const s = await open(DESKTOP, { items: [manga(0), REAL] }, { path: `/feed?book=${HAPPY}&page=2` });
+    const { page } = s;
+    await drawn(page, 0).catch(() => {});
+    await sleep(500);
+    const skip = page.getByRole("link", { name: "Skip to content" });
+    await skip.focus();
+    await page.keyboard.press("Enter");
+    await sleep(600);
+    check(await page.evaluate(() => document.activeElement?.id === "main"), "place: after Skip to content the focus is in the page");
+    await page.getByRole("link", { name: "Read from page 2", exact: true }).click();
+    await page.waitForURL(/\/read/);
+    await sleep(800);
+    await page.goBack();
+    const now = await until(page, (x) => x.title === REAL.title && x.art, 5000);
+    check(now.title === REAL.title && (await place(page)) === `/feed?book=${HAPPY}&page=2`, `place: and Back from the reader comes to the feed (${now.title ?? "the feed is not there"}, ${await place(page)})`);
+    await s.end("place, Skip to content");
+  }
 });
 
 await part("reach", async () => {
@@ -1271,6 +1330,211 @@ await part("save", async () => {
   }
 });
 
+/** A server that hears reports. `answer`: a status, or "lost" for an answer that never comes. */
+function hearing(over = {}) {
+  const heard = [];
+  const server = {
+    items: [manga(0), manga(1, LONG), manga(2, { owner_handle: "sample_owner", mine: true }), manga(3)],
+    heard,
+    answer: 200,
+    reporting: async (route, book, { reason, note }) => {
+      heard.push([book, reason, note].join("|"));
+      await sleep(server.reportDelay ?? 0);
+      if (server.answer === "lost") return route.abort("failed").catch(() => {}); // the page may have given up
+      return route.fulfill({ status: server.answer, json: {}, headers: CORS });
+    },
+    ...over,
+  };
+  return server;
+}
+
+await part("menu", async () => {
+  const dots = (page) => page.locator('main [data-slot] > :not([inert]) button[aria-haspopup="menu"]');
+  const menu = (page) => page.getByRole("menu");
+  const dialog = (page) => page.getByRole("dialog", { name: "Report this manga" });
+  const send = (page) => dialog(page).getByRole("button", { name: "Send report" });
+  const focused = (page) => page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent.trim().slice(0, 40));
+  /** Every control of the card, and where it stands. */
+  const card = (page) => page.evaluate(() => JSON.stringify([...document.querySelectorAll("main [data-slot] > :not([inert]) :is(a,button,h1,p)")].filter((e) => !e.closest("[role=menu]") && e.getClientRects().length).map((e) => ["x", "y", "width", "height"].map((k) => Math.round(e.getBoundingClientRect()[k] * 2) / 2))));
+  /** Whether the menu can be seen and pressed whole: each corner of its item is its own. */
+  const whole = (page) =>
+    page.evaluate(() => {
+      const item = document.querySelector("[role=menuitem]");
+      const r = item.getBoundingClientRect();
+      const own = [[r.left + 3, r.top + 3], [r.right - 3, r.top + 3], [r.left + 3, r.bottom - 3], [r.right - 3, r.bottom - 3]].filter(([x, y]) => item.contains(document.elementFromPoint(x, y))).length;
+      return { ok: own === 4 && r.height >= 44 && item.scrollWidth <= item.clientWidth, said: `${own} of 4 corners, ${Math.round(r.width)}x${Math.round(r.height)} at ${Math.round(r.left)},${Math.round(r.top)}` };
+    });
+  /** The dialog lies in the window, or can be scrolled to its end. */
+  const boxed = (page) =>
+    dialog(page).evaluate((e) => {
+      const r = e.getBoundingClientRect();
+      return { h: Math.round(r.height), ok: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight + 0.5 && e.scrollWidth <= e.clientWidth + 1 };
+    });
+  const buttonAt = (page) => send(page).evaluate((e) => Math.round(e.getBoundingClientRect().top));
+
+  for (const size of SIZES) {
+    for (const theme of ["light", "dark"]) {
+      const tag = `menu, ${size.join("x")} ${theme}`;
+      const file = `${size.join("x")}-${theme}`;
+      const server = hearing();
+      const s = await open(size, server, { theme, path: "/feed?book=b001&page=3" });
+      const { page } = s;
+      await drawn(page);
+      await sleep(300);
+      const before = await card(page);
+      await dots(page).click();
+      await menu(page).waitFor();
+      const seen = await whole(page);
+      check(seen.ok, `${tag}: the menu is whole (${seen.said})`);
+      check((await card(page)) === before, `${tag}: nothing of the card moves`);
+      await page.screenshot({ path: `${OUT}menu-${file}.png` });
+      await page.getByRole("menuitem", { name: "Report this manga" }).click();
+      await dialog(page).waitFor();
+      await sleep(400);
+      checkAll(await lookChecks(page, `${tag}, behind the dialog`));
+      checkAll(await kitLook(page, "[role=dialog]", `${tag}, the dialog`));
+      const box = await boxed(page);
+      check(box.ok, `${tag}: the dialog lies inside the window (${box.h} px high)`);
+      check((await dialog(page).locator("input:checked").count()) === 0, `${tag}: no reason is chosen before the person chooses`);
+      await page.screenshot({ path: `${OUT}report-${file}.png` });
+      const at = [await buttonAt(page)];
+      await send(page).click();
+      await dialog(page).getByRole("alert").waitFor();
+      check((await dialog(page).getByRole("alert").innerText()) === "First choose what is wrong." && !server.heard.length, `${tag}: nothing is sent while no reason is chosen, and it says so`);
+      at.push(await buttonAt(page));
+      await page.screenshot({ path: `${OUT}report-choose-${file}.png` });
+      await dialog(page).getByText("It copies a book it should not").click();
+      await dialog(page).getByRole("textbox").fill("m".repeat(400).replace(/m{7}/g, "words, "));
+      check(/^0 letters left$/m.test(await dialog(page).innerText()), `${tag}: the field stops at 300 letters and says that none is left`);
+      server.answer = 500;
+      await send(page).click();
+      await dialog(page).getByRole("alert").waitFor();
+      const kept = await dialog(page).getByRole("textbox").inputValue();
+      at.push(await buttonAt(page));
+      check(kept.length === 300 && (await boxed(page)).ok, `${tag}: a report that did not arrive keeps the words, and says "${await dialog(page).getByRole("alert").innerText()}"`);
+      await page.screenshot({ path: `${OUT}report-failed-${file}.png` });
+      server.answer = 200;
+      server.reportDelay = 700;
+      await send(page).dblclick();
+      await sleep(250);
+      at.push(await dialog(page).getByRole("button", { name: /sending/ }).evaluate((e) => Math.round(e.getBoundingClientRect().top)));
+      await page.screenshot({ path: `${OUT}report-sending-${file}.png` });
+      const [, high] = [await dialog(page).getByText("Thank you. The site owner will look at it.").waitFor(), await boxed(page)];
+      check(new Set(at).size === 1, `${tag}: Send stays where it is through all of it (${at.join(", ")})`);
+      check(high.h === box.h, `${tag}: and the dialog as high as it was (${box.h} and ${high.h})`);
+      check(server.heard.length === 2 && server.heard[1] === `b001|copyright|${kept.trim()}`, `${tag}: two presses at once are one report`);
+      await sleep(400);
+      checkAll(await kitLook(page, "[role=dialog]", `${tag}, sent`));
+      await page.screenshot({ path: `${OUT}report-sent-${file}.png` });
+      await page.keyboard.press("Escape");
+      await page.locator("[role=dialog]").waitFor({ state: "detached" });
+      check((await focused(page)) === "More about this manga", `${tag}: the focus is back on the button (${await focused(page)})`);
+      check((await card(page)) === before, `${tag}: and the card is as it was`);
+      await s.end(tag);
+    }
+  }
+  {
+    const server = hearing();
+    const s = await open(DESKTOP, server);
+    const { page } = s;
+    await drawn(page);
+    const from = await page.evaluate(() => performance.now());
+    for (const key of ["Enter", "Space", "ArrowDown"]) {
+      await dots(page).focus();
+      await page.keyboard.press(key);
+      await sleep(150);
+      const at = await focused(page);
+      for (const k of ["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "PageDown", "End"]) await page.keyboard.press(k);
+      await sleep(500);
+      const now = await look(page);
+      check(at === "Report this manga" && now.slot === 0 && now.page === "Page 1 of 6" && (await menu(page).count()) === 1, `menu: ${key} opens it with the focus on its item, and the keys of the feed turn nothing (slot ${now.slot}, ${now.page})`);
+      await page.keyboard.press("Escape");
+      check((await menu(page).count()) === 0 && (await focused(page)) === "More about this manga", `menu: Escape closes it (${key})`);
+    }
+    await page.keyboard.press("Enter");
+    await page.mouse.click(640, 400);
+    await sleep(200);
+    check((await menu(page).count()) === 0, "menu: a press beside it closes it");
+    await dots(page).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await dialog(page).waitFor();
+    if (!WEBKIT) checkAll(await focusInChecks(page, "menu, the dialog")); // there Tab leaves out buttons and radios, in every dialog, and goes to the browser itself
+    await page.keyboard.press("ArrowDown");
+    await sleep(400);
+    check((await look(page)).slot === 0, "menu: with the dialog open the arrow keys are the dialog's");
+    await page.keyboard.press("Escape");
+    await page.locator("[role=dialog]").waitFor({ state: "detached" });
+    await sleep(100);
+    check((await settled(page, 0)).live && (await page.evaluate(() => document.documentElement.style.overflow)) === "", "menu: after the dialog the card can be used again");
+    check((await focused(page)) === "More about this manga", "menu: and the focus is back on the button");
+    const moved = (await shifts(page)).filter((x) => x.at > from);
+    check(moved.length === 0, `menu: layout shift 0 (${JSON.stringify(moved[0] ?? null)})`);
+    // an answer that is lost, then a manga that is gone
+    await dots(page).click();
+    await page.getByRole("menuitem").click();
+    await dialog(page).getByText("Something else").click();
+    await dialog(page).getByRole("textbox").fill("The pages are upside down.");
+    server.answer = "lost";
+    server.reportDelay = 14_000;
+    const sent = Date.now();
+    await send(page).click();
+    await sleep(300);
+    await page.keyboard.press("Escape");
+    await page.mouse.click(5, 5);
+    await sleep(400);
+    check((await dialog(page).count()) === 1 && (await dialog(page).getByRole("textbox").inputValue()) === "The pages are upside down.", "menu: the dialog does not close while the report is being sent");
+    await dialog(page).getByRole("alert").waitFor();
+    const waited = Date.now() - sent;
+    check(waited > 11_000 && waited < 13_500, `menu: a server that says nothing is given 12 s (${waited} ms)`);
+    server.reportDelay = 0;
+    await sleep(1500);
+    check((await dialog(page).getByRole("alert").innerText()) === "We could not tell if this was sent. Try again." && server.heard.length === 1, `menu: a lost answer is not sent again by itself (${server.heard.length})`);
+    server.answer = 404;
+    await send(page).click();
+    await dialog(page).getByText("This manga is not here any more.").waitFor();
+    await page.screenshot({ path: `${OUT}report-gone.png` });
+    await page.keyboard.press("Escape");
+    const now = await until(page, (x) => x.title === "This manga is not here any more.");
+    check(now.title === "This manga is not here any more." && (await button(page, "Next manga").isVisible()), `menu: then its card says so too, with the way on (${now.title})`);
+    await s.end("menu, by key");
+  }
+  {
+    // one's own manga has no such button, and the site owner has it on everybody else's
+    const s = await open(PHONE, hearing(), { me: MAKER, path: "/feed?book=b002" });
+    await drawn(s.page);
+    const own = await dots(s.page).count();
+    await s.page.keyboard.press("ArrowDown");
+    await drawn(s.page, 1);
+    check(own === 0 && (await dots(s.page).count()) === 1, "menu: not on one's own manga, and on the next one for the site owner too");
+    await s.end("menu, one's own");
+  }
+  for (const size of [PHONE, [360, 640]]) {
+    // a phone whose text is set to twice its size
+    const tag = `menu, ${size.join("x")}, doubled text`;
+    const s = await open(size, hearing());
+    const { page } = s;
+    await drawn(page);
+    await page.addStyleTag({ content: "html{-webkit-text-size-adjust:200%;text-size-adjust:200%}" });
+    await sleep(200);
+    await dots(page).click();
+    const seen = await whole(page);
+    check(seen.ok, `${tag}: the menu is whole (${seen.said})`);
+    await page.screenshot({ path: `${OUT}menu-doubled-${size.join("x")}.png` });
+    await page.getByRole("menuitem").click();
+    await dialog(page).waitFor();
+    await sleep(400);
+    const reach = await send(page).evaluate((e) => {
+      e.scrollIntoView({ block: "nearest" });
+      const r = e.getBoundingClientRect();
+      return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) && r.right <= innerWidth && r.bottom <= innerHeight + 0.5;
+    });
+    check(reach && (await dialog(page).evaluate((e) => e.scrollWidth <= e.clientWidth + 1)), `${tag}: the dialog scrolls to its button, and not sideways`);
+    await page.screenshot({ path: `${OUT}report-doubled-${size.join("x")}.png` });
+    await s.end(tag);
+  }
+});
+
 await part("motion", async () => {
   for (const reduced of [false, true]) {
     const s = await open(DESKTOP, { items: fifty.slice(0, 5).map((i) => ({ ...i, pages: upTo(6) })) }, { reduced });
@@ -1300,7 +1564,7 @@ await part("motion", async () => {
 
 await part("server", async () => {
   {
-    const items = await inFeed();
+    const items = (await fetch(`${API}/feed`).then((res) => res.json()).catch(() => null))?.items ?? [];
     const happy = items.find((i) => i.book_id === HAPPY);
     check(!!happy, `server: GET /feed holds the fixture's finished book (${items.length} manga)`);
     const page = await browser.newPage({ viewport: { width: DESKTOP[0], height: DESKTOP[1] } });

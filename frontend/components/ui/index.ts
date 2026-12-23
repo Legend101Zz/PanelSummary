@@ -17,6 +17,8 @@ export { Checkbox } from "./Checkbox";
 export { Switch } from "./Switch";
 export { ChoiceCard } from "./ChoiceCard";
 export type { ChoiceCardProps } from "./ChoiceCard";
+export { RadioList } from "./RadioList";
+export type { RadioListProps } from "./RadioList";
 export { SegmentedControl } from "./SegmentedControl";
 export type { SegmentedOption } from "./SegmentedControl";
 export { NumberField } from "./NumberField";

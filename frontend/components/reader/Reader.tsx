@@ -46,6 +46,7 @@ import {
   type FlowDeps,
   type StartCheck,
 } from "@/components/book/startCheck";
+import { CardMenu } from "@/components/feed/CardMenu";
 import { SaveButton } from "@/components/feed/SaveButton";
 import { feedHref, nextMangaHref } from "@/components/feed/feedLogic";
 import { useSaves } from "@/components/feed/useSaves";
@@ -203,6 +204,25 @@ export function Reader({ bookId }: { bookId: string }) {
     loadEdition().catch(() => setFatal("load"));
   }, [loadEdition]);
 
+  // Gone, private or hidden by now, or only this edition is not there: the way back is the book page while there is one.
+  useEffect(() => {
+    if (fatal !== "missing") return;
+    let live = true;
+    getBook(bookId).then(
+      (b) => live && setBook(b),
+      (e) => live && e instanceof ApiError && e.status === 404 && setBook(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [fatal, bookId]);
+
+  // that screen takes the place of all that was here, also of the button that had the focus
+  const fatalRef = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (fatal) fatalRef.current?.focus({ preventScroll: true });
+  }, [fatal]);
+
   const total = edition ? edition.page_total || edition.pages.length : 0;
   // FIN needs a finished manga with at least one drawn page; it counts the pages that were drawn (read) and those that are missing
   const drawnPages = edition ? edition.pages.filter((p) => p.status === "accepted").length : 0;
@@ -243,15 +263,18 @@ export function Reader({ bookId }: { bookId: string }) {
     const n = pos.page;
     loadPage(editionId, n)
       .then((p) => live && setLoaded({ n, page: p }))
-      .catch((e) => {
+      .catch(async (e) => {
+        const missing = e instanceof ApiError && e.status === 404;
+        // is it this page, or the whole manga?
+        if (live && missing) await loadEdition().catch(() => undefined);
         if (!live) return;
-        if (e instanceof ApiError && e.status === 404) setLoaded({ n, page: null, missing: true });
+        if (missing) setLoaded({ n, page: null, missing });
         else setLoaded({ n, page: null, error: e instanceof Error ? e.message : "This page could not be loaded." });
       });
     return () => {
       live = false;
     };
-  }, [editionId, pos.page, summary?.status]);
+  }, [editionId, pos.page, summary?.status, loadEdition]);
 
   // neighbours, so turning a page is instant
   useEffect(() => {
@@ -716,8 +739,10 @@ export function Reader({ bookId }: { bookId: string }) {
     return (
       <div className={styles.reader}>
         <div className={styles.fatal}>
-          {end.lines.map((line) => (
-            <p key={line}>{line}</p>
+          {end.lines.map((line, i) => (
+            <p key={i} ref={i === 0 ? fatalRef : undefined} tabIndex={i === 0 ? -1 : undefined}>
+              {line}
+            </p>
           ))}
           <Link href={backToBook ? bookHref : "/shelf"} className="btn btn-ink">
             {backToBook ? "Back to the book" : shelfButton(signedIn)}
@@ -736,6 +761,7 @@ export function Reader({ bookId }: { bookId: string }) {
               <ArrowLeftIcon size={22} />
             </Link>
             <p className={styles.title}>{bookTitle}</p>
+            {book && !book.mine ? <CardMenu bookId={bookId} onGone={() => setFatal("missing")} /> : null}
             <p className={styles.counter}>
               {finOpen ? (
                 "The end"

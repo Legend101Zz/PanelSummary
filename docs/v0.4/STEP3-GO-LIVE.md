@@ -107,6 +107,9 @@ nginx -V 2>&1 | tr ' ' '\n' | grep client-body-temp
 
 And in mongosh: `db.version()`
 
+LOOK: does anything ask the site's address `/` again and again and want the answer 200 (a monitor, the proxy, the host of the server)? The new
+release answers `/` with 307: it sends a guest to `/feed` and a signed-in person to `/shelf`. Let it ask `/api/health` instead, today.
+
 **Check** and **If not**
 
 The first command prints a line for every word, also when nobody has set it. Then it shows what the system does by itself.
@@ -333,7 +336,7 @@ So count **before** the new release starts.
    one: if a service restarted by itself, it would start the new code too early. Start nothing from it. Its folder `backend` is the
    `<new backend folder>`. The `<service python>` of the running release is good enough for the commands of this step.
 2. Look whether the program sees the live site: run the command with the word `leftovers`. It only reads.
-3. Count: run the command with the word `step3`. It only reads.
+3. Count: run the command with the word `step3`. Without a second word it only reads.
 4. **Only the first time. After a going back, skip this item and its line under "Check"**: members own books by then, and that is
    right. Look whether every book belongs to the owner. In mongosh:
 
@@ -347,11 +350,25 @@ So count **before** the new release starts.
 
 - `leftovers` prints five numbers. `books` is the number of books on the site, not 0. `pdf_files` is not 0 either. (Keep the output for
   step 9. Item 5 there says what the lines above the numbers mean.)
-- `step3` prints:
+- `step3` prints five numbers. The first two must be 0:
 
   ```
   books_with_two_open_editions: 0
   people_with_two_open_runs: 0
+  books_put_in_feed: <a number>
+  public_books_without_a_first_page: <a number>
+  of_these_with_other_pages: <a number>
+  ```
+
+- `books_put_in_feed` is the number of manga that the new release can show (private ones count too). It is not 0 if the site has manga.
+- **Write the last two numbers down, and tell the owner before you go on.** Guests see these public books today. In the new release nobody but
+  their maker and the owner sees them, because their first page was never drawn. `of_these_with_other_pages` says how many of them have other pages
+  that people can read today. Nothing is deleted: such a book is seen again once its first page is drawn (that costs money, so
+  it is the owner's choice). The lines above the numbers name them:
+  `public book without a first page: book=<its id> other_pages=yes`. Their titles, in mongosh:
+
+  ```js
+  db.library_books.find({ _id: { $in: [ObjectId("<an id>"), ObjectId("<an id>")] } }, { title: 1 })
   ```
 
 - In mongosh (only the first time): the first line shows one person. The second shows one value, with the same 24 characters. The third
@@ -359,11 +376,11 @@ So count **before** the new release starts.
 
 **If not**
 
-- `books: 0`: it is the wrong database, and the two zeros of `step3` mean nothing. Look at the `<env file>` in the command.
+- `books: 0`: it is the wrong database, and the zeros of `step3` mean nothing. Look at the `<env file>` in the command.
 - `There is no folder ...`, or `pdf_files: 0`: `STORAGE_DIR` is not in the `<env file>`, or names another folder. The default is the folder `storage` beside `backend`, so a release
   in a new folder would not find its PDFs. Write the full path of the live `<storage folder>` into the file, for the API **and** the
   runner. Then run it again.
-- A count of `step3` is not 0. The lines above the counts name the books, the editions (one edition is one manga) and the jobs. Then:
+- One of the first two counts of `step3` is not 0. The lines above the counts name the books, the editions (one edition is one manga) and the jobs. Then:
   1. In the site as it runs now, the owner opens each named book and stops the manga that is not wanted. One may stay.
   2. If that does not work, do it by hand in mongosh, for the older edition and for the older job. The older one is named first:
 
@@ -374,6 +391,9 @@ So count **before** the new release starts.
 
      `modifiedCount: 1` is right.
   3. Run `step3` again, until both are 0.
+
+- `books_put_in_feed: 0`, but the site has manga: either `step3 --apply` has run before (that is fine: the last two numbers are the right ones
+  then, too), or it is the wrong database.
 
 - Item 4 shows something else, **and members could never add books on this site before**: the owner's address was changed after step 2, and
   the books did not move. Do "Changing a setting later" in `STEP2-GO-LIVE.md` first. **Never do that after a going back**: it could give
@@ -403,25 +423,28 @@ If a deploy script writes this file, change the script too.
 
 **The server and the screens go live together.** Never leave one of them on the old release overnight.
 
-> **[PLACE FOR 3c, THE FEED. To be filled in with that part.]**
->
-> - Right before this step: the command with `step3 --apply`. Once more right after this step. In this version of the code `--apply` only
->   counts.
-> - The new API answers only after it has built the new database indexes (`feed_order`, `drawn_pages`): about 1 to 2 seconds for 5,400
->   pages. If the old API can go on running meanwhile, nobody notices.
+**The feed.** The new release shows people only the manga that stand in the feed. The books from before get their place by a command, item 2
+below. Without it guests find none of the old manga until the new runner has started, and the welcome page has no sample.
 
 **Do**
 
 1. In mongosh, `db.generation_jobs.countDocuments({ status: { $in: ["queued", "running"] } })` says `0`. If not, wait until the manga is done.
-2. Deploy the way the site is always deployed. This is the order that matters:
+2. Put the old manga in the feed, **while the old release still runs**: the command of step 6, with two words at the end: `step3 --apply`. It
+   prints the five numbers of step 6 again. The old release does not know the feed, so nothing changes for anybody yet.
+3. Deploy the way the site is always deployed. This is the order that matters:
    1. Stop the runner, then the API. The API can take 60 seconds to stop.
    2. Put the new code in place. Install the Python packages again (`backend/requirements.txt` has changed). Build the screens.
-   3. Restart the agent worker (it still runs), then start the API. Wait until `/api/health` says ok.
+   3. Restart the agent worker (it still runs), then start the API. Wait until `/api/health` says ok. The first time
+      it takes 1 or 2 seconds longer: the API builds two new indexes (`feed_order` and `drawn_pages`) before it answers.
    4. Start the runner. Restart the screens (they still run, too).
+4. The same command once more, with `step3 --apply`: for a manga that the old release drew after item 2. (The new runner does the same
+   at each start. So this is only to be sure.)
 
 **Check**
 
 - `/api/health` says ok.
+- The command of item 2 printed five numbers and not `Nothing was written`. The one of item 4 says `books_put_in_feed: 0`, or a small number if
+  the old release drew something meanwhile.
 - In a private window, `/api/auth/me` holds `"making":"owner"`.
 - The log of the runner (`sudo journalctl -u <runner service> -n 50`) has a line `job runner ... started`.
 - **Both services have the settings.** This prints two lines for each service, `MAKING=owner` and `FREE_DAILY_USD=10`:
@@ -446,6 +469,7 @@ If a deploy script writes this file, change the script too.
 
 - The API or the runner does not start, and its log says `The database holds rows that a new unique index does not allow`: go back to
   step 6: run `step3`, and do what "If not" says there, by hand.
+- The command says `Nothing was written. Both of these must be 0 first`: step 6 again, "If not". Do not deploy before it is right.
 - The log says `No module named 'python_multipart'`: the Python packages were not installed again (item 2 of the order above).
 - The log says `validation error for Settings`: the line under it names the setting with the wrong value.
 - A service prints no `MAKING` line: it reads another file than you think (`systemctl cat`). A file `.env` in its folder counts for the
@@ -511,14 +535,50 @@ If a deploy script writes this file, change the script too.
    - Nightly backups stay for 7 days, on this server: `sudo find <nightly backups> -type f -mtime +7` prints nothing, and with `-mtime -1` it
      prints the one of last night.
    - The backup of step 5 goes two weeks after step 8: write that day into your calendar now.
+7. **The feed, as a guest.** In a private window. Only open pages and look: no button has to be pressed.
+   - `/` leads to `/feed`. A page of a manga shows, with its title and its maker's handle. The arrow key down, or a swipe up on a phone, brings
+     the next one, and after the last one the feed says "You’re caught up."
+   - The feed has this many manga (in mongosh). Count them by going through it, or go to the end and see that it is about right:
+
+     ```js
+     db.library_books.countDocuments({ visibility: { $in: ["public", null] }, hidden_at: null, owner_id: { $ne: null }, feed_at: { $ne: null } })
+     ```
+
+   - No private manga is in it, and no book without a drawn first page.
+   - `/shelf` shows the same manga on the stand "Public manga".
+8. **The feed, as a member.** With the second Google account: `/` leads to `/shelf`, with the row "Saved from the feed" under the person's own
+   manga (it is empty and says so, as long as nothing was saved). `/feed` shows the same manga as for the guest.
+9. **The owner's hands.** The owner goes through the feed on a real iPhone with a finger, and on a computer with a real mouse wheel. One swipe, or one notch
+   of the wheel, is one manga. Both were tried with programs only.
+10. **Reports.** The owner opens Settings: there is a chapter "Reports", and it says "No reports." A member's Settings do not have it.
+11. **The log of the feed.**
+
+    ```sh
+    sudo journalctl -u <runner service> --since "1 day ago" | grep -E "is not in the feed with edition|could not put every manga in the feed|manga in the feed whose place was lost"
+    ```
+
+    Look again after a week, and whenever somebody says that a finished manga is seen by nobody. Better: let your monitor look for the first two.
+
+    | The line | What it means | What to do |
+    |---|---|---|
+    | nothing | All is well. | Nothing. |
+    | `put <a number> manga in the feed whose place was lost` | The runner has found and repaired it. | Nothing. |
+    | `book <id> is not in the feed with edition <id>: ...` | A manga is drawn, but only its maker sees it, or others still see the one before it. | `step3 --apply` (item 2 of step 8), or restart the runner while nothing is drawn. |
+    | `could not put every manga in the feed whose place was lost: ...` | The repair itself did not work. | `step3 --apply`. If that fails too, tell the person who knows the code. |
 
 **Undo** Nothing to undo.
 
-> **[PLACE FOR 3c, THE FEED. To be filled in with that part.]** What to look at in the feed: hiding a manga, the reports. Its only brake
-> on reports is the limit on writes of step 3, so that step must be done.
-
 > **[PLACE FOR 3d, A PERSON'S OWN KEY. To be filled in with that part.]** Its settings and its checks. In this version of the code a manga
 > on a person's own key is not possible: such a job ends with "This is not open yet."
+
+**How a manga is hidden.** Anyone can report a manga, signed in or not ("More about this manga", beside Save). The owner sees the reports in
+Settings, "Reports", and presses "Hide this manga" there: then only its maker and the owner see it. "Show it again" undoes it.
+
+- The site does not write to the owner when a report comes. So the owner looks there, once a day in the first weeks.
+- A manga that nobody has reported is hidden the same way: the owner reports it, and then hides it.
+- If the maker removes a hidden manga and adds the same PDF again, the new one is hidden from the start. It is not in "Reports". To show it, the
+  owner opens it in the reader (its maker can send the address), reports it, and presses "Show it again" in Settings.
+- Nothing in the app limits how often somebody reports. The limit is the one on writes in the proxy (step 3), so that step must be done.
 
 **You may stop here** for a day or longer. Everything is live, and making is closed.
 
@@ -604,7 +664,8 @@ Only when all of these are true:
 - [ ] Step 9, item 1 (PDFs have their limit) is right.
 - [ ] Step 10 (the new key) is done.
 - [ ] Step 11 (the real free manga) went well, and the owner has read it.
-- [ ] The places for the feed and for the own key above are filled in and done, or the owner has said that they come later.
+- [ ] Step 9, items 7 to 11 (the feed and the reports) are right.
+- [ ] The place for the own key above is filled in and done, or the owner has said that it comes later.
 
 **Do**
 
@@ -666,7 +727,9 @@ The last line matters: until its restart the API still has `MAKING=open`, and pe
 
 The release before knows no free pages and no daily limit. **Its runner would draw every free manga that waits or was at work, with no limit
 on the money.** It also shows everybody the titles that were made from file names (they can hold a person's name), and it does not know the books that are kept when a person removes them or deletes
-the account: it may delete a PDF file that such a book still needs. So keep this order:
+the account: it may delete a PDF file that such a book still needs. It knows no hidden manga either, and would show them to everybody, and so it would
+the public books of members whose first page is not drawn: the site has told their makers that nobody else sees them yet.
+So keep this order:
 
 1. **Close making** (the full stop, above).
 2. **Make a new backup**, as in step 5, in a new folder. The one from step 5 does not have what members have made since, and the release
@@ -685,24 +748,38 @@ the account: it may delete a PDF file that such a book still needs. So keep this
    db.generation_jobs.countDocuments({ lane: { $in: ["free", "own_key"] }, status: { $in: ["queued", "running"] } })
    ```
 
-6. Still before the old release starts: make the public books private whose title was made from a file name. In mongosh:
+6. Still before the old release starts: make the public books private whose title was made from a file name, those that the owner has hidden, and
+   those of the members whose first page was never drawn.
+   First note which ones are hidden: copy the output of the first line into a file in the `<backup folder>`. In mongosh:
 
    ```js
-   db.library_books.updateMany({ title_from_file: true, visibility: { $ne: "private" } }, [{ $set: { visibility: "private", hidden_for_going_back: "$$NOW" } }])
-   db.library_books.countDocuments({ title_from_file: true, visibility: { $ne: "private" } })
+   db.library_books.find({ hidden_at: { $ne: null } }, { title: 1, visibility: 1, hidden_at: 1 }).toArray()
+   const owners = db.users.find({ role: "owner" }).toArray().map(u => String(u._id))
+   db.library_books.updateMany({ $or: [{ title_from_file: true }, { hidden_at: { $ne: null } }, { feed_at: null, owner_id: { $nin: owners } }], visibility: { $ne: "private" } }, [{ $set: { visibility: "private", hidden_for_going_back: "$$NOW" } }])
+   db.library_books.countDocuments({ $or: [{ title_from_file: true }, { hidden_at: { $ne: null } }, { feed_at: null, owner_id: { $nin: owners } }], visibility: { $ne: "private" } })
    ```
 
-   The second line must say `0`. `hidden_for_going_back` is a note in each of these books, so that you find them again. Both releases leave it
+   The last line must say `0`. **What this cannot do:** the maker of a hidden manga can make it public again in the release before, or remove it and
+   add the PDF again. Look at the public shelf once a day, with your list. `hidden_for_going_back` is a note in each of these books, so that you find them again. Both releases leave it
    alone. A person still sees their own books of these, and the site owner sees them all. Nobody else does.
 7. Deploy the release before, with its own Python packages, the server and the screens together. Start the API, then the runner.
    The settings, the proxy and the service lines of steps 2, 3 and 7 may stay.
-8. Check `/api/health`, the public shelf (it holds fewer books now, because of item 6), and one manga.
+8. Check `/api/health`, the public shelf (none of the books of item 6 is on it), and one manga.
+
+The owner's own public books whose first page was never drawn are on the public shelf again, as they were before step 8. The feed, the saves and the
+reports are gone from the screens. They stay in the database.
+
+**Once a week, as long as the release before runs,** delete the saves and the reports of the accounts and the books that are gone. The release before
+does not know them, so it leaves them behind, and the Privacy page of the new release has promised that they go too. In mongosh:
+
+```js
+const people = db.users.distinct("_id").map(String), books = db.library_books.distinct("_id").map(String)
+db.saves.deleteMany({ $or: [{ user_id: { $nin: people } }, { book_id: { $nin: books } }] })
+db.book_reports.deleteMany({ book_id: { $nin: books } })
+```
 
 The new indexes stay in the database. In the release before, one press then fails with an error (500): the owner's "Resume drawing", while another
 manga of the same book waits or is being drawn. Nothing is lost: wait until that one is done, or stop it.
-
-> **[PLACE FOR 3c, THE FEED. To be filled in with that part.]** The release before does not know hidden manga and would show them again. Make
-> them private before item 3.
 
 You do not need to restore the database: the release before starts on it as it is. **Restoring the backup of step 5 CAN'T BE UNDONE:** it throws
 away every book, page and account since then. Do it only if the database itself is broken, with both services stopped, and only after item 2.
@@ -715,7 +792,19 @@ mongorestore --config <backup folder>/db.yaml --nsInclude '<DB_NAME>.*' --drop <
 
 The first line puts back only the PDF files that are missing. It changes none that is there, and it prints nothing when all goes well.
 
-**After a restore, do items 4, 5 and 6 again before any service starts.** A backup is older than those items: it brings back the free manga that
+**After a restore, hide again what the owner has hidden since the backup.** The backup does not know it. The API's log names each of them, for 14
+days, with the word `hid` or `showed`. For each manga the last line counts:
+
+```sh
+sudo journalctl -u <api service> --since "<day of the backup>" | grep -E 'the site owner (hid|showed) a manga'
+```
+
+```js
+db.library_books.updateOne({ _id: ObjectId("<the id of one that was hidden>") }, { $set: { hidden_at: new Date() } })
+db.library_books.updateOne({ _id: ObjectId("<the id of one that was shown again>") }, { $set: { hidden_at: null } })
+```
+
+**Then do items 4, 5 and 6 again before any service starts.** A backup is older than those items: it brings back the free manga that
 waited, and the runner of the release before would draw them with no limit on the money. It brings back the public titles from file names, too.
 
 **Then, still before any service starts, delete again what people have deleted since the backup.** It is all back: their accounts, their books and
@@ -762,9 +851,11 @@ db.library_books.updateOne({ _id: ObjectId("<its id>") }, { $set: { visibility: 
 
 The free pages that people have used since the backup are forgotten: they get them once more.
 
-**To go forward again later**, start at step 5, with two differences:
+**To go forward again later**, start at step 5, with three differences:
 
 - **Step 6: skip item 4.** Members own books now. What "If not" says about it could give their books to the owner.
+- Right before item 2 of step 8, run the three lines of "Once a week" above a last time, **while the new release does not run**.
+
 - After step 8, when the new release runs, make the books of item 6 above public again. In mongosh:
 
   ```js
@@ -772,7 +863,7 @@ The free pages that people have used since the backup are forgotten: they get th
   db.library_books.updateMany({ hidden_for_going_back: { $exists: true } }, { $unset: { hidden_for_going_back: "" } })
   ```
 
-  A book that its person has changed meanwhile stays as that person left it. A book that was still being read when you went back stays private,
+  A manga that the owner had hidden is still hidden: the new release knows it. A book that its person has changed meanwhile stays as that person left it. A book that was still being read when you went back stays private,
   too; its person can make it public again.
 
 A manga that was ended in item 4 keeps its pages, and its person can go on with it.

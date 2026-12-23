@@ -56,6 +56,7 @@ import { ContinueNext, PartsList } from "@/components/book/Parts";
 import { About, Contents } from "@/components/book/ContentsAbout";
 import { RunPanel, runLiveLine, type Pending, type RunState } from "@/components/book/RunPanel";
 import { BarReason, PhoneBarContent } from "@/components/book/PhoneBarContent";
+import { HiddenNote } from "@/components/book/HiddenNote";
 import { KeepPrivate } from "@/components/book/KeepPrivate";
 import { RemoveBook } from "@/components/book/RemoveBook";
 import { VisitorBook } from "@/components/book/VisitorBook";
@@ -196,9 +197,13 @@ export default function BookPage() {
   const lowerRef = useRef<HTMLDivElement>(null);
 
   // ---- loading ---------------------------------------------------------------
+  // How often Keep private was answered: a book that was asked for before that does not know it yet.
+  const choices = useRef(0);
   const loadBook = useCallback(async () => {
+    const before = choices.current;
     try {
-      setBook(await getBook(bookId));
+      const found = await getBook(bookId);
+      setBook((b) => (b && choices.current !== before ? { ...found, visibility: b.visibility } : found));
       setLoadError(null);
     } catch (e) {
       setLoadError((before) => afterFailedLoad(before, e));
@@ -793,7 +798,12 @@ export default function BookPage() {
   const removeBook = <RemoveBook book={book} editionId={edition?.id} pagesAtWork={pagesAtWork} onOpen={setRemoving} reload={loadBook} />;
   // the book is not read again when page 1 of the run on this page is drawn, but from then on others see it
   const undrawn = !!book.undrawn && !edition?.pages.some((p) => p.page_number === 1 && p.status === "accepted");
-  const keepPrivate = <KeepPrivate book={{ ...book, undrawn }} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} onGone={loadBook} />;
+  const chosen = (visibility: "public" | "private") => {
+    choices.current += 1;
+    setBook((b) => (b ? { ...b, visibility } : b));
+    void loadBook(); // the site owner may have hidden it since: then there is no switch any more
+  };
+  const keepPrivate = book.hidden ? <HiddenNote book={book} /> : <KeepPrivate book={{ ...book, undrawn }} onChanged={chosen} onGone={loadBook} />;
   if (kind !== "maker") {
     // a run that waits or is being drawn may be stopped by its maker and by the site owner
     const waits = book.can_edit ? { onStop: stop, stopping, stopError: stopErrorFor(stopError, edition) } : {};

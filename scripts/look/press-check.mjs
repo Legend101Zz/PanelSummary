@@ -245,9 +245,10 @@ function makeWorld(spec) {
 }
 
 function bookOf(w) {
+  w.wasDrawn ||= w.eds.some((e) => e.pages?.[0]?.status === "accepted"); // once drawn, a page 1 that is drawn again changes nothing
   return {
     id: B, title: "Sample book", author: "A", status: "parsed", error: null, page_count: 12, word_count: w.words, section_count: 3, parser: "x", parse_job_id: null,
-    created_at: T0, owner_handle: "sample_owner", visibility: "public", mine: true, can_edit: true, can_make: true, can_see_source: true, sections: SECTIONS, page_words: Array(12).fill(75), latest_edition: null, ...w.book,
+    created_at: T0, owner_handle: "sample_owner", visibility: "public", undrawn: !w.wasDrawn, mine: true, can_edit: true, can_make: true, can_see_source: true, sections: SECTIONS, page_words: Array(12).fill(75), latest_edition: null, ...w.book,
   };
 }
 const ME = { user: { id: "u", name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner", default_visibility: "public", welcomed: true, handle_can_change_on: null }, signup: "owner", google: true, can_make: true, can_delete: false };

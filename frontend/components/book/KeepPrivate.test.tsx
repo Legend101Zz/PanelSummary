@@ -11,12 +11,12 @@ const lineOf = (html: string) => html.match(/<p [^>]*>[\s\S]*?<\/p>/)?.[0] ?? ""
 const unescape = (s: string) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 
 describe("KeepPrivate", () => {
-  it("off: a switch named Keep private, not checked, and the line that says the book is public", () => {
+  it("off: a switch named Keep private, not checked, and the line that says the book is public and where it shows", () => {
     const html = unescape(render("public"));
     expect(html).toContain('role="switch"');
     expect(html).not.toMatch(/<input[^>]*checked/);
     expect(html).toContain(KEEP_PRIVATE.label);
-    expect(lineOf(html)).toContain("Public, anyone can find it on this site and read it");
+    expect(lineOf(html)).toContain("Public, anyone can read it. Public manga show in the feed with your handle.");
     expect(lineOf(html)).not.toContain("Private,");
     expect(html).toContain('data-keep-private="public"');
   });
@@ -24,10 +24,9 @@ describe("KeepPrivate", () => {
   describe("off, and the first page is not drawn: nobody else sees the book yet, and the line says when they will", () => {
     const undrawn = (over: object = {}) => unescape(renderToStaticMarkup(createElement(KeepPrivate, { book: { id: "b1", visibility: "public", mine: true, undrawn: true, ...over } })));
 
-    it("the maker, and the site owner on a member's book", () => {
-      for (const over of [{}, { mine: false }]) {
-        expect(lineOf(undrawn(over)).replace(/<[^>]+>/g, "")).toBe("Public once its first page is drawn: then anyone can find it on this site and read it");
-      }
+    it("the maker, and the site owner on a member's book, whose handle it is not", () => {
+      expect(lineOf(undrawn()).replace(/<[^>]+>/g, "")).toBe("Public once its first page is drawn. Public manga show in the feed with your handle.");
+      expect(lineOf(undrawn({ mine: false })).replace(/<[^>]+>/g, "")).toBe("Public once its first page is drawn: then anyone can find it on this site and read it");
     });
     it("a private one says that it is private, and a refusal is a refusal", () => {
       expect(lineOf(undrawn({ visibility: "private" })).replace(/<[^>]+>/g, "")).toBe(KEEP_PRIVATE.on);
@@ -51,7 +50,7 @@ describe("KeepPrivate", () => {
     const html = unescape(render("private"));
     expect(html).toMatch(/<input[^>]*checked/);
     expect(lineOf(html)).toContain("Private, only you and the site owner can see it");
-    expect(lineOf(html)).not.toContain("anyone can find it");
+    expect(lineOf(html)).not.toContain("anyone can");
     expect(lineOf(html)).toMatch(/<svg[^>]*><rect[^>]*x="5" y="10"/); // the lock icon is drawn beside the line
     expect(html).toContain('data-keep-private="private"');
   });
@@ -87,7 +86,8 @@ describe("KeepPrivate", () => {
         const html = members("public", me);
         expect(html).toMatch(/<input[^>]*role="switch"/);
         expect(html).not.toMatch(/<input[^>]*checked/);
-        expect(lineOf(html)).toContain(KEEP_PRIVATE.off);
+        expect(lineOf(html).replace(/<[^>]+>/g, "")).toBe("Public, anyone can find it on this site and read it");
+        expect(html).not.toContain("your handle"); // not in the copies that hold the place either
       }
     });
     it("no other sentence about who sees it stands on their page", () => {
