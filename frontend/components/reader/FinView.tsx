@@ -72,7 +72,7 @@ export function Fin({ title, pages, missing, lastPageSvg, bookHref, nextHref, sa
             </Button>
           )}
         </div>
-        <Button variant="quiet" size="sm" href="/" iconStart={<ShelfIcon size={20} />} className={styles.shelf}>
+        <Button variant="quiet" size="sm" href="/" prefetch={false} iconStart={<ShelfIcon size={20} />} className={styles.shelf}>
           {shelfLabel(canMake)}
         </Button>
       </div>
