@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
 import { useId } from "react";
+import { fetchAhead } from "@/lib/fetchAhead";
 import { DotsIcon } from "./icons";
 import { cx } from "./cx";
 import styles from "./Button.module.css";
@@ -73,7 +74,7 @@ export function Button({
   let el: ReactElement;
   if (href && !off) {
     el = (
-      <Link href={href} className={cls} aria-label={accessibleName} aria-current={ariaCurrent} {...dataAttributes(rest)}>
+      <Link href={href} prefetch={fetchAhead(href)} className={cls} aria-label={accessibleName} aria-current={ariaCurrent} {...dataAttributes(rest)}>
         {inner}
       </Link>
     );
