@@ -46,9 +46,9 @@ async def queue_ahead(job: GenerationJob) -> Optional[int]:
         return None
     name = "parse" if job.kind == "parse" else job.lane or "owner"
     jobs = GenerationJob.get_motor_collection()
-    ahead = await jobs.count_documents(
-        {**lane_filter(name), "$or": [{"status": "running"}, {"status": "queued", "created_at": {"$lt": job.created_at}}]}
-    )
+    before = [{"status": "running"}, {"status": "queued", "created_at": {"$lt": job.created_at}}]
+    # Not the job itself: a runner may have claimed it since it was read.
+    ahead = await jobs.count_documents({**lane_filter(name), "_id": {"$ne": job.id}, "$or": before})
     if name == "free":
         ahead += await jobs.count_documents({**lane_filter("owner"), "status": {"$in": ["queued", "running"]}})
     return ahead
