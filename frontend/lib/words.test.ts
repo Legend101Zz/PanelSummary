@@ -380,7 +380,7 @@ describe("words for a hosted site", () => {
       "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
     ]);
     expect(ACCOUNT.deleteUnclear).toBe("We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.");
-    expect(ACCOUNT.deleteSignedOut).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your account opens, it was not deleted.");
+    expect(ACCOUNT.deleteSignedOut).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.");
     expect(ACCOUNT.deleted).toBe("Your account was deleted.");
     expect(ACCOUNT.deleteField("sample")).toBe("Type @sample to confirm");
     expect(ACCOUNT.deleteCancel).toBe("Cancel");

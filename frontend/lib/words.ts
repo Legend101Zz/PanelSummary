@@ -865,7 +865,7 @@ export const ACCOUNT = {
   /** The account may be deleted: no answer, an error of 500 or more or an answer that could not be read. The server deletes the books first, one by one. */
   deleteUnclear: "We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.",
   /** A 401: the session is gone, with the account (an earlier press that worked) or without it (signed out in another tab). */
-  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your account opens, it was not deleted.",
+  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.",
   /** Said once on the page that opens after the deletion. */
   deleted: "Your account was deleted.",
   ownerOnly: "For now only the owner of this site can sign in.",

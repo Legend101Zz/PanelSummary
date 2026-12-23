@@ -49,7 +49,7 @@ const W = {
   deleteButton: "Delete account…",
   deleteTitle: "Delete your account?",
   deleteConfirm: "Delete my account",
-  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your account opens, it was not deleted.",
+  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.",
   deleted: "Your account was deleted.",
   saveFailed: "Saving did not work. Try again.",
   saveUnclear: "We could not tell whether this was saved. Load this page again to see.",

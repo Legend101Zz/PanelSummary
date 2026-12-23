@@ -28,7 +28,7 @@ export function uploadFailure(file: File, e: unknown, { maxMb, hints }: { maxMb:
       ? errorPhase(file, serverAnsweredText(e.status), { next: TRY_AGAIN_NEXT, retry: true, about: "unsure" })
       : errorPhase(file, e.message, { next: TRY_AGAIN_NEXT, retry: true });
   }
-  // A 429 is the day's limit, or their other PDF that is still being added. Only the first says "tomorrow"; the answer has nothing else to
+  // A 429 is the day's limit, or their other PDF that is still being added. Only the first says "tomorrow" (backend/app/uploads.py); the answer has nothing else to
   // tell them apart. The second passes by itself: the same file can be sent again.
   if (e.status === 429) return errorPhase(file, e.message, { retry: !/\btomorrow\b/i.test(e.message) });
   const text = withNextStep(e.message);
