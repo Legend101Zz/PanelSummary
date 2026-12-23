@@ -16,7 +16,7 @@ describe("KeepPrivate", () => {
     expect(html).toContain('role="switch"');
     expect(html).not.toMatch(/<input[^>]*checked/);
     expect(html).toContain(KEEP_PRIVATE.label);
-    expect(lineOf(html)).toContain("Public, anyone with the link can read it");
+    expect(lineOf(html)).toContain("Public, anyone can find it on this site and read it");
     expect(lineOf(html)).not.toContain("Private,");
     expect(html).toContain('data-keep-private="public"');
   });
@@ -25,7 +25,7 @@ describe("KeepPrivate", () => {
     const html = unescape(render("private"));
     expect(html).toMatch(/<input[^>]*checked/);
     expect(lineOf(html)).toContain("Private, only you and the site owner can see it");
-    expect(lineOf(html)).not.toContain("anyone with the link");
+    expect(lineOf(html)).not.toContain("anyone can find it");
     expect(lineOf(html)).toMatch(/<svg[^>]*><rect[^>]*x="5" y="10"/); // the lock icon is drawn beside the line
     expect(html).toContain('data-keep-private="private"');
   });
@@ -43,13 +43,39 @@ describe("KeepPrivate", () => {
     expect(lineOf(html)).toContain("Private, only you and the site owner can see it");
   });
 
-  it("on a member's book the site owner is told that its maker sees it too", () => {
-    for (const me of [{ status: "ready", user: { role: "owner" } }, { status: "loading", user: null }] as unknown as MeState[]) {
-      const html = unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(KeepPrivate, { book: { id: "b1", visibility: "private", mine: false } }))));
-      expect(lineOf(html)).toContain("Private, only the person who made it and you can see it");
-      expect(html).not.toContain("only you see it");
-      expect(html).not.toContain("only you and the site owner");
-    }
+  describe("the site owner on a member's book: they can make it private, and only its maker can make it public again", () => {
+    const members = (visibility: "public" | "private", me: unknown) => unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me as MeState }, createElement(KeepPrivate, { book: { id: "b1", visibility, mine: false } }))));
+    const LOOKING = [{ status: "ready", user: { role: "owner" } }, { status: "loading", user: null }];
+
+    it("while it is private there is no switch, only the line, with the padlock", () => {
+      for (const me of LOOKING) {
+        const html = members("private", me);
+        expect(html).not.toMatch(/<input|role="switch"|Keep private/);
+        expect(lineOf(html)).toMatch(/<svg[^>]*><rect[^>]*x="5" y="10"/);
+        expect(html.replace(/<[^>]+>/g, "")).toBe("Private, only the person who made it and you can see it. Only they can make it public again.");
+        expect(html).toContain('data-keep-private="private"');
+      }
+    });
+    it("while it is public the switch is there", () => {
+      for (const me of LOOKING) {
+        const html = members("public", me);
+        expect(html).toMatch(/<input[^>]*role="switch"/);
+        expect(html).not.toMatch(/<input[^>]*checked/);
+        expect(lineOf(html)).toContain(KEEP_PRIVATE.off);
+      }
+    });
+    it("no other sentence about who sees it stands on their page", () => {
+      for (const v of ["public", "private"] as const) expect(members(v, LOOKING[0])).not.toMatch(/only you see it|only you and the site owner/);
+    });
+  });
+
+  it("made private in this view: the switch goes, its place stays (nothing moves), and the line can take the focus", () => {
+    const body = (held: boolean) => renderToStaticMarkup(createElement(KeepPrivateBody, { lineId: "l", visibility: "private", error: null, onLine: KEEP_PRIVATE.onMembersBook, locked: true, held, onChoose: () => undefined }));
+    expect(body(true)).not.toMatch(/<input|role="switch"/);
+    expect(body(true)).toMatch(/<div [^>]*aria-hidden="true"[^>]*data-reserve="keep-private-switch"/);
+    expect(body(true).match(/data-reserve="keep-private-line"/g)).toHaveLength(4);
+    expect(body(true)).toMatch(/<p [^>]*tabindex="-1"/i);
+    expect(body(false)).not.toContain("data-reserve");
   });
 
   it("the line does not say On or Off: the switch already says it", () => {
@@ -123,14 +149,15 @@ describe("KeepPrivateBody: the line in each state", () => {
     expect(lineOf(later)).toContain('id="line-1"');
   });
 
-  it("the place of the line is held by invisible copies of the two hints and the refusal: hidden, not read, nothing to press, and not the line", () => {
+  it("the place of the line is held by invisible copies of the two hints, the refusal and the longer line that we could not tell: hidden, not read, nothing to press, and not the line", () => {
     for (const html of [body("public", null), body("private", ACCOUNT.saveFailed)]) {
       const copies = [...html.matchAll(/<span [^>]*data-reserve="keep-private-line"[^>]*>[\s\S]*?<\/span>/g)].map((m) => m[0]);
-      expect(copies).toHaveLength(3);
+      expect(copies).toHaveLength(4);
       for (const c of copies) expect(c).toContain('aria-hidden="true"');
       expect(copies.join("")).toContain(KEEP_PRIVATE.on);
       expect(copies.join("")).toContain(KEEP_PRIVATE.off);
       expect(copies.join("")).toContain(ACCOUNT.saveFailed);
+      expect(copies.join("")).toContain("We could not tell whether this was saved. Load this page again to see.");
       // nothing in a copy can be reached, named or described
       expect(copies.join("")).not.toMatch(/<(a|button|input)\b|\sid=|role=|tabindex/);
       // the copies come after the line in the same box, so the line is the one the switch points at

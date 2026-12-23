@@ -2,18 +2,21 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type CSSProperties } from "react";
-import { SIGN_IN } from "@/lib/words";
+import { ACCOUNT, SIGN_IN } from "@/lib/words";
 import { CloseIcon, IconButton, Notice } from "@/components/ui";
+import { landedAfterDelete, withoutDeletedMark } from "./deletedNotice";
 import { noticeAfterMove, signinResult, withoutSigninParam, type ShownNotice } from "./signin";
 import styles from "./SignInNotice.module.css";
 
-export type SignInResult = "closed" | "failed";
+export type SignInResult = NonNullable<ShownNotice>["result"];
 
-/** The notice itself (no browser parts): a sky note for `closed`, a warning note for `failed`. */
+const SAYS: Record<SignInResult, string> = { closed: SIGN_IN.closed, failed: SIGN_IN.failed, deleted: ACCOUNT.deleted };
+
+/** The notice itself (no browser parts): a warning note for `failed`, a sky note for the others. */
 export function SignInNoticeBox({ result, onClose }: { result: SignInResult; onClose: () => void }) {
   return (
     <div className={styles.box}>
-      <Notice tone={result === "failed" ? "needs" : "info"} title={result === "failed" ? SIGN_IN.failed : SIGN_IN.closed} className={styles.notice} />
+      <Notice tone={result === "failed" ? "needs" : "info"} title={SAYS[result]} className={styles.notice} />
       <IconButton label="Close" icon={<CloseIcon size={20} strokeWidth={2.4} />} onClick={onClose} />
     </div>
   );
@@ -26,8 +29,9 @@ const FALLBACK_TOP = 68 + GAP;
 export type NoticePlacement = "content" | "reader";
 
 /**
- * After a sign-in that did not finish the server brings the person back with ?signin=closed or ?signin=failed.
- * Say it once, then take the piece out of the address, so a reload or a shared link does not say it again. The notice is gone
+ * After a sign-in that did not finish the server brings the person back with ?signin=closed or ?signin=failed; after an account was deleted
+ * the shelf is opened with a mark on its history entry (deletedNotice.ts).
+ * Say it once, then take the piece out of the address (or the mark off the entry), so a reload or a shared link does not say it again. The notice is gone
  * for good when the person moves to another path (it does not come back on Back).
  * The address is read in an effect, not with useSearchParams: that would make every page below the layout client-rendered.
  * Placement: "content" sits at the top of the app frame's content area (in the flow, never over the rail); "reader" is
@@ -38,7 +42,8 @@ export function SignInNotice({ placement = "content" }: { placement?: NoticePlac
   const [shown, setShown] = useState<ShownNotice>(null);
 
   useEffect(() => {
-    const result = signinResult(window.location.search);
+    const deleted = landedAfterDelete(window.history.state);
+    const result = deleted ? "deleted" : signinResult(window.location.search);
     if (!result) return;
     setShown({ result, at: pathname });
     // Deferred on purpose. On a full page load this effect runs BEFORE Next's own: a child's effect runs before its parent's, and
@@ -47,6 +52,11 @@ export function SignInNotice({ placement = "content" }: { placement?: NoticePlac
     // would change the address but leave the page. After the timer the patched function keeps the marker and syncs the router's URL.
     // Cleared on unmount; the dev double run (StrictMode) reads the address again, which still has the piece, and schedules once more.
     const timer = window.setTimeout(() => {
+      if (deleted) {
+        // the state holds Next's marker and tree already: they stay, only our mark goes
+        window.history.replaceState(withoutDeletedMark(window.history.state), "");
+        return;
+      }
       const here = `${window.location.pathname}${window.location.search}${window.location.hash}`;
       // null state: Next's documented form (it copies its marker and tree into the entry and syncs its router's URL)
       window.history.replaceState(null, "", withoutSigninParam(here));

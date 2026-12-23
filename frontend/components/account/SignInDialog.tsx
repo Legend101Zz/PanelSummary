@@ -1,8 +1,8 @@
 "use client";
 
 import { signInUrl } from "@/lib/api";
-import { SIGN_IN } from "@/lib/words";
-import { Starburst } from "@/components/ui";
+import { PRIVACY_LINK, SIGN_IN } from "@/lib/words";
+import { Starburst, TextLink } from "@/components/ui";
 import { GoogleButton } from "./GoogleButton";
 import { Modal } from "./Modal";
 import styles from "./Modal.module.css";
@@ -17,7 +17,7 @@ export interface SignInDialogProps {
   closing?: boolean;
 }
 
-/** The sign-in dialog (frames B4SignIn and B4SignInPhone): the shared Modal with the title, one line, the Google button and the small print. */
+/** The sign-in dialog (frames B4SignIn and B4SignInPhone): the shared Modal with the title, one line, the Google button, the small print and the way to the Privacy page. */
 export function SignInDialog({ next, onClose, returnFocusTo = null, closing = false }: SignInDialogProps) {
   return (
     <Modal label="Sign in" onClose={onClose} returnFocusTo={returnFocusTo} closing={closing}>
@@ -27,7 +27,13 @@ export function SignInDialog({ next, onClose, returnFocusTo = null, closing = fa
       </div>
       <p className={styles.text}>{SIGN_IN.body}</p>
       <GoogleButton href={signInUrl(next)} />
-      <p className={styles.small}>{SIGN_IN.smallPrint}</p>
+      <div className={styles.smallPrint}>
+        <p className={styles.small}>{SIGN_IN.smallPrint}</p>
+        {/* a move to another page closes the dialog (SignInProvider); on the Privacy page itself the link closes it */}
+        <TextLink href="/privacy" kind="secondary" onClick={/^\/privacy(?:\?|$)/.test(next) ? onClose : undefined}>
+          {PRIVACY_LINK}
+        </TextLink>
+      </div>
     </Modal>
   );
 }

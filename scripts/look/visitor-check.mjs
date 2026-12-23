@@ -402,7 +402,7 @@ for (const [w, h] of SIZES) {
     // ---- position 1: off (the book is public). Pressing the switch sends the POST, which is aborted: the switch goes back and says so
     await go(page, `/books/${HAPPY}`);
     check((await keep.count()) === 1 && (await keep.getAttribute("data-keep-private")) === "public" && !(await sw.isChecked()), t("Keep private is there, off, and the book says it is public"));
-    check((await keep.innerText()).includes("Public, anyone with the link can read it"), t("the line under the switch says the book is public"));
+    check((await keep.innerText()).includes("Public, anyone can find it on this site and read it"), t("the line under the switch says the book is public"));
     await checkLook(page, "main", t("the book page, Keep private off"));
     await shot(page, `owner-keep-private-off-${sz}`);
     await expectWrites(page, t("pressing Keep private (off to on)"), [visibilityPost], async () => {
@@ -435,7 +435,8 @@ for (const [w, h] of SIZES) {
       return route.fulfill({ response: res, json: { ...(await res.json()), visibility: "private", mine: false, can_make: false, can_remove: false, owner_handle: "sample" } });
     });
     await go(page, `/books/${HAPPY}`);
-    check((await keep.innerText()).includes("Private, only the person who made it and you can see it"), t("on a member's book the line says its maker and you see it"));
+    check((await keep.innerText()).trim() === "Private, only the person who made it and you can see it. Only they can make it public again.", t("on a member's private book the line says who sees it and who can make it public"));
+    check((await sw.count()) === 0, t("on a member's private book there is no switch: the server lets only its maker make it public"));
     await checkLook(page, "main", t("a member's private book"));
     await shot(page, `owner-members-book-private-${sz}`);
     await ctx.unroute(`${API}/books/${HAPPY}`);
@@ -473,7 +474,7 @@ for (const [w, h] of SIZES) {
 // ===================================================================== the owner: "Remove this book…" and its dialog
 const REMOVE_WORDS = [
   "It leaves your shelf and the site. You can't undo this.",
-  "If MiniMax has already read this book, we keep the PDF, its text, the reading notes and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
+  "If you pressed Generate for this book, MiniMax, the AI service that reads it, may have read it and made reading notes. If there are reading notes, we keep them with the PDF, its text, the plans and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
 ];
 const UNCLEAR = "We could not tell whether the book was removed. Load this page again to see.";
 const SAMPLE_STAYS = "The sample book can't be removed.";

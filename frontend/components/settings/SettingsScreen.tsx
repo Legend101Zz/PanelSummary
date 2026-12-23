@@ -298,7 +298,12 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
     <main id="main" className={styles.main}>
       {status === null ? (
         <div className={styles.offline}>
-          <OfflineGate onRetry={refresh} />
+          <OfflineGate
+            onRetry={() => {
+              void refresh();
+              if (me.status === "offline") void me.refresh();
+            }}
+          />
         </div>
       ) : null}
       <div className={styles.top}>

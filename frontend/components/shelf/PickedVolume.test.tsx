@@ -280,7 +280,7 @@ describe("Keep private on the picked-up volume", () => {
     for (const key of ["finished", "short"]) {
       const html = unescape(render(BOOKS[key]));
       expect(html).toContain("Keep private");
-      expect(keepLine(html)).toBe("Public, anyone with the link can read it");
+      expect(keepLine(html)).toBe("Public, anyone can find it on this site and read it");
       expect(html).toContain('role="switch"');
     }
     const priv = unescape(render({ ...BOOKS.finished, visibility: "private" }));

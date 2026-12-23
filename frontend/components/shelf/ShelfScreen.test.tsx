@@ -1,11 +1,14 @@
 import { readFileSync } from "node:fs";
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BookStatus, LibraryBook } from "@/lib/api";
 import { SHELF_LOAD_ERROR, limitsSentence } from "@/lib/words";
 import { NightLamp } from "./Lamp";
-import { PublicShelf, ShelfLoading, ShelfView } from "./ShelfScreen";
+import { MeContext, type MeState } from "@/lib/me";
+import { PublicShelf, ShelfLoading, ShelfScreen, ShelfView } from "./ShelfScreen";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
 
 const BOOK: LibraryBook = {
   id: "a",
@@ -314,5 +317,23 @@ describe("the lamp is one element from the loading shelf to the books (it keeps 
     const screen = src.slice(src.indexOf("export function ShelfScreen("), src.indexOf("\n}\n", src.indexOf("export function ShelfScreen(")));
     expect(screen).toContain("<ShelfFrame ");
     expect(screen).not.toMatch(/<(ShelfLoading|ShelfView|PublicShelf)\b/);
+  });
+});
+
+describe("the shelf when nobody can say who is signed in (GET /auth/me failed)", () => {
+  const ME: MeState = { status: "offline", user: null, signup: "owner", google: false, canMake: false, making: "owner", canDelete: false, refresh: async () => {} };
+  const html = unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: ME }, createElement(ShelfScreen))));
+  it("shows the offline line and one Try again, and does not go on loading", () => {
+    expect(html).toContain("Can't reach PanelSummary. Try again in a minute.");
+    expect(html.match(/>Try again</g)).toHaveLength(1);
+    expect(html).not.toContain('aria-busy="true"');
+    expect(html).not.toContain("Loading your shelf");
+  });
+  it("keeps the page: its heading and the stand, with nothing that makes and nothing that says whose it is", () => {
+    expect(html).toMatch(/<h1[^>]*>Shelf<\/h1>/);
+    expect(html.match(/data-stand=/g)).toHaveLength(1);
+    expect(html).not.toContain("Add a book");
+    expect(html).not.toContain("My shelf");
+    expect(html).not.toContain("Made by you");
   });
 });

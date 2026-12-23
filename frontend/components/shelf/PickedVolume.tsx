@@ -572,7 +572,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
             <div className={styles.actions} data-actions="">
               {actions.map((a, i) => actionButton(a, i))}
             </div>
-            {keepPrivate ? <KeepPrivate book={book} onChanged={onVisibility} className={styles.keepPrivate} /> : null}
+            {keepPrivate ? <KeepPrivate book={book} onChanged={onVisibility} onGone={onVisibility} className={styles.keepPrivate} /> : null}
             {/* The status line: always here (a live region must be in place before it speaks). While Resume drawing is offered
                 its room is kept (the line's words, hidden), so nothing moves when it shows and a second press lands where the
                 first did; otherwise it takes no room. */}

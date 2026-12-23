@@ -503,25 +503,41 @@ export function uploadSentText(bytes: number, fraction: number): string {
   return `${fileSizeText(bytes)} · ${fileSizeText(sent)} sent`;
 }
 
-export type UploadProblemKind = "too-large" | "no-text" | "not-pdf" | "other";
+/**
+ * What an upload error is about, when it is not simply that the PDF was not added. `unsure`: it may have been (a lost answer, a 5xx);
+ * `signed-out`: nobody is signed in; `gone`: the book was removed while it was read; `stranger`: another person is signed in now, or nobody.
+ */
+export type UploadAbout = "unsure" | "signed-out" | "gone" | "stranger";
+/** Added to every upload error after which the PDF may be there all the same. */
+export const UPLOAD_MAY_BE_THERE = "It may have been added: look at your shelf.";
+
+export type UploadProblemKind = "too-large" | "no-text" | "not-pdf" | "other" | UploadAbout;
 export interface UploadProblem {
   kind: UploadProblemKind;
   /** The heading: what is wrong, in one line. */
   title: string;
-  /** One sentence about this file. */
-  what: string;
+  /** One sentence about this file. Null when the heading says it all. */
+  what: string | null;
   /** What to do, one sentence. Null when the button says it already. */
   todo: string | null;
 }
 
 const WORD_FILES: Record<string, string> = { docx: "a Word file", doc: "a Word file", txt: "a text file", rtf: "a text file", epub: "an e-book file", png: "a picture", jpg: "a picture", jpeg: "a picture" };
 
+const NOT_ADDED = "We couldn’t add this PDF";
+/** A 404 or a refusal that a stranger gets: whether the book is there is not known to us, only that this is not the person it belongs to. */
+const NOT_YOU = ["You are signed out, or signed in with another account.", "Sign in again and look at your shelf."] as const;
+
 /**
  * The three errors of the upload screen (too large, no text, not a PDF) and the rest, as the frames word them.
  * `message` and `next` are what useUploadFlow sets on an error phase; `failed` says which limit the file broke.
  */
-export function uploadProblem(p: { fileName?: string; message: string; next: string | null; failed: FailedLimit | null }): UploadProblem {
+export function uploadProblem(p: { fileName?: string; message: string; next: string | null; failed: FailedLimit | null; about?: UploadAbout }): UploadProblem {
   const name = p.fileName?.trim() || null;
+  if (p.about === "unsure") return { kind: "unsure", title: "We can’t tell if this PDF was added", what: `${p.message} ${UPLOAD_MAY_BE_THERE}`.trim(), todo: p.next };
+  if (p.about === "signed-out") return { kind: "signed-out", title: NOT_ADDED, what: p.message, todo: null };
+  if (p.about === "gone") return { kind: "gone", title: "This book was removed.", what: null, todo: null };
+  if (p.about === "stranger") return { kind: "stranger", title: NOT_YOU[0], what: NOT_YOU[1], todo: null };
   if (p.failed?.limit === "size") {
     return { kind: "too-large", title: "This PDF is too large", what: p.message, todo: "Save a smaller copy, for example without the pictures, or split the book into parts. Then add it again." };
   }
@@ -537,7 +553,7 @@ export function uploadProblem(p: { fileName?: string; message: string; next: str
     const ext = name?.split(".").pop()?.toLowerCase() ?? "";
     return { kind: "not-pdf", title: "This file is not a PDF", what: WORD_FILES[ext] && name ? `${name} is ${WORD_FILES[ext]}.` : p.message, todo: "Save it as a PDF, then add it again." };
   }
-  return { kind: "other", title: "We couldn’t add this PDF", what: p.message, todo: p.next && p.next !== "Choose another PDF." ? p.next : null };
+  return { kind: "other", title: NOT_ADDED, what: p.message, todo: p.next && p.next !== "Choose another PDF." ? p.next : null };
 }
 
 // ---------------------------------------------------------------------------
@@ -743,11 +759,11 @@ export function partStatusWord(status: string, failed: number): string | null {
 }
 
 /**
- * The sentence under the 404 title: only what is true today. With accounts on, a manga can be made private or deleted, and a
+ * The sentence under the 404 title: only what is true today. With accounts on, a manga can be made private or removed, and a
  * private one answers 404 to everyone else; without accounts nothing can be, so the old link or a typo is all there is.
  */
 export function notFoundLine(f: Features): string {
-  return f.accounts ? "The link may be old, or the manga was made private or deleted." : "The link may be old, or the address may be mistyped.";
+  return f.accounts ? "The link may be old, or the manga was made private or removed." : "The link may be old, or the address may be mistyped.";
 }
 
 /** The line at the top of the Sources drawer. Without the right to see the PDF, there is no "where it comes from in the PDF". */
@@ -792,7 +808,7 @@ export const SIGN_IN = {
   title: "Sign in to keep your shelf",
   body: "Sign in to keep your own shelf of manga.",
   button: "Continue with Google",
-  smallPrint: "We use your Google name, photo and email. We never post to your Google account.",
+  smallPrint: "We keep your Google name, email address, photo address and account id. We never post to your Google account.",
   railGuest: "Read as a guest. Sign in to keep your own shelf.",
   railButton: "Sign in",
   /** The server refused: only the owner may sign in for now. */
@@ -813,6 +829,8 @@ export const ACCOUNT = {
   save: "Save",
   /** Any failure that is not a sentence from the server. */
   saveFailed: "Saving did not work. Try again.",
+  /** It may be saved: the answer was lost, late or an error of 500 or more, and what the server has could not be read afterwards either. */
+  saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
   signOutFailed: "Sign-out did not work. Try again.",
   privacyTitle: "Privacy",
   privacySwitch: "New manga are public",
@@ -835,7 +853,7 @@ export const ACCOUNT = {
   /** What goes and what stays, before the person presses. The second paragraph is set apart. Each sentence must stay true of app/deletion.py. */
   deleteBody: [
     "This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.",
-    "Books that MiniMax has already read stay with us, private ones too: the PDF, its text, the reading notes and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
+    "When you press Generate for a book, MiniMax, the AI service, reads it and makes reading notes. Books with reading notes stay with us, private ones too: the PDF, its text, the notes, the plans and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
     "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
   ],
   deleteField: (handle: string): string => `Type @${handle} to confirm`,
@@ -844,8 +862,12 @@ export const ACCOUNT = {
   deleteBusy: "Deleting",
   /** A refusal below 500, other than 401, with no sentence of its own to show: nothing was deleted. */
   deleteFailed: "Deleting did not work. Try again.",
-  /** The account may be deleted: no answer, an error of 500 or more, a 401 (the session is gone) or an answer that could not be read. */
-  deleteUnclear: "We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there.",
+  /** The account may be deleted: no answer, an error of 500 or more or an answer that could not be read. The server deletes the books first, one by one. */
+  deleteUnclear: "We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.",
+  /** A 401: the session is gone, with the account (an earlier press that worked) or without it (signed out in another tab). */
+  deleteSignedOut: "You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.",
+  /** Said once on the page that opens after the deletion. */
+  deleted: "Your account was deleted.",
   ownerOnly: "For now only the owner of this site can sign in.",
   notSetUp: "Sign-in is not set up on this server.",
 } as const;
@@ -859,17 +881,17 @@ export const REMOVE_BOOK = {
   title: "Remove this book?",
   body: [
     "It leaves your shelf and the site. You can't undo this.",
-    "If MiniMax has already read this book, we keep the PDF, its text, the reading notes and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
+    "If you pressed Generate for this book, MiniMax, the AI service that reads it, may have read it and made reading notes. If there are reading notes, we keep them with the PDF, its text, the plans and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
   ],
   cancel: "Cancel",
   confirm: "Remove it",
   busy: "Removing",
-  /** A refusal below 500, other than 401, 403 and 404, with no sentence of its own to show: nothing was removed. */
+  /** A refusal below 500, other than 401, 403 and 404, with no sentence of its own to show, or nothing was sent: nothing was removed. */
   failed: "Removing did not work. Try again.",
   /** The book may be gone: no answer (also to "who is signed in?"), an error of 500 or more or an answer that could not be read. */
   unclear: "We could not tell whether the book was removed. Load this page again to see.",
   /** A 401, a 403 or a 404, and the person who opened the dialog is not the one signed in now (or nobody is): nothing was removed. */
-  notYou: "You are signed out, or signed in with another account. Sign in again and look at your shelf.",
+  notYou: NOT_YOU.join(" "),
 } as const;
 
 /** "You can change your handle again on 18 January 2027." The date comes written out. */
@@ -931,12 +953,12 @@ export function kickerParts(author: string | null | undefined, handle: string | 
 /** The Keep private switch of a book: its label, and the line under it for each state. The switch itself says On or Off. */
 export const KEEP_PRIVATE = {
   label: "Keep private",
-  off: "Public, anyone with the link can read it",
+  off: "Public, anyone can find it on this site and read it",
   on: "Private, only you and the site owner can see it",
   /** `on`, when the person looking is the site owner. */
   onSiteOwner: "Private, only you see it",
-  /** `on`, when the site owner looks at a member's book. */
-  onMembersBook: "Private, only the person who made it and you can see it",
+  /** `on`, when the site owner looks at a member's book: the server lets only its maker make it public (backend/app/api/library.py), so there is no switch. */
+  onMembersBook: "Private, only the person who made it and you can see it. Only they can make it public again.",
 } as const;
 
 /** The night lamp over the shelf is a button: its name says what a click does. */
@@ -981,7 +1003,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "We ask Google only for your basic profile and email address: not your contacts, not your Drive, not your Gmail. From Google's answer we keep four things: your name, email address, profile photo address and Google account id.",
       ],
       [
-        "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and so that deleting an account does not bring back free pages. Other people see only your handle, next to the manga you make. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
+        "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and so that deleting an account does not bring back free pages. Other people see only your handle, next to the manga you make. A public manga also shows the title and the author that are written in the PDF. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
       ],
       [
         "PanelSummary's use of information received from Google APIs adheres to the ",
@@ -998,10 +1020,10 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "Your account: your name, email address, photo address and Google account id; your handle and when you last changed it; whether you are the site owner or a member; whether your new manga start public or private; whether you have seen the welcome step; a count of the free pages you used, which is zero for everyone for now; the day you last added a book and how many you added that day; and when the account was made. Each sign-in refreshes your email and photo address from Google. Your account stays until you delete it.",
       ],
       [
-        "Your sessions, one for each time you sign in. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself.",
+        "Your sessions, one for each time you sign in. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself. While you sign in, we also keep a short record of that sign-in, for about 10 minutes.",
       ],
       [
-        "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each run: who started it, when, which model was used and what it cost. Today only the site owner can add books and make manga. Public manga can be read by anyone. Private ones only by their maker and the site owner.",
+        "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each run: who started it, when, which model was used and what it cost. We also store pictures of your PDF's pages with the book, and they go with it. Today only the site owner can add books and make manga. Public manga can be read by anyone. Private ones only by their maker and the site owner.",
       ],
     ],
   },
@@ -1014,7 +1036,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
       ],
       ["There are no tracking or analytics cookies, and no analytics or ads scripts."],
       [
-        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here as a guest, a member or the site owner (so the page does not jump while it loads), and whether this browser has seen books on the shelf before. These stay on your device. The site owner's choice to review the plan before drawing is kept there too, and goes to the server when a drawing starts.",
+        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here as a guest, a member or the site owner (so the page does not jump while it loads), and whether this browser has seen books on the shelf before. These stay on your device. The last page you read in each manga stays there after your account is deleted too, until you clear this site's data in your browser. The site owner's choice to review the plan before drawing is kept there too, and goes to the server when a drawing starts.",
       ],
     ],
   },
@@ -1024,7 +1046,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     paragraphs: [
       ["Google, when you sign in: your browser goes to Google's sign-in page, and our server then asks Google who you are."],
       [
-        "MiniMax, the AI model service that reads a book and plans its manga pages. When manga is made from a book, MiniMax receives the book's text and can look at pictures of the pages it plans. It never gets your name, email address or anything else from your Google account. Today only the site owner can make manga.",
+        "MiniMax, the AI model service that reads a book and plans its manga pages. When manga is made from a book, MiniMax receives the book's text and can look at pictures of the pages it plans. We never send it your name, email address or anything else from your Google account. But it gets what is written in the PDF, with the title and author. When you draw only a part, it gets that part, and sometimes some text just before and after it. So if your name is in there, MiniMax gets it. We can't delete what MiniMax has already received. Today only the site owner can make manga.",
       ],
       ["No other outside service is part of the app. Its fonts and pictures come from this site, and it loads no scripts from anywhere else."],
     ],
@@ -1043,13 +1065,13 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Deleting your account",
     paragraphs: [
       [
-        `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has not read yet are deleted too, with their PDF file, unless another book we hold uses the very same file.`,
+        `In Settings, under ${ACCOUNT.accountTitle}, press "${ACCOUNT.deleteButton}" and type your handle to confirm. This deletes at once your account and all your sessions (you are signed out everywhere). Books that MiniMax has made no reading notes for are deleted too, with their PDF file, unless another book we hold uses the very same file.`,
       ],
       [
-        "Books that MiniMax has already read stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. We keep them so that if someone adds the same PDF later, it does not have to be read and drawn again.",
+        "Books that MiniMax has read and made reading notes for stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. With each of these books we also note the date it was taken off your account. We keep them because reading and drawing a book costs money, and we may use that work again if someone adds the same PDF. The site does not do that yet.",
       ],
       [
-        "You can also remove one book, from its page. The same happens to it: if MiniMax has already read it, it stays with no owner; if not, it is deleted.",
+        "You can also remove one book, from its page. The same happens to it: if MiniMax has read it and made reading notes for it, it stays with no owner; if not, it is deleted.",
       ],
       [
         "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id.",

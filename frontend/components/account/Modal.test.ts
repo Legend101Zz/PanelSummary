@@ -82,8 +82,9 @@ describe("focusThePage (where focus goes when a dialog leaves with no opener to 
 describe("a dialog that is busy (something is being taken away)", () => {
   const html = (busy: boolean) => renderToStaticMarkup(createElement(Modal, { label: "Remove", onClose: () => undefined, busy, children: "x" }));
   const closeButton = (h: string) => h.match(/<button[^>]*aria-label="Close"[^>]*>/)?.[0] ?? "";
-  it("has its Close button off, and on otherwise", () => {
-    expect(closeButton(html(true))).toContain("disabled");
+  it("has its Close button off, and on otherwise: off as every button here is off (aria-disabled), so focus on it is not lost", () => {
+    expect(closeButton(html(true))).toMatch(/ aria-disabled="true"/);
+    expect(closeButton(html(true))).not.toMatch(/ disabled/);
     expect(closeButton(html(false))).not.toContain("disabled");
   });
 });

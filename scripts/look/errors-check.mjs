@@ -254,7 +254,7 @@ for (const theme of ["light", "dark"]) {
       // Until /auth/me has answered, the rail holds the room of its foot (data-reserve="foot"; in the page at every width)
       const known = await page.waitForFunction(() => !!document.querySelector("aside") && !document.querySelector('[data-reserve="foot"]'), null, { timeout: 20000 }).then(() => true, () => false);
       check(known, `${tag}: the app knew who this is before the page was read (the rail's foot room went)`);
-      await checkState(page, errors, tag, theme, w, { h1: "This page is not here.", lead: "The link may be old, or the manga was made private or deleted.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `404-${size}`);
+      await checkState(page, errors, tag, theme, w, { h1: "This page is not here.", lead: "The link may be old, or the manga was made private or removed.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `404-${size}`);
       await ctx.close();
     }
 

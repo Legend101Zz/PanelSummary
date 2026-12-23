@@ -24,7 +24,7 @@ describe("NotFoundScreen (the 404)", () => {
   it("says the page is not here, in the words of the frame, in one h1", () => {
     expect(count(out, /<h1[ >]/g)).toBe(1);
     expect(out).toMatch(/<h1[^>]*>This page is not here\.<\/h1>/);
-    expect(out).toContain("The link may be old, or the manga was made private or deleted.");
+    expect(out).toContain("The link may be old, or the manga was made private or removed.");
     expect(out).not.toContain("address may be mistyped");
   });
 
@@ -53,13 +53,13 @@ describe("NotFoundScreen (the 404)", () => {
 });
 
 describe("notFoundLine (what is true today)", () => {
-  it("does not talk about private or deleted manga while accounts are off", () => {
+  it("does not talk about private or removed manga while accounts are off", () => {
     expect(notFoundLine({ accounts: false, feed: false, share: false })).toBe("The link may be old, or the address may be mistyped.");
     expect(notFoundLine({ accounts: false, feed: false, share: true })).toBe("The link may be old, or the address may be mistyped.");
   });
   it("is the frame's sentence when accounts are on, whatever sharing says", () => {
-    expect(notFoundLine({ accounts: true, feed: false, share: false })).toBe("The link may be old, or the manga was made private or deleted.");
-    expect(notFoundLine({ accounts: true, feed: false, share: true })).toBe("The link may be old, or the manga was made private or deleted.");
+    expect(notFoundLine({ accounts: true, feed: false, share: false })).toBe("The link may be old, or the manga was made private or removed.");
+    expect(notFoundLine({ accounts: true, feed: false, share: true })).toBe("The link may be old, or the manga was made private or removed.");
   });
 });
 

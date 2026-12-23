@@ -21,5 +21,5 @@
 .btn:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
 /* A toggle that is on: ink fill, like the chosen segment. */
 .btn[aria-pressed="true"] { background: var(--app-ink); color: var(--app-paper); }
-.btn:active:not(:disabled) { box-shadow: none; transform: translate(3px, 3px); }
-.btn:disabled { background: var(--app-card); color: var(--app-ink2); border-style: dashed; box-shadow: none; cursor: not-allowed; }
+.btn:active:not(:disabled, [aria-disabled="true"]) { box-shadow: none; transform: translate(3px, 3px); }
+.btn:disabled, .btn[aria-disabled="true"] { background: var(--app-card); color: var(--app-ink2); border-style: dashed; box-shadow: none; cursor: not-allowed; }

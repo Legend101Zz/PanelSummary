@@ -3,15 +3,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_URL, ApiError, removeBook } from "@/lib/api";
 import { REMOVE_BOOK } from "@/lib/words";
-import { NotYou, RemoveBook, RemoveBookDialog, removeError, submitRemove } from "./RemoveBook";
+import { NotSent, NotYou, RemoveBook, RemoveBookDialog, removeError, submitRemove, whoHasIt, type Person } from "./RemoveBook";
 
 const unescape = (s: string) => s.replace(/&#x27;/g, "'");
 const button = (book: { can_remove?: boolean }) => unescape(renderToStaticMarkup(createElement(RemoveBook, { book: { id: "b1", ...book } })));
 const dialog = (more: { closing?: boolean } = {}) =>
-  unescape(renderToStaticMarkup(createElement(RemoveBookDialog, { bookId: "b1", userId: "u1", editions: new Set<string>(), refresh: async () => {}, onClose: () => undefined, ...more })));
+  unescape(renderToStaticMarkup(createElement(RemoveBookDialog, { bookId: "b1", person: { id: "u1", handle: "sample" }, editions: new Set<string>(), refresh: async () => {}, onClose: () => undefined, ...more })));
 
 const FIRST = "It leaves your shelf and the site. You can't undo this.";
-const SECOND = "If MiniMax has already read this book, we keep the PDF, its text, the reading notes and the drawn pages, without your account on them. Nobody can open them on the site, not even you.";
+const SECOND = "If you pressed Generate for this book, MiniMax, the AI service that reads it, may have read it and made reading notes. If there are reading notes, we keep them with the PDF, its text, the plans and the drawn pages, without your account on them. Nobody can open them on the site, not even you.";
 
 describe("RemoveBook: who sees the button", () => {
   it("the person who has the book sees one quiet button with the bin", () => {
@@ -76,9 +76,14 @@ describe("removeError", () => {
 });
 
 describe("submitRemove", () => {
-  type Who = () => Promise<string | null>;
+  type Who = () => Promise<{ id: string; handle: string } | null>;
+  const SAMPLE = { id: "u1", handle: "sample" };
+  const WRITER = { id: "u2", handle: "writer" };
+  /** Who the page's book was given to: known since the page opened, or not known (GET /auth/me had failed). */
+  const known = (): Person => ({ id: "u1", handle: "sample" });
+  const unknown = (): Person => ({ id: null, handle: "sample" });
   const gone = async () => Promise.reject(new ApiError("Book not found", 404));
-  const deps = (remove: () => Promise<void>, list: () => Promise<{ id: string }[]> = async () => [{ id: "e1" }, { id: "e2" }], signedIn: Who = async () => "u1") => {
+  const deps = (remove: () => Promise<void>, list: () => Promise<{ id: string }[]> = async () => [{ id: "e1" }, { id: "e2" }], signedIn: Who = async () => SAMPLE) => {
     const forgot: string[] = [];
     const calls: string[] = [];
     return {
@@ -96,55 +101,101 @@ describe("submitRemove", () => {
 
   it("asks for the editions before the book is gone, then forgets the reading place of each", async () => {
     const d = deps(async () => undefined);
-    await submitRemove("b1", editions("e2", "e9"), "u1", d.deps);
+    await submitRemove("b1", editions("e2", "e9"), known(), d.deps);
     expect(d.calls).toEqual(["list", "remove"]);
     expect(d.forgot.sort()).toEqual(["e1", "e2", "e9"]);
   });
   it("a 404 counts as removed only when the person who opened the dialog is still signed in", async () => {
     const d = deps(gone, gone);
-    await expect(submitRemove("b1", editions("e9"), "u1", d.deps)).resolves.toBeUndefined();
+    await expect(submitRemove("b1", editions("e9"), known(), d.deps)).resolves.toBeUndefined();
     expect(d.calls).toEqual(["list", "remove", "who"]);
     expect(d.forgot).toEqual(["e9"]);
   });
   it("signed out, or another account: a 401, a 403 or a 404 removes nothing and forgets nothing", async () => {
     for (const status of [401, 403, 404]) {
-      for (const now of [null, "u2"]) {
+      for (const now of [null, WRITER]) {
         const d = deps(async () => Promise.reject(new ApiError("no", status)), undefined, async () => now);
-        await expect(submitRemove("b1", editions("e9"), "u1", d.deps), `${status} ${now}`).rejects.toBeInstanceOf(NotYou);
+        await expect(submitRemove("b1", editions("e9"), known(), d.deps), `${status} ${now}`).rejects.toBeInstanceOf(NotYou);
         expect(d.forgot).toEqual([]);
       }
     }
-    // nobody was known when the dialog opened, and nobody is now: that is not the same person
-    const d = deps(gone, undefined, async () => null);
-    await expect(submitRemove("b1", editions("e9"), null, d.deps)).rejects.toBeInstanceOf(NotYou);
     // the same person refused with a 401 or a 403: the book was not said to be gone
     for (const status of [401, 403]) {
       const same = deps(async () => Promise.reject(new ApiError("no", status)));
-      await expect(submitRemove("b1", editions("e9"), "u1", same.deps)).rejects.toBeInstanceOf(NotYou);
+      await expect(submitRemove("b1", editions("e9"), known(), same.deps)).rejects.toBeInstanceOf(NotYou);
       expect(same.forgot).toEqual([]);
     }
   });
   it("when nobody answers who is signed in, we cannot tell", async () => {
     for (const failure of [new ApiError("The server answered 429", 429), new ApiError("Can't reach PanelSummary.", 0), new SyntaxError("<")]) {
       const d = deps(gone, undefined, async () => Promise.reject(failure));
-      const error = await submitRemove("b1", editions("e9"), "u1", d.deps).catch((e) => e);
+      const error = await submitRemove("b1", editions("e9"), known(), d.deps).catch((e) => e);
       expect(removeError(error), String(failure)).toBe("We could not tell whether the book was removed. Load this page again to see.");
       expect(d.forgot).toEqual([]);
     }
   });
   it("any other answer is thrown, nobody is asked about, and nothing is forgotten", async () => {
     const d = deps(async () => Promise.reject(new ApiError("The server answered 500", 500)));
-    await expect(submitRemove("b1", editions("e9"), "u1", d.deps)).rejects.toMatchObject({ status: 500 });
+    await expect(submitRemove("b1", editions("e9"), known(), d.deps)).rejects.toMatchObject({ status: 500 });
     expect(d.calls).toEqual(["list", "remove"]);
+    expect(d.forgot).toEqual([]);
+  });
+  describe("when nobody knew who was signed in as the page opened, that is asked first", () => {
+    it("the person who has the book: then the request goes out, and the page knows them from now on", async () => {
+      const person = unknown();
+      const d = deps(async () => undefined);
+      await submitRemove("b1", editions(), person, d.deps);
+      expect(d.calls).toEqual(["who", "list", "remove"]);
+      expect(person.id).toBe("u1");
+    });
+    it("nobody, or another account: nothing is sent, and the page still knows nobody", async () => {
+      for (const now of [null, WRITER]) {
+        const person = unknown();
+        const d = deps(async () => undefined, undefined, async () => now);
+        await expect(submitRemove("b1", editions("e9"), person, d.deps)).rejects.toBeInstanceOf(NotYou);
+        expect(d.calls).toEqual(["who"]);
+        expect(d.forgot).toEqual([]);
+        expect(person.id).toBeNull();
+      }
+    });
+    it("no answer: nothing is sent, so the book is still there", async () => {
+      const d = deps(async () => undefined, undefined, async () => Promise.reject(new ApiError("Can't reach PanelSummary.", 0)));
+      const error = await submitRemove("b1", editions("e9"), unknown(), d.deps).catch((e) => e);
+      expect(error).toBeInstanceOf(NotSent);
+      expect(removeError(error)).toBe("Removing did not work. Try again.");
+      expect(d.calls).toEqual(["who"]);
+    });
+    it("a book with no owner to name (from before accounts): whoever is signed in", async () => {
+      const person: Person = { id: null, handle: null };
+      const d = deps(async () => undefined, undefined, async () => WRITER);
+      await submitRemove("b1", editions(), person, d.deps);
+      expect(person.id).toBe("u2");
+    });
+  });
+  it("another account signed in after the page opened: every press says so, however often the dialog is opened", async () => {
+    const person = known();
+    const d = deps(gone, gone, async () => WRITER);
+    for (let press = 0; press < 3; press++) await expect(submitRemove("b1", editions("e9"), person, d.deps)).rejects.toBeInstanceOf(NotYou);
+    expect(person.id).toBe("u1");
     expect(d.forgot).toEqual([]);
   });
   it("a second press after a lost answer forgets the reading places the first press listed", async () => {
     const kept = editions("e9");
     const lost = deps(async () => Promise.reject(new ApiError("The server answered 504", 504)));
-    await expect(submitRemove("b1", kept, "u1", lost.deps)).rejects.toMatchObject({ status: 504 });
+    await expect(submitRemove("b1", kept, known(), lost.deps)).rejects.toMatchObject({ status: 504 });
     const second = deps(gone, gone);
-    await submitRemove("b1", kept, "u1", second.deps);
+    await submitRemove("b1", kept, known(), second.deps);
     expect(second.forgot.sort()).toEqual(["e1", "e2", "e9"]);
+  });
+});
+
+describe("whoHasIt: who the page's book was given to", () => {
+  it("the signed-in person, when the book is theirs", () => {
+    expect(whoHasIt("sample", { id: "u1", handle: "sample" })).toEqual({ id: "u1", handle: "sample" });
+    expect(whoHasIt(null, { id: "u1", handle: "sample" })).toEqual({ id: "u1", handle: null });
+  });
+  it("nobody is known: not asked yet, no answer, or the book says it is someone else's", () => {
+    for (const user of [null, { id: "u2", handle: "writer" }]) expect(whoHasIt("sample", user)).toEqual({ id: null, handle: "sample" });
   });
 });
 
