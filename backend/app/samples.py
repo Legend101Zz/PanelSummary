@@ -26,7 +26,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.access import is_private, is_sample_book, is_site_owner
 from app.deletion import sweep_leftovers
-from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, User, utcnow
+from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, KeptBook, LibraryBook, User, utcnow
 from app.feed import enter_feed
 from app.pdf_pages import unnamed_disk_faults
 from app.preflight import build_preflight
@@ -220,6 +220,7 @@ async def _install(sample_id: str, owner: User) -> dict[str, str]:
     # A second request may have inserted the edition while this one worked.
     existing = await _find_sample_edition(book_id, info.understanding_hash)
     if existing is not None:
+        await write_fields(book, updated_at=utcnow())  # finds out that the book was removed, as at the end
         return {"book_id": book_id, "edition_id": str(existing.id)}
 
     edition_new_id = PydanticObjectId()
@@ -267,9 +268,13 @@ async def _install(sample_id: str, owner: User) -> dict[str, str]:
 
 async def _take_back(book_id: str, edition_id: str, job_ids: list[str]) -> None:
     """The book was removed while the sample was being installed: the rows that the install wrote for it go too. When
-    the book was kept (``deletion.keep_book``), its other editions and its source stay."""
+    the book was kept (``deletion.keep_book``), its other editions and its source stay. When it has no other, it was kept
+    for the sample alone, and nothing of it stays."""
     await GenerationJob.get_motor_collection().delete_many({"_id": {"$in": [ObjectId(one) for one in job_ids]}})
-    await Edition.get_motor_collection().delete_one({"_id": ObjectId(edition_id)})
+    editions = Edition.get_motor_collection()
+    await editions.delete_one({"_id": ObjectId(edition_id)})
+    if not await editions.count_documents({"book_id": book_id}, limit=1):
+        await KeptBook.get_motor_collection().delete_one({"_id": ObjectId(book_id)})  # before the sweep, which spares a kept book
     await sweep_leftovers(GenerationJob(kind="generate", book_id=book_id, edition_id=edition_id))
 
 

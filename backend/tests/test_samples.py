@@ -420,7 +420,7 @@ def test_an_install_writes_only_its_own_fields(tmp_path, monkeypatch, moment):
 
         books = LibraryBook.get_motor_collection()
         if moment == TAKEN_OVER:
-            await _owners_copy()
+            await _owners_copy(parse_job_id="a" * 24)
         now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
         others = {"hidden_at": now, "feed_edition_id": "f" * 24, "feed_at": now}  # another edition, newer than the sample's
 
@@ -433,9 +433,19 @@ def test_an_install_writes_only_its_own_fields(tmp_path, monkeypatch, moment):
         assert {key: row[key] for key in others} == others
         reading = await GenerationJob.find_one(GenerationJob.kind == "parse")
         assert (row["title"], row["visibility"]) == ("Four Tales by Hans Christian Andersen", "public")
-        assert row["parse_job_id"] == str(reading.id)
+        assert row["parse_job_id"] == ("a" * 24 if moment == TAKEN_OVER else str(reading.id))  # it replaces none
 
     _run(monkeypatch, tmp_path, scenario)
+
+
+async def _rows() -> dict:
+    from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, KeptBook, LibraryBook
+
+    models = (LibraryBook, KeptBook, BookSource, Edition, EditionPage, EditionArtifact, GenerationJob)
+    return {m.__name__: n for m in models if (n := await m.get_motor_collection().count_documents({}))}
+
+
+REMOVED = (409, {"detail": "The book was removed while the sample was being installed. Try again."})
 
 
 @needs_mongo
@@ -443,11 +453,7 @@ def test_an_install_writes_only_its_own_fields(tmp_path, monkeypatch, moment):
 def test_a_book_that_is_removed_while_the_sample_is_installed_stays_away(tmp_path, monkeypatch, case):
     async def scenario(api: httpx.AsyncClient):
         from app.deletion import let_go
-        from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, KeptBook, LibraryBook
-
-        async def rows() -> dict:
-            models = (LibraryBook, KeptBook, BookSource, Edition, EditionPage, EditionArtifact, GenerationJob)
-            return {m.__name__: n for m in models if (n := await m.get_motor_collection().count_documents({}))}
+        from app.documents import BookSource, Edition, EditionArtifact, LibraryBook
 
         left, moment = {}, {"taken over": TAKEN_OVER, "reading named": READING_NAMED}.get(case, ("_find_sample_edition", 2))
         if case == "taken over":
@@ -467,13 +473,60 @@ def test_a_book_that_is_removed_while_the_sample_is_installed_stays_away(tmp_pat
 
         _meanwhile(monkeypatch, *moment, removed)
         answer = await api.post("/samples/andersen")
-        assert await rows() == left
-        assert answer.status_code == 409
-        assert answer.json()["detail"] == "The book was removed while the sample was being installed. Try again."
+        assert await _rows() == left
+        assert (answer.status_code, answer.json()) == REMOVED
 
         again = await api.post("/samples/andersen")
         assert again.status_code == 200
         assert (await api.get(f"/editions/{again.json()['edition_id']}/pages/1")).status_code == 200
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_book_that_was_kept_only_for_the_edition_of_the_sample_is_not_kept(tmp_path, monkeypatch):
+    """Removed at the very end of the install: the notes of the sample make it a processed book by then."""
+
+    async def scenario(api: httpx.AsyncClient):
+        from app.deletion import let_go
+        from app.documents import Edition, LibraryBook
+
+        real_insert = Edition.insert
+
+        async def then_removed(edition, *args, **kwargs):
+            made = await real_insert(edition, *args, **kwargs)
+            assert await let_go(await LibraryBook.find_one()) == "kept"
+            return made
+
+        with monkeypatch.context() as patched:
+            patched.setattr(Edition, "insert", then_removed)
+            answer = await api.post("/samples/andersen")
+        assert (answer.status_code, answer.json()) == REMOVED
+        assert await _rows() == {}
+        assert (await api.post("/samples/andersen")).status_code == 200
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_copy_with_the_edition_that_is_removed_during_the_install_is_not_installed(tmp_path, monkeypatch):
+    """A copy with no owner that has the edition of the sample already: nothing but its own fields is left to write."""
+
+    async def scenario(api: httpx.AsyncClient):
+        from app.deletion import let_go
+        from app.documents import LibraryBook
+
+        assert (await api.post("/samples/andersen")).status_code == 200
+        await LibraryBook.get_motor_collection().update_one({}, {"$set": {"owner_id": None}})
+
+        async def removed():
+            assert await let_go(await LibraryBook.find_one()) == "kept"
+
+        _meanwhile(monkeypatch, "_find_sample_edition", 2, removed)
+        answer = await api.post("/samples/andersen")
+        assert (answer.status_code, answer.json()) == REMOVED
+        left = await _rows()
+        assert "LibraryBook" not in left and (left["KeptBook"], left["Edition"]) == (1, 1)
 
     _run(monkeypatch, tmp_path, scenario)
 

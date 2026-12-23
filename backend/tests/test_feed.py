@@ -358,6 +358,24 @@ def test_what_never_shows(monkeypatch, tmp_path, viewer):
 
 
 @needs_mongo
+def test_the_feed_asks_the_one_rule_for_a_private_book(monkeypatch, tmp_path):
+    """Its query names the fields of today's rule. A rule that is stricter one day holds here too."""
+
+    async def scenario():
+        from app import access
+        from app.main import app
+
+        writer, real = await _maker("writer"), access.is_private
+        closed, shown = await _manga(writer, 1, title="closed by a new rule"), await _manga(writer, 0)
+        async with api_client(app) as api:
+            assert _ids(await _ask(api)) == [str(closed.id), str(shown.id)]
+            monkeypatch.setattr(access, "is_private", lambda book: book.title == closed.title or real(book))
+            assert _ids(await _ask(api)) == _ids(await _ask(api, start=str(closed.id))) == [str(shown.id)]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
 def test_nobody_learns_that_something_is_not_shown(monkeypatch, tmp_path):
     """With eight manga in the feed, books that nobody sees change no answer, wherever they stand."""
 

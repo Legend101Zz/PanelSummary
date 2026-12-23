@@ -69,8 +69,8 @@ async def _books(where: dict) -> list[LibraryBook]:
 
 
 async def _drawn(books: list[LibraryBook], owners: dict[str, User]) -> list[_Manga]:
-    """Those of the books that can be shown: the owner is there, the edition is there and is this book's, and its page 1
-    is accepted now."""
+    """Those of the books that can be shown: everybody may read the book, the owner is there, the edition is there and is
+    this book's, and its page 1 is accepted now."""
     ids = [book.feed_edition_id for book in books if _ID.fullmatch(book.feed_edition_id or "")]
     found = Edition.get_motor_collection().find({"_id": {"$in": [ObjectId(one) for one in ids]}}, {"book_id": 1, "status": 1})
     status = {(row["book_id"], str(row["_id"])): row["status"] async for row in found}
@@ -84,7 +84,8 @@ async def _drawn(books: list[LibraryBook], owners: dict[str, User]) -> list[_Man
     for book in books:
         owner, its_status = owners.get(book.owner_id or ""), status.get((str(book.id), book.feed_edition_id))
         accepted = pages.get(book.feed_edition_id, [])
-        if owner is not None and its_status is not None and 1 in accepted:
+        # The query left out what is private today; the rule itself is asked too, so that a change to it holds here.
+        if not access.is_private(book) and owner is not None and its_status is not None and 1 in accepted:
             out.append(_Manga(book, owner, accepted, its_status in ACTIVE_EDITION_STATUSES))
     return out
 
@@ -143,8 +144,9 @@ async def read_feed(
     response: Response, cursor: Optional[str] = None, start: Optional[str] = None, user: Optional[User] = Depends(current_user)
 ) -> dict:
     """``cursor``: from the place where another answer ended (its ``next_cursor``). ``start``: from this book, which then
-    stands first; ``has_newer`` says whether the feed has a newer one. A book that is not in the feed, for whatever
-    reason, is answered as no ``start``, and so is a ``start`` beside a ``cursor``."""
+    stands first; ``has_newer`` says whether the feed has a newer one, and looks no further than ``_MOST_READS``: it is
+    false when all the newest books that this reads are passed over. A book that is not in the feed, for whatever reason,
+    is answered as no ``start``, and so is a ``start`` beside a ``cursor``."""
     response.headers.update(_HEADERS)
     after, first, has_newer = None, None, False
     if cursor is not None:
