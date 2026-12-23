@@ -15,7 +15,7 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/shelf", useRouter: () =
 vi.mock("react-dom", async (original) => ({ ...(await original<typeof import("react-dom")>()), preload: () => undefined }));
 afterEach(() => void vi.unstubAllGlobals());
 
-const relay = (someoneElse: boolean) => ({ state: "off", calls: 0, run: null, key: { saved: null, tested_at: null }, someoneElse, ready: async () => "other", start: () => undefined }) as Relay;
+const relay = (someoneElse: boolean) => ({ state: "off", calls: 0, run: null, key: { saved: null, tested_at: null }, stoppedHere: null, someoneElse, ready: async () => "other", start: () => undefined }) as Relay;
 const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 
 describe("SomeoneElseNotice", () => {

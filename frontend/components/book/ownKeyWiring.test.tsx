@@ -254,6 +254,19 @@ describe("a run on the own key that the page finds at work", () => {
     expect(relay.began).toEqual([]);
     expect(s.props(RunPanel)!.own).toEqual({ at: "elsewhere", calls: 3 });
   });
+  it.each<[string, Partial<Relay>, "here" | "elsewhere" | null]>([
+    ["it is connecting", { state: "connecting" }, "here"],
+    ["the line was lost, and it tries again", { state: "lost" }, "here"],
+    ["there is no line: nothing is drawn from here now", { state: "off" }, null],
+    ["there is no key here", { state: "off", key: { saved: false, tested_at: null } }, "elsewhere"],
+    ["the key was taken out of this browser while it drew: no other browser draws it", { state: "off", key: { saved: false, tested_at: null }, stoppedHere: "e1" }, null],
+    ["another manga stopped that way: this one is drawn somewhere else", { state: "off", key: { saved: false, tested_at: null }, stoppedHere: "e0" }, "elsewhere"],
+    ["nobody has looked for the key yet", { state: "off", key: { saved: null, tested_at: null } }, null],
+  ])("%s", async (_, over, at) => {
+    server.edition = AT_WORK;
+    tab(over);
+    expect((await open()).props(RunPanel)!.own!.at).toBe(at);
+  });
   it("a free manga opens no line", async () => {
     server.edition = { ...AT_WORK, lane: "free" };
     const s = await open();

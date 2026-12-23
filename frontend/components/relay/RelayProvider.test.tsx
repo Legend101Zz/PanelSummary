@@ -148,6 +148,25 @@ describe("what ends it", () => {
     expect([made.length, relay(s).state, relay(s).key.saved]).toEqual([1, "off", false]);
   });
 
+  it("the key goes: it is known which manga stopped here, until a key is here again", async () => {
+    const s = await opened();
+    expect(relay(s).stoppedHere).toBeNull();
+    await forgetKeys();
+    await forgetKeys(); // another tab says it once more
+    await s.settle();
+    expect(relay(s).stoppedHere).toBe(RUN.edition_id);
+    vi.mocked(keyState).mockResolvedValue({ saved: false, tested_at: null });
+    path.now = "/settings";
+    s.draw();
+    await s.settle();
+    expect(relay(s).stoppedHere).toBe(RUN.edition_id);
+    vi.mocked(keyState).mockResolvedValue({ saved: true, tested_at: null });
+    path.now = "/shelf/again";
+    s.draw();
+    await s.settle();
+    expect(relay(s).stoppedHere).toBeNull();
+  });
+
   it("the key goes while an older look into the key store is still out: what that look finds is not believed", async () => {
     let found!: (state: { saved: boolean; tested_at: string | null }) => void;
     vi.mocked(keyState).mockImplementation(() => new Promise((yes) => (found = yes)));
@@ -290,6 +309,38 @@ describe("who is signed in now, asked before the key can be used", () => {
     expect([made.length, made[0].close.mock.calls.length, refresh.mock.calls.length]).toEqual([1, 1, 1]);
     signedIn(null);
     await expect(relay(s).ready()).resolves.toBe("gone");
+  });
+
+  it("a second look into the key store, while the one of a press is out, does not make that press say that there is no key", async () => {
+    const s = on(me());
+    await s.settle();
+    const found: ((state: { saved: boolean; tested_at: string | null }) => void)[] = [];
+    vi.mocked(keyState).mockImplementation(() => new Promise((yes) => void found.push(yes)));
+    const waits = relay(s).ready();
+    await s.settle();
+    path.now = "/shelf/again"; // the person goes to another screen
+    s.draw();
+    await s.settle();
+    expect(found).toHaveLength(2);
+    found[0]({ saved: true, tested_at: null });
+    await s.settle();
+    found[1]({ saved: true, tested_at: null });
+    await s.settle();
+    made[0]?.onState("open");
+    await expect(waits).resolves.toBe("open");
+  });
+
+  it("a press while the key goes: there is none", async () => {
+    const s = on(me());
+    await s.settle();
+    let found!: (state: { saved: boolean; tested_at: string | null }) => void;
+    vi.mocked(keyState).mockImplementation(() => new Promise((yes) => (found = yes)));
+    const waits = relay(s).ready();
+    await s.settle();
+    await forgetKeys();
+    found({ saved: true, tested_at: null });
+    await expect(waits).resolves.toBe("no-key");
+    expect(made).toHaveLength(0);
   });
 
   it("a press asks once, not again for the socket that it opens", async () => {

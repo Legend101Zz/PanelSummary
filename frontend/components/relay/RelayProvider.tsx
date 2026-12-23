@@ -32,6 +32,8 @@ const SURE_FOR_MS = 5000;
 
 export interface Relay extends RelayLine {
   key: KeyHere;
+  /** The manga that this browser drew when its key was taken out. Our server finds no tab for it and stops it, some seconds later. */
+  stoppedHere: string | null;
   /** The page was loaded for another person than the one who is signed in now, who could use a key of their own: here they can't until the page is loaded again. */
   someoneElse: boolean;
   /** Before a paid request on the person's own key: opens the socket and waits for it. */
@@ -40,7 +42,7 @@ export interface Relay extends RelayLine {
   start(run: OwnKeyRun): void;
 }
 
-export const RelayContext = createContext<Relay>({ ...OFF, key: NOT_KNOWN, someoneElse: false, ready: async () => "no-line", start: () => undefined });
+export const RelayContext = createContext<Relay>({ ...OFF, key: NOT_KNOWN, stoppedHere: null, someoneElse: false, ready: async () => "no-line", start: () => undefined });
 export const useRelay = (): Relay => useContext(RelayContext);
 
 /** The address of the socket. The API's own address can be a path of this site. */
@@ -60,12 +62,14 @@ export function RelayProvider({ children }: { children?: ReactNode }) {
   const path = usePathname();
   const [line, setLine] = useState<RelayLine>(OFF);
   const [key, setKey] = useState<KeyHere>(NOT_KNOWN);
+  const [stoppedHere, setStoppedHere] = useState<string | null>(null);
   const [someoneElse, setSomeoneElse] = useState(false);
   const person = useRef<{ id: string; now: "same" | "other" | "nobody" } | null>(null);
   const refresh = useRef(me.refresh);
   refresh.current = me.refresh;
   /** Counts what makes an older look into the key store worthless. */
   const looks = useRef(0);
+  const newest = useRef<Promise<KeyHere> | null>(null);
 
   const made = useRef<Keeper | null>(null);
   /** When our server last said that the person is still here. */
@@ -103,13 +107,19 @@ export function RelayProvider({ children }: { children?: ReactNode }) {
   });
   const keeper = made.current;
 
-  const look = useCallback(async (): Promise<KeyHere> => {
+  const look = useCallback((): Promise<KeyHere> => {
     const mine = ++looks.current;
-    if (person.current?.now !== "same") return NOT_KNOWN;
-    const found = await keyState(person.current.id, PAIR).catch(() => NO_KEY);
-    if (mine !== looks.current) return NOT_KNOWN;
-    setKey((was) => (was.saved === found.saved && was.tested_at === found.tested_at ? was : found));
-    return found;
+    const find = async (id: string): Promise<KeyHere> => {
+      const found = await keyState(id, PAIR).catch(() => NO_KEY);
+      // a newer look knows better, and whoever waits for this one hears what that one finds; there is none when the key went, or the person
+      if (mine !== looks.current) return newest.current !== asked ? newest.current! : NOT_KNOWN;
+      setKey((was) => (was.saved === found.saved && was.tested_at === found.tested_at ? was : found));
+      if (found.saved) setStoppedHere(null);
+      return found;
+    };
+    const asked = person.current?.now === "same" ? find(person.current.id) : Promise.resolve(NOT_KNOWN);
+    newest.current = asked;
+    return asked;
   }, []);
 
   useEffect(() => {
@@ -135,6 +145,8 @@ export function RelayProvider({ children }: { children?: ReactNode }) {
   useEffect(() => {
     const end = onKeyGoing(() => {
       looks.current++;
+      const drawn = keeper.line().run;
+      if (drawn) setStoppedHere(drawn.edition_id);
       keeper.close();
       setKey(NO_KEY);
     });
@@ -158,6 +170,6 @@ export function RelayProvider({ children }: { children?: ReactNode }) {
     return (await keeper.ready()) ? "open" : "no-line";
   }, [ask, keeper, look]);
 
-  const relay = useMemo<Relay>(() => ({ ...line, key, someoneElse, ready, start: keeper.start }), [line, key, someoneElse, ready, keeper]);
+  const relay = useMemo<Relay>(() => ({ ...line, key, stoppedHere, someoneElse, ready, start: keeper.start }), [line, key, stoppedHere, someoneElse, ready, keeper]);
   return <RelayContext.Provider value={relay}>{children}</RelayContext.Provider>;
 }

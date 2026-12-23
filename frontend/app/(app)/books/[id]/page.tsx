@@ -45,7 +45,7 @@ import { ChoiceTotals, ChooseSections } from "@/components/book/ChooseSections";
 import { EstimateCard, UnreadableCard } from "@/components/book/EstimateCard";
 import { OutOfInk, type FreeView } from "@/components/book/FreePages";
 import { FREE_ASK_MS, blockRow, freeDoor, freeRefusal, goOnBlock, isFreeMember, isStart, lastFreeStart, mayEnd, refusalAfter, type FreeRefusal } from "@/components/book/freeLogic";
-import { goOnAnswer, newMangaBy, oneWay, ownDoor, waysOn, whoPays } from "@/components/book/goOn";
+import { drawsFrom, goOnAnswer, newMangaBy, oneWay, ownDoor, waysOn, whoPays } from "@/components/book/goOn";
 import type { OwnBefore } from "@/components/book/OwnEstimate";
 import { AddKeyButton, type OwnRunView } from "@/components/book/OwnKeyRun";
 import { useFree } from "@/components/book/useFree";
@@ -858,7 +858,7 @@ export default function BookPage() {
   const ownBefore: OwnBefore | null = doorOfOwn ? { start: heard?.own_key, door: doorOfOwn, instead, said: ownBlock !== null } : null;
   const ownerChoice = siteOwner && mayChoose;
   const ownView: OwnRunView | null = ownRun
-    ? { at: !active || stopping ? null : relay.key.saved === false ? "elsewhere" : relay.key.saved ? "here" : null, calls: Math.max(edition?.own_key_calls ?? 0, active && relay.run?.edition_id === edition?.id ? relay.calls : 0) }
+    ? { at: !active || stopping ? null : drawsFrom(relay, edition!.id), calls: Math.max(edition?.own_key_calls ?? 0, active && relay.run?.edition_id === edition?.id ? relay.calls : 0) }
     : null;
   // the next part: on the own key when the person chose it, and always after a part that was drawn on it
   const ownNext = parts?.needs_own_key || (mayChoose && chosenKey === "own") ? { key: relay.key, refused: refused?.lane === "own_key" && isStart(refused.kind) ? refused : null, instead } : null;

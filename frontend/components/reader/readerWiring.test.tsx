@@ -253,7 +253,7 @@ describe("a manga that may go on with the person's own key", () => {
       sent.push(who);
       throw new ApiError("No free page is left.", 409, { code: "FREE_PAGES_OUT" });
     };
-    const relay = { state: "off", calls: 0, run: null, key: { saved: true, tested_at: "2026-12-20T10:00:00Z" }, someoneElse: false, ready: async () => "open", start: () => undefined } as Relay;
+    const relay = { state: "off", calls: 0, run: null, key: { saved: true, tested_at: "2026-12-20T10:00:00Z" }, stoppedHere: null, someoneElse: false, ready: async () => "open", start: () => undefined } as Relay;
     const s = await open([...who("member"), [RelayContext, relay]]);
     const button = () => {
       const found = stage(PageState, s.sheet()).all(ReaderPaidButton)[0];
