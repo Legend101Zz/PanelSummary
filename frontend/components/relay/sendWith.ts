@@ -1,5 +1,5 @@
 import { ApiError, type WhoPays } from "@/lib/api";
-import { OWN_KEY } from "@/lib/words";
+import { OWN_KEY, SOMEONE_ELSE } from "@/lib/words";
 import type { Ready, Relay } from "./RelayProvider";
 
 type Started = { edition: { id: string; book_id: string } };
@@ -9,6 +9,7 @@ const NOT_SENT: Record<Exclude<Ready, "open">, ConstructorParameters<typeof ApiE
   "no-line": [OWN_KEY.notConnected, 412, { code: "NOT_CONNECTED" }],
   "no-answer": [OWN_KEY.noAnswer, 412, { code: "NOT_CONNECTED" }],
   gone: [OWN_KEY.signedOut, 412, { code: "SIGNED_OUT" }],
+  other: [SOMEONE_ELSE.notStarted, 412, { code: "SIGNED_OUT" }],
 };
 
 /**

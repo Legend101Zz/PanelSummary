@@ -149,15 +149,33 @@ describe("what ends it", () => {
   });
 
   it("another person, or nobody, is signed in now", async () => {
-    for (const user of [null, { ...PERSON, id: "u2" }]) {
+    for (const [user, says] of [[null, "gone"], [{ ...PERSON, id: "u2" }, "other"]] as const) {
       made = [];
       const s = await opened();
       s.again({ children: null }, [[MeContext, me({ user, ownKeyRun: user ? RUN : null })]]);
       await s.settle();
       expect([made.length, made[0].close.mock.calls.length, relay(s).state]).toEqual([1, 1, "off"]);
-      await expect(relay(s).ready()).resolves.toBe("gone");
+      await expect(relay(s).ready()).resolves.toBe(says);
       expect(made).toHaveLength(1);
     }
+  });
+
+  it("another person is signed in behind an open tab: every screen can say so, until the first one is back", async () => {
+    const s = await opened();
+    const now = async (over: Partial<MeState>) => {
+      s.again({ children: null }, [[MeContext, me(over)]]);
+      await s.settle();
+      return relay(s).someoneElse;
+    };
+    const other = { user: { ...PERSON, id: "u2" } };
+    expect(relay(s).someoneElse).toBe(false);
+    expect(await now(other)).toBe(true);
+    expect(await now({ status: "offline", user: null })).toBe(true); // no answer says nothing about who is here
+    expect(await now({ ...other, ownKey: false })).toBe(false); // they have no own key to use: nothing on the page is held back from them
+    expect(await now({ ...other, ownKey: false, ownKeyRun: RUN })).toBe(true);
+    expect(await now({ user: null })).toBe(false);
+    expect(await now({})).toBe(false);
+    expect([made.length, relay(s).state]).toEqual([1, "off"]);
   });
 
   it("not an answer that did not come", async () => {
@@ -257,8 +275,10 @@ describe("who is signed in now, asked before the key can be used", () => {
     await expect(relay(s).ready()).resolves.toBe("no-answer");
     expect([relay(s).state, refresh.mock.calls.length]).toEqual(["open", 0]);
     signedIn("u2");
-    await expect(relay(s).ready()).resolves.toBe("gone");
+    await expect(relay(s).ready()).resolves.toBe("other");
     expect([made.length, made[0].close.mock.calls.length, refresh.mock.calls.length]).toEqual([1, 1, 1]);
+    signedIn(null);
+    await expect(relay(s).ready()).resolves.toBe("gone");
   });
 
   it("a press asks once, not again for the socket that it opens", async () => {

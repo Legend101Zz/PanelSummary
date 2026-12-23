@@ -27,6 +27,7 @@ describe("sendWith: a paid request, and who pays for it", () => {
       ["no-line", "NOT_CONNECTED", /could not connect to PanelSummary, so nothing was started/],
       ["no-answer", "NOT_CONNECTED", /^PanelSummary did not answer, so nothing was started/],
       ["gone", "SIGNED_OUT", /not signed in here any more, so nothing was started/],
+      ["other", "SIGNED_OUT", /^Someone else is signed in here now, so nothing was started\. Load this page again\.$/],
     ] as const;
     for (const [ready, code, words] of all) {
       const send = vi.fn();
