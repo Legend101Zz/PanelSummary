@@ -1016,6 +1016,17 @@ open again, its person presses "Keep drawing". The key stays in their browser un
 **Own keys only.** `OWN_KEY=off` in both files (and in the deploy script), and a restart in the same order. Free manga go on. `MAKING=owner` alone does **not** do this: nobody could
 start a manga on their own key any more, but those that wait or are at work would be drawn to their end.
 
+**If a person's key may have got out** (somebody sees calls at MiniMax that they did not make, or you find a key where none may be): first `OWN_KEY=off`, as above. **This
+takes no key out of a browser, and it does not end a key. Only its person can end it: tell everybody who has drawn with a key of their own to delete it at MiniMax**, and
+to make a new one there. Their addresses, in mongosh:
+
+```js
+db.users.find({ _id: { $in: db.generation_jobs.distinct("started_by", { lane: "own_key" }).filter(Boolean).map(id => ObjectId(id)) } }, { email: 1 }).toArray()
+```
+
+Somebody who has removed their book since is not in this list: when in doubt, write to everybody. Tell the person who knows the code, too. Own keys stay closed until
+they have found out how it happened.
+
 **When you restart a service while people draw with their own keys** (a deploy, a change of a setting), it is they who pay for what is cut off. The API: their tabs come
 back after 1 to 8 seconds; if the restart takes longer, their manga pause and "Keep drawing" goes on. The runner: a page that was being drawn is asked for
 again, and its person can pay for it twice. The worker: it lets the calls at work end first, for up to 15 minutes (step 2). Meanwhile it takes no new
@@ -1032,6 +1043,15 @@ If you cannot change the settings file, stop the runner. The second line keeps i
 sudo systemctl stop <runner service>
 sudo systemctl disable <runner service>
 ```
+
+Then **at once**, in mongosh:
+
+```js
+db.generation_jobs.updateMany({ lane: "own_key", status: { $in: ["queued", "running"] } }, { $set: { cancel_requested: true } })
+```
+
+Without this line, what is under way on a person's own key (a page, the plan, the reading of the book) goes on without the runner for up to 12 minutes, on that
+person's money. With it, the calls under way are cut off within 5 seconds, and no new one goes out.
 
 Nothing is drawn any more, for the owner either. A deploy would start the runner again, so do not deploy. Later, **first** write
 `MAKING=owner` and `OWN_KEY=off` into both files. Then:
@@ -1088,12 +1108,28 @@ So keep this order:
    The last line must say `0`. **What this cannot do:** the maker of a hidden manga can make it public again in the release before, or remove it and
    add the PDF again. Look at the public shelf once a day, with your list. `hidden_for_going_back` is a note in each of these books, so that you find them again. Both releases leave it
    alone. A person still sees their own books of these, and the site owner sees them all. Nobody else does.
-7. The release before is still in the `<old release folder>`, with its Python packages and its screens: nothing has to be built or installed. **Point all four services
+7. **Take people's keys out of their browsers.** Skip this if own keys were never open. The release before has no button that removes a key, and there a key stays in the
+   browser when its person signs out: on a shared computer, too. Our Privacy page has promised otherwise. So nginx tells each browser to clear what this site keeps in
+   it. In the site file, in the block for the pages (`location /`):
+
+   ```nginx
+       add_header Clear-Site-Data '"storage"' always;
+   ```
+
+   **One `add_header` line in a block switches off all that come from outside it.** If this block had none of its own, copy those of the `server { }` block (if that has
+   none either, those of `http { }` in nginx's main file) into it as well. `sudo nginx -t`, and reload.
+   - The key is gone at the person's next visit. So is all else that the site keeps in the browser: the choice of light or dark, the place in each manga, how the
+     reader opens. As long as the line is there, they are forgotten again at every page. People stay signed in. (Tried with nginx and Chrome. A very old browser does not know the line.)
+   - It does not reach a browser that does not come back. So tell the people who have drawn with a key of their own to delete it at MiniMax, if they don't use it
+     for anything else ("Close at once" has the line for their addresses).
+   - The line must go out again when the new release comes back: with it, no browser could keep a key.
+8. The release before is still in the `<old release folder>`, with its Python packages and its screens: nothing has to be built or installed. **Point all four services
    back at it**: `sudo systemctl edit` for each, and take out the lines of step 8 (`WorkingDirectory=` and both `ExecStart=`), or set the link back. The release before does not
    know `app.serve` and would not start with it. In `systemctl show` (item 4 of the order in step 8) each `WorkingDirectory=` lies in the old folder again, and the new one is nowhere. Then restart the worker, start
    the API, then the runner, and restart the screens. The settings, the proxy and the service lines of steps 2, 3 and 7 may stay. If you took a line with
    `content-security-policy` out of nginx in step 8, put it back: these pages bring none.
-8. Check `/api/health`, the public shelf (none of the books of item 6 is on it), and one manga.
+9. Check `/api/health`, the public shelf (none of the books of item 6 is on it), and one manga. After item 7, `curl -sI https://<the live site>/shelf` shows
+   `Clear-Site-Data: "storage"`, and every other header that it showed before.
 
 The owner's own public books whose first page was never drawn are on the public shelf again, as they were before step 8. The feed, the saves and the
 reports are gone from the screens. They stay in the database. What was set aside for a free manga that was cut off (about $0.40) stays set aside, too, until
@@ -1181,12 +1217,13 @@ db.library_books.updateOne({ _id: ObjectId("<its id>") }, { $set: { visibility: 
 
 The free pages that people have used since the backup are forgotten: they get them once more.
 
-**To go forward again later**, start at step 5 (own keys begin with `off` again, and step 12 comes before they open), with four differences:
+**To go forward again later**, start at step 5 (own keys begin with `off` again, and step 12 comes before they open), with five differences:
 
 - **Step 6, item 1:** for the same release the `<new release folder>` is still ready. For a newer one, make another new folder.
 - **Step 6: skip item 4.** Members own books now. What "If not" says about it could give their books to the owner.
 - Right before item 2 of step 8, run the three lines of "Once a week" above a last time, **while the new release does not run**.
-
+- **In item 3 of step 8, before you restart the screens:** take the line with `Clear-Site-Data` out of nginx, with the ones that you copied beside it, `sudo nginx -t`, and reload. Then
+  the `curl` line of item 9 above shows no `Clear-Site-Data`.
 - After step 8, when the new release runs, make the books of item 6 above public again. In mongosh:
 
   ```js
