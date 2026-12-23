@@ -20,26 +20,34 @@ import {
   resumeEdition,
   type BookDetail,
   type BookParts,
+  type Edition,
   type EditionDetail,
   type EditionScope,
   type GenerateBody,
+  type Lane,
   type Preflight,
   type ServerStatus,
+  type WhoPays,
 } from "@/lib/api";
 import { createInOrder, useComeBack, useMedia, useNow, usePoll } from "@/lib/hooks";
 import { continuePage, readPosition } from "@/lib/position";
 import { rememberLast } from "@/lib/view";
-import { readReviewPlan } from "@/lib/prefs";
+import { drawWith, readReviewPlan, type DrawWith } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
 import { isSiteOwner, mayUseOwnKey, useMe, useSignedIn } from "@/lib/me";
-import { OUT_OF_INK_SAID, PAID_AGAIN, bookLoadErrorLine, bookOfflineLine, readButton, shelfLabel } from "@/lib/words";
-import { BottomBar, Button, Notice, PaidButton, PencilIcon, StepList, TextLink } from "@/components/ui";
+import { OUT_OF_INK_SAID, OWN_KEY, PAID_AGAIN, WITH_OURS, bookLoadErrorLine, bookOfflineLine, readButton, shelfLabel } from "@/lib/words";
+import { BottomBar, Button, KeyIcon, Notice, PaidButton, PencilIcon, StepList, TextLink } from "@/components/ui";
+import { PAIR, useRelay } from "@/components/relay/RelayProvider";
+import { sendWith } from "@/components/relay/sendWith";
 import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
 import { ChoiceTotals, ChooseSections } from "@/components/book/ChooseSections";
 import { EstimateCard, UnreadableCard } from "@/components/book/EstimateCard";
 import { OutOfInk, type FreeView } from "@/components/book/FreePages";
 import { FREE_ASK_MS, blockRow, freeDoor, freeRefusal, goOnBlock, isFreeMember, isStart, lastFreeStart, mayEnd, refusalAfter, type FreeRefusal } from "@/components/book/freeLogic";
+import { goOnAnswer, newMangaBy, oneWay, ownDoor, waysOn, whoPays } from "@/components/book/goOn";
+import type { OwnBefore } from "@/components/book/OwnEstimate";
+import { AddKeyButton, type OwnRunView } from "@/components/book/OwnKeyRun";
 import { useFree } from "@/components/book/useFree";
 import { useFlip } from "@/components/book/flip";
 import { PlanReview } from "@/components/book/PlanReview";
@@ -142,6 +150,10 @@ export default function BookPage() {
   // The phone bar's result line ("No new drawing found") is up for 6 s after the look, and goes when the choice changes or a press goes out.
   const [resultArmed, setResultArmed] = useState(false);
   const [pending, setPending] = useState<Pending>(null);
+  // whose key the press that is out draws with: the page can hold a button for each
+  const [goingOn, setGoingOn] = useState<"own" | "ours">("ours");
+  // Where the person may choose, Settings says who draws. A press on this page changes it for this page only.
+  const [drawHere, setDrawHere] = useState<DrawWith | null>(null);
   const [redrawing, setRedrawing] = useState<number | null>(null);
   const [status, setStatus] = useState<ServerStatus | null>(null);
   // undefined = not asked yet; null = no estimate (older backend or an error): the panel is hidden and Generate still works.
@@ -199,6 +211,7 @@ export default function BookPage() {
   }, [readerOnly]);
   const gone = loadError?.kind === "notfound";
   const me = useMe();
+  const relay = useRelay();
   // A 404 to anything about the book may mean that the book went (removed in another tab): the book itself is asked. A 401 or 403 means that the
   // person signed out, or may not do this any more: the app asks who is here as well, and the page turns into what they may see.
   const refreshMe = me.refresh;
@@ -226,7 +239,7 @@ export default function BookPage() {
     if (initialReady.current === null) initialReady.current = next.pages.some((p) => p.page_number === 1 && p.status === "accepted");
     setEdition(next);
     setEditionsLoaded(true);
-    setRefused((r) => (r && !isStart(r.kind) ? refusalAfter(r, next.go_on, Date.now()) : r));
+    setRefused((r) => (r && !isStart(r.kind) ? refusalAfter(r, goOnAnswer(r, next), Date.now()) : r));
   }, []);
 
   const loadEdition = useCallback(
@@ -266,6 +279,7 @@ export default function BookPage() {
     setContinuing(false);
     setStopError(null);
     setRefused(null);
+    setDrawHere(null);
     return () => {
       epoch.current += 1;
     };
@@ -391,6 +405,7 @@ export default function BookPage() {
   const { state: free, ask: askFree } = useFree(member && !!book?.can_edit, active);
   // a run is timed by the second; at rest a member's page only watches for the end of the day
   const now = useNow(active ? 1000 : 30_000, active || member);
+  const ours: Lane = siteOwner ? "owner" : "free";
   const stopping = active && (localStop || pending === "cancel" || !!edition?.job?.cancel_requested);
   useEffect(() => {
     if (!active) setLocalStop(false);
@@ -451,10 +466,24 @@ export default function BookPage() {
 
   const preflight: Preflight | null | undefined = estimateFor(scope, scopeKey, whole, scoped);
   // May a new manga start (the estimate's `free`), and may the one that rests go on (the edition's `go_on`). A refused press comes before both.
-  const door = member ? freeDoor({ preflight, last: start, chosen: scope !== undefined, scopeKey, free, refused }) : "open";
+  // Whose key draws a new manga. What the estimate says is what a press sends: both come from here.
+  const mayChoose = mayUseOwnKey(me) && !!book?.can_make;
+  const chosenKey = drawHere ?? (mayChoose ? drawWith() : "ours");
+  const heard = preflight ?? scoped?.estimate ?? whole;
+  const byOwn = newMangaBy({ may: mayChoose, choice: chosenKey, start: heard?.own_key }) === "own";
+  const doorOfOwn = byOwn ? ownDoor({ key: relay.key, estimate: preflight !== undefined || heard !== undefined, refused: refused && isStart(refused.kind) ? refused : null }) : null;
+  const ownBlock = typeof doorOfOwn === "object" ? doorOfOwn : null;
+  const door = byOwn ? "open" : member ? freeDoor({ preflight, last: start, chosen: scope !== undefined, scopeKey, free, refused }) : "open";
   const startBlock = typeof door === "object" ? door : null;
-  const goBlock = member && edition && !active ? goOnBlock({ kind: edition.status === "awaiting_plan_review" ? "approve" : "again", goOn: edition.go_on, refused }) : null;
-  const heardStart = useCallback((answer: Preflight["free"]) => setRefused((r) => (r && isStart(r.kind) ? refusalAfter(r, answer, Date.now()) : r)), []);
+  // `go_on` speaks of the first lane that the server names: of the own key, it says nothing about the free pages
+  const lanes = edition?.go_on_lanes;
+  const freeGoOn = lanes?.[0] === "own_key" ? null : edition?.go_on;
+  const goBlock = member && edition && !active ? goOnBlock({ kind: edition.status === "awaiting_plan_review" ? "approve" : "again", goOn: freeGoOn, refused }) : null;
+  const goRefused = refused && !isStart(refused.kind) ? refused : null;
+  const ways = waysOn({ lanes: active ? null : lanes, lane: edition?.lane, stop: edition?.provider_stop ?? null, goOn: edition?.go_on, key: relay.key, refused: goRefused, oursBlocked: goBlock !== null });
+  const ownWait = ways.own?.does === "wait" ? ways.own.why : null;
+  // the estimate has no word about a start on the own key: such a refusal ends by itself
+  const heardStart = useCallback((answer: Preflight["free"]) => setRefused((r) => (r && isStart(r.kind) ? refusalAfter(r, r.lane === "own_key" ? null : answer, Date.now()) : r)), []);
   // the choice on the page now, also an unfinished one: an answer about another choice says nothing about this one, which asks for itself
   const pick = scope === undefined ? "-" : scopeKey;
   const pickNow = useRef(pick);
@@ -471,8 +500,8 @@ export default function BookPage() {
     }
     heardStart(p.free);
   };
-  usePoll(askStart, FREE_ASK_MS, needsPreflight && mayEnd(startBlock, now));
-  usePoll(() => (edition ? loadEdition(edition.id) : undefined), FREE_ASK_MS, mayEnd(goBlock, now));
+  usePoll(askStart, FREE_ASK_MS, needsPreflight && mayEnd(ownBlock ?? startBlock, now));
+  usePoll(() => (edition ? loadEdition(edition.id) : undefined), FREE_ASK_MS, mayEnd(goBlock, now) || mayEnd(ownWait, now));
   // Another tab may have used pages up, and the site may have opened or closed making: a member who comes back to a page at rest gets the
   // numbers and the server's yes or no again. Not while a paid press is out or being checked: its own reads decide what the page shows.
   useComeBack(
@@ -534,7 +563,8 @@ export default function BookPage() {
   const terminalWithResult = (edition?.status === "complete" || edition?.status === "completed_with_failures") && !!book?.can_edit;
   const resultPreflight = resultEstimate(resultHeld, edition?.id);
   // (a free manga cost its maker nothing: there is no estimate to compare with)
-  const resultWanted = terminalWithResult && !member && resultPreflight === undefined;
+  const ownRun = edition?.lane === "own_key";
+  const resultWanted = terminalWithResult && !member && !ownRun && resultPreflight === undefined;
   useEffect(() => {
     if (!resultWanted || !edition) return;
     let live = true;
@@ -576,6 +606,13 @@ export default function BookPage() {
       document.removeEventListener("visibilitychange", onShow);
     };
   }, [edition?.id, editionTotal, readableKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A run on the own key that this page finds at work (it was started in another tab, or its start had no clear answer) is drawn from this tab too.
+  const { start: draw } = relay;
+  const drawsNow = edition && ownRun && active && !stopping && relay.key.saved && book && bookView(book) === "maker" ? `${edition.id} ${edition.job_id}` : null;
+  useEffect(() => {
+    if (drawsNow) draw({ edition_id: drawsNow.split(" ")[0], book_id: bookId });
+  }, [drawsNow, bookId, draw]);
 
   // ---- actions -----------------------------------------------------------------
   // Stop is not a paid button: it keeps this path. Only a Stop the server did not take is an error (and it keeps its own place). A Stop it took
@@ -619,7 +656,7 @@ export default function BookPage() {
    * (startCheck.ts). The request is sent once, and only when the buttons are on: a second press of the same button, or any press while
    * the page finds out, sends nothing.
    */
-  const paid = async (kind: PaidKind, send: () => Promise<unknown>, page?: number, choiceKey = scopeKey) => {
+  const paid = async (kind: PaidKind, who: WhoPays | undefined, send: () => Promise<{ edition: Edition }>, page?: number, choiceKey = scopeKey) => {
     if (sendingRef.current !== null || holdsPaidButtons(checkRef.current)) return;
     sendingRef.current = kind;
     setSending(kind);
@@ -636,6 +673,7 @@ export default function BookPage() {
     lastCountedLook.current = 0;
     if (kind === "continue") setContinuing(true);
     else setPending(kind);
+    setGoingOn(who?.lane === "own_key" ? "own" : "ours");
     if (kind === "redraw" && page !== undefined) setRedrawing(page);
     const id = ++checkCount.current;
     try {
@@ -645,9 +683,9 @@ export default function BookPage() {
       const sent = await startRun({
         ...flowFor(null),
         send: () =>
-          send().catch((e: unknown) => {
+          sendWith(relay, who, send).catch((e: unknown) => {
             refusedBy = e;
-            if (!siteOwner) refusedWith = freeRefusal(e, kind, choiceKey, Date.now());
+            if (!siteOwner || who?.lane === "own_key") refusedWith = freeRefusal(e, kind, choiceKey, Date.now(), who?.lane);
             throw e;
           }),
       });
@@ -661,7 +699,7 @@ export default function BookPage() {
         outcome = settled.kind === "refusal" ? { ...sent, newerShown: settled.newerShown } : settled;
         // a refusal with a code says why this press started nothing: there is no run to look for, whether or not the read answered
         if (refusedWith && (settled.kind === "refusal" || settled.kind === "unsure")) {
-          setProvenMember(true);
+          if (who?.lane !== "own_key") setProvenMember(true);
           setRefused(refusedWith);
           askFree();
           if (kind === "generate") void askStart();
@@ -700,16 +738,22 @@ export default function BookPage() {
     }
     const review = readReviewPlan() ?? status?.plan_review_default;
     if (review !== undefined && review !== null) body.review_plan = review;
-    return paid("generate", () => generateEdition(bookId, Object.keys(body).length ? body : undefined));
+    const who = byOwn ? whoPays("own_key", heard?.own_key?.pair ?? PAIR) : mayChoose ? whoPays(ours) : undefined;
+    Object.assign(body, who);
+    return paid("generate", who, () => generateEdition(bookId, Object.keys(body).length ? body : undefined));
   };
-  const continueWith = (continueFrom: string, sectionIds: string[]) => {
+  const continueWith = (continueFrom: string, sectionIds: string[], pair: string | null = null) => {
     const review = readReviewPlan() ?? status?.plan_review_default;
-    return paid("continue", () => continueEdition(bookId, continueBody(continueFrom, sectionIds, review)), undefined, sectionIds.join(","));
+    const who = pair ? whoPays("own_key", pair) : mayChoose ? whoPays(ours) : undefined;
+    return paid("continue", who, () => continueEdition(bookId, { ...continueBody(continueFrom, sectionIds, review), ...who }), undefined, sectionIds.join(","));
   };
+  /** A press that goes on with the manga of the page. On PanelSummary's key it says so only where the other key was possible: nothing said means the key it had. */
+  const goOnBy = (on: "own" | "ours") => (on === "own" ? whoPays("own_key", edition?.pair ?? PAIR) : lanes?.includes("own_key") || ownRun ? whoPays(ours) : undefined);
   const stop = () => stopThe(true);
-  const resume = (kind: "resume" | "retry") => (edition ? paid(kind, () => resumeEdition(edition.id)) : undefined);
-  const approve = () => (edition ? paid("approve", () => approvePlan(edition.id)) : undefined);
-  const redraw = (n: number) => (edition ? paid("redraw", () => redrawPage(edition.id, n), n) : undefined);
+  const resume = (kind: "resume" | "retry", on: "own" | "ours" = "ours") => (edition ? paid(kind, goOnBy(on), () => resumeEdition(edition.id, goOnBy(on))) : undefined);
+  const approve = (on: "own" | "ours" = "ours") => (edition ? paid("approve", goOnBy(on), () => approvePlan(edition.id, goOnBy(on))) : undefined);
+  const redrawOn = oneWay(ways);
+  const redraw = (n: number) => (edition ? paid("redraw", goOnBy(redrawOn === "own" ? "own" : "ours"), () => redrawPage(edition.id, n, goOnBy(redrawOn === "own" ? "own" : "ours")), n) : undefined);
   const stopFromReview = () => stopThe(false);
 
   const sectionTitles = useMemo(() => Object.fromEntries((book?.sections ?? []).map((s) => [s.id, s.title])), [book?.sections]);
@@ -799,6 +843,15 @@ export default function BookPage() {
   const freeView = (block: FreeView["block"]): FreeView => ({ state: free, block, now, said: block !== null && refused?.block === block, ownKey: mayUseOwnKey(me) });
   const startView = member ? freeView(startBlock) : null;
   const goView = member ? freeView(goBlock) : null;
+  // for a member with no free page left there is nothing to go back to
+  const instead = member && free?.left === 0 ? null : { label: WITH_OURS[siteOwner ? "owner" : "free"].draw, onPress: () => setDrawHere("ours") };
+  const ownBefore: OwnBefore | null = doorOfOwn ? { start: heard?.own_key, door: doorOfOwn, instead, said: ownBlock !== null } : null;
+  const ownerChoice = siteOwner && mayChoose;
+  const ownView: OwnRunView | null = ownRun
+    ? { at: !active || stopping ? null : relay.key.saved === false ? "elsewhere" : relay.key.saved ? "here" : null, calls: Math.max(edition?.own_key_calls ?? 0, active && relay.run?.edition_id === edition?.id ? relay.calls : 0) }
+    : null;
+  // the next part: on the own key when the person chose it, and always after a part that was drawn on it
+  const ownNext = parts?.needs_own_key || (mayChoose && chosenKey === "own") ? { key: relay.key, refused: refused?.lane === "own_key" && isStart(refused.kind) ? refused : null, instead } : null;
   const pageState: HeroState = reading
     ? "reading"
     : unreadable
@@ -843,7 +896,8 @@ export default function BookPage() {
   const noPages = member && free?.left === 0;
   const generateHere = whoseUnknown ? heldButton : generateButton;
   // a phone that is choosing: the bar has the button, its place, or the short reason in a box of its height
-  const generateInTheBar = startBlock ? <BarReason size="lg">{blockRow(startBlock, free?.limit, now)}</BarReason> : door === "wait" ? heldButton : generateHere;
+  const barReason = blockRow(ownBlock ?? startBlock, free?.limit, now) ?? (doorOfOwn === "no-key" ? OWN_KEY.noKey : null);
+  const generateInTheBar = barReason ? <BarReason size="lg">{barReason}</BarReason> : door === "wait" || doorOfOwn === "wait" ? heldButton : generateHere;
 
   const openChooser = () => {
     chose.current = true;
@@ -879,6 +933,18 @@ export default function BookPage() {
     body = (
       <>
         <OutOfInk block={startBlock} view={startView} narrow={narrow} />
+        {mayChoose ? (
+          <div className={styles.actions}>
+            {/* a key that was seen to work draws this manga too: its estimate comes first */}
+            {relay.key.saved && relay.key.tested_at ? (
+              <Button variant="primary" size="lg" iconStart={<KeyIcon size={22} />} onClick={() => setDrawHere("own")}>
+                {OWN_KEY.drawOwn}
+              </Button>
+            ) : (
+              <AddKeyButton />
+            )}
+          </div>
+        ) : null}
         {keepPrivate}
       </>
     );
@@ -898,6 +964,8 @@ export default function BookPage() {
         keepPrivate={keepPrivate}
         button={bar.generate === "body" ? generateHere : null}
         free={startView ? { ...startView, door } : null}
+        own={ownBefore}
+        ownerChoice={ownerChoice}
         chooser={chooserOpen ? <ChooseSections book={book} choice={choice} onChange={(c) => { setTouched(true); setChoice(c); }} wholeBlocked={wholeBlocked} /> : null}
         // a phone: the live total sits in the bottom bar above Generate (2b phone), not in the body
         totals={chooserOpen && !narrow ? <ChoiceTotals book={book} choice={choice} limits={limits} /> : null}
@@ -911,7 +979,7 @@ export default function BookPage() {
       />
     );
   } else if (edition && awaiting) {
-    body = <PlanReview book={book} edition={edition} pending={pending} actionError={shownActionError} stopError={shownStopError} held={held} note={noteFor("approve")} narrow={narrow} onApprove={approve} onStop={stopFromReview} free={goView} />;
+    body = <PlanReview book={book} edition={edition} pending={pending} actionError={shownActionError} stopError={shownStopError} held={held} note={noteFor("approve")} narrow={narrow} onApprove={approve} onStop={stopFromReview} free={goView} ways={ways} />;
   } else if (edition && runState) {
     body = (
       <RunPanel
@@ -936,9 +1004,12 @@ export default function BookPage() {
         note={noteFor("resume", "retry", "redraw")}
         pageConcurrency={pageConcurrency}
         onStop={stop}
-        onResume={() => resume("resume")}
-        onRetry={() => resume("retry")}
+        onResume={(on) => resume("resume", on)}
+        onRetry={(on) => resume("retry", on)}
+        goingOn={goingOn}
         free={goView}
+        own={ownView}
+        ways={ways}
         keepPrivate={keepPrivate}
       />
     );
@@ -965,7 +1036,7 @@ export default function BookPage() {
       : edition && awaiting
         ? runLiveLine("review", edition, stopping)
         : edition && runState
-          ? runLiveLine(runState, edition, stopping, goView)
+          ? runLiveLine(runState, edition, stopping, ownRun ? null : goView)
           : pageState === "ink" && startBlock && !startView?.said // a refused press is read out by its own box
             ? `${OUT_OF_INK_SAID} ${blockRow(startBlock, free?.limit, now)}`
             : "";
@@ -983,7 +1054,7 @@ export default function BookPage() {
         {showEstimate || pageState === "finished" ? null : keepPrivate}
         {edition && !awaiting && parts && showParts(parts.parts) ? <PartsList bookId={bookId} parts={parts} /> : null}
         {showContinue && parts ? (
-          <ContinueNext bookId={bookId} parts={parts} pending={continuing} refusal={shownContinueRefusal} held={held} note={noteFor("continue")} narrow={narrow} onContinue={continueWith} free={goView ? { ...goView, refused, shown: runState !== "finished" || goView.said ? goBlock : null, onStart: heardStart } : null} />
+          <ContinueNext bookId={bookId} parts={parts} pending={continuing} refusal={shownContinueRefusal} held={held} note={noteFor("continue")} narrow={narrow} onContinue={continueWith} own={ownNext} ownerChoice={ownerChoice} free={goView ? { ...goView, refused, shown: runState !== "finished" || goView.said ? goBlock : null, onStart: heardStart } : null} />
         ) : null}
         {!edition && shownActionError ? (
           <Notice tone="needs" role="alert">
@@ -1003,6 +1074,7 @@ export default function BookPage() {
           onRedraw={redraw}
           held={held}
           free={goView}
+          redrawOn={redrawOn}
         />
       ) : null}
 
@@ -1022,7 +1094,8 @@ export default function BookPage() {
               choice={choice}
               limits={limits}
               generateButton={generateInTheBar}
-              free={goView}
+              free={edition && !awaiting && ownRun ? null : goView}
+              ways={ways}
               pending={pending}
               held={held}
               heldLine={startBarLine(check, sending, barResultUp({ kind: bar.kind, armed: resultArmed, sending, refusal: refusal !== null || actionError !== null, generateOff }))}
