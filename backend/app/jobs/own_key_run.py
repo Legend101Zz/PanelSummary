@@ -4,6 +4,7 @@ ticket in its place and sends each call through the relay (``app/relay.py``) to 
 - Every call goes out with a ticket that was made for it at that moment (``relay``), or not at all: there is no way from
   here to a call on the site's key. The ticket is given to the worker and not kept or logged.
 - Before each call the person must still be there, and may still draw with their own key (``before_call``).
+- A call goes out when the worker has a place for it (``Places``): two people's manga get them in turn.
 - The other end is a stranger's browser, and each number and text of an answer can be invented. ``checked`` takes only
   usage that can be, counts the cost from it, and turns down a plan that is too long for its book and an answer that is
   too big. That is a failed try of the page or the stage, like any other.
@@ -15,7 +16,10 @@ The run uses no free page and none of the day's budget. What it costs is that pe
 
 from __future__ import annotations
 
+import asyncio
+from collections import Counter
 from typing import Any, Optional
+from weakref import WeakKeyDictionary
 
 import bson
 from bson import ObjectId
@@ -28,6 +32,7 @@ from app.free_pages import THEY_STAY
 from app.jobs.runner import JobCancelled, ProviderStop
 from app.pairs import COUNTED_AT, PAIRS, Pair, usd
 from app.preflight import own_key_most_pages, own_key_plan_pages
+from app.settings import get_settings
 from app.worker_client import WorkerOutcome
 
 # Why such a run stops: what its person reads when no page is drawn yet, and when one is. The worker has tried again by
@@ -45,8 +50,8 @@ OWN_KEY_STOPS: dict[str, tuple[str, str]] = {
     ),
 }  # fmt: skip
 
-# The worker has four places for such calls (RELAY_MAX_CONCURRENCY), and two runs of this lane are at work at once
-# (``app/jobs/runner.py``): more pages of one would only wait there, or take the places of the other person's.
+# Two runs of this lane are at work at once (``app/lanes.py``), and by default the worker has four places for their calls:
+# more pages of one would only wait. With fewer places they are shared in turn (``Places``).
 PAGES_AT_ONCE = 2
 
 # An answer that cannot be used. The worker finds some and says this of them, and ``checked`` finds others.
@@ -113,6 +118,56 @@ async def from_a_browser(*, of: Optional[str] = None, after: Optional[str] = Non
         return True
     page = {"edition_id": of, "receipts": {"$elemMatch": {"lane": "own_key", "state": "SUCCEEDED"}}}
     return await EditionPage.get_motor_collection().find_one(page, {"_id": 1}) is not None
+
+
+class Places:
+    """The places that the worker has for calls on a person's own key (RELAY_MAX_CONCURRENCY). A call takes one here before
+    it goes out: the worker, which can only say that it is full, would give its places to whoever asks at the right moment.
+
+    A place that comes back goes to the person who has the least at work, of two alike to the one who does not give it back,
+    then to the one who asked first. So nobody waits for more than the other's call that is at work, however many calls the
+    other has waiting."""
+
+    def __init__(self, places: int):
+        self.free = places
+        self.at_work: Counter[str] = Counter()
+        self.waiting: list[tuple[str, asyncio.Future[None]]] = []
+
+    def ask(self, who: str) -> asyncio.Future[None]:
+        """Done when the place is there. Whatever happens then, it ends with ``give_back``."""
+        turn = asyncio.get_running_loop().create_future()
+        self.waiting.append((who, turn))
+        if self.free:
+            self.free -= 1
+            self._next(None)
+        return turn
+
+    def give_back(self, who: str, turn: asyncio.Future[None]) -> None:
+        """The place of a call that is over, or the wish of one that does not wait any longer."""
+        if not turn.done():
+            self.waiting.remove((who, turn))
+            return
+        self.at_work -= Counter([who])
+        if self.waiting:
+            self._next(who)
+        else:
+            self.free += 1
+
+    def _next(self, giver: Optional[str]) -> None:
+        who, turn = one = min(self.waiting, key=lambda waits: (self.at_work[waits[0]], waits[0] == giver))
+        self.waiting.remove(one)
+        self.at_work[who] += 1
+        turn.set_result(None)
+
+
+_places: WeakKeyDictionary[asyncio.AbstractEventLoop, Places] = WeakKeyDictionary()  # the runner has one loop
+
+
+def places() -> Places:
+    loop = asyncio.get_running_loop()
+    if loop not in _places:
+        _places[loop] = Places(get_settings().relay_max_concurrency)
+    return _places[loop]
 
 
 class OwnKeyRun:

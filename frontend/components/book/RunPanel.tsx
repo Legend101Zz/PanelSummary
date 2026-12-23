@@ -94,6 +94,7 @@ export interface RunPanelProps {
   /** The page is finding out whether a drawing started (startCheck.ts): Resume and Retry are off, and the words of the check show where an action's error shows. */
   held?: boolean;
   note?: StartNote | null;
+  /** On PanelSummary's key. A manga on an own key draws fewer, and shares its places with another one. */
   pageConcurrency: number | null;
   onStop: () => void;
   /** On whose key: PanelSummary's, or the person's own. */
@@ -290,7 +291,7 @@ export function RunPanel(p: RunPanelProps) {
     } else if (!page1Ready) {
       notes.push(<p key="n" className={styles.note}>{WAIT_FOR_PAGE_1}</p>);
     } else if (state === "drawing") {
-      const same = e.status === "drawing" ? concurrencyLine(p.pageConcurrency) : null;
+      const same = e.status === "drawing" ? concurrencyLine(own ? null : p.pageConcurrency) : null;
       notes.push(<p key="n" className={styles.note}>{same ? `This page updates itself, so you can leave it open. ${same}` : "This page updates itself, so you can leave it open."}</p>);
     }
     if (counts.failed > 0) {

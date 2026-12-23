@@ -172,7 +172,7 @@ OWN_KEY="${OWN_KEY:-off}"
 
 BACKEND_ENV=(MONGODB_URL="$MONGO_URL" DB_NAME="$DB_NAME" AGENT_WORKER_URL="http://127.0.0.1:$WORKER_PORT"
   AGENT_WORKER_TOKEN="$AGENT_WORKER_TOKEN" CORS_ORIGINS="http://localhost:$WEB_PORT,http://127.0.0.1:$WEB_PORT" MAKING="$MAKING"
-  OWN_KEY="$OWN_KEY")
+  OWN_KEY="$OWN_KEY" RELAY_MAX_CONCURRENCY="${RELAY_MAX_CONCURRENCY:-4}")
 # Only the API gets the sign-in settings (not the runner, the worker or the web). The plain ones go on the
 # command line; the Google values go through the API's environment inside a subshell, so they are never
 # in a process's argument list.

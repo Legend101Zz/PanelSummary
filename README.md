@@ -493,7 +493,7 @@ and "Keep drawing" goes on with it.
 | `OWN_KEY` | API and job runner, the same value | Who may draw with a key of their own: `off` (the default: nobody), `owner` (the owner of the site) or `open` (every signed-in person; to start a new manga they must also be allowed to make one, see `MAKING`). |
 | `OWN_KEY_STARTS_PER_DAY` | API | How often a person may start or go on with a manga on their own key in one day, in UTC. 10 unless you set it. The owner of the site is not counted. |
 | `RELAY_URL` | agent worker | Where the worker sends these calls: the API's own address on the same machine, for example `http://127.0.0.1:8000/internal/relay`. Without it the worker takes no such work. |
-| `RELAY_MAX_CONCURRENCY` | agent worker | How many of these goals run at once. 4 unless you set it, beside the 4 of `AGENT_MAX_CONCURRENCY`. Each is a process of its own and takes about 0.5 to 0.6 GB of memory. |
+| `RELAY_MAX_CONCURRENCY` | agent worker and job runner, the same value | How many of these goals run at once. 4 unless you set it, beside the 4 of `AGENT_MAX_CONCURRENCY`. Each is a process of its own and takes about 0.5 to 0.6 GB of memory. The runner shares the places out: two manga that are drawn at once get them in turn. |
 
 To try it: `OWN_KEY=open ./start.sh`, which sets the rest. A server of your own must start the API with
 `python -m app.serve`, as one process, because the open tabs are in its memory. Started in another way the site works, but

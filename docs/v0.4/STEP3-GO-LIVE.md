@@ -53,9 +53,9 @@ answer with the service's `DB_NAME`. Any other name is the wrong database.
 
 ## The settings
 
-All but `RELAY_URL` have a default in the code. Write `MAKING`, `FREE_DAILY_USD` and `OWN_KEY` into the files of the API and the
-runner, `RELAY_URL` and `RELAY_MAX_CONCURRENCY` into the one of the worker (step 7), and another one only if you want another
-number. A setting is read once, when a service starts. After a change, restart the services in the third column.
+All but `RELAY_URL` have a default in the code. Write `MAKING`, `FREE_DAILY_USD`, `OWN_KEY` and `RELAY_MAX_CONCURRENCY` into the files
+of the API and the runner, `RELAY_URL` and `RELAY_MAX_CONCURRENCY` into the one of the worker (step 7), and another one only if you
+want another number. A setting is read once, when a service starts. After a change, restart the services in the third column.
 
 | Setting | Default | Who reads it | What it does |
 |---|---|---|---|
@@ -70,10 +70,13 @@ number. A setting is read once, when a service starts. After a change, restart t
 | `OWN_KEY` | `off` | **API and runner** | Who may draw with a model key of their own. `off`: nobody. `owner`: the owner of the site. `open`: every signed-in person, as long as `MAKING` is `open` too. |
 | `OWN_KEY_STARTS_PER_DAY` | `10` | API | How often a person may start or go on with a manga on their own key in a day. The owner has no limit. |
 | `RELAY_URL` | none | **agent worker only** | Where the worker sends the calls for a person's own key: the API's own address on this server, **never through nginx**. Without it the worker takes no such work. |
-| `RELAY_MAX_CONCURRENCY` | `4` | **agent worker only** | How many of these calls run at once, beside the 4 above. Each needs memory (step 1). **Begin with 2.** |
+| `RELAY_MAX_CONCURRENCY` | `4` | **runner and agent worker** | How many of these calls run at once, beside the 4 above. Each needs memory (step 1). **Begin with 2.** |
 
 **`MAKING`, `FREE_DAILY_USD`, `FREE_PAGES_PER_ACCOUNT` and `OWN_KEY` must be the same in the API and in the runner.** If only the
 API is open, people start manga that nobody draws. If only the runner is open, it goes on spending while the site says "closed".
+
+**`RELAY_MAX_CONCURRENCY` must be the same in the runner and in the worker.** The runner shares the places out in turn when two manga on own
+keys are drawn at once. With a higher number in the runner, one of the two could get none and stop after half an hour. With a lower one, places stay empty.
 
 The runner has fixed places: 2 for the owner's manga, 2 for reading PDFs, 2 for manga on a person's own key, 1 for free manga. A
 free manga starts only when the owner has none waiting or at work. The places are counted in one runner, so run **one** runner.
@@ -153,7 +156,7 @@ The first command prints a line for every word, also when nobody has set it. The
 **Memory.** Each call on a person's own key is a process of its own. The worker takes about 0.6 GB, and 0.5 to 0.6 GB for each of
 these: 1.6 to 1.8 GB with `RELAY_MAX_CONCURRENCY=2`, 2.6 to 3 GB with 4. A process that takes more than about 1 GB is ended; when
 somebody tries to fill the memory on purpose, it can be 4.5 GB with 4 for a moment. (Measured on a Mac, not on Linux.) Is less
-than 3 GB available? Then write `RELAY_MAX_CONCURRENCY=1` in step 7, or leave own keys closed.
+than 3 GB available? Then write `RELAY_MAX_CONCURRENCY=1` in step 7, in each file, or leave own keys closed.
 
 **Undo** Nothing has changed.
 
@@ -489,13 +492,14 @@ So count **before** the new release starts.
 
 **Do**
 
-1. Write these three lines into the `<env file>` of the API **and** into the one of the runner. If both read the same file, write them
+1. Write these four lines into the `<env file>` of the API **and** into the one of the runner. If both read the same file, write them
    once.
 
    ```
    MAKING=owner
    FREE_DAILY_USD=10
    OWN_KEY=off
+   RELAY_MAX_CONCURRENCY=2
    ```
 
 2. Write these two lines into the settings file of the agent worker (`systemctl cat <worker service>` names it):
@@ -505,13 +509,14 @@ So count **before** the new release starts.
    RELAY_MAX_CONCURRENCY=2
    ```
 
-   It is the API's own address on this server, with its port, and never the site's address: nginx answers 404 there.
+   The first is the API's own address on this server, with its port, and never the site's address: nginx answers 404 there. The second is the
+   same number as in item 1.
 
 If a deploy script writes these files, change the script too.
 
 **Check**
 
-- For the files of the API and the runner: `sudo grep -cE '^(MAKING|FREE_DAILY_USD|OWN_KEY)=' <env file>` says `3`.
+- For the files of the API and the runner: `sudo grep -cE '^(MAKING|FREE_DAILY_USD|OWN_KEY|RELAY_MAX_CONCURRENCY)=' <env file>` says `4`.
 - For the file of the worker: `sudo grep -cE '^(RELAY_URL|RELAY_MAX_CONCURRENCY)=' <the worker's file>` says `2`.
 
 **If not** A higher number: a line is there twice. Take one out.
@@ -570,16 +575,17 @@ below. Without it guests find none of the old manga until the new runner has sta
   the old release drew something meanwhile.
 - In a private window, `/api/auth/me` holds `"making":"owner"`.
 - The log of the runner (`sudo journalctl -u <runner service> -n 50`) has a line `job runner ... started`.
-- **Both services have the settings.** This prints three lines for each service, `MAKING=owner`, `FREE_DAILY_USD=10` and `OWN_KEY=off`:
+- **Both services have the settings.** This prints four lines for each service, `MAKING=owner`, `FREE_DAILY_USD=10`, `OWN_KEY=off` and
+  `RELAY_MAX_CONCURRENCY=2`:
 
   ```sh
   for s in <api service> <runner service>; do
     echo "$s"
-    sudo cat /proc/$(systemctl show -p MainPID --value $s)/environ | tr '\0' '\n' | grep -E '^(MAKING|FREE_DAILY_USD|OWN_KEY)='
+    sudo cat /proc/$(systemctl show -p MainPID --value $s)/environ | tr '\0' '\n' | grep -E '^(MAKING|FREE_DAILY_USD|OWN_KEY|RELAY_MAX_CONCURRENCY)='
   done
   ```
 
-- **The worker has its settings.** This prints the two lines of step 7. If it prints `AGENT_MAX_CONCURRENCY` too, that must be 4: so many calls run at
+- **The worker has its settings.** This prints the two lines of step 7, with the same `RELAY_MAX_CONCURRENCY` as the runner's. If it prints `AGENT_MAX_CONCURRENCY` too, that must be 4: so many calls run at
   once on the site's key. (Without the line it is 4 as well.) Up to 2 more run on people's own keys, and cost the site nothing.
 
   ```sh
@@ -903,8 +909,15 @@ Only when all of these are true:
 - The second Google account can open `/upload` and add a PDF there. In its Settings, "Model and key", it can choose between the free pages and "My own key".
 - In the evening, and each day of the first week, the owner looks at `/api/status`: `free_today` shows what was spent, what is set aside, the limit
   and how many manga there were. Compare it with MiniMax once a week. Manga on own keys are not in it.
-- In the first week, look once a day at the worker's memory: `systemctl status <worker service>` has a line `Memory:`. If there is room and people wait
-  ("Waiting for a free place to draw."), `RELAY_MAX_CONCURRENCY=4` in the worker's file gives them more places. For the memory see step 1.
+- In the first week, look once a day at the worker's memory: `systemctl status <worker service>` has a line `Memory:`. This counts the manga on own
+  keys that had to wait for a place, because another one was drawn at the same time:
+
+  ```sh
+  sudo journalctl -u <runner service> --since "1 day ago" | grep "the worker is full" | grep -c minimax
+  ```
+
+  If there are many, and there is room (step 1, "Memory"): `RELAY_MAX_CONCURRENCY=4` in the files of the runner **and** of the worker, then restart both
+  ("Close at once" says how to restart them while people draw).
 
 **If not** Close at once (next chapter), then look for the cause.
 
