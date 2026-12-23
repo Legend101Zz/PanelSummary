@@ -54,7 +54,7 @@ import { bookView } from "@/components/shelf/views";
 import { BookNotFound } from "@/components/shelf/NotFoundScreen";
 import { phoneBar } from "@/components/book/phoneBar";
 import { editionReads } from "@/components/book/editionReads";
-import { EDITIONS_STALL_MS, PARTS_WAIT_MS, afterFailedLoad, bookGate, bookPageState, bookReady, partsReady, type LoadError } from "@/components/book/pageState";
+import { EDITIONS_STALL_MS, PARTS_WAIT_MS, afterFailedLoad, bookGate, bookPageState, bookReady, inLine, partsReady, type LoadError } from "@/components/book/pageState";
 import {
   actionErrorText,
   afterStop,
@@ -739,7 +739,8 @@ export default function BookPage() {
   // Only the maker has the making controls. A reader gets the reader's page, and a person who may edit but not make (the site
   // owner on a member's book) that page plus Keep private.
   const kind = bookView(book);
-  const removeBook = <RemoveBook book={book} editionId={edition?.id} onOpen={setRemoving} reload={loadBook} />;
+  const pagesAtWork = edition?.lane === "free" && edition.status === "drawing" && !inLine(edition);
+  const removeBook = <RemoveBook book={book} editionId={edition?.id} pagesAtWork={pagesAtWork} onOpen={setRemoving} reload={loadBook} />;
   const keepPrivate = <KeepPrivate book={book} onChanged={(visibility) => setBook((b) => (b ? { ...b, visibility } : b))} onGone={loadBook} />;
   if (kind !== "maker") {
     // a run that waits or is being drawn may be stopped by its maker and by the site owner

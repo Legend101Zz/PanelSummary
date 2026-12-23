@@ -7,7 +7,7 @@ import { NotSent, NotYou, RemoveBook, RemoveBookDialog, removeError, submitRemov
 
 const unescape = (s: string) => s.replace(/&#x27;/g, "'");
 const button = (book: { can_remove?: boolean }) => unescape(renderToStaticMarkup(createElement(RemoveBook, { book: { id: "b1", ...book } })));
-const dialog = (more: { closing?: boolean } = {}) =>
+const dialog = (more: { closing?: boolean; pagesAtWork?: boolean } = {}) =>
   unescape(renderToStaticMarkup(createElement(RemoveBookDialog, { bookId: "b1", person: { id: "u1", handle: "sample" }, editions: new Set<string>(), refresh: async () => {}, onClose: () => undefined, ...more })));
 
 const FIRST = "It leaves your shelf and the site. You can't undo this.";
@@ -47,6 +47,10 @@ describe("RemoveBookDialog", () => {
     const note = h.match(/<div class="[^"]*_note_[^"]*"[^>]*>[\s\S]*?<\/div><\/div><\/div>/)?.[0] ?? "";
     expect(note).toContain(SECOND);
     expect(note).not.toContain(FIRST);
+  });
+  it("says that the pages at work count, only for a book that is being drawn with free pages", () => {
+    expect(dialog()).not.toContain("still count");
+    expect(dialog({ pagesAtWork: true })).toContain(`<p>${FIRST} The pages that are being drawn right now still count as free pages you used.</p>`);
   });
   it("is one press: no field, Cancel and Remove it, neither off, nothing orange", () => {
     const h = dialog();

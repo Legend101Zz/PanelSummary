@@ -7,6 +7,7 @@ import { EstimateCard } from "./EstimateCard";
 import { ContinueNext } from "./Parts";
 import { BookHero } from "./BookHero";
 import { KeepPrivate } from "./KeepPrivate";
+import { RemoveBook } from "./RemoveBook";
 import { RunPanel } from "./RunPanel";
 import { StatusRegions } from "./StatusRegions";
 import { VisitorBook, type VisitorBookProps } from "./VisitorBook";
@@ -411,5 +412,20 @@ describe("what the run panel knows of a person's free pages", () => {
   });
   it("the site owner has no free pages: the panel is told nothing of them", async () => {
     expect(await panel("owner", { status: "cancelled", go_on: null })).toBeNull();
+  });
+});
+
+describe("Remove this book: the dialog is told when pages are being drawn with free pages", () => {
+  it.each([
+    ["a page is at work", { status: "drawing" }, true],
+    ["the site owner's own", { status: "drawing", lane: "owner" }, false],
+    ["it waits in line", { status: "drawing", queue: { ahead: 1, closed: false } }, false],
+    ["the book is still being read", { status: "understanding", pages: [] }, false],
+    ["it was stopped", { status: "cancelled" }, false],
+  ])("%s", async (_what, over, told) => {
+    Object.assign(server, { book: mine({ can_remove: true }), edition: { ...running, ...over } });
+    const s = stage(BookPage, {}, [[MeContext, { ...me("member"), canMake: true, making: "open", free: FREE }]]);
+    await s.settle();
+    expect(s.props(RemoveBook)!.pagesAtWork).toBe(told);
   });
 });

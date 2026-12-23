@@ -19,6 +19,12 @@ type Sample = ReturnType<typeof useSample>;
 const sample = (mode: SampleMode, href: string | null = null): Sample => ({ live: true, mode, opening: false, error: null, open: () => undefined, hrefFor: () => href }) as unknown as Sample;
 const button = (s: Sample) => unescape(renderToStaticMarkup(createElement(SampleButton, { sample: s })));
 
+it("the limits say what a longer book needs, and name no old version of the site", () => {
+  const html = page(OWNER);
+  expect(html).toContain("If a book is longer, choose the sections to draw.");
+  expect(html).not.toMatch(/version 0\.\d/i);
+});
+
 describe("/welcome: the drop zone belongs to the person who can make manga", () => {
   it("the maker has the working drop zone", () => {
     const html = page(OWNER);

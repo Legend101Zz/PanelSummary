@@ -213,7 +213,7 @@ export function LandingScreen() {
 
       <Section title="The limits">
         <p className={styles.body}>
-          Born-digital PDFs with selectable text, in English, up to {lim.max_pdf_size_mb} MB, {plural(lim.max_pdf_pages, "PDF page")} and {lim.max_source_words.toLocaleString("en-US")} words. A scanned book does not work. Version 0.2 lets you choose sections of a longer book.
+          Born-digital PDFs with selectable text, in English, up to {lim.max_pdf_size_mb} MB, {plural(lim.max_pdf_pages, "PDF page")} and {lim.max_source_words.toLocaleString("en-US")} words. A scanned book does not work. If a book is longer, choose the sections to draw.
         </p>
       </Section>
     </main>

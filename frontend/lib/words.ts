@@ -1058,6 +1058,8 @@ export const REMOVE_BOOK = {
     "It leaves your shelf and the site. You can't undo this.",
     "If you pressed Generate for this book, MiniMax, the AI service that reads it, may have read it and made reading notes. If there are reading notes, we keep them with the PDF, its text, the plans and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
   ],
+  /** After the first sentence, only while pages of the book are being drawn with free pages: their calls are on their way and are paid. */
+  pagesAtWork: "The pages that are being drawn right now still count as free pages you used.",
   cancel: "Cancel",
   confirm: "Remove it",
   busy: "Removing",
