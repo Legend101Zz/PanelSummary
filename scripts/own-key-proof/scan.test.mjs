@@ -22,6 +22,8 @@ const noise = () => Buffer.concat([Buffer.from(randomBytes(SIZE / 2).toString("b
 let files = 0;
 function fileWith(...planted) {
   const data = noise();
+  // Noise can be, by chance, the letter that comes before a planted piece in the key. The search then finds the piece one letter earlier, rightly.
+  for (const { at } of planted) if (at > 0) data[at - 1] = 0;
   for (const { text, at } of planted) Buffer.from(text).copy(data, at);
   const file = path.join(folder, `file-${(files += 1)}`);
   writeFileSync(file, data);
