@@ -70,6 +70,8 @@ const pagePolicy = (nonce) =>
     "frame-ancestors 'none'",
     "form-action 'self'",
   ].join("; ");
+/** What an answer carries: the page's policy and, after a comma, the one that knows hosts only. */
+const bothPolicies = (nonce) => `${pagePolicy(nonce)}, ${pagePolicy(nonce).replace(/script-src [^;]*/, "script-src 'self' 'unsafe-inline'")}; worker-src 'none'`;
 const FILES_POLICY = "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 // ---------------------------------------------------------------------------- the API's answers, from the sample in the repository
@@ -246,10 +248,9 @@ const parts = {
         const nonce = /'nonce-([\w+/]{22}==)'/.exec(policy)?.[1] ?? "";
         const scripts = body.match(/<script\b[^>]*>/g) ?? [];
         const bare = scripts.filter((s) => !s.includes(` nonce="${nonce}"`));
-        // Two headers would come joined by a comma, and the browser would obey both.
-        const good = policy === pagePolicy(nonce) && nonce !== "" && !nonces.has(nonce) && scripts.length > 5 && bare.length === 0 && /no-store/.test(cache) && /^text\/html/.test(type);
+        const good = policy === bothPolicies(nonce) && nonce !== "" && !nonces.has(nonce) && scripts.length > 5 && bare.length === 0 && /no-store/.test(cache) && /^text\/html/.test(type);
         nonces.add(nonce);
-        if (again || !good) check(good, `${path}: one whole policy, a new nonce, and it stands on each of ${scripts.length} scripts; not stored${good ? "" : ` (policy "${policy}", ${bare.length} scripts without it, cache "${cache}")`}`);
+        if (again || !good) check(good, `${path}: both policies and no third, a new nonce, and it stands on each of ${scripts.length} scripts; not stored${good ? "" : ` (policy "${policy}", ${bare.length} scripts without it, cache "${cache}")`}`);
         if (!good) break;
       }
     }
@@ -429,9 +430,8 @@ const parts = {
     };
     const fromScriptSent = ["fetch", "fetch-no-cors", "beacon", "xhr", "socket", "events", "new-image", "audio", "font", "new-frame", "new-sheet.css", "from-a-worker", "new-script.js", "new-script-with-the-nonce.js", "imported.js", "new-prefetch"];
     const fromScriptRan = ["eval", "new Function", "a timer with text"];
-    // Known, and not blocked: 'strict-dynamic' trusts whatever a running script loads, from any host, and it goes for fetching ahead too. The two that
-    // stand in the HTML carry nothing. The others are a way out for a script that already runs: the policy keeps it from getting in, not from talking.
-    const OPEN = new Set(["module.js", "prefetch", "new-script.js", "new-script-with-the-nonce.js", "imported.js", "new-prefetch"]);
+    // What is known to arrive all the same: nothing. (Without the second policy six do: 'strict-dynamic' trusts whatever a running script loads.)
+    const OPEN = new Set([]);
 
     // The page is made of these alone: React would take what it does not know out of a page of ours. The policy is the one that came with the page.
     const put = [...Object.entries(inHtml.ran).map(([name, html]) => html(name)), ...Object.values(inHtml.sent)].join("\n");

@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { unstable_doesMiddlewareMatch as matches } from "next/experimental/testing/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_URL } from "@/lib/api";
-import { policy } from "@/lib/csp";
+import { hostsPolicy, policy } from "@/lib/csp";
 import { config, middleware } from "./middleware";
 import nextConfig from "./next.config";
 
@@ -33,15 +33,17 @@ describe("the policy on every page", () => {
     }
   });
 
-  it.each(["production", "development"])("puts the same policy on the request and on the answer (%s)", (env) => {
+  it.each(["production", "development"])("puts the policy on the request, and on the answer with the one of the hosts beside it (%s)", (env) => {
     vi.stubEnv("NODE_ENV", env);
     for (const path of ["/", "/feed", "/books/x", "/nope"]) {
       const r = ask(path);
       const sent = r.headers.get("content-security-policy");
       const nonce = nonceOf(sent);
-      expect(sent, path).toBe(policy({ nonce, api: API_URL, dev: env === "development" }));
+      const dev = env === "development";
+      const csp = policy({ nonce, api: API_URL, dev });
+      expect(sent, path).toBe(`${csp}, ${hostsPolicy({ api: API_URL, dev })}`);
       expect(r.headers.get("x-middleware-next")).toBe("1");
-      expect(passedOn(r, "content-security-policy")).toBe(sent);
+      expect(passedOn(r, "content-security-policy")).toBe(csp); // Next takes the nonce from it
       expect(passedOn(r, "x-nonce")).toBe(nonce);
     }
   });

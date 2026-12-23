@@ -342,7 +342,7 @@ LOOK_URL=http://localhost:3150 LOOK_API=http://localhost:8150 node scripts/look/
 `LOOK_API` must be exactly the `NEXT_PUBLIC_API_URL` of the build. Run it a second time with a build for `/api`: there the API has the page's own address, as
 on the live site. Run it after every change to the policy, the middleware, `next.config.ts` or the root layout, and after every update of Next.
 
-- `headers`: each address has exactly one policy, a page a new nonce that stands on all its scripts, a file of the site the policy that runs nothing.
+- `headers`: a page has its two policies in one header and a new nonce that stands on all its scripts, a file of the site the one that runs nothing.
 - `pages`, `moves`: every page and the moves between them, light and dark, wide and phone, with no violation; React started; `fetch` is the browser's own
   and no script wraps it; no service worker.
 - `strangers`: what a hole in a page would let in (a script tag, an `onerror`, a frame, a form, ...) is blocked. Each case is shown twice: without the policy

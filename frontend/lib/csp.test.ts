@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { policy } from "@/lib/csp";
+import { hostsPolicy, policy } from "@/lib/csp";
 import { PAIRS } from "@/lib/ownKey/pairs";
 
 const N = "bm9uY2U=";
@@ -68,6 +68,19 @@ describe("the policy in production", () => {
     const text = policy({ nonce: N, api: "https://api.example.test", dev: false });
     expect(text).not.toMatch(/\*|'unsafe-eval'|'unsafe-hashes'|'wasm-unsafe-eval'|http:|ws:|https:(?!\/\/)|wss:(?!\/\/)/);
     expect(read(text)["script-src"]).not.toContain("'unsafe-inline'");
+  });
+});
+
+describe("the second policy, of the hosts", () => {
+  it("is the first one with other scripts, and no worker: nothing in it trusts what a script loads", () => {
+    for (const api of ["/api", "https://api.example.test"]) {
+      const { "script-src": scripts, "worker-src": workers, ...rest } = read(hostsPolicy({ api, dev: false }));
+      const { "script-src": _nonce, ...first } = read(policy({ nonce: N, api, dev: false }));
+      expect(scripts).toEqual(["'self'", "'unsafe-inline'"]);
+      expect(workers).toEqual(["'none'"]);
+      expect(rest).toEqual(first);
+    }
+    expect(read(hostsPolicy({ api: "/api", dev: true }))["script-src"]).toEqual(["'self'", "'unsafe-inline'", "'unsafe-eval'"]);
   });
 });
 

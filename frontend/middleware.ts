@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { API_URL } from "@/lib/api";
-import { policy } from "@/lib/csp";
+import { hostsPolicy, policy } from "@/lib/csp";
 
 const CSP = "content-security-policy";
 
@@ -12,18 +12,19 @@ export function middleware(request: NextRequest) {
   const production = process.env.NODE_ENV === "production";
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   const csp = policy({ nonce, api: API_URL, dev: !production });
+  const both = `${csp}, ${hostsPolicy({ api: API_URL, dev: !production })}`; // a comma stands between two policies
   // /dev/components is the component gallery. It is for development only: a production build answers 404 (#94).
   // The page calls notFound() too, but a streamed page has sent its status (200) before notFound() runs, so the status is set here.
   // A plain answer, not a rewrite: started with `-H 127.0.0.1` behind an https proxy, Next takes any rewrite address for another
   // server and answers 500.
   if (production && /^\/dev(\/|$)/.test(request.nextUrl.pathname)) {
-    return new NextResponse("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", [CSP]: csp } });
+    return new NextResponse("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", [CSP]: both } });
   }
   const headers = new Headers(request.headers);
   headers.set("x-nonce", nonce);
   headers.set(CSP, csp);
   const response = NextResponse.next({ request: { headers } });
-  response.headers.set(CSP, csp);
+  response.headers.set(CSP, both);
   return response;
 }
 
