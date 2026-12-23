@@ -124,7 +124,8 @@ describe("the two rows of a shelf", () => {
     expect(words(html())).not.toContain("The shelf could not be loaded.");
     expect(count(html(), />Try again</g)).toBe(1);
     Object.assign(server, { saved: [JUST], asked: [] });
-    (s.all(SavedRow)[0].props.onRetry as () => void)();
+    // the button in the row itself
+    (stage(SavedRow, s.all(SavedRow)[0].props as never).all(Button)[0].props.onClick as () => void)();
     await s.settle();
     expect(server.asked).toEqual(["saved"]);
     expect(html()).toContain('data-stop="justso"');
@@ -183,6 +184,25 @@ describe("the two rows of a shelf", () => {
     expect(html).toContain(">Public manga</h1>");
     expect(html).not.toContain("Saved from the feed");
     expect(server.asked).toEqual(["public"]);
+  });
+
+  it("a later question that fails leaves the saved volumes where they are, and says nothing", async () => {
+    Object.assign(server, { books: [DONE], saved: [JUST] });
+    const { s, html } = await open(me());
+    server.saved = new ApiError("no", 500);
+    (s.all(SavedRow)[0].props.onRetry as () => void)();
+    await s.settle();
+    expect(server.asked.filter((x) => x === "saved")).toHaveLength(2);
+    expect(html()).toContain('data-stop="justso"');
+    expect(words(html())).not.toContain("could not be loaded");
+  });
+
+  it("while nobody knows who this is, because the server does not answer, there is no row that says it is theirs", async () => {
+    server.books = new ApiError("no", 0);
+    const html = (await open(me({ status: "offline", user: null, canMake: false }))).html();
+    expect(html).toContain('data-stand=""');
+    expect(html).not.toContain("shelf-saved");
+    expect(server.asked).not.toContain("saved");
   });
 
   it("another person on this browser never sees the saves of the one before", async () => {

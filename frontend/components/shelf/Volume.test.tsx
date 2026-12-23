@@ -337,15 +337,15 @@ describe("the empty shelf's height above the stand: no width between two ranges"
   };
 
   it.each([
-    [821, 248, "388px"],
-    [832, 248, "388px"],
-    [832.5, 248, "388px"],
-    [833, 220, "362px"],
-    [893.5, 220, "362px"],
-    [894, 196, "362px"],
-    [1280, 196, "362px"],
-    [1280.5, 196, "362px"],
-    [1281, 205, "362px"],
+    [821, 246, "388px"],
+    [832, 246, "388px"],
+    [832.5, 246, "388px"],
+    [833, 218, "362px"],
+    [893.5, 218, "362px"],
+    [894, 194, "362px"],
+    [1280, 194, "362px"],
+    [1280.5, 194, "362px"],
+    [1281, 203, "362px"],
   ])("at %s px", (width, px, row) => {
     expect(at("--first-chrome", width)).toBe(`${px}px`);
     expect(at("--first-tall", width)).toBe(row);

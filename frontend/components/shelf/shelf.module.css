@@ -181,17 +181,17 @@
    its width and the next one takes over, with no max-width, so no window width (a fractional one under browser zoom included) falls
    between two. Its second row has nothing on it and is lower than a row of volumes (B2ShelfEmpty), so both and the words fit one window. */
 @media (min-width: 821px) {
-  .main, .emptyMain { --first-chrome: 248px; --first-tall: 388px; --first-saved: 150px; }
+  .main, .emptyMain { --first-chrome: 246px; --first-tall: 388px; --first-saved: 150px; }
   .emptyMain { --stand-chrome: calc(var(--first-chrome) + var(--key-notice, 0px)); --row-tall: var(--first-tall); --saved-h: var(--first-saved); }
 }
 @media (min-width: 833px) {
-  .main, .emptyMain { --first-chrome: 220px; --first-tall: 362px; }
+  .main, .emptyMain { --first-chrome: 218px; --first-tall: 362px; }
 }
 @media (min-width: 894px) {
-  .main, .emptyMain { --first-chrome: 196px; }
+  .main, .emptyMain { --first-chrome: 194px; }
 }
 @media (min-width: 1281px) {
-  .main, .emptyMain { --first-chrome: 205px; }
+  .main, .emptyMain { --first-chrome: 203px; }
 }
 @media (min-width: 1281px) and (max-width: 1363px) {
   .main { --public-chrome: 258px; }
