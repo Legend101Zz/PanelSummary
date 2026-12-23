@@ -11,7 +11,8 @@ import { FeedScreen } from "./FeedScreen";
 import type { SaveButtonProps } from "./SaveButton";
 import { sendSave } from "./sendSave";
 
-// What the feed gives to Save and to the menu on each card, that it keeps what Save says, and the card it opens on after a book.
+// What the feed gives to Save and to the menu on each card, that it keeps what Save says, the card it opens on after a book, and where it stands when it
+// is opened anew.
 const server = vi.hoisted(() => ({ items: [] as unknown[], search: "", later: null as Promise<unknown> | null, asks: 0, saving: null as Promise<unknown> | null }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(server.search) }));
@@ -142,6 +143,18 @@ describe("the mark of a sign-in that began with Save", () => {
     await s.settle();
     s.site.later();
     expect(s.site.location.search).toBe("?book=a&page=1");
+  });
+});
+
+describe("the feed opened anew", () => {
+  it("from a later card stands at its top at once: the answer can be there before the browser has drawn the empty list", async () => {
+    const s = await open("?book=a");
+    s.list.scrollTop = 1600;
+    server.search = "";
+    s.site.go("/feed");
+    s.draw();
+    await s.settle();
+    expect([s.list.scrollTop, s.cards()[0].current, server.asks]).toEqual([0, true, 2]);
   });
 });
 

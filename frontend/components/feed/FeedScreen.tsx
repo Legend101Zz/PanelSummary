@@ -62,6 +62,8 @@ export function FeedScreen() {
       setGone(new Set());
       savesAnew();
       setCurrent(0);
+      // at once: when the answer is there before the browser draws again, it never sees the empty list, and keeps the place of the card before
+      list.current!.scrollTop = 0;
       open(book);
     },
     [open, savesAnew],

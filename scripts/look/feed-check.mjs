@@ -24,7 +24,7 @@
 //   still    nothing moves when a page comes, when the next manga come, and when we learn who this is (layout shift 0)
 //   states   gone (404), not loaded, the next ones not loaded, five answers with nothing in them, empty, the end: the words and the way on
 //   place    the address follows the card and the page; Read, then Back, comes to the same card and page; "Previous manga" on a card that
-//            was opened by its address goes to the top of the feed
+//            was opened by its address goes to the top of the feed; the tab Feed on a later card goes there too, however soon the answer comes
 //   reach    Tab never enters a card that is not on the screen; focus is never lost when the card changes; the keys rest while a dialog is open
 //   save     Save beside Read, "SAVED!" and the words of a save that did not work: at every size, light and dark, inside the card and off the page,
 //            and nothing moves; a guest saves the second card on page 3, signs in, and is back there with it saved, once; nothing is saved after
@@ -919,6 +919,29 @@ await part("place", async () => {
     await sleep(600);
     check(again.slot === 1 && (await place(away.page)) === `/feed?book=${HAPPY}&page=1`, `place: back from Google the address follows the list again (slot ${again.slot}, ${await place(away.page)})`);
     await away.end("place, back from Google");
+  }
+  // the tab Feed on a later card, with an answer that is there before the browser draws again (the list is never seen empty then)
+  for (const size of [PHONE, DESKTOP]) {
+    const s = await open(size, { items: fifty.slice(0, 8) });
+    const { page } = s;
+    await drawn(page);
+    await page.evaluate(async (feed) => {
+      const answer = await (await fetch(feed)).text();
+      const real = window.fetch;
+      window.fetch = (url, how) => (url === feed ? Promise.resolve(new Response(answer)) : real(url, how));
+    }, `${API}/feed`);
+    const blank = [];
+    for (let n = 1; n <= 5; n++) {
+      for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown").then(() => sleep(40));
+      await stands(page, 3);
+      await page.locator('nav a[href="/feed"]').locator("visible=true").first().click();
+      const now = await until(page, (x) => x.slot === 0 && x.off < 1 && x.live && x.art, 2000);
+      if (now.title !== "Manga number 0" || !now.art) blank.push(`${n}: slot ${now.slot}, ${now.title ?? "nothing is on the screen"}`);
+      await page.evaluate(() => (document.querySelector("main [data-slot]").parentElement.scrollTop = 0));
+      await stands(page, 0);
+    }
+    check(!blank.length, `place, ${size.join("x")}: the tab Feed on a later card leads to the first manga, also when the answer comes at once (${blank.join("; ") || "5 of 5"})`);
+    await s.end(`place, the tab Feed, ${size.join("x")}`);
   }
 });
 
