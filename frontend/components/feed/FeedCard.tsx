@@ -82,7 +82,13 @@ export function FeedCard({ item, current, page, onPage, save, menu, next, onNext
               ) : (
                 <div className={styles.artFailed} role="alert">
                   <p>{FEED.pageFailed}</p>
-                  <Button iconStart={<RetryIcon size={20} />} onClick={retry}>
+                  <Button
+                    iconStart={<RetryIcon size={20} />}
+                    onClick={(e) => {
+                      e.currentTarget.closest<HTMLElement>("[data-focus]")?.focus({ preventScroll: true }); // this button goes away
+                      retry();
+                    }}
+                  >
                     {FEED.retry}
                   </Button>
                 </div>
@@ -96,9 +102,11 @@ export function FeedCard({ item, current, page, onPage, save, menu, next, onNext
             <PageTicks count={count} at={at} />
             <p className={styles.whereLine}>
               <b aria-live="polite">{where}</b>
-              <span aria-hidden="true" className={styles.swipe}>
-                · <SwipeIcon size={14} /> swipe to turn
-              </span>
+              {count > 1 ? (
+                <span aria-hidden="true" className={styles.swipe}>
+                  · <SwipeIcon size={14} /> swipe to turn
+                </span>
+              ) : null}
             </p>
           </div>
           <IconButton label="Next page" icon={<ChevronRightIcon size={22} strokeWidth={2.4} />} aria-disabled={!can(1) || undefined} onClick={() => turn(1)} />

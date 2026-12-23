@@ -32,8 +32,9 @@
   --col: max(var(--w), 260px);
 }
 .list::-webkit-scrollbar { display: none; }
-.slot { height: 100%; scroll-snap-align: start; scroll-snap-stop: always; }
-.fill { height: 100%; }
+.slot { height: var(--slot, 100%); scroll-snap-align: start; scroll-snap-stop: always; }
+/* what is not a manga scrolls inside its slot when the window is too low for it */
+.fill { height: 100%; overflow: hidden auto; }
 
 /* ---- the card */
 .card {
@@ -130,7 +131,7 @@
 .skRow { display: none; }
 
 /* ---- a sentence and a way on; the end */
-.note, .end { position: relative; isolation: isolate; box-sizing: border-box; height: 100%; padding: 40px 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; text-align: center; overflow: clip; }
+.note, .end { position: relative; isolation: isolate; box-sizing: border-box; min-height: 100%; padding: 40px 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; text-align: center; overflow: clip; }
 .noteTitle, .endTitle { margin: 0; max-width: 620px; font-family: var(--app-font-display); font-weight: 400; line-height: 1.1; text-wrap: balance; }
 .noteTitle { font-size: 34px; }
 .endTitle { font-size: 48px; }
@@ -240,7 +241,7 @@
   .endTitle { font-size: 32px; }
   .endLine { font-size: 18px; line-height: 1.45; }
   .endMore { display: none; }
-  .finBox { flex: 0 1 250px; min-height: 80px; align-self: stretch; box-sizing: border-box; isolation: isolate; overflow: hidden; container-type: size; display: flex; align-items: center; justify-content: center; border: var(--app-border) solid var(--app-line); background: var(--app-card); box-shadow: 6px 6px 0 var(--app-shadow); }
+  .finBox { flex: none; height: clamp(80px, 100cqh - 390px, 250px); align-self: stretch; box-sizing: border-box; isolation: isolate; overflow: hidden; container-type: size; display: flex; align-items: center; justify-content: center; border: var(--app-border) solid var(--app-line); background: var(--app-card); box-shadow: 6px 6px 0 var(--app-shadow); }
   .finBurst { width: 640px !important; height: 640px !important; }
   .fin { font-size: min(104px, 44cqh) !important; }
   .end .ground { display: none; }
@@ -249,6 +250,18 @@
   .today { margin-top: 0; }
   .todayPages { gap: 12px; }
   .today .todayPages > * { width: 56px; }
+}
+
+/* Low and wide, a phone that was turned: the words beside the page again, or the page would be a stamp. */
+@media (min-width: 560px) and (max-width: 1000px) and (max-height: 479px) {
+  .list { --rows: 64px; --col: max(var(--w) + 8px, 250px); }
+  .card { flex-direction: row; align-items: center; justify-content: center; gap: calc(2 * var(--gap) + 56px); }
+  .switcherBox { left: calc(50% + (var(--col) - var(--beside)) / 2 + var(--gap)); }
+  .side { flex: 0 1 var(--side); min-width: 0; }
+  .names { flex-wrap: wrap; height: auto; }
+  .title, .title[data-long] { flex-basis: 100%; }
+  .swipe { display: none; }
+  .ticks[data-many] { gap: 0; }
 }
 :global(html[data-view="member"]) .signInRoom { display: none; }
 :global(html[data-view="maker"]) .signInRoom { display: none; }

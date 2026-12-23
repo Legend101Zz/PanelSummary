@@ -3,13 +3,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type FeedItem } from "@/lib/api";
 import { emptyPage, stage } from "@/lib/testing/stage";
+import { SvgPage } from "@/components/SvgPage";
 import { Button, IconButton } from "@/components/ui";
 import { FeedCard, type FeedCardProps } from "./FeedCard";
 import { PageTicks } from "./PageTicks";
 
-const server = vi.hoisted(() => ({ asked: [] as string[], answer: (async () => ({ svg: "<svg/>" })) as () => Promise<unknown> }));
+const server = vi.hoisted(() => ({ asked: [] as string[], cached: null as { svg: string } | null, answer: (async () => ({ svg: "<svg/>" })) as () => Promise<unknown> }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
-vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), loadPage: (edition: string, page: number) => (server.asked.push(`${edition}:${page}`), server.answer()) }));
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), loadPage: (edition: string, page: number) => (server.asked.push(`${edition}:${page}`), server.answer()), loadedPage: () => server.cached }));
 
 const ITEM: FeedItem = { book_id: "b1", edition_id: "e1", title: "Four Tales", author: "Hans Christian Andersen", owner_handle: "sample", pages: Array.from({ length: 18 }, (_, i) => i + 1), drawing: false, mine: false, saved: false };
 const NEXT: FeedItem = { ...ITEM, book_id: "b2", edition_id: "e2", title: "The Happy Prince and Other Tales", owner_handle: "writer" };
@@ -60,6 +61,11 @@ describe("FeedCard", () => {
     expect(text(card({ next: null }))).not.toContain("Up next");
   });
 
+  it("speaks of a swipe only when there is a page to turn to", () => {
+    expect(text(html)).toContain("swipe to turn");
+    expect(text(card({ item: { ...ITEM, pages: [1] }, page: 1 }))).not.toContain("swipe to turn");
+  });
+
   it("is out of reach when it is not the current card", () => {
     expect(html).not.toMatch(/ inert(?:=|>| )/);
     expect(card({ current: false })).toMatch(/^<article[^>]* inert=""/);
@@ -74,7 +80,7 @@ describe("FeedCard", () => {
 
 describe("FeedCard, used", () => {
   beforeEach(() => {
-    Object.assign(server, { asked: [], answer: async () => ({ svg: "<svg/>" }) });
+    Object.assign(server, { asked: [], cached: null, answer: async () => ({ svg: "<svg/>" }) });
     const page = emptyPage();
     vi.stubGlobal("window", page.window);
     vi.stubGlobal("document", page.document);
@@ -109,6 +115,32 @@ describe("FeedCard, used", () => {
   it("a link to the reader is not fetched before it is pressed: the server would learn what is on the screen", async () => {
     const read = (await used()).all(Button).find((b) => b.props.href);
     expect(read?.props.prefetch).toBe(false);
+  });
+
+  it("keeps the drawing it got, also when the cache of the tab has thrown it out since", async () => {
+    // loadPage answers here, and the cache holds nothing: what loadedPage finds after 64 pages of another manga
+    expect((await used({ current: false })).all(SvgPage).map((e) => e.props.svg)).toEqual(["<svg/>"]);
+  });
+
+  it("shows a page that did not load as soon as the cache of the tab has it", async () => {
+    server.answer = async () => Promise.reject(new ApiError("no answer", 0));
+    const s = await used();
+    expect(s.all(SvgPage)).toHaveLength(0);
+    server.cached = { svg: "<svg/>" };
+    s.draw();
+    expect(s.all(SvgPage)).toHaveLength(1);
+  });
+
+  it("Try again on a page that did not load keeps the focus on the page: the button goes away", async () => {
+    server.answer = async () => Promise.reject(new ApiError("no answer", 0));
+    const s = await used();
+    const again = s.all(Button).find((b) => b.props.children === "Try again")!;
+    server.answer = async () => ({ svg: "<svg/>" });
+    const focus = vi.fn();
+    (again.props.onClick as (e: object) => void)({ currentTarget: { closest: (what: string) => (what === "[data-focus]" ? { focus } : null) } });
+    await s.settle();
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(s.all(SvgPage)).toHaveLength(1);
   });
 
   it("tells when the manga is not there, and not when a page only failed to load", async () => {
