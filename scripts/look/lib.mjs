@@ -57,6 +57,21 @@ export function seedTargetProblem(env) {
   return `look: LOOK_API is ${api}, but SEED_MONGODB_URL names port ${port}, the database of the stack at ${owner.api}: a seed would overwrite that stack's data. Set both for the same stack and run again. Nothing was seeded.`;
 }
 
+// ---------------------------------------------------------------------------- what run-set runs
+/** Names that stand for every check of one script (run-set --only). */
+export const CHECK_GROUPS = { book: "book-check.mjs" };
+
+/**
+ * The checks `--only` asks for, in the order of the list: `only` is the names given (null: every check that is not optional). A name is a
+ * check's own, or a group's (CHECK_GROUPS). Returns { chosen, unknown }: unknown is the first name that is neither, and then nothing is chosen.
+ */
+export function selectChecks(checks, only) {
+  if (only === null) return { chosen: checks.filter((c) => !c.optional), unknown: null };
+  const unknown = only.find((n) => !(n in CHECK_GROUPS) && !checks.some((c) => c.name === n));
+  if (unknown !== undefined) return { chosen: [], unknown };
+  return { chosen: checks.filter((c) => only.includes(c.name) || only.some((n) => CHECK_GROUPS[n] === c.args[0])), unknown: null };
+}
+
 // ---------------------------------------------------------------------------- running things side by side
 /**
  * Runs `fn(item, index)` over `items` with at most `limit` running at once. `onResult(value, index)` is called for each result in the order of

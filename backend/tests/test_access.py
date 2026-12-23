@@ -33,7 +33,7 @@ def test_the_rules_for_each_role(monkeypatch, tmp_path):
         assert require_user(member) is member and require_maker(owner) is owner and require_site_owner(owner) is owner
         assert _status(require_user, None) == (401, "Sign in first.")
         assert _status(require_maker, None) == (401, "Sign in first.")
-        assert _status(require_maker, member) == (403, "Making your own manga opens soon.")
+        assert _status(require_maker, member) == (403, "Making manga is only open to the site owner right now.")
         assert _status(require_site_owner, None) == (401, "Sign in first.")
         assert _status(require_site_owner, member)[0] == 404
 
@@ -151,7 +151,7 @@ def test_a_stored_owner_whose_address_no_longer_matches_is_not_the_site_owner(mo
 
         stored_owner = await make_user("owner")  # stored as an owner, but OWNER_EMAIL is another address
         assert not is_site_owner(stored_owner) and not can_make(stored_owner)
-        assert _status(require_maker, stored_owner) == (403, "Making your own manga opens soon.")
+        assert _status(require_maker, stored_owner) == (403, "Making manga is only open to the site owner right now.")
         assert user_view(stored_owner, utcnow())["role"] == "member"
 
     run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="someone-else@example.test")
@@ -183,6 +183,160 @@ def test_the_site_owner_is_the_stored_owner_with_the_matching_address(monkeypatc
         assert is_site_owner(owner)
 
     run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL=" OWNER@example.test ")
+
+
+# --- who may make manga: one setting (MAKING) and one rule ---
+
+
+@needs_mongo
+@pytest.mark.parametrize("making, member_may", [(None, False), ("owner", False), ("open", True)])
+def test_the_setting_decides_who_may_make_manga(monkeypatch, tmp_path, making, member_may):
+    async def scenario():
+        from app.access import can_make, lane_for, require_maker
+        from app.settings import get_settings
+
+        people = await _people()
+        assert get_settings().making == (making or "owner")
+        assert can_make(people["site_owner"]) and not can_make(None)
+        assert can_make(people["writer"]) is member_may
+        assert _status(require_maker, None) == (401, "Sign in first.")
+        if member_may:
+            assert require_maker(people["writer"]) is people["writer"]
+        else:
+            assert _status(require_maker, people["writer"]) == (403, "Making manga is only open to the site owner right now.")
+        assert [lane_for(people[who]) for who in ("site_owner", "writer")] == ["owner", "free"]
+
+    monkeypatch.delenv("MAKING", raising=False)
+    env = {} if making is None else {"MAKING": making}
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test", **env)
+
+
+@needs_mongo
+@pytest.mark.parametrize("making", ["owner", "open"])
+def test_only_the_person_who_made_a_manga_can_draw_it(monkeypatch, tmp_path, making):
+    async def scenario():
+        from app.access import can_start_run, require_runner
+
+        people = await _people()
+        writers, sites = _book(people["writer"]), _book(people["site_owner"])
+        ownerless = _book(None)
+        not_yours = (403, "Only the person who made this manga can draw it.")
+        closed = (403, "Making manga is only open to the site owner right now.")
+        for book in (writers, sites, ownerless):
+            assert _status(require_runner, book, None) == (401, "Sign in first.")
+        assert require_runner(sites, people["site_owner"]) is people["site_owner"]
+        assert require_runner(ownerless, people["site_owner"]) is people["site_owner"]
+        assert _status(require_runner, writers, people["site_owner"]) == not_yours
+        assert not can_start_run(writers, people["site_owner"])
+        if making == "open":
+            assert require_runner(writers, people["writer"]) is people["writer"]
+            assert can_start_run(writers, people["writer"])
+            for book in (sites, ownerless):
+                assert _status(require_runner, book, people["writer"]) == not_yours
+        else:  # who may make at all comes first, whoever the book is
+            for book in (writers, sites, ownerless):
+                assert _status(require_runner, book, people["writer"]) == closed
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test", MAKING=making)
+
+
+# --- a run of a member is never in the owner's lane ---
+
+
+@needs_mongo
+def test_a_members_run_is_never_in_the_owner_lane(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import Edition, EditionPage, GenerationJob
+        from app.main import app
+
+        writer = await make_user("member", **_WRITER)
+        book = _book(writer)
+        await book.insert()
+        async with api_client(app, token=await sign_in(writer)) as api:
+            made = await api.post(f"/books/{book.id}/editions")
+            assert made.status_code == 200, made.text
+            edition = await Edition.get(made.json()["edition"]["id"])
+            first = await GenerationJob.get(made.json()["job"]["id"])
+            assert (edition.lane, edition.started_by) == ("free", str(writer.id))
+            assert (first.lane, first.started_by) == ("free", str(writer.id))
+            await EditionPage(edition_id=str(edition.id), page_number=1, section_id="s1", status="accepted").insert()
+            for step, url, status in (
+                ("resume", f"/editions/{edition.id}/resume", "failed"),
+                ("approve", f"/editions/{edition.id}/approve-plan", "awaiting_plan_review"),
+                ("redraw", f"/editions/{edition.id}/pages/1/redraw", "complete"),
+            ):
+                # an edition that was in the owner's lane (a book that changed hands) does not keep it
+                await Edition.get_motor_collection().update_one({"_id": edition.id}, {"$set": {"status": status, "lane": "owner"}})
+                answer = await api.post(url)
+                assert answer.status_code == 200, (step, answer.text)
+                job = await GenerationJob.get(answer.json()["job"]["id"])
+                assert (job.lane, job.started_by) == ("free", str(writer.id)), step
+                assert (await Edition.get(edition.id)).lane == "free", step
+        assert await GenerationJob.find(GenerationJob.lane != "free").count() == 0
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test", MAKING="open")
+
+
+@needs_mongo
+def test_the_runner_leaves_a_free_job_alone(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import GenerationJob, utcnow
+        from app.jobs.runner import claim_job
+
+        def job(lane, **fields):
+            return GenerationJob(kind="generate", book_id="0" * 24, lane=lane, **fields)
+
+        now = utcnow()
+        waiting = job("free", created_at=now - timedelta(minutes=5))
+        left_running = job("free", status="running", lease_expires_at=now - timedelta(minutes=1), created_at=now - timedelta(minutes=4))
+        await waiting.insert()
+        await left_running.insert()
+        assert await claim_job() is None
+        # the owner's lane, and a job from before lanes existed, are taken, though the free ones are older
+        owners, old = job("owner", created_at=now - timedelta(minutes=2)), job(None, created_at=now - timedelta(minutes=1))
+        await owners.insert()
+        await old.insert()
+        assert [(await claim_job()).id for _ in range(2)] == [owners.id, old.id]
+        assert await claim_job() is None
+        assert [(await GenerationJob.get(j.id)).status for j in (waiting, left_running)] == ["queued", "running"]
+        assert (await GenerationJob.get(waiting.id)).attempts == 0
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access")
+
+
+@needs_mongo
+@pytest.mark.parametrize("making", ["owner", "open"])
+def test_worker_egress_is_for_the_site_owner(monkeypatch, tmp_path, making):
+    from app import worker_client
+
+    calls = []
+
+    async def egress():
+        calls.append(1)
+        return {"requests": 0}
+
+    monkeypatch.setattr(worker_client, "egress", egress)
+
+    async def scenario():
+        from app.documents import Edition
+        from app.main import app
+
+        people = await _people()
+        book = _book(people["writer"])
+        await book.insert()
+        edition = Edition(book_id=str(book.id), status="complete")
+        await edition.insert()
+        url = f"/editions/{edition.id}/receipts"
+        async with api_client(app, token=await sign_in(people["writer"])) as api:
+            answer = await api.get(url)
+        assert answer.status_code == 200 and set(answer.json()) == {"edition_id", "totals", "calls"}
+        assert calls == []
+        async with api_client(app, token=await sign_in(people["site_owner"])) as api:
+            answer = await api.get(url)
+        assert answer.status_code == 200 and answer.json()["worker_egress"] == {"requests": 0}
+        assert calls == [1]
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_access", OWNER_EMAIL="owner@example.test", MAKING=making)
 
 
 # --- who may read, edit, run and see the source of a book ---
@@ -233,7 +387,7 @@ def test_rules(monkeypatch, tmp_path):
             "guest": {"public": (True, False, False), "private": (False, False, False), "no_owner": (False, False, False)},
             "other": {"public": (True, False, False), "private": (False, False, False), "no_owner": (False, False, False)},
             "writer": {"public": (True, True, False), "private": (True, True, False), "no_owner": (False, False, False)},
-            "site_owner": {"public": (True, True, True), "private": (True, True, True), "no_owner": (True, True, True)},
+            "site_owner": {"public": (True, True, False), "private": (True, True, False), "no_owner": (True, True, True)},
         }
         for who, per_book in expected.items():
             for kind, (read, edit, run) in per_book.items():
@@ -459,7 +613,7 @@ def test_book_view_for_each_viewer(monkeypatch, tmp_path):
         assert view(public, "guest") == dict(owner_handle="writer", visibility="public", mine=False, can_edit=False, can_make=False, can_see_source=False, is_sample=False)
         assert view(public, "other") == dict(owner_handle="writer", visibility="public", mine=False, can_edit=False, can_make=False, can_see_source=False, is_sample=False)
         assert view(public, "writer") == dict(owner_handle="writer", visibility="public", mine=True, can_edit=True, can_make=False, can_see_source=True, is_sample=False)
-        assert view(public, "site_owner") == dict(owner_handle="writer", visibility="public", mine=False, can_edit=True, can_make=True, can_see_source=True, is_sample=False)
+        assert view(public, "site_owner") == dict(owner_handle="writer", visibility="public", mine=False, can_edit=True, can_make=False, can_see_source=True, is_sample=False)
         assert view(private, "writer")["visibility"] == "private" and view(private, "guest")["visibility"] == "private"
         assert view(no_owner, "guest") == dict(owner_handle=None, visibility="private", mine=False, can_edit=False, can_make=False, can_see_source=False, is_sample=False)
         assert view(no_owner, "site_owner") == dict(owner_handle=None, visibility="private", mine=True, can_edit=True, can_make=True, can_see_source=True, is_sample=False)

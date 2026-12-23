@@ -9,11 +9,25 @@ export function confirmsDelete(typed: string, handle: string): boolean {
 
 /** The marker every account dialog carries (Modal): the dialogs have no stack, so a second one is never opened over the first. */
 export const MODAL_SELECTOR = "[data-account-modal]";
-export const anotherModalOpen = (doc: Pick<Document, "querySelector">): boolean => doc.querySelector(MODAL_SELECTOR) !== null;
+/** A dialog that is leaving has handed the page back already: it is not in the way of another. */
+export const anotherModalOpen = (doc: Pick<Document, "querySelector">): boolean => doc.querySelector(`${MODAL_SELECTOR}:not([data-closing])`) !== null;
 
-/** What to say when the server did not delete: its own sentence for a refusal it explains (409 the owner account, 422 the handle), one plain sentence for anything else. */
+/**
+ * Whether a request that takes something away may have done it although it did not answer "done": no answer (status 0), 500 or more, 401
+ * (the session went, perhaps after a first press that worked) and an error that is no ApiError (only a 2xx answer with an unreadable body
+ * throws one). Anything else is a refusal: nothing changed.
+ */
+export const mayHaveWorked = (e: unknown): boolean => !(e instanceof ApiError) || e.status === 0 || e.status === 401 || e.status >= 500;
+
+/**
+ * What to say when the deletion did not come back as done. "Did not work" only where nothing can have been deleted: the server refused (below
+ * 500, not 401), with its own sentence where it explains itself (409 the owner account, 422 the handle). Anything else may follow a deletion,
+ * so it says we cannot tell (mayHaveWorked); a 401 says how to find out, which needs another sign-in.
+ */
 export function deleteError(e: unknown): string {
-  if (e instanceof ApiError && (e.status === 409 || e.status === 422) && !/^The server answered \d+$/.test(e.message)) return e.message;
+  if (e instanceof ApiError && e.status === 401) return ACCOUNT.deleteSignedOut;
+  if (!(e instanceof ApiError) || mayHaveWorked(e)) return ACCOUNT.deleteUnclear;
+  if ((e.status === 409 || e.status === 422) && !/^The server answered \d+$/.test(e.message)) return e.message;
   return ACCOUNT.deleteFailed;
 }
 

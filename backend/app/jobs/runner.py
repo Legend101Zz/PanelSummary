@@ -13,6 +13,7 @@ import asyncio
 import logging
 import os
 import socket
+import traceback
 from datetime import timedelta, timezone
 
 from bson import ObjectId
@@ -75,10 +76,14 @@ class JobContext:
 
 
 async def claim_job() -> GenerationJob | None:
+    """The oldest job this runner may work on: queued, or left running by a runner that died. Only the owner's
+    lane, and jobs from before lanes (no lane: the site owner's, or the reading of a PDF, which calls no model).
+    A member's run stays queued."""
     settings = get_settings()
     now = utcnow()
     raw = await GenerationJob.get_motor_collection().find_one_and_update(
         {
+            "lane": {"$in": [None, "owner"]},  # None also matches a row without the field
             "$or": [
                 {"status": "queued"},
                 {"status": "running", "lease_expires_at": {"$lt": now}},
@@ -121,9 +126,15 @@ async def _heartbeat(ctx: JobContext, stop: asyncio.Event) -> None:
             ctx.cancelled.set()
 
 
+async def still_mine(job_id) -> bool:
+    """Whether the lease of the job is still this runner's. One that lost it writes no end of the job or the book."""
+    return bool(await GenerationJob.get_motor_collection().count_documents({"_id": job_id, "lease_owner": RUNNER_ID}, limit=1))
+
+
 async def finish(job_id, status: str, message: str, error: str | None = None) -> None:
+    """Write the end of a job this runner holds. A job another runner has taken since is left as it is."""
     await GenerationJob.get_motor_collection().update_one(
-        {"_id": job_id},
+        {"_id": job_id, "lease_owner": RUNNER_ID},
         {
             "$set": {
                 "status": status,
@@ -165,7 +176,7 @@ async def add_active_time(job: GenerationJob) -> None:
 
 async def execute(job: GenerationJob) -> None:
     from app.jobs.generate import mark_cancelled, mark_failed, run_generate_job
-    from app.jobs.parse import run_parse_job
+    from app.jobs.parse import NOT_NOW, end_reading, run_parse_job
 
     ctx = JobContext(job)
     stop = asyncio.Event()
@@ -192,16 +203,23 @@ async def execute(job: GenerationJob) -> None:
         if job.kind == "generate":
             await mark_failed(job, str(refused), refused.detail | {"code": refused.code})
     except Exception as error:  # noqa: BLE001 — a job failure must be recorded, not lost
-        logger.exception("job %s failed", job.id)
         detail = f"{error.__class__.__name__}: {error}"[:2000]
-        outcome = ("failed", "Failed", detail)
         if job.kind == "generate":
+            logger.exception("job %s failed", job.id)
+            outcome = ("failed", "Failed", detail)
             await mark_failed(job, detail)
+        else:  # the text of an error of the reading can hold the title or the file: the log gets its kind and place
+            where = "".join(traceback.format_tb(error.__traceback__))
+            logger.error("job %s failed: %s\n%s", job.id, type(error).__name__, where)
+            outcome = ("failed", NOT_NOW, detail)
     finally:
         stop.set()
         await beat
     await add_active_time(job)
     await sweep_leftovers(job)  # a write that was already on its way may have outlived the book
+    # however it ended. Before ``finish``: a runner that dies in between takes the job up again
+    if job.kind == "parse" and await still_mine(job.id):
+        await end_reading(job.book_id, str(job.id), job.id)
     await finish(job.id, *outcome)
 
 

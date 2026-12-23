@@ -342,7 +342,7 @@ for (const theme of ["light", "dark"]) {
       check(stripRings.length === CHAPTERS.length && stripRings.every((f) => f.ring.fits && f.ring.css === "3px solid offset 3px"), `${tag}: the focus ring of each contents link (first and last too) is 3 px solid, offset 3 px, and lies inside the ${phone ? "wrapped " : ""}strip (${stripRings.map((f) => f.ring.gaps).join("; ")})`);
     }
     const hidden = walked.filter((f) => f.covered || !f.inView || (f.tabTop !== null && f.bottom > f.tabTop));
-    check(walked.length === 17 && hidden.length === 0, `${tag}: Tab reached ${walked.length} controls in main (6 contents links, 2 radio groups, 2 switches, the name and handle fields, Save handle, 2 off buttons, Sign out, the GitHub link) and none was covered by the sticky part or the tab bar${hidden.length ? " (" + hidden.map((f) => f.text + " " + f.at).join("; ") + ")" : ""}`);
+    check(walked.length === 18 && hidden.length === 0, `${tag}: Tab reached ${walked.length} controls in main (6 contents links, 2 radio groups, 2 switches, the name and handle fields, Save handle, 2 off buttons, Sign out, the GitHub link, the Privacy link) and none was covered by the sticky part or the tab bar${hidden.length ? " (" + hidden.map((f) => f.text + " " + f.at).join("; ") + ")" : ""}`);
     await page.screenshot({ path: `${OUT}${w}x${h}-${theme}-end.png` });
 
     check(errors.length === 0, `${tag}: no console errors${errorBlock(errors)}`);

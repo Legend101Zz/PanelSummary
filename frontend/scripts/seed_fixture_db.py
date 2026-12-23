@@ -18,11 +18,11 @@ A book may carry `pdf_extra` (a short text added after the end of its PDF, so th
 public. A database seeded before accounts has the old unique index on `pdf_hash` alone: `insert` drops it (the server
 makes the (owner, hash) index when it starts).
 
-Besides the books, `insert` writes two signed-in people (Sample Owner, Sample Reader) with a session each, and
-the two cookie tokens go to `.dev/fixture-sessions.json` at the repository root (mode 600, git-ignored), for
+Besides the books, `insert` writes three signed-in people (Sample Owner, Sample Reader and Sample Writer, who owns no
+book) with a session each, and the three cookie tokens go to `.dev/fixture-sessions.json` at the repository root (mode 600, git-ignored), for
 the look scripts (scripts/look/session.mjs). The people and sessions are built from the backend's own code
-(`app.sessions`, `app.dev_session`), so the server can load them. A reseed keeps the two people and their two sessions (same ids, same tokens: the tokens in
-the file are reused when it holds both, else fresh ones are made and the file is written), so a browser that is signed in
+(`app.sessions`, `app.dev_session`), so the server can load them. A reseed keeps the three people and their sessions (same ids, same tokens: the tokens in
+the file are reused when it holds all three, else fresh ones are made and the file is written), so a browser that is signed in
 stays signed in across a reseed; every other user and session is removed first (a stranger holding a sample email or handle
 would stop the upsert), and the sample ids are never among what is removed, so a kept sample session is never missing.
 """
@@ -48,6 +48,7 @@ SESSIONS_FILE = REPO / ".dev" / "fixture-sessions.json"
 # writes for local http (never the __Host- name that a secure server uses).
 FIXTURE_COOKIE = "ps_session"
 SAMPLE_OWNER_ID = "5a3b00000000000000000001"  # Sample Owner: `people_and_sessions` gives them this id
+PEOPLE = ("owner", "member", "writer")  # the sample people of app.dev_session, in the order of their ids
 COLLECTIONS = [
     "library_books",
     "book_sources",
@@ -56,7 +57,7 @@ COLLECTIONS = [
     "edition_pages",
     "generation_jobs",
 ]
-# `users` and `sessions` are not wiped: the two sample people and their sessions are upserted, strangers are removed (see `insert`).
+# `users` and `sessions` are not wiped: the three sample people and their sessions are upserted, strangers are removed (see `insert`).
 
 
 def parse(pdf: str) -> None:
@@ -98,26 +99,26 @@ def _dates(value, now: datetime):
 
 
 def reusable_tokens(path: Path) -> dict[str, str] | None:
-    """The tokens in the file when it holds both people (and the cookie name of this stack), else None."""
+    """The tokens in the file when it holds all three people (and the cookie name of this stack), else None."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or data.get("cookie") != FIXTURE_COOKIE:
         return None
-    found = {role: data.get(role) for role in ("owner", "member")}
-    if not all(isinstance(v, str) and len(v) >= 20 for v in found.values()) or found["owner"] == found["member"]:
+    found = {who: data.get(who) for who in PEOPLE}
+    if not all(isinstance(v, str) and len(v) >= 20 for v in found.values()) or len(set(found.values())) != len(PEOPLE):
         return None
     return found
 
 
 def people_and_sessions(now: datetime, tokens: dict[str, str] | None = None):
-    """The two sample people and one session each, as raw database rows, plus the cookie tokens.
+    """The three sample people and one session each, as raw database rows, plus the cookie tokens.
 
     The people carry every field a `User` document needs (a raw write skips validation, and a row the server
     cannot load would break that person later): the same set as `make_dev_session` in backend/app/dev_session.py,
     with the same names, emails and handles. A session row is what `create_session` writes: its id is the
-    SHA-256 hex of the token (`token_id`), and the token itself is never stored. `tokens` (keyed "owner" / "member")
+    SHA-256 hex of the token (`token_id`), and the token itself is never stored. `tokens` (keyed "owner" / "member" / "writer")
     are used as given; without them fresh ones are made. Returns (users, sessions, tokens)."""
     from bson import ObjectId
 
@@ -127,8 +128,8 @@ def people_and_sessions(now: datetime, tokens: dict[str, str] | None = None):
 
     given = tokens
     users, sessions, tokens = [], [], {}
-    for index, role in enumerate(("owner", "member"), start=1):
-        sample = SAMPLE_PEOPLE[role]
+    for index, who in enumerate(PEOPLE, start=1):
+        sample = SAMPLE_PEOPLE[who]
         user_id = ObjectId(f"5a3b00000000000000000{index:03d}")  # stable, so a reseed keeps the same people
         users.append(
             {
@@ -139,15 +140,17 @@ def people_and_sessions(now: datetime, tokens: dict[str, str] | None = None):
                 "picture_url": None,
                 "handle": sample["handle"],
                 "handle_changed_at": None,
-                "role": role,
+                "role": "owner" if who == "owner" else "member",
                 "default_visibility": "public",
                 "welcomed": True,
                 "free_pages_used": 0,
+                "upload_day": None,
+                "uploads_that_day": 0,
                 "created_at": now,
             }
         )
-        token = given[role] if given else new_token()
-        tokens[role] = token
+        token = given[who] if given else new_token()
+        tokens[who] = token
         sessions.append(
             {
                 "_id": token_id(token),
@@ -251,9 +254,9 @@ def insert(payload: dict) -> None:
         for doc in payload.get(collection, []):
             put(collection, doc)
 
-    # The two sample people and their sessions. Every other person and session goes FIRST: a stranger that holds a sample email or
+    # The three sample people and their sessions. Every other person and session goes FIRST: a stranger that holds a sample email or
     # handle would make the upsert fail (the unique indexes). The delete never matches the sample ids, so a sample session that is
-    # kept (the tokens in the file are reused when it holds both) is never missing, not even for a moment.
+    # kept (the tokens in the file are reused when it holds all three) is never missing, not even for a moment.
     kept = reusable_tokens(SESSIONS_FILE) if name == FIXTURE_DB else None  # a private launch_t5* database has no token file
     users, sessions, tokens = people_and_sessions(now, kept)
     db["users"].delete_many({"_id": {"$nin": [row["_id"] for row in users]}})

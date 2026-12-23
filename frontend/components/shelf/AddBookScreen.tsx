@@ -9,7 +9,7 @@ import { ArrowLeftIcon, BookIcon, Button, ChapterLabel, FileIcon, PagesIcon, Per
 import { ADD_BOOK_LEDE, LOADING, SIGN_IN, VISITOR, WHAT_HAPPENS_NEXT, shelfButton, whatWorks, type LimitValues, type WorksIcon } from "@/lib/words";
 import { MakeSoon } from "./MakeSoon";
 import { OfflineGate } from "./OfflineGate";
-import { UploadPanel } from "./UploadPanel";
+import { UploadPanel, lostUpload } from "./UploadPanel";
 import { useServerStatus } from "./useServerStatus";
 import { useUploadFlow, type UploadFlow } from "./useUploadFlow";
 import { makeView } from "./views";
@@ -115,7 +115,7 @@ export function AddBookView({ flow, limits, offline, onRetry }: { flow: UploadFl
   const busy = kind === "uploading" || kind === "reading" || (flow.phase.kind === "done" && !flow.phase.already);
   return (
     <main id="main" className={styles.main} data-state={kind} data-busy={busy ? "" : undefined}>
-      {offline ? <OfflineGate onRetry={onRetry} /> : null}
+      {offline ? <OfflineGate onRetry={onRetry} more={lostUpload(flow.phase)} /> : null}
       <ChapterLabel number="01" size={20} as="p" className={styles.chapter}>
         New volume
       </ChapterLabel>

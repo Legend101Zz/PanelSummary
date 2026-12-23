@@ -57,10 +57,11 @@
  * Every run wipes its six collections first and uses stable ids, so a state replaces the
  * previous one and URLs survive a reseed. Nothing here calls a model.
  *
- * Every run (also "empty") also writes two signed-in people, "Sample Owner" (role owner, handle sample_owner) and
- * "Sample Reader" (role member, handle sample), a session for each, and the two cookie tokens to
- * .dev/fixture-sessions.json at the repository root: {"cookie": "ps_session", "owner": "<token>", "member": "<token>"}
- * (mode 600, git-ignored; the same tokens on every reseed while the file holds both people; the tokens are never printed). scripts/look/session.mjs reads it.
+ * Every run (also "empty") also writes three signed-in people, "Sample Owner" (role owner, handle sample_owner),
+ * "Sample Reader" (role member, handle sample) and "Sample Writer" (role member, handle writer; owns no book), a session
+ * for each, and the three cookie tokens to .dev/fixture-sessions.json at the repository root:
+ * {"cookie": "ps_session", "owner": "<token>", "member": "<token>", "writer": "<token>"}
+ * (mode 600, git-ignored; the same tokens on every reseed while the file holds all three people; the tokens are never printed). scripts/look/session.mjs reads it.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -685,7 +686,7 @@ function main() {
   // A scan: a PDF with no text layer. The parse job fails, the book keeps its file name as its title
   // (what the upload route does) and has no source and no edition. The PDF is a blank page made by the helper.
   const scanBookId = oid("book:jataka-tales-scan");
-  const scanError = "This PDF has no text we can select.";
+  const scanError = "The PDF has no extractable text."; // the parser's own words (backend/app/sources/pdf_source.py)
   const scanBook = {
     pdf_blank: true,
     doc: {

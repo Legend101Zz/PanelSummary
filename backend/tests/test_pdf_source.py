@@ -10,7 +10,7 @@ from pathlib import Path
 import fitz
 import pytest
 
-from app.sources.pdf_source import PARSER_NAME, NoTextError, _clean, parse_pdf
+from app.sources.pdf_source import PARSER_NAME, LockedPdfError, NoTextError, _clean, parse_pdf
 
 BODY = 11
 HEADING = 20
@@ -143,3 +143,153 @@ def test_page_words_sum_to_the_word_count(parsed):
     assert sum(words) == parsed.word_count
     assert words[0] == 0  # the title page has no body text
     assert all(w > 0 for w in words[1:])
+
+
+@pytest.mark.parametrize("passwords, locked", [({"user_pw": "a", "owner_pw": "b"}, True), ({"owner_pw": "b"}, False)], ids=["to open", "to change"])
+def test_a_pdf_that_needs_a_password_says_so(tmp_path, passwords, locked):
+    """A password that only guards printing or changing does not stop the reading."""
+    path = tmp_path / "book.pdf"
+    with fitz.open(_book(tmp_path / "plain.pdf")) as doc:
+        doc.save(path, encryption=fitz.PDF_ENCRYPT_AES_256, **passwords)
+    if not locked:
+        assert parse_pdf(path).units
+        return
+    with pytest.raises(LockedPdfError) as error:
+        parse_pdf(path)
+    assert str(error.value) == "This PDF is locked with a password. Upload one without a password."
+
+
+# --- what a PDF says about itself has a limit ---
+
+
+def _saying(path: Path, title: str, author: str, sections: list[str] = ()) -> Path:
+    """The book of these tests with this in its data, and with these sections in its outline, from page 2 on."""
+    with fitz.open(_book(path.with_suffix(".plain"))) as doc:
+        doc.set_metadata({"title": title, "author": author})
+        if sections:
+            doc.set_toc([[1, name, 2 + number] for number, name in enumerate(sections)])
+        doc.save(path)
+    return path
+
+
+def test_a_long_title_author_and_section_are_cut_at_the_end_of_a_word(tmp_path):
+    parsed = parse_pdf(_saying(tmp_path / "book.pdf", "river " * 100_000, "ocean " * 100_000, ["forest " * 1000, "Short"]))
+    assert parsed.title == ("river " * 50).strip()  # 299 letters
+    assert parsed.author == ("ocean " * 50).strip()
+    assert [s.title for s in parsed.sections] == [("forest " * 28).strip(), "Short"]  # 195 letters: 202 are too many
+
+
+def test_one_long_word_is_cut_where_the_limit_is(tmp_path):
+    parsed = parse_pdf(_saying(tmp_path / "book.pdf", "a" * 5000, "b" * 5000, ["c" * 5000]))
+    assert (parsed.title, parsed.author, parsed.sections[0].title) == ("a" * 300, "b" * 300, "c" * 200)
+
+
+def test_what_is_just_short_enough_stays_whole(tmp_path):
+    title, section = "It ends in " + "a" * 289, "It ends in " + "b" * 189
+    parsed = parse_pdf(_saying(tmp_path / "book.pdf", title, title, [section]))
+    assert (parsed.title, parsed.author, parsed.sections[0].title) == (title, title, section)
+    parsed = parse_pdf(_saying(tmp_path / "book.pdf", title + "a", title + " a", [section + "b"]))
+    assert (parsed.title, parsed.author, parsed.sections[0].title) == ("It ends in", title, "It ends in")
+
+
+def test_a_title_and_an_author_on_the_first_page_are_cut_too(tmp_path):
+    with fitz.open() as doc:
+        page = doc.new_page(width=9000)
+        page.insert_text((LEFT, 100), "a" * 1000, fontsize=BODY)
+        page.insert_text((LEFT, 300), "b" * 1000, fontsize=BODY)
+        _write_page(doc, [], [_paragraph("alpha"), _paragraph("bravo")])
+        doc.save(tmp_path / "book.pdf")
+    parsed = parse_pdf(tmp_path / "book.pdf")
+    assert (parsed.title, parsed.author) == ("a" * 300, "b" * 300)
+
+
+@pytest.mark.parametrize("names", ["in the outline", "on the page"])
+def test_a_book_has_at_most_a_thousand_sections_and_loses_no_text(tmp_path, names):
+    """The names of the sections after that are text of the last one."""
+    count = 1003
+    with fitz.open() as doc:
+        for number in range(1, count + 1):
+            page = doc.new_page()
+            if names == "on the page":
+                page.insert_text((LEFT, 72), f"Name {number}", fontsize=HEADING)
+            page.insert_text((LEFT, 200), f"Text {number}", fontsize=BODY)
+            if number == 1:  # a first section that is very short would be front matter
+                page.insert_textbox(fitz.Rect(LEFT, 202, RIGHT, 700), "river " * 130, fontsize=BODY)
+        if names == "in the outline":
+            doc.set_toc([[1, f"Name {number}", number] for number in range(1, count + 1)])
+        doc.save(tmp_path / "book.pdf")
+    parsed = parse_pdf(tmp_path / "book.pdf")
+    assert [s.title for s in parsed.sections] == [f"Name {number}" for number in range(1, 1001)]
+    last = parsed.sections[-1]
+    assert (last.page_start, last.page_end, last.unit_ids) == (1000, 1003, ["s1000u1"])
+    text = parsed.units[-1].text
+    assert [word for word in text.split() if word != "river"] == (
+        "Text 1000 Name 1001 Text 1001 Name 1002 Text 1002 Name 1003 Text 1003".split()
+    )
+
+
+# --- half of a character: an emoji takes two places in some PDFs, and what cut it in two left one that nobody can store ---
+
+HALVES = pytest.mark.parametrize(
+    "utf_16, told", [("0041D83D", "A???"), ("0041DE00", "A???"), ("0041D83DDE00", "A\U0001f600")], ids=["first", "second", "both"]
+)
+
+
+@HALVES
+def test_half_a_character_in_the_title_the_author_or_the_outline_is_replaced(tmp_path, utf_16, told):
+    """PyMuPDF gives its three bytes one by one. A whole emoji stays."""
+    import bson
+
+    from helpers import pdf_that_says
+
+    for where in ("Title", "Author", "toc"):
+        (tmp_path / "book.pdf").write_bytes(pdf_that_says(where, utf_16))
+        parsed = parse_pdf(tmp_path / "book.pdf")
+        assert {"Title": parsed.title, "Author": parsed.author, "toc": parsed.sections[0].title}[where] == told
+        bson.encode(parsed.to_dict())
+
+
+def test_the_names_of_sections_that_become_text_have_no_half_characters(tmp_path):
+    """After the last section that is made, the names in the outline are text of that one."""
+    import bson
+
+    from app.sources import pdf_source
+    from helpers import pdf_that_says
+
+    (tmp_path / "book.pdf").write_bytes(pdf_that_says("toc", "0041D83D", sections=3))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pdf_source, "MAX_SECTIONS", 1)
+        patch.setattr(pdf_source, "UNIT_MIN_WORDS", 0)
+        patch.setattr(pdf_source, "_apply_toc", lambda items, toc: items + [("heading", title, page) for _, title, page in toc])
+        parsed = pdf_source.parse_pdf(tmp_path / "book.pdf")
+    assert parsed.units[-1].text.endswith("line 15\n\nA??? A??? A???")
+    bson.encode(parsed.to_dict())
+
+
+def test_the_text_of_a_page_has_no_half_characters():
+    """PyMuPDF puts U+FFFD there today. The database must not depend on it."""
+    from app.sources.pdf_source import _page_lines
+
+    class Page:
+        def get_text(self, _kind):
+            spans = [{"text": "the \ud83d", "size": 11.0}, {"text": " mill \U0001f600", "size": 11.0}]
+            return {"blocks": [{"type": 0, "lines": [{"spans": spans}]}]}
+
+    assert _page_lines(Page())[0] == ("the ? mill \U0001f600", 11.0, True)
+
+
+def test_a_pdf_with_more_than_3000_pages_is_not_read(tmp_path):
+    from app.sources.pdf_source import TooManyPagesError
+
+    with fitz.open() as doc:
+        for _ in range(3000):
+            doc.new_page()
+        doc.save(tmp_path / "enough.pdf")
+        pages = int(doc.xref_get_key(doc.pdf_catalog(), "Pages")[1].split()[0])
+        doc.xref_set_key(pages, "Count", "100001")
+        doc.save(tmp_path / "claims more.pdf")
+    with pytest.raises(NoTextError):  # it was read
+        parse_pdf(tmp_path / "enough.pdf")
+    with pytest.raises(TooManyPagesError) as error:
+        parse_pdf(tmp_path / "claims more.pdf")
+    assert str(error.value) == "This PDF has too many pages. We can read up to 3,000."

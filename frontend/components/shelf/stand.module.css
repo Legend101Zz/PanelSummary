@@ -48,15 +48,16 @@
 /* The shelves on a tall wall: the FIRST row stands where a shelf of one row is in the middle, and further rows grow below it. So the
    part above the shelves must not depend on what is on them (the loading view does not know how many rows are coming). It is worked
    out from the window: --drop is half of what a one-row shelf leaves free. --stand-chrome is what the page holds above and below the
-   stand (set by the page, shelf.module.css). The part above is --drop and --lean tall and the shelves are pulled up by --lean: with
+   stand (set by the page, shelf.module.css); a stand on a page that sets none (the dev gallery's) gets no --drop. --row-tall is the
+   height of a row that is taller than --row-h (the first-run page's words). The part above is --drop and --lean tall and the shelves are pulled up by --lean: with
    no free wall they start at the very top, and with it the space above is --lean shorter than below. CSS alone: right at first paint. */
 .hang { position: relative; flex: none; height: calc(var(--drop, 0px) + var(--lean)); margin: 0 calc(-1 * var(--pad-x)); pointer-events: none; }
 @media (min-width: 821px) {
   .stand {
     /* a one-row shelf: the plate's row (18 px and the 38 px label), the row and its plank */
-    --one-row: calc(56px + var(--row-h) + var(--plank));
+    --one-row: calc(56px + var(--row-tall, var(--row-h)) + var(--plank));
     /* the 6 px are the stand's two borders */
-    --drop: max(0px, (100dvh - var(--stand-chrome, 46px) - 6px - var(--pad-b) - var(--lean) - var(--one-row)) / 2);
+    --drop: max(0px, (100dvh - var(--stand-chrome) - 6px - var(--pad-b) - var(--lean) - var(--one-row)) / 2);
   }
 }
 /* The lamp's cord from the inner top edge down to the lamp. It is drawn in the lamp's own box (same place, width, shift and

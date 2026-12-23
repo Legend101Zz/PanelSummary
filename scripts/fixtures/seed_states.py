@@ -113,6 +113,8 @@ def write_sample_owner(db, now: datetime) -> None:
             "default_visibility": "public",
             "welcomed": True,
             "free_pages_used": 0,
+            "upload_day": None,
+            "uploads_that_day": 0,
             "created_at": now,
         },
         upsert=True,

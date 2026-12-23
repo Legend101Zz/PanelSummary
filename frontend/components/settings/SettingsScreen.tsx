@@ -140,7 +140,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
   // the Drawing chapter is the maker's: nobody is offered it while we do not know who this is
   const canMake = me.status === "ready" && me.canMake;
   const chapters = shownChapters(features, BUILT, { user, canMake });
-  // the server's own facts are the owner role's; for anyone else the Drawing chapter is the plan-review choice alone
+  // the server's own facts, costs included, are the owner role's; for anyone else the Drawing chapter is the plan-review choice alone
   const serverFacts = showsServerFacts({ user, canMake });
 
   const panels: Record<string, ReactNode> = {
@@ -271,14 +271,14 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
             {PRIVACY_LINK}
           </Link>
         </div>
-        <Sub title={aboutHeading(canMake)}>
+        <Sub title={aboutHeading(serverFacts)}>
           <p className={styles.note}>{SETTINGS_LEAVES}</p>
         </Sub>
         <Sub title="Limits">{status ? <p>{limitsSettingsLine({ ...status.limits })}</p> : <p>A book can be up to 60 MB, 75 PDF pages and 17,500 words.</p>}</Sub>
         <Sub title="Where the data is">
           <p>{SETTINGS_DATA}</p>
         </Sub>
-        {canMake ? (
+        {serverFacts ? (
           <Sub title="Cost">
             <p>{SETTINGS_COST}</p>
           </Sub>
@@ -298,7 +298,12 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
     <main id="main" className={styles.main}>
       {status === null ? (
         <div className={styles.offline}>
-          <OfflineGate onRetry={refresh} />
+          <OfflineGate
+            onRetry={() => {
+              void refresh();
+              if (me.status === "offline") void me.refresh();
+            }}
+          />
         </div>
       ) : null}
       <div className={styles.top}>

@@ -12,6 +12,8 @@ Collections (new names, so an older database's v1 documents never collide):
 - users              — people who signed in with Google (handle, role, settings)
 - sessions           — one sign-in on one browser; the id is the SHA-256 of the cookie token
 - auth_flows         — one sign-in in progress (state, PKCE verifier, nonce); expires after 10 minutes
+- kept_books         — a processed book of a deleted account: no owner, shown to nobody
+- free_pages_records — free pages a deleted account had used, under a one-way code of its Google id
 """
 
 from __future__ import annotations
@@ -45,12 +47,16 @@ EditionStatus = Literal[
     "failed",
     "cancelled",
 ]
+# An edition in one of these has a job at work on it, or waiting to be.
+ACTIVE_EDITION_STATUSES = ("queued", "understanding", "planning", "drawing")
 PageStatus = Literal["pending", "drawing", "accepted", "failed"]
 JobStatus = Literal["queued", "running", "succeeded", "completed_with_failures", "failed", "cancelled"]
 
 
 class LibraryBook(Document):
     title: str
+    # The title is made from the uploaded file's name, which may name a person: see ``access.shown_title``.
+    title_from_file: bool = False
     author: str = ""
     original_filename: str = ""
     pdf_hash: str
@@ -58,6 +64,9 @@ class LibraryBook(Document):
     status: BookStatus = "uploaded"
     error: Optional[str] = None
     page_count: int = 0
+    # The pages of a PDF that was not read, or could not be, counted once for its page pictures. Not ``page_count``:
+    # that one is shown.
+    counted_pages: Optional[int] = None
     word_count: int = 0
     section_count: int = 0
     parser: str = ""
@@ -271,6 +280,8 @@ class User(Document):
     default_visibility: Literal["public", "private"] = "public"
     welcomed: bool = False
     free_pages_used: int = 0
+    upload_day: Optional[str] = None  # the UTC day (YYYY-MM-DD) that uploads_that_day counts
+    uploads_that_day: int = 0
     created_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
@@ -312,6 +323,32 @@ class AuthFlow(Document):
         indexes = [pymongo.IndexModel([("created_at", 1)], expireAfterSeconds=600)]
 
 
+class KeptBook(Document):
+    """A processed book whose person deleted their account. ``id`` is the id the book had, so its source, editions
+    and understandings still hang on it. It holds nothing that names a person: no title, file name or owner."""
+
+    pdf_hash: str
+    pdf_path: str
+    page_count: int
+    word_count: int
+    parser: str
+    kept_at: datetime
+
+    class Settings:
+        name = "kept_books"
+        indexes = [pymongo.IndexModel([("pdf_hash", 1)])]
+
+
+class FreePagesRecord(Document):
+    """What outlives a deleted account so that free pages do not come back. Nothing else, and no date."""
+
+    id: str  # type: ignore[assignment]  # accounts.google_id_code of the Google id
+    pages_used: int
+
+    class Settings:
+        name = "free_pages_records"
+
+
 DOCUMENTS = [
     LibraryBook,
     BookSource,
@@ -324,4 +361,6 @@ DOCUMENTS = [
     User,
     Session,
     AuthFlow,
+    KeptBook,
+    FreePagesRecord,
 ]

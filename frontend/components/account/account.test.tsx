@@ -24,7 +24,7 @@ const reader: MeUser = {
   welcomed: true,
   handle_can_change_on: null,
 };
-const base: MeState = { status: "ready", user: null, signup: "open", google: true, canMake: false, canDelete: false, refresh: async () => {} };
+const base: MeState = { status: "ready", user: null, signup: "open", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {} };
 const rail = (me: Partial<MeState>, features: Features = FEATURES) =>
   renderToStaticMarkup(createElement(MeContext.Provider, { value: { ...base, ...me } }, createElement(SideRail, { features })));
 
@@ -84,8 +84,13 @@ describe("the sign-in dialog", () => {
     expect(out).toContain("Sign in to keep your shelf");
     expect(out).toContain("Sign in to keep your own shelf of manga.");
     expect(out).toContain("Continue with Google");
-    expect(out).toContain("We use your Google name, photo and email. We never post to your Google account.");
+    expect(out).toContain("We keep your Google name, email address, photo address and account id. We never post to your Google account.");
     expect(out).toContain("HI!");
+  });
+
+  it("links the Privacy page after the small print", () => {
+    expect(out).toMatch(/<a [^>]*href="\/privacy"[^>]*>(?:(?!<\/a>).)*Privacy/);
+    expect(out.indexOf('href="/privacy"')).toBeGreaterThan(out.indexOf("We never post to your Google account."));
   });
 
   it("has a Google link, not a script, that goes to the API with the page to come back to", () => {

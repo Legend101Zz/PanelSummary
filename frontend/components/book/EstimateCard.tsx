@@ -2,7 +2,7 @@
 
 import { Fragment, useRef, type ReactNode } from "react";
 import type { BookDetail, EditionScope, Preflight } from "@/lib/api";
-import { ESTIMATE_HOLD_BASIS, ESTIMATE_HOLD_LINES, ESTIMATE_PICK, ESTIMATE_TAB, ESTIMATE_TAB_CHOICE, WHOLE_BLOCKED_SOFT, estimateRows, preflightLines } from "@/lib/words";
+import { ESTIMATE_HOLD_BASIS, ESTIMATE_HOLD_LINES, ESTIMATE_PICK, ESTIMATE_TAB, ESTIMATE_TAB_CHOICE, WHOLE_BLOCKED_SOFT, estimateRows, preflightLines, failedReason, isNoTextReason } from "@/lib/words";
 import { Button, EstimatePanel, Notice, ProblemIcon, Skeleton, TextLink, UploadIcon, formatCount } from "@/components/ui";
 import { drawsLine } from "./bookLogic";
 import { START_NOTE_ID, type StartNote } from "./startCheck";
@@ -189,11 +189,12 @@ export function EstimateCard({
 
 /** 2g, the PDF could not be read: what happened, what to do, and the way to another PDF. Nothing was drawn. */
 export function UnreadableCard({ book }: { book: BookDetail }) {
+  const reason = failedReason(book.error);
   return (
     <>
       <RunNote role="alert" icon={<ProblemIcon />} title="We couldn’t read this PDF.">
-        <p>{book.error ?? "The PDF has no text we can select."}</p>
-        <p>Add a copy where you can select the text, or run this one through a text recognition (OCR) tool first.</p>
+        <p>{reason}</p>
+        {isNoTextReason(reason) ? <p>Add a copy where you can select the text, or run this one through a text recognition (OCR) tool first.</p> : null}
       </RunNote>
       <div className={styles.actions}>
         <Button variant="primary" size="lg" href="/upload" iconStart={<UploadIcon size={22} />}>

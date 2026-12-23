@@ -1,6 +1,6 @@
 "use client";
 
-import { useMe, type MeData } from "@/lib/me";
+import { isSiteOwner, useMe, type MeData } from "@/lib/me";
 
 /** The two addresses a person who runs the site on their own computer opens it from. */
 const LOCAL_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1"]);
@@ -12,7 +12,7 @@ const LOCAL_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1"]);
  * Pure: the page address is passed in.
  */
 export function showOperatorHints(me: Pick<MeData, "status" | "user">, hostname: string | null | undefined): boolean {
-  if (me.user?.role === "owner") return true;
+  if (isSiteOwner(me)) return true;
   return me.status === "offline" && !!hostname && LOCAL_HOSTS.has(hostname);
 }
 

@@ -858,7 +858,7 @@ def test_me_for_a_guest(monkeypatch, tmp_path):
             for prefix in _PREFIXES:
                 response = await api.get(f"{prefix}/me")
                 assert response.status_code == 200
-                assert response.json() == {"user": None, "signup": "owner", "google": False, "can_make": False, "can_delete": False}
+                assert response.json() == {"user": None, "signup": "owner", "google": False, "making": "owner", "can_make": False, "can_delete": False}
                 assert response.headers["cache-control"] == "no-store"
                 assert "set-cookie" not in response.headers
 
@@ -930,10 +930,25 @@ def test_me_for_a_member(monkeypatch, tmp_path):
         assert body["can_make"] is False and body["user"]["role"] == "member"
         assert body["can_delete"] is True
         assert body["user"]["handle"] == "sample" and body["user"]["welcomed"] is False
-        assert body["signup"] == "open"
+        assert body["signup"] == "open" and body["making"] == "owner"
         assert response.headers["cache-control"] == "no-store"
 
     _run(monkeypatch, tmp_path, scenario, SIGNUP_MODE="open")
+
+
+@needs_mongo
+def test_me_says_when_making_is_open(monkeypatch, tmp_path):
+    async def scenario():
+        from app.main import app
+
+        async with api_client(app) as api:
+            guest = (await api.get("/auth/me")).json()
+        assert guest["making"] == "open" and guest["can_make"] is False
+        async with api_client(app, token=await sign_in(await make_user("member"))) as api:
+            member = (await api.get("/auth/me")).json()
+        assert member["making"] == "open" and member["can_make"] is True
+
+    _run(monkeypatch, tmp_path, scenario, MAKING="open")
 
 
 @needs_mongo
@@ -1296,5 +1311,30 @@ def test_a_failed_sign_in_carries_exactly_one_signin_piece(monkeypatch, tmp_path
                 response = await finish(api, flow, params={"error": "access_denied", "code": None})
                 assert_answer(response, expected)
                 assert response.headers["location"].count("signin=") == 1
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_sign_in_to_an_account_deleted_at_the_same_moment_fails(monkeypatch, tmp_path):
+    async def scenario():
+        from app.api import auth
+        from app.documents import Session, User
+        from app.main import app
+
+        real = auth.create_session
+
+        async def create_then_the_account_goes(*args):
+            token = await real(*args)
+            await User.find_all().delete()
+            return token
+
+        monkeypatch.setattr(auth, "create_session", create_then_the_account_goes)
+        fake = FakeGoogle(monkeypatch)
+        async with api_client(app) as api:
+            answer = (await sign_in_with(api, fake))[1]
+        assert_answer(answer, "/?signin=failed")
+        assert "ps_session" not in cookies_of(answer)
+        assert await Session.find_all().count() == 0
 
     _run(monkeypatch, tmp_path, scenario)

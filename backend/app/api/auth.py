@@ -116,7 +116,11 @@ async def _finish(outcome: _Outcome, state: Optional[str], code: Optional[str], 
     if result.outcome == "closed":
         outcome.word = "closed"
     elif result.outcome == "ok" and result.user is not None:
-        outcome.session_token = await create_session(str(result.user.id), utcnow())
+        token = await create_session(str(result.user.id), utcnow())
+        if await User.get(result.user.id) is None:  # the account was deleted while this sign-in ran
+            await end_session(token)
+            return
+        outcome.session_token = token
         outcome.word = "ok"
         log.info("sign-in ok user=%s", result.user.id)
 
@@ -162,6 +166,7 @@ async def me(request: Request, response: Response) -> dict:
         "user": accounts.user_view(user, utcnow()) if user is not None else None,
         "signup": settings.signup_mode,
         "google": settings.google_configured,
+        "making": settings.making,
         "can_make": access.can_make(user),
         # the delete route refuses a row whose STORED role is owner, whatever the owner address says now,
         # and a row that owns the installed sample
@@ -236,10 +241,11 @@ class DeleteBody(BaseModel):
 
 @router.post("/delete")
 async def delete_me(body: DeleteBody, request: Request, response: Response) -> dict:
-    """Delete the signed-in person's account: their books with everything that hangs on them, their sessions and the
-    person. The person types their handle to confirm. The owner account is not deleted here: the stored role is
-    what is checked, so a row that was ever the owner's is never lost by mistake. A row that owns the installed
-    sample is refused too: after the owner address changes, the old row is a member that still holds the sample."""
+    """Delete the signed-in person's account (``deletion.delete_account``): the person, their sessions and all that
+    names them. Processed books are kept with no owner; the others are deleted. The person types their handle to
+    confirm. The owner account is not deleted here: the stored role is what is checked, so a row that was ever the
+    owner's is never lost by mistake. A row that owns the installed sample is refused too: after the owner address
+    changes, the old row is a member that still holds the sample."""
     user = access.require_user(await access.current_user(request))
     if user.role == "owner":
         raise HTTPException(status_code=409, detail="The owner account can't be deleted here.")

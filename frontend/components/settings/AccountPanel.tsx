@@ -3,20 +3,39 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FormEvent, ReactNode } from "react";
-import { signInUrl, signOut, updateMe } from "@/lib/api";
-import type { MeState } from "@/lib/me";
-import { ACCOUNT, SIGN_IN, handleChangeAgain } from "@/lib/words";
-import { BinIcon, Button, SignOutIcon, cx } from "@/components/ui";
+import { signInUrl, signOut } from "@/lib/api";
+import { isSiteOwner, type MeState } from "@/lib/me";
+import { usePoll } from "@/lib/hooks";
+import { useOperatorHints } from "@/lib/operator";
+import { ACCOUNT, SIGN_IN, handleChangeAgain, offlineSentence } from "@/lib/words";
+import { BinIcon, Button, RetryIcon, SignOutIcon, cx } from "@/components/ui";
 import { DeleteAccountDialog } from "@/components/account/DeleteAccountDialog";
 import { anotherModalOpen } from "@/components/account/deleteAccount";
 import { GoogleButton } from "@/components/account/GoogleButton";
 import { cleanHandle, formatHandleDate, handleFieldFollows, handleProblem } from "@/components/account/handle";
-import { isUnauthorized, saveError } from "@/components/account/saveError";
+import { isUnauthorized, saveError, saveMe } from "@/components/account/saveError";
 import { afterSave } from "./saveRace";
 import { nextForSignIn } from "@/components/account/signin";
+import { usePresence } from "@/components/account/presence";
 import type { MeUser } from "@/lib/api";
 import { Saved } from "./Saved";
 import styles from "./settings.module.css";
+
+/** Nobody can say who is signed in (the server did not answer): the offline line and Try again. It also asks again by itself, as the other pages do. */
+function UnknownAccount({ refresh }: { refresh: () => Promise<void> }) {
+  const sentence = offlineSentence(useOperatorHints());
+  usePoll(refresh, 4000, true);
+  return (
+    <>
+      <p role="status">{sentence}</p>
+      <div className={styles.off}>
+        <Button variant="secondary" size="sm" iconStart={<RetryIcon size={20} />} onClick={() => void refresh()}>
+          Try again
+        </Button>
+      </div>
+    </>
+  );
+}
 
 /** A guest: the Google button where sign-in is set up and open to this person. Nothing at all while we do not know who this is. */
 function GuestAccount({ me }: { me: MeState }) {
@@ -122,7 +141,7 @@ function DisplayName({ user, refresh }: { user: MeUser; refresh: () => Promise<v
         setError(null);
         let fresh: MeUser;
         try {
-          fresh = await updateMe({ name });
+          fresh = await saveMe({ name });
         } catch (err) {
           if (isUnauthorized(err)) void refresh(); // nobody is signed in any more: the chapter turns into the guest view
           setError(saveError(err));
@@ -199,7 +218,7 @@ function HandleField({ user, refresh }: { user: MeUser; refresh: () => Promise<v
     setSaved(false);
     setError(null);
     try {
-      const fresh = await updateMe({ handle });
+      const fresh = await saveMe({ handle });
       // Newer typing is not overwritten, and not said to be saved. A handle is never sent again by itself (it has a 30-day wait).
       const out = afterSave(cleanHandle(typed.current) === handle, false);
       if (out.adopt) setValue(fresh.handle);
@@ -246,7 +265,11 @@ function HandleField({ user, refresh }: { user: MeUser; refresh: () => Promise<v
 function DeleteAccount({ user, canDelete, refresh }: { user: MeUser; canDelete: boolean; refresh: () => Promise<void> }) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
-  if (!canDelete) return <p className={styles.hint}>{user.role === "owner" ? ACCOUNT.ownerCantDelete : ACCOUNT.sampleCantDelete}</p>;
+  // each opening is a new dialog: one opened again during its exit has an empty field and no old error
+  const [opening, setOpening] = useState(0);
+  // the other dialogs' exit: it stays mounted, taking no input, while it leaves
+  const { mounted, closing } = usePresence(open);
+  if (!canDelete) return <p className={styles.hint}>{isSiteOwner({ user }) ? ACCOUNT.ownerCantDelete : ACCOUNT.sampleCantDelete}</p>;
   return (
     <div className={styles.deleteRow}>
       <Button
@@ -256,12 +279,13 @@ function DeleteAccount({ user, canDelete, refresh }: { user: MeUser; canDelete: 
         onClick={(e) => {
           if (anotherModalOpen(document)) return;
           setOpener(e.currentTarget);
+          setOpening((n) => n + 1);
           setOpen(true);
         }}
       >
         {ACCOUNT.deleteButton}
       </Button>
-      {open ? createPortal(<DeleteAccountDialog handle={user.handle} refresh={refresh} onClose={() => setOpen(false)} returnFocusTo={opener} />, document.body) : null}
+      {mounted ? createPortal(<DeleteAccountDialog key={opening} handle={user.handle} refresh={refresh} onClose={() => setOpen(false)} returnFocusTo={opener} closing={closing} />, document.body) : null}
     </div>
   );
 }
@@ -327,9 +351,10 @@ function SignedIn({ user, canDelete, refresh }: { user: MeUser; canDelete: boole
 
 /**
  * The Account chapter. Signed in: name, handle, email, how the person signs in, Sign out, Delete account… (not for the owner account). A guest: the way in (also the phone's only way in,
- * since the rail is not there). While we do not know who this is (loading, or the server did not answer): nothing but the chapter title.
+ * since the rail is not there). While we ask who this is: nothing but the chapter title. When the server did not answer: the line that says so and Try again.
  */
 export function AccountPanel({ me }: { me: MeState }) {
+  if (me.status === "offline") return <UnknownAccount refresh={me.refresh} />;
   if (me.status !== "ready") return null;
   if (me.user) return <SignedIn key={me.user.id} user={me.user} canDelete={me.canDelete === true} refresh={me.refresh} />;
   return <GuestAccount me={me} />;

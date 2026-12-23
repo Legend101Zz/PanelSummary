@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, deleteAccount, getMe, listBooks, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
+import { API_URL, ApiError, READ_LIMIT_MS, WRITE_LIMIT_MS, deleteAccount, getMe, listBooks, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -100,5 +100,82 @@ describe("leaving forgets the remembered view", () => {
     vi.stubGlobal("fetch", vi.fn(async () => answer({ ok: true })));
     await deleteAccount("sample");
     expect("ps-view" in store.data).toBe(false);
+  });
+});
+
+describe("no request waits for ever", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const OFFLINE = "Can't reach PanelSummary. Try again in a minute.";
+  const aborted = () => new DOMException("aborted", "AbortError");
+  /** A server that never answers: like fetch, it gives up only when the signal says so. */
+  const silent = () =>
+    vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(aborted()))));
+  /** Watches a promise without waiting for it: `end` stays null while it is open. */
+  const watch = (p: Promise<unknown>) => {
+    const seen: { end: unknown } = { end: null };
+    p.then(
+      (v) => (seen.end = { value: v }),
+      (e) => (seen.end = e),
+    );
+    return seen;
+  };
+
+  it("the limits are 20 s to read and 30 s to write", () => {
+    expect([READ_LIMIT_MS, WRITE_LIMIT_MS]).toEqual([20_000, 30_000]);
+  });
+
+  it.each([
+    ["a GET", () => listBooks(), 20_000],
+    ["a POST", () => setVisibility("b1", "private"), 30_000],
+    ["deleting the account", () => deleteAccount("sample"), 120_000],
+  ])("%s that gets no answer ends as offline at its limit, not before", async (_name, call, limit) => {
+    vi.useFakeTimers();
+    const fetchMock = silent();
+    vi.stubGlobal("fetch", fetchMock);
+    const seen = watch(call());
+    expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+    await vi.advanceTimersByTimeAsync(limit - 1);
+    expect(seen.end).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(seen.end).toBeInstanceOf(ApiError);
+    expect(seen.end).toMatchObject({ status: 0, message: OFFLINE });
+  });
+
+  /** An answer whose headers came and whose body never does. */
+  const halfAnswer = (status: number) =>
+    vi.fn(async (_url: string, init: RequestInit) => ({
+      ok: status < 400,
+      status,
+      json: () => new Promise((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(aborted()))),
+    }));
+
+  it("the limit covers reading a good answer's body too", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", halfAnswer(200));
+    const seen = watch(listBooks());
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS);
+    expect(seen.end).toMatchObject({ status: 0, message: OFFLINE });
+  });
+
+  it.each([404, 409, 422])("a %i whose body never comes keeps its status and its sentence", async (status) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", halfAnswer(status));
+    const seen = watch(setVisibility("b1", "private"));
+    await vi.advanceTimersByTimeAsync(WRITE_LIMIT_MS);
+    expect(seen.end).toMatchObject({ status, message: `The server answered ${status}` });
+  });
+
+  it("leaves no timer behind, after an answer, a refusal or no server", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async () => answer([])));
+    await listBooks();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.stubGlobal("fetch", vi.fn(async () => answer({ detail: "no" }, 409)));
+    await expect(listBooks()).rejects.toMatchObject({ status: 409 });
+    expect(vi.getTimerCount()).toBe(0);
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("down"))));
+    await expect(listBooks()).rejects.toMatchObject({ status: 0 });
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

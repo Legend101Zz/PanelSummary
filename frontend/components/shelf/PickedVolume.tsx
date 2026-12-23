@@ -151,19 +151,6 @@ function StateBadge({ book, className }: { book: ShelfBook; className?: string }
   }
 }
 
-/** The line, with the file name in bold when the PDF could not be read (B7). */
-function Line({ text, bold }: { text: string; bold?: string }) {
-  const at = bold ? text.indexOf(bold) : -1;
-  if (!bold || at < 0) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, at)}
-      <b>{bold}</b>
-      {text.slice(at + bold.length)}
-    </>
-  );
-}
-
 /**
  * One square per planned page: drawn (ink), the page being drawn (sky with an ink edge), still to draw (an outline). The
  * square size follows the state, as in the frame: 12 px while drawing, 7 px when stopped.
@@ -494,7 +481,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
     busyRef.current = true;
     setBusy(true);
     setError(null);
-    // Put back still works while it is on its way (the request has no time limit, so blocking it could trap the person);
+    // Put back still works while it is on its way (the request can take until its time limit, and blocking it would trap the person that long);
     // if the volume is back on the shelf when the resume goes through, the shelf is refreshed instead of opening the book.
     const failed = await resumeAndOpen(book, {
       resume: resumeEdition,
@@ -577,7 +564,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
           <div className={styles.body}>
             {line ? (
               <p id={lineId} className={styles.line}>
-                <Line text={line} bold={state === "unreadable" ? book.title : undefined} />
+                {line}
               </p>
             ) : null}
             {state === "drawing" || state === "stopped" ? <ProgressGrid book={book} /> : null}
@@ -585,7 +572,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility }
             <div className={styles.actions} data-actions="">
               {actions.map((a, i) => actionButton(a, i))}
             </div>
-            {keepPrivate ? <KeepPrivate book={book} onChanged={onVisibility} className={styles.keepPrivate} /> : null}
+            {keepPrivate ? <KeepPrivate book={book} onChanged={onVisibility} onGone={onVisibility} className={styles.keepPrivate} /> : null}
             {/* The status line: always here (a live region must be in place before it speaks). While Resume drawing is offered
                 its room is kept (the line's words, hidden), so nothing moves when it shows and a second press lands where the
                 first did; otherwise it takes no room. */}

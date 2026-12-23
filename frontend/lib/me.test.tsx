@@ -6,7 +6,7 @@ import type { Me, MeUser } from "@/lib/api";
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), getMe: vi.fn() }));
 
 import { getMe } from "@/lib/api";
-import { MeProvider, loadMe, loadsOnMount, meLoader, reportMe, startOnce, useMe, type MeData, type MeState } from "@/lib/me";
+import { MeProvider, isSiteOwner, loadMe, loadsOnMount, meLoader, reportMe, startOnce, useMe, type MeData, type MeState } from "@/lib/me";
 
 const getMeMock = vi.mocked(getMe);
 
@@ -40,17 +40,44 @@ describe("loadMe", () => {
 
   it("a guest answer is ready, with no user", async () => {
     getMeMock.mockResolvedValue(guestAnswer);
-    expect(await loadMe()).toEqual({ status: "ready", user: null, signup: "owner", google: false, canMake: false, canDelete: false });
+    expect(await loadMe()).toEqual({ status: "ready", user: null, signup: "owner", google: false, canMake: false, making: "owner", canDelete: false });
   });
 
   it("an owner answer is ready, with the user and canMake true", async () => {
     getMeMock.mockResolvedValue(ownerAnswer);
-    expect(await loadMe()).toEqual({ status: "ready", user: owner, signup: "open", google: true, canMake: true, canDelete: false });
+    expect(await loadMe()).toEqual({ status: "ready", user: owner, signup: "open", google: true, canMake: true, making: "owner", canDelete: false });
   });
 
   it("a rejected load is offline, with no user, and says nothing it did not learn", async () => {
     getMeMock.mockRejectedValue(new Error("down"));
-    expect(await loadMe()).toEqual({ status: "offline", user: null, signup: "owner", google: false, canMake: false, canDelete: false });
+    expect(await loadMe()).toEqual({ status: "offline", user: null, signup: "owner", google: false, canMake: false, making: "owner", canDelete: false });
+  });
+});
+
+describe("making: who may make manga on this site, as the server says", () => {
+  it('is "owner" while the server does not say', async () => {
+    getMeMock.mockResolvedValueOnce(ownerAnswer);
+    expect((await loadMe()).making).toBe("owner");
+  });
+
+  it('carries "open" and "owner" as they come', async () => {
+    for (const making of ["open", "owner"] as const) {
+      getMeMock.mockResolvedValueOnce({ ...guestAnswer, making });
+      expect((await loadMe()).making).toBe(making);
+    }
+  });
+
+  it('is "owner" before anything has answered', () => {
+    const Probe = () => createElement("p", null, useMe().making);
+    expect(renderToStaticMarkup(createElement(Probe))).toBe("<p>owner</p>");
+  });
+});
+
+describe("isSiteOwner: the owner role, whoever may make", () => {
+  it("is true for the owner role only", () => {
+    expect(isSiteOwner({ user: owner })).toBe(true);
+    expect(isSiteOwner({ user: { ...owner, role: "member" } })).toBe(false);
+    expect(isSiteOwner({ user: null })).toBe(false);
   });
 });
 
@@ -100,7 +127,7 @@ describe("reportMe", () => {
     const data: Record<string, string> = {};
     return { data, getItem: (k: string) => data[k] ?? null, setItem: (k: string, v: string) => void (data[k] = v), removeItem: (k: string) => void delete data[k] };
   };
-  const state = (over: Partial<MeData>): MeData => ({ status: "ready", user: null, signup: "owner", google: false, canMake: false, canDelete: false, ...over });
+  const state = (over: Partial<MeData>): MeData => ({ status: "ready", user: null, signup: "owner", google: false, canMake: false, making: "owner", canDelete: false, ...over });
 
   it("a ready member answer is remembered as member, then handed on", () => {
     const store = memory();
@@ -168,14 +195,14 @@ describe("MeProvider and useMe", () => {
   });
 
   it("a value prop is shown as it is", () => {
-    const value: MeState = { status: "ready", user: owner, signup: "open", google: true, canMake: true, canDelete: false, refresh: async () => {} };
+    const value: MeState = { status: "ready", user: owner, signup: "open", google: true, canMake: true, making: "owner", canDelete: false, refresh: async () => {} };
     const html = renderToStaticMarkup(createElement(MeProvider, { value }, createElement(Probe)));
     expect(html).toContain("ready|sample_owner|open|true|true");
   });
 
   // renderToStaticMarkup runs no effects, so "does not load" is tested on the function the mount effect asks.
   it("loads when the page opens, and not when a value was handed in", () => {
-    const value: MeState = { status: "ready", user: owner, signup: "open", google: true, canMake: true, canDelete: false, refresh: async () => {} };
+    const value: MeState = { status: "ready", user: owner, signup: "open", google: true, canMake: true, making: "owner", canDelete: false, refresh: async () => {} };
     expect(loadsOnMount(undefined)).toBe(true);
     expect(loadsOnMount(value)).toBe(false);
   });

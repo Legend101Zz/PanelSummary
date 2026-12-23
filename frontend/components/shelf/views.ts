@@ -28,7 +28,7 @@ export function makeView(me: Pick<MeState, "status" | "user" | "canMake" | "sign
   return "soon";
 }
 
-/** The book page: the maker's, a reader's, or an owner who may edit but not make (cannot happen in this step: it is a reader's page plus Keep private). */
+/** The book page: the maker's, a reader's, or one who may edit but not make (the site owner on a member's book): a reader's page plus Keep private. */
 export type BookViewKind = "maker" | "owner-no-make" | "visitor";
 
 export function bookView(book: Pick<BookAccess, "can_make" | "can_edit">): BookViewKind {

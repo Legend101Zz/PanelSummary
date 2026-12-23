@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
-import type { NextRequest } from "next/server";
 
 // /dev/components is the component gallery. It is for development only: a production build answers 404 (#94).
 // The page calls notFound() too, but a streamed page has sent its status (200) before notFound() runs, so the status is set here.
-export function middleware(request: NextRequest) {
+// A plain answer, not a rewrite: started with `-H 127.0.0.1` behind an https proxy, Next takes any rewrite address for another
+// server and answers 500.
+export function middleware() {
   if (process.env.NODE_ENV === "production") {
-    return NextResponse.rewrite(new URL("/_not-found-dev-gallery", request.url), { status: 404 });
+    return new NextResponse("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
   }
   return NextResponse.next();
 }

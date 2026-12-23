@@ -86,3 +86,11 @@ describe("showsServerFacts: Server status and Models for each step", () => {
     expect(showsServerFacts(GUEST)).toBe(false);
   });
 });
+
+describe("a member who may make (making is open to everyone)", () => {
+  const MEMBER_MAKES = { user: person, canMake: true };
+  it("has the Drawing chapter and none of the server's facts", () => {
+    expect(settingsChapters(FEATURES, MEMBER_MAKES).map((c) => c.id)).toContain("drawing");
+    expect(showsServerFacts(MEMBER_MAKES)).toBe(false);
+  });
+});

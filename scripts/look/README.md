@@ -20,11 +20,13 @@ server. There are four exceptions to read about, and all are on purpose:
   what each does on screen. The browser aborts those requests, so none reaches the API. The run expects exactly the attempts each
   case lists (method and path), and it fails on any other. It reads the Google link's address and never follows it. One pass clicks the
   link while the phone sheet leaves (the click must do nothing); there every request to `/auth/google/**` is aborted before the click
-  and counted, and one attempt fails the check.
+  and counted, and one attempt fails the check. One case presses "Delete my account": the script answers `POST /auth/delete`
+  itself with a 504 (the answer comes from the script), so it never reaches the API.
 - `visitor-check.mjs` presses the owner's Keep private switch on purpose (both positions, on the book page), to see what it does
   when the change is refused. The browser aborts the POST (`POST /books/<id>/visibility`), so none reaches the API; the script then
   answers the next GET of the book in the browser (never a write) to show the other position. The run expects exactly those
-  attempts, and no guest or member case expects any write.
+  attempts, and no guest or member case expects any write. In the owner's removal cases it presses "Remove it" in the "Remove
+  this book?" dialog, and the script answers `POST /books/<id>/remove` itself (504, 409, 200, 404), so no book is removed (the last two presses are made signed out and as another person).
 - `edge-check.mjs` presses "Resume drawing" on purpose, to test the shelf's press guard. The browser aborts
   that request, so it never reaches the API. The run expects exactly the attempts its cases list, and it
   fails on any other.
@@ -124,7 +126,7 @@ PANELSUMMARY_DB_NAME=ps_frontend_fixture PANELSUMMARY_REPLAY_WORKER=scripts/fixt
 The Google values are test values: they only make the sign-in link appear (nothing here ever reaches Google), and the stack starts
 with sign-up open to everyone, which is what `account-check.mjs` expects.
 
-Seed one state. Each run wipes the fixture database's books and writes one state. The two sample people and their sessions stay (the same
+Seed one state. Each run wipes the fixture database's books and writes one state. The three sample people and their sessions stay (the same
 tokens in `.dev/fixture-sessions.json`), so a browser that is signed in stays signed in while a script reseeds; any other user or session is removed. Set `SEED_BOOKS_DIR` to the folder
 that holds the three fixture PDFs: `happy-prince-and-other-tales.pdf`, `civil-disobedience.pdf` and
 `happy-prince-two-tales.pdf`.
@@ -188,6 +190,7 @@ indented lines under the FAIL line, so a hydration error keeps the name of the a
 | `upload-check.mjs` | `/upload` in every state: targets, text size, focus, the live regions. Without `--upload` nothing is uploaded. | `node scripts/look/upload-check.mjs [label]` |
 | `reader-check.mjs` | The reader: bars, Sources, the Page and Panels switch, FIN, the phone touch path, and a long manga (60, 22 and 16 pages, made by rewriting GET responses): the page strip shows only when it fits. | `node scripts/look/reader-check.mjs <label> <bookId>` |
 | `account-check.mjs` | The account screens, as a guest, the owner and a member, at 1440 and 390 px, light and dark: the rail foot and tab bar, the sign-in dialog and sheet, Settings (Account, Privacy), the handle dialog, the two sign-in notices, and the Back button after a notice (a full load of `?signin=closed` or `?signin=failed`, a client move, then Back shows the shelf, or the reader, at its clean address; run it again at every Next.js upgrade). No sideways scroll, targets, text sizes, focus inside a dialog and back, the Google link points at the API's `/auth/google/start`, and exactly the writes each case expects were attempted (all aborted). It never clicks "Continue with Google" while the dialog is live (one pass clicks it while the phone sheet leaves, with `/auth/google/**` aborted and counted). | `node scripts/look/account-check.mjs [--out <dir>]` (state `done` or `complete`; the stack as started with sign-up open) |
+| `answers-check.mjs` | What a screen says when the server's answer is lost, late, a 5xx or not the one it hoped for. `delete`: Delete account answered 401 or done. `switch`: Keep private and "New manga are public" after a lost answer or a 504 (the server is asked again and the switch shows its answer; nothing moves, but "We could not tell whether this was saved..." may add one line under Keep private). `account`: the name and the handle in the same way. `remove`: the Remove dialog opened twice after another account signed in, and when `/auth/me` had failed. `gone`: a book removed in another tab, on its page and on `/upload`. `upload`: a lost answer, a 500, a 503, the two 429s and a 401, on `/upload` and `/welcome`. `offline`: `/auth/me` keeps failing, on the shelf and in Settings. `members`: the site owner on a member's book. At 390 px light and 1440 px dark. The script answers every write itself, or drops it. | `node scripts/look/answers-check.mjs [--only delete,switch,account,remove,gone,upload,offline,members] [--out <dir>]` (state `done`) |
 | `visitor-check.mjs` | What a person who did not make a book sees. As a guest and as a member (Sample Reader), at 1440 and 390 px, light and dark: the shelf's "Public manga" stand, the finished and the stopped volume picked up, a public book page and the stopped book's page, the reader (a drawn page with the Sources drawer open, the stopped book's pages, FIN), a private book's address (the book page, the reader and the source viewer are the same "not here" screen as an address that is not there, and say nothing of the book) and `/upload`. It fails on any of these texts, in any letter case: Generate manga, Draw the pages, Resume drawing, Retry failed pages, Draw this page again, Continue with the next section, PDF page, MiniMax, "plan ran out", "Drawing stopped with an error.", "Check that the backend is running", MINIMAX_API_KEY, ./start.sh; and on a file input, a Keep private switch or a paid button. At the network, the private book's book, edition, page, PDF and job addresses answer 404 for both (200 for the owner). As the owner: the book page with Keep private in both positions, the private book's own page, the picked-up finished volume. The shelf's spine titles are whole or end in "…" and no "Room for more" shows (`shelfChecks` in `kit.mjs`, also run by `shots.mjs`), and the maker's @handle on a picked-up cover is one line. Same size, overflow and focus checks as `account-check.mjs`. | `node scripts/look/visitor-check.mjs [--out <dir>]` (seed `done` or `complete` **with `--with-visitor-books`**; the stack as started with sign-up open) |
 | `shelf-check.mjs` | The shelf at `/`, as a guest, a member and the owner, light and dark, at twelve widths from 360 to 1920, in Chrome and in WebKit: the lamp and the plate do not overlap, the wall fills the window (at most 48 px of plain background under the stand from 821 px up), the key hints end inside the window from 1281 px up, the spine titles and "Room for more" hold, and (Chrome, dark) the light under the bulb is at least 3 times (2.5 on a phone) the far wall. From the night lamp on it also checks the lamp button (see "The shelf check"). | `node scripts/look/shelf-check.mjs [--browser chrome\|webkit] [--who guest,member,owner] [--theme light,dark] [--widths ...] [--measure] [--cpu <n>] [--out <dir>]` (state `done`) |
 | `settings-check.mjs` | `/settings`: chapters, contents links, the theme choice (also each choice followed by client moves: no page error, the browser-bar colour right in a light and a dark browser), the saved choices. | `node scripts/look/settings-check.mjs [label]` |
@@ -204,6 +207,10 @@ lamp, the plate, the light, the wall under the stand and the key hints. It is pa
 `--require-lamp`; the WebKit run is by hand). On the shelf as it stood before the night lamp work it failed on the lamp over the plate, the
 light ratio and the empty band under the stand (438 px in a 900 px window); each of those is now a rule that holds. A check that finds
 nothing to measure (no stand, no lamp, no key column, an empty crop) fails; so does a kind of check that ran zero times in the whole run.
+
+Whatever `--widths` says, it also checks that the shelves stand in the middle of the free wall (1920, 1440, 1300, 1100 and 821 px wide, for
+a guest, the owner and the owner's first-run page with and without a key; where there is no free wall they must start at the top), and that
+a lifted spine's tag stays clear of the lamp (a guest at 1440 by 900 and 1440 by 1100, one book and all of them, hover and focus).
 
 - `--browser chrome` (default) or `webkit`. WebKit is a browser download, not a package. Put it in a folder on the SSD, once, from the repository root:
   `PLAYWRIGHT_BROWSERS_PATH="<browsers dir on the SSD>" node node_modules/playwright-core/cli.js install webkit` (it makes `webkit-2203`). Then run with
@@ -284,9 +291,10 @@ It runs the gate's checks by name, each with the command line the gate was run w
 its six states), `shift-pages` (`shift-check.mjs --pages shelf,welcome,reader,upload,settings,404`, every other page), the twelve
 press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped`, `guard-partial`, `guard-failed`, `guard-continue`,
 `guard-reading`, `guard-cost`, `scroll-review`, `scroll-choose`), `edge`, `shots`, `bc-partial`, `bc-before`, `bc-choose`, `line-choose`,
-`line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `settings`, `errors`, `visitor`, `shelf` and `press`. (`line-choose` is the twelfth guard run. `upload-send` is
+`line-nolimits`, `slide-choose`, `pickup`, `upload`, `reader`, `account`, `answers`, `settings`, `errors`, `visitor`, `shelf` and `press`. (`line-choose` is the twelfth guard run. `upload-send` is
 `upload-check.mjs --upload`, which lets the upload through; it runs only when named with `--only`, and needs `LOOK_PDF`. `shelf` is
-`shelf-check.mjs --require-lamp` in Chrome.) They run in that order.
+`shelf-check.mjs --require-lamp` in Chrome.) They run in that order. In `--only`, `book` stands for
+every check that runs `book-check.mjs` (the guard and scroll runs, the `bc-*` and `line-*` checks and `slide-choose`), also mixed with other names.
 
 - **What runs together.** A check that reseeds (`shift`, `shift-pages`, the guard runs, `edge`), lets a write through (`upload-send`), reads the page frame
   by frame (`slide-choose`: it can fail falsely when frames are lost on a busy machine) or opens the file chooser (`upload`: beside other checks its

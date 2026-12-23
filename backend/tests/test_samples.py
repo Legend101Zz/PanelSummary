@@ -178,11 +178,13 @@ def test_preview_writes_nothing_and_equals_the_installed_edition(tmp_path, monke
         assert (await api.get("/samples/nope/preview")).status_code == 404
         assert (await api.get("/samples/nope/pdf/page/1")).status_code == 404
         preview = (await api.get("/samples/andersen/preview")).json()
-        assert (await api.get("/samples/andersen/pdf/page/3")).content.startswith(b"\x89PNG")
         assert (await api.get("/samples/andersen/pdf/page/99")).status_code == 404
         assert (await api.get("/samples")).json()[0]["installed"] is False
-        assert await snapshot() == before  # no document written, nothing installed
         assert sorted(p.name for p in tmp_path.rglob("*")) == files_before  # no file written
+        assert (await api.get("/samples/andersen/pdf/page/3")).content.startswith(b"\x89PNG")  # kept once it is drawn
+        assert await snapshot() == before  # no document written, nothing installed
+        written = [p for p in tmp_path.rglob("*") if p.name not in files_before and p.is_file()]
+        assert [p.name for p in written] == ["page-3-2.0.png"] and get_settings().cache_dir in written[0].parents
 
         ids = (await api.post("/samples/andersen")).json()
         edition = (await api.get(f"/editions/{ids['edition_id']}")).json()
@@ -299,11 +301,53 @@ def test_install_adopts_the_owners_own_upload_of_the_same_pdf(tmp_path, monkeypa
         assert ids["book_id"] == mine  # the sample joins the book that is already on the shelf
         assert await LibraryBook.find_all().count() == 1
         assert (await LibraryBook.get(mine)).visibility == "public"  # an installed sample is public
+        row = await LibraryBook.get(mine)
+        assert row.title != "my copy" and row.title_from_file is False  # the sample's own title, for everyone
         assert (await api.get(f"/books/{mine}")).json()["status"] == "parsed"
         assert (await api.get(f"/editions/{ids['edition_id']}")).json()["status"] == "complete"
         # the parse job of the upload is still queued, but the book is parsed, so the parse job does nothing
         parse = await GenerationJob.find(GenerationJob.kind == "parse").to_list()
         assert len(parse) >= 1
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_sample_keeps_its_file_when_another_copy_is_deleted_as_it_is_installed(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.deletion import delete_book
+        from app.documents import LibraryBook, User
+        from app.settings import get_settings
+
+        _, pdf_hash = _sample_pdf()
+        file = get_settings().pdf_dir / f"{pdf_hash}.pdf"
+        reader = await make_user("member")
+        real_insert = LibraryBook.insert
+        theirs = LibraryBook(title="Their copy", pdf_hash=pdf_hash, pdf_path=str(file), owner_id=str(reader.id))
+        await real_insert(theirs)
+
+        async def delete_theirs_first(book, *args, **kwargs):  # the sample's row is not there yet
+            await delete_book(theirs)
+            return await real_insert(book, *args, **kwargs)
+
+        monkeypatch.setattr(LibraryBook, "insert", delete_theirs_first)
+        assert (await api.post("/samples/andersen")).status_code == 200
+        assert file.is_file()
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_installing_again_brings_back_a_missing_file(tmp_path, monkeypatch):
+    async def scenario(api: httpx.AsyncClient):
+        from app.settings import get_settings
+
+        pdf, pdf_hash = _sample_pdf()
+        file = get_settings().pdf_dir / f"{pdf_hash}.pdf"
+        first = (await api.post("/samples/andersen")).json()
+        file.unlink()
+        assert (await api.post("/samples/andersen")).json() == first
+        assert file.read_bytes() == pdf
 
     _run(monkeypatch, tmp_path, scenario)
 

@@ -3,6 +3,9 @@
 ``current_user`` works as a FastAPI dependency and can be called directly. The ``require_*`` rules are
 plain functions called inside handlers.
 
+Who may make manga is one rule, ``can_make``, set by ``MAKING``. A run that costs money (start, resume,
+approve, redraw) is for the person who made the manga only: ``require_runner``.
+
 The site owner is a person whose stored role is "owner" AND whose email still equals the owner address
 setting: a stored owner whose address no longer matches is a member, and with no owner address nobody is the
 site owner.
@@ -22,6 +25,7 @@ from fastapi import HTTPException, Request
 from app.accounts import effective_role
 from app.documents import Edition, GenerationJob, LibraryBook, User, utcnow
 from app.sessions import session_cookie_name, session_user
+from app.settings import get_settings
 
 _CACHE = "session_user"
 
@@ -41,7 +45,13 @@ def is_site_owner(user: Optional[User]) -> bool:
 
 
 def can_make(user: Optional[User]) -> bool:
-    return is_site_owner(user)
+    """The site owner always; any signed-in person when making is open."""
+    return is_site_owner(user) or (user is not None and get_settings().making == "open")
+
+
+def lane_for(user: User) -> Literal["owner", "free"]:
+    """The lane a run of this person is made in. The job runner takes the owner's lane only."""
+    return "owner" if is_site_owner(user) else "free"
 
 
 def require_user(user: Optional[User]) -> User:
@@ -53,7 +63,7 @@ def require_user(user: Optional[User]) -> User:
 def require_maker(user: Optional[User]) -> User:
     user = require_user(user)
     if not can_make(user):
-        raise HTTPException(status_code=403, detail="Making your own manga opens soon.")
+        raise HTTPException(status_code=403, detail="Making manga is only open to the site owner right now.")
     return user
 
 
@@ -88,11 +98,25 @@ def can_edit(book: LibraryBook, user: Optional[User]) -> bool:
 
 
 def can_start_run(book: LibraryBook, user: Optional[User]) -> bool:
-    return can_edit(book, user) and can_make(user)
+    """Only the person who made the manga, not everyone who may edit it: the site owner starts no run on a member's."""
+    return owns(book, user) and can_make(user)
+
+
+def require_runner(book: LibraryBook, user: Optional[User]) -> User:
+    """For every route that starts or restarts a job that calls the model."""
+    user = require_maker(user)
+    if not owns(book, user):
+        raise HTTPException(status_code=403, detail="Only the person who made this manga can draw it.")
+    return user
 
 
 def can_see_source(book: LibraryBook, user: Optional[User], *, is_sample: bool) -> bool:
     return can_edit(book, user) or (is_sample and can_read(book, user))
+
+
+def shown_title(book: LibraryBook, viewer: Optional[User]) -> str:
+    """The title as this viewer is told it. One made from the file name is for those who may edit the book."""
+    return "Untitled book" if book.title_from_file and not can_edit(book, viewer) else book.title
 
 
 def is_sample_book(book: LibraryBook, owner: Optional[User]) -> bool:
@@ -106,6 +130,8 @@ def is_sample_book(book: LibraryBook, owner: Optional[User]) -> bool:
 
 
 # --- the book rules: loaders ---
+#
+# A book whose owner has no user row any more is not there for anyone, the site owner included.
 
 _OBJECT_ID = re.compile(r"[0-9a-f]{24}")
 
@@ -124,9 +150,14 @@ def _check_write(book: LibraryBook, user: Optional[User]) -> None:
         raise HTTPException(status_code=403, detail="This manga belongs to someone else.")
 
 
+async def owner_missing(book: LibraryBook) -> bool:
+    """The book names an owner and no user row has that id. A book with no owner is not "missing" one."""
+    return book.owner_id is not None and await _get(User, book.owner_id) is None
+
+
 async def book_for_read(book_id: str, user: Optional[User]) -> LibraryBook:
     book = await _get(LibraryBook, book_id)
-    if book is None or not can_read(book, user):
+    if book is None or not can_read(book, user) or await owner_missing(book):
         raise HTTPException(status_code=404, detail="Book not found")
     return book
 
@@ -140,7 +171,7 @@ async def book_for_write(book_id: str, user: Optional[User]) -> LibraryBook:
 async def _edition_and_book(edition_id: str, user: Optional[User]) -> tuple[Edition, LibraryBook]:
     edition = await _get(Edition, edition_id)
     book = await _get(LibraryBook, edition.book_id) if edition is not None else None
-    if edition is None or book is None or not can_read(book, user):
+    if edition is None or book is None or not can_read(book, user) or await owner_missing(book):
         raise HTTPException(status_code=404, detail="Edition not found")
     return edition, book
 
@@ -158,7 +189,7 @@ async def edition_for_write(edition_id: str, user: Optional[User]) -> tuple[Edit
 async def job_for_read(job_id: str, user: Optional[User]) -> GenerationJob:
     job = await _get(GenerationJob, job_id)
     book = await _get(LibraryBook, job.book_id) if job is not None else None
-    if job is None or book is None or not can_read(book, user):
+    if job is None or book is None or not can_read(book, user) or await owner_missing(book):
         raise HTTPException(status_code=404, detail="Job not found")
     return job
 

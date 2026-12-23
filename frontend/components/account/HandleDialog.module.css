@@ -1,5 +1,9 @@
 /* The handle dialog's own pieces: the field and the two buttons. The dialog, its title and text are Modal.module.css. */
 .title { margin-right: 40px; }
+/* The delete dialog's words: three paragraphs at 16 px, the one about what stays in a note (the two classes outrank the note's own size). */
+.said { display: flex; flex-direction: column; gap: 14px; font-size: 16px; line-height: 1.45; }
+.said p { margin: 0; }
+.said .stays { font-size: 16px; }
 .form { display: flex; flex-direction: column; gap: 20px; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .label { font-size: 16px; font-weight: 700; }

@@ -134,6 +134,13 @@ def _oid(value: str):
     return ObjectId(value)
 
 
+async def _require_job(ctx: JobContext) -> None:
+    """Stop before the next paid call when the job row is gone (its account was deleted): the heartbeat that
+    notices can be many seconds away."""
+    if not await GenerationJob.get_motor_collection().count_documents({"_id": ctx.job.id}, limit=1):
+        raise JobCancelled()
+
+
 async def _require_edition(edition_id: str) -> None:
     """Stop quietly when the edition was deleted: a write after this point would bring a deleted row back."""
     if not await Edition.get_motor_collection().count_documents({"_id": _oid(edition_id)}, limit=1):
@@ -186,7 +193,8 @@ def _book_payload(book: LibraryBook, source: BookSource, scope: Optional[dict[st
     units go in; the units keep their PDF page numbers, so source grounding is the same."""
     resolved = resolve_scope(source.sections, source.units, source.page_count, **scope_of(scope))
     return {
-        "title": source.title or book.title,
+        # Never ``book.title``: it can come from the file name, which may name the person who added the book.
+        "title": source.title.strip() or "Untitled",
         "author": source.author or book.author,
         "page_count": source.page_count,
         "sections": resolved.sections,
@@ -264,6 +272,7 @@ async def _artifact_stage(
         run_id = f"{edition.id}-{kind}-a{attempt}" + (f"-r{refused_before}" if refused_before else "")
         await ctx.event(kind, f"MiniMax is working on the {kind} (attempt {attempt})")
         attempt_thinking = thinking if attempt == 1 else retry_thinking
+        await _require_job(ctx)
         outcome = await _call(ctx, goal_type, run_id, payload, model=model, thinking=attempt_thinking)
         receipt = receipt_from(goal_type, run_id, outcome)
         await _add_totals(str(edition.id), receipt)
@@ -468,6 +477,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
                 # A page refused by the provider before is called again under a new run id (resume).
                 refused_before = refusals_in(page.receipts)
                 run_id = f"{edition.id}-page{number}-a{page.attempts}" + (f"-r{refused_before}" if refused_before else "")
+                await _require_job(ctx)
                 outcome = await _call(
                     ctx,
                     "MANGA_PAGE",
@@ -598,21 +608,24 @@ async def finalize(
     return ("succeeded" if status == "complete" else "completed_with_failures"), message
 
 
+async def put_back_drawing_pages(edition_id: str) -> None:
+    """Pages of a run that ended go back to pending, so that a resume draws them."""
+    await EditionPage.get_motor_collection().update_many(
+        {"edition_id": edition_id, "status": "drawing"}, {"$set": {"status": "pending"}}
+    )
+
+
 async def mark_cancelled(job: GenerationJob) -> None:
     edition = await Edition.get(job.edition_id) if job.edition_id else None
     if edition is not None:
-        await EditionPage.get_motor_collection().update_many(
-            {"edition_id": str(edition.id), "status": "drawing"}, {"$set": {"status": "pending"}}
-        )
+        await put_back_drawing_pages(str(edition.id))
         await _set_edition(edition, status="cancelled")
 
 
 async def mark_failed(job: GenerationJob, message: str, provider_stop: dict[str, Any] | None = None) -> None:
     edition = await Edition.get(job.edition_id) if job.edition_id else None
     if edition is not None:
-        await EditionPage.get_motor_collection().update_many(
-            {"edition_id": str(edition.id), "status": "drawing"}, {"$set": {"status": "pending"}}
-        )
+        await put_back_drawing_pages(str(edition.id))
         if provider_stop is None:
             await _set_edition(edition, status="failed", error=message)
             return

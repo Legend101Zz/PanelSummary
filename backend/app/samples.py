@@ -26,6 +26,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.access import is_private, is_sample_book, is_site_owner
 from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, LibraryBook, User, utcnow
+from app.pdf_pages import unnamed_disk_faults
 from app.preflight import build_preflight
 from app.settings import get_settings
 
@@ -73,6 +74,16 @@ def sample_hashes() -> frozenset[str]:
     return frozenset(info.pdf_hash for info in (sample_info(i) for i in list_sample_ids()) if info)
 
 
+def _store_pdf(info: SampleInfo, path: Path) -> None:
+    """Write the sample's PDF where an upload would, when it is not there."""
+    with unnamed_disk_faults():
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".pdf.part")
+            tmp.write_bytes((info.directory / info.pdf).read_bytes())
+            tmp.replace(path)
+
+
 def _drop(doc: dict[str, Any], *keys: str) -> dict[str, Any]:
     return {k: v for k, v in doc.items() if k not in keys}
 
@@ -102,19 +113,26 @@ async def _sample_copy(info: SampleInfo) -> LibraryBook | None:
     return ownerless
 
 
-async def owns_installed_sample(user: User) -> bool:
-    """Whether this person owns an installed copy of a sample: a book with a sample's PDF that holds that sample's
-    edition. Found the way `_sample_copy` finds it, but by owner, not by the site owner's role: after the owner
-    address changes, the old owner's row is a member and still owns the sample. A member's own upload of the same
-    PDF has no sample edition and does not count."""
+async def is_installed_sample(book: LibraryBook) -> bool:
+    """Whether this book is an installed copy of a sample: a book with a sample's PDF that holds that sample's
+    edition, whoever owns it. A person's own upload of the same PDF has no sample edition and does not count."""
     for sample_id in list_sample_ids():
         info = sample_info(sample_id)
-        if info is None:
+        if info is None or book.pdf_hash != info.pdf_hash:
             continue
-        books = await LibraryBook.find(LibraryBook.owner_id == str(user.id), LibraryBook.pdf_hash == info.pdf_hash).to_list()
-        for book in books:
-            if await _find_sample_edition(str(book.id), info.understanding_hash) is not None:
-                return True
+        if await _find_sample_edition(str(book.id), info.understanding_hash) is not None:
+            return True
+    return False
+
+
+async def owns_installed_sample(user: User) -> bool:
+    """Whether this person owns an installed copy of a sample (``is_installed_sample``). Found the way
+    `_sample_copy` finds it, but by owner, not by the site owner's role: after the owner address changes, the old
+    owner's row is a member and still owns the sample."""
+    books = await LibraryBook.find({"owner_id": str(user.id), "pdf_hash": {"$in": list(sample_hashes())}}).to_list()
+    for book in books:
+        if await is_installed_sample(book):
+            return True
     return False
 
 
@@ -147,18 +165,15 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
         # visibility: the owner may have made it private. Only a first install, or a copy with no owner or an
         # upload that is adopted below, ends up public.
         if edition is not None and book.owner_id == str(owner.id):
+            _store_pdf(info, get_settings().pdf_dir / f"{info.pdf_hash}.pdf")
             return {"book_id": str(book.id), "edition_id": str(edition.id)}
 
     data = _load(sample_id)
     settings = get_settings()
 
     # The PDF goes to the configured storage directory, named by its hash like an upload.
-    settings.pdf_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = settings.pdf_dir / f"{info.pdf_hash}.pdf"
-    if not pdf_path.is_file():
-        tmp = pdf_path.with_suffix(".pdf.part")
-        tmp.write_bytes((info.directory / info.pdf).read_bytes())
-        tmp.replace(pdf_path)
+    _store_pdf(info, pdf_path)
 
     # The book: adopt the copy that is the sample (the site owner's own upload, or one with no owner), else insert.
     # Whoever adopts it, it ends up the installer's and public.
@@ -176,12 +191,15 @@ async def install_sample(sample_id: str, owner: User) -> dict[str, str]:
     else:
         for key, value in book_doc.items():
             setattr(book, key, value)
+        book.title_from_file = False  # the sample's own title now
         book.pdf_path = str(pdf_path)
         book.owner_id = str(owner.id)
         book.visibility = "public"
         book.updated_at = utcnow()
         await book.save()
     book_id = str(book.id)
+    # Again: a deletion of another copy of this PDF may have removed the file before this row held it.
+    _store_pdf(info, pdf_path)
 
     # The source: ids inside units and sections are local ("s1u1"), so it is copied unchanged.
     source = await BookSource.find_one(BookSource.book_id == book_id)
@@ -314,16 +332,3 @@ def _preview_base(sample_id: str) -> dict[str, Any] | None:
             "source_pdf_pages": sorted({s["page"] for s in sources}),
         },
     }
-
-
-def render_pdf_page(sample_id: str, page_num: int, scale: float = 2.0) -> bytes | None:
-    """A PNG of one page of the sample's PDF, straight from the package. Writes nothing."""
-    import fitz
-
-    info = sample_info(sample_id)
-    if info is None:
-        return None
-    with fitz.open(info.directory / info.pdf) as doc:
-        if page_num < 1 or page_num > doc.page_count:
-            return None
-        return doc[page_num - 1].get_pixmap(matrix=fitz.Matrix(scale, scale)).tobytes("png")

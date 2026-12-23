@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { BookDetail } from "@/lib/api";
 import { readFileSync } from "node:fs";
 import { LOADING, WHOLE_BLOCKED_SOFT } from "@/lib/words";
-import { EstimateCard } from "./EstimateCard";
+import { EstimateCard, UnreadableCard } from "./EstimateCard";
 
 const BOOK = { id: "b1", title: "Just So Stories", author: "Rudyard Kipling", sections: [], page_count: 88, word_count: 36130 } as unknown as BookDetail;
 const KP = createElement("div", { "data-kp": "" }, "Keep private");
@@ -182,5 +182,36 @@ describe("the words of a book over the limit before a choice", () => {
   });
   it("the loading line of a view that names nothing more is one word kept in lib/words.ts", () => {
     expect(LOADING).toBe("Loading");
+  });
+});
+
+describe("the card of a PDF that could not be read", () => {
+  const card = (error: string | null) => renderToStaticMarkup(createElement(UnreadableCard, { book: { ...BOOK, status: "failed", error } })).replace(/&#x27;/g, "'");
+  const ADVICE = "run this one through a text recognition (OCR) tool first.";
+  it("says the server's own reason, with no advice about text for a locked, damaged, heavy or long PDF", () => {
+    for (const reason of [
+      "This PDF is locked with a password. Upload one without a password.",
+      "We could not read this PDF. It may be damaged.",
+      "This PDF is too heavy to read. Try a smaller or simpler one.",
+      "This PDF has too many pages. We can read up to 3,000.",
+      "We could not read this PDF right now. Upload it again in a few minutes.",
+    ]) {
+      const h = card(reason);
+      expect(h).toContain(`<p>${reason}</p>`);
+      expect(h).not.toContain("OCR");
+      expect(h).toContain("Choose another PDF");
+    }
+  });
+  it("gives the text recognition advice for a PDF with no text", () => {
+    for (const reason of ["The PDF has no extractable text.", "The PDF has no extractable body text."]) {
+      const h = card(reason);
+      expect(h).toContain(`<p>${reason}</p>`);
+      expect(h).toContain(ADVICE);
+    }
+  });
+  it("without a reason says only that it could not be read", () => {
+    const h = card(null);
+    expect(h).toContain("<p>This PDF could not be read.</p>");
+    expect(h).not.toContain("OCR");
   });
 });

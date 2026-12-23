@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, getSamplePreview, installSample, listSamples, type SamplePreview } from "@/lib/api";
-import { useMe } from "@/lib/me";
+import { isSiteOwner, useMe } from "@/lib/me";
 import { useOperatorHints } from "@/lib/operator";
 import { offlineSentence, type SampleRunFacts } from "@/lib/words";
 import { ANDERSEN_FACTS, ANDERSEN_SAMPLE_ID, ANDERSEN_TITLE } from "./sampleFacts";
@@ -40,8 +40,8 @@ export function sampleHref(ids: SampleIds, opts: { page?: number; source?: numbe
  */
 export type SampleMode = "post" | "link" | "none";
 
-export function sampleMode(canMake: boolean, ids: SampleIds | null): SampleMode {
-  if (canMake) return "post";
+export function sampleMode(siteOwner: boolean, ids: SampleIds | null): SampleMode {
+  if (siteOwner) return "post";
   return ids ? "link" : "none";
 }
 
@@ -49,8 +49,8 @@ export function sampleMode(canMake: boolean, ids: SampleIds | null): SampleMode 
  * The mode before and after /auth/me answers: until it has said who this is, nothing is offered (no link, no button), whatever
  * GET /samples said. A public copy's link must not come first.
  */
-export function sampleModeFor(meStatus: string, canMake: boolean, ids: SampleIds | null): SampleMode {
-  return meStatus === "ready" ? sampleMode(canMake, ids) : "none";
+export function sampleModeFor(meStatus: string, siteOwner: boolean, ids: SampleIds | null): SampleMode {
+  return meStatus === "ready" ? sampleMode(siteOwner, ids) : "none";
 }
 
 /**
@@ -107,7 +107,7 @@ export function useSample() {
     };
   }, []);
 
-  const mode = sampleModeFor(me.status, me.status === "ready" && me.canMake, ids);
+  const mode = sampleModeFor(me.status, isSiteOwner(me), ids);
 
   const open = useCallback(
     async (opts: { page?: number; source?: number } = {}) => {
@@ -136,7 +136,7 @@ export function useSample() {
     opening,
     error,
     mode,
-    /** We do not know yet who this is: the maker's "Read a sample" button may come, so a screen can keep its room. */
+    /** We do not know yet who this is: the site owner's "Read a sample" button may come, so a screen can keep its room. */
     asking: me.status === "loading",
     /** The row keeps an empty room of the button's size: GET /samples has not answered, or it gave a copy and /auth/me has not. */
     held: sampleRoomHeld({ listed, ids, meStatus: me.status }),

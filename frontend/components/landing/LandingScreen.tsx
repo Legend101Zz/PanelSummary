@@ -7,7 +7,7 @@ import { Button, PageFrame, PersonIcon, Skeleton, TextLink, cx } from "@/compone
 import { CoverSvg } from "@/components/CoverArt";
 import { SvgPage } from "@/components/SvgPage";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
-import { UploadPanel, UploadPanelRoom } from "@/components/shelf/UploadPanel";
+import { UploadPanel, UploadPanelRoom, lostUpload } from "@/components/shelf/UploadPanel";
 import { useSample } from "@/components/shelf/useSample";
 import { makeView } from "@/components/shelf/views";
 import { useServerStatus } from "@/components/shelf/useServerStatus";
@@ -44,7 +44,7 @@ export function LandingScreen() {
 
   return (
     <main id="main" className={styles.main}>
-      {status === null || (flow.phase.kind === "error" && flow.phase.offline) ? <OfflineGate onRetry={() => { flow.reset(); refresh(); }} /> : null}
+      {status === null || (flow.phase.kind === "error" && flow.phase.offline) ? <OfflineGate onRetry={() => { flow.reset(); refresh(); }} more={lostUpload(flow.phase)} /> : null}
       <section className={styles.first} aria-labelledby="land-h">
         <h1 id="land-h" className={styles.h1}>
           Your book&apos;s PDF, drawn as a manga

@@ -228,7 +228,8 @@ export function Reader({ bookId }: { bookId: string }) {
     const url = new URL(window.location.href);
     url.searchParams.set("edition", editionId);
     url.searchParams.set("page", String(pos.page));
-    if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url);
+    // null, not history.state: Next keeps its own state only for a state that is not its own, and Back goes wrong without it
+    if (url.href !== window.location.href) window.history.replaceState(null, "", url);
   }, [editionId, pos.page]);
 
   // The reading position for "Continue": only a page the reader really shows as the current page (loaded, drawn or marked as failed, inside the book).

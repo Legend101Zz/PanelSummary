@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     db_name: str = "panelsummary"
     storage_dir: str = str(REPO_ROOT / "storage")
     max_pdf_size_mb: int = 60
+    uploads_per_day: int = 5  # books a person may add in one UTC day; the site owner has no limit
+    # With less free room than this no upload is taken, and with less than twice this no page picture is kept.
+    min_free_disk_gb: float = 5.0
 
     # --- v0.1 size limits (D19). Generate refuses a book above either limit; upload stays open.
     # Evidence: the largest book run end to end has 68 PDF pages and 16,159 words.
@@ -46,6 +49,9 @@ class Settings(BaseSettings):
     web_origin: str = "http://localhost:3100"
     owner_email: str = ""  # the one address that signs in as the owner (case-insensitive); empty = nobody
     signup_mode: Literal["owner", "open"] = "owner"  # "owner": only the owner may sign up; "open": anyone
+    # Who may make manga: "owner": only the site owner; "open": every signed-in person, on their own manga. A member's
+    # run is made in the free lane, which the job runner does not take.
+    making: Literal["owner", "open"] = "owner"
     cookie_secure: bool = True  # the session cookie is Secure; local development turns it off
     api_docs: bool = False  # serve /docs and /openapi.json
 

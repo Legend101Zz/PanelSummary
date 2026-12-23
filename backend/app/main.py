@@ -11,19 +11,26 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app.api.auth import router as auth_router
 from app.api.editions import router as editions_router
 from app.api.library import router as library_router
 from app.api.status import router as status_router
 from app.api.samples import router as samples_router
+from app.body_limit import BodyLimitMiddleware
 from app.db import close_db, init_db
 from app.origin import OriginCheckMiddleware
+from app.pdf_pages import PageNotShown, PdfNotRead
+from app.pdf_process import PdfBusy, PdfTooHeavy, stopped_with_the_service
+from app.refusals import short_refusal
 from app.settings import get_settings
 
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 # The database driver's own command log (DEBUG) quotes every query, with the emails, states and tokens in
 # them. Whatever level the root logger is given, that stays off.
 logging.getLogger("pymongo").setLevel(logging.WARNING)
@@ -33,7 +40,8 @@ logging.getLogger("pymongo").setLevel(logging.WARNING)
 async def lifespan(_app: FastAPI):
     await init_db()
     get_settings().pdf_dir.mkdir(parents=True, exist_ok=True)
-    yield
+    with stopped_with_the_service():
+        yield
     close_db()
 
 
@@ -44,7 +52,9 @@ if "*" in get_settings().cors_origins_list:
 _docs = {} if get_settings().api_docs else {"docs_url": None, "redoc_url": None, "openapi_url": None}
 app = FastAPI(title="PanelSummary API", version="3.0.0", lifespan=lifespan, **_docs)
 # The last middleware added is the outermost: CORS answers preflight requests and decorates every
-# response, then the Origin check refuses writes from other sites before any route runs.
+# response, then the Origin check refuses writes from other sites before any route runs, then the body limit
+# refuses a large body before FastAPI parses it.
+app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(OriginCheckMiddleware)
 app.add_middleware(
     CORSMiddleware,
@@ -53,6 +63,32 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+app.add_exception_handler(RequestValidationError, short_refusal)
+
+
+@app.exception_handler(PdfTooHeavy)
+async def page_too_heavy(_request: Request, _error: PdfTooHeavy) -> JSONResponse:
+    return JSONResponse({"detail": "This page is too heavy to show."}, status_code=422)
+
+
+@app.exception_handler(PageNotShown)
+async def page_not_shown(_request: Request, error: PageNotShown) -> JSONResponse:
+    logger.warning("a page of a PDF could not be shown: %s", error)
+    return JSONResponse({"detail": "This page can't be shown."}, status_code=422)
+
+
+@app.exception_handler(PdfNotRead)
+async def pdf_not_read(_request: Request, error: PdfNotRead) -> PlainTextResponse:
+    """What any other fault of the server answers. It is caught here because the log of those names the file."""
+    logger.error("a stored PDF could not be read, written or removed: %s", error)
+    return PlainTextResponse("Internal Server Error", status_code=500)
+
+
+@app.exception_handler(PdfBusy)
+async def too_many_pages(_request: Request, _error: PdfBusy) -> JSONResponse:
+    return JSONResponse({"detail": "Too many pages are being drawn right now. Try again in a moment."}, status_code=503)
+
+
 app.include_router(library_router)
 app.include_router(editions_router)
 app.include_router(status_router)

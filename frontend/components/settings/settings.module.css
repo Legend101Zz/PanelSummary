@@ -135,6 +135,10 @@
 .inp:disabled { color: var(--app-ink2); border-style: dashed; cursor: not-allowed; }
 /* What went wrong, in words; the thick edge of the field is not the only sign. */
 .problem { font-size: 16px; line-height: 1.4; font-weight: 700; color: var(--app-ink); }
+/* The line under the Privacy switch, "Saved." and the invisible copy of the longest line share one cell: it never changes its height. */
+.lineRoom { display: grid; min-width: 0; }
+.lineRoom > * { grid-area: 1 / 1; min-width: 0; align-self: start; }
+.lineReserve { visibility: hidden; pointer-events: none; }
 .readonly { overflow-wrap: anywhere; }
 .method { display: flex; align-items: center; gap: 10px; }
 .deleteRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }

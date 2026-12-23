@@ -294,6 +294,25 @@ describe("Add a book in the B look", () => {
     // a damaged file: the button already says "Choose another PDF"
     expect(w.uploadProblem({ fileName: "a.pdf", message: "The PDF could not be read. The file may be damaged.", next: "Choose another PDF.", failed: null }).todo).toBeNull();
   });
+  it("a PDF that the server could not read just now is not called damaged, on any screen: its sentence is shown as it is", async () => {
+    const w = await import("./words");
+    const now = "We could not read this PDF right now. Upload it again in a few minutes.";
+    expect(w.withNextStep(w.failedReason(now))).toBe(now); // the shelf, the book page and a visitor's page
+    const p = w.uploadProblem({ fileName: "a.pdf", message: w.withNextStep(now), next: null, failed: null }); // the upload page
+    expect(JSON.stringify(p)).not.toMatch(/damaged/i);
+    expect(p.what).toBe(now);
+  });
+  it("the upload errors that do not say whether the PDF was added, or that are about the person or a book that went", async () => {
+    const w = await import("./words");
+    const of = (about: "unsure" | "signed-out" | "gone" | "stranger", message = "", next: string | null = null) => w.uploadProblem({ fileName: "a.pdf", message, next, failed: null, about });
+    expect(w.UPLOAD_MAY_BE_THERE).toBe("It may have been added: look at your shelf.");
+    expect(of("unsure", "The server answered 502.", w.TRY_AGAIN_NEXT)).toEqual({ kind: "unsure", title: "We can’t tell if this PDF was added", what: "The server answered 502. It may have been added: look at your shelf.", todo: "Try again in a moment." });
+    expect(of("unsure").what).toBe("It may have been added: look at your shelf.");
+    expect(of("signed-out", "Sign in first.")).toEqual({ kind: "signed-out", title: "We couldn’t add this PDF", what: "Sign in first.", todo: null });
+    expect(of("gone")).toEqual({ kind: "gone", title: "This book was removed.", what: null, todo: null });
+    const stranger = of("stranger");
+    expect(`${stranger.title} ${stranger.what}`).toBe(w.REMOVE_BOOK.notYou);
+  });
 });
 
 describe("the paid buttons' \"Press again\" lines (the press guard)", () => {
@@ -339,9 +358,9 @@ describe("words for a hosted site", () => {
       expect(t).not.toMatch(/start\.sh|stop\.sh|MINIMAX_API_KEY|your computer|backend|MongoDB/);
     }
   });
-  it("the 404 line follows accounts: private or deleted manga exist only with them", async () => {
+  it("the 404 line follows accounts: private or removed manga exist only with them", async () => {
     const { notFoundLine } = await import("./words");
-    expect(notFoundLine({ accounts: true, feed: false, share: false })).toBe("The link may be old, or the manga was made private or deleted.");
+    expect(notFoundLine({ accounts: true, feed: false, share: false })).toBe("The link may be old, or the manga was made private or removed.");
     expect(notFoundLine({ accounts: false, feed: false, share: true })).toBe("The link may be old, or the address may be mistyped.");
   });
   it("a manga that is not there or not for this person", async () => {
@@ -355,7 +374,14 @@ describe("words for a hosted site", () => {
     expect(ACCOUNT.ownerCantDelete).toBe("The owner account can't be deleted here.");
     expect(ACCOUNT.sampleCantDelete).toBe("This account holds the site's sample book, so it can't be deleted here.");
     expect(ACCOUNT.deleteTitle).toBe("Delete your account?");
-    expect(ACCOUNT.deleteBody).toBe("This deletes your account and the manga you made. You can't undo this.");
+    expect(ACCOUNT.deleteBody).toEqual([
+      "This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.",
+      "When you press Generate for a book, MiniMax, the AI service, reads it and makes reading notes. Books with reading notes stay with us, private ones too: the PDF, its text, the notes, the plans and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
+      "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
+    ]);
+    expect(ACCOUNT.deleteUnclear).toBe("We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.");
+    expect(ACCOUNT.deleteSignedOut).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted.");
+    expect(ACCOUNT.deleted).toBe("Your account was deleted.");
     expect(ACCOUNT.deleteField("sample")).toBe("Type @sample to confirm");
     expect(ACCOUNT.deleteCancel).toBe("Cancel");
     expect(ACCOUNT.deleteConfirm).toBe("Delete my account");
@@ -426,7 +452,24 @@ describe("words for people who cannot make manga", () => {
   });
   it("Keep private says on or off once", async () => {
     const { KEEP_PRIVATE } = await import("./words");
-    expect(KEEP_PRIVATE.on).toBe("Private, only you see it");
-    expect(KEEP_PRIVATE.off).toBe("Public, anyone with the link can read it");
+    expect(KEEP_PRIVATE.on).toBe("Private, only you and the site owner can see it");
+    expect(KEEP_PRIVATE.onSiteOwner).toBe("Private, only you see it");
+    expect(KEEP_PRIVATE.off).toBe("Public, anyone can find it on this site and read it");
+  });
+});
+
+describe("removing one book", () => {
+  it("has its words letter for letter", async () => {
+    const { REMOVE_BOOK } = await import("./words");
+    expect(REMOVE_BOOK).toMatchObject({ button: "Remove this book…", title: "Remove this book?", confirm: "Remove it", cancel: "Cancel", busy: "Removing" });
+  });
+  it("is told on the Privacy page, in the part about deleting, without changing its date", async () => {
+    const { PRIVACY_SECTIONS, PRIVACY_UPDATED } = await import("./words");
+    const section = PRIVACY_SECTIONS.find((s) => s.id === "delete")!;
+    const text = section.paragraphs.map((p) => p.join(""));
+    const read = text.findIndex((p) => p.startsWith("Books that MiniMax has read and made reading notes for stay"));
+    expect(text[read + 1]).toBe("You can also remove one book, from its page. The same happens to it: if MiniMax has read it and made reading notes for it, it stays with no owner; if not, it is deleted.");
+    expect(text[text.length - 1].startsWith("Backups made before that")).toBe(true);
+    expect(PRIVACY_UPDATED).toBe("Last updated 23 December 2026.");
   });
 });

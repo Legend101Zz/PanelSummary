@@ -70,6 +70,8 @@ ALLOWED_RELOADS = {
         "editions.py",
         "job = await GenerationJob.find_one(GenerationJob.id == ObjectId(edition.job_id))",
     ): "cancel: the job of an edition already loaded for writing",
+    ("library.py", "existing = await LibraryBook.get(existing.id)"): "upload: the uploader's own book, read again after its job ended",
+    ("library.py", "row = await LibraryBook.get(existing.id)"): "upload: the uploader's own book, when another send wrote it first",
 }
 
 

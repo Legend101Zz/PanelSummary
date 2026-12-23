@@ -95,8 +95,9 @@ describe("PickedVolume", () => {
     expect(unescape(render(BOOKS.unreadable))).toContain(">Couldn’t read PDF<");
     expect(render(BOOKS.notDrawn)).toContain(">Not drawn yet<");
     for (const key of ["short", "drawing", "stopped", "notDrawn"]) expect(unescape(render(BOOKS[key]))).toContain(volumeLine(BOOKS[key]));
-    // the unreadable line names the file in bold
-    expect(unescape(render(BOOKS.unreadable))).toContain("We found no text to read in <b>jataka tales scan</b>. Try a PDF with selectable text.");
+    // the unreadable line is the server's reason, as one line with no name pulled out of it
+    const locked = "This PDF is locked with a password. Upload one without a password.";
+    expect(unescape(render({ ...BOOKS.unreadable, error: locked }))).toContain(`>${locked}</p>`);
   });
 
   it("drawing and stopped show the progress grid as a picture with words", () => {
@@ -279,11 +280,11 @@ describe("Keep private on the picked-up volume", () => {
     for (const key of ["finished", "short"]) {
       const html = unescape(render(BOOKS[key]));
       expect(html).toContain("Keep private");
-      expect(keepLine(html)).toBe("Public, anyone with the link can read it");
+      expect(keepLine(html)).toBe("Public, anyone can find it on this site and read it");
       expect(html).toContain('role="switch"');
     }
     const priv = unescape(render({ ...BOOKS.finished, visibility: "private" }));
-    expect(keepLine(priv)).toBe("Private, only you see it");
+    expect(keepLine(priv)).toBe("Private, only you and the site owner can see it");
   });
 
   it("is not in the first action's group: the primary action stays the first thing to take focus", () => {
