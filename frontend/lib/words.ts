@@ -1333,6 +1333,11 @@ export const KEEP_PRIVATE = {
   onSiteOwner: "Private, only you see it. It does not show in the feed.",
   /** `on`, when the site owner looks at a member's book: the server lets only its maker make it public (backend/app/api/library.py), so there is no switch. */
   onMembersBook: "Private, only the person who made it and you can see it. Only they can make it public again.",
+  /** `on` and `onSiteOwner`, with a secret link that is on. */
+  onLink: "Private, only you, the site owner and people with the link can read it",
+  onSiteOwnerLink: "Private, only you and people with the link can read it.",
+  /** `off`, with a secret link from the time when it was private: it goes on, and the switch ends it. */
+  offLink: "Public, anyone can read it. Keep private also ends its secret link.",
 } as const;
 
 /** The night lamp over the shelf is a button: its name says what a click does. */

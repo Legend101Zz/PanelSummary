@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type Ref } from "react";
 import { ApiError } from "@/lib/api";
+import { FEATURES } from "@/lib/features";
 import { isSiteOwner, useMe } from "@/lib/me";
 import { ACCOUNT, KEEP_PRIVATE } from "@/lib/words";
 import { NotSaved, isUnauthorized, saveError, saveVisibility } from "@/components/account/saveError";
@@ -9,8 +10,8 @@ import { LockIcon, Switch, cx } from "@/components/ui";
 import styles from "./KeepPrivate.module.css";
 
 export interface KeepPrivateProps {
-  /** `undrawn`: its first page is not drawn, so a public one is seen by nobody else yet. */
-  book: { id: string; visibility: "public" | "private"; mine: boolean; undrawn?: boolean };
+  /** `undrawn`: its first page is not drawn, so a public one is seen by nobody else yet. `link`: its secret link is on (the maker alone is told). */
+  book: { id: string; visibility: "public" | "private"; mine: boolean; undrawn?: boolean; link?: string | null };
   /** The server answered: the book is now this. The page follows (the shelf draws a padlock, the page keeps the switch there). */
   onChanged?: (visibility: "public" | "private") => void;
   /** The server says there is no such book any more (404): the page finds out for itself. */
@@ -35,9 +36,15 @@ export function keepPrivateLine(on: boolean, error: string | null, onLine: strin
  * the server may grow the cell too; nothing is ever cut. The copies are hidden, aria-hidden, hold nothing to press and are marked as a
  * reserve (as the estimate box's copy is).
  */
-function LineReserve({ onLine, offLine }: { onLine: string; offLine: string }) {
+function LineReserve({ onLine, offLine, linked }: { onLine: string; offLine: string; linked?: readonly string[] }) {
   return (
     <>
+      {linked?.map((text) => (
+        <span key={text} className={cx(styles.line, styles.reserve)} aria-hidden="true" data-reserve="keep-private-line">
+          <LockIcon size={18} className={styles.lock} />
+          {text}
+        </span>
+      ))}
       <span className={cx(styles.line, styles.reserve)} aria-hidden="true" data-reserve="keep-private-line">
         <LockIcon size={18} className={styles.lock} />
         {onLine}
@@ -61,6 +68,8 @@ export interface KeepPrivateBodyProps {
   offLine?: string;
   /** The "off" line that the place is held for: the longer one, for a book whose first page may be drawn while this is open. */
   offReserve?: string;
+  /** The two lines of a manga with a secret link: it can be made and ended while this is open, so they have their place too. */
+  linked?: readonly string[];
   /** No switch: the person looking can't change it back (the site owner on a member's private book). Only the line. */
   locked?: boolean;
   /** `locked` came while the page was open: the switch leaves its place empty, so nothing moves. */
@@ -71,7 +80,7 @@ export interface KeepPrivateBodyProps {
 }
 
 /** What the block draws for one state: the switch, and the line (with its reserve) that the switch is described by. No state of its own. */
-export function KeepPrivateBody({ lineId, visibility, error, onLine = KEEP_PRIVATE.on, offLine = KEEP_PRIVATE.off, offReserve = offLine, locked = false, held = false, lineRef, className, onChoose }: KeepPrivateBodyProps) {
+export function KeepPrivateBody({ lineId, visibility, error, onLine = KEEP_PRIVATE.on, offLine = KEEP_PRIVATE.off, offReserve = offLine, linked, locked = false, held = false, lineRef, className, onChoose }: KeepPrivateBodyProps) {
   const on = visibility === "private";
   const line = keepPrivateLine(on, error, onLine, offLine);
   return (
@@ -87,7 +96,7 @@ export function KeepPrivateBody({ lineId, visibility, error, onLine = KEEP_PRIVA
           {on && !line.alert ? <LockIcon size={18} className={styles.lock} /> : null}
           {line.text}
         </p>
-        {locked && !held ? null : <LineReserve onLine={onLine} offLine={offReserve} />}
+        {locked && !held ? null : <LineReserve onLine={onLine} offLine={offReserve} linked={linked} />}
       </div>
     </div>
   );
@@ -145,8 +154,10 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
   }
 
   // on their own book the site owner alone may be told that nobody else sees it
-  const onLine = !book.mine ? KEEP_PRIVATE.onMembersBook : isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwner : KEEP_PRIVATE.on;
-  const drawnLine = book.mine ? KEEP_PRIVATE.off : KEEP_PRIVATE.offMembersBook;
+  const withLink = isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwnerLink : KEEP_PRIVATE.onLink;
+  // a link of a public manga ends with the press that makes it private
+  const onLine = !book.mine ? KEEP_PRIVATE.onMembersBook : book.link && book.visibility === "private" ? withLink : isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwner : KEEP_PRIVATE.on;
+  const drawnLine = !book.mine ? KEEP_PRIVATE.offMembersBook : book.link ? KEEP_PRIVATE.offLink : KEEP_PRIVATE.off;
   const undrawnLine = book.mine ? KEEP_PRIVATE.offUndrawn : KEEP_PRIVATE.offUndrawnMembersBook;
 
   return (
@@ -157,6 +168,7 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
       onLine={onLine}
       offLine={book.undrawn ? undrawnLine : drawnLine}
       offReserve={cameUndrawn || book.undrawn ? undrawnLine : drawnLine}
+      linked={FEATURES.share && book.mine ? [withLink, KEEP_PRIVATE.offLink] : undefined}
       locked={locked}
       held={hadSwitch}
       lineRef={line}
