@@ -112,10 +112,19 @@
   .preview { width: 310px; }
   .places { gap: 6px 2px; }
 }
-@media (max-width: 560px) {
+/* a phone, and the narrow column of a turned one */
+@media (max-width: 560px), (max-height: 480px) and (min-width: 600px) {
   .copy, .make > button { width: 100%; }
   .make { align-items: stretch; }
   .burst { right: -6px; }
+}
+/* a turned phone: the picture stands beside the link, or "Copy link" would be under the fold */
+@media (max-height: 480px) and (min-width: 600px) {
+  .body { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: start; }
+  .body > * { grid-column: 2; }
+  .body > .preview { grid-area: 1 / 1 / span 3; width: auto; }
+  /* the words that there is nothing to share any more: no picture is beside them */
+  .body > .note:last-child { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .picture img.fill { transition: opacity 160ms linear; }

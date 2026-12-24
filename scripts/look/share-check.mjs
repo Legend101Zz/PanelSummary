@@ -284,7 +284,7 @@ let browser = null;
 /** A tab that notes every request with its headers, every console line, and every movement of the page. */
 async function open({ width = 1440, height = width < 700 ? 844 : 900, theme = "light", cookie = "", motion = "reduce" } = {}) {
   browser ??= await launchChrome();
-  const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: theme, reducedMotion: motion, hasTouch: width < 700, isMobile: width < 700, permissions: ["clipboard-read", "clipboard-write"] });
+  const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: theme, reducedMotion: motion, hasTouch: width < 700 || height < 480, isMobile: width < 700 || height < 480, permissions: ["clipboard-read", "clipboard-write"] });
   if (cookie) await ctx.addCookies([{ name: "ps_session", value: cookie.split("=")[1], domain: WEB.hostname, path: "/", httpOnly: true, sameSite: "Lax" }]);
   await ctx.addInitScript(() => {
     window.__moved = [];
@@ -1130,7 +1130,7 @@ const parts = {
         return bad;
       });
     press = "done";
-    for (const [width, height, doubled] of [[1440, 900], [1366, 650], [820, 1180], [720, 450], [390, 844], [390, 844, true], [360, 640], [360, 640, true], [320, 480], [844, 390]]) {
+    for (const [width, height, doubled] of [[1440, 900], [1366, 650], [820, 1180], [720, 450], [390, 844], [390, 844, true], [360, 640], [360, 640, true], [320, 480], [844, 390], [844, 390, true], [667, 375]]) {
       const bad = [];
       for (const theme of doubled ? ["light"] : ["light", "dark"]) {
         for (const [name, cookie, path, link] of [["long", "", `/m/${TITLED[5].id}/3`, null], ["none", MAKER, `/books/${OWN}`, null], ["on", MAKER, `/books/${OWN}`, "mAde_0".padEnd(43, "x")]]) {
@@ -1147,6 +1147,10 @@ const parts = {
           await openMenu(tab, name === "none" ? "[data-share=make]" : "[data-share=copy]");
           await tab.waitForTimeout(150);
           await tab.screenshot({ path: join(OUT, `menu-${name}-${width}x${height}${doubled ? "-doubled" : ""}-${theme}.png`) });
+          if (height < 480 && !doubled) {
+            const { y, height: high } = await inMenu(tab, name === "none" ? "[data-share=make]" : "[data-share=copy]").boundingBox();
+            if (y + high > height) bad.push(`${name}, ${theme}: the first button ends at ${Math.round(y + high)}, under the fold`);
+          }
           bad.push(...(await reach(tab)).map((b) => `${name}, ${theme}: ${b}`), ...(await moved(tab)).map((m) => `${name}, ${theme}: moved ${m}`));
           await ctx.close();
         }
