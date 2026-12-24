@@ -791,8 +791,8 @@ export const withLink = (link: string) => {
   const headers = { "X-Share-Link": link };
   const read = <T>(path: string) => request<T>(path, { headers });
   return {
-    /** 404 once the link was turned off. */
-    whose: () => read<LinkedBook>("/links/me"),
+    /** 404 once the link was turned off. The reader waits for it with each page, and asks once more: together no longer than for anything else. */
+    whose: () => request<LinkedBook>("/links/me", { headers }, READ_LIMIT_MS / 2),
     getBook: (bookId: string) => read<BookDetail>(`/books/${bookId}`),
     listEditions: (bookId: string) => read<Edition[]>(`/books/${bookId}/editions`),
     getEdition: (editionId: string) => read<EditionDetail>(`/editions/${editionId}`),

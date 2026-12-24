@@ -17,6 +17,11 @@ const nextConfig: NextConfig = {
   // The title and the preview tags stand in the first bytes of a page for everybody. Next sends them later, somewhere in the body, to whoever is not on
   // its list of robots, and a chat app that is not on it would show no preview. Only the shared pages wait for theirs (lib/serverApi.ts: 2 seconds at most).
   htmlLimitedBots: /.*/,
+  // An address with a slash at its end goes to the one without it, as by Next's own rule. But that one also answers for /s/{link}/, before the middleware runs:
+  // it repeats the secret link in the answer, which a browser keeps. Such a page is answered as it is asked for. (Not in the middleware: that can only name a
+  // full address, and behind the https proxy it takes the server's own for it.)
+  skipTrailingSlashRedirect: true,
+  redirects: async () => [{ source: "/:path((?!(?:s|%73)/).+)/", destination: "/:path", permanent: true }],
   headers: async () =>
     ["/_next/static/:path+", "/fonts/:path+", "/favicon.ico", "/icon.svg"].map((source) => ({
       source,

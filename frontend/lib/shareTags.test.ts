@@ -42,10 +42,14 @@ describe("the preview of a shared page", () => {
     expect(tags).toMatchObject({ openGraph: { images: [{ url: `${SITE}/api/cards/m/${B}/3.png` }] }, twitter: { images: [{ url: `${SITE}/api/cards/m/${B}/3.png` }] } });
   });
 
-  it("of a manga that is not there, or of which nothing is known, and of a site that does not know its own address: the site's plain tags", () => {
+  it("of a manga that is not there: the site's plain tags, and no robot keeps the page", () => {
     for (const kind of ["manga", "link"] as const) for (const page of [1, 3]) expect(shareTags(kind, null, page, SITE)).toEqual({ robots: { index: false } });
-    expect(shareTags("manga", BOOK, 1, null)).toEqual({ robots: { index: false } });
     expect(shareTags("link", BOOK, 1, SITE)).toEqual({ robots: { index: false } }); // a link without a card is none
+  });
+
+  it("of a site that does not know its own address: the site's plain tags. A public manga may still be found", () => {
+    expect(shareTags("manga", BOOK, 1, null)).toEqual({});
+    expect(shareTags("link", { ...BOOK, card: "c4rd" }, 1, null)).toEqual({ robots: { index: false } });
   });
 
   it("a strange title stays as it is, whole", () => {

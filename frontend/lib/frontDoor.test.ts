@@ -1,6 +1,7 @@
 // The way in (app/route.ts): `/` is no page. It sends a visitor to the feed, and a browser with a session cookie to the shelf.
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { unstable_doesMiddlewareMatch as matches } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
 import { GET } from "@/app/route";
@@ -23,13 +24,14 @@ describe("the way in", () => {
     expect(leads("", "?signin=failed")).toBe("/feed?signin=failed");
     expect(leads("ps_session=x", "?signin=closed")).toBe("/shelf?signin=closed");
   });
-  it("only for now (307), and nothing may keep the answer: the same address leads elsewhere after a sign-in", () => {
+  it("only for now (307), and nothing may keep the answer: the same address leads elsewhere after a sign-in", async () => {
     for (const cookie of ["", "ps_session=x"]) {
       expect(answer(cookie).status).toBe(307);
       expect(answer(cookie).headers.get("cache-control")).toBe("no-store");
     }
-    // Next answers a redirect of the config without the headers that the config gives the address
-    expect(config.redirects).toBeUndefined();
+    // Next answers a redirect of the config without the headers that the config gives the address: none may stand at this one
+    const rules = (await config.redirects?.()) ?? [];
+    for (const path of ["/", "/?signin=failed"]) expect(rules.filter((r) => matches({ config: { matcher: [r.source] }, nextConfig: {}, url: path })), path).toEqual([]);
   });
   it("the cookie has the two names that the server writes", () => {
     const sessions = readFileSync(join(ROOT, "../backend/app/sessions.py"), "utf8");

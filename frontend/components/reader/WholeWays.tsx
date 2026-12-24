@@ -5,7 +5,8 @@ import { underLink } from "@/lib/shareAddress";
 
 /**
  * On a page that a secret link opened, every way out is a page that the browser loads anew. Next's router would fetch it instead, and tell the server with
- * the request which page it comes from: the link, in two headers that a log can keep. (Nor may anything be fetched ahead: lib/fetchAhead.ts.) Draws nothing.
+ * the request which page it comes from: the link, in two headers that a log can keep. (Nor may anything be fetched ahead: lib/fetchAhead.ts.) It stands in
+ * the root layout: when the reader breaks, the crash page takes its place, and that one has links too. Draws nothing.
  */
 export function WholeWays() {
   useEffect(() => {

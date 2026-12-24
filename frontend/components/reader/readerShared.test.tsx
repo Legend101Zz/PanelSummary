@@ -8,6 +8,7 @@ import { MeContext, type MeState } from "@/lib/me";
 import { addressed, elementsWith, emptyPage, stage } from "@/lib/testing/stage";
 import { Fin } from "./FinView";
 import { PageState, Reader, type SharedView } from "./Reader";
+import { SharedReader } from "./SharedReader";
 import { SharedStrip } from "./SharedStrip";
 
 // The reader on a shared page: who shared it, the address, the ways out, and a secret link that goes with every question and can be turned off at any time.
@@ -15,7 +16,7 @@ const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
 const B = "0123456789abcdef01234567";
 const server = vi.hoisted(() => ({ book: {} as unknown, editions: [] as unknown, edition: {} as unknown, whose: {} as unknown, asked: [] as string[], failed: [] as number[], query: "", held: null as Promise<void> | null }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(server.query) }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(server.query), usePathname: () => window.location.pathname }));
 vi.mock("@/lib/hooks", async (original) => ({ ...(await original<typeof import("@/lib/hooks")>()), usePoll: () => undefined }));
 vi.mock("@/lib/api", async (original) => {
   const reads = (by: string) => {
@@ -127,6 +128,36 @@ describe("who shared it", () => {
     }
   });
 
+  it("a book that is slow to answer does not keep the page from them for long; what comes late waits for the next page, so nothing moves", async () => {
+    let answer = () => {};
+    server.held = new Promise((r) => (answer = r));
+    const s = open({ ...PUBLIC, signedIn: true }, MEMBER);
+    await s.settle();
+    site.later(1000);
+    await s.settle();
+    expect(s.seen()).toBe(false);
+    site.later(2000);
+    await s.settle();
+    expect([s.seen(), s.strip(), s.props(CardMenu), s.art()]).toEqual([true, undefined, undefined, ['<svg id="p1"/>']]);
+    await s.next();
+    answer();
+    await s.settle();
+    expect([s.strip(), s.props(CardMenu)]).toEqual([undefined, undefined]);
+    await s.next();
+    expect([s.strip(), s.props(CardMenu)?.bookId]).toEqual([KNOWN, B]);
+    await s.prev();
+    await s.prev();
+    expect(s.strip()).toEqual(KNOWN);
+  });
+
+  it("and one that answered in time stays as it is", async () => {
+    const s = open({ ...PUBLIC, signedIn: true }, MEMBER);
+    await s.settle();
+    site.later();
+    await s.settle();
+    expect([s.seen(), s.strip()]).toEqual([true, KNOWN]);
+  });
+
   it("where the web server knew nothing, the book says it", async () => {
     const s = open({ ...PUBLIC, book: null });
     expect([s.seen(), s.strip()]).toEqual([false, undefined]);
@@ -223,6 +254,21 @@ describe("the page and the address of a public manga", () => {
     popped();
     await s.settle();
     expect(s.counter()).toBe("Page 1 of 4");
+  });
+
+  it("Back from another page opens the page of the address: the web server's answer is kept, and is of the first visit", async () => {
+    const start = (now: string, asked: number, page: number) => {
+      at(now);
+      return stage(SharedReader, { bookId: B, asked, page, book: KNOWN, signedIn: false }).props(Reader)?.shared;
+    };
+    expect(start(`/m/${B}`, 1, 1)).toEqual(PUBLIC);
+    expect(start(`/m/${B}/3`, 3, 3)?.page).toBe(3);
+    expect(start(`/m/${B}/99`, 99, 1)?.page).toBe(1); // the web server knew that it is not drawn
+    // the address followed the reader after these
+    expect(start(`/m/${B}/3`, 1, 1)?.page).toBe(3);
+    expect(start(`/m/${B}/4`, 3, 3)?.page).toBe(4);
+    expect(start(`/m/${B}`, 3, 3)?.page).toBe(1);
+    expect(start(`/m/${B}/2`, 99, 1)?.page).toBe(2);
   });
 
   it("the title of the tab is the manga's from the start", async () => {
@@ -330,13 +376,96 @@ describe("a secret link", () => {
     expect(s.ways()).toEqual(["/feed"]);
   });
 
-  it("an answer that is lost says that the page could not be loaded, not that it is not here", async () => {
+  it("an answer that is lost is asked for once more", async () => {
     const s = open(SECRET);
     await s.settle();
     server.whose = lost();
     await s.next();
+    expect([s.art(), s.props(PageState)]).toEqual([[], undefined]);
+    server.whose = { book_id: B };
+    site.later();
+    await s.settle();
+    expect(s.art()).toEqual(['<svg id="p2"/>']);
+  });
+
+  it("lost again, it says that the page could not be loaded, not that it is not here", async () => {
+    const s = open(SECRET);
+    await s.settle();
+    server.whose = lost();
+    await s.next();
+    const asked = server.asked.length;
+    site.later();
+    await s.settle();
     expect(s.props(PageState)?.error).toBe("Can't reach PanelSummary.");
     expect(s.words()).not.toContain("This manga is not here.");
+    expect(server.asked.slice(asked)).toEqual(["LINK whose"]);
+  });
+
+  it("turned off at the second question, it is not here", async () => {
+    const s = open(SECRET);
+    await s.settle();
+    server.whose = lost();
+    await s.next();
+    server.whose = gone();
+    site.later();
+    await s.settle();
+    expect(s.words()).toContain("This manga is not here.");
+  });
+
+  describe("opened again", () => {
+    const visit = async (type: string) => {
+      vi.stubGlobal("performance", { getEntriesByType: (what: string) => (what === "navigation" ? [{ type }] : []) });
+      at(`/s/${LINK}`);
+      Object.assign(site, { localStorage: kept });
+      Object.assign(window, { localStorage: kept });
+      const s = open(SECRET);
+      await s.settle();
+      return s;
+    };
+    let store: Map<string, string>;
+    const kept = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+    beforeEach(() => void (store = new Map()));
+
+    it("by the reload that the reader asks for, or by Back: at the page that was wanted, which the address does not say", async () => {
+      const s = await visit("navigate");
+      await s.next();
+      server.whose = lost();
+      await s.next();
+      site.later();
+      await s.settle();
+      expect(s.props(PageState)?.error).toBe("Can't reach PanelSummary.");
+      server.whose = { book_id: B };
+      for (const type of ["reload", "back_forward"]) {
+        server.asked = [];
+        const again = await visit(type);
+        expect([again.counter(), again.art()], type).toEqual(["Page 3 of 4", ['<svg id="p3"/>']]);
+        expect(server.asked, type).not.toContain("LINK page e1:1");
+      }
+      expect([...store.keys()].join()).not.toContain(LINK);
+    });
+
+    it("from the chat: at page 1", async () => {
+      store.set("ps:last-page:e1", "3");
+      expect((await visit("navigate")).counter()).toBe("Page 1 of 4");
+    });
+
+    it("a page that is not drawn or not there (any more) is page 1", async () => {
+      server.edition = { ...EDITION, pages: pages(4, [3]) };
+      for (const n of ["3", "99"]) {
+        store.set("ps:last-page:e1", n);
+        expect((await visit("reload")).counter(), n).toBe("Page 1 of 4");
+      }
+    });
+
+    it("the page that a public address names counts, whatever was read before", async () => {
+      store.set("ps:last-page:e1", "3");
+      vi.stubGlobal("performance", { getEntriesByType: () => [{ type: "reload" }] });
+      at(`/m/${B}/2`);
+      Object.assign(window, { localStorage: kept });
+      const s = open({ ...PUBLIC, page: 2 });
+      await s.settle();
+      expect(s.counter()).toBe("Page 2 of 4");
+    });
   });
 
   it("the plain reader asks nothing about a link", async () => {

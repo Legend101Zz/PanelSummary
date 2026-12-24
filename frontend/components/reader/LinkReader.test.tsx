@@ -24,10 +24,9 @@ describe("what a secret link opens", () => {
     return { ...s, says: s.all("p").map((p) => p.props.children) };
   };
 
-  it("is the reader of its book, from page 1, and every way out is a new page", async () => {
+  it("is the reader of its book, from page 1", async () => {
     const s = await open();
     expect(s.props(Reader)).toEqual({ bookId: B, shared: { page: 1, link: LINK, book: props.book, signedIn: false } });
-    expect(s.all(WholeWays)).toHaveLength(1);
     expect(server.asked).toBe(0);
   });
 
@@ -39,7 +38,7 @@ describe("what a secret link opens", () => {
   it("one that opens nothing is not here, and one without an answer could not be loaded", async () => {
     server.whose = new ApiError("Nothing is here.", 404);
     const none = await open({ bookId: null, book: null });
-    expect([none.says, none.all(Link)[0].props.href, none.all(WholeWays).length]).toEqual([["This manga is not here.", "The link may be old, or the manga was made private or removed."], "/feed", 1]);
+    expect([none.says, none.all(Link)[0].props.href]).toEqual([["This manga is not here.", "The link may be old, or the manga was made private or removed."], "/feed"]);
     server.whose = new ApiError("no answer", 0);
     expect((await open({ bookId: null, book: null })).says).toEqual(["The manga could not be loaded. Try again in a minute."]);
   });

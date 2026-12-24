@@ -409,8 +409,11 @@ node scripts/look/share-check.mjs [--only tags,alike,pages,lost,headers,secret,o
 
 - `tags`, `alike`, `pages`, `lost`, `headers` ask without a browser: the tags stand in the head for each robot, a private manga answers like one that does not
   exist to the byte, a strange page number is page 1, an API that does not answer gives plain tags within 2 seconds, and what goes with `/s/`.
-- `secret`, `off`, `still`, `address` are in Chrome: a secret link is in no address, header, storage or console line but the API's own header; it is turned off
-  while it is read; nothing moves when it is decided who is looking; the address follows the page. `shots` takes the pictures.
+- `secret`, `off`, `still`, `address` are in Chrome: a secret link is in no address, header, storage or console line but the API's own header, whichever way a
+  guest or the maker leaves, also from the crash page; it is turned off while it is read, or an answer about it is lost; nothing moves when it is decided who is
+  looking; the address follows the page, and Back opens it. `shots` takes the pictures.
+
+Run `csp-check.mjs` before or after it, not beside it: that one needs a port 8150 where nobody answers.
 
 Run it after every change to these pages, the reader, the middleware, `next.config.ts` or a link in the frame of the site, and after every update of Next: what
 its router tells the server with a request can change.

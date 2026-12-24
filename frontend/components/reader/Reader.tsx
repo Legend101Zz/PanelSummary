@@ -21,7 +21,7 @@ import { fetchAhead } from "@/lib/fetchAhead";
 import { FEATURES } from "@/lib/features";
 import { useMedia, useNow, usePoll, useReducedMotion } from "@/lib/hooks";
 import { dropSave, leftSave } from "@/lib/pendingSave";
-import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
+import { isReachedPage, readPosition, readPreference, savePosition, savePreference } from "@/lib/position";
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { pageAsked, sharedHref } from "@/lib/shareAddress";
 import { useOperatorHints } from "@/lib/operator";
@@ -112,6 +112,12 @@ interface Way {
 }
 
 const PLAIN = { getBook, listEditions, getEdition, loadPage };
+/** So long nothing is shown on a shared page to a person who may be the maker, while the book does not say whose it is. */
+const WHOSE_MS = 1500;
+/** After so long an answer about a secret link that got lost is asked for once more. */
+const AGAIN_MS = 1000;
+/** The browser shows an address again that it had already: a reload, or Back. */
+const openedAgain = () => /^(reload|back)/.test((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type ?? "");
 export const isGone = (e: unknown) => e instanceof ApiError && e.status === 404;
 
 export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView }) {
@@ -126,8 +132,10 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
   // the book as this reader may see it: its title, who made it and whether the source PDF is theirs to open
   const [book, setBook] = useState<BookDetail | null>(null);
   const bookTitle = book?.title ?? shared?.book?.title ?? "";
-  // nobody will say whose book it is
-  const [bookLost, setBookLost] = useState(false);
+  // On a shared page nothing is shown before it is known whose book it is. Without an answer the reader goes on all the same, and what comes late (the
+  // strip, the menu) waits for the next page, so that nothing moves.
+  const unsure = !!shared && !book && (shared.signedIn || !shared.book);
+  const [late, setLate] = useState(false);
   const hints = useOperatorHints();
   const [fatal, setFatal] = useState<ReaderEndKind | null>(null);
   const [pos, setPos] = useState<Pos>({ page: urlPage, panel: 0 });
@@ -201,7 +209,7 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
     read
       .getBook(bookId)
       .then((b) => setBook(b))
-      .catch((e) => (onShared && isGone(e) ? setFatal("missing") : setBookLost(true)));
+      .catch((e) => onShared && (isGone(e) ? setFatal("missing") : setLate(true)));
   }, [bookId, read, onShared, savesAnew]);
 
   useEffect(() => {
@@ -210,17 +218,33 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
       .listEditions(bookId)
       .then((list) => {
         const found = onShared ? editionShown(list) : list[0];
+        if (found && link && openedAgain()) setPos({ page: readPosition(found.id) ?? 1, panel: 0 });
         if (found) setEditionId(found.id);
         else setFatal("empty");
       })
       .catch((e) => setFatal(isGone(e) ? "missing" : "load"));
-  }, [bookId, read, onShared, editionId]);
+  }, [bookId, read, link, onShared, editionId]);
+
+  useEffect(() => {
+    if (!unsure) return;
+    const timer = window.setTimeout(() => setLate(true), WHOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [unsure]);
+  useEffect(() => {
+    if (!unsure) setLate(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pos.page]);
 
   // A secret link can be turned off while somebody reads. The pages around this one are here already, so the server is asked with each one that is turned to.
   const linkIsOn = useCallback(async () => {
     if (!link) return;
-    await withLink(link)
-      .whose()
+    const { whose } = withLink(link);
+    await whose()
+      .catch(async (e) => {
+        if (isGone(e)) throw e;
+        await new Promise((r) => window.setTimeout(r, AGAIN_MS));
+        return whose();
+      })
       .catch((e) => {
         if (isGone(e)) setFatal("missing");
         throw e;
@@ -323,12 +347,15 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
         if (live && missing) await loadEdition().catch(() => undefined);
         if (!live) return;
         if (missing) setLoaded({ n, page: null, missing });
-        else setLoaded({ n, page: null, error: e instanceof Error ? e.message : "This page could not be loaded." });
+        else {
+          setLoaded({ n, page: null, error: e instanceof Error ? e.message : "This page could not be loaded." });
+          if (link) savePosition(editionId, n); // for the reload that this asks for: the address of a secret link names no page
+        }
       });
     return () => {
       live = false;
     };
-  }, [editionId, pos.page, summary?.status, read, linkIsOn, loadEdition]);
+  }, [editionId, pos.page, summary?.status, read, link, linkIsOn, loadEdition]);
 
   // neighbours, so turning a page is instant
   useEffect(() => {
@@ -801,10 +828,9 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
     return readerEndScreen(visiting ? sharedEnd(fatal) : readerEnd(fatal, mayMake, hints, signedIn).lines, way, fatalRef);
   }
 
-  // Somebody else's manga: the strip that says who shared it, and the menu. A browser without a session is not the maker's, so a shared page has them at
-  // once; else nothing of it is shown before the book says whose it is, and then everything at once: nothing moves.
-  const by = book ? (book.mine ? null : { title: book.title, maker: book.owner_handle }) : !shared?.signedIn ? shared?.book : null;
-  const held = onShared && !book && !bookLost && !by;
+  // Somebody else's manga: the strip that says who shared it, and the menu. A browser without a session is not the maker's, so a shared page has them at once.
+  const by = book ? (book.mine || late ? null : { title: book.title, maker: book.owner_handle }) : unsure ? null : shared?.book;
+  const held = unsure && !late;
   const strip = onShared && by?.maker ? <SharedStrip title={by.title} maker={by.maker} /> : null;
 
   return (

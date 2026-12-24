@@ -124,7 +124,7 @@ describe("a page that a secret link opens", () => {
   const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
   const SECRET = { "referrer-policy": "no-referrer", "x-robots-tag": "noindex", "cache-control": "no-store" };
   it("tells no other page where the reader comes from, and is kept by nobody, whatever is written after /s", () => {
-    for (const path of [`/s/${LINK}`, "/s/short", "/s", `/s/${LINK}/x`, `/%73/${LINK}`]) {
+    for (const path of [`/s/${LINK}`, "/s/short", "/s", `/s/${LINK}/x`, `/%73/${LINK}`, `/s/${LINK}/`, "/s/"]) {
       const { headers } = ask(path);
       for (const [name, value] of Object.entries(SECRET)) expect(headers.get(name), `${path} ${name}`).toBe(value);
       expect(headers.get("content-security-policy"), path).toContain("default-src 'none'");
@@ -132,6 +132,18 @@ describe("a page that a secret link opens", () => {
   });
   it("no other page has these", () => {
     for (const path of ["/", "/feed", "/m/0123456789abcdef01234567", "/settings"]) for (const name of Object.keys(SECRET)) expect(ask(path).headers.get(name), `${path} ${name}`).toBeNull();
+  });
+});
+
+// Next would answer an address with a slash at its end by itself, before the middleware: with the secret link in a header and in the body, and without the headers above.
+describe("a slash at the end of an address", () => {
+  it("goes away, as with Next's own rule, but not from a secret address: that page is answered as it is asked for", async () => {
+    expect(nextConfig.skipTrailingSlashRedirect).toBe(true);
+    const [rule, ...others] = await nextConfig.redirects!();
+    expect([rule.destination, "permanent" in rule && rule.permanent, others]).toEqual(["/:path", true, []]);
+    const goes = (path: string) => matches({ config: { matcher: [rule.source] }, nextConfig: {}, url: path });
+    for (const path of ["/feed/", "/m/0123456789abcdef01234567/3/", "/sx/", "/x/s/", "/fonts/x/"]) expect(goes(path), path).toBe(true);
+    for (const path of ["/s/sEcret_link-0123456789abcdefghijklmnopqrstu/", "/s/", "/s/x/y/", "/%73/x/", "/", "/feed", "/s/x"]) expect(goes(path), path).toBe(false);
   });
 });
 

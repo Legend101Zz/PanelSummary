@@ -13,13 +13,14 @@
 //   alike     a private, a hidden, an undrawn and an unknown manga get the same answer to the byte (the id and the nonce taken out), also with the maker's
 //             own session; and so do a link that was turned off and one that never was
 //   pages     /99, /0, /abc, /-1, /1e3, /007 are page 1; what can be no link and no book is not here, and the API is not asked about it
-//   lost      an API that is down, says 503 or never answers: plain tags within 2 seconds, and never an error page
+//   lost      an API that is down, says 503 or never answers: plain tags within 2 seconds, never an error page, and /m/ is not closed to search robots for it
 //   headers   what goes with /s/, also when it is not here, with HEAD and with a slash at the end
-//   secret    in Chrome: a manga is read with a secret link, reported and left by each way out. The link stands in no address and no header but the API's own,
-//             in no storage, no console line and no referrer
-//   off       in Chrome: the link is turned off while it is read; the next page and the one before are not here
-//   still     in Chrome: nothing moves when it is decided who is looking, for a guest, a member and the maker, wide and phone
-//   address   in Chrome: the address follows the page in the same entry of the history; a reload and Back open that page
+//   secret    in Chrome, as a guest and as the maker: a manga is read with a secret link, reported and left by every way out, also those of the crash page and of
+//             the page that is not here. The link stands in no address and no header but the API's own, in no storage, no console line and no referrer
+//   off       in Chrome: the link is turned off while it is read; the next page and the one before are not here. An answer about the link that is lost once
+//             costs nothing, and lost twice, the reload that is asked for opens the page that was wanted
+//   still     in Chrome: nothing moves when it is decided who is looking, for a guest, a member and the maker, wide and phone, also when the book answers late
+//   address   in Chrome: the address follows the page in the same entry of the history; Back and a reload open that page
 //   shots     pictures, light and dark, wide and phone
 //
 // Last line: PASSED|FAILED: N ok, M failed. Pictures: <dir>
@@ -82,6 +83,10 @@ const books = {
 let linkIsOn = true;
 /** Milliseconds that the book's own answer to a browser takes. */
 let bookTakes = 0;
+/** So many questions of a browser about the link get a 503. */
+let linkFails = 0;
+/** This page breaks the reader. */
+let badPage = 0;
 /** Every request that arrived here. */
 let heard = [];
 
@@ -114,7 +119,7 @@ function answer(path, { cookie = "", "x-share-link": link }) {
     const found = sample.pages.find((p) => p.page_number === Number(n));
     if (!found) return null;
     const { spec: _spec, receipts: _receipts, warnings: _warnings, _id, edition_id: _edition, units: _units, ...page } = found;
-    return { ...page, ...(found.page_number === 5 ? { status: "failed", svg: null } : {}), claim_details: [], speakers: {}, sources: [] };
+    return { ...page, ...(found.page_number === 5 ? { status: "failed", svg: null } : {}), ...(found.page_number === badPage ? { panels: null } : {}), claim_details: [{ id: "c1", text: "A claim", source: [{ unit: "s1u1", page: 2 }] }], speakers: {}, sources: [] };
   }
   return null;
 }
@@ -128,6 +133,7 @@ const api = createServer((req, res) => {
   if (path.includes(DOWN.drops)) return req.socket.destroy();
   if (path.includes(DOWN.hangs) || req.headers["x-share-link"] === HANGS_LINK) return;
   if (path.includes(DOWN[503])) return res.writeHead(503, cors).end();
+  if (fromBrowser && path === "/links/me" && linkFails) return linkFails--, res.writeHead(503, cors).end();
   const body = answer(path, req.headers);
   const say = () => res.writeHead(body === null ? 404 : 200, { ...cors, "content-type": "application/json" }).end(JSON.stringify(body ?? { detail: "Nothing is here." }));
   if (fromBrowser && bookTakes && /^\/books\/\w+$/.test(path)) setTimeout(say, bookTakes);
@@ -137,7 +143,7 @@ await new Promise((done, no) => api.once("error", no).listen(API.port, done));
 
 // ---------------------------------------------------------------------------- the web server
 const { API_INTERNAL_URL: _api, WEB_ORIGIN: _origin, ...env } = process.env;
-const web = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", WEB.port], {
+const web = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", WEB.port], {
   cwd: fileURLToPath(new URL("../../frontend", import.meta.url)),
   env: { ...env, API_INTERNAL_URL: `http://localhost:${API.port}`, NEXT_TELEMETRY_DISABLED: "1" },
   stdio: ["ignore", "pipe", "pipe"],
@@ -197,9 +203,10 @@ const tagsOf = (body) => {
   return { ...tags, title: unescape(/<title>([^<]*)<\/title>/.exec(head)?.[1] ?? "") };
 };
 const PLAIN = { title: "PanelSummary", description: "Turn a book's PDF into a manga adaptation grounded in the book's own text.", robots: "noindex" };
-const isPlain = (body) => {
+/** `robots`: what is said to search robots, "" for nothing. */
+const isPlain = (body, robots = "noindex") => {
   const tags = tagsOf(body);
-  return Object.entries(PLAIN).every(([k, v]) => tags[k] === v) && !Object.keys(tags).some((k) => /^(og|twitter):/.test(k));
+  return Object.entries({ ...PLAIN, robots }).every(([k, v]) => (tags[k] ?? "") === v) && !Object.keys(tags).some((k) => /^(og|twitter):/.test(k));
 };
 const askedOfApi = async (work) => {
   heard = [];
@@ -223,11 +230,19 @@ async function open({ width = 1440, theme = "light", cookie = "" } = {}) {
   const tab = await ctx.newPage();
   tab.setDefaultTimeout(15_000);
   const seen = { requests: [], console: [] };
-  // the headers as they went out; a request that the page gave up says nothing more, and then those that the page wanted to send count
-  ctx.on("request", (req) => {
-    const late = new Promise((r) => setTimeout(r, 5000, req.headers()));
-    seen.requests.push(Promise.race([req.allHeaders().catch(() => late), late]).then((headers) => ({ url: req.url(), headers, type: req.resourceType(), method: req.method() })));
+  // Each request as Chrome tells of it: once as the page wanted it and once as it went out, with what the browser adds (Referer, Cookie). A request that the
+  // page gave up on the way out stands here too.
+  const cdp = await ctx.newCDPSession(tab);
+  await cdp.send("Network.enable");
+  const about = new Map();
+  cdp.on("Network.requestWillBeSent", ({ requestId, documentURL, request: { url, urlFragment = "", method, headers }, type }) => {
+    about.set(requestId, { url: url + urlFragment, method, type, from: documentURL });
+    seen.requests.push({ about: about.get(requestId), headers });
   });
+  // Chrome may tell of this one first, so what the request is stands beside it only later
+  cdp.on("Network.requestWillBeSentExtraInfo", ({ requestId, headers }) =>
+    seen.requests.push({ get about() { return about.get(requestId) ?? { url: `${WEB.protocol}//${headers.Host}/?`, method: "?", type: "?", from: "" }; }, headers, wire: true }),
+  );
   tab.on("console", (m) => seen.console.push(m.text()));
   tab.on("pageerror", (e) => seen.console.push(String(e)));
   return { ctx, tab, seen };
@@ -276,7 +291,7 @@ const parts = {
     // the host of the request is a stranger's text too
     for (const [host, base] of [["site.example.test", "http://site.example.test"], ["evil.test/x\"><b>", null]]) {
       const { status, body } = await ask(`/m/${PUBLIC}`, { Host: host });
-      check(base ? tagsOf(body)["og:url"] === `${base}/m/${PUBLIC}` : status === 400 || isPlain(body), `the host ${host}: ${base ? "stands in the tags" : `no tags with it (${status})`}`);
+      check(base ? tagsOf(body)["og:url"] === `${base}/m/${PUBLIC}` : status === 400 || isPlain(body, ""), `the host ${host}: ${base ? "stands in the tags" : `no tags with it (${status})`}`);
     }
   },
 
@@ -295,7 +310,7 @@ const parts = {
     const { body } = await ask(`/m/${PRIVATE}`, { Cookie: MAKER });
     check(isPlain(body) && !/private manga|writer/i.test(body), "a private manga gives the plain tags to its own maker too, and its page names neither title nor maker");
     const [answers, asked] = await askedOfApi(async () => [bare(await ask(`/s/${OFF_LINK}`), OFF_LINK), bare(await ask(`/s/${OFF_LINK.replace("tUrned", "nEverr")}`), OFF_LINK.replace("tUrned", "nEverr"))]);
-    check(answers[0] === answers[1] && /This page is not here\./.test(answers[0]), "a link that was turned off and one that never was are alike to the byte");
+    check(answers[0] === answers[1] && /^"404/.test(answers[0]), "a link that was turned off and one that never was are alike to the byte, and are a real 404");
     check(asked.every((r) => !r.headers.cookie && !r.url.includes(OFF_LINK)), "the API was asked with the link in the header only");
     const [, all] = await askedOfApi(() => ask(`/m/${PUBLIC}/3`, { Cookie: MAKER, "User-Agent": "The-Visitor/1.0", Authorization: "Bearer x", "X-Forwarded-For": "192.0.2.7", Referer: "https://chat.example.test/x", "Accept-Language": "gu" }));
     const passed = JSON.stringify(all.map((r) => r.headers));
@@ -309,7 +324,7 @@ const parts = {
     }
     for (const path of ["/s/short", `/s/${LINK}.`, `/s/${LINK}a`, `/s/${LINK.slice(1)}`, `/s/..%2Flinks%2Fme`, `/s/%00`, "/s", `/s/${LINK}/2`, "/m", "/m/abc", `/m/${PUBLIC.toUpperCase().replace("1", "A")}`, "/m/..%2Fauth%2Fme", `/m/${PUBLIC}/3/x`]) {
       const [{ status, body }, asked] = await askedOfApi(() => ask(path));
-      check(asked.length === 0 && /This page is not here\./.test(body) && tagsOf(body).robots === "noindex", `${path.replace(LINK, "<link>")}: the page that is not here, and nobody was asked (${status}, ${asked.length})`);
+      check(asked.length === 0 && status === 404 && tagsOf(body).robots === "noindex", `${path.replace(LINK, "<link>")}: a real 404, and nobody was asked (${status}, ${asked.length})`);
     }
   },
 
@@ -317,7 +332,7 @@ const parts = {
     for (const [how, book] of Object.entries(DOWN)) {
       for (const page of ["", "/3"]) {
         const { status, body, ms } = await ask(`/m/${book}${page}`);
-        check(status === 200 && isPlain(body) && ms < 2500, `the API ${how === "503" ? "says 503" : how}: /m/{book}${page} is there with plain tags after ${Math.round(ms)} ms`);
+        check(status === 200 && isPlain(body, "") && ms < 2500, `the API ${how === "503" ? "says 503" : how}: /m/{book}${page} is there with plain tags after ${Math.round(ms)} ms, and open to search robots`);
       }
     }
     const { status, body, ms } = await ask(`/s/${HANGS_LINK}`);
@@ -326,84 +341,133 @@ const parts = {
 
   async headers() {
     const secret = ["referrer-policy: no-referrer", "x-robots-tag: noindex"];
-    for (const [path, method, status] of [[`/s/${LINK}`, "GET", 200], [`/s/${LINK}`, "HEAD", 200], [`/s/${OFF_LINK}`, "GET", 200], ["/s/short", "GET", 200], ["/s", "GET", 404], [`/s/${LINK}/`, "GET", 308], [`/%73/${LINK}`, "GET", 0], [`/s/${LINK}`, "POST", 0]]) {
-      const got = await ask(path, {}, method);
+    const three = (got) => {
       const cache = got.headers.filter((h) => h.startsWith("cache-control:"));
-      const good = secret.every((h) => got.headers.filter((x) => x === h).length === 1) && cache.length === 1 && cache[0].includes("no-store") && (!status || got.status === status);
-      check(good || (got.status === 308 && !got.body.includes("<")), `${method} ${path.replace(LINK, "<link>")}: ${got.status}, ${got.headers.filter((h) => /^(referrer|x-robots|cache-control)/.test(h)).join("; ") || "none of the three"}`);
+      return secret.every((h) => got.headers.filter((x) => x === h).length === 1) && cache.length === 1 && cache[0].includes("no-store");
+    };
+    const said = (got) => got.headers.filter((h) => /^(referrer|x-robots|cache-control)/.test(h)).join("; ") || "none of the three";
+    for (const [path, method, status] of [[`/s/${LINK}`, "GET", 200], [`/s/${LINK}`, "HEAD", 200], [`/s/${LINK}/`, "GET", 200], [`/s/${OFF_LINK}`, "GET", 404], [`/s/${OFF_LINK}/`, "GET", 404], ["/s/short", "GET", 404], ["/s", "GET", 404], ["/s/", "GET", 404], [`/%73/${LINK}`, "GET", 404], [`/%73/${LINK}/`, "GET", 404], [`/s/${LINK}`, "POST", 0]]) {
+      const got = await ask(path, {}, method);
+      const elsewhere = got.headers.filter((h) => /^(location|refresh|link):/.test(h) && h.includes(LINK.toLowerCase()));
+      check(three(got) && !elsewhere.length && (!status || got.status === status), `${method} ${path.replace(LINK, "<link>").replace(OFF_LINK, "<an ended link>")}: ${got.status}, ${said(got)}${elsewhere.length ? ", and it names the link" : ""}`);
+    }
+    // Next joins doubled slashes before any code of ours runs
+    for (const path of [`//s/${LINK}`, `/s//${LINK}`]) {
+      const got = await ask(path);
+      info(`GET ${path.replace(LINK, "<link>")}: ${got.status}, ${said(got)}; it tells whoever sent it the address to go to`);
+    }
+    // as on the live server, which listens on 127.0.0.1 behind an https proxy
+    for (const [host, path, to] of [[WEB.host, "/feed/", "/feed"], ["site.example.test", "/feed/", "/feed"], ["site.example.test", `/m/${PUBLIC}/3/?a=%2F&b=1`, `/m/${PUBLIC}/3?a=%2F&b=1`], ["site.example.test", "/nope/a%2Fb/", "/nope/a%2Fb"]]) {
+      const got = await ask(path, { Host: host, "X-Forwarded-Proto": "https", "X-Forwarded-Host": host });
+      check(got.status === 308 && got.headers.includes(`location: ${to.toLowerCase()}`), `${path} at ${host} goes to ${to} (${got.status}, ${got.headers.find((h) => h.startsWith("location:"))})`);
     }
     const open = await ask(`/m/${PUBLIC}`);
     check(!open.headers.some((h) => /^(referrer-policy|x-robots-tag):/.test(h)), "a public manga has none of these");
   },
 
   async secret() {
-    const { ctx, tab, seen } = await open();
     const leaks = [];
-    const look = async (where) => {
-      await quiet(tab);
-      const kept = await tab.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.referrer, document.cookie]));
-      if (kept.includes(LINK)) leaks.push(`${where}: kept ${kept}`);
-    };
-    await tab.goto(`${WEB.origin}/s/${LINK}`);
-    await drawn(tab, 1);
-    for (let n = 2; n <= 4; n++) {
+    const requests = [];
+    for (const [who, cookie] of [["a guest", ""], ["the maker", MAKER]]) {
+      const { ctx, tab, seen } = await open({ cookie });
+      const look = async (where) => {
+        await quiet(tab);
+        const kept = await tab.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.referrer, document.cookie]));
+        if (kept.includes(LINK)) leaks.push(`${where}: kept ${kept}`);
+      };
+      const start = async () => {
+        await tab.goto(`${WEB.origin}/s/${LINK}`);
+        await drawn(tab, 1);
+      };
+      const ways = () => tab.locator('a[href^="/"]:visible');
+      /** Leaves the page that `arrive` opens by each link on it, one after the other, with the mouse over all of them first: that is when the router would fetch. */
+      const leaveByEach = async (where, arrive) => {
+        const went = [];
+        for (let i = 0, count = 1; i < count; i++) {
+          await arrive();
+          count = await ways().count();
+          if (!i) for (const a of await ways().all()) await a.hover({ timeout: 1000 }).catch(() => {});
+          const to = await ways().nth(i).getAttribute("href");
+          await ways().nth(i).click();
+          await tab.waitForURL((url) => !url.pathname.startsWith("/s/"));
+          went.push(to.replaceAll(PRIVATE, "{book}"));
+          await look(`${who}, from ${where} to ${to}`);
+          if ((await tab.evaluate(() => document.referrer)) !== "") leaks.push(`${who}: ${to} is told where the reader comes from`);
+        }
+        check(went.length > 0, `${who} leaves ${where} by ${went.join(", ")}`);
+      };
+      await start();
+      for (let n = 2; n <= 4; n++) {
+        await next(tab);
+        await drawn(tab, n);
+      }
+      await look("reading");
+      check(new URL(tab.url()).pathname === `/s/${LINK}` && (await tab.evaluate(() => history.length)) === 2, `${who}: the address stays while pages turn, and makes no entry of the history`);
+      if (!cookie) {
+        await tab.getByRole("button", { name: "More about this manga" }).click();
+        await tab.getByRole("menuitem").click();
+        await tab.getByRole("radio").first().check();
+        await tab.getByRole("dialog").locator("button[type=submit]").click();
+        await tab.getByRole("dialog").getByText(/reported|thank/i).first().waitFor();
+        check(heard.some((r) => r.method === "POST" && r.url === `/books/${PRIVATE}/report` && r.headers["x-share-link"] === LINK), "the report takes the link along");
+      }
+      await leaveByEach("the reader, with its sources open", async () => {
+        await start();
+        await tab.getByRole("button", { name: "Sources", exact: true }).click();
+        await tab.locator("#source-drawer").getByText("A claim").waitFor();
+      });
+      await leaveByEach("the end", async () => {
+        await start();
+        await tab.keyboard.press("End");
+        await tab.waitForFunction((n) => document.querySelector("header")?.textContent.includes(`Page ${n} of`), pages.length);
+        await next(tab);
+        await tab.getByText("FIN", { exact: true }).first().waitFor();
+      });
+      // the frame of the site is around these pages, with all its links
+      const inFrame = who === "a guest" ? leaveByEach : async (where, arrive) => (await arrive(), await ways().filter({ hasText: "Shelf" }).first().click(), await tab.waitForURL(`${WEB.origin}/shelf`), await look(where));
+      await inFrame("the crash page", async () => {
+        badPage = 0;
+        await start();
+        badPage = 4; // not fetched ahead yet
+        await next(tab);
+        await drawn(tab, 2);
+        await next(tab);
+        await drawn(tab, 3);
+        await next(tab);
+        await tab.getByText("Something broke on this page.").waitFor();
+      });
+      badPage = 0;
+      for (const [name, path] of [["the 404 page", `/s/${LINK}.`], ["the 404 page of a longer address", `/s/${LINK}/x`]]) {
+        await inFrame(name, async () => {
+          await tab.goto(WEB.origin + path);
+          await tab.getByText("This page is not here.").waitFor();
+        });
+      }
+      await tab.goto(`${WEB.origin}/s/${LINK}/`);
+      await drawn(tab, 1);
       await next(tab);
-      await drawn(tab, n);
+      await drawn(tab, 2);
+      await tab.goto(`${WEB.origin}/feed`);
+      await tab.goBack();
+      await drawn(tab, 2);
+      check(true, `${who}: a slash at the end of the address opens the manga too, and Back opens the page that was read`);
+      requests.push(...seen.requests.map(({ about, ...r }) => ({ ...about, ...r })));
+      for (const line of seen.console) if (line.includes(LINK)) leaks.push(`the console: ${line}`);
+      await ctx.close();
     }
-    await look("reading");
-    check(new URL(tab.url()).pathname === `/s/${LINK}` && (await tab.evaluate(() => history.length)) === 2, "the address stays while pages turn, and makes no entry of the history");
-    await tab.getByRole("button", { name: "More about this manga" }).click();
-    await tab.getByRole("menuitem").click();
-    await tab.getByRole("radio").first().check();
-    await tab.getByRole("dialog").locator("button[type=submit]").click();
-    await tab.getByRole("dialog").getByText(/reported|thank/i).first().waitFor();
-    check(heard.some((r) => r.method === "POST" && r.url === `/books/${PRIVATE}/report` && r.headers["x-share-link"] === LINK), "the report takes the link along");
-    await tab.keyboard.press("Escape");
-    // every link of the page is looked at with the mouse: that is when the router would fetch it
-    for (const a of await tab.locator("a[href]:visible").all()) await a.hover({ timeout: 1000 }).catch(() => {});
-    await look("before leaving");
-    await tab.getByRole("link", { name: "Read the feed" }).click();
-    await tab.waitForURL(`${WEB.origin}/feed`);
-    await look("the feed");
-    check((await tab.evaluate(() => document.referrer)) === "", "the feed is not told where the reader comes from");
-    await tab.goBack();
-    await drawn(tab, 1);
-    await tab.getByRole("link", { name: "Go to the feed" }).click();
-    await tab.waitForURL(`${WEB.origin}/feed`);
-    await look("the feed, by the arrow");
-    // the way on at the end of the manga
-    await tab.goto(`${WEB.origin}/s/${LINK}`);
-    await drawn(tab, 1);
-    await tab.keyboard.press("End");
-    await tab.waitForFunction((n) => document.querySelector("header")?.textContent.includes(`Page ${n} of`), pages.length);
-    await next(tab);
-    await tab.getByRole("link", { name: "Next manga" }).click();
-    await tab.waitForURL(/\/feed\?book=/);
-    await look("the feed, from the end");
-    // not here: the frame of the site is around that page, with all its links
-    for (const path of [`/s/${LINK}.`, `/s/${LINK}/x`]) {
-      await tab.goto(WEB.origin + path);
-      await tab.getByText("This page is not here.").waitFor();
-      for (const a of await tab.locator("a[href]:visible").all()) await a.hover({ timeout: 1000 }).catch(() => {});
-      await look(path);
-      await tab.getByRole("link", { name: "Shelf", exact: true }).first().click();
-      await tab.waitForURL(`${WEB.origin}/shelf`);
-      await look(`from ${path}`);
-    }
-    const requests = await Promise.all(seen.requests);
-    const toSelf = (r) => r.type === "document" && r.url.startsWith(`${WEB.origin}/s/${LINK}`);
+    const toSelf = (r) => r.type === "Document" && r.url.startsWith(`${WEB.origin}/s/${LINK}`);
     for (const r of requests) {
       if (r.url.includes(LINK) && !toSelf(r)) leaks.push(`the address ${r.url}`);
-      for (const [name, value] of Object.entries(r.headers)) if (String(value).includes(LINK) && !(name === "x-share-link" && r.url.startsWith(API.origin)) && !(name === ":path" && toSelf(r))) leaks.push(`${name} of ${r.method} ${r.url}`);
+      for (const [name, value] of Object.entries(r.headers)) if (String(value).includes(LINK) && !(name.toLowerCase() === "x-share-link" && r.url.startsWith(API.origin)) && !(name === ":path" && toSelf(r))) leaks.push(`${name} of ${r.method} ${r.url}`);
     }
-    for (const line of seen.console) if (line.includes(LINK)) leaks.push(`the console: ${line}`);
-    const byRouter = requests.filter((r) => r.headers.rsc);
-    info(`${requests.length} requests, ${byRouter.length} of the router, ${requests.filter((r) => r.headers["x-share-link"]).length} with the link in the API's header`);
-    check(!leaks.length && requests.length > 40, `the link is in no other address, header, storage, console line or referrer${leaks.length ? `: ${[...new Set(leaks)].slice(0, 4).join(" | ")}` : ""}`);
+    const has = (r, name) => Object.keys(r.headers).some((h) => h.toLowerCase() === name);
+    const wire = requests.filter((r) => r.wire);
+    info(`${wire.length} requests on the wire, ${wire.filter((r) => has(r, "rsc")).length} of the router, ${wire.filter((r) => has(r, "x-share-link")).length} with the link in the API's header`);
+    check(!leaks.length && wire.length > 100, `the link is in no other address, header, storage, console line or referrer${leaks.length ? `: ${[...new Set(leaks)].slice(0, 6).join(" | ")}` : ""}`);
     check(!webSaid.includes(LINK), "nor in what the web server prints");
-    const reads = requests.filter((r) => r.url.startsWith(API.origin) && r.url.includes(PRIVATE) && r.method === "GET");
-    check(reads.length > 3 && reads.filter((r) => !r.headers["x-share-link"]).every((r) => /\/feed/.test(r.url)), `each read of the private manga has the link in the header (${reads.length})`);
-    await ctx.close();
+    const reads = wire.filter((r) => r.method === "GET" && r.from.startsWith(`${WEB.origin}/s/`) && /^\/(books|editions|links)\//.test(r.url.slice(API.origin.length)));
+    const without = reads.filter((r) => !has(r, "x-share-link"));
+    check(reads.length > 100 && !without.length, `every read of the manga on such a page has the link in the header (${reads.length})${without.length ? `, but not ${without[0].url}` : ""}`);
   },
 
   async off() {
@@ -426,6 +490,27 @@ const parts = {
       await ctx.close();
       linkIsOn = true;
     }
+    const { ctx, tab } = await open();
+    await tab.goto(`${WEB.origin}/s/${LINK}`);
+    await drawn(tab, 1);
+    await quiet(tab);
+    linkFails = 1;
+    await next(tab);
+    await drawn(tab, 2);
+    check(linkFails === 0, "one lost answer about the link: the page is shown all the same");
+    linkFails = 2;
+    await next(tab);
+    const says = tab.getByText(/503|try again/i).first();
+    await says.waitFor();
+    const text = (await says.textContent()).trim();
+    await tab.reload();
+    await drawn(tab, 3);
+    check(linkFails === 0, `two lost answers: "${text}", and the reload opens the page that was wanted`);
+    await tab.goto("about:blank");
+    await tab.goto(`${WEB.origin}/s/${LINK}`);
+    await drawn(tab, 1);
+    check(true, "the link opened anew starts at page 1");
+    await ctx.close();
   },
 
   async still() {
@@ -449,6 +534,29 @@ const parts = {
         await ctx.close();
       }
     }
+    bookTakes = 4000; // longer than the reader waits for it
+    for (const width of [1440, 390]) {
+      for (const [who, cookie, path, strips] of [["a member", MEMBER, `/m/${PUBLIC}`, 1], ["a member with a link", MEMBER, `/s/${LINK}`, 1], ["the maker of a private one", MAKER, `/m/${PRIVATE}`, 0]]) {
+        const { ctx, tab } = await open({ width, cookie });
+        const from = Date.now();
+        await tab.goto(WEB.origin + path, { waitUntil: "commit" });
+        await tab.waitForFunction(() => document.querySelector("header") && getComputedStyle(document.querySelector("header")).visibility === "visible");
+        const empty = Date.now() - from;
+        await drawn(tab, 1);
+        const shown = Date.now() - from;
+        await tab.waitForTimeout(4500 - shown);
+        await quiet(tab);
+        const count = () => tab.locator("[role=note]").count();
+        const before = await count();
+        const moved = await tab.evaluate(() => window.__moved);
+        await tab.keyboard.press("End"); // the phone goes on by panels
+        await drawn(tab, pages.length);
+        const after = await count();
+        const sum = moved.reduce((n, m) => n + m.by, 0);
+        check(empty < 2500 && shown < 3500 && !before && after === strips && sum < 0.001, `the book answers after 4 s, ${who} at ${width}: the empty screen ends after ${empty} ms, page 1 is there after ${shown} ms, moved ${sum.toFixed(4)}${sum ? ` (${moved.map((m) => `${m.by.toFixed(4)} ${m.what}`).join(" | ")})` : ""}; ${after ? "the strip comes with the next page" : "no strip"}`);
+        await ctx.close();
+      }
+    }
     bookTakes = 0;
   },
 
@@ -464,19 +572,32 @@ const parts = {
     await next(tab);
     await drawn(tab, 3);
     check(at() === `/m/${PUBLIC}/3?debug=1` && (await tab.evaluate(() => history.length)) === entries && (await tab.title()) === `${TITLE}, page 3 | PanelSummary`, `the address and the title follow the page, in the same entry (${at()})`);
+    const toFeedAndBack = async () => {
+      await tab.getByRole("link", { name: "Read the feed" }).click();
+      await tab.waitForURL(`${WEB.origin}/feed`);
+      await quiet(tab);
+      await tab.goBack();
+      await tab.waitForFunction(() => /Page \d+ of/.test(document.querySelector("header")?.textContent ?? ""));
+      await quiet(tab);
+      return `${at()}, ${await tab.evaluate(() => /Page \d+ of \d+/.exec(document.querySelector("header").textContent)?.[0])}`;
+    };
+    let back = await toFeedAndBack();
+    check(back === `/m/${PUBLIC}/3?debug=1, Page 3 of ${pages.length}`, `opened at page 1 and read to page 3, Back from the feed opens page 3 (${back})`);
     await tab.reload();
     await drawn(tab, 3);
-    check(true, "a reload opens that page");
-    await tab.getByRole("link", { name: "Read the feed" }).click();
-    await tab.waitForURL(`${WEB.origin}/feed`);
-    await tab.goBack();
-    await drawn(tab, 3);
-    check(at() === `/m/${PUBLIC}/3?debug=1`, "Back from the feed opens it too");
+    check(at() === `/m/${PUBLIC}/3?debug=1`, "a reload opens that page too");
+    await next(tab);
+    await drawn(tab, 4);
+    back = await toFeedAndBack();
+    check(back === `/m/${PUBLIC}/4?debug=1, Page 4 of ${pages.length}`, `opened at page 3 and read to page 4, Back opens page 4 (${back})`);
     for (const page of ["99", "007", "5", "abc"]) {
       await tab.goto(`${WEB.origin}/m/${PUBLIC}/${page}`);
       await drawn(tab, 1);
       check(at() === `/m/${PUBLIC}`, `/${page} is page 1 (${at()})`);
     }
+    await tab.goto(`${WEB.origin}/m/abc`);
+    await tab.getByText("This page is not here.").waitFor();
+    check((await tab.locator("a[href='#main']").count()) === 1, "what can be no manga shows the 404 page of the site");
     await tab.goto(`${WEB.origin}/m/${NONE}`);
     await tab.getByText("This manga is not here.").waitFor();
     check(/The link may be old/.test(await tab.evaluate(() => document.body.innerText)), "a manga that is not there says so");
