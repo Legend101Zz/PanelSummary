@@ -1330,7 +1330,7 @@ export const KEEP_PRIVATE = {
   onSiteOwner: "Private, only you see it. It does not show in the feed.",
   /** `on`, when the site owner looks at a member's book: the server lets only its maker make it public (backend/app/api/library.py), so there is no switch.
    * Nor does it tell them whether there is a secret link, so the line has to be true with and without one. */
-  onMembersBook: "Private, only the person who made it, you and whoever they give a secret link can see it. Only its maker can make it public again.",
+  onMembersBook: "Private, only the person who made it, you and people with a secret link, if there is one, can see it. Only its maker can make it public again.",
   /** `on` and `onSiteOwner`, with a secret link that is on. */
   onLink: "Private, only you, the site owner and people with the link can read it",
   onSiteOwnerLink: "Private, only you and people with the link can read it.",
@@ -1530,7 +1530,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "We ask Google only for your basic profile and email address: not your contacts, not your Drive, not your Gmail. From Google's answer we keep four things: your name, email address, profile photo address and Google account id.",
       ],
       [
-        "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and to count your free pages and the manga you start in a day, so that deleting an account does not start these counts again. We may also write to your email address if your account, your books or a model key of yours could be in danger, and for nothing else. Other people see only your handle, next to your public books, and next to a private one when they have a secret link to it. Such a book also shows the title and the author that are written in the PDF, its length and the names of its sections. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
+        "We use them only to sign you in, to show you your account, to suggest your first handle, to know who owns which books and who runs the site, and to count your free pages and the manga you start in a day, so that deleting an account does not start these counts again. We may also write to your email address if your account, your books or a model key of yours could be in danger, and for nothing else. Other people see only your handle, next to your public books, and next to a private one when they have a secret link to it. Both show the title and the author that stand on the PDF's pages. A public book also shows its length, the names of all its sections, when it was added and drawn, and short notes on what the book says, also on points that the manga leaves out. What people with a secret link see is under \"Share links\" below. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo. We never sell your data or share it with anyone for ads, and there are no ads.",
       ],
       [
         "PanelSummary's use of information received from Google APIs adheres to the ",
@@ -1573,25 +1573,26 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     ],
   },
   {
-    // The code that each sentence stands on: components/share (who can share, what the menu does), lib/shareTags.ts, middleware.ts, and of backend/app access.py
-    // (opened_by), links.py, cards.py, deletion.py and api/library.py. That all links can be ended is in docs/v0.4/STEP4-GO-LIVE.md.
+    // The code that each sentence stands on: components/share (who can share, what the menu does), components/reader/SourceDrawer.tsx, lib/shareTags.ts, middleware.ts, and of
+    // backend/app access.py (opened_by, only_by_link), api/library.py and api/editions.py (_NOT_BY_LINK: what a link does not tell), links.py, cards.py and deletion.py. That all
+    // links can be ended is in docs/v0.4/STEP4-GO-LIVE.md.
     id: "share",
     title: "Share links",
     paragraphs: [
       [
-        "A public manga has a link that anybody can share, not only its maker. It opens the manga, or one page of it, for everyone, without an account. Search engines may find and list it.",
+        "A public manga has a link that anybody can share, not only its maker. Everyone can open it, without an account. It opens the manga at its start or at one page, and the rest can be read from there. Search engines may find and list it.",
       ],
       [
-        "For a private manga of yours you can make a secret link. There is none until you press the button for it. Everybody who has the link can read the manga, without an account, and can pass the link on. They see what readers of a public manga see, your handle too, and never the PDF. The manga still does not show in the feed. We keep no list of who opened the link; what our logs hold is described below.",
+        "For a private manga of yours you can make a secret link. There is none until you press the button for it. Everybody who has the link can read the manga, without an account, and can pass the link on. The link always opens the manga as it is at that moment: pages and parts that you draw later can be read with it too, and so can earlier versions. People with the link see the pages, the title, the author and your handle, the names of the sections that the manga has pages for, and under \"Sources\" short notes on what each page tells or was meant to tell, with the numbers of the PDF's pages. They never see the PDF, or our other notes on the book. The manga still does not show in the feed. We keep no list of who opened the link. But the browsers that opened it have its address in their history. What our logs hold is described below.",
       ],
       [
         "A secret link works until you turn it off, remove the manga or delete your account. It also ends when you make the manga public and then private again. In between, while the manga is public, the link still opens it, as its public link does. The site owner can make a public manga private too, and that ends its secret link as well. While the site owner hides a manga, its links don't open it for others; when it is shown again, they work again. When we have to put back a backup or an older version of the site, we end all secret links, and we may do so when some of them may have got out.",
       ],
       [
-        "A link that has ended never opens anything again. You can make a new one for the same manga, with another address. But what somebody has already seen may still be on their screen, or in a copy that they made. We can't take that back.",
+        "A link that has ended never opens anything again. You can make a new one for the same manga, with another address. But what somebody has already seen may still be on their screen, or in a copy that they made, and a search engine can keep what it took of a manga while it was public. We can't take that back.",
       ],
       [
-        "Most chat apps and sites fetch a preview from us as soon as somebody sends or posts a link there: a picture and a few words. The preview shows page 1, or the page that was shared, with the title and the author that are written in the PDF, the handle of the manga's maker and the number of pages. The preview of a secret link shows the same, always with page 1. So when you send a secret link, that app or site gets page 1 and the title of your private manga, and the link, which opens the rest. It can keep its own copy of the link and of the preview. We can't take that copy back, not even when the link is off, the manga is private or your account is deleted.",
+        "Most chat apps and sites fetch a preview from us as soon as somebody sends or posts a link there: a picture and a few words. The preview shows page 1, or the page that was shared, with the title and the author that stand on the PDF's pages, the handle of the manga's maker and the number of pages. The preview of a secret link shows the same, always with page 1. So when you send a secret link, that app or site gets page 1 and the title of your private manga, and the link, which opens the rest. It can keep its own copy of the link and of the preview. We can't take that copy back, not even when the link is off, the manga is private or your account is deleted.",
       ],
       [
         "We keep the secret link and the preview pictures on our server, with the manga. The link is deleted when it ends. The pictures are deleted when the manga is removed, or earlier to make room.",
@@ -1662,7 +1663,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: "Server logs and backups",
     paragraphs: [
       [
-        "The web server's log and the app's own log hold IP addresses and the pages asked for. They leave out the address of a secret link and of its preview picture. Only a request that is broken or too large is noted as it came, with the link if it has one. The web server's log also holds the browser name and the page or site that somebody came from, and the app's log notes each sign-in and each account deletion by account id, each report of a manga and its reason, each time the site owner hides a manga or shows it again, by the manga's number, and the steps of each reading and each drawing by its number. Both are kept for 14 days. So for 14 days the logs can show which IP address read or reported which manga, and when, also with a secret link. Nightly backups of the database and the stored files are kept for 7 days, on the same server. They hold the secret links of that night too. Before some large changes of the site we also make a backup by hand, and keep it until about two weeks after that change. Logs and backups are not sent anywhere else.",
+        "The web server's log and the app's own log hold IP addresses and the pages asked for. They leave out the address of a secret link and of its preview picture. One exception: when a browser or a program sends something broken or much too large, the web server's log keeps the whole address, also that of a secret link. The web server's log also holds the browser name and the page or site that somebody came from, and the app's log notes each sign-in and each account deletion by account id, each report of a manga and its reason, each time the site owner hides a manga or shows it again, by the manga's number, and the steps of each reading and each drawing by its number. Both are kept for 14 days. So for 14 days the logs can show which IP address read or reported which manga, and when, also with a secret link. Nightly backups of the database and the stored files are kept for 7 days, on the same server. Before some large changes of the site we also make a backup by hand, and keep it until about two weeks after that change. All these backups hold the secret links of that moment too. Logs and backups are not sent anywhere else.",
       ],
     ],
   },

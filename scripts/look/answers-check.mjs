@@ -65,7 +65,7 @@ const W = {
   public: "Public, anyone can read it. Public manga show in the feed with your handle.",
   publicMembers: "Public, anyone can find it on this site and read it",
   privateOwner: "Private, only you see it. It does not show in the feed.",
-  privateMembers: "Private, only the person who made it, you and whoever they give a secret link can see it. Only its maker can make it public again.",
+  privateMembers: "Private, only the person who made it, you and people with a secret link, if there is one, can see it. Only its maker can make it public again.",
   notYou: "You are signed out, or signed in with another account. Sign in again and look at your shelf.",
   removeFailed: "Removing did not work. Try again.",
   notHere: "This manga is not here.",
