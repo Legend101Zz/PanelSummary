@@ -1,14 +1,6 @@
 import type { OwnKeyRun } from "@/lib/api";
 import type { connectRelay } from "@/lib/ownKey/relayTab";
-
-/** What the page shows of its line to our server. "lost": it was open or tried to be, and tries again by itself. */
-export interface RelayLine {
-  state: "off" | "connecting" | "open" | "lost";
-  /** The requests that went from this tab to the provider for the run. */
-  calls: number;
-  run: OwnKeyRun | null;
-}
-export const OFF: RelayLine = { state: "off", calls: 0, run: null };
+import { OFF, type RelayLine } from "./relay";
 
 /** What the keeper hears of a connection. */
 export type Hears = Required<Pick<Parameters<typeof connectRelay>[0], "onState" | "onCall" | "onRun">>;

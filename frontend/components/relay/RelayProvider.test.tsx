@@ -16,7 +16,8 @@ import { MeContext } from "@/lib/me";
 import { keyState, readKey, removeKeys } from "@/lib/ownKey/keyStore";
 import { connectRelay } from "@/lib/ownKey/relayTab";
 import { emptyPage, stage } from "@/lib/testing/stage";
-import { RelayContext, RelayProvider, relayUrl, type Relay } from "./RelayProvider";
+import { RelayContext, type Relay } from "./relay";
+import { RelayProvider, relayUrl } from "./RelayProvider";
 
 const RUN: OwnKeyRun = { edition_id: "a".repeat(24), book_id: "b".repeat(24) };
 const PERSON: MeUser = { id: "u1", name: "Sample Writer", handle: "writer", email: "writer@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null };

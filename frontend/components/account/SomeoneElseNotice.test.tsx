@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RelayContext, type Relay } from "@/components/relay/RelayProvider";
+import { RelayContext, type Relay } from "@/components/relay/relay";
 import { AppShell } from "@/components/shell/AppShell";
 import { Button } from "@/components/ui";
 import ReaderLayout from "@/app/(reader)/layout";

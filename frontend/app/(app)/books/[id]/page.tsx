@@ -37,7 +37,7 @@ import { useOperatorHints } from "@/lib/operator";
 import { isSiteOwner, mayUseOwnKey, useMe, useSignedIn } from "@/lib/me";
 import { OUT_OF_INK_SAID, OWN_KEY, PAID_AGAIN, WITH_OURS, bookLoadErrorLine, bookOfflineLine, readButton, shelfLabel } from "@/lib/words";
 import { BottomBar, Button, KeyIcon, Notice, PaidButton, PencilIcon, StepList, TextLink } from "@/components/ui";
-import { PAIR, useRelay } from "@/components/relay/RelayProvider";
+import { PAIR, useRelay } from "@/components/relay/relay";
 import { sendWith } from "@/components/relay/sendWith";
 import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";

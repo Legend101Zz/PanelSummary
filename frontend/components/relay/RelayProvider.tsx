@@ -1,49 +1,20 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { API_URL, type OwnKeyRun } from "@/lib/api";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { API_URL } from "@/lib/api";
 import { onKeyGoing } from "@/lib/forgetKey";
 import { useComeBack } from "@/lib/hooks";
 import { mayUseOwnKey, useMe, whoIsHere } from "@/lib/me";
 import { keyState, readKey } from "@/lib/ownKey/keyStore";
-import type { PairId } from "@/lib/ownKey/pairs";
 import { connectRelay } from "@/lib/ownKey/relayTab";
-import { OFF, relayKeeper, type Keeper, type RelayLine } from "./keeper";
+import { relayKeeper, type Keeper } from "./keeper";
+import { NOT_KNOWN, NO_KEY, OFF, PAIR, RelayContext, type KeyHere, type Ready, type Relay, type RelayLine } from "./relay";
 import { useLeaveQuestion, useScreenOn, useWakeUp } from "./whileDrawing";
 
-/** The one pair there is (lib/ownKey/pairs.ts). */
-export const PAIR: PairId = "minimax-flash";
-
-/** The person's key in this browser, without the key. `saved` null: not looked yet. */
-export interface KeyHere {
-  saved: boolean | null;
-  tested_at: string | null;
-}
-const NOT_KNOWN: KeyHere = { saved: null, tested_at: null };
-/** Also in a browser that can't keep a key. */
-const NO_KEY: KeyHere = { saved: false, tested_at: null };
-
-/** Why a press on the person's own key can go out now, or can't. "gone": nobody is signed in now. "other": somebody else is. "no-answer": our server did not say who. */
-export type Ready = "open" | "no-key" | "no-line" | "no-answer" | "gone" | "other";
 const REFUSED = { other: "other", nobody: "gone" } as const;
 /** A press asks who is signed in, and just after it a socket opens: that one need not ask again. */
 const SURE_FOR_MS = 5000;
-
-export interface Relay extends RelayLine {
-  key: KeyHere;
-  /** The manga that this browser drew when its key was taken out. Our server finds no tab for it and stops it, some seconds later. */
-  stoppedHere: string | null;
-  /** The page was loaded for another person than the one who is signed in now, who could use a key of their own: here they can't until the page is loaded again. */
-  someoneElse: boolean;
-  /** Before a paid request on the person's own key: opens the socket and waits for it. */
-  ready(): Promise<Ready>;
-  /** After it: this tab draws that run. */
-  start(run: OwnKeyRun): void;
-}
-
-export const RelayContext = createContext<Relay>({ ...OFF, key: NOT_KNOWN, stoppedHere: null, someoneElse: false, ready: async () => "no-line", start: () => undefined });
-export const useRelay = (): Relay => useContext(RelayContext);
 
 /** The address of the socket. The API's own address can be a path of this site. */
 export function relayUrl(api: string, page: string): string {

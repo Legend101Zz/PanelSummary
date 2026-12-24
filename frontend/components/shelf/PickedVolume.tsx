@@ -29,7 +29,7 @@ import { HiddenNote } from "@/components/book/HiddenNote";
 import { KeepPrivate } from "@/components/book/KeepPrivate";
 import { sendSave } from "@/components/feed/sendSave";
 import { resumeEdition } from "@/lib/api";
-import { useRelay } from "@/components/relay/RelayProvider";
+import { useRelay } from "@/components/relay/relay";
 import { sendWith } from "@/components/relay/sendWith";
 import { useNow } from "@/lib/hooks";
 import { useMe } from "@/lib/me";

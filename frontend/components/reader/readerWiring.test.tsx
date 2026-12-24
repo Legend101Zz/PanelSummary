@@ -3,7 +3,7 @@ import { ApiError, type BookDetail, type EditionDetail, type GoOn, type MeUser }
 import { MeContext, type MeState } from "@/lib/me";
 import { emptyPage, stage } from "@/lib/testing/stage";
 import { FREE_ASK_MS, REFUSAL_STANDS_MS } from "@/components/book/freeLogic";
-import { RelayContext, type Relay } from "@/components/relay/RelayProvider";
+import { RelayContext, type Relay } from "@/components/relay/relay";
 import { Answer, PageState, Reader } from "./Reader";
 import { ReaderPaidButton } from "./ReaderPaidButton";
 

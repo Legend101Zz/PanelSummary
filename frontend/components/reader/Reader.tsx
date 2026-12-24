@@ -32,7 +32,7 @@ import { FREE_ASK_MS, freeRefusal, goOnBlock, isFreeMember, mayEnd, refusalAfter
 import { ONLY_OURS, goOnAnswer, waysOn, whoPays, type Ways } from "@/components/book/goOn";
 import { KEY_SETTINGS, ownStop } from "@/components/book/OwnKeyRun";
 import { inLine } from "@/components/book/pageState";
-import { PAIR, useRelay } from "@/components/relay/RelayProvider";
+import { PAIR, useRelay } from "@/components/relay/relay";
 import { sendWith } from "@/components/relay/sendWith";
 import { useFree } from "@/components/book/useFree";
 import {

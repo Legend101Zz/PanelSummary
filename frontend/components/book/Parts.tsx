@@ -29,7 +29,7 @@ import { FreeReason, type FreeView } from "./FreePages";
 import { continueSelection, pdfRange, toggleSection } from "./bookLogic";
 import { newMangaBy, ownDoor } from "./goOn";
 import { OwnStart, WhoDraws, type OwnBefore } from "./OwnEstimate";
-import { PAIR, type KeyHere } from "@/components/relay/RelayProvider";
+import { PAIR, type KeyHere } from "@/components/relay/relay";
 import { FREE_ASK_MS, freeDoor, mayEnd, type FreeBlock, type FreeRefusal } from "./freeLogic";
 import { START_NOTE_ID, type StartNote } from "./startCheck";
 import styles from "./Parts.module.css";
