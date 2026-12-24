@@ -891,7 +891,7 @@ def test_the_child_has_no_secret_and_nothing_of_the_app(tmp_path, monkeypatch):
     environment, loaded = asyncio.run(scenario())
     assert "not-for-the-child" not in environment.values() and environment["PATH"] == os.environ["PATH"]
     assert {name for name in loaded if name.partition(".")[0] == "app"} == {
-        "app", "app.pdf_pages", "app.pdf_process", "app.sources", "app.sources.pdf_source"
+        "app", "app.pdf_pages", "app.pdf_process", "app.sources", "app.sources.pdf_names", "app.sources.pdf_source"
     }
     assert not loaded & {"fastapi", "beanie", "motor", "pymongo", "pydantic", "pydantic_settings"}
 

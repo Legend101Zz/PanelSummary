@@ -91,6 +91,11 @@ def clean_file_name(raw: str) -> str:
     return name if len(name) <= _NAME_MAX else name[: _NAME_MAX - 4] + name[-4:]
 
 
+def title_of_file(name: str) -> str:
+    """What a book is called while no page of it names it. Only the people who may edit the book see it."""
+    return Path(name).stem.replace("_", " ").replace("-", " ").strip() or "Untitled"
+
+
 def _not_a_file() -> RequestValidationError:
     """What FastAPI answers for a request with no ``file``."""
     return RequestValidationError([{"type": "missing", "loc": ("body", "file"), "msg": "Field required", "input": None}])

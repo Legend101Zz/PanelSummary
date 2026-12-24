@@ -397,6 +397,17 @@ With one of the first two counts above 0 the new code does not start. What to do
 [`docs/v0.4/STEP3-GO-LIVE.md`](docs/v0.4/STEP3-GO-LIVE.md). A local library needs no more than the two commands: the job runner looks for
 missing places at each start, too.
 
+Books that an earlier release read may show a title or an author that only the PDF's hidden data has (the user of a computer, the name of
+a file), or a section that has the name of a file. This finds them, and puts them right:
+
+```sh
+.venv/bin/python -m app.migrate names                        # a dry run: it reads each PDF again and prints counts, and the ids of the books
+.venv/bin/python -m app.migrate names --apply --skip <id>    # writes, but not to this book; running it again changes nothing
+```
+
+It can take a good name away, when the cover is a picture. So keep the old names first, read them, and skip the books whose names are right:
+step 9, item 4 of [`STEP3-GO-LIVE.md`](docs/v0.4/STEP3-GO-LIVE.md) has the commands for that, and for the way back.
+
 ### Try it without a MiniMax key
 
 The replay worker answers like the real worker, but it plays back a saved run. The whole journey

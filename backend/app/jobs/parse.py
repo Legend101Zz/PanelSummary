@@ -145,8 +145,9 @@ async def run_parse_job(ctx: JobContext) -> tuple[str, str]:
     try:
         await _update_book(
             book,
-            **({"title": title, "title_from_file": False} if title else {}),
-            author=parsed.author or book.author,
+            # With no title the row keeps the one it has: the name of the file.
+            **({"title": title, "title_from_file": False} if title else {"title_from_file": True}),
+            author=parsed.author,
             page_count=parsed.page_count,
             word_count=parsed.word_count,
             section_count=len(parsed.sections),

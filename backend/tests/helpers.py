@@ -78,6 +78,7 @@ def pdf_that_says(where: str, utf_16_hex: str, sections: int = 1) -> bytes:
             doc.set_toc([[1, "x", 1]] * sections)
             places = [xref for xref in range(1, doc.xref_length()) if doc.xref_get_key(xref, "Title")[0] != "null"]
         else:
+            doc[0].insert_text((72, 400), "A")  # or a title or an author "A" does not count
             doc.set_metadata({"title": "x", "author": "x"})
             places = [int(doc.xref_get_key(-1, "Info")[1].split()[0])]
         for xref in places:

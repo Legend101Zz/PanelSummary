@@ -42,7 +42,7 @@ LOOK: if the services run in containers and not under systemd, the commands with
 are the same. One thing is not: for own keys the agent worker must reach the API at `127.0.0.1`. In a container of its own it
 does not, and own keys stay closed. Everything else works. Tell the person who knows the code.
 
-**The command.** Three steps run a small program of the new release. It is always this, with one word at the end:
+**The command.** Three steps run a small program of the new release. It is always this, with one word at the end (in step 9, item 4, more can follow it):
 
 ```sh
 sudo systemd-run --pipe --wait --collect \
@@ -713,7 +713,81 @@ Leave the old folder as it is: going back needs it whole. If a script deploys th
    now." There is no place to add a PDF.
 3. **A guest.** In another private window: the public shelf shows, a public manga opens, and no private book shows (step 7 of
    `STEP2-GO-LIVE.md`).
-4. **Titles of old books.** A title that was made from a file name can hold a person's name. New books do not show such a title to
+4. **Names on old books.** The release before took a book's title and author from the PDF's hidden data too, where a computer writes the name of
+   its user, or of a file. The name of a section can be that of a file, too. No page shows them, but the site shows them to everybody. New books
+   are read without them. For the old ones, while no manga is being drawn: run the command with the word `names`. It reads each PDF again (some
+   seconds for each) and writes nothing. It prints eight numbers:
+
+   ```
+   books: <a number>
+   books_with_a_hidden_title: <a number>
+   books_with_a_hidden_author: <a number>
+   books_with_a_file_as_a_section_name: <a number>
+   books_put_right: 0
+   books_skipped: 0
+   books_at_work_left_alone: 0
+   books_not_read: 0
+   ```
+
+   **The second, the third and the fourth are 0:** all is well. Else there is a line above the numbers for each book, with its id, and what would become of
+   its title and its author: `stays`, `goes` (nothing comes in its place), or `another` (one that a page shows comes in its place). `sections` counts the names that
+   are those of files. An address or a telephone number that the release before took for a name is in the list too. An author that is empty stays empty.
+
+   **A name in that list can be right:** a cover can be a picture, or spell the name in another way. So first keep the old names, in mongosh:
+
+   ```js
+   const ids = ["<an id>", "<an id>"]
+   const old = {
+     books: db.library_books.find({ _id: { $in: ids.map(id => ObjectId(id)) } }, { title: 1, author: 1, title_from_file: 1 }).toArray(),
+     sources: db.book_sources.find({ book_id: { $in: ids } }, { book_id: 1, title: 1, author: 1, "sections.id": 1, "sections.title": 1 }).toArray()
+   }
+   require("fs").writeFileSync("<backup folder>/names-before.json", EJSON.stringify(old, null, 1), { flag: "wx" })
+   ```
+
+   If it says `EEXIST`, there is a copy already: keep it, and take another name for this one.
+   - The owner reads the file. The id of each book whose names are right goes into the command: `names --skip <an id> --skip <an id>`. Write these
+     ids down: they are needed each time.
+   - Then add the word `--apply`. After that the command with the same `--skip`, but without `--apply`, says 0 for all three. In the place
+     of a title that goes, its maker reads the name of the file, and others "Untitled book".
+   - **What the command leaves:** the pages that are drawn, and what the model wrote in its notes and its plan, such as the line that tells what the book is
+     about. The owner looks through the manga of each book in the file, and makes it private if it shows such a name.
+   - `books_at_work_left_alone` is not 0: a manga of that book is being drawn, or waits for the review of its plan. Do all of this again after that.
+   - `books_not_read` is not 0: the PDF is gone, broken, or not the one that was added. The owner looks at the book on its page. If a name there is
+     that of a computer's user or of a file, keep the old names as above, and take the title and the author away by hand. `files` are the
+     sections with the name of a file; leave it as `[]` if there is none:
+
+     ```js
+     const id = "<its id>", files = ["<the name of a file>", "<another>"]
+     const its = db.editions.find({ book_id: id }).toArray().map(e => String(e._id))
+     db.library_books.updateOne({ _id: ObjectId(id) }, { $set: { title_from_file: true, author: "" } })
+     const all = [["book_sources", { book_id: id }, "", ""], ["book_understandings", { book_id: id }, "understanding.", "Untitled"],
+       ["edition_artifacts", { edition_id: { $in: its }, kind: "understanding" }, "content.", "Untitled"]]
+     all.forEach(([name, which, at, title]) => {
+       db[name].updateMany(which, { $set: { [at + "title"]: title, [at + "author"]: "" } })
+       db[name].updateMany({ ...which, [at + "sections.title"]: { $in: files } }, { $set: { [at + "sections.$[it].title"]: "Section" } }, { arrayFilters: [{ "it.title": { $in: files } }] })
+     })
+     ```
+
+   **Undo this item**, for the books whose ids you write into the first line. The file goes with the backup of step 5, two weeks after step 8: after that
+   there is no undo.
+
+   ```js
+   const back = ["<an id>", "<an id>"]
+   const kept = EJSON.parse(require("fs").readFileSync("<backup folder>/names-before.json", "utf8"))
+   kept.books.filter(b => back.includes(String(b._id))).forEach(b =>
+     db.library_books.updateOne({ _id: b._id }, { $set: { title: b.title, author: b.author, title_from_file: b.title_from_file === true } }))
+   kept.sources.filter(s => back.includes(s.book_id)).forEach(s => {
+     const editions = db.editions.find({ book_id: s.book_id }).toArray().map(e => String(e._id))
+     const places = [["book_sources", { book_id: s.book_id }, "", s.title], ["book_understandings", { book_id: s.book_id }, "understanding.", s.title || "Untitled"],
+       ["edition_artifacts", { edition_id: { $in: editions }, kind: "understanding" }, "content.", s.title || "Untitled"]]
+     places.forEach(([name, which, at, title]) => {
+       db[name].updateMany(which, { $set: { [at + "title"]: title, [at + "author"]: s.author } })
+       s.sections.forEach(one => db[name].updateMany({ ...which, [at + "sections.id"]: one.id }, { $set: { [at + "sections.$[it].title"]: one.title } }, { arrayFilters: [{ "it.id": one.id }] }))
+     })
+   })
+   ```
+
+   A title that was made from a file name can hold a person's name, too. New books do not show such a title to
    others; books from before this release do. In mongosh:
 
    ```js
@@ -792,7 +866,7 @@ Leave the old folder as it is: going back needs it whole. If a script deploys th
     API's `<env file>`.
 14. **Own keys are closed.** The owner opens Settings: "My own key" is nowhere to be chosen.
 
-**Undo** Nothing to undo.
+**Undo** Item 4 has its own. For the rest there is nothing to undo.
 
 **How a manga is hidden.** Anyone can report a manga, signed in or not ("More about this manga", beside Save). The owner sees the reports in
 Settings, "Reports", and presses "Hide this manga" there: then only its maker and the owner see it. "Show it again" undoes it.
@@ -963,6 +1037,7 @@ Only when all of these are true:
 
 - [ ] Step 3 (the limits and the closed addresses in the proxy) and step 4 (the disk alert) are done.
 - [ ] Step 9, item 1 (PDFs have their limit) is right.
+- [ ] Step 9, item 4 (names on old books): `names`, with its `--skip`, says 0 for all three, and the owner has looked through the manga of the listed books.
 - [ ] Step 9, items 7 to 11 (the feed and the reports) are right.
 - [ ] Step 10 (the new key) is done.
 - [ ] Step 11 (the real free manga) went well, and the owner has read it.
