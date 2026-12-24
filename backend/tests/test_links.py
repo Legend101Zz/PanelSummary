@@ -8,9 +8,15 @@ Needs a MongoDB at $TEST_MONGODB_URL (throwaway database); skipped if none is re
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import gzip
+import inspect
 import json
 import logging
 import re
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from bson import ObjectId
@@ -22,7 +28,7 @@ from test_feed import NOW, _ask, _edition, _maker, _manga
 from test_hiding import _hide, _row
 from test_kept_books import _processed_book
 from test_ownership import _insert_book
-from test_preflight import needs_mongo
+from test_preflight import MONGO_URL, needs_mongo
 from test_reports import _whole
 from test_saves import NOT_FOUND, _as, _press, _save
 
@@ -204,6 +210,13 @@ def test_only_these_routes_look_at_the_header():
 
     routes = [route for route in app.routes if isinstance(route, APIRoute)]
     assert {(method, route.path) for route in routes if asks(route.dependant) for method in route.methods} == OPENED | {THE_LINK_ITSELF}
+
+
+def test_the_header_is_read_without_a_thread_of_its_own():
+    """Every read of a page asks for the link. A plain function would run in FastAPI's thread pool, and wait when that is full."""
+    from app import links
+
+    assert inspect.iscoroutinefunction(links.link_of) and inspect.iscoroutinefunction(links.kept_by_no_cache)
 
 
 @needs_mongo
@@ -403,6 +416,49 @@ def test_keep_private_again_ends_the_link(monkeypatch, tmp_path):
                 assert not await _opens(guest, book, link)
             link = await _link(writer, book)
             await _switch(writer, book, "private")  # "Keep private" on a private one says the same
+            assert not await _opens(guest, book, link)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_switch_and_the_end_of_the_link_are_one_write(monkeypatch, tmp_path):
+    """A stop after the first write of "Keep private" leaves no private book with a link that still opens it."""
+
+    async def scenario():
+        writer = await _maker("writer")
+        book = await _private(writer)
+        link = await _link(writer, book)
+        await _switch(writer, book, "public")
+        async with await _as(writer) as api, await _as(None) as guest:
+            with monkeypatch.context() as patched:
+                writes = _stop_before_write(patched, 2)
+                with contextlib.suppress(_Stopped):
+                    await api.post(f"/books/{book.id}/visibility", json={"visibility": "private"})
+                assert writes[0] == "LibraryBook.update_one"
+            row = await _row(book)
+            assert (row["visibility"], row["share_link"], row["share_card"]) == ("private", None, None)
+            assert not await _opens(guest, book, link)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_migration_that_makes_a_book_private_ends_its_link(monkeypatch, tmp_path):
+    """The site owner can make a link for a book from before accounts. It opens nothing, and must not begin to when step 2
+    gives the book an owner."""
+
+    async def scenario():
+        from app import migrate
+
+        site_owner = await make_user("owner")
+        book = await _manga(None, visibility="private")
+        link = await _link(site_owner, book)
+        async with await _as(None) as guest:
+            assert not await _opens(guest, book, link)
+            assert (await migrate.step2(apply=True))["books_made_private"] == 1
+            row = await _row(book)
+            assert (row["owner_id"], row["share_link"], row["share_card"]) == (str(site_owner.id), None, None)
             assert not await _opens(guest, book, link)
 
     _run(monkeypatch, tmp_path, scenario)
@@ -650,6 +706,11 @@ def test_no_cache_keeps_an_answer_that_a_link_can_change(monkeypatch, tmp_path):
                 answers += [await guest.get("/links/me", headers=_with(sent))]
                 answers += [await guest.get(f"/editions/{book.feed_edition_id}/pages/99", headers=_with(sent))]
                 assert [answer.headers.get("cache-control") for answer in answers] == ["no-store"] * 7
+            async with await _as(writer) as maker:  # the maker is told the link by these two, and a refusal is no exception
+                for way, body in (("link", {"on": True}), ("visibility", {"visibility": "public"}), ("visibility", {"visibility": "private"})):
+                    for api, status in ((maker, 200), (guest, 404)):
+                        answer = await api.post(f"/books/{private.id if api is maker else 'f' * 24}/{way}", json=body)
+                        assert (answer.status_code, answer.headers.get("cache-control")) == (status, "no-store"), (way, body)
             # the others say what they said before
             assert (await guest.get("/feed", headers=_with(link))).headers["cache-control"] == "private, no-cache"
             assert "cache-control" not in (await guest.get(f"/books/{public.id}/parts", headers=_with(link))).headers
@@ -731,5 +792,29 @@ def test_a_sample_package_brings_no_link(monkeypatch, tmp_path):
             assert not a_copy_is_there or ids["book_id"] == str(copy.id)
             row = await _row(ids["book_id"])
             assert (row["share_link"], row["share_card"]) == (None, None)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_export_of_a_sample_leaves_the_link_out(monkeypatch, tmp_path):
+    """What the script writes is a file of the public repository."""
+    repo = Path(__file__).resolve().parents[2]
+    sample, script = repo / "backend/samples/andersen", repo / "scripts/fixtures/export_sample.py"
+
+    async def scenario():
+        from app.documents import LibraryBook
+
+        stored = json.loads(gzip.decompress((sample / "sample.json.gz").read_bytes()))
+        database = LibraryBook.get_motor_collection().database
+        rows = {"library_books": [stored["book"] | {"pdf_path": "x", "share_link": "a" * 43, "share_card": "b" * 43}],
+                "book_sources": [stored["book_source"]], "editions": [stored["edition"]], "edition_artifacts": stored["artifacts"],
+                "edition_pages": stored["pages"], "generation_jobs": stored["jobs"]}  # fmt: skip
+        for name, some in rows.items():
+            await database[name].insert_many([{**row, "_id": ObjectId(row["_id"])} for row in some])
+        given = {"--mongo-url": MONGO_URL, "--db": database.name, "--pdf": sample / "andersen-four-tales.pdf", "--out": tmp_path / "out"}
+        command = [sys.executable, script, *(str(one) for pair in given.items() for one in pair)]
+        await asyncio.to_thread(subprocess.run, command, check=True, stdout=subprocess.DEVNULL)
+        assert json.loads(gzip.decompress((tmp_path / "out/sample.json.gz").read_bytes())) == stored
 
     _run(monkeypatch, tmp_path, scenario)
