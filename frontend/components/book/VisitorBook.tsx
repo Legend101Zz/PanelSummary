@@ -2,9 +2,10 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import type { BookDetail, BookParts, EditionDetail } from "@/lib/api";
-import { isActive, partToShare } from "@/lib/api";
+import { isActive } from "@/lib/api";
 import { failedReason, readButton, stageLine, stoppedLine } from "@/lib/words";
 import { ShareButton, canShare } from "@/components/share/ShareButton";
+import { partToShare } from "@/components/share/partToShare";
 import { BookIcon, Button, Notice, StopIcon } from "@/components/ui";
 import { BookHero, heroMadeBy, type HeroState } from "./BookHero";
 import { Contents } from "./ContentsAbout";

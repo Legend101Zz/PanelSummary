@@ -13,7 +13,6 @@ import {
   isPartOf,
   listEditions,
   loadPage,
-  partToShare,
   resumeEdition,
   withLink,
   type BookDetail,
@@ -57,6 +56,7 @@ import {
 import { CardMenu } from "@/components/feed/CardMenu";
 import { SaveButton } from "@/components/feed/SaveButton";
 import { ShareButton, canShare } from "@/components/share/ShareButton";
+import { partToShare } from "@/components/share/partToShare";
 import type { ShareSubject } from "@/components/share/ShareMenu";
 import { feedHref, nextMangaHref } from "@/components/feed/feedLogic";
 import { useSaves } from "@/components/feed/useSaves";

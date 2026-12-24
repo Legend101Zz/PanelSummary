@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import type { BookDetail, EditionDetail, Preflight } from "@/lib/api";
-import { isActive, partToShare } from "@/lib/api";
+import { isActive } from "@/lib/api";
 import { useOperatorHints } from "@/lib/operator";
 import {
   BAR_PROVIDER_STOP,
@@ -48,6 +48,7 @@ import {
 } from "@/components/ui";
 import { FreeReason, FreeStopNote, InLine, freeStop, freeStopTitle, stopSaysWhy, type FreeView } from "./FreePages";
 import { ShareButton, canShare } from "@/components/share/ShareButton";
+import { partToShare } from "@/components/share/partToShare";
 import { DrawsFrom, GoOnButtons, OwnCalls, OwnStopNote, WhyItPaused, ownStop, type GoOnKind, type OwnRunView } from "./OwnKeyRun";
 import { ONLY_OURS, type Ways } from "./goOn";
 import { failedStage, firstPageSeconds, pageCounts, queuedDrawKind, runningSeconds, tookSeconds } from "./bookLogic";
