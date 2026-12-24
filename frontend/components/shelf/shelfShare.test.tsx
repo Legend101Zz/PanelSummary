@@ -123,6 +123,17 @@ describe("Keep private on the volume, and Share beside it", () => {
     expect(seen(s)).toEqual(["public", undefined]);
   });
 
+  it("the save was lost, a look still finds it public, and then it comes true: Share follows the list", async () => {
+    const s = await pick(book("complete"), { onVisibility: vi.fn() });
+    s.keep()!.onTurning!("private");
+    s.keep()!.onChanged!("public"); // what the look after the lost answer found
+    s.keep()!.onTurning!(undefined);
+    s.draw();
+    expect(seen(s)).toEqual(["public", undefined]);
+    s.again({ ...s.given, book: book("complete", { visibility: "private" }) });
+    expect(seen(s)).toEqual(["private", undefined]);
+  });
+
   it("the site owner makes a member's manga private: Share goes, and its place stays", async () => {
     const theirs = { mine: false, can_make: false, owner_handle: "writer", saved: true };
     const s = await pick(book("complete", theirs), { onVisibility: vi.fn() });

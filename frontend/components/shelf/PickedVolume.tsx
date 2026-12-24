@@ -347,14 +347,14 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
   };
   // What Keep private says before the shelf's list does: Share beside it must not wait for that
   const [turning, setTurning] = useState<ShelfBook["turning"]>();
-  const [kept, setKept] = useState<ShelfBook["visibility"] | null>(null);
+  const [kept, setKept] = useState<ShelfBook["visibility"] | null>(null); // null: what the list says
   useEffect(() => setKept((k) => (k === book.visibility ? null : k)), [book.visibility]);
   const shared = { ...book, visibility: kept ?? book.visibility, turning };
   const sharable = canShare(shared);
   /** It had Share when it was picked up: the place is held, so that nothing moves when the site owner makes a member's manga private. */
   const [hadShare] = useState(sharable);
   const onKept = (visibility: "public" | "private") => {
-    setKept(visibility);
+    setKept(visibility === book.visibility ? null : visibility);
     if (visibility === "private") {
       linkAsk.current++; // the switch ended it: an answer from before knows nothing of that
       setHasLink(false);
