@@ -220,6 +220,14 @@ async def book_for_link(link: Optional[str]) -> LibraryBook:
     return book
 
 
+async def book_for_card(card: str) -> LibraryBook:
+    """The book whose preview picture is at this secret address (``share_card``): for as long as its secret link opens it."""
+    book = await LibraryBook.find_one({"share_card": card})
+    if book is None or not opened_by(book, book.share_link) or await owner_missing(book):
+        raise HTTPException(status_code=404, detail="Nothing is here.")
+    return book
+
+
 async def book_for_write(book_id: str, user: Optional[User]) -> LibraryBook:
     book = await book_for_read(book_id, user)
     _check_write(book, user)

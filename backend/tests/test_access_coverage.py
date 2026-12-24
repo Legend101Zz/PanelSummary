@@ -12,6 +12,7 @@ ACCESS_CALLS = (
     "book_for_read(",
     "book_for_write(",
     "book_for_link(",
+    "book_for_card(",
     "edition_for_read(",
     "edition_for_write(",
     "job_for_read(",

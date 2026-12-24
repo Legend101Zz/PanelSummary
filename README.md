@@ -671,7 +671,8 @@ Some parts have their own licenses, and those licenses apply to them:
 
 - The fonts: SIL Open Font License 1.1. The license text is next to each font family, in an `OFL-*.txt` file:
   Bangers and Comic Neue in `frontend/public/fonts/`; Dela Gothic One, Anton and Zen Kaku Gothic New
-  in `frontend/public/fonts/ui/`; Bangers and Comic Neue in `packages/manga-render/fonts/`.
+  in `frontend/public/fonts/ui/`; Bangers and Comic Neue in `packages/manga-render/fonts/`; all five in `backend/app/card_fonts/`,
+  as whole TTF files from the [Google Fonts repository](https://github.com/google/fonts).
 - `.claude/skills/simple-english/`: MIT License (its own `LICENSE` file).
 - The books in `scripts/acceptance/books/` are public-domain texts from Project Gutenberg.
 - The two *Who Moved My Cheese?* example pages are © 1998 Spencer Johnson (see the note in [Examples](#examples)).

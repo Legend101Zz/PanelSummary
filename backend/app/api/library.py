@@ -510,7 +510,7 @@ class VisibilityBody(BaseModel):
     visibility: Literal["public", "private"]
 
 
-@router.post("/books/{book_id}/visibility")
+@router.post("/books/{book_id}/visibility", dependencies=[Depends(links.kept_by_no_cache)])
 async def set_visibility(book_id: str, body: VisibilityBody, user: Optional[User] = Depends(current_user)) -> dict:
     book = await access.book_for_write(book_id, user)
     if body.visibility == "public" and not access.owns(book, user):  # the site owner may only make a member's book private
@@ -530,7 +530,7 @@ class LinkBody(BaseModel):
     on: bool
 
 
-@router.post("/books/{book_id}/link")
+@router.post("/books/{book_id}/link", dependencies=[Depends(links.kept_by_no_cache)])
 async def set_link(book_id: str, body: LinkBody, user: Optional[User] = Depends(current_user)) -> dict:
     """Make the secret link of a private manga, or turn it off. On again gives the same link. Only the person who has the
     book: not the site owner on a member's."""

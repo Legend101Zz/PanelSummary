@@ -22,7 +22,7 @@ from typing import AsyncIterator, Iterable, Literal, Optional
 
 from bson import ObjectId
 
-from app import hiding
+from app import cards, hiding
 from app.accounts import google_id_code
 from app.documents import (
     ACTIVE_EDITION_STATUSES,
@@ -169,6 +169,12 @@ async def _gives_money_back(book_id: str) -> AsyncIterator[set[str]]:
     await _give_money_back(found)
 
 
+def _remove_pictures(book_id: str) -> None:
+    """Those of its PDF's pages, and the previews of its shared links."""
+    shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
+    cards.forget(book_id)
+
+
 _PRIVATE = {"$set": {"visibility": "private", **NO_LINK}}
 
 
@@ -215,11 +221,11 @@ async def delete_book(book: LibraryBook) -> None:
     await stop_jobs(book)
     async with _gives_money_back(book_id) as found:
         await _delete_dependents(book_id, found)
-        shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
+        _remove_pictures(book_id)
         await remove_pdf_if_unused(book, leaving=book.id)
         await _delete_saves_and_row(book.id)
         # again: a page image drawn just before the row went may have been written after the first removal
-        shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
+        _remove_pictures(book_id)
         await _delete_dependents(book_id, found)
     # Another deletion of this book may have kept it meanwhile, for reading notes that came late. They are gone now.
     await KeptBook.get_motor_collection().delete_one({"_id": book.id})
@@ -263,7 +269,7 @@ async def _cut_loose(book_id: str, found: set[str]) -> None:
         numbers = await put_back_drawing_pages(str(row["_id"]))
         if numbers is not None:  # else every page is drawn, and it has ended with that
             await editions.update_one({**at_work, "_id": row["_id"]}, {"$set": {"status": "cancelled", **numbers}})
-    shutil.rmtree(get_settings().cache_dir / book_id, ignore_errors=True)
+    _remove_pictures(book_id)
 
 
 async def keep_book(book: LibraryBook) -> None:

@@ -67,6 +67,7 @@ from app.accounts import free_handle
 from app.db import close_db, init_db
 from app.documents import LIVE_RUN, OPEN_EDITION, Edition, EditionPage, GenerationJob, LibraryBook, User
 from app.feed import missing, put_in_the_feed
+from app.links import NO_LINK
 from app.pdf_pages import is_whole
 from app.samples import sample_hashes
 from app.settings import get_settings
@@ -135,7 +136,8 @@ async def _apply(email: str) -> dict:
     public = await _books().update_many(
         {**ownerless, "pdf_hash": {"$in": sorted(sample_hashes())}}, {"$set": {"owner_id": owner_id, "visibility": "public"}}
     )
-    private = await _books().update_many(ownerless, {"$set": {"owner_id": owner_id, "visibility": "private"}})
+    closed = {"owner_id": owner_id, "visibility": "private", **NO_LINK}
+    private = await _books().update_many(ownerless, {"$set": closed})
     dropped = False
     try:
         await _books().drop_index(OLD_INDEX)

@@ -33,6 +33,8 @@ OWNER = "owner@example.test"
 #   linked  like read, and a private book also to who sends its secret link: these five routes and no other. Not a hidden
 #           book, nor one whose first page was never drawn
 #   the link  what the link itself opens: 404 to everyone who sends none, whatever the book
+#   the preview  a public book to everyone; the others to nobody, not to the writer either: a robot asks, and sends nothing
+#   the card  the secret address of a preview: to everyone while the secret link opens the book, whatever they send
 #   source  like read, but also 404 on a public book for those who may not edit it (the source, the receipts, the preflight)
 #   write   a guest 401 on a public book, a member 403; both 404 on a private book; the writer and the site owner are let in
 #   paid    starts or restarts a job that calls the model: like write for a guest and a member; the writer is let in
@@ -76,6 +78,9 @@ ROWS = [
     ("POST", "/books/{book_id}/save?away", "signed in"),
     ("POST", "/books/{book_id}/report", "linked"),
     ("GET", "/links/me", "the link"),
+    ("GET", "/cards/m/{book_id}.png", "the preview"),
+    ("GET", "/cards/m/{book_id}/{page}.png", "the preview"),
+    ("GET", "/cards/s/{share_card}.png", "the card"),
     ("POST", "/books/{book_id}/link", "own"),
     ("GET", "/reports", "site owner"),
     ("POST", "/reports/{book_id}/close", "site owner"),  # after the report
@@ -120,6 +125,10 @@ def _expected(rule: str, viewer: str, book: str, making: str):
         return 404 if book in ("hidden", "undrawn") else 200
     if rule == "the link":
         return 404
+    if rule == "the preview":
+        return 404 if book in CLOSED else 200
+    if rule == "the card":
+        return 404 if book in ("hidden", "undrawn") else 200
     rule = "read" if rule == "linked" else rule
     viewer = "guest" if viewer == "linked" else viewer
     member_starts = "in" if making == "open" else 403
@@ -176,7 +185,7 @@ def test_every_route_has_a_row():
 
 
 def test_every_row_has_a_rule_and_a_body_for_a_route_that_takes_one():
-    assert {rule for *_, rule in ROWS} <= {"open", "read", "linked", "the link", "source", "write", "paid", "upload", "install", "own", "save", "signed in", "site owner"}
+    assert {rule for *_, rule in ROWS} <= {"open", "read", "linked", "the link", "the preview", "the card", "source", "write", "paid", "upload", "install", "own", "save", "signed in", "site owner"}
     assert set(BODIES) <= {path for _, path, _ in ROWS}
 
 
@@ -209,9 +218,10 @@ async def _make_edition(book, first: str = "accepted") -> dict:
     edition.job_id = str(job.id)
     await edition.save()
     for number, status in ((1, first), (2, "accepted")):
-        svg = "<svg/>" if status == "accepted" else None
-        await EditionPage(edition_id=str(edition.id), page_number=number, section_id="s1", status=status, svg=svg).insert()
-    return {"edition_id": str(edition.id), "job_id": str(job.id), "book_id": book_id}
+        art = {"svg": '<svg xmlns="http://www.w3.org/2000/svg"/>', "svg_hash": "of-this-svg"} if status == "accepted" else {}
+        await EditionPage(edition_id=str(edition.id), page_number=number, section_id="s1", status=status, **art).insert()
+    await book.set({"feed_edition_id": str(edition.id)})
+    return {"edition_id": str(edition.id), "job_id": str(job.id), "book_id": book_id, "share_card": book.share_card}
 
 
 class _CountingWorker:
@@ -226,7 +236,7 @@ class _CountingWorker:
 
 
 async def _send(api, method: str, path: str, ids: dict):
-    url = path.format(page_number=1, page_num=1, sample_id="andersen", **ids)
+    url = path.format(page_number=1, page_num=1, page=1, sample_id="andersen", **ids)
     if path == "/upload":
         return await api.post(url, files=_file(_pdf("an upload")))
     return await api.request(method, url, **BODIES.get(path, {}))
@@ -248,7 +258,7 @@ def test_who_gets_what_from_every_route(monkeypatch, tmp_path, making, viewer, b
 
         site_owner = await make_user("owner")
         writer = await make_user("member", name="Sample Writer", email="writer@example.test", handle="writer")
-        books = {kind: await _insert_book(writer, with_pdf=True, share_link=_link(kind), **stored) for kind, stored in BOOKS.items()}
+        books = {kind: await _insert_book(writer, with_pdf=True, share_link=_link(kind), share_card=f"the-card-of-{kind}", **stored) for kind, stored in BOOKS.items()}
         ids = await _make_edition(books[book_kind], "failed" if book_kind == "undrawn" else "accepted")
         who = {"guest": None, "member": await make_user("member"), "writer": writer, "owner": site_owner, "linked": None}[viewer]
         assert await GenerationJob.find(GenerationJob.status == "queued").count() == 0
