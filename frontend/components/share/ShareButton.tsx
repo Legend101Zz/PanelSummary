@@ -24,13 +24,13 @@ export const canShare = (book: Pick<BookAccess, "visibility" | "mine" | "undrawn
   FEATURES.share && !!book && !book.undrawn && !book.hidden && ((book.turning ?? book.visibility) === "public" || book.mine);
 
 /**
- * The menu for a button: what to do on a press, what loads the menu ahead, and the menu itself. The page of a manga that it shares is the one that was on the
- * screen at the press; the manga is as the page around the button has it now.
+ * The menu for a button: what to do on a press, what loads the menu ahead, and the menu itself. The part and the page of a manga that it shares are the
+ * ones that were on the screen at the press; the manga is as the page around the button has it now.
  */
-export function useShare(book: ShareSubject, page?: number, onChange?: () => void) {
+export function useShare(book: ShareSubject, part: string | null, page?: number, onChange?: () => void) {
   const [state, setState] = useState<"rest" | "loading" | "failed">("rest");
   const [open, setOpen] = useState(false);
-  const [shown, setShown] = useState<{ nth: number; book: ShareSubject; page?: number; from: HTMLElement } | null>(null);
+  const [shown, setShown] = useState<{ nth: number; book: ShareSubject; part: string | null; page?: number; from: HTMLElement } | null>(null);
   const { mounted, closing } = usePresence(open);
 
   useEffect(() => {
@@ -45,7 +45,7 @@ export function useShare(book: ShareSubject, page?: number, onChange?: () => voi
       setState("rest");
       // the person has gone on while it was loaded: to another card, or into another dialog
       if (!from.isConnected || from.closest("[inert]") || anotherModalOpen(document)) return;
-      setShown((s) => ({ nth: (s?.nth ?? 0) + 1, book, page, from }));
+      setShown((s) => ({ nth: (s?.nth ?? 0) + 1, book, part, page, from }));
       setOpen(true);
     };
     if (loadedMenu()) return show();
@@ -59,13 +59,15 @@ export function useShare(book: ShareSubject, page?: number, onChange?: () => voi
     state,
     press,
     ahead: { onPointerEnter: ahead, onFocus: ahead },
-    menu: mounted && shown && Menu ? createPortal(<Menu key={shown.nth} book={book.id === shown.book.id ? book : shown.book} page={shown.page} onChange={onChange} onClose={() => setOpen(false)} returnFocusTo={shown.from} closing={closing} />, document.body) : null,
+    menu: mounted && shown && Menu ? createPortal(<Menu key={shown.nth} book={book.id === shown.book.id ? book : shown.book} part={shown.part} page={shown.page} onChange={onChange} onClose={() => setOpen(false)} returnFocusTo={shown.from} closing={closing} />, document.body) : null,
   };
 }
 
 export interface ShareButtonProps extends Pick<ButtonProps, "size" | "fullWidth"> {
   book: ShareSubject;
-  /** The page that is on the screen, where one is. */
+  /** The part of the manga (the edition) that is on the screen: the link opens this one. null: not known yet. */
+  part: string | null;
+  /** The page of it that is on the screen, where one is. */
   page?: number;
   /** The menu found or made something that the page around it does not know: read the book again. */
   onChange?: () => void;
@@ -73,8 +75,8 @@ export interface ShareButtonProps extends Pick<ButtonProps, "size" | "fullWidth"
 }
 
 /** Opens the share menu. Where there is no room for the word, the place around it takes it away (`--share-word: none`); the name stays. */
-export function ShareButton({ book, page, onChange, size, fullWidth, className }: ShareButtonProps): ReactNode {
-  const { state, press, ahead, menu } = useShare(book, page, onChange);
+export function ShareButton({ book, part, page, onChange, size, fullWidth, className }: ShareButtonProps): ReactNode {
+  const { state, press, ahead, menu } = useShare(book, part, page, onChange);
   // The menu can say that the manga is not here any more. It is closed, the button has the focus again, and then the page turns into one without it.
   const root = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {

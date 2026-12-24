@@ -329,13 +329,14 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
   const keepPrivate = bookView(book) !== "visitor";
   const author = authorLine(book.author ?? "");
 
-  // Whether a secret link is on, for the words beside Keep private: no list says it, so the volume asks for its own book.
-  const [hasLink, setHasLink] = useState(false);
+  // Whether a secret link is on, for the words beside Keep private: no list says it, so the volume asks for its own book. undefined: not known (yet).
+  const [hasLink, setHasLink] = useState<boolean>();
   const linkAsk = useRef(0);
   const askLink = useCallback(async () => {
     const mine = ++linkAsk.current;
+    setHasLink(undefined);
     const now = await getBook(book.id).catch(() => null);
-    if (now && mine === linkAsk.current) setHasLink(!!now.hasLink);
+    if (mine === linkAsk.current) setHasLink(now?.hasLink);
   }, [book.id]);
   const mayHaveLink = FEATURES.share && book.mine && !book.hidden;
   useEffect(() => {
@@ -687,13 +688,13 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
             <div className={styles.actions} data-actions="">
               {actions.map((a, i) => (a.action === "unsave" ? null : actionButton(a, i)))}
               {/* never the first: that is where Resume drawing is, or was */}
-              {sharable || hadShare ? <ShareButton key="share" book={shared} onChange={onShare} className={cx(styles.share, !sharable && styles.unseen)} /> : null}
+              {sharable || hadShare ? <ShareButton key="share" book={shared} part={editionId} onChange={onShare} className={cx(styles.share, !sharable && styles.unseen)} /> : null}
               {actions.map((a, i) => (a.action === "unsave" ? actionButton(a, i) : null))}
             </div>
             {!keepPrivate ? null : book.hidden ? (
               <HiddenNote book={book} line className={styles.keepPrivate} />
             ) : (
-              <KeepPrivate book={{ ...book, hasLink }} onChanged={onKept} onTurning={setTurning} onGone={onVisibility} className={styles.keepPrivate} />
+              <KeepPrivate book={{ ...book, hasLink: mayHaveLink && hasLink }} onChanged={onKept} onTurning={setTurning} onGone={onVisibility} className={styles.keepPrivate} />
             )}
             {/* The status line: always here (a live region must be in place before it speaks). While Resume drawing is offered, or
                 may come (holdsRoom), its room is kept (the line's words, hidden), so nothing moves when it shows and a second press

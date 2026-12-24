@@ -24,12 +24,13 @@ import {
   Starburst,
   type IconProps,
 } from "@/components/ui";
-import { loadPage, type BookDetail } from "@/lib/api";
+import { API_URL, loadPage, type BookDetail } from "@/lib/api";
 import { useReducedMotion } from "@/lib/hooks";
-import { useMe } from "@/lib/me";
-import { linkHref, sharedHref } from "@/lib/shareAddress";
+import { isSiteOwner, useMe } from "@/lib/me";
+import { cardPath, linkCardPath, linkHref, sharedHref } from "@/lib/shareAddress";
+import { SHARE_MENU } from "@/lib/shareWords";
 import { SHARE, SHARED } from "@/lib/words";
-import { linkCard, mangaCard, shareTargets, titleForOthers } from "./shareLinks";
+import { shareTargets, titleForOthers } from "./shareLinks";
 import { isKnown, useSecretLink } from "./useSecretLink";
 import styles from "./ShareMenu.module.css";
 
@@ -44,7 +45,9 @@ export type ShareSubject = Pick<BookDetail, "id" | "title" | "author" | "owner_h
 export interface ShareMenuProps {
   /** As the page behind has it now: it can become private, or public, while the menu is open. */
   book: ShareSubject;
-  /** The page that is on the screen. */
+  /** The part of it (the edition) that was on the screen: every address and picture here names it. */
+  part: string | null;
+  /** The page that was on the screen. */
   page?: number;
   onClose: () => void;
   /** Something about the manga or its link is not as the page behind has it: read the book again. */
@@ -58,7 +61,7 @@ export interface ShareMenuProps {
  * chat, the link to copy, and the ways to send it. A public manga has its normal link; a private one of one's own has none until the maker makes it.
  * The whole of it is loaded when somebody opens it (ShareButton.tsx). Neither the link nor what was sent where is kept anywhere.
  */
-export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closing }: ShareMenuProps) {
+export function ShareMenu({ book, part, page, onClose, onChange, returnFocusTo, closing }: ShareMenuProps) {
   const me = useMe();
   const secret = useSecretLink(book, onChange);
   const { now, busy, problem } = secret;
@@ -94,42 +97,44 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
   const n = asPage && choice === "page" ? asPage : 1;
   const named = titleForOthers(book);
   const title = named && SHARED.tagTitle(named, n);
-  const preview = (src: string | null | undefined) => (
-    <Preview key={src} src={src} instead={book.feed_edition_id ? { edition: book.feed_edition_id, page: n } : null} title={named} page={n} line={SHARED.tagLine(book.author, book.owner_handle)} />
+  /** `path`: of the picture that the tags of this very link name (lib/shareTags.ts). `instead`: see PreviewProps. */
+  const preview = (path: string | null | undefined, instead?: PreviewProps["instead"]) => (
+    <Preview key={path} src={path && API_URL + path} instead={instead} title={named} page={n} line={SHARED.tagLine(book.author, book.owner_handle)} />
   );
+  const own = isSiteOwner(me);
   const send = (href: string) => <SendLink url={window.location.origin + href} title={title} />;
   const linked = (link: string) => (
     <div className={styles.part}>
       {/* a link that is being turned off is not to be taken along */}
       <div inert={busy === "off"} className={styles.going}>
-        {send(linkHref(link))}
+        {send(linkHref(link, part))}
       </div>
       <div className={styles.off} data-share-off="">
-        <div role={asks ? "group" : undefined} aria-label={asks ? SHARE.offAsk : undefined} className={styles.offRow}>
+        <div role={asks ? "group" : undefined} aria-label={asks ? SHARE_MENU.offAsk : undefined} className={styles.offRow}>
           {asks ? (
             <>
               {/* the harmless one stands where the finger is */}
               <Button key="keep" size="sm" data-share="keep" disabled={!!busy} onClick={() => setAsk("asked")}>
-                {SHARE.offNo}
+                {SHARE_MENU.offNo}
               </Button>
               <Button key="yes" size="sm" data-share="yes" aria-describedby={breaks} loading={busy === "off"} onClick={secret.turnOff}>
-                {busy === "off" ? SHARE.goingOff : SHARE.offYes}
+                {busy === "off" ? SHARE_MENU.goingOff : SHARE_MENU.offYes}
               </Button>
             </>
           ) : (
             <Button key="off" variant="quiet" size="sm" data-share="off" iconStart={<CloseIcon size={20} />} onClick={() => setAsk("asks")}>
-              {SHARE.off}
+              {SHARE_MENU.off}
             </Button>
           )}
         </div>
-        <Line id={breaks} text={SHARE.offLine} problem={now.at === "on" ? problem : null} />
+        <Line id={breaks} text={SHARE_MENU.offLine} problem={now.at === "on" ? problem : null} />
       </div>
     </div>
   );
 
   return (
     <Modal
-      label={SHARE.label(book.title)}
+      label={SHARE_MENU.label(book.title)}
       wide
       returnFocusTo={returnFocusTo}
       closing={closing}
@@ -152,21 +157,21 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
         </p>
         {isPublic ? (
           <>
-            {preview(mangaCard(book.id, n))}
+            {preview(cardPath(book.id, n, part))}
             {asPage ? (
-              <div role="radiogroup" aria-label={SHARE.what} className={styles.choices}>
+              <div role="radiogroup" aria-label={SHARE_MENU.what} className={styles.choices}>
                 <Choice icon={BookIcon} on={choice === "manga"} choose={() => setChoice("manga")}>
-                  {SHARE.manga}
+                  {SHARE_MENU.manga}
                 </Choice>
                 <Choice icon={PageIcon} on={choice === "page"} choose={() => setChoice("page")}>
-                  {SHARE.page(asPage)}
+                  {SHARE_MENU.page(asPage)}
                 </Choice>
               </div>
             ) : null}
-            {send(sharedHref(book.id, n))}
+            {send(sharedHref(book.id, n, part))}
             <p className={styles.where}>
               <GlobeIcon size={18} />
-              {SHARE.public}
+              {SHARE_MENU.public}
             </p>
           </>
         ) : now.at === "over" ? (
@@ -178,10 +183,10 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
             <div className={styles.note}>
               <LockIcon size={24} />
               <p>
-                <b>{SHARE.private}</b> {SHARE.privateLine}
+                <b>{SHARE_MENU.private}</b> {own ? SHARE_MENU.privateLineSiteOwner : SHARE_MENU.privateLine}
               </p>
             </div>
-            {preview(now.at === "asking" ? undefined : now.at === "on" ? now.card && linkCard(now.card) : null)}
+            {now.at === "asking" ? preview(undefined) : now.at === "on" ? preview(now.card && linkCardPath(now.card, part)) : preview(null, [part, book.feed_edition_id])}
             <div className={styles.room} aria-busy={now.at === "asking" || undefined}>
               {now.at === "on" ? (
                 linked(now.link)
@@ -197,9 +202,9 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
                     ) : now.at === "none" ? (
                       <>
                         <Button variant="primary" size="lg" data-share="make" loading={busy === "make"} iconStart={<LinkIcon size={22} />} onClick={secret.make}>
-                          {busy === "make" ? SHARE.making : SHARE.make}
+                          {busy === "make" ? SHARE_MENU.making : SHARE_MENU.make}
                         </Button>
-                        <Line text={SHARE.none} problem={problem} />
+                        <Line text={own ? SHARE_MENU.noneSiteOwner : SHARE_MENU.none} problem={problem} />
                       </>
                     ) : (
                       <>
@@ -207,7 +212,7 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
                           {now.says}
                         </p>
                         <Button data-share="again" iconStart={<RetryIcon size={20} />} onClick={secret.again}>
-                          {SHARE.again}
+                          {SHARE_MENU.again}
                         </Button>
                       </>
                     )}
@@ -243,10 +248,10 @@ function Choice({ icon: Icon, on, choose, children }: { icon: ComponentType<Icon
 }
 
 export interface PreviewProps {
-  /** The picture. undefined: which it is, is not known yet; null: there is none. */
+  /** The picture. undefined: which it is, is not known yet; null: there is none, or nobody could say. */
   src: string | null | undefined;
-  /** What stands in its place when it does not come: the page itself, which this person can read. */
-  instead: { edition: string; page: number } | null;
+  /** Where there is no link yet, and so no picture: the first page of the first of these editions that has one stands there. Never for a picture that was refused: the chat will not have it either. */
+  instead?: (string | null | undefined)[];
   /** null: nobody has said what others read. */
   title: string | null;
   page: number;
@@ -257,25 +262,28 @@ export interface PreviewProps {
 export function Preview({ src, instead, title, page, line }: PreviewProps) {
   const [state, setState] = useState<"loading" | "here" | "none">(src === null ? "none" : "loading");
   const [art, setArt] = useState<string | null>(null);
-  const { edition, page: n } = instead ?? {};
+  const editions = instead?.filter(Boolean).join();
   useEffect(() => {
-    if (state !== "none" || !edition || !n) return;
+    if (!editions) return;
     let left = false;
-    loadPage(edition, n).then(
-      ({ svg }) => !left && setArt(svg),
-      () => undefined,
-    );
+    (async () => {
+      for (const edition of editions.split(",")) {
+        const first = await loadPage(edition, 1).catch(() => null);
+        if (left) return;
+        if (first?.svg) return setArt(first.svg);
+      }
+    })();
     return () => void (left = true);
-  }, [state, edition, n]);
+  }, [editions]);
   return (
-    <figure aria-label={SHARE.preview} className={styles.preview}>
+    <figure aria-label={SHARE_MENU.preview} className={styles.preview}>
       <div className={styles.picture}>
         {state === "loading" ? <Skeleton className={styles.fill} /> : null}
         {src && state !== "none" ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={src} alt="" width={1200} height={630} className={styles.fill} data-here={state === "here" || undefined} onLoad={() => setState("here")} onError={() => setState("none")} />
         ) : null}
-        {state === "none" && art ? <SvgPage svg={art} decorative className={styles.fill} /> : null}
+        {state !== "none" ? null : !instead ? <p className={styles.noPicture}>{SHARE_MENU.noPicture}</p> : art ? <SvgPage svg={art} decorative className={styles.fill} /> : null}
       </div>
       <figcaption>
         {title ? (
@@ -317,7 +325,7 @@ export function SendLink({ url, title }: { url: string; title: string | null }) 
     try {
       await navigator.clipboard.writeText(url);
       setEnd({ of: url, copied: true, nth });
-      setTold(SHARE.toldCopied);
+      setTold(SHARE_MENU.toldCopied);
     } catch {
       field.current?.focus();
       field.current?.select();
@@ -338,19 +346,19 @@ export function SendLink({ url, title }: { url: string; title: string | null }) 
         <label className={styles.field}>
           <LinkIcon size={20} />
           {/* "off": the browser keeps what stands in a field for a reload, and a secret link is to be kept nowhere */}
-          <input ref={field} readOnly value={url} aria-label={SHARE.link} autoComplete="off" spellCheck={false} />
+          <input ref={field} readOnly value={url} aria-label={SHARE_MENU.link} autoComplete="off" spellCheck={false} />
         </label>
         <div className={styles.copy}>
           <Button variant="primary" fullWidth data-share="copy" iconStart={copied ? <CheckIcon size={20} strokeWidth={3} /> : <CopyIcon size={20} />} onClick={() => void copy()}>
             {/* both words, so the button keeps its size */}
             <span className={styles.words}>
-              <span data-off={copied ? "" : undefined}>{SHARE.copy}</span>
-              <span data-off={copied ? undefined : ""}>{SHARE.copied}</span>
+              <span data-off={copied ? "" : undefined}>{SHARE_MENU.copy}</span>
+              <span data-off={copied ? undefined : ""}>{SHARE_MENU.copied}</span>
             </span>
           </Button>
           {copied && !reduced ? (
             <span className={styles.burst}>
-              <Starburst text={SHARE.burst} colour="sky" size={20} width={104} height={64} tilt={8} pop />
+              <Starburst text={SHARE_MENU.burst} colour="sky" size={20} width={104} height={64} tilt={8} pop />
             </span>
           ) : null}
         </div>
@@ -360,11 +368,11 @@ export function SendLink({ url, title }: { url: string; title: string | null }) 
         {refused ? (
           // a new one each time: it is said again
           <p key={end.nth} ref={words} role="alert" className={styles.refused}>
-            {SHARE.notCopied}
+            {SHARE_MENU.notCopied}
           </p>
         ) : null}
       </div>
-      <div role="group" aria-label={SHARE.to} className={styles.places}>
+      <div role="group" aria-label={SHARE_MENU.to} className={styles.places}>
         {places.map(([name, Icon]) => (
           // not a new window for a mail program: it would stay behind, empty
           <a key={name} href={to[name]} target={name === "email" ? undefined : "_blank"} rel="noopener noreferrer" className={styles.place}>
@@ -376,7 +384,7 @@ export function SendLink({ url, title }: { url: string; title: string | null }) 
         ))}
         {"share" in navigator ? (
           // whoever closes the device's menu has changed their mind: nothing went wrong
-          <button type="button" aria-label={SHARE.moreName} className={styles.place} onClick={() => void navigator.share(title ? { title, url } : { url }).catch(() => undefined)}>
+          <button type="button" aria-label={SHARE_MENU.moreName} className={styles.place} onClick={() => void navigator.share(title ? { title, url } : { url }).catch(() => undefined)}>
             <span className={styles.ring}>
               <MoreIcon size={24} />
             </span>

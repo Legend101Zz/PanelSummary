@@ -45,7 +45,7 @@ afterEach(async () => {
 async function turnedOff(server: { look: boolean }) {
   const closed = vi.fn();
   const changed = vi.fn();
-  const s = stage(ShareMenu, { book: { id: "b1", title: "Four Tales", author: "", owner_handle: "writer", visibility: "private" as const, mine: true } satisfies Partial<BookDetail>, onClose: closed, onChange: changed });
+  const s = stage(ShareMenu, { book: { id: "b1", title: "Four Tales", author: "", owner_handle: "writer", visibility: "private" as const, mine: true } satisfies Partial<BookDetail>, part: null, onClose: closed, onChange: changed });
   const wait = async (ms: number) => {
     await vi.advanceTimersByTimeAsync(ms);
     s.draw();

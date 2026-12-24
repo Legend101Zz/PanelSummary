@@ -3,7 +3,7 @@
 .strip {
   grid-row: 1;
   min-width: 0;
-  padding: 6px 14px;
+  padding: 4px 14px;
   border-bottom: var(--app-border) solid var(--app-line);
   background: var(--app-sky);
   color: var(--app-fixed-ink);
@@ -47,7 +47,9 @@
 .feed {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: 44px;
+  /* a finger's height, and the strip is no higher for it */
+  margin: -2px 0;
   color: inherit;
   font-weight: 900;
   text-decoration: underline;

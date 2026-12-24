@@ -35,6 +35,19 @@ describe("the preview of a shared page", () => {
     expect(JSON.stringify(tags)).not.toContain(B);
   });
 
+  it("of the part that the link names: in the address and in the picture's", () => {
+    const part = "76543210fedcba9876543210";
+    for (const page of [1, 3]) {
+      const end = page > 1 ? `/${page}` : "";
+      const picture = { url: `${API_URL}/cards/m/${B}${end}.png?part=${part}` };
+      expect(shareTags("manga", BOOK, page, SITE, part)).toMatchObject({ openGraph: { url: `${SITE}/m/${B}${end}?part=${part}`, images: [picture] }, twitter: { images: [picture] } });
+    }
+    const tags = shareTags("link", { ...BOOK, card: "c4rd" }, 1, SITE, part);
+    expect(tags).toMatchObject({ openGraph: { images: [{ url: `${API_URL}/cards/s/c4rd.png?part=${part}` }] } });
+    expect((tags.openGraph as { url?: string }).url).toBeUndefined();
+    for (const kind of ["manga", "link"] as const) expect(shareTags(kind, null, 1, SITE, part)).toEqual({ robots: { index: false } });
+  });
+
   it("where the API is a path of the site, as on the live one, the picture has the site's address in front", async () => {
     vi.stubEnv("NEXT_PUBLIC_API_URL", "/api");
     vi.resetModules();

@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { API_URL } from "@/lib/api";
-import { linkHref } from "@/lib/shareAddress";
-import { shareTags } from "@/lib/shareTags";
-import { linkCard, mangaCard, shareTargets } from "./shareLinks";
+import { shareTargets } from "./shareLinks";
 
 const BOOK = "0123456789abcdef01234567";
-const URL_ = `https://site.test/m/${BOOK}/3`;
+const URL_ = `https://site.test/m/${BOOK}/3?part=76543210fedcba9876543210`;
 const read = (address: string) => {
   const { origin, protocol, pathname, searchParams } = new URL(address);
   return { at: protocol === "mailto:" ? protocol : origin + pathname, ...Object.fromEntries(searchParams) };
@@ -38,20 +35,4 @@ describe("where a link can be sent", () => {
   it("a title is one line, so that it can't write a second line into the head of a mail", () => {
     expect(read(shareTargets(URL_, " Two\r\nBcc: all@example.test\t lines ").email)).toEqual({ at: "mailto:", subject: "Two Bcc: all@example.test lines", body: URL_ });
   });
-});
-
-describe("the picture in the menu", () => {
-  const picture = (kind: "manga" | "link", page: number) =>
-    (shareTags(kind, { id: BOOK, title: "Four Tales", author: null, maker: null, card: "the-card" }, page, "https://site.test").openGraph?.images as { url: string }[])[0].url;
-
-  it("is the very one that a chat is told of", () => {
-    expect(mangaCard(BOOK, 1)).toBe(`${API_URL}/cards/m/${BOOK}.png`);
-    expect(mangaCard(BOOK, 3)).toBe(`${API_URL}/cards/m/${BOOK}/3.png`);
-    expect(linkCard("the-card")).toBe(`${API_URL}/cards/s/the-card.png`);
-    expect([mangaCard(BOOK, 1), mangaCard(BOOK, 3), linkCard("the-card")]).toEqual([picture("manga", 1), picture("manga", 3), picture("link", 1)]);
-  });
-});
-
-it("a secret link has an address of its own", () => {
-  expect(linkHref("the-link")).toBe("/s/the-link");
 });

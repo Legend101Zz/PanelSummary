@@ -23,8 +23,10 @@ import signal
 import socket
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
+from bson import ObjectId
 
 from app import pdf_process
 from app.card_child import FONTS, SPINES, NotDrawable, _card, draw, parts_of
@@ -791,6 +793,198 @@ def test_a_page_and_its_picture_are_of_one_edition_while_a_newer_one_is_drawn(mo
                         on_it = (number, 3) if book is public else (None, 2)
                         expected = card(page_of(inside if book is public else first), "Four Tales", "Hans Christian Andersen", "writer", *on_it, spine_colour(str(book.id)))
                         assert (await api.get(picture)).content == expected, (picture, in_the_feed)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+# --- the part that the link names ---
+
+
+def _wrong_parts(book, good: str, *others: str) -> list[str]:
+    """What stands after the "?": a part that the book does not have, or nothing that could be one. ``good``: one that it has."""
+    wide = quote("".join(chr(ord(one) + 0xFEE0) for one in good))  # the same letters and numbers, in the forms of the Far East
+    of_a_part = [*others, str(book.id), "f" * 24, "", " ", "null", "1", "-1", good[:-1], good + "0", good * 200, "a" * 5000, wide, f"{good},{good}", f"{good}/", f"../{good}"]
+    odd = [f"%20{good}", f"{good}%20", f"+{good}", f"{good}%0A", f"{good}%0D%0Ax:y", f"{good}%00", f"%22{good}%22", f"%25{ord(good[0]):02x}{good[1:]}", "%FF%FE", "%", "%zz", "%7B%22$ne%22:1%7D"]
+    twice = [f"part={one}&part={two}" for one, two in ((good, good), (good, others[0]), (others[0], good), (good, ""), ("", good))]
+    another_name = [f"{name}={good}" for name in ("Part", "PART", "part%00", "%20part", "part[]", "part[$ne]", "part.id", "edition", "edition_id")]
+    if good.upper() != good:
+        odd.append(good.upper())
+    return ["part", *(f"part={one}" for one in of_a_part + odd), *twice, *another_name]
+
+
+async def _with_a_part(writer, visibility="public", *pages: str) -> tuple:
+    """A manga whose feed has one part, and a newer part of it with other pages. Gives the book and the newer part."""
+    from app.documents import Edition
+
+    book = await _drawn(writer, visibility)
+    part = await _edition(book, "complete", {})
+    for number, inside in enumerate(pages or (BLUE_ALL_OVER, RED_ALL_OVER, GREEN_ALL_OVER, BLUE_ALL_OVER), 1):
+        await _draw_page(part, number, inside)
+    await Edition.get_motor_collection().update_one({"_id": ObjectId(part)}, {"$set": {"page_total": 18}})
+    return book, part
+
+
+@needs_mongo
+@pytest.mark.parametrize("viewer", ["guest", "member", "maker", "site owner"])
+def test_a_wrong_part_is_as_none(monkeypatch, tmp_path, viewer):
+    """Another book's, one that is not begun, nonsense: the same picture and the same refusal as without it, to the last header.
+    So nobody learns from it that there is such a part somewhere."""
+
+    async def scenario():
+        writer, site_owner = await _maker("writer"), await make_user("owner")
+        person = {"guest": None, "member": await _maker("reader"), "maker": writer, "site owner": site_owner}[viewer]
+        book, good = await _with_a_part(writer)
+        private, of_the_private = await _with_a_part(writer, "private")
+        secret = await _card_of(writer, private)
+        hidden, of_the_hidden = await _with_a_part(writer)
+        async with await _as(site_owner) as api:
+            await _hide(api, hidden)
+        others = [(await _with_a_part(await _maker("another")))[1], of_the_hidden]
+        begun = {}
+        for one in (book, private):  # parts of the very book: with no page, and with all but the first
+            not_begun = [await _edition(one, status, pages) for status, pages in (("complete", {}), ("drawing", {1: "pending"}), ("complete", {1: "failed"}))]
+            for part in not_begun:
+                await _draw_page(part, 2, BLUE_ALL_OVER)
+            begun[one.id] = not_begun
+        async with await _as(person) as api:
+            for of_book, right, addresses, more in (
+                (book, good, (f"m/{book.id}", f"m/{book.id}/2", f"m/{book.id}/3", f"m/{book.id}/4"), of_the_private),
+                (private, of_the_private, (f"s/{secret}",), good),
+            ):
+                for address in addresses:
+                    want = await api.get(f"/cards/{address}.png")
+                    assert want.status_code == (404 if address.endswith(("/3", "/4")) else 200)
+                    right_one = await api.get(f"/cards/{address}.png?part={right}")
+                    assert (right_one.status_code, right_one.content != want.content) == (200, True), address
+                    for query in _wrong_parts(of_book, right, more, *others, *begun[of_book.id]):
+                        assert _whole(await api.get(f"/cards/{address}.png?{query}")) == _whole(want), (address, query)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_part_opens_no_manga(monkeypatch, tmp_path):
+    """Its own part, or the link of the book beside it, is no help with a manga that is closed: the answer is that of an id that no
+    book has, with the same words after the "?"."""
+
+    async def scenario():
+        writer, site_owner = await _maker("writer"), await make_user("owner")
+        private, part = await _with_a_part(writer, "private")
+        link, secret = await _link(writer, private), await _card_of(writer, private)
+        (hidden, of_the_hidden), (undrawn, of_the_undrawn) = await _with_a_part(writer), await _with_a_part(writer)
+        async with await _as(site_owner) as api:
+            await _hide(api, hidden)
+        await undrawn.set({"feed_at": None})
+        public, of_the_public = await _with_a_part(writer)
+        closed = [(private, part), (hidden, of_the_hidden), (undrawn, of_the_undrawn)]
+        await _turn_off(writer, private)
+        for person in (None, await _maker("reader"), writer, site_owner):
+            async with await _as(person) as api:
+                for end in (".png", "/1.png", "/9.png"):
+                    for book, own in closed:
+                        for query in (f"part={own}", f"part={of_the_public}", *_wrong_parts(book, own, of_the_public)[:8]):
+                            unknown = await api.get(f"/cards/m/{'f' * 24}{end}?{query}")
+                            assert (unknown.status_code, unknown.json()) == (404, NOT_FOUND)
+                            for headers in ({}, {"X-Share-Link": link}):
+                                assert _whole(await api.get(f"/cards/m/{book.id}{end}?{query}", headers=headers)) == _whole(unknown), query
+                nothing = await api.get(f"/cards/s/{'x' * 43}.png")
+                for query in ("", f"part={part}", f"part={of_the_public}"):
+                    assert _whole(await api.get(f"/cards/s/{secret}.png?{query}")) == _whole(nothing)
+        assert not _files()
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_picture_is_of_the_part_that_the_link_names(monkeypatch, tmp_path):
+    async def scenario():
+        writer = await _maker("writer")
+        (public, part), (private, of_the_private) = await _with_a_part(writer), await _with_a_part(writer, "private")
+        secret = await _card_of(writer, private)
+
+        def of(book, inside: str, page, pages: int) -> bytes:
+            return card(page_of(inside), "Four Tales", "Hans Christian Andersen", "writer", page, pages, spine_colour(str(book.id)))
+
+        async with await _as(None) as api:
+
+            async def picture(address: str) -> bytes:
+                answer = await api.get(f"/cards/{address}")
+                assert answer.status_code == 200, address
+                assert answer.headers["cache-control"] == ("private" if address.startswith("s/") else "public") + ", max-age=600"
+                return answer.content
+
+            assert await picture(f"m/{public.id}.png?part={part}") == of(public, BLUE_ALL_OVER, None, 4)
+            assert await picture(f"m/{public.id}/2.png?part={part}") == of(public, RED_ALL_OVER, 2, 18)
+            assert await picture(f"s/{secret}.png?part={of_the_private}") == of(private, BLUE_ALL_OVER, None, 4)
+            # the older part by its name, which is the one in the feed, and what else may stand beside the name
+            assert await picture(f"m/{public.id}/2.png?part={public.feed_edition_id}") == of(public, GREEN_ALL_OVER, 2, 3)
+            for query in (f"utm_source=x&part={part}&fbclid=%FF", f"p%61rt=%{ord(part[0]):02x}{part[1:]}"):
+                assert await picture(f"m/{public.id}.png?{query}") == of(public, BLUE_ALL_OVER, None, 4), query
+            for number in (5, 18, 19, 10_000):  # a page that this part does not have
+                for query in ("", f"?part={part}"):
+                    answer = await api.get(f"/cards/m/{public.id}/{number}.png{query}")
+                    assert (answer.status_code, answer.json()) == (404, {"detail": "This page is not drawn."}), (number, query)
+            assert (await api.get(f"/cards/m/{public.id}/0.png?part={part}")).status_code == 422  # as without
+            from app.feed import enter_feed
+
+            await enter_feed(str(public.id), part, NOW)  # a link that was sent stays what it was
+            assert await picture(f"m/{public.id}/2.png?part={public.feed_edition_id}") == of(public, GREEN_ALL_OVER, 2, 3)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_page_of_a_part_is_never_taken_from_another(monkeypatch, tmp_path):
+    """The feed has page 2, and the part that is named does not."""
+
+    async def scenario():
+        book, part = await _with_a_part(await _maker("writer"), "public", BLUE_ALL_OVER)
+        async with await _as(None) as api:
+            assert (await api.get(f"/cards/m/{book.id}/2.png")).status_code == 200
+            answer = await api.get(f"/cards/m/{book.id}/2.png?part={part}")
+            assert (answer.status_code, answer.json()) == (404, {"detail": "This page is not drawn."})
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("ending", ["it is drawn", "it cannot be drawn", "the line is full", "it is gone"])
+def test_the_gate_is_asked_again_when_a_part_was_drawn(monkeypatch, tmp_path, ending):
+    """The manga is closed meanwhile, or the first page of the part is being drawn anew: then the part counts no longer, and the
+    picture is the one without it."""
+
+    async def scenario():
+        from app import cards
+        from app.documents import EditionPage
+
+        writer = await _maker("writer")
+        (public, part), (private, of_the_private) = await _with_a_part(writer), await _with_a_part(writer, "private")
+        (stays, of_the_one_that_stays) = await _with_a_part(writer)
+        secret, asked = await _card_of(writer, private), []
+        now_drawn = cards.picture
+
+        async def picture(book, page, hung_up, part):
+            asked.append((book.id, part))
+            if part is None:
+                return await now_drawn(book, page, hung_up, part)
+            if book.id == stays.id:
+                await EditionPage.find(EditionPage.edition_id == part, EditionPage.page_number == 1).update({"$set": {"status": "pending"}})
+            else:
+                await (_switch(writer, book, "private") if book.id == public.id else _turn_off(writer, book))
+            if ending == "it cannot be drawn":
+                raise cards.CardNotDrawn("it took too long")
+            if ending == "the line is full":
+                raise PdfBusy("too many calls are waiting")
+            return None if ending == "it is gone" else b"the picture"
+
+        async with await _as(None) as api:
+            without = _whole(await api.get(f"/cards/m/{stays.id}/2.png"))
+            monkeypatch.setattr(cards, "picture", picture)
+            for address, nothing, named in ((f"m/{public.id}/2", f"m/{'f' * 24}/2", part), (f"s/{secret}", f"s/{'x' * 43}", of_the_private)):
+                got = _whole(await api.get(f"/cards/{address}.png?part={named}"))
+                assert got == _whole(await api.get(f"/cards/{nothing}.png?part={named}")) and got[0] == 404
+            assert _whole(await api.get(f"/cards/m/{stays.id}/2.png?part={of_the_one_that_stays}")) == without
+        assert asked == [(public.id, part), (private.id, of_the_private), (stays.id, of_the_one_that_stays), (stays.id, None)]
 
     _run(monkeypatch, tmp_path, scenario)
 

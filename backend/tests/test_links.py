@@ -139,6 +139,39 @@ def test_a_link_opens_its_book_and_no_other(monkeypatch, tmp_path):
     _run(monkeypatch, tmp_path, scenario)
 
 
+@needs_mongo
+def test_the_parts_that_a_page_chooses_from_are_the_books_alone(monkeypatch, tmp_path):
+    """A shared address can name a part (``?part=``). The page opens it when it is in this list, which a guest, a member, the maker
+    and who has the link get of this very book. A part of another private manga is read with no link but that one's, and the words
+    after the "?" change no answer of the API: not of a manga that one may read, nor of one that is closed."""
+
+    async def scenario():
+        writer, reader = await _maker("writer"), await _maker("reader")
+        public, private, other = await _manga(writer), await _private(writer), await _private(writer)
+        parts = {book.id: {book.feed_edition_id, await _edition(book)} for book in (public, private, other)}
+        link, link_of_other = await _link(writer, private), await _link(writer, other)
+        for person, book, sent in (
+            (None, public, None), (reader, public, None), (writer, public, None), (None, private, link), (reader, private, link), (writer, private, None),
+        ):  # fmt: skip
+            async with await _as(person) as api:
+                headers = _with(sent)
+                listed = (await api.get(f"/books/{book.id}/editions", headers=headers)).json()
+                assert {edition["id"] for edition in listed} == parts[book.id]
+                for part in (*parts[book.id], *parts[other.id], "f" * 24, "", "%00", "x" * 5000):
+                    for path in (f"/books/{book.id}", f"/books/{book.id}/editions", f"/editions/{book.feed_edition_id}", f"/editions/{book.feed_edition_id}/pages/1"):
+                        want, got = await api.get(path, headers=headers), await api.get(f"{path}?part={part}", headers=headers)
+                        assert want.status_code == 200 and _whole(got) == _whole(want), (path, part)
+        for person in (None, reader):
+            async with await _as(person) as api:
+                unknown = [_whole(answer) for answer in await _five(api, "f" * 24, "f" * 24, None)][:4]
+                for part in parts[private.id]:
+                    for sent in (None, link_of_other):
+                        paths = (f"/books/{private.id}", f"/books/{private.id}/editions", f"/editions/{part}", f"/editions/{part}/pages/1")
+                        for query in ("", f"?part={part}", f"?part={public.feed_edition_id}"):
+                            assert [_whole(await api.get(path + query, headers=_with(sent))) for path in paths] == unknown, (part, query)
+
+    _run(monkeypatch, tmp_path, scenario)
+
 
 @needs_mongo
 def test_the_book_tells_everybody_who_may_read_it_which_edition_is_in_the_feed(monkeypatch, tmp_path):

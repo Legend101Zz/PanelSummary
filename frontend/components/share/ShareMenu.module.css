@@ -34,6 +34,7 @@
 .picture .fill { position: absolute; inset: 0; width: 100%; height: 100%; }
 .picture img.fill { display: block; opacity: 0; }
 .picture img.fill[data-here] { opacity: 1; }
+.body .noPicture { position: absolute; inset: 0; display: grid; place-content: center; padding: 0 20px; text-align: center; font-weight: 700; }
 .preview figcaption { padding: 10px 12px 12px; border-top: 2px solid var(--app-line); font-size: 14px; }
 /* one line, so that a page number in it moves nothing under it; the name gives way, the number stays */
 .tagTitle { display: flex; font-size: 16px; font-weight: 700; white-space: nowrap; }

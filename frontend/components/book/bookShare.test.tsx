@@ -70,7 +70,7 @@ describe("Share on the book page", () => {
   ])("one's own manga, %s: the whole of it, also a private one", async (_, e) => {
     for (const visibility of ["public", "private"] as const) {
       const s = await open(book({ visibility }), e);
-      expect(s.share(), visibility).toMatchObject({ book: { id: "b1", visibility, feed_edition_id: "e1" } });
+      expect(s.share(), visibility).toMatchObject({ part: "e1", book: { id: "b1", visibility } });
       expect(s.share()!.page).toBeUndefined();
     }
   });
@@ -99,7 +99,7 @@ describe("Share on the book page", () => {
 
   it("somebody else's manga that can be read", async () => {
     const theirs = { mine: false, can_edit: false, can_make: false, can_see_source: false };
-    expect((await open(book(theirs), edition("complete", ["accepted"]), null)).share()).toMatchObject({ book: { id: "b1" } });
+    expect((await open(book(theirs), edition("complete", ["accepted"]), null)).share()).toMatchObject({ part: "e1", book: { id: "b1" } });
     expect((await open(book(theirs), edition("drawing", ["accepted", "drawing"]), null)).share()).toBeTruthy();
     expect((await open(book({ ...theirs, undrawn: true }), edition("drawing", ["drawing"]), null)).share()).toBeUndefined();
   });
@@ -186,6 +186,26 @@ describe("the words beside Keep private, when there is a secret link", () => {
     expect(line({ visibility: "private", hasLink: true })).toBe("Private, only you, the site owner and people with the link can read it");
     expect(line({ visibility: "private", hasLink: true }, "owner")).toBe("Private, only you and people with the link can read it.");
     expect(line({ visibility: "private", hasLink: false })).toBe(KEEP_PRIVATE.on);
+  });
+
+  it("while nobody has said whether there is one, no word about who can read it", () => {
+    for (const role of ["member", "owner"] as const) expect(line({ visibility: "private", hasLink: undefined }, role)).toBe("Private. It does not show in the feed.");
+    expect(line({ hasLink: undefined })).toBe(KEEP_PRIVATE.off);
+    Object.assign(FEATURES, { share: false }); // a link from before still opens the manga
+    expect(line({ visibility: "private", hasLink: undefined })).toBe("Private. It does not show in the feed.");
+    expect(line({ visibility: "private", hasLink: true })).toBe(KEEP_PRIVATE.onLink);
+  });
+
+  it("the look after the menu made one fails: nothing is said that may not be true any more", async () => {
+    const s = await open(book({ visibility: "private", hasLink: false }), edition("complete", ["accepted"]));
+    server.book = Promise.reject(new Error("no line"));
+    s.share()!.onChange!();
+    await s.settle();
+    expect(keepOf(s).book.hasLink).toBeUndefined();
+    server.book = book({ visibility: "private", hasLink: true });
+    s.share()!.onChange!();
+    await s.settle();
+    expect(keepOf(s).book.hasLink).toBe(true);
   });
 
   it("public again, with a link from before: the switch ends it, and that is said before the press", () => {

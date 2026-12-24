@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, askSecret, setLink, withLink, type BookDetail } from "@/lib/api";
 import { useComeBack } from "@/lib/hooks";
 import { isSiteOwner, useMe, whoIsHere } from "@/lib/me";
-import { FEED, HIDDEN, SHARE } from "@/lib/words";
+import { SHARE_MENU } from "@/lib/shareWords";
+import { FEED, HIDDEN } from "@/lib/words";
 
 /** What is true of a manga that somebody wants to share, as far as the server has said it. */
 export type Secret =
@@ -58,7 +59,7 @@ export function useSecretLink(book: Pick<BookDetail, "id" | "visibility" | "mine
         await going;
         found = await askSecret(book.id);
       }
-      if (book.mine && !found.mine) return { at: "over", says: SHARE.signedOut, stranger: true };
+      if (book.mine && !found.mine) return { at: "over", says: SHARE_MENU.signedOut, stranger: true };
       if (found.hidden) return { at: "over", says: HIDDEN[isSiteOwner(me) ? "siteOwnersOwn" : "maker"].title };
       if (found.visibility === "public") return { at: "public" };
       if (!found.mine) return { at: "over", says: FEED.gone }; // the site owner reads it still, and shares it with nobody
@@ -66,8 +67,8 @@ export function useSecretLink(book: Pick<BookDetail, "id" | "visibility" | "mine
     } catch (e) {
       // a private manga is not there for a stranger either, and the session may have ended
       const who = isGone(e) ? await whoIsHere(me.user?.id ?? "") : "unknown";
-      if (who === "unknown") return { at: "unknown", says: SHARE.notKnown };
-      return who === "same" ? { at: "over", says: FEED.gone } : { at: "over", says: SHARE.signedOut, stranger: true };
+      if (who === "unknown") return { at: "unknown", says: SHARE_MENU.notKnown };
+      return who === "same" ? { at: "over", says: FEED.gone } : { at: "over", says: SHARE_MENU.signedOut, stranger: true };
     }
   }
 
@@ -77,7 +78,7 @@ export function useSecretLink(book: Pick<BookDetail, "id" | "visibility" | "mine
     const mine = ++last.current;
     setNow({ at: "asking" });
     setProblem(null);
-    const found = await look(() => mine === last.current && setNow({ at: "unknown", says: SHARE.notYet }));
+    const found = await look(() => mine === last.current && setNow({ at: "unknown", says: SHARE_MENU.notYet }));
     if (mine !== last.current) return;
     setNow(found);
     if (pressed ? isKnown(found) : isNews(found)) onChange?.();
@@ -106,7 +107,7 @@ export function useSecretLink(book: Pick<BookDetail, "id" | "visibility" | "mine
       if (found.at === now.at && (found.at !== "on" || found.link === (now as typeof found).link)) return;
       setNow(found);
       setProblem(null);
-      setTold(now.at === "on" && found.at === "none" ? SHARE.toldOff : "");
+      setTold(now.at === "on" && found.at === "none" ? SHARE_MENU.toldOff : "");
       if (isKnown(found)) onChange?.();
     },
     // a manga of somebody else can't become a private one of one's own
@@ -122,7 +123,7 @@ export function useSecretLink(book: Pick<BookDetail, "id" | "visibility" | "mine
       .then(
         ({ card }) => !left && setNow({ at: "on", link: unnamed, card }),
         // turned off since the book was read
-        (e) => !left && setNow(isGone(e) ? { at: "unknown", says: SHARE.notKnown } : { at: "on", link: unnamed, card: null }),
+        (e) => !left && setNow(isGone(e) ? { at: "unknown", says: SHARE_MENU.notKnown } : { at: "on", link: unnamed, card: null }),
       );
     return () => void (left = true);
   }, [unnamed]);
@@ -150,14 +151,14 @@ export function useSecretLink(book: Pick<BookDetail, "id" | "visibility" | "mine
     sending.current = false;
     setBusy(null);
     if (found === "late") {
-      setNow({ at: "unknown", says: SHARE.notYet });
+      setNow({ at: "unknown", says: SHARE_MENU.notYet });
       found = await look();
       if (mine !== last.current) return; // asked again meanwhile
     }
-    if (found.at === "unknown") found = { at: "unknown", says: SHARE.unclear };
+    if (found.at === "unknown") found = { at: "unknown", says: SHARE_MENU.unclear };
     setNow(found);
-    if (found.at === (on ? "on" : "none")) setTold(on ? SHARE.toldMade : SHARE.toldOff);
-    else if (found.at === (on ? "none" : "on")) setProblem(on ? SHARE.notMade : SHARE.notOff);
+    if (found.at === (on ? "on" : "none")) setTold(on ? SHARE_MENU.toldMade : SHARE_MENU.toldOff);
+    else if (found.at === (on ? "none" : "on")) setProblem(on ? SHARE_MENU.notMade : SHARE_MENU.notOff);
     if (isKnown(found)) onChange?.();
   };
 

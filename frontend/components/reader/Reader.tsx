@@ -9,6 +9,8 @@ import {
   getBook,
   getEdition,
   isActive,
+  isDrawn,
+  isPartOf,
   listEditions,
   loadPage,
   resumeEdition,
@@ -101,6 +103,8 @@ export interface SharedView {
   page: number;
   /** The secret link that opened it. */
   link?: string;
+  /** The part of the manga (an edition) that the address names, or null. Whether it is one of this manga, the reader asks. */
+  part?: string | null;
   /** null: a stranger may not see it, or nobody could say. */
   book: { title: string; maker: string | null } | null;
   /** This browser has a session: it can be the one who made the manga. */
@@ -131,6 +135,7 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
   const debug = params.get("debug") === "1";
   const urlPage = shared ? shared.page : Math.max(1, Math.floor(Number(params.get("page"))) || 1);
   const link = shared?.link;
+  const part = shared?.part;
   const read = useMemo(() => (link ? withLink(link) : PLAIN), [link]);
 
   const [editionId, setEditionId] = useState<string | null>(shared ? null : params.get("edition"));
@@ -220,19 +225,35 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
       .catch((e) => onShared && (isGone(e) ? setFatal("missing") : setLate(true)));
   }, [bookId, read, onShared, savesAnew]);
 
+  /** Every answer about the edition comes in here: a refusal of the free pages ends when the server no longer gives its reason. */
+  const takeEdition = useCallback((next: EditionDetail) => {
+    setEdition(next);
+    setFreeRefused((r) => (r ? refusalAfter(r, goOnAnswer(r, next), Date.now()) : r));
+  }, []);
+
+  /** The part that the address names has just been asked for: its answer is here. */
+  const partIsHere = useRef(false);
   useEffect(() => {
     if (editionId) return;
-    read
-      .listEditions(bookId)
-      .then(async (list) => {
-        const shown = onShared && (await Promise.race([inFeed.current, new Promise<null>((r) => window.setTimeout(() => r(null), IN_FEED_MS))]));
-        const found = onShared ? editionShown(list, shown || null) : list[0];
-        if (found && link && openedAgain()) setPos({ page: readPosition(found.id) ?? 1, panel: 0 });
-        if (found) setEditionId(found.id);
-        else setFatal("empty");
-      })
-      .catch((e) => setFatal(isGone(e) ? "missing" : "load"));
-  }, [bookId, read, link, onShared, editionId]);
+    const open = (id: string) => {
+      if (link && openedAgain()) setPos({ page: readPosition(id) ?? 1, panel: 0 });
+      setEditionId(id);
+    };
+    (async () => {
+      // one that is none of this very manga, that this person may not read or that has no first page is as if none had been named
+      const named = part ? await read.getEdition(part).catch((e) => (isGone(e) ? null : Promise.reject(e))) : null;
+      if (part && named && isPartOf(named, bookId)) {
+        partIsHere.current = true;
+        takeEdition(named);
+        return open(part);
+      }
+      const list = await read.listEditions(bookId);
+      const inTheFeed = onShared && (await Promise.race([inFeed.current, new Promise<null>((r) => window.setTimeout(() => r(null), IN_FEED_MS))]));
+      const found = onShared ? editionShown(list, inTheFeed || null) : list[0];
+      if (found) open(found.id);
+      else setFatal("empty");
+    })().catch((e) => setFatal(isGone(e) ? "missing" : "load"));
+  }, [bookId, read, link, part, onShared, editionId, takeEdition]);
 
   useEffect(() => {
     if (!unsure) return;
@@ -244,27 +265,14 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pos.page, finOpen]);
 
-  // A secret link can be turned off while somebody reads. The pages around this one are here already, so the server is asked with each one that is turned to.
-  const linkIsOn = useCallback(async () => {
+  // A secret link can be turned off while somebody reads. The pages around this one are here already and are drawn at once, so the server is asked beside it,
+  // with each one that is turned to. An answer that is lost, also the second time, says nothing: what is here stays, and a page that is not is refused.
+  useEffect(() => {
     if (!link) return;
     const { whose } = withLink(link);
-    await whose()
-      .catch(async (e) => {
-        if (isGone(e)) throw e;
-        await new Promise((r) => window.setTimeout(r, AGAIN_MS));
-        return whose();
-      })
-      .catch((e) => {
-        if (isGone(e)) setFatal("missing");
-        throw e;
-      });
-  }, [link]);
-
-  /** Every answer about the edition comes in here: a refusal of the free pages ends when the server no longer gives its reason. */
-  const takeEdition = useCallback((next: EditionDetail) => {
-    setEdition(next);
-    setFreeRefused((r) => (r ? refusalAfter(r, goOnAnswer(r, next), Date.now()) : r));
-  }, []);
+    const off = (e: unknown) => isGone(e) && setFatal("missing");
+    whose().catch((e) => off(e) || window.setTimeout(() => whose().catch(off), AGAIN_MS));
+  }, [link, pos.page]);
 
   const loadEdition = useCallback(async () => {
     if (!editionId) return;
@@ -280,7 +288,8 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
   }, [editionId, bookId, read, takeEdition]);
 
   useEffect(() => {
-    loadEdition().catch(() => setFatal("load"));
+    if (partIsHere.current) partIsHere.current = false;
+    else loadEdition().catch(() => setFatal("load"));
   }, [loadEdition]);
 
   // Gone, private or hidden by now, or only this edition is not there: the way back is the book page while there is one.
@@ -348,8 +357,9 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
     if (!editionId) return;
     let live = true;
     const n = pos.page;
-    Promise.all([read.loadPage(editionId, n), linkIsOn()])
-      .then(([p]) => live && setLoaded({ n, page: p }))
+    read
+      .loadPage(editionId, n)
+      .then((p) => live && setLoaded({ n, page: p }))
       .catch(async (e) => {
         const missing = isGone(e);
         // is it this page, or the whole manga?
@@ -364,7 +374,7 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
     return () => {
       live = false;
     };
-  }, [editionId, pos.page, summary?.status, read, link, linkIsOn, loadEdition]);
+  }, [editionId, pos.page, summary?.status, read, link, loadEdition]);
 
   // neighbours, so turning a page is instant
   useEffect(() => {
@@ -833,8 +843,9 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
     const mayMake = book?.can_make === true;
     // "Back to the book" only where the book page is there for this person: the maker's, or a book that loaded
     const backToBook = mayMake || !!book || fatal === "load";
-    const way = visiting ? TO_FEED : backToBook ? { href: bookHref, says: "Back to the book" } : { href: "/shelf", says: shelfButton(signedIn) };
-    return readerEndScreen(visiting ? sharedEnd(fatal) : readerEnd(fatal, mayMake, hints, signedIn).lines, way, fatalRef);
+    if (visiting) return sharedEndScreen(fatal, fatalRef);
+    const way = backToBook ? { href: bookHref, says: "Back to the book" } : { href: "/shelf", says: shelfButton(signedIn) };
+    return readerEndScreen(readerEnd(fatal, mayMake, hints, signedIn).lines, way, fatalRef);
   }
 
   // Somebody else's manga: the strip that says who shared it, and the menu. A browser without a session is not the maker's, so a shared page has them at once.
@@ -842,10 +853,10 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
   const held = unsure && !late;
   // Share: its place in the bar is held from the start, so nothing moves when it is known whether this person can share the manga. Whoever reads with a
   // secret link cannot send it on from here: only its maker gives that link, and the link is in no page's hands.
-  const subject: ShareSubject | null = book ?? (shared?.book ? { id: bookId, title: shared.book.title, author: "", owner_handle: shared.book.maker, visibility: "public", mine: false, feed_edition_id: null } : null);
+  const subject: ShareSubject | null = book ?? (shared?.book ? { id: bookId, title: shared.book.title, author: "", owner_handle: shared.book.maker, visibility: "public", mine: false } : null);
   const sharable = book ? canShare(book) : !!subject;
-  // a link to a page opens the edition of the feed
-  const pageToShare = accepted && !finOpen && !!editionId && book?.feed_edition_id === editionId ? pos.page : undefined;
+  // the link names the part that is open; without its first page no link opens it yet, and then a page of it would be a page of another part
+  const pageToShare = accepted && !finOpen && edition && isDrawn(edition.pages, 1) ? pos.page : undefined;
   const lookAgain = () => void read.getBook(bookId).then(setBook, () => undefined);
   const strip = onShared && by?.maker ? <SharedStrip title={by.title} maker={by.maker} /> : null;
 
@@ -872,7 +883,7 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
                 " "
               )}
             </p>
-            {FEATURES.share && !link ? <ShareButton book={subject ?? NOBODYS} page={pageToShare} onChange={lookAgain} size="sm" className={`${styles.share} ${sharable ? "" : styles.unseen}`} /> : null}
+            {FEATURES.share && !link ? <ShareButton book={subject ?? NOBODYS} part={editionId} page={pageToShare} onChange={lookAgain} size="sm" className={`${styles.share} ${sharable ? "" : styles.unseen}`} /> : null}
           </div>
           {finOpen ? (
             // FIN keeps the tools row's box (empty, no control), so the counter and the page strip stay where they were
@@ -987,7 +998,7 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
             nextHref={nextMangaHref(bookId)}
             feedHref={feedHref(bookId)}
             save={canSave(book) ? <SaveButton bookId={bookId} saved={saves[bookId] ?? book.saved === true} mine={false} bookHref={bookHref} next={link && feedHref(bookId)} onChange={(saved) => keepSave(bookId, saved)} /> : null}
-            share={book?.mine && !link && canShare(book) ? <ShareButton book={book} onChange={lookAgain} size="lg" /> : null}
+            share={book?.mine && !link && canShare(book) ? <ShareButton book={book} part={editionId} onChange={lookAgain} size="lg" /> : null}
             madeBy={book ? { mine: book.mine, owner_handle: book.owner_handle } : visiting ? { mine: false, owner_handle: null } : null}
           />
         ) : null}
@@ -1117,13 +1128,16 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
   );
 }
 
-export const TO_FEED: Way = { href: "/feed", says: FEED.go };
+const TO_FEED: Way = { href: "/feed", says: FEED.go };
 
-/** What a visitor reads where the shared manga does not open. */
-export const sharedEnd = (kind: ReaderEndKind): string[] => (kind === "missing" ? [NOT_HERE.title, notFoundLine(FEATURES)] : readerEnd(kind, false, false).lines);
+const reloadButton = () => (
+  <button type="button" className="btn" onClick={() => window.location.reload()}>
+    Reload
+  </button>
+);
 
 /** The reader with no manga in it: why, and the way on. */
-export const readerEndScreen = (lines: string[], way: Way, first?: React.Ref<HTMLParagraphElement>) => (
+const readerEndScreen = (lines: string[], way: Way, first?: React.Ref<HTMLParagraphElement>, reload = false) => (
   <div className={styles.reader}>
     <div className={styles.fatal}>
       {lines.map((line, i) => (
@@ -1131,12 +1145,19 @@ export const readerEndScreen = (lines: string[], way: Way, first?: React.Ref<HTM
           {line}
         </p>
       ))}
-      <Link href={way.href} prefetch={fetchAhead(way.href)} className="btn btn-ink">
-        {way.says}
-      </Link>
+      <div className={styles.fatalWays}>
+        {reload ? reloadButton() : null}
+        <Link href={way.href} prefetch={fetchAhead(way.href)} className="btn btn-ink">
+          {way.says}
+        </Link>
+      </div>
     </div>
   </div>
 );
+
+/** What a visitor sees where the shared manga does not open. When nobody could say why, it can be there after a reload. */
+export const sharedEndScreen = (kind: ReaderEndKind, first?: React.Ref<HTMLParagraphElement>) =>
+  readerEndScreen(kind === "missing" ? [NOT_HERE.title, notFoundLine(FEATURES)] : readerEnd(kind, false, false).lines, TO_FEED, first, kind === "load");
 
 /** The page's lettering in reading order: the text alternative for the drawn page. */
 function Transcript({ page }: { page: EditionPage }) {
@@ -1275,11 +1296,7 @@ export function PageState({
         <p>{hints ? "Check that the server is running, then reload this page." : "Reload this page to try again."}</p>
       </>
     );
-    action = (
-      <button type="button" className="btn" onClick={() => window.location.reload()}>
-        Reload
-      </button>
-    );
+    action = reloadButton();
   } else if (missing || !page) {
     title = total ? `Page ${pageNumber} is not planned` : (line ?? "The pages are still being planned");
     body = line ? <p>This view refreshes on its own.</p> : <p>{active ? `${stageLine(edition.status, edition.pages, total)}. This view refreshes on its own.` : "This edition has no such page."}</p>;

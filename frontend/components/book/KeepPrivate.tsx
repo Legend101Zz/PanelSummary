@@ -10,7 +10,7 @@ import { LockIcon, Switch, cx } from "@/components/ui";
 import styles from "./KeepPrivate.module.css";
 
 export interface KeepPrivateProps {
-  /** `undrawn`: its first page is not drawn, so a public one is seen by nobody else yet. `hasLink`: its secret link is on (the maker alone is told). */
+  /** `undrawn`: its first page is not drawn, so a public one is seen by nobody else yet. `hasLink`: its secret link is on (the maker alone is told); undefined: nobody has said. */
   book: { id: string; visibility: "public" | "private"; mine: boolean; undrawn?: boolean; hasLink?: boolean };
   /** The server answered: the book is now this. The page follows (the shelf draws a padlock, the page keeps the switch there). */
   onChanged?: (visibility: "public" | "private") => void;
@@ -160,7 +160,8 @@ export function KeepPrivate({ book, onChanged, onTurning, onGone, className }: K
   // on their own book the site owner alone may be told that nobody else sees it
   const withLink = isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwnerLink : KEEP_PRIVATE.onLink;
   // a link of a public manga ends with the press that makes it private
-  const onLine = !book.mine ? KEEP_PRIVATE.onMembersBook : book.hasLink && book.visibility === "private" ? withLink : isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwner : KEEP_PRIVATE.on;
+  const linked = book.visibility === "private" ? book.hasLink : false;
+  const onLine = !book.mine ? KEEP_PRIVATE.onMembersBook : linked ? withLink : linked === undefined ? KEEP_PRIVATE.onUnknown : isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwner : KEEP_PRIVATE.on;
   const drawnLine = !book.mine ? KEEP_PRIVATE.offMembersBook : book.hasLink ? KEEP_PRIVATE.offLink : KEEP_PRIVATE.off;
   const undrawnLine = book.mine ? KEEP_PRIVATE.offUndrawn : KEEP_PRIVATE.offUndrawnMembersBook;
 

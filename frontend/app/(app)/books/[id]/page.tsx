@@ -211,7 +211,9 @@ export default function BookPage() {
       setBook((b) => (b && choices.current !== before ? { ...found, visibility: b.visibility, hasLink: b.hasLink } : found));
       setLoadError(null);
     } catch (e) {
-      if (isNews()) setLoadError((before) => afterFailedLoad(before, e));
+      if (!isNews()) return;
+      setLoadError((before) => afterFailedLoad(before, e));
+      setBook((b) => b && { ...b, hasLink: undefined }); // the share menu may have made one since
     }
   }, [bookId, askBook]);
   // a book that this person can draw more of has a taller page: the next loading view is sized by the last one

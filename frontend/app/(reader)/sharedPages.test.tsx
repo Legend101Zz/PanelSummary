@@ -33,20 +33,31 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-type Page = { default: (props: { params: Promise<never> }) => Promise<ReactElement<never>>; generateMetadata: (props: { params: Promise<never> }) => Promise<object> };
-const at = async (page: Promise<unknown>, params: Record<string, string>) => {
+type Asked = Record<string, string | string[]>;
+type Props = { params: Promise<never>; searchParams: Promise<Asked> };
+type Page = { default: (props: Props) => Promise<ReactElement<never>>; generateMetadata: (props: Props) => Promise<object> };
+const at = async (page: Promise<unknown>, params: Record<string, string>, asked: Asked = {}) => {
   const { default: Screen, generateMetadata } = (await page) as Page;
-  const props = { params: Promise.resolve(params as never) };
+  const props = { params: Promise.resolve(params as never), searchParams: Promise.resolve(asked) };
   const tags = await generateMetadata(props);
   return { tags, screen: (await Screen(props)) as ReactElement<{ page: number }> };
 };
 /** Next answers a real 404 where the page says so before anything of it was sent: the tags are the first that can. */
 const missing = async (page: Promise<unknown>, params: Record<string, string>) => {
   const { default: Screen, generateMetadata } = (await page) as Page;
-  const props = { params: Promise.resolve(params as never) };
+  const props = { params: Promise.resolve(params as never), searchParams: Promise.resolve({}) };
   for (const part of [generateMetadata, Screen]) await expect(part(props), JSON.stringify(params)).rejects.toMatchObject({ digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
 };
-const manga = (book: string, page?: string) => (page === undefined ? at(import("./m/[book]/page"), { book }) : at(import("./m/[book]/[page]/page"), { book, page }));
+const manga = (book: string, page?: string, asked?: Asked) => (page === undefined ? at(import("./m/[book]/page"), { book }, asked) : at(import("./m/[book]/[page]/page"), { book, page }, asked));
+const PART = "76543210fedcba9876543210";
+const NOT_ITS = "0000000000000000000000ff";
+/** The part, and one of another book that everybody may read. */
+const parts = () => {
+  const pages = [1, 2].map((page_number) => ({ page_number, status: "accepted" }));
+  Object.assign(api, { [`/editions/${PART}`]: { book_id: B, pages }, [`/editions/${NOT_ITS}`]: { book_id: "f".repeat(24), pages } });
+};
+/** What an address can say that is no part of this manga. */
+const NONE: Asked[] = [{ part: NOT_ITS }, { part: "f".repeat(24) }, { part: "" }, { part: [PART, PART] }, { part: [PART, NOT_ITS] }, { part: PART.toUpperCase() }, { part: ` ${PART}` }, { part: "../auth/me" }, { part: "a".repeat(5000) }, { Part: PART }, { edition: PART }, { part: "\ufffd" }];
 
 describe("/m/{book} and /m/{book}/{page}", () => {
   it("open the reader at the page, with the tags of that page", async () => {
@@ -63,6 +74,33 @@ describe("/m/{book} and /m/{book}/{page}", () => {
     const { tags, screen } = await manga(B, page);
     expect(tags).toMatchObject({ openGraph: { title: "Four Tales", url: `https://site.example.test/m/${B}` } });
     expect(screen.props).toMatchObject({ asked: Number(/^[1-9]\d*$/.test(page) ? page : 1), page: 1 });
+  });
+
+  it("with a part in the address: the tags, the picture and the page are of that part", async () => {
+    parts();
+    const { tags, screen } = await manga(B, "2", { part: PART, utm_source: "x" });
+    expect(tags).toMatchObject({ openGraph: { title: "Four Tales, page 2", url: `https://site.example.test/m/${B}/2?part=${PART}`, images: [{ url: expect.stringMatching(new RegExp(`/cards/m/${B}/2\\.png\\?part=${PART}$`)) }] } });
+    expect(screen.props).toMatchObject({ asked: 2, page: 2 });
+    // page 3 is one of the part in the feed, not of this one
+    const third = await manga(B, "3", { part: PART });
+    expect(third.tags).toMatchObject({ openGraph: { title: "Four Tales", url: `https://site.example.test/m/${B}?part=${PART}` } });
+    expect(third.screen.props).toMatchObject({ asked: 3, page: 1 });
+  });
+
+  it("anything else that stands there gives the tags and the page that there are without it", async () => {
+    parts();
+    for (const page of [undefined, "2", "3"]) {
+      const without = await manga(B, page);
+      for (const asked of NONE) expect(await manga(B, page, asked), JSON.stringify(asked).slice(0, 80)).toEqual(without);
+    }
+  });
+
+  it("a manga that is closed is closed with every part: the plain tags, and the reader asks", async () => {
+    parts();
+    delete api[`/books/${B}`];
+    const without = await manga(B, "2");
+    expect(without.tags).toEqual({ robots: { index: false } });
+    for (const asked of [{ part: PART }, ...NONE]) expect(await manga(B, "2", asked), JSON.stringify(asked).slice(0, 80)).toEqual(without);
   });
 
   it("a manga that a stranger may not see gives the plain tags, also to a browser with a session: only the reader asks with it", async () => {
@@ -92,7 +130,7 @@ describe("/m/{book} and /m/{book}/{page}", () => {
 });
 
 describe("/s/{link}", () => {
-  const linked = (link: string) => at(import("./s/[link]/page"), { link }) as unknown as Promise<{ tags: object; screen: ReactElement<object> }>;
+  const linked = (link: string, asked?: Asked) => at(import("./s/[link]/page"), { link }, asked) as unknown as Promise<{ tags: object; screen: ReactElement<object> }>;
 
   it("opens the reader of the book that the link is of, with the picture of its card, and no robot keeps it", async () => {
     const { tags, screen } = await linked(LINK);
@@ -103,6 +141,16 @@ describe("/s/{link}", () => {
       expect(url).not.toContain(LINK);
       expect(init.headers).toEqual({ "X-Share-Link": LINK });
     }
+  });
+
+  it("with a part: its picture, and with anything else the one that there is without it. The parameter stands in the picture's address alone", async () => {
+    parts();
+    const without = await linked(LINK);
+    const { tags, screen } = await linked(LINK, { part: PART, from: LINK });
+    expect(tags).toMatchObject({ openGraph: { images: [{ url: expect.stringMatching(new RegExp(`/cards/s/c4rd\\.png\\?part=${PART}$`)) }] } });
+    expect([JSON.stringify(tags).includes(LINK), screen]).toEqual([false, without.screen]);
+    for (const asked of [{ part: LINK }, ...NONE]) expect(await linked(LINK, asked), JSON.stringify(asked).slice(0, 80)).toEqual(without);
+    for (const [url, init] of asked) expect([url.includes(LINK), init.headers]).toEqual([false, { "X-Share-Link": LINK }]);
   });
 
   it("a link that opens nothing is not here", async () => {

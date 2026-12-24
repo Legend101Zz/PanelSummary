@@ -8,7 +8,8 @@ import { WholeWays } from "./WholeWays";
 
 const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
 const B = "0123456789abcdef01234567";
-const server = vi.hoisted(() => ({ whose: {} as unknown, asked: 0 }));
+const server = vi.hoisted(() => ({ whose: {} as unknown, asked: 0, query: "" }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(server.query) }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
@@ -16,7 +17,7 @@ vi.mock("@/lib/api", async (original) => ({
 }));
 
 describe("what a secret link opens", () => {
-  beforeEach(() => void Object.assign(server, { whose: { book_id: B, card: "c4rd" }, asked: 0 }));
+  beforeEach(() => void Object.assign(server, { whose: { book_id: B, card: "c4rd" }, asked: 0, query: "" }));
   const props = { link: LINK, bookId: B, book: { title: "Four Tales", maker: "writer" }, signedIn: false };
   const open = async (over: object = {}) => {
     const s = stage(LinkReader, { ...props, ...over });
@@ -26,8 +27,18 @@ describe("what a secret link opens", () => {
 
   it("is the reader of its book, from page 1", async () => {
     const s = await open();
-    expect(s.props(Reader)).toEqual({ bookId: B, shared: { page: 1, link: LINK, book: props.book, signedIn: false } });
+    expect(s.props(Reader)).toEqual({ bookId: B, shared: { page: 1, link: LINK, part: null, book: props.book, signedIn: false } });
     expect(server.asked).toBe(0);
+  });
+
+  it("of the part that the address names, also where the browser had to ask whose link it is", async () => {
+    const part = "76543210fedcba9876543210";
+    server.query = `part=${part}`;
+    for (const over of [{}, { bookId: null, book: null }]) expect((await open(over)).props(Reader)).toMatchObject({ bookId: B, shared: { link: LINK, part } });
+    for (const query of [`part=${part}&part=${part}`, "part=", `part=${LINK}`]) {
+      server.query = query;
+      expect((await open()).props(Reader)?.shared?.part, query).toBeNull();
+    }
   });
 
   it("where the web server got no answer, the browser asks whose link it is", async () => {
@@ -40,7 +51,8 @@ describe("what a secret link opens", () => {
     const none = await open({ bookId: null, book: null });
     expect([none.says, none.all(Link)[0].props.href]).toEqual([["This manga is not here.", "The link may be old, or the manga was made private or removed."], "/feed"]);
     server.whose = new ApiError("no answer", 0);
-    expect((await open({ bookId: null, book: null })).says).toEqual(["The manga could not be loaded. Try again in a minute."]);
+    const lost = await open({ bookId: null, book: null });
+    expect([lost.says, lost.all("button").map((b) => b.props.children), none.all("button")]).toEqual([["The manga could not be loaded. Try again in a minute."], ["Reload"], []]);
   });
 });
 

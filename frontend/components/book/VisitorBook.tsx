@@ -115,7 +115,7 @@ export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, 
             <Button variant="primary" size="lg" href={href} iconStart={<BookIcon size={22} />}>
               {label}
             </Button>
-            {hadShare.current ? <ShareButton book={book} size="lg" onChange={onShare} className={sharable ? undefined : styles.unseen} /> : null}
+            {hadShare.current ? <ShareButton book={book} part={edition?.id ?? null} size="lg" onChange={onShare} className={sharable ? undefined : styles.unseen} /> : null}
           </div>
         ) : null}
         {canRead && hint ? <p className={styles.soft}>{hint}</p> : null}

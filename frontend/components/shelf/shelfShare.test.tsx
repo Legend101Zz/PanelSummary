@@ -11,7 +11,7 @@ import { PickedVolume, type PickedVolumeProps } from "./PickedVolume";
 import type { ShelfBook } from "./spine";
 
 // Share on a picked-up volume, what its Keep private knows of a secret link, and the keys while the menu is open over it.
-const server = vi.hoisted(() => ({ asked: [] as string[], hasLink: false, held: null as Promise<void> | null }));
+const server = vi.hoisted(() => ({ asked: [] as string[], hasLink: false, held: null as Promise<void> | null, lost: false }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
 vi.mock("@/lib/features", async (original) => ({ FEATURES: { ...(await original<typeof import("@/lib/features")>()).FEATURES, share: true } }));
@@ -19,8 +19,9 @@ vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   getBook: async (id: string) => {
     server.asked.push(id);
-    const { hasLink } = server;
+    const { hasLink, lost } = server;
     await server.held;
+    if (lost) throw new Error("no line");
     return { id, hasLink };
   },
   loadPage: async () => ({ status: "pending" }),
@@ -38,7 +39,7 @@ let keys: ((e: unknown) => void)[];
 let menuIsOpen: boolean;
 beforeEach(() => {
   Object.assign(FEATURES, { share: true });
-  Object.assign(server, { asked: [], hasLink: false, held: null });
+  Object.assign(server, { asked: [], hasLink: false, held: null, lost: false });
   keys = [];
   menuIsOpen = false;
   const page = emptyPage({
@@ -78,7 +79,7 @@ async function pick(b: ShelfBook, over: Partial<PickedVolumeProps> = {}) {
 describe("Share on a picked-up volume", () => {
   it("is of the whole manga, after what the volume is picked up for", async () => {
     const done = await pick(book("complete"));
-    expect(done.share()).toMatchObject({ book: { id: "prince", title: "Two Tales", visibility: "public", feed_edition_id: "e1" } });
+    expect(done.share()).toMatchObject({ part: "e1", book: { id: "prince", title: "Two Tales", visibility: "public" } });
     expect(done.share()!.page).toBeUndefined();
     expect(done.names().at(-1)).toBe("Share");
     // never where Resume drawing is, or was: that is the first one, and what it reads stays between them
@@ -155,11 +156,36 @@ describe("the secret link of a picked-up volume", () => {
     expect([server.asked, s.keep()!.book.hasLink]).toEqual([["prince"], true]);
   });
 
+  it("is not known before the answer, and stays so when none comes: the words beside Keep private promise nobody that they are alone", async () => {
+    server.hasLink = true;
+    let come = () => {};
+    server.held = new Promise((r) => (come = r));
+    const s = await pick(book("complete", { visibility: "private" }));
+    expect(s.keep()!.book.hasLink).toBeUndefined();
+    come();
+    await s.settle();
+    expect(s.keep()!.book.hasLink).toBe(true);
+    server.lost = true;
+    const t = await pick(book("complete", { visibility: "private" }));
+    expect(t.keep()!.book.hasLink).toBeUndefined();
+  });
+
+  it("is not known any more when the look after the menu fails: a link may have been made there", async () => {
+    const s = await pick(book("complete", { visibility: "private" }), { onVisibility: vi.fn() });
+    expect(s.keep()!.book.hasLink).toBe(false);
+    server.lost = true;
+    s.share()!.onChange!();
+    s.draw();
+    expect(s.keep()!.book.hasLink).toBeUndefined();
+    await s.settle();
+    expect(s.keep()!.book.hasLink).toBeUndefined();
+  });
+
   it("nobody asks about somebody else's, about a hidden one, or while sharing is off", async () => {
     await pick(book("complete", { mine: false, can_edit: false, can_make: false }));
     await pick(book("complete", { hidden: true, visibility: "private" }));
     Object.assign(FEATURES, { share: false });
-    await pick(book("complete"));
+    expect((await pick(book("complete"))).keep()!.book.hasLink).toBe(false); // no link opens anything then: that is known
     expect(server.asked).toEqual([]);
   });
 
