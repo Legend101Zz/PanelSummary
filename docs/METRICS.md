@@ -167,12 +167,12 @@ step 3 build before the pages got their policy for scripts, not with step 2:
 A public manga, or one page of it, has a short link, and a private one can get a secret link. No judged run here either: the goals, the prompts and the
 page art are the ones of before.
 
-| | Step 3 (2026-12-24) | Step 4 (2026-12-24) | Source |
+| | Step 3 (2026-12-24) | Step 4 (2026-12-25) | Source |
 |---|---|---|---|
-| Backend tests | 2,272 | 2,526 | `pytest --collect-only` |
-| Frontend tests | 3,287 in 152 files | 3,568 in 166 files | `vitest list` |
+| Backend tests | 2,511 | 2,780 | `pytest --collect-only` |
+| Frontend tests | 3,287 in 152 files | 3,610 in 166 files | `vitest run` |
 | Agent worker, agent runtime | 331 and 143 | 331 and 143 | `vitest list` |
-| Checks of the shared pages in a real browser | — | counted after the join | `scripts/look/share-check.mjs`, its last line |
+| Checks of the shared pages in a real browser | — | 320, and 720 in `csp` with these pages in it | `scripts/look/share-check.mjs` and `csp-check.mjs`, their last lines |
 
 **What the browser loads for a page** (as above: gzipped, from `next build`, on the same Mac):
 
@@ -182,14 +182,14 @@ page art are the ones of before.
 | A book | 210 kB | 209 kB | −1 |
 | The reader | 192 kB | 191 kB | −1 |
 | Settings | 173 kB | 175 kB | +2 |
-| Add a book | 162 kB | 165 kB | +3 |
+| Add a book | 162 kB | 164 kB | +2 |
 | Welcome | 165 kB | 167 kB | +2 |
 | The PDF viewer | 158 kB | 160 kB | +2 |
-| The feed | 165 kB | 169 kB | +4 |
+| The feed | 165 kB | 168 kB | +3 |
 | Privacy | 107 kB | 107 kB | 0 |
 | A shared page (`/m/...`, `/s/...`) | — | 191 kB | new |
 
-The share menu is not in these numbers: 4.7 kB more, loaded when somebody goes for the button.
+The share menu is not in these numbers: 5.3 kB more, loaded when somebody goes for the button.
 
 **The preview picture for a chat** (on a Mac, from the API):
 
@@ -201,7 +201,7 @@ The share menu is not in these numbers: 4.7 kB more, loaded when somebody goes f
 
 - **Better.** A manga can be sent to somebody who has no account. A private manga by its normal address answers a stranger like one that does not exist, to the byte.
 - **The same.** The pages of the manga and what they cost.
-- **Worse.** The Share button adds 2.5 to 3.0 kB to each page that has one. (On the shelf, the book page and the reader other changes of this step took as much or more away.)
+- **Worse.** The Share button adds 2.4 to 2.9 kB to each page that has one. (On the shelf, the book page and the reader other changes of this step took as much or more away.)
   The server draws pictures now: one at a time, with up to 0.6 GB of memory while it does, and it keeps up to 200 MB of them.
 - **Not measured.** What the real chat apps show, and how long the live server takes for a picture: step 6 of
   [`docs/v0.4/STEP4-GO-LIVE.md`](v0.4/STEP4-GO-LIVE.md) looks at both, and says what to do when it is 4 s or more. Safari on a real phone (its engine, WebKit 26, was looked at on a Mac in two phone sizes).
