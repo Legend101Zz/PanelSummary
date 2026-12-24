@@ -6,6 +6,7 @@ import type { Choice } from "./bookLogic";
 import { ChoiceTotals } from "./ChooseSections";
 import type { FreeView } from "./FreePages";
 import { blockRow } from "./freeLogic";
+import { ONLY_OURS, oneWay, type Ways } from "./goOn";
 import { PlanReviewBarButton } from "./PlanReview";
 import type { PhoneBarKind } from "./phoneBar";
 import { RunBar, type Pending, type RunState } from "./RunPanel";
@@ -28,7 +29,7 @@ export interface PhoneBarContentProps {
   held?: boolean;
   /** The words of a check that holds the bar's paid button, or its result, short, for the bar's status line (where "Press again" shows). */
   heldLine?: string | null;
-  onApprove: () => void;
+  onApprove: (on?: "own" | "ours") => void;
   runState: RunState | null;
   readHref: string;
   readLabel: string;
@@ -36,6 +37,8 @@ export interface PhoneBarContentProps {
   onStop: () => void;
   /** A member's free pages; null for the site owner. */
   free?: FreeView | null;
+  /** A plan that the person's own key made is drawn on that key. */
+  ways?: Ways;
 }
 
 /** The short reason in the place of the bar's paid button, in a box of the button's height. The whole reason is in the page. */
@@ -70,6 +73,8 @@ export function PhoneBarContent(p: PhoneBarContentProps) {
   if (!p.edition) return null;
   if (p.kind === "review") {
     const edition = p.edition;
+    const on = oneWay(p.ways ?? ONLY_OURS);
+    const reason = on === "own" ? null : on === "ours" ? blockRow(p.free?.block ?? null, p.free?.state?.limit, p.free?.now) : on;
     // a refused press of Draw the pages, and a check of one, show their line in place of the status sentence: the bar keeps its height
     return (
       <PaidLineSlot>
@@ -78,7 +83,7 @@ export function PhoneBarContent(p: PhoneBarContentProps) {
             <p className={styles.barStatus} aria-hidden="true">
               {line ? <PaidLineText>{line}</PaidLineText> : p.heldLine ? p.heldLine : stageLine("awaiting_plan_review", edition.pages, edition.page_total || edition.pages.length)}
             </p>
-            {p.free?.block ? <BarReason size="sm">{blockRow(p.free.block, p.free.state?.limit, p.free.now)}</BarReason> : <PlanReviewBarButton pending={p.pending} onApprove={p.onApprove} held={p.held} />}
+            {reason ? <BarReason size="sm">{reason}</BarReason> : <PlanReviewBarButton key={on} own={on === "own"} pending={p.pending} onApprove={() => p.onApprove(on === "own" ? "own" : "ours")} held={p.held} />}
           </>
         )}
       </PaidLineSlot>

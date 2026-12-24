@@ -18,6 +18,7 @@ import {
   Card,
   ChapterLabel,
   Checkbox,
+  ChoiceCard,
   Disclosure,
   DropZone,
   DropZoneError,
@@ -206,6 +207,7 @@ export function Gallery() {
   const [checked, setChecked] = useState(true);
   const [beats, setBeats] = useState(false);
   const [mode, setMode] = useState("page");
+  const [card, setCard] = useState<"ours" | "own">("own");
 
   return (
     <main id="main" className={styles.main}>
@@ -276,7 +278,7 @@ export function Gallery() {
         </div>
       </Section>
 
-      <Section n={4} title="Choices" note="The switch: sky when on, the knob moves right and turns ink, and the word On or Off sits beside it. Checkbox rows: tap anywhere; checked is an ink box, a sky tint and bold. The segmented control: the chosen option is ink with a tick; an option that cannot be chosen gives its reason.">
+      <Section n={4} title="Choices" note="The switch: sky when on, the knob moves right and turns ink, and the word On or Off sits beside it. Checkbox rows: tap anywhere; checked is an ink box, a sky tint and bold. The segmented control: the chosen option is ink with a tick; an option that cannot be chosen gives its reason. The big cards: the chosen one has a dot, a tint and a hard shadow.">
         <div className={`${styles.grid} ${styles.g3}`}>
           <div className={styles.stack}>
             <Switch label="Show page beats" checked={beats} onChange={(e) => setBeats(e.target.checked)} />
@@ -304,6 +306,13 @@ export function Gallery() {
                 { value: "range", label: "PDF pages" },
               ]}
             />
+          </div>
+          <div className={styles.col}>
+            {(["ours", "own"] as const).map((v) => (
+              <ChoiceCard key={v} name="card-demo" value={v} checked={card === v} onChange={() => setCard(v)} icon={v === "ours" ? <I.TicketIcon /> : <I.KeyIcon />} title={v === "ours" ? "Free pages" : "My own key"}>
+                {v === "ours" ? "6 of 10 left. Drawn with our key. Nothing to set up." : "Your provider bills you. The key stays in this browser."}
+              </ChoiceCard>
+            ))}
           </div>
         </div>
       </Section>

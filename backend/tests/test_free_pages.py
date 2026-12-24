@@ -446,6 +446,7 @@ def test_the_words_of_each_refusal(monkeypatch, tmp_path):
             ),
             "FREE_DAY_BUDGET": ("FREE_DAY_BUDGET", "Free pages are used up for today.", MIDNIGHT),
             "ONE_RUN": ("ONE_RUN", "You already have a manga being drawn. Wait until it is done, or stop it.", None),
+            "OWN_KEY_TODAY": ("OWN_KEY_TODAY", "You started drawing with your own key 10 times today. Try again tomorrow.", MIDNIGHT),
         }  # fmt: skip
 
     _run(monkeypatch, tmp_path, scenario, FREE_PAGES_PER_ACCOUNT="12", FREE_GOES_ON_PER_DAY="7")

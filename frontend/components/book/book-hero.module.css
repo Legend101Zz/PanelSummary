@@ -237,6 +237,8 @@
   :global(html[data-view-book="other"]) .skTop { min-height: 423px; }
   :global(html[data-view="maker"]) .skCard { height: 191px; }
   .info { --sk-title: 78px; }
+  /* the ribbon takes a third of this narrow cover: the title goes under it, not beside it, so its words stay whole */
+  .ribboned .vTitle { padding-right: 0; padding-top: 30px; }
   .vName { font-size: 15px; }
   .long .vName { font-size: 13px; }
   .vAuthor { font-size: 11px; }

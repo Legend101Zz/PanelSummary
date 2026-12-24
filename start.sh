@@ -18,6 +18,8 @@
 # SIGNUP_MODE defaults to "open" here (SIGNUP_MODE=owner ./start.sh tries the owner-only fallback).
 # MAKING (who may make manga) defaults to "open" here: every signed-in person, a member with their free pages
 # (MAKING=owner ./start.sh tries the closed site, which is the backend's own default). It goes to the API and the job runner.
+# OWN_KEY (who may draw with a model key of their own: "off", "owner" or "open") is "off" here, as in the backend, and
+# goes to the same two. The worker sends the calls of such a run to the API itself (RELAY_URL), on this machine.
 # The API runs on plain http here, so its session cookie is not Secure (COOKIE_SECURE=false), and its
 # docs page is on (API_DOCS=true). Open the app at http://localhost:3100: the cookie belongs to "localhost".
 #
@@ -146,6 +148,8 @@ elif ! port_busy "$WORKER_PORT"; then
   start_service worker "agent-worker/src/index.ts" env -i PATH="$PATH" HOME="$HOME" \
     MINIMAX_API_KEY="$MINIMAX_KEY" AGENT_WORKER_TOKEN="$AGENT_WORKER_TOKEN" \
     AGENT_WORKER_PORT="$WORKER_PORT" AGENT_WORKER_HOST=127.0.0.1 AGENT_MAX_CONCURRENCY="${AGENT_MAX_CONCURRENCY:-4}" \
+    RELAY_URL="http://127.0.0.1:$API_PORT/internal/relay" \
+    RELAY_MAX_CONCURRENCY="${RELAY_MAX_CONCURRENCY:-4}" \
     "$ROOT/apps/agent-worker/node_modules/.bin/tsx" "$ROOT/apps/agent-worker/src/index.ts"
 fi
 wait_url "http://127.0.0.1:$WORKER_PORT/readyz" 60 || fail "Agent worker not ready (see .dev/logs/worker.log)"
@@ -163,9 +167,12 @@ keychain_value() { command -v security >/dev/null && security find-generic-passw
 SIGNUP_MODE="${SIGNUP_MODE:-open}"
 # Who may make manga: every signed-in person, unless MAKING=owner ./start.sh asks for the site owner only.
 MAKING="${MAKING:-open}"
+# Who may draw with a model key of their own: nobody unless OWN_KEY=owner or OWN_KEY=open ./start.sh asks for it.
+OWN_KEY="${OWN_KEY:-off}"
 
 BACKEND_ENV=(MONGODB_URL="$MONGO_URL" DB_NAME="$DB_NAME" AGENT_WORKER_URL="http://127.0.0.1:$WORKER_PORT"
-  AGENT_WORKER_TOKEN="$AGENT_WORKER_TOKEN" CORS_ORIGINS="http://localhost:$WEB_PORT,http://127.0.0.1:$WEB_PORT" MAKING="$MAKING")
+  AGENT_WORKER_TOKEN="$AGENT_WORKER_TOKEN" CORS_ORIGINS="http://localhost:$WEB_PORT,http://127.0.0.1:$WEB_PORT" MAKING="$MAKING"
+  OWN_KEY="$OWN_KEY" RELAY_MAX_CONCURRENCY="${RELAY_MAX_CONCURRENCY:-4}")
 # Only the API gets the sign-in settings (not the runner, the worker or the web). The plain ones go on the
 # command line; the Google values go through the API's environment inside a subshell, so they are never
 # in a process's argument list.
@@ -177,8 +184,8 @@ if ! port_busy "$API_PORT"; then
   step "Starting the API on :$API_PORT"
   (
     export GOOGLE_CLIENT_ID="$SIGNIN_ID" GOOGLE_CLIENT_SECRET="$SIGNIN_SECRET" OWNER_EMAIL="$SIGNIN_OWNER"
-    start_service api "uvicorn app.main:app --host 127.0.0.1 --port $API_PORT" \
-      env -C "$ROOT/backend" "${BACKEND_ENV[@]}" "${API_ENV[@]}" "$ROOT/backend/.venv/bin/uvicorn" app.main:app --host 127.0.0.1 --port "$API_PORT"
+    start_service api "app.serve --host 127.0.0.1 --port $API_PORT" \
+      env -C "$ROOT/backend" "${BACKEND_ENV[@]}" "${API_ENV[@]}" "$ROOT/backend/.venv/bin/python" -m app.serve --host 127.0.0.1 --port "$API_PORT"
   )
   # One plain line, never a value. It says what THIS start gave the API.
   if [[ -z "$SIGNIN_ID" || -z "$SIGNIN_SECRET" ]]; then

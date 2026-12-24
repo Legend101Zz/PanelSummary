@@ -107,13 +107,13 @@ describe("a member who may make is not the site owner", () => {
   });
 
   it("has no server status, no models, no cost of the server and no word of your computer", () => {
-    for (const words of ["Server status", "Models for each step", "Costs are estimates at MiniMax-M3 rates", "What leaves your computer"]) expect(h()).not.toContain(words);
+    for (const words of ["Server status", "Models for each step", "Costs are counted at MiniMax-M3's prices. MiniMax-M3.1 Flash costs half of that or less. They are not a bill.", "What leaves your computer"]) expect(h()).not.toContain(words);
     expect(h()).toContain("About PanelSummary");
   });
 
   it("the site owner has all of them", () => {
     const own = html(FEATURES, { ...GUEST, user: { ...person, role: "owner" }, canMake: true });
-    for (const words of ["Server status", "Models for each step", "Costs are estimates at MiniMax-M3 rates", "What leaves your computer"]) expect(own).toContain(words);
+    for (const words of ["Server status", "Models for each step", "Costs are counted at MiniMax-M3's prices. MiniMax-M3.1 Flash costs half of that or less. They are not a bill.", "What leaves your computer"]) expect(own).toContain(words);
   });
 });
 

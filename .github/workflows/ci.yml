@@ -40,6 +40,10 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: backend/requirements.txt
+      # test_relay.py puts the site's own relayTab.ts against the API: Node runs the file as it is.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
       - name: Install backend dependencies
         run: uv pip install --system -r backend/requirements.txt
       - name: Run backend tests
@@ -94,3 +98,61 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
           NEXT_TELEMETRY_DISABLED: "1"
+      # The Content Security Policy of that build, in the runner's own Chrome. The script answers for the API and for MiniMax: no provider is asked.
+      - uses: pnpm/action-setup@v4
+      - name: Install playwright-core (the root package alone)
+        working-directory: .
+        run: pnpm install --frozen-lockfile --filter panelsummary
+      - name: The policy on every page, and what a stranger would try
+        working-directory: .
+        run: |
+          (cd frontend && exec npx next start -p 3150 -H 127.0.0.1 </dev/null) &
+          curl -s -o /dev/null --retry 30 --retry-delay 1 --retry-connrefused "$LOOK_URL/"
+          node scripts/look/csp-check.mjs --only headers,strangers
+        env:
+          LOOK_URL: http://127.0.0.1:3150
+          LOOK_API: http://127.0.0.1:8000
+          LOOK_CHROME: /usr/bin/google-chrome
+
+  own-key-proof:
+    name: own-key proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/requirements.txt
+      - name: Install backend dependencies
+        run: uv pip install --system -r backend/requirements.txt
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+          cache: pnpm
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: The search finds a key
+        run: node --test scripts/own-key-proof/scan.test.mjs
+      - name: A manga on the site's key and one on a person's own
+        run: node scripts/own-key-proof/run.mjs --mode both --mongo-url mongodb://127.0.0.1:27017 --python "$(which python)"
+      - name: What can go wrong on a person's own key
+        run: node scripts/own-key-proof/run.mjs --mode own-key --story all --mongo-url mongodb://127.0.0.1:27017 --python "$(which python)"
+      - name: Six planted faults on a person's own key
+        run: node scripts/own-key-proof/run.mjs --mode own-key --plant all --mongo-url mongodb://127.0.0.1:27017 --python "$(which python)"
+      - name: Four planted faults on the site's key
+        run: node scripts/own-key-proof/run.mjs --plant all --mongo-url mongodb://127.0.0.1:27017 --python "$(which python)"

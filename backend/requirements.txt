@@ -4,6 +4,7 @@
 # --- HTTP API ---
 fastapi==0.115.5
 uvicorn[standard]==0.32.1
+websockets==17.4           # comes with uvicorn; app/relay_socket.py changes how it reads and sends
 python-multipart==0.0.37   # UploadFile / File form parsing
 httpx==0.28.0              # agent worker client
 

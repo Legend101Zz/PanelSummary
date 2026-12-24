@@ -61,6 +61,9 @@ ONE_OPEN_EDITION, ONE_RUN = "one_open_edition_per_book", "one_run_per_person_and
 OPEN_EDITION_STATUSES = (*ACTIVE_EDITION_STATUSES, "awaiting_plan_review")
 OPEN_EDITION = {"status": {"$in": list(OPEN_EDITION_STATUSES)}}
 LIVE_RUN = {"status": {"$in": ["queued", "running"]}, "lane": {"$in": ["free", "own_key"]}}
+# The lanes whose runs a member may have. What such a run writes for its person (events, errors, the pages of a run that
+# ended early) is written so that a member can read it, also when the site owner draws with a key of their own.
+MEMBER_LANES = ("free", "own_key")
 PageStatus = Literal["pending", "drawing", "accepted", "failed"]
 JobStatus = Literal["queued", "running", "succeeded", "completed_with_failures", "failed", "cancelled"]
 
@@ -166,7 +169,8 @@ class Edition(Document):
     stage_failures: list[dict[str, Any]] = Field(default_factory=list)
     error: Optional[str] = None
     # Set when the model provider refused the work (limit, auth, unavailable): {code, type, http_status,
-    # message, at, stage, page}. The edition is then "failed" and can be resumed (D11).
+    # message, at, stage, page}. The edition is then "failed" and can be resumed (D11). A free run and one on a
+    # person's own key stop for reasons of their own too: ``free_run.FREE_STOPS``, ``own_key_run.OWN_KEY_STOPS``.
     provider_stop: Optional[dict[str, Any]] = None
     # Milestones the job runner stamps (generate_started_at, drawing_started_at, first_page_at).
     timings: dict[str, datetime] = Field(default_factory=dict)
@@ -176,6 +180,11 @@ class Edition(Document):
     # Which lane the run was made in, and the user id of the person who started it (None = before accounts).
     lane: Optional[Lane] = None
     started_by: Optional[str] = None
+    # Drawn with a key of the person's own: which model (app/pairs.py), the requests that went to it, and what they cost
+    # that person. ``totals`` counts every call, whoever paid for it.
+    pair: Optional[str] = None
+    own_key_calls: int = 0
+    own_key_cost_usd: float = 0.0
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
     finished_at: Optional[datetime] = None
@@ -410,12 +419,13 @@ class SpendDay(Document):
 
 
 class FreeStart(Document):
-    """The free runs a person started, and went on with, on one UTC day. Not on the user row, and left alone by a
-    deletion: a new account of the same Google id gets no second start that day."""
+    """The runs a person started, and went on with, on one UTC day: free ones, and those on a key of their own. Not on
+    the user row, and left alone by a deletion: a new account of the same Google id gets no second start that day."""
 
     id: str  # type: ignore[assignment]  # accounts.google_id_code (or the user id, with no Google id), ":" and the day
     starts: int = Field(alias="count")  # "count" in the database; as an attribute it would hide Document.count
     again: int = 0  # how often a stopped or finished run was gone on with
+    own_key: int = 0  # starts with an own key, new ones and others together
     expires_at: datetime  # two days after the day began
 
     class Settings:

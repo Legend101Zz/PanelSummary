@@ -82,6 +82,31 @@ def test_every_write_method_needs_a_listed_origin(monkeypatch, tmp_path, method,
 
 
 @needs_mongo
+def test_the_worker_sends_no_origin_and_only_its_one_address_takes_that(monkeypatch, tmp_path):
+    """With a good ticket a call for the relay gets past the check (here to the size limit behind it). Nothing else does."""
+
+    async def scenario():
+        from bson import ObjectId
+
+        from app import relay
+        from app.documents import GenerationJob, utcnow
+        from app.main import app
+
+        user, edition = str(ObjectId()), str(ObjectId())
+        await GenerationJob(kind="generate", book_id=str(ObjectId()), edition_id=edition, lane="own_key", started_by=user, status="running").insert()
+        ticket = {"x-api-key": relay.make_ticket(user, edition, "minimax-flash", utcnow())}
+        too_large = b"x" * (relay.MAX_BODY + 1)
+        async with api_client(app, origin=None) as worker:
+            assert (await worker.post("/internal/relay/v1/messages", content=too_large, headers=ticket)).status_code == 413
+            assert (await worker.post("/internal/relay/v1/messages", content=too_large)).status_code == 404
+            for path in ("/upload", "/relay", "/auth/signout", "/api/internal/relay/v1/messages", "//internal/relay/v1/messages"):
+                refused = await worker.post(path, headers=ticket)
+                assert (refused.status_code, refused.json()) == (403, {"detail": REFUSAL}), path
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_origin", OWN_KEY="open", AGENT_WORKER_TOKEN="t" * 40)
+
+
+@needs_mongo
 def test_origin_is_read_from_the_settings_at_request_time(monkeypatch, tmp_path):
     async def scenario():
         from app.main import app

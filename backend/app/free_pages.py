@@ -1,4 +1,6 @@
-"""Free pages: a member's runs on the site's own key, and the four limits that keep them inside a budget.
+"""Free pages: a member's runs on the site's own key, and the four limits that keep them inside a budget. The starts
+that a person makes with a key of their own are counted here too (``take_own_key_start``): they have no other limit, and
+cost the site nothing.
 
 - Each account has ``free_pages_per_account`` accepted pages for life (``pages_left``, ``count_page``).
 - Each person starts ``free_runs_per_day`` free runs in a UTC day (``take_start``).
@@ -26,10 +28,10 @@ from pymongo import ReturnDocument
 
 from app import access
 from app.accounts import google_id_code
-from app.documents import LIVE_RUN, FreePagesRecord, FreeStart, GenerationJob, SpendDay, User, as_utc
+from app.documents import LIVE_RUN, MEMBER_LANES, FreePagesRecord, FreeStart, GenerationJob, SpendDay, User, as_utc
 from app.settings import get_settings
 
-RefusalCode = Literal["FREE_PAGES_OUT", "FREE_RUN_TODAY", "FREE_AGAIN_TODAY", "FREE_DAY_BUDGET", "ONE_RUN"]
+RefusalCode = Literal["FREE_PAGES_OUT", "FREE_RUN_TODAY", "FREE_AGAIN_TODAY", "FREE_DAY_BUDGET", "ONE_RUN", "OWN_KEY_TODAY"]
 
 _SENTENCES: dict[str, str] = {
     "FREE_PAGES_OUT": "You used your {pages} free pages.",
@@ -37,8 +39,9 @@ _SENTENCES: dict[str, str] = {
     "FREE_AGAIN_TODAY": "You continued a free manga {goes_on} times today. Try again tomorrow.",
     "FREE_DAY_BUDGET": "Free pages are used up for today.",
     "ONE_RUN": "You already have a manga being drawn. Wait until it is done, or stop it.",
+    "OWN_KEY_TODAY": "You started drawing with your own key {own_key} times today. Try again tomorrow.",
 }
-_UNTIL_THE_NEXT_DAY = ("FREE_RUN_TODAY", "FREE_AGAIN_TODAY", "FREE_DAY_BUDGET")
+_UNTIL_THE_NEXT_DAY = ("FREE_RUN_TODAY", "FREE_AGAIN_TODAY", "FREE_DAY_BUDGET", "OWN_KEY_TODAY")
 
 
 class Refusal(Exception):
@@ -51,23 +54,25 @@ class Refusal(Exception):
         self.resets_at = resets_at
 
 
-_THEY_STAY = "The pages drawn so far stay. "
+THEY_STAY = "The pages drawn so far stay. "
 
 
 def our_fault(drawn: bool) -> str:
     """What a member reads when an error of ours ended their run. What it was is in the server's log. ``drawn``: the
     manga has a page already."""
-    return f"Something went wrong on our side. {_THEY_STAY if drawn else ''}Try again later."
+    return f"Something went wrong on our side. {THEY_STAY if drawn else ''}Try again later."
 
 
 def not_now(drawn: bool) -> str:
     """And when the model provider refused a call. Its own words are about the site's account with it."""
-    return f"PanelSummary could not draw right now. {_THEY_STAY if drawn else ''}Try again later."
+    return f"PanelSummary could not draw right now. {THEY_STAY if drawn else ''}Try again later."
 
 
 def refusal(code: RefusalCode, now: datetime) -> Refusal:
     settings = get_settings()
-    message = _SENTENCES[code].format(pages=settings.free_pages_per_account, goes_on=settings.free_goes_on_per_day)
+    message = _SENTENCES[code].format(
+        pages=settings.free_pages_per_account, goes_on=settings.free_goes_on_per_day, own_key=settings.own_key_starts_per_day
+    )
     return Refusal(code, message, next_reset(now) if code in _UNTIL_THE_NEXT_DAY else None)
 
 
@@ -135,6 +140,16 @@ async def give_again_back(user: User, day: str) -> None:
     await _give_back(user, day, "again")
 
 
+async def take_own_key_start(user: User, now: datetime) -> None:
+    """Count that the person starts a run on a key of their own, or goes on with one, or raise ``OWN_KEY_TODAY``."""
+    await _take(user, now, "own_key", get_settings().own_key_starts_per_day, "OWN_KEY_TODAY")
+
+
+async def give_own_key_start_back(user: User, day: str) -> None:
+    """Undo one ``take_own_key_start`` of this day: no run came of it."""
+    await _give_back(user, day, "own_key")
+
+
 async def _take(user: User, now: datetime, counter: str, limit: int, code: RefusalCode) -> None:
     if access.is_site_owner(user):
         return
@@ -142,7 +157,8 @@ async def _take(user: User, now: datetime, counter: str, limit: int, code: Refus
     # The row first, on its own: an upsert that also asks for room would, with several sent at once, refuse one that fits.
     fresh = {"count": 0, "again": 0, "expires_at": _day_began(now) + timedelta(days=2)}
     await starts.update_one({"_id": start}, {"$setOnInsert": fresh}, upsert=True)
-    taken = await starts.update_one({"_id": start, counter: {"$lt": limit}}, {"$inc": {counter: 1}})
+    # Not "$lt": a row of today from before own keys has no such counter, and that is none.
+    taken = await starts.update_one({"_id": start, counter: {"$not": {"$gte": limit}}}, {"$inc": {counter: 1}})
     if taken.matched_count == 0:
         raise refusal(code, now)
 
@@ -152,10 +168,14 @@ async def _give_back(user: User, day: str, counter: str) -> None:
         await FreeStart.get_motor_collection().update_one({"_id": _start_id(user, day), counter: {"$gt": 0}}, {"$inc": {counter: -1}})
 
 
+async def _today(user: User, now: datetime) -> dict[str, Any]:
+    return await FreeStart.get_motor_collection().find_one({"_id": _start_id(user, utc_day(now))}) or {}
+
+
 async def left_today(user: User, now: datetime) -> tuple[int, int]:
     """How often the person may still start a free run today, and go on with one. Only read."""
     settings = get_settings()
-    row = await FreeStart.get_motor_collection().find_one({"_id": _start_id(user, utc_day(now))}) or {}
+    row = await _today(user, now)
     return (
         max(0, settings.free_runs_per_day - row.get("count", 0)),
         max(0, settings.free_goes_on_per_day - row.get("again", 0)),
@@ -268,14 +288,17 @@ class Standing:
     books_at_work: set[str]  # where a free run of theirs waits or runs
     goes_on_left: int
     day: dict[str, Any]  # the runs of today's row
+    own_key_books_at_work: set[str]  # where a run on their own key waits or runs
+    own_key_starts_left: int
 
 
 async def standing(user: User, now: datetime) -> Standing:
-    at_work = {**LIVE_RUN, "started_by": str(user.id), "lane": "free"}
-    jobs = await GenerationJob.get_motor_collection().find(at_work, {"book_id": 1}).to_list(None)
+    jobs = await GenerationJob.get_motor_collection().find({**LIVE_RUN, "started_by": str(user.id)}, {"book_id": 1, "lane": 1}).to_list(None)
+    at_work = {lane: {job["book_id"] for job in jobs if job["lane"] == lane} for lane in MEMBER_LANES}
     row = await SpendDay.get_motor_collection().find_one({"_id": utc_day(now)}) or {}
     _, goes_on_left = await left_today(user, now)
-    return Standing(pages_left(user), {job["book_id"] for job in jobs}, goes_on_left, row.get("runs", {}))
+    own_key_left = max(0, get_settings().own_key_starts_per_day - (await _today(user, now)).get("own_key", 0))
+    return Standing(pages_left(user), at_work["free"], goes_on_left, row.get("runs", {}), at_work["own_key"], own_key_left)
 
 
 def why_not_go_on(person: Standing, book_id: str, *, approval: bool, now: datetime) -> Optional[Refusal]:
@@ -287,6 +310,15 @@ def why_not_go_on(person: Standing, book_id: str, *, approval: bool, now: dateti
         return refusal("ONE_RUN", now)
     if not approval and not person.goes_on_left:
         return refusal("FREE_AGAIN_TODAY", now)
+    return None
+
+
+def why_not_go_on_with_own_key(person: Standing, book_id: str, *, approval: bool, now: datetime) -> Optional[Refusal]:
+    """The same for a manga that is drawn with a key of the person's own. The site owner is not counted, so has starts left."""
+    if person.own_key_books_at_work - {book_id}:
+        return refusal("ONE_RUN", now)
+    if not approval and not person.own_key_starts_left:
+        return refusal("OWN_KEY_TODAY", now)
     return None
 
 

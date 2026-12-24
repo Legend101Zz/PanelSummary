@@ -19,7 +19,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app import access, deletion, free_pages, hiding, samples, saves, starts, uploads
 from app.access import current_user
-from app.api.editions import go_on_view, standing_of, told_stop_code
+from app.api.editions import PART_ON_AN_OWN_KEY, go_on_lanes, go_on_view, standing_of, told_stop_code
 from app.pdf_pages import (
     TriedBefore,
     count_pages,
@@ -34,8 +34,10 @@ from app.pdf_pages import (
     unnamed_disk_faults,
 )
 from app.pdf_process import PAGE_LIMIT_S, PdfProcessDied, PdfTooHeavy, in_pdf_process
-from app.preflight import build_preflight, most_pages
+from app.pairs import PAIRS
+from app.preflight import OWN_KEY_MB_PER_PAGE, OWN_KEY_MB_TO_READ, build_preflight, most_pages
 from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, as_utc, utcnow
+from app.jobs.own_key_run import from_a_browser
 from app.jobs.parse import end_reading
 from app.scope import ScopeError, page_words, resolve_scope
 from app.settings import get_settings
@@ -270,6 +272,7 @@ async def list_books(
                 "go_on": await go_on_view(latest, book, user, standing)
                 if user is not None and latest.status != "complete"
                 else None,
+                "go_on_lanes": await go_on_lanes(latest, book, user) if user is not None and latest.status != "complete" else None,
             }
             if latest
             else None
@@ -311,6 +314,7 @@ async def preflight(
     section_ids: str | None = Query(None, description="Comma-separated section ids, for example s1,s2"),
     page_from: int | None = Query(None),
     page_to: int | None = Query(None),
+    continue_from: str | None = Query(None, max_length=40, description="The part that this text would come after"),
 ) -> dict:
     """Size, limits and a cost/time range, shown before Generate. No model call, no spend.
 
@@ -326,7 +330,7 @@ async def preflight(
         raise HTTPException(status_code=409, detail="The book is not parsed yet, so it cannot be measured")
     if section_ids is None and page_from is None and page_to is None:
         estimate = build_preflight(str(book.id), book.page_count, book.word_count, book.section_count, get_settings())
-        return estimate | {"free": await _free_start(book, user, estimate)}
+        return estimate | {"free": await _free_start(book, user, estimate, continue_from), "own_key": _own_key_start(book, user, estimate)}
     source = await BookSource.find_one(BookSource.book_id == str(book.id))
     if source is None:
         raise HTTPException(status_code=409, detail="The book has no parsed text, so it cannot be measured")
@@ -338,23 +342,44 @@ async def preflight(
     estimate = build_preflight(
         str(book.id), resolved.pdf_pages, resolved.words, len(resolved.sections), get_settings(), scope=resolved.scope
     )
-    return estimate | {"free": await _free_start(book, user, estimate)}
+    return estimate | {"free": await _free_start(book, user, estimate, continue_from), "own_key": _own_key_start(book, user, estimate)}
 
 
-async def _free_start(book: LibraryBook, user: Optional[User], estimate: dict) -> Optional[dict]:
+async def _free_start(book: LibraryBook, user: Optional[User], estimate: dict, part_before: Optional[str] = None) -> Optional[dict]:
     """Whether a free run of this text could start now, and how many pages it would draw at most. None for the site
     owner and for a person who cannot make this manga. It decides nothing: ``app/starts.py`` asks again at the press."""
     if user is None or access.is_site_owner(user) or not access.can_start_run(book, user):
         return None
+    this_book = {"_id": ObjectId(part_before), "book_id": str(book.id)} if ObjectId.is_valid(part_before or "") else None
+    needs_own_key = this_book and await Edition.find_one(this_book) is not None and await from_a_browser(after=part_before)
     text = (estimate["source_words"], estimate["sections"], free_pages.pages_left(user))
     usd = starts.cost_of_all(*text)  # the door's own
-    no = await free_pages.why_not(user, str(book.id), usd, utcnow())
+    if needs_own_key:
+        no = free_pages.Refusal("OWN_KEY_NEEDED", PART_ON_AN_OWN_KEY)
+    else:
+        no = await free_pages.why_not(user, str(book.id), usd, utcnow())
     return {
         "pages": most_pages(*text),
         "can_start": no is None,
         "code": no.code if no else None,
         "message": no.message if no else None,
         "resets_at": no.resets_at.isoformat() if no and no.resets_at else None,
+    }
+
+
+def _own_key_start(book: LibraryBook, user: Optional[User], estimate: dict) -> Optional[dict]:
+    """What drawing this text with a key of their own would cost a person, and how much of their connection it takes. None
+    for who cannot do that with this book."""
+    if not access.can_use_own_key(user) or not access.can_start_run(book, user):
+        return None
+    pair = next(iter(PAIRS.values()))  # the one there is. The measured runs were drawn with its model
+    cost, pages = pair.estimate(estimate["estimated_cost_usd"]), estimate["estimated_manga_pages"]
+    return {
+        "pair": pair.id,
+        "label": pair.label,
+        "low_usd": cost["low"],
+        "high_usd": cost["high"],
+        "data_mb": OWN_KEY_MB_TO_READ + OWN_KEY_MB_PER_PAGE * pages["high"],
     }
 
 

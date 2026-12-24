@@ -77,7 +77,7 @@ const W = {
   dayLimit: "You can add 5 books a day. Try again tomorrow.",
   ownerMakes: "Making manga is only open to the site owner right now.",
   signInOpen: ["Sign in to make your own manga", "Sign in to save manga to your shelf and make your own. You get 10 free manga pages."],
-  sent: "Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.",
+  sent: "Nothing of your PDF goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.",
   newPublic: 'New manga are public: once the first page is drawn, anyone can find them on this site. "Keep private" changes that.',
   signInToMake: "Sign in to make your own manga.",
   unsure: "We could not confirm that the drawing resumed. Open the book to see.",
@@ -158,8 +158,8 @@ async function look(page, tag, name, scope = "main") {
 }
 const guestMe = (b) => ({ ...b, user: null, can_make: false, can_delete: false });
 
-/** The end of the day of the free pages: the next 00:00 UTC. */
-const DAY_ENDS = new Date((Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000).toISOString();
+/** The end of the day of the free pages: the next 00:00 UTC. In the last 20 minutes before it, the one after: the check runs for about 9, and once the time is past the site rightly says that they "were used up". */
+const DAY_ENDS = new Date((Math.floor((Date.now() + 20 * 60_000) / 86_400_000) + 1) * 86_400_000).toISOString();
 /** A member who may make manga, with `left` of their 10 free pages. */
 const memberMe = (left) => (b) => ({
   ...b, can_make: true, making: "open", signup: "open", can_delete: true, user: { ...b.user, name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" },

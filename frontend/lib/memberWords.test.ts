@@ -64,7 +64,7 @@ describe("a person who cannot make manga", () => {
 describe("before a member chooses a PDF", () => {
   it("says what is sent, when, and what is kept, exactly", () => {
     expect(UPLOAD_TOLD).toEqual({
-      sent: "Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.",
+      sent: "Nothing of your PDF goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.",
       kept: "If you remove a book after MiniMax has made reading notes from it, we keep it without your account on it. Nobody can open it on the site.",
     });
   });

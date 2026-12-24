@@ -1,6 +1,8 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
+import { leaveWithoutKey } from "@/lib/keyStayed";
+import { useMe } from "@/lib/me";
 import { ACCOUNT } from "@/lib/words";
 import { BinIcon, Button, Notice } from "@/components/ui";
 import { confirmsDelete, deleteError, submitDelete } from "./deleteAccount";
@@ -43,9 +45,11 @@ export function DeleteAccountField({ id, value, busy, errorId, onChange }: { id:
 /**
  * "Delete your account?": what goes and what stays, a field to type the handle in, Cancel and the danger button, off until the handle matches.
  * The server deletes the account and clears the session (what it keeps: app/deletion.py); then the shelf is loaded (nothing of the
- * person stays in memory). A refusal shows as a plain line here. It is never opened over another dialog (see anotherModalOpen).
+ * person stays in memory). The person's own model key leaves this browser before that. A refusal shows as a plain line here. It is never opened over
+ * another dialog (see anotherModalOpen).
  */
 export function DeleteAccountDialog({ handle, refresh, onClose, returnFocusTo = null, closing = false }: DeleteAccountDialogProps) {
+  const me = useMe();
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -63,7 +67,8 @@ export function DeleteAccountDialog({ handle, refresh, onClose, returnFocusTo = 
     setBusy(true);
     setError(null);
     try {
-      await submitDelete(typed, handle); // what was typed: the server checks it too
+      // the person's own model key goes out of this browser first. What was typed goes along: the server checks it too
+      await leaveWithoutKey(me, () => submitDelete(typed, handle));
       landAfterDelete();
     } catch (err) {
       setSignedOut(isUnauthorized(err));

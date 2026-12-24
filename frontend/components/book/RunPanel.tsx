@@ -14,7 +14,8 @@ import {
   freeStoppedNote,
   listNumbers,
   memberReason,
-  PAID_AGAIN,
+  OWN_KEY,
+  pagesStay,
   plainReason,
   stoppedLine,
   stoppedNote,
@@ -30,12 +31,10 @@ import {
   Disclosure,
   Notice,
   PageFrame,
-  PaidButton,
   PauseIcon,
   ProblemIcon,
   ResultLine,
   OUTSIDE_COST,
-  RetryIcon,
   Sfx,
   Starburst,
   StepList,
@@ -48,6 +47,8 @@ import {
   segmentsFromPages,
 } from "@/components/ui";
 import { FreeReason, FreeStopNote, InLine, freeStop, freeStopTitle, stopSaysWhy, type FreeView } from "./FreePages";
+import { DrawsFrom, GoOnButtons, OwnCalls, OwnStopNote, WhyItPaused, ownStop, type GoOnKind, type OwnRunView } from "./OwnKeyRun";
+import { ONLY_OURS, type Ways } from "./goOn";
 import { failedStage, firstPageSeconds, pageCounts, queuedDrawKind, runningSeconds, tookSeconds } from "./bookLogic";
 import { asWaiting, type BookPageState } from "./pageState";
 import type { PhoneBarKind } from "./phoneBar";
@@ -93,12 +94,20 @@ export interface RunPanelProps {
   /** The page is finding out whether a drawing started (startCheck.ts): Resume and Retry are off, and the words of the check show where an action's error shows. */
   held?: boolean;
   note?: StartNote | null;
+  /** On PanelSummary's key. A manga on an own key draws fewer, and shares its places with another one. */
   pageConcurrency: number | null;
   onStop: () => void;
-  onResume: () => void;
-  onRetry: () => void;
+  /** On whose key: PanelSummary's, or the person's own. */
+  onResume: (on?: "own" | "ours") => void;
+  onRetry: (on?: "own" | "ours") => void;
+  /** The key of the press that is out. */
+  goingOn?: "own" | "ours";
   /** A member's free pages: `block` is why Resume, Try again and Retry are not here. Null for the site owner, whose panel has none of it. */
   free?: FreeView | null;
+  /** The newest run is on the person's own key: the panel tells its words, and none about free pages or PanelSummary's account. */
+  own?: OwnRunView | null;
+  /** The ways on with a manga that rests. */
+  ways?: Ways;
   /** The maker's Keep private row. In finished it comes right after the read button, before the run summary (B3BookFinishedPhone, B4ShareBook). */
   keepPrivate?: ReactNode;
 }
@@ -130,6 +139,8 @@ function lowerFirst(s: string): string {
  */
 export function runLiveLine(state: RunState | "review", e: EditionDetail, stopping: boolean, free: FreeView | null = null): string {
   const total = e.page_total || e.pages.length;
+  const ofOwnKey = state === "stopped" ? ownStop(e) : null;
+  if (ofOwnKey) return ofOwnKey.title.replace(/\.$/, "");
   if (state === "queued") return stopping ? "Stopping" : e.queue ? queueLine(e.queue) : "";
   if (state === "review") return stageLine("awaiting_plan_review", e.pages, total);
   if (state === "drawing") return headlineOf(e, total, stopping);
@@ -163,8 +174,11 @@ function headlineOf(e: EditionDetail, total: number, stopping: boolean): string 
  */
 export function RunPanel(p: RunPanelProps) {
   const { edition: e, state } = p;
-  const free = p.free ?? null;
-  const block = free?.block ?? null;
+  const own = p.own ?? null;
+  const ways = p.ways ?? ONLY_OURS;
+  // the words of the free pages are for a run that drew with them
+  const free = own ? null : (p.free ?? null);
+  const block = p.free?.block ?? null;
   // where the key lives is for the person who runs the site
   const hints = useOperatorHints();
   const active = isActive(e.status);
@@ -196,25 +210,21 @@ export function RunPanel(p: RunPanelProps) {
       {stopOff ? "Stopping" : "Stop drawing"}
     </Button>
   );
-  const resumeBtn = (label: string, again: string) => (
-    <PaidButton key="resume" again={again} variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={p.onResume} loading={p.pending === "resume"} disabled={p.held}>
-      {p.pending === "resume" ? "Resuming" : label}
-    </PaidButton>
-  );
-  const retryBtn = (
-    <PaidButton
-      key="retry"
-      again={PAID_AGAIN.retry}
-      variant="secondary"
-      size="lg"
-      iconStart={<RetryIcon size={22} />}
-      onClick={p.onRetry}
-      loading={p.pending === "retry"}
-      disabled={p.held}
-      accessibleName={p.pending === "retry" ? "Retry failed pages: retrying" : undefined}
+  const goOn = (kind: GoOnKind, others: ReactNode = null, before: ReactNode = null) => (
+    <GoOnButtons
+      ways={ways}
+      kind={kind}
+      plain={!!own || !ways.ours}
+      oursIs={p.free ? "free" : "owner"}
+      oursBlocked={block !== null}
+      view={p.free ?? { state: null, block: null, now: p.now, said: false }}
+      busy={p.pending === (kind === "retry" ? "retry" : "resume") ? (p.goingOn ?? "ours") : null}
+      held={p.held}
+      onGo={kind === "retry" ? p.onRetry : p.onResume}
+      before={before}
     >
-      {p.pending === "retry" ? "Retrying" : "Retry failed pages"}
-    </PaidButton>
+      {others}
+    </GoOnButtons>
   );
   // the server's refusal first; the words of a check only when there is none (a press clears the error before the check begins)
   const stopNotice = p.stopError ? (
@@ -242,6 +252,9 @@ export function RunPanel(p: RunPanelProps) {
   const readDrawn = cont ?? (drawn === 1 ? "Read the drawn page" : `Read the ${drawn} drawn pages`);
   const keeps = drawn > 0 ? <p className={styles.soft}>{drawn === 1 ? "Stopping keeps the page already drawn." : `Stopping keeps the ${drawn} pages already drawn.`}</p> : null;
 
+  const drawsFrom = own ? <DrawsFrom at={own.at} /> : null;
+  const calls = own && own.calls > 0 ? <OwnCalls calls={own.calls} cost={e.own_key_cost_usd ?? 0} /> : null;
+
   // --- a free manga that waits for its turn, or for making to open again ------------------------------------------
   if (state === "queued" && e.queue) {
     const canReadNow = page1Ready && p.canRead;
@@ -249,8 +262,9 @@ export function RunPanel(p: RunPanelProps) {
       <>
         {/* a phone before page 1: the same place as in the drawing state, so Stop does not move when the turn comes */}
         {p.narrow && !canReadNow ? <div className={styles.actions}>{stopBtn}</div> : null}
+        {drawsFrom}
         <div className={styles.panel}>
-          <InLine queue={e.queue} stopping={p.stopping} />
+          <InLine queue={e.queue} stopping={p.stopping} staysOpen={!!own} />
           {total > 0 ? <Strip edition={asWaiting(e)} total={total} /> : null}
         </div>
         {actionNotice}
@@ -277,7 +291,7 @@ export function RunPanel(p: RunPanelProps) {
     } else if (!page1Ready) {
       notes.push(<p key="n" className={styles.note}>{WAIT_FOR_PAGE_1}</p>);
     } else if (state === "drawing") {
-      const same = e.status === "drawing" ? concurrencyLine(p.pageConcurrency) : null;
+      const same = e.status === "drawing" ? concurrencyLine(own ? null : p.pageConcurrency) : null;
       notes.push(<p key="n" className={styles.note}>{same ? `This page updates itself, so you can leave it open. ${same}` : "This page updates itself, so you can leave it open."}</p>);
     }
     if (counts.failed > 0) {
@@ -310,12 +324,14 @@ export function RunPanel(p: RunPanelProps) {
             {rest > 0 ? <p className={styles.momentNote}>{rest === 1 ? "The other page keeps drawing while you read." : `The other ${rest} pages keep drawing while you read.`}</p> : null}
           </div>
           {actionNotice}
+          {drawsFrom}
           <div className={styles.progress}>
             <div className={styles.progressHead}>
               <h2 className={styles.progressLine}>{headline}</h2>
               {fwoosh ? <Sfx text="FWOOSH" size={18} /> : null}
             </div>
             <Strip edition={e} total={total} />
+            {calls}
             {!p.narrow ? stopBtn : null}
             {notes}
             {placeHint}
@@ -339,6 +355,7 @@ export function RunPanel(p: RunPanelProps) {
     return (
       <>
         {phoneStop ? <div className={styles.actions}>{stopBtn}</div> : null}
+        {drawsFrom}
         <div className={styles.panel}>
           {scope ? <p className={styles.kick}>{scope}</p> : null}
           <div className={styles.statusHead}>
@@ -347,6 +364,7 @@ export function RunPanel(p: RunPanelProps) {
           </div>
           <StepList className={styles.steps} steps={stepLabels.map((label) => ({ label }))} current={current} />
           <Strip edition={e} total={total} />
+          {calls}
           {time}
           {notes}
         </div>
@@ -374,13 +392,19 @@ export function RunPanel(p: RunPanelProps) {
   // --- 2e: stopped (by you, by MiniMax, or by an error after pages were drawn) ------------------------------
   if (state === "stopped") {
     const stop = e.status === "failed" ? e.provider_stop : null;
-    const ownStop = free ? freeStop(e, free) : null;
+    const ofOwnKey = own ? ownStop(e) : null;
+    const press = own ? OWN_KEY.keep : "Resume drawing";
+    const freeEnd = free ? freeStop(e, free) : null;
     // "The pages drawn so far stay." is said once: by the note, or (continued too often, and stopped by the person) by the reason
     const againToday = block?.code === "FREE_AGAIN_TODAY" && e.status !== "failed";
     const whyHere = free && block ? <FreeReason block={block} view={free} drawn={againToday ? drawn : 0} /> : null;
+    // the sentence that names the button is there with the button only
+    const canPress = own ? ways.own?.does === "draw" : !block;
     let note: ReactNode;
-    if (free && ownStop) {
-      note = <FreeStopNote stop={ownStop} edition={e} view={free} narrow={p.narrow} />;
+    if (ofOwnKey) {
+      note = <OwnStopNote stop={ofOwnKey} />;
+    } else if (free && freeEnd) {
+      note = <FreeStopNote stop={freeEnd} edition={e} view={free} narrow={p.narrow} />;
     } else if (stop) {
       const lines = providerStopLines(stop, e.pages.filter((x) => x.status === "pending").length, hints);
       note = (
@@ -394,18 +418,18 @@ export function RunPanel(p: RunPanelProps) {
       const stage = failedStage(e);
       const what = stage === "reading" ? "reading the book" : stage === "planning" ? "planning the pages" : "drawing the pages";
       const generic = `The model could not finish ${what}.`;
-      const r = free ? memberReason(e.error, generic) : plainReason(e.error, generic);
+      const r = free || own ? memberReason(e.error, generic) : plainReason(e.error, generic);
       note = (
         <RunNote role="alert" icon={<ProblemIcon />} title={`${failedStageLine(stage)}.`} detail={r.detail}>
           <p>
-            {r.plain} {plural(drawn, "page")} of {total} {drawn === 1 ? "is" : "are"} drawn and kept.{block ? null : " Press Resume drawing to try again."}
+            {r.plain} {plural(drawn, "page")} of {total} {drawn === 1 ? "is" : "are"} drawn and kept.{canPress ? ` Press ${press} to try again.` : null}
           </p>
         </RunNote>
       );
     } else {
       note = (
         <RunNote icon={<PauseIcon />} title={`${stoppedLine(drawn, total)}.`} inline>
-          {free ? (againToday ? null : freeStoppedNote(drawn, total, free.state?.left ?? null, !block)) : stoppedNote(drawn, total)}
+          {free ? (againToday ? null : freeStoppedNote(drawn, total, free.state?.left ?? null, !block)) : canPress ? stoppedNote(drawn, total, press) : pagesStay(drawn)}
         </RunNote>
       );
     }
@@ -418,22 +442,18 @@ export function RunPanel(p: RunPanelProps) {
     );
     // a phone keeps its one read button in the bottom bar, which stays after the run (RunBar); the paid one stays here
     const readHere = p.canRead && !p.narrow ? read("secondary", readDrawn) : null;
-    const actions = whyHere ? (
+    const actions = (
       <>
-        {stopSaysWhy(ownStop, block) ? null : whyHere}
-        {readHere ? <div className={styles.actions}>{readHere}</div> : null}
+        {stopSaysWhy(freeEnd, block) ? null : whyHere}
+        {goOn("resume", readHere)}
+        {ofOwnKey?.code === "OWN_KEY_AWAY" && canPress ? <WhyItPaused /> : null}
       </>
-    ) : (
-      <div className={styles.actions}>
-        {resumeBtn("Resume drawing", PAID_AGAIN.resume)}
-        {readHere}
-      </div>
     );
     // A phone puts the buttons right under the note and the strip under them (as the old page did), so Resume drawing is
     // in the first screen and high above the place the run bar's Read / Stop held a moment before (no paid button lands
     // where a tap meant for Stop goes when the run stops). After a provider stop the buttons come before the note: the
     // note is long, and the bar under it must never cover Resume drawing.
-    const buttonsFirst = p.narrow && !!stop && !whyHere;
+    const buttonsFirst = p.narrow && !!stop && !ofOwnKey && !whyHere;
     return (
       <>
         {buttonsFirst ? actions : null}
@@ -452,22 +472,25 @@ export function RunPanel(p: RunPanelProps) {
     const what = stage === "reading" ? "reading the book" : stage === "planning" ? "planning the pages" : "drawing the pages";
     const generic = `The model could not finish ${what}.`;
     // the server's sentence of a crash speaks of the pages that stay: here there is none
-    const r = free ? memberReason(e.error?.replace(/The pages drawn so far stay\.\s*/, ""), generic) : plainReason(e.error, generic);
+    const r = free || own ? memberReason(e.error?.replace(/The pages drawn so far stay\.\s*/, ""), generic) : plainReason(e.error, generic);
     const known = r.plain !== generic && !!e.error;
     // the frame: "The run failed while planning the pages: MiniMax didn't answer." (the first sentence of the reason;
     // any more of it goes under the title). An unknown reason: the stage only, the raw text behind Technical detail.
+    const canPress = own ? ways.own?.does === "draw" : !block;
+    const press = own ? OWN_KEY.tryAgainOwn : "Try again";
     const [first, ...more] = known ? r.plain.split(/(?<=[.!?])\s+/) : [""];
     const title = known ? `The run failed while ${what}: ${lowerFirst(first)}` : `The run failed while ${what}.`;
     return (
       <>
         <RunNote role="alert" icon={<ProblemIcon />} title={title} detail={r.detail}>
-          {why ? (
+          {why || !canPress ? (
             more.length > 0 && <p>{more.join(" ")}</p>
           ) : (
-            <p>{more.length ? (free && /^Try again/.test(more[more.length - 1]) ? more.join(" ") : `${more.join(" ")} Then press Try again.`) : "Press Try again. If it fails again, wait a few minutes."}</p>
+            <p>{more.length ? ((free || own) && /^Try again/.test(more[more.length - 1]) ? more.join(" ") : `${more.join(" ")} Then press ${press}.`) : `Press ${press}. If it fails again, wait a few minutes.`}</p>
           )}
         </RunNote>
-        {why ?? <div className={styles.actions}>{resumeBtn("Try again", PAID_AGAIN.tryAgain)}</div>}
+        {why}
+        {goOn("tryAgain")}
         <p className={styles.soft}>No pages were drawn.</p>
         {actionNotice}
       </>
@@ -488,7 +511,9 @@ export function RunPanel(p: RunPanelProps) {
       const title = failedPages.length > 0 ? `${drawnWords} ${plural(failedPages.length, "page")} could not be drawn.` : drawnWords;
       partialNote = (
         <RunNote icon={<ProblemIcon />} title={title} inline>
-          {missing.length === 1 ? `Page ${missing[0]} is missing.` : `Pages ${listNumbers(missing)} are missing.`} The story still reads, with a gap.
+          {missing.length === 1 ? `Page ${missing[0]} is missing.` : `Pages ${listNumbers(missing)} are missing.`}
+          {/* no page drawn: there is no story to read, and below no page that stays */}
+          {drawn > 0 ? " The story still reads, with a gap." : null}
         </RunNote>
       );
     } else {
@@ -507,7 +532,7 @@ export function RunPanel(p: RunPanelProps) {
         <Disclosure label={failedPages.length === 1 ? `Why page ${failedPages[0].page_number} is missing` : "Why these pages are missing"}>
           <ul>
             {failedPages.map((pg) => {
-              const r = free ? memberReason(pg.error) : plainReason(pg.error);
+              const r = free || own ? memberReason(pg.error) : plainReason(pg.error);
               return (
                 <li key={pg.page_number} className={styles.failureRow}>
                   <span className={styles.failureThumb}>
@@ -533,23 +558,19 @@ export function RunPanel(p: RunPanelProps) {
   const footnote =
     p.pending === "retry" ? (
       <p className={styles.soft}>Drawing is starting again, and these pages will be tried again.</p>
-    ) : state === "partial" && !why ? (
+    ) : state === "partial" && !why && (!own || ways.own?.does === "draw") ? (
       <p className={styles.soft}>
-        {missing.length > 0 ? "Retry failed pages tries the missing pages again. The pages that are drawn stay as they are." : "Retry failed pages tries the run again. The pages that are drawn stay as they are."}
-        {free ? ` ${freeRetryNote(missing.length, free.state?.left ?? null)}` : null}
+        {own ? `${OWN_KEY.retryOwn} tries` : "Retry failed pages tries"} the {missing.length > 0 ? "missing pages" : "run"} again.{drawn > 0 ? " The pages that are drawn stay as they are." : null}
+        {own ? ` ${OWN_KEY.eachPage}` : free ? ` ${freeRetryNote(missing.length, free.state?.left ?? null)}` : null}
       </p>
     ) : null;
 
+  const readHere = p.canRead && !p.narrow ? read("primary", p.readLabel) : null;
   return (
     <>
       {partialNote}
-      {(p.canRead && !p.narrow) || (state === "partial" && !why) ? (
-        // a phone: the read button is in the bottom bar (the orange main action there); Retry failed pages stays here
-        <div className={styles.actions}>
-          {p.canRead && !p.narrow ? read("primary", p.readLabel) : null}
-          {state === "partial" && !why ? retryBtn : null}
-        </div>
-      ) : null}
+      {/* a phone: the read button is in the bottom bar (the orange main action there); Retry failed pages stays here */}
+      {state === "partial" ? goOn("retry", null, readHere) : readHere ? <div className={styles.actions}>{readHere}</div> : null}
       {/* finished has no paid button of its own: the reason is here only as the answer to Draw this page again */}
       {state === "partial" || free?.said ? why : null}
       {footnote}
@@ -557,20 +578,23 @@ export function RunPanel(p: RunPanelProps) {
       {placeHint}
       {/* after the line that belongs to "Continue from page N" (the place hint), before the run summary */}
       {state === "finished" ? p.keepPrivate : null}
-      <Summary edition={e} total={total} preflight={p.resultPreflight} pending={!!p.resultPending} scope={scope} free={!!free} />
+      <Summary edition={e} total={total} preflight={p.resultPreflight} pending={!!p.resultPending} scope={scope} free={!!free} own={!!own} />
       {failures}
     </>
   );
 }
 
 /** The run summary (finished, B3 phone frame): what it took and cost, the pages drawn, and the estimate beside the result. */
-function Summary({ edition: e, total, preflight, pending, scope, free }: { edition: EditionDetail; total: number; preflight: Preflight | null; pending: boolean; scope: string | null; free: boolean }) {
+function Summary({ edition: e, total, preflight, pending, scope, free, own }: { edition: EditionDetail; total: number; preflight: Preflight | null; pending: boolean; scope: string | null; free: boolean; own: boolean }) {
   const took = tookSeconds(e);
   const first = firstPageSeconds(e);
   const cost = e.totals.cost_usd;
   // the view a reader gets carries no spend: no cost line at all (a zero there is not "not recorded")
   // (a free manga cost its maker nothing: no amount, and no comparison with an estimate in money)
-  const line = free ? `${took !== null ? `Took ${formatDuration(took)}. ` : ""}${FREE_COSTS_NOTHING}` : e.reduced ? (took !== null ? `Took ${formatDuration(took)}.` : "") : `${took !== null ? `Took ${formatDuration(took)}. ` : ""}${cost > 0 ? `About ${formatUsd(cost)}, an estimate, not a bill.` : "The cost was not recorded."}`;
+  const ownCost = e.own_key_cost_usd ?? 0;
+  const line = own
+    ? [took !== null ? `Took ${formatDuration(took)}.` : "", ownCost > 0 ? OWN_KEY.result(formatUsd(ownCost)) : ""].filter(Boolean).join(" ")
+    : free ? `${took !== null ? `Took ${formatDuration(took)}. ` : ""}${FREE_COSTS_NOTHING}` : e.reduced ? (took !== null ? `Took ${formatDuration(took)}.` : "") : `${took !== null ? `Took ${formatDuration(took)}. ` : ""}${cost > 0 ? `About ${formatUsd(cost)}, an estimate, not a bill.` : "The cost was not recorded."}`;
   const firstText = first ? (first.exact ? `Page 1 was ready after ${formatDuration(first.seconds)}.` : `The first page was drawn after ${formatDuration(first.seconds)}.`) : null;
   const range = preflight?.estimated_minutes.total;
   const costRange = preflight?.estimated_cost_usd;
@@ -582,7 +606,7 @@ function Summary({ edition: e, total, preflight, pending, scope, free }: { editi
       {line ? <p className={styles.summaryLine}>{line}</p> : null}
       <Strip edition={e} total={total} />
       {firstText ? <p className={styles.soft}>{firstText}</p> : null}
-      {!free && took !== null && lowS !== null && highS !== null && costRange ? (
+      {!free && !own && took !== null && lowS !== null && highS !== null && costRange ? (
         <Disclosure label="The estimate and the result">
           <div className={styles.resultPair}>
             <ResultLine
@@ -609,7 +633,7 @@ function Summary({ edition: e, total, preflight, pending, scope, free }: { editi
           </div>
           <p className={styles.soft}>The grey band is the estimate from before the run.</p>
         </Disclosure>
-      ) : !free && took !== null && pending ? (
+      ) : !free && !own && took !== null && pending ? (
         // the closed comparison is on its way (the estimate is asked for after the page is drawn): its row is held, so nothing below it moves
         <div className={styles.resultHold} aria-hidden="true" data-reserve="result" />
       ) : null}
@@ -622,8 +646,8 @@ export type RunBarKind = Extract<PhoneBarKind, "before-page-1" | "run" | "read">
 
 /** The bar's one line after a run: how it ended. */
 function barEndLine(state: RunState, e: EditionDetail, total: number, drawn: number, free: FreeView | null): string {
-  const own = e.reduced ? null : freeStopTitle(e, free);
-  if (own) return own;
+  const told = e.reduced ? null : (ownStop(e)?.title ?? freeStopTitle(e, free));
+  if (told) return told;
   // the maker's view only: a reduced (reader's) edition carries no provider_stop, and the check here keeps it so
   if (e.status === "failed" && e.provider_stop && !e.reduced) return BAR_PROVIDER_STOP;
   if (e.status === "failed") return `${failedStageLine(failedStage(e))}.`;

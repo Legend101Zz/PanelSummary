@@ -35,3 +35,4 @@ export {
   type ProviderError,
   type ProviderErrorCode,
 } from "./provider-error.js";
+export { relayAddress, relayProblem, type OwnKeyCode, type Relay } from "./relay.js";

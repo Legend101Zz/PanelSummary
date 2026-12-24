@@ -1,6 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import type { EditionDetail, FreeState, Range, RunQueue } from "@/lib/api";
-import { FEATURES } from "@/lib/features";
 import {
   CHANGE_IN_SETTINGS,
   DRAW_WITH,
@@ -40,12 +39,13 @@ export interface FreeView {
   now: number;
   /** The reason is the answer to a press of the person just now: it is read out. */
   said: boolean;
+  /** The person may use a key of their own here (mayUseOwnKey). */
   ownKey?: boolean;
 }
 
 /** The words of a reason, with the numbers and the time the page knows. */
 export const wordsOf = (b: FreeBlock, v: Pick<FreeView, "state" | "now" | "ownKey">, drawn = 0) =>
-  freeBlockWords(b, { left: v.state?.left, limit: v.state?.limit, when: blockEnds(b, v.now), drawn, ownKey: v.ownKey ?? FEATURES.ownKey });
+  freeBlockWords(b, { left: v.state?.left, limit: v.state?.limit, when: blockEnds(b, v.now), drawn, ownKey: v.ownKey });
 
 // ---- before drawing: the estimate, who pays, what is sent -------------------------------------------------------------------
 
@@ -64,7 +64,7 @@ export interface FreeEstimateProps {
 }
 
 /** The estimate of a member: how many free pages, when page 1 comes, and that it costs nothing. No price: there is none. */
-export function FreeEstimate({ tab, pages, left, wants = null, whole = true, firstPage = null, ownKey = FEATURES.ownKey }: FreeEstimateProps) {
+export function FreeEstimate({ tab, pages, left, wants = null, whole = true, firstPage = null, ownKey = false }: FreeEstimateProps) {
   const short = pages !== null && wants !== null && Math.round(wants.high) > pages;
   return (
     <section aria-label={tab} className={styles.estimate} data-free-estimate="">
@@ -100,7 +100,7 @@ export function FreeEstimate({ tab, pages, left, wants = null, whole = true, fir
 }
 
 /** The longest estimate a member can get, invisible: it holds the box's height while the real one loads and when a sentence is left out. Its numbers are of nothing. */
-export function FreeEstimateGhost({ className, ownKey = FEATURES.ownKey }: { className?: string; ownKey?: boolean }) {
+export function FreeEstimateGhost({ className, ownKey = false }: { className?: string; ownKey?: boolean }) {
   return (
     <div className={className} aria-hidden="true" data-reserve="estimate">
       <FreeEstimate tab="" pages={10} left={null} wants={{ low: 10, high: 20 }} firstPage="0 to 00 min" ownKey={ownKey} />
@@ -109,14 +109,14 @@ export function FreeEstimateGhost({ className, ownKey = FEATURES.ownKey }: { cla
 }
 
 /** "Draw with Free pages, 6 of 10 left". The link to the choice is there only when there is a choice (own keys). */
-export function WhoPays({ state, ownKey = FEATURES.ownKey }: { state: FreeState | null; ownKey?: boolean }) {
+export function WhoPays({ state, ownKey = false }: { state: FreeState | null; ownKey?: boolean }) {
   return (
     <p className={styles.who}>
       <span className={styles.kick}>{DRAW_WITH}</span> <b>{freePagesLeft(state)}</b>
       {ownKey ? (
         <>
           {" "}
-          <TextLink href="/settings" className={styles.change}>
+          <TextLink href="/settings#model" className={styles.change}>
             {CHANGE_IN_SETTINGS}
           </TextLink>
         </>
@@ -152,6 +152,9 @@ const REASON: Record<FreeBlock["code"], { tone: "needs" | "wait"; icon: ReactNod
   FREE_RUN_TODAY: { tone: "wait", icon: <ClockIcon size={24} /> },
   FREE_AGAIN_TODAY: { tone: "wait", icon: <ClockIcon size={24} /> },
   ONE_RUN: { tone: "wait", icon: <PencilIcon size={24} /> },
+  OWN_KEY_TODAY: { tone: "wait", icon: <ClockIcon size={24} /> },
+  OWN_KEY_NOT_OPEN: { tone: "wait", icon: <PauseIcon size={24} /> },
+  OWN_KEY_NEEDED: { tone: "wait", icon: <PauseIcon size={24} /> },
   CLOSED: { tone: "wait", icon: <PauseIcon size={24} /> },
 };
 /** A code that this page does not know. */
@@ -218,8 +221,8 @@ export function OutOfInk({ block, view, narrow, drawn = 0, ownKey }: { block: Fr
 
 // ---- the line -----------------------------------------------------------------------------------------------------------------------------
 
-/** The words of a manga that waits (`mine`: for the person who made it, else for the site owner). Its line changes as the books ahead are drawn: the longest ones stand invisibly in the same place, so nothing under it moves. */
-export function InLine({ queue, stopping = false, mine = true }: { queue: RunQueue; stopping?: boolean; mine?: boolean }) {
+/** The words of a manga that waits (`mine`: for the person who made it, else for the site owner). Its line changes as the books ahead are drawn: the longest ones stand invisibly in the same place, so nothing under it moves. `staysOpen`: it is drawn from an open tab, so nobody is told that they can close it. */
+export function InLine({ queue, stopping = false, mine = true, staysOpen = false }: { queue: RunQueue; stopping?: boolean; mine?: boolean; staysOpen?: boolean }) {
   return (
     <div className={styles.line}>
       <div className={styles.lineSlot}>
@@ -230,9 +233,11 @@ export function InLine({ queue, stopping = false, mine = true }: { queue: RunQue
           </span>
         ))}
       </div>
-      <p className={cx(styles.lineKept, stopping && styles.hidden)} aria-hidden={stopping || undefined}>
-        {queueKept(mine)}
-      </p>
+      {staysOpen ? null : (
+        <p className={cx(styles.lineKept, stopping && styles.hidden)} aria-hidden={stopping || undefined}>
+          {queueKept(mine)}
+        </p>
+      )}
     </div>
   );
 }

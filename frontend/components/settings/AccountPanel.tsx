@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import type { FormEvent, ReactNode } from "react";
 import { signInUrl, signOut } from "@/lib/api";
 import { FEATURES } from "@/lib/features";
+import { leaveWithoutKey } from "@/lib/keyStayed";
 import { isSiteOwner, makingKnown, type MeState } from "@/lib/me";
 import { usePoll } from "@/lib/hooks";
 import { useOperatorHints } from "@/lib/operator";
@@ -318,7 +319,7 @@ export function SignOutRow({ busy, error, onSignOut }: { busy: boolean; error: s
   );
 }
 
-function SignedIn({ user, canDelete, refresh }: { user: MeUser; canDelete: boolean; refresh: () => Promise<void> }) {
+function SignedIn({ me, user, canDelete, refresh }: { me: MeState; user: MeUser; canDelete: boolean; refresh: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -327,7 +328,7 @@ function SignedIn({ user, canDelete, refresh }: { user: MeUser; canDelete: boole
     setBusy(true);
     setError(null);
     try {
-      await signOut();
+      await leaveWithoutKey(me, signOut); // the person's own model key goes first
       // Load the page again so nothing of the person stays in memory.
       window.location.reload();
     } catch {
@@ -370,6 +371,6 @@ function SignedIn({ user, canDelete, refresh }: { user: MeUser; canDelete: boole
 export function AccountPanel({ me }: { me: MeState }) {
   if (me.status === "offline") return <UnknownAccount refresh={me.refresh} />;
   if (me.status !== "ready") return null;
-  if (me.user) return <SignedIn key={me.user.id} user={me.user} canDelete={me.canDelete === true} refresh={me.refresh} />;
+  if (me.user) return <SignedIn key={me.user.id} me={me} user={me.user} canDelete={me.canDelete === true} refresh={me.refresh} />;
   return <GuestAccount me={me} />;
 }

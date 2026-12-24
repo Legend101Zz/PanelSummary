@@ -5,7 +5,7 @@
 // At 1440x900, 390x844 and 390x664, light and dark (a fresh browser context each), it opens and checks:
 //   1. /nope, the 404, read once the app knows who this is (its button is the person's): HTTP status 404, one h1 "This page is not here.", exactly one orange control and it is a link to /, the
 //      shell around it (rail on a desktop, tab bar on a phone), no sideways scroll, targets of 44 px, text of 14 px and more
-//      (sentences 16 px and more), the focus ring (3 px solid, offset 3 px), the starburst inside the screen, no console errors.
+//      (sentences 16 px and more), the focus ring (3 px solid, offset 3 px), the starburst inside the screen, no console errors, the Content Security Policy.
 //   2. /books/000000000000000000000000, a book that does not exist: the not-found state of the book page, in the same look.
 //   3. the crash page (error.tsx): reached WITHOUT any code path of its own in the app. The one GET of the book page (/books/{id})
 //      is answered with the real response whose "sections" is a number, so the page throws while it renders and Next shows its
@@ -123,11 +123,14 @@ async function openContext(w, h, { scheme, reduced = "no-preference" }) {
   const page = await ctx.newPage();
   const errors = [];
   page.on("console", (m) => {
-    if (m.type() === "error" && !/Failed to load resource|404/.test(m.text())) errors.push(m.text());
+    if (blocked(m.text()) || (m.type() === "error" && !/Failed to load resource|404/.test(m.text()))) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(String(e)));
   return { ctx, page, errors, hold };
 }
+
+/** Whether a console line is the browser's word that the Content Security Policy (frontend/lib/csp.ts) blocked something. */
+const blocked = (line) => /content security policy/i.test(line);
 
 const hideDev = (page) => page.addStyleTag({ content: "nextjs-portal{display:none!important}" }).catch(() => {});
 
@@ -249,6 +252,7 @@ for (const theme of ["light", "dark"]) {
       const { ctx, page, errors } = await openContext(w, h, { scheme: theme });
       const resp = await page.goto(`${WEB}/nope`, { waitUntil: "load", timeout: 60000 });
       check(resp?.status() === 404, `${tag}: HTTP status 404 (${resp?.status()})`);
+      check(/^default-src 'none'; script-src 'self' 'nonce-/.test(resp?.headers()["content-security-policy"] ?? ""), `${tag}: it has the Content Security Policy`);
       await page.waitForSelector("h1", { timeout: 20000 });
       // the page's words and its second button depend on who this is ("Go to my shelf" is a signed-in person's): read it only once the app knows.
       // Until /auth/me has answered, the rail holds the room of its foot (data-reserve="foot"; in the page at every width)
@@ -300,6 +304,7 @@ for (const theme of ["light", "dark"]) {
         check(/If it keeps happening, it’s on our side\./.test(m.text) && !/TypeError|\bat \w+ \(|sections/.test(m.text), `${tag}: the quiet line is there and no error text or stack is on the page (${m.text.slice(-120)})`);
         check(m.links.some((l) => /issues\/new/.test(l.href)), `${tag}: the report link is kept`);
         info(`${tag}: console errors while it crashed: ${errors.length}`);
+        check(!errors.some(blocked), `${tag}: the policy blocked nothing on it${errorBlock(errors.filter(blocked))}`);
       }
       await ctx.close();
     }

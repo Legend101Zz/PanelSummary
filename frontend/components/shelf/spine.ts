@@ -10,6 +10,7 @@ export type ShelfEdition = EditionSummary & {
   page_one_ready?: boolean;
   /** Whose key draws it, and its place in the line of free manga: from the running edition itself, for whoever may edit the book. */
   lane?: EditionDetail["lane"];
+  pair?: EditionDetail["pair"];
   queue?: EditionDetail["queue"];
 };
 
@@ -76,19 +77,25 @@ export function liveBook(b: LibraryBook, detail: EditionDetail | null, member: b
       // four pages draw at once, so pages 2 to 4 often finish before page 1: say page 1 is ready only when it is
       page_one_ready: detail.pages.some((p) => p.page_number === 1 && p.status === "accepted"),
       lane: detail.lane,
+      pair: detail.pair,
       queue: detail.queue,
       // it may have stopped since the shelf's answer: why, and whether it may go on
       provider_stop: detail.provider_stop,
       go_on: detail.go_on,
+      go_on_lanes: detail.go_on_lanes,
     },
   };
 }
 
-/** A free manga that waits for its turn (or was cut when making closed, and keeps its place). The site owner's own is not in this line. */
+/** A free manga that waits for its turn (or was cut when making closed, and keeps its place), and one on the person's own key that has a place in the line. The
+ * site owner's own is not in this line. */
 export function waitsInLine(book: ShelfBook): boolean {
   const e = book.latest_edition;
-  return spineState(book) === "drawing" && e?.lane === "free" && (!!e.queue || e.status === "queued");
+  return spineState(book) === "drawing" && ((e?.lane === "free" && (!!e.queue || e.status === "queued")) || (e?.lane === "own_key" && !!e.queue));
 }
+
+/** It stopped because the tab that draws it with the person's own key was closed: nothing went wrong, so the word is another one (the book page's badge). */
+export const stoppedWord = (book: ShelfBook): string => (book.latest_edition?.status === "failed" && book.latest_edition.provider_stop?.code === "OWN_KEY_AWAY" ? "Paused" : "Stopped");
 
 const READY_STAGES: ReadonlySet<string> = new Set(["queued", "understanding", "planning"]);
 
@@ -124,8 +131,8 @@ export function spineWord(book: ShelfBook): string {
       return `Drawing now · ${edition!.pages_accepted} of ${edition!.page_total}`;
     case "stopped":
       // stopped before any page was planned: no count to give
-      if (!(edition!.page_total > 0)) return "Stopped";
-      return `Stopped · ${edition!.pages_accepted} of ${edition!.page_total}`;
+      if (!(edition!.page_total > 0)) return stoppedWord(book);
+      return `${stoppedWord(book)} · ${edition!.pages_accepted} of ${edition!.page_total}`;
     case "unreadable":
       return "Couldn’t read the PDF";
     case "not-drawn":
@@ -282,20 +289,23 @@ const HANDLE_COLUMN = 20;
 const AUTHOR_HIDDEN_BELOW = 35;
 const TITLE_LINE_HEIGHT = 1.1;
 
-/** What a spine has across for the title and the author: less its border, the box's padding and, on a saved one, the maker's column. */
-const acrossFor = (book: LibraryBook, phone: boolean) => spineWidth(book, phone) - TITLE_BOX_PADDING_X - (spineState(book) === "saved" && book.owner_handle ? HANDLE_COLUMN : 0);
+/** Who made it, for the spine of a saved one: nobody else's spine names its maker. */
+const makerOf = (book: LibraryBook): string => (spineState(book) === "saved" ? (book.owner_handle ?? "") : "");
+
+/** What a spine has across for the title and the author: less its border, the box's padding and the maker's column when it stands there. */
+const acrossFor = (book: LibraryBook, phone: boolean, withMaker: boolean) => spineWidth(book, phone) - TITLE_BOX_PADDING_X - (withMaker ? HANDLE_COLUMN : 0);
 
 /**
  * The room a spine gives its title: columns from the spine's width (less the border, the box's padding and, when there is an
  * author, the 20 px author column, which hides itself when the box is under 35 px), over the title's line height; characters
  * per column from the height of the title box over the average advance of the display font. `size` is the title's type size in px
- * (the spine's own when not given).
+ * (the spine's own when not given). `withMaker`: the maker's column takes its 20 px too; on a saved spine unless said otherwise.
  */
-export function spineTitleRoom(book: LibraryBook, phone: boolean, withAuthor: boolean, size?: number): SpineTitleRoom {
+export function spineTitleRoom(book: LibraryBook, phone: boolean, withAuthor: boolean, size?: number, withMaker = !!makerOf(book)): SpineTitleRoom {
   const m = phone ? SPINE_MEASURES.phone : SPINE_MEASURES.desktop;
   // the type size the room is for: the spine's own, or a smaller one (spineTitleFit steps down to the floor)
   const font = size ?? m.font;
-  const across = acrossFor(book, phone);
+  const across = acrossFor(book, phone, withMaker);
   const authorRoom = withAuthor && across >= AUTHOR_HIDDEN_BELOW ? AUTHOR_COLUMN : 0;
   const columns = Math.max(1, Math.floor((across - authorRoom) / (font * TITLE_LINE_HEIGHT)));
   const pageBand = spineState(book) === "not-drawn" ? 0 : m.pageBand;
@@ -304,37 +314,65 @@ export function spineTitleRoom(book: LibraryBook, phone: boolean, withAuthor: bo
   return { columns, perColumn };
 }
 
-/** Places words in columns of `perColumn` characters, greedily; false when a word is longer than a column or the columns run out. */
-function fits(words: string[], room: SpineTitleRoom): boolean {
+/** How many columns of `perColumn` characters these words take, placed greedily; more than there can be when a word is longer than a column. */
+function columnsFor(words: string[], perColumn: number): number {
   let used = 0;
   let columns = 0;
   for (const word of words) {
     const length = wordLength(word);
-    if (length > room.perColumn) return false;
-    if (columns > 0 && used + 1 + length <= room.perColumn) {
+    if (length > perColumn) return Infinity;
+    if (columns > 0 && used + 1 + length <= perColumn) {
       used += 1 + length;
     } else {
       columns++;
       used = length;
     }
-    if (columns > room.columns) return false;
   }
-  return true;
+  return columns;
+}
+
+const fits = (words: string[], room: SpineTitleRoom): boolean => columnsFor(words, room.perColumn) <= room.columns;
+
+/** A word may end after this many of its letters: with fewer it says nothing. */
+const LEAST_LETTERS = 3;
+/** The words whose width TITLE_ADVANCE_EM knows. Another script, or a picture, is wider: a piece of it could run over the edge. */
+const MEASURED_WORD = /^[\p{Script=Latin}\p{M}\p{N}\p{P}]+$/u;
+
+/**
+ * The title with its last word cut: `whole` words at least, then as much of the next one as fits, and "…". The piece ends on a letter (never
+ * between a letter and its accent, nor on an apostrophe) and has LEAST_LETTERS of them. null when there is no such piece.
+ */
+function cutInAWord(words: string[], whole: number, room: SpineTitleRoom): string | null {
+  for (let before = words.length - 1; before >= Math.max(1, whole); before--) {
+    if (!MEASURED_WORD.test(words[before])) continue;
+    const letters = words[before].match(/\P{M}\p{M}*/gu) ?? [];
+    for (let n = letters.length - 1; n >= LEAST_LETTERS; n--) {
+      const piece = letters.slice(0, n).join("").replace(/\p{P}+$/u, "");
+      if ((piece.match(/[\p{L}\p{N}]/gu) ?? []).length < LEAST_LETTERS) break;
+      const shown = [...words.slice(0, before), `${piece}…`];
+      if (fits(shown, room)) return shown.join(" ");
+    }
+  }
+  return null;
 }
 
 /**
  * The title as a spine can show it: whole words in the spine's columns, so the title is returned unchanged when it fits. When it
- * does not, it keeps the words that fit and ends in "…" joined to the last of them (never a lone "…", never a word cut in two).
- * Only a first word longer than a column is cut, to one character fewer than the column, plus "…".
+ * does not, it keeps the words that fit and ends in "…" joined to the last of them (never a lone "…"). Where that would leave a column
+ * empty, because the next word is longer than a column, that word is cut instead ("The Swineh…", not "The…": cutInAWord).
+ * A first word longer than a column is cut to one character fewer than the column, plus "…".
  */
 export function fitSpineTitle(title: string, room: SpineTitleRoom): string {
   const words = title.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return "";
   if (fits(words, room)) return words.join(" ");
-  for (let keep = words.length - 1; keep >= 1; keep--) {
-    const shown = [...words.slice(0, keep - 1), `${words[keep - 1]}…`];
-    if (fits(shown, room)) return shown.join(" ");
-  }
+  const upTo = (keep: number) => [...words.slice(0, keep - 1), `${words[keep - 1]}…`];
+  let keep = words.length - 1;
+  while (keep > 0 && !fits(upTo(keep), room)) keep--;
+  if (keep > 0 && columnsFor(upTo(keep), room.perColumn) === room.columns) return upTo(keep).join(" ");
+  const cut = cutInAWord(words, keep, room);
+  if (cut) return cut;
+  if (keep > 0) return upTo(keep).join(" ");
   // a first word longer than a column: as many of its letters as leave one character for the "…"
   let kept = "";
   for (const ch of words[0]) {
@@ -350,25 +388,34 @@ export const SPINE_TITLE_FLOOR = 14;
 /**
  * The spine's title as it is set: the text and its type size in px. A thin spine steps the size down before it cuts: the title is
  * set whole at the full size when it fits; otherwise whole at the largest whole-pixel size down to SPINE_TITLE_FLOOR (14 px) at
- * which all of it fits; otherwise at 14 px, cut at a whole word and ending in "…" (fitSpineTitle). The full size is 16 px, and 14 px
+ * which all of it fits; otherwise at 14 px, cut and ending in "…" (fitSpineTitle). The full size is 16 px, and 14 px
  * on a phone, where it is already the floor. The button's name keeps the whole title whatever the lettering shows.
  */
-export function spineTitleFit(book: LibraryBook, phone: boolean, withAuthor: boolean): { text: string; size: number } {
+export function spineTitleFit(book: LibraryBook, phone: boolean, withAuthor: boolean, withMaker = !!makerOf(book)): { text: string; size: number } {
   const full = (phone ? SPINE_MEASURES.phone : SPINE_MEASURES.desktop).font;
   const words = book.title.trim().split(/\s+/).filter(Boolean);
   for (let size = full; size > SPINE_TITLE_FLOOR; size--) {
-    if (fits(words, spineTitleRoom(book, phone, withAuthor, size))) return { text: words.join(" "), size };
+    if (fits(words, spineTitleRoom(book, phone, withAuthor, size, withMaker))) return { text: words.join(" "), size };
   }
   const size = Math.min(full, SPINE_TITLE_FLOOR);
-  return { text: fitSpineTitle(book.title, spineTitleRoom(book, phone, withAuthor, size)), size };
+  return { text: fitSpineTitle(book.title, spineTitleRoom(book, phone, withAuthor, size, withMaker)), size };
 }
 
+/** What stands on a spine under its picture: the title as it is set, and the names beside it ("" when there is no room for one). */
+export type SpineLettering = { title: { text: string; size: number }; author: string; maker: string };
+
 /**
- * Whether the author stands beside the title. A saved spine has the maker's name too, and three columns are more than many a spine has room for:
- * there the author goes when the title would be cut for it (the button's name keeps both). On every other spine the style sheet decides, by the width.
+ * The title comes first: a thin volume is told from the next one by it. A name stands beside it only when it costs the title no letter (a smaller
+ * size, down to SPINE_TITLE_FLOOR, is no loss). The author goes first, then on a saved spine the maker, and only then the title is cut. The
+ * tip, the button's name and the picked-up volume have them all.
  */
-export function showsAuthor(book: LibraryBook, phone: boolean): boolean {
-  if (spineState(book) !== "saved") return true;
-  if (acrossFor(book, phone) < AUTHOR_HIDDEN_BELOW) return false;
-  return !spineTitleFit(book, phone, true).text.endsWith("…");
+export function spineLettering(book: LibraryBook, phone: boolean): SpineLettering {
+  const maker = makerOf(book);
+  const author = acrossFor(book, phone, !!maker) >= AUTHOR_HIDDEN_BELOW ? surname(book.author ?? "") : "";
+  const alone = spineTitleFit(book, phone, false, false);
+  for (const names of [{ author, maker }, { author: "", maker }]) {
+    const title = spineTitleFit(book, phone, !!names.author, !!names.maker);
+    if (title.text === alone.text) return { title, ...names };
+  }
+  return { title: alone, author: "", maker: "" };
 }

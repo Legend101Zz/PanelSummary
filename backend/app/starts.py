@@ -6,8 +6,9 @@ A start claims three things, all of them or none:
    (an index), so of many presses at once one goes on; the others wait to hear what became of it and answer with its run.
    What the caller wants done to the edition (``before``) comes next.
 2. the person: for a new free run, one of the starts of the day; for one that is gone on with, one of the times a day
-   that this may be done.
-3. the money: a free run's dearest cost is set aside in the day (``free_pages.hold``).
+   that this may be done; for a run on a key of the person's own, new or not, one of its starts of the day.
+3. the money: a free run's dearest cost is set aside in the day (``free_pages.hold``). A run on an own key costs the site
+   nothing: it asks for no page and no money.
 
 The job comes last, because the runner draws as soon as there is one. It is made under the id that the edition has named
 since step 1. When a step fails, the steps before it are undone, last first. Only the start that made the claim undoes
@@ -49,12 +50,14 @@ from app.documents import (
 from app.free_pages import (
     Refusal,
     give_again_back,
+    give_own_key_start_back,
     give_start_back,
     hold,
     pages_left,
     refusal,
     settle,
     take_again,
+    take_own_key_start,
     take_start,
     utc_day,
 )
@@ -174,8 +177,8 @@ async def _check_person(book: LibraryBook, user: User, lane: str) -> None:
 class _Start:
     """One press, from its claim on the edition to its job."""
 
-    def __init__(self, edition: Edition, book: LibraryBook, user: User, lane: str):
-        self.edition, self.book, self.user, self.lane = edition, book, user, lane
+    def __init__(self, edition: Edition, book: LibraryBook, user: User, lane: str, pair: Optional[str]):
+        self.edition, self.book, self.user, self.lane, self.pair = edition, book, user, lane, pair
         self.job_id = ObjectId()
         self.now = utcnow()
         self.was: Optional[dict[str, Any]] = None  # the fields of an old edition before the claim; None for a new one
@@ -183,6 +186,7 @@ class _Start:
         self.alone = False  # no earlier start of the edition can make a job any more
         self.used_a_start = False
         self.went_on = False
+        self.used_an_own_key_start = False
 
     @property
     def _was_at_work(self) -> bool:
@@ -197,14 +201,15 @@ class _Start:
         """Raises ``DuplicateKeyError`` when the book has an open edition."""
         edition = self.edition
         edition.id, edition.job_id = ObjectId(), str(self.job_id)
-        edition.lane, edition.started_by, edition.updated_at = self.lane, str(self.user.id), self.now
+        edition.lane, edition.pair, edition.started_by, edition.updated_at = self.lane, self.pair, str(self.user.id), self.now
         await edition.insert()
 
     async def claim_again(self) -> bool:
         """False when the edition is no longer as it was read. Raises ``DuplicateKeyError`` when another edition of the
         book is open."""
         seen = self.edition
-        taken = {"status": "queued", "job_id": str(self.job_id), "lane": self.lane, "error": None, "provider_stop": None, "updated_at": self.now}
+        now = {"status": "queued", "job_id": str(self.job_id), "updated_at": self.now}
+        taken = {**now, "lane": self.lane, "pair": self.pair, "error": None, "provider_stop": None}
         as_seen = {"_id": seen.id, "status": seen.status, "job_id": seen.job_id}
         if seen.status in ACTIVE_EDITION_STATUSES:
             as_seen["updated_at"] = seen.updated_at  # taken for abandoned: not if its start has moved meanwhile
@@ -229,6 +234,8 @@ class _Start:
             if self.lane == "free":
                 await self._claim_person()
                 await self._claim_money(await cost())
+            elif self.lane == "own_key":
+                await self._claim_own_key()
             await self._still_ours()
             await self._make_job(message)
             return await self._confirm()
@@ -252,7 +259,8 @@ class _Start:
         raise _TakenOver()
 
     async def _claim_person(self) -> None:
-        if self.was is not None:
+        # The first free run of a manga that began on an own key is a start of the day like any other.
+        if self.was is not None and not await only_on_an_own_key(self.edition):
             # An approval is a part of the run that made the plan: an edition waits for one only until its plan has it.
             if self.was["status"] != "awaiting_plan_review":
                 await take_again(self.user, self.now)
@@ -268,6 +276,14 @@ class _Start:
                 raise refusal("ONE_RUN", self.now) from None
             raise
         self.used_a_start = True
+
+    async def _claim_own_key(self) -> None:
+        # A free start of this edition that died may have left its money set aside. This run needs none of it, and its end
+        # closes nothing (``settle_run``).
+        await settle(str(self.edition.id))
+        if self.was is None or self.was["status"] != "awaiting_plan_review":  # an approval: see ``_claim_person``
+            await take_own_key_start(self.user, self.now)
+            self.used_an_own_key_start = True
 
     async def _claim_money(self, usd: float) -> None:
         if not await hold(str(self.edition.id), usd, self.now):
@@ -334,6 +350,8 @@ class _Start:
             await give_start_back(self.user, utc_day(self.now))
         if self.went_on:  # whoever took it over was counted too
             await give_again_back(self.user, utc_day(self.now))
+        if self.used_an_own_key_start:  # the same
+            await give_own_key_start_back(self.user, utc_day(self.now))
         if self._was_at_work and self.alone:
             # The job id that it had is taken, so nothing is at work any more: it ends, as with a Stop.
             numbers = {} if taken_over else await put_back_drawing_pages(str(self.edition.id))
@@ -351,9 +369,12 @@ class _Start:
             await editions.delete_one(self._ours)
 
 
-async def start_new(book: LibraryBook, user: User, lane: str, edition: Edition, *, words: int, sections: int) -> Started:
-    """Start a new edition (``edition`` is not stored yet) of a text of this many words and sections. When the book has
-    an open edition, the answer is that one. Raises ``free_pages.Refusal``, ``Stopped`` or ``RowGone`` (the book was deleted)."""
+async def start_new(
+    book: LibraryBook, user: User, lane: str, edition: Edition, *, words: int, sections: int, pair: Optional[str] = None
+) -> Started:
+    """Start a new edition (``edition`` is not stored yet) of a text of this many words and sections. ``pair`` is the
+    model of a run on a key of the person's own (app/pairs.py). When the book has an open edition, the answer is that one,
+    whatever its lane. Raises ``free_pages.Refusal``, ``Stopped`` or ``RowGone`` (the book was deleted)."""
 
     async def cost() -> float:
         return cost_of_all(words, sections, pages_left(user))
@@ -364,12 +385,25 @@ async def start_new(book: LibraryBook, user: User, lane: str, edition: Edition, 
         if other is not None:
             return other
         await _check_person(book, user, lane)
-        start = _Start(edition, book, user, lane)
+        start = _Start(edition, book, user, lane, pair)
         try:
             await start.claim_new()
         except DuplicateKeyError:
             continue  # another press was first
         return await start.carry_out("Waiting for the generator", cost)
+
+
+async def only_on_an_own_key(edition: Edition) -> bool:
+    """Whether it began on a key of the person's own and has had no run on the site's since."""
+    ours = {"kind": "generate", "edition_id": str(edition.id), "lane": {"$ne": "own_key"}}
+    return bool(edition.policy.get("pair")) and not await GenerationJob.get_motor_collection().count_documents(ours, limit=1)
+
+
+def _read_again(before: Edition, now: Edition) -> Edition:
+    """The edition as it is now, for a press that goes on asking. Its lane was chosen by the one that was read."""
+    if now.lane != before.lane:
+        raise Stopped()
+    return now
 
 
 async def start_again(
@@ -379,10 +413,12 @@ async def start_again(
     lane: str,
     message: str,
     *,
+    pair: Optional[str] = None,
     before: Optional[Callable[[], Awaitable]] = None,
     put_back: Optional[Callable[[], Awaitable]] = None,
 ) -> Started:
-    """Go on with an edition: resume, approve, redraw. Its accepted artifacts and pages are used again.
+    """Go on with an edition: resume, approve, redraw. Its accepted artifacts and pages are used again. It may go on in
+    another lane than it was in: a free one with a key of the person's own (``pair``) keeps what it used before.
 
     ``before()`` runs once the edition is claimed and before the job exists. ``put_back()`` undoes it when no run comes of
     the start, also when ``before()`` broke off: it may not count on what ``before()`` wrote. When the edition, or another
@@ -393,10 +429,10 @@ async def start_again(
             now = await _as_it_is(edition)
             if now.edition.job_id == edition.job_id or now.edition.status in OPEN_EDITION_STATUSES:
                 return now
-            edition = now.edition  # the start that it was read in was refused and undone: this press asks for itself
+            edition = _read_again(edition, now.edition)  # the start that it was read in was refused and undone: this press asks for itself
             continue
         await _check_person(book, user, lane)
-        start = _Start(edition, book, user, lane)
+        start = _Start(edition, book, user, lane, pair)
         try:
             claimed = await start.claim_again()
         except DuplicateKeyError:  # another edition of the book is open
@@ -411,7 +447,7 @@ async def start_again(
             if now.edition.status in OPEN_EDITION_STATUSES:
                 return now
             raise Stopped() if await _is_there(book.id) else RowGone()
-        edition = now.edition  # the press that was first was refused and put it back: this one asks for itself
+        edition = _read_again(edition, now.edition)  # the press that was first was refused and put it back: this one asks for itself
 
 
 # --- the way back: Stop ---

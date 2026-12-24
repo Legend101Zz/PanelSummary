@@ -9,7 +9,7 @@ import { MeProvider, type MeState } from "@/lib/me";
 import { BookHero } from "./BookHero";
 import { ContinueNext } from "./Parts";
 import { EstimateCard } from "./EstimateCard";
-import { BeforeGenerate, FreeReason, InLine, OutOfInk, WhoPays, type FreeView } from "./FreePages";
+import { BeforeGenerate, FreeReason, InLine, OutOfInk, WhoPays, wordsOf, type FreeView } from "./FreePages";
 import type { FreeBlock } from "./freeLogic";
 import { PagesGrid } from "./PagesGrid";
 import { PlanReview } from "./PlanReview";
@@ -154,12 +154,15 @@ describe("before Generate, a member", () => {
     expect(before()).not.toContain("Change in Settings");
     const on = draw(createElement(WhoPays, { state: free(), ownKey: true }));
     expect(said(on)).toBe("Draw with Free pages, 6 of 10 left Change in Settings");
-    expect(on).toContain('href="/settings"');
+    expect(on).toContain('href="/settings#model"');
     // the number is not known (no answer): no number is made up
     expect(said(draw(createElement(WhoPays, { state: null })))).toBe("Draw with Free pages");
   });
-  it("own keys are off in this step", () => {
-    expect(FEATURES.ownKey).toBe(false);
+  it("no own key is offered where nobody says that the person may use one", () => {
+    expect(FEATURES.ownKey).toBe(true);
+    expect(said(before({ free: { ...view(), door: "open" } }))).not.toMatch(/own key/);
+    expect(said(draw(createElement(WhoPays, { state: free() })))).not.toContain("Change in Settings");
+    expect(wordsOf(block("FREE_PAGES_OUT"), view()).more).toEqual([]);
   });
 });
 
@@ -516,6 +519,20 @@ describe("going on with a free manga", () => {
   it("Retry says how far the pages go when fewer are left than are missing", () => {
     const t = said(panel("partial", edition("completed_with_failures", [A, F, F, F]), { free: view({ state: free({ left: 2 }) }) }));
     expect(t).toContain("You have 2 free pages left, so it can draw 2 of the 3.");
+  });
+  it("no page could be drawn: Retry says what it uses, and nothing about pages that stay", () => {
+    const t = said(panel("partial", edition("completed_with_failures", [F, F]), { free: view() }));
+    expect(t).toContain("Retry failed pages tries the missing pages again. Each page it draws uses one of your free pages.");
+    expect(t).not.toMatch(/The story still reads|pages that are drawn stay/);
+  });
+  it("the hint of the Pages asks to pick one only when one is drawn, for the site owner and for a member", () => {
+    const grid = (state: "partial" | "stopped", statuses: PageStatus[], over: object) => said(draw(createElement(PagesGrid, { bookId: BOOK.id, edition: edition("failed", statuses), state, sectionTitles: {}, canRedraw: false, redrawing: null, onRedraw: () => {}, ...over })));
+    for (const state of ["partial", "stopped"] as const)
+      for (const over of [{}, { free: view() }]) {
+        expect(grid(state, [F, P], over)).toContain("0 of 2 drawn.");
+        expect(grid(state, [F, P], over)).not.toContain("Pick one");
+        expect(grid(state, [A, P], over)).toContain("1 of 2 drawn. Pick one to start reading there.");
+      }
   });
   it("a refused Draw this page again is answered on a finished book too, and read out", () => {
     const e = edition("complete", [A, A]);

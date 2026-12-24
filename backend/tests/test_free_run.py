@@ -1444,7 +1444,7 @@ def test_a_page_that_comes_just_before_a_write_is_not_written_over(tmp_path, mon
 
             monkeypatch.setattr(generate, name, write)
 
-        meets("_store_free_page")
+        meets("_store_page_once")
         meets("_save_page")
         worker.fails = {(PAGE, 2): 1} if status == "failed" else {}
         edition_id = await _press(api, book_id)
@@ -1463,17 +1463,17 @@ def test_a_page_that_comes_just_before_a_write_is_not_written_over(tmp_path, mon
 def test_storing_a_free_page(tmp_path, monkeypatch):
     async def scenario(api, worker, book_id, user):
         from app.documents import EditionPage
-        from app.jobs.generate import _store_free_page
+        from app.jobs.generate import _store_page_once
         from app.jobs.runner import BookGone
 
         page = EditionPage(edition_id="1" * 24, page_number=1, section_id="s1", status="drawing")
         await page.insert()
         page.status = "accepted"
-        assert await _store_free_page(page) is True
-        assert await _store_free_page(page) is False  # it is there already
+        assert await _store_page_once(page) is True
+        assert await _store_page_once(page) is False  # it is there already
         await EditionPage.get_motor_collection().delete_one({"_id": page.id})
         with pytest.raises(BookGone):  # deleted with its book: it is not made again
-            await _store_free_page(page)
+            await _store_page_once(page)
         assert await EditionPage.find_all().count() == 0
 
     _run(tmp_path, monkeypatch, scenario)
@@ -2004,22 +2004,23 @@ def test_a_worker_that_does_not_know_us_costs_nothing(tmp_path, monkeypatch, goa
 
 @pytest.mark.parametrize("stopped", [False, True], ids=["it waits", "it was stopped"])
 def test_a_run_with_a_key_of_its_persons_own_never_calls_with_ours(tmp_path, monkeypatch, stopped):
-    """Nobody can start one yet. Until that lane is built, its job ends before anything is sent."""
+    """While own keys are closed, the job of such a run ends before anything is sent."""
 
     async def scenario(api, worker, book_id, user):
         from app.documents import Edition, GenerationJob
 
         edition_id = await _press(api, book_id)
         await GenerationJob.get_motor_collection().update_many({"kind": "generate"}, {"$set": {"lane": "own_key", "cancel_requested": stopped}})
-        await Edition.get_motor_collection().update_many({}, {"$set": {"lane": "own_key"}})
+        await Edition.get_motor_collection().update_many({}, {"$set": {"lane": "own_key", "pair": "minimax-flash"}})
         await _work()
         edition, job = await _edition(edition_id), await _job(edition_id)
         assert (worker.asked, await _spent(), await _used(user)) == ([], 0, 0)
         if stopped:
             assert (edition.status, job.status) == ("cancelled", "cancelled")
         else:
-            assert (edition.status, edition.error) == ("failed", "This is not open yet.")
-            assert (job.status, job.error) == ("failed", "This is not open yet.")
+            closed = "PanelSummary stopped drawing with your own key. Try again later."
+            assert (edition.status, edition.error) == ("failed", closed)
+            assert (job.status, job.error) == ("failed", closed)
         assert await claim_next() is None
 
     _run(tmp_path, monkeypatch, scenario)

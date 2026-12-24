@@ -87,6 +87,12 @@ describe("VisitorBook", () => {
     expect(html).not.toContain("made by you");
   });
 
+  it("the maker, who sees this page while making is closed, reads that it was made by them", () => {
+    const html = unescape(render(edition("complete", [A, A]), {}, { ...BOOK, mine: true, can_edit: true })).replace(/<[^>]*>/g, "");
+    expect(html).toContain("Book by Oscar Wilde · made by you");
+    expect(html).not.toContain("made by @");
+  });
+
   it("has the title, the pages and the contents, and the read button once a page can be read", () => {
     const html = unescape(render(edition("complete", [A, A, A, A])));
     expect(html).toContain("The Happy Prince and Other Tales</h1>");

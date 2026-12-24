@@ -5,7 +5,7 @@ import type { BookDetail, BookParts, EditionDetail } from "@/lib/api";
 import { isActive } from "@/lib/api";
 import { failedReason, readButton, stageLine, stoppedLine } from "@/lib/words";
 import { BookIcon, Button, Notice, StopIcon } from "@/components/ui";
-import { BookHero, type HeroState } from "./BookHero";
+import { BookHero, heroMadeBy, type HeroState } from "./BookHero";
 import { Contents } from "./ContentsAbout";
 import { InLine, useTakesFocus } from "./FreePages";
 import { PagesGrid } from "./PagesGrid";
@@ -84,7 +84,7 @@ export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, 
     <main id="main" className={styles.main} data-state={state} data-page="visitor">
       {/* always there for who may stop the run: a live region must be in the page before it speaks */}
       {mayStop ? <StatusRegions run={stoppable && stopping ? "Stopping" : (stopAnswer ?? "")} note={null} /> : null}
-      <BookHero book={book} edition={edition} state={state} coverSvg={coverSvg} madeBy={{ handle: book.owner_handle }}>
+      <BookHero book={book} edition={edition} state={state} coverSvg={coverSvg} madeBy={heroMadeBy(book)}>
         {state === "queued" && edition?.queue ? (
           <div className={styles.panel}>
             <InLine queue={edition.queue} stopping={stopping} mine={book.mine} />

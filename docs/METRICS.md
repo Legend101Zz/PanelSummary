@@ -18,8 +18,11 @@ with the release before it. It shows what got better, what got worse and what wa
   Two runs of the same code on the same book can differ by up to about 0.15 in the mean (for example 3.44 and 3.48, or
   3.35 and 3.49). A difference of that size in one run can be noise; more runs per book make a result more certain.
 - **Time.** From the edition record: from the start of the edition to its first accepted page, and to its end.
-- **Cost.** Pi catalog estimates at MiniMax-M3 rates (MiniMax publishes no price for the Flash model). This is not a
-  bill. **Tokens** are input, output and cache-read tokens of all calls, per accepted page.
+- **Cost.** Pi catalog estimates at MiniMax-M3 rates. This is not a bill. MiniMax published no price for the Flash model when
+  these runs were made. Its price list of 24 December 2026 has one: $0.15 for a million input tokens, $0.60 output, $0.015 cache read.
+  That is half of the M3 rates or less, so read every cost in this file as twice what the Flash model costs, or a little more. The site
+  still counts its own key at M3 rates, so its daily limit stops early and not late. A manga on a person's own key is counted at the
+  Flash prices (since step 3 of v0.4): two saved runs that cost $0.46 and $0.59 at M3 rates come to $0.20 and $0.26. **Tokens** are input, output and cache-read tokens of all calls, per accepted page.
 - **Recompute** every judged number in this file from the fixtures in the repository:
 
   ```sh
@@ -107,6 +110,57 @@ the complete v0.1 run of the same book (60 pages) it is 0.48 → 0.35.
     +13%. The MiniMax token plan stopped 7 runs during the build.
 - **Not measured** (the token plan stopped the runs): *Self-Reliance*, the private Cheese PDF, and the second runs of
   *Indian Why Stories* and *On a Piece of Chalk* (#126).
+
+## v0.4, step by step (not released yet)
+
+v0.4 is built in steps. Step 2 (sign-in, one library for each person) is live. Step 3 (free pages for members, the feed, drawing with a
+model key of one's own) is this chapter. **No judged run was made in step 3**, so it says nothing about the quality of the pages: the goals and
+the prompts are the ones of before. The numbers below are about the app.
+
+| | Step 2 (2026-12-22) | Step 3 (2026-12-24) | Source |
+|---|---|---|---|
+| Backend tests | 649 | 2,272 | Step 2: CI on `695b25d` (647 passed, 2 skipped). Step 3: counted with `pytest --collect-only`. CI runs them on the pull request. |
+| Frontend tests | 1,619 in 83 files | 3,287 in 152 files | Step 2: the same CI run. Step 3: counted with `vitest list`. |
+| Agent worker, agent runtime | not counted | 331 and 143 | `vitest list` |
+| Checks in a real browser | not counted as one number | 11,054 in 30 groups after the first part (3a). Since then the largest groups alone: `press` 4,046, `settings` 2,356 (with the check of the key), `shelf` 1,466, `account` 1,209, `answers` 954, `csp` 653. Seven of them failed the first time: one page of `press` came too slowly and passed again; four of `settings` and two of `answers` were scripts that were behind the site, and are repaired | `scripts/look/`, each group's own last line |
+| A key that must not leak | — | the own-key proof: 10 min 34 s on a Mac, 7 min 2 s on GitHub (its limit is 15) | `scripts/own-key-proof/`, CI job `own-key proof` |
+
+**What the browser loads for a page** (JavaScript for the first load, gzipped, from `next build`; both built on the same Mac on 24 December 2026
+with the same packages):
+
+| Page | Step 2 | Step 3 | Change |
+|---|---|---|---|
+| The shelf (`/` in step 2, `/shelf` in step 3) | 161 kB | 184 kB | +23 |
+| A book | 176 kB | 210 kB | +34 |
+| The reader | 155 kB | 192 kB | +37 |
+| Settings | 146 kB | 173 kB | +27 |
+| Add a book | 149 kB | 162 kB | +13 |
+| Welcome | 152 kB | 165 kB | +13 |
+| The PDF viewer | 145 kB | 158 kB | +13 |
+| The feed | — | 165 kB | new |
+| Privacy | — | 107 kB | new since the step 2 build |
+
+**The time between screens** (Chrome on a Mac, production build, 200 ms added to every answer, the middle of several tries). The comparison is with the
+step 3 build before the pages got their policy for scripts, not with step 2:
+
+| Move | Before the policy | With it |
+|---|---|---|
+| First paint of the shelf | 752 ms | 754 ms |
+| The shelf is drawn | 2,150 ms | 2,166 ms |
+| Shelf to Settings, and back | 322 ms, 222 ms | 323 ms, 222 ms |
+| First manga of the feed | 1,726 ms | 1,730 ms |
+| Feed to Settings, and back | 319 ms, 232 ms | 327 ms, 233 ms |
+| Feed to shelf, shelf to feed | 830 ms, 220 ms | 828 ms, 223 ms |
+| The server makes one page | 5 to 6 ms | 13 to 22 ms |
+
+- **Better.** Members can make manga at all: 10 free pages each, with a daily limit for everybody together. A person can go on with a key of their own.
+  A program searches everything that our servers receive, log and store for that key and finds none, also when the provider sends it back in 19 ways. It finds
+  each of 6 faults that were put in on purpose.
+- **The same.** Moving between screens did not get slower with the policy (8 ms at most). A manga on an own key has the same pages as one on the site's key from the
+  same saved run (22 of 22).
+- **Worse.** Every page loads more JavaScript, the reader 24% more. The server makes each page anew for each request, which takes it two to four times as long.
+- **Not measured.** The quality of a free manga of 10 pages with the real model, and any call from a browser to the real MiniMax: both are steps of
+  [`docs/v0.4/STEP3-GO-LIVE.md`](v0.4/STEP3-GO-LIVE.md). Step 2's times between screens. Phones other than in a simulated size. Safari with an own key.
 
 ## Details by book
 

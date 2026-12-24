@@ -83,9 +83,9 @@ describe("test hooks", () => {
     expect(filesWith("Generate manga")).toEqual(["app/(app)/books/[id]/page.tsx"]);
   });
 
-  it("\"Retry failed pages\" is button text in the run panel (and, today, the reader)", () => {
+  it("\"Retry failed pages\" is button text in the buttons that go on (and, today, the reader)", () => {
     // The task asked for exactly one file. On the current tree the reader (components/reader/Reader.tsx) also has
     // a button with these words, so the set is pinned to what exists: a new copy still fails this test.
-    expect(filesWith("Retry failed pages")).toEqual(["components/book/RunPanel.tsx", "components/reader/Reader.tsx"]);
+    expect(filesWith("Retry failed pages")).toEqual(["components/book/OwnKeyRun.tsx", "components/reader/Reader.tsx"]);
   });
 });

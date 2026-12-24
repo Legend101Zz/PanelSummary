@@ -91,6 +91,10 @@ Board: Comp-Parts (Theme setting).
 - Props: `name`, `legend`, `options` (`value`, `label`, `disabledReason`), `value`, `onChange`.
 - Real radio inputs: arrow keys work. The chosen option is filled with ink and has a check. An option with `disabledReason` cannot be chosen and shows the reason as a second line.
 
+### ChoiceCard
+- Props: `name`, `value`, `checked`, `onChange`, `icon`, `title`, `children` (what the choice means).
+- One of two or three big choices ("Free pages" / "My own key"). A real radio input in a label: put the cards of one choice in one `fieldset` with a legend. The chosen one has a dot, a sky tint and a 5 px ink shadow.
+
 ### NumberField
 - Props: `label`, `hint`, `invalid`, `suffix`, and input attributes.
 - 3 px ink line, no hover look. Invalid: a 4 px edge and a written hint with an X mark. Disabled: a dashed edge.

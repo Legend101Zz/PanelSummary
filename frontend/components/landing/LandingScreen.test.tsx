@@ -175,7 +175,7 @@ describe("/welcome: the facts are true for everyone who may make manga", () => {
       const html = page(me);
       expect(html).toContain("You see the estimated pages and time before you start.");
       expect(html).not.toContain("estimated cost");
-      expect(html).toContain("Nothing goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.");
+      expect(html).toContain("Nothing of your PDF goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.");
     }
   });
 });

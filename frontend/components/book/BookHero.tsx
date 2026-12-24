@@ -32,7 +32,7 @@ function heroBadge(state: HeroState, edition: EditionDetail | null) {
   if (state === "loading") return <Skeleton shape="line" width={130} height={30} />;
   if (state === "reading") return <Badge icon={<ClockIcon />}>Reading the PDF</Badge>;
   const missing = edition ? edition.pages.filter((p) => p.status !== "accepted").length : 0;
-  const { text, tone } = stateBadge(state, { missing });
+  const { text, tone } = stateBadge(state, { missing, paused: edition?.provider_stop?.code === "OWN_KEY_AWAY" });
   switch (tone) {
     case "plain":
       return (

@@ -29,6 +29,8 @@
 .sectionPages { font-size: 14px; font-weight: 500; color: var(--app-ink2); }
 
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+/* The button names the section: a long title takes a second line on a phone. */
+.card .go { white-space: normal; line-height: 1.25; padding-block: 8px; }
 
 @media (max-width: 820px) {
   .title { font-size: 20px; }

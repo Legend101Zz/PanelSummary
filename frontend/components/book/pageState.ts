@@ -18,8 +18,8 @@ export interface PageStateOpts {
 
 type EditionForState = Pick<EditionDetail, "status" | "pages" | "page_total" | "provider_stop"> & Partial<Pick<EditionDetail, "lane" | "queue">>;
 
-/** A free manga that waits for its turn, or was cut when making closed and keeps its place. The site owner's own waits as it always did ("Waiting to start"). */
-export const inLine = (e: Pick<EditionDetail, "status"> & Partial<Pick<EditionDetail, "lane" | "queue">>): boolean => e.lane === "free" && !!e.queue && isActive(e.status);
+/** A free manga that waits for its turn, or was cut when making closed and keeps its place; and one on the person's own key that waits. The site owner's own waits as it always did ("Waiting to start"). */
+export const inLine = (e: Pick<EditionDetail, "status"> & Partial<Pick<EditionDetail, "lane" | "queue">>): boolean => (e.lane === "free" || e.lane === "own_key") && !!e.queue && isActive(e.status);
 /** The edition of a run that waits, for the page to draw: a page that was at work when the run was cut waits like the others. */
 export const asWaiting = <T extends Pick<EditionDetail, "pages">>(e: T): T => ({ ...e, pages: e.pages.map((p) => (p.status === "drawing" ? { ...p, status: "pending" as const } : p)) });
 
@@ -110,9 +110,9 @@ export type BadgeTone = "plain" | "sky" | "sun" | "warn" | "ink";
  * dashed and clear = plain, sky-soft = sky, sun tint = sun (the Stopped badge), warning = warn, ink fill = ink.
  * `missing` is the number of pages not drawn; "partial" says it ("Finished, 2 missing") when it is known, "Finished" when it
  * is 0 (a run that ended with failures but drew every page: the run note says "Every page is drawn."), and "Finished, some
- * missing" only when it is not known.
+ * missing" only when it is not known. `paused`: the person's own tab was closed, and nothing went wrong.
  */
-export function stateBadge(state: BookPageState, opts?: { missing?: number }): { text: string; tone: BadgeTone } {
+export function stateBadge(state: BookPageState, opts?: { missing?: number; paused?: boolean }): { text: string; tone: BadgeTone } {
   switch (state) {
     case "before": // 2a: dashed badge "Not drawn yet"
     case "choose": // 2b: the same dashed badge
@@ -126,7 +126,7 @@ export function stateBadge(state: BookPageState, opts?: { missing?: number }): {
     case "ready1": // 2d: the badge is still sky-soft "Drawing now"; "PAGE 1 IS READY!" is a starburst, not a badge
       return { text: "Drawing now", tone: "sky" };
     case "stopped": // 2e: badge "Stopped", background var(--tint-sun)
-      return { text: "Stopped", tone: "sun" };
+      return { text: opts?.paused ? "Paused" : "Stopped", tone: "sun" };
     case "partial": // 2f: ink badge "Finished, 2 missing"; every page drawn (key points left out) = "Finished"
       if (opts?.missing === 0) return { text: "Finished", tone: "ink" };
       return { text: opts?.missing ? `Finished, ${opts.missing} missing` : "Finished, some missing", tone: "ink" };

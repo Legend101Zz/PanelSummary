@@ -155,6 +155,7 @@ async function open(size, server, { path = "/feed", theme = "light", reduced = f
     new PerformanceObserver((l) => l.getEntries().forEach((e) => window.__shift.push({ value: e.value, hadRecentInput: e.hadRecentInput, at: Math.round(e.startTime), what: e.sources.map((s) => s.node?.className ?? s.node?.nodeName).join(" ") }))).observe({ type: "layout-shift", buffered: true });
   }, theme);
   await page.goto(WEB + path);
+  await page.addStyleTag({ content: "nextjs-portal{display:none!important}" }); // the development server's own button lies on the tab Feed of a phone
   return { page, ctx, asked, errors, end: async (tag) => (check(errors.length === 0, `${tag}: no errors on the page${errors.length ? ` (${errors[0]})` : ""}`), ctx.close()) };
 }
 

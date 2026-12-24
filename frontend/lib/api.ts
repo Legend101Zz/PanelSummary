@@ -5,6 +5,7 @@
  */
 
 import { dropSave } from "@/lib/pendingSave";
+import { setDrawWith } from "@/lib/prefs";
 import { forgetView } from "@/lib/view";
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
@@ -40,6 +41,7 @@ export interface EditionSummary {
   provider_stop?: { code: string } | null;
   /** May a stopped free manga go on now. null: nothing to say (the site owner, someone else's book, a manga that has nothing left to draw). */
   go_on?: GoOn | null;
+  go_on_lanes?: Lane[] | null;
 }
 
 export interface Book {
@@ -147,11 +149,33 @@ export interface Coverage {
 /** Whose pages a run draws: the site owner's, a member's free pages, or a person's own key. */
 export type Lane = "owner" | "free" | "own_key";
 
+/** What a paid request says about who pays: the lane, and for a key of the person's own the model (lib/ownKey/pairs.ts). Never a key. */
+export interface WhoPays {
+  lane: Lane;
+  pair?: string;
+}
+
+/** The run that is drawn, or waits to be, on this person's own key. */
+export interface OwnKeyRun {
+  edition_id: string;
+  book_id: string;
+}
+
+/** Why a run on the person's own key stopped. */
+export type OwnKeyStop =
+  | "OWN_KEY_AWAY"
+  | "OWN_KEY_WRONG"
+  | "OWN_KEY_NO_CREDIT"
+  | "OWN_KEY_LIMIT"
+  | "OWN_KEY_UNAVAILABLE"
+  | "OWN_KEY_CLOSED"
+  | "OWN_KEY_BAD_ANSWER";
+
 /** Why a run stopped in the middle. PROVIDER_*: MiniMax refused the work (the site owner's view only). FREE_*: a member's free run. */
-export type StopCode = "PROVIDER_LIMIT" | "PROVIDER_UNAVAILABLE" | "PROVIDER_AUTH" | "FREE_PAGES_OUT" | "FREE_DAY_CAP" | "FREE_NOT_WORKING";
+export type StopCode = "PROVIDER_LIMIT" | "PROVIDER_UNAVAILABLE" | "PROVIDER_AUTH" | "FREE_PAGES_OUT" | "FREE_DAY_CAP" | "FREE_NOT_WORKING" | OwnKeyStop;
 
 /** Why the server does not start a free manga, or does not let one go on (a 409 with this code, and the estimate's forecast of it). */
-export type FreeCode = "FREE_PAGES_OUT" | "FREE_RUN_TODAY" | "FREE_AGAIN_TODAY" | "FREE_DAY_BUDGET" | "ONE_RUN";
+export type FreeCode = "FREE_PAGES_OUT" | "FREE_RUN_TODAY" | "FREE_AGAIN_TODAY" | "FREE_DAY_BUDGET" | "ONE_RUN" | "OWN_KEY_TODAY" | "OWN_KEY_NOT_OPEN" | "OWN_KEY_NEEDED";
 
 /** A member's free pages (GET /auth/me). Null for a guest and for the site owner. Given also while making is closed: look at `making`. */
 export interface FreeState {
@@ -191,6 +215,8 @@ export interface ProviderStop {
   http_status?: number | null;
   /** The provider's own message. No key, no headers. */
   message?: string | null;
+  /** "own_key": the words are about the person's own key. */
+  lane?: Lane | null;
   stage?: "understanding" | "plan" | "drawing" | string;
   /** The page that met the refusal, when it happened while drawing. */
   page?: number | null;
@@ -223,6 +249,10 @@ export interface Edition {
   error: string | null;
   /** Whose pages the newest run of this edition draws. Null for a reader; absent from an older server. */
   lane?: Lane | null;
+  /** The model of a manga on the person's own key, the requests made with that key, and what they cost at least. Null and 0 for a reader. */
+  pair?: string | null;
+  own_key_calls?: number;
+  own_key_cost_usd?: number;
   /** Where a failed run stopped, for those who may edit the book: null when it did not fail. Absent from an older server. */
   failed_stage?: "understanding" | "plan" | "drawing" | null;
   /** Present (not null) when the run stopped in the middle: MiniMax refused the work, or a free run may not go on. */
@@ -242,6 +272,8 @@ export interface Edition {
   active_seconds?: number | null;
   /** Cost range to draw the planned pages. Set only while status is awaiting_plan_review. */
   draw_estimate_usd?: Range | null;
+  /** The same on a key of the person's own, at the price of its model. Absent from an older server. */
+  own_draw_estimate_usd?: Range | null;
   /** True in the view a reader gets: no policy, no spend, no stop reason, no error, no timings. */
   reduced?: boolean;
 }
@@ -279,6 +311,8 @@ export interface EditionDetail extends Edition {
   queue?: RunQueue | null;
   /** Null for a run at work, for the site owner and for a reader; absent from an older server. */
   go_on?: GoOn | null;
+  /** The lanes in which the person may go on with it, first the one that `go_on` speaks of. The buttons follow this and never `lane`. Null while it is at work. */
+  go_on_lanes?: Lane[] | null;
   pages: EditionPageSummary[];
   book?: EditionBook;
   has_plan: boolean;
@@ -491,6 +525,10 @@ export interface Me {
   making?: "owner" | "open";
   /** The free pages of a member; null for a guest and for the site owner. */
   free?: FreeState | null;
+  /** Whether the person can start a manga on a model key of their own. An older server does not say. */
+  own_key?: boolean;
+  /** Set also while `own_key` is false because making is closed: a run at work goes on. */
+  own_key_run?: OwnKeyRun | null;
   /** Whether the person may delete their own account here: not the owner account. */
   can_delete: boolean;
 }
@@ -505,11 +543,13 @@ export const deleteAccount = async (handle: string): Promise<void> => {
   // longer than other writes: there can be many books to go through
   await post<{ ok: boolean }>("/auth/delete", { handle }, 120_000);
   forgetView();
+  setDrawWith("ours");
 };
 export const signOut = async (): Promise<void> => {
   dropSave();
   await post<{ ok: boolean }>("/auth/signout");
   forgetView();
+  setDrawWith("ours");
 };
 /** Where the browser goes to sign in with Google; `next` is the page to come back to (a path on this site). */
 export const signInUrl = (next: string) => `${API_URL}/auth/google/start?next=${encodeURIComponent(next)}`;
@@ -646,17 +686,29 @@ export interface Preflight {
   blocking_reasons: string[];
   /** Whether a NEW free manga may start (it says nothing about one that has begun: EditionDetail.go_on); null for who has no free pages (the site owner). Absent from an older server. */
   free?: FreeStart | null;
+  /** What the same text costs on the person's own key; null for who cannot draw this book with one. */
+  own_key?: OwnKeyStart | null;
+}
+export interface OwnKeyStart {
+  pair: string;
+  /** The model by its name: "MiniMax M3.1 Flash". */
+  label: string;
+  low_usd: number;
+  high_usd: number;
+  /** What the drawing takes of the person's internet connection, in MB. */
+  data_mb: number;
 }
 
-/** Null when the backend has no such endpoint (404), or it fails: the panel is then hidden and Generate still works. */
-export async function getPreflight(bookId: string, scope?: EditionScope | null): Promise<Preflight | null> {
+/** Null when the backend has no such endpoint (404), or it fails: the panel is then hidden and Generate still works. `continueFrom`: the part that this one comes after. */
+export async function getPreflight(bookId: string, scope?: EditionScope | null, continueFrom?: string): Promise<Preflight | null> {
   try {
-    const query = !scope
-      ? ""
+    const of = !scope
+      ? []
       : "section_ids" in scope
-        ? `?section_ids=${scope.section_ids.map(encodeURIComponent).join(",")}`
-        : `?page_from=${scope.pdf_page_from}&page_to=${scope.pdf_page_to}`;
-    const p = await request<Preflight>(`/books/${bookId}/preflight${query}`);
+        ? [`section_ids=${scope.section_ids.map(encodeURIComponent).join(",")}`]
+        : [`page_from=${scope.pdf_page_from}`, `page_to=${scope.pdf_page_to}`];
+    const query = [...of, ...(continueFrom ? [`continue_from=${encodeURIComponent(continueFrom)}`] : [])].join("&");
+    const p = await request<Preflight>(`/books/${bookId}/preflight${query ? `?${query}` : ""}`);
     if (!p || typeof p !== "object" || !p.estimated_manga_pages || !p.estimated_minutes || !p.estimated_cost_usd) return null;
     return p;
   } catch {
@@ -665,7 +717,7 @@ export async function getPreflight(bookId: string, scope?: EditionScope | null):
 }
 
 /** Optional body of Generate. No body = the whole book, no plan review. */
-export interface GenerateBody {
+export interface GenerateBody extends Partial<WhoPays> {
   section_ids?: string[];
   pdf_page_from?: number;
   pdf_page_to?: number;
@@ -682,12 +734,12 @@ export const listEditions = (bookId: string) => request<Edition[]>(`/books/${boo
 export const getEdition = (editionId: string) => request<EditionDetail>(`/editions/${editionId}`);
 export const getEditionPage = (editionId: string, page: number) => request<EditionPage>(`/editions/${editionId}/pages/${page}`);
 export const cancelEdition = (editionId: string) => post<Edition>(`/editions/${editionId}/cancel`);
+export type GoOnResult = { edition: Edition; job: Job | null };
 /** Start drawing after a plan review. 409 when the edition is not waiting. */
-export const approvePlan = (editionId: string) => post<{ edition: Edition; job: Job | null }>(`/editions/${editionId}/approve-plan`);
+export const approvePlan = (editionId: string, who?: WhoPays) => post<GoOnResult>(`/editions/${editionId}/approve-plan`, who);
 /** Draw one page again (the other pages and the understanding are reused). */
-export const redrawPage = (editionId: string, page: number) =>
-  post<{ edition: Edition; job: Job | null }>(`/editions/${editionId}/pages/${page}/redraw`);
-export const resumeEdition = (editionId: string) => post<{ edition: Edition; job: Job | null }>(`/editions/${editionId}/resume`);
+export const redrawPage = (editionId: string, page: number, who?: WhoPays) => post<GoOnResult>(`/editions/${editionId}/pages/${page}/redraw`, who);
+export const resumeEdition = (editionId: string, who?: WhoPays) => post<GoOnResult>(`/editions/${editionId}/resume`, who);
 
 // ---------------------------------------------------------------------------
 // Page cache: accepted pages never change, so each is fetched once per tab, as long as it is one of the last PAGES_KEPT that were
@@ -875,6 +927,8 @@ export interface BookParts {
   can_continue: boolean;
   /** The edition to continue (the newest part) when can_continue. */
   continue_from: string | null;
+  /** The part before came from the person's own key, so the next one needs it too. */
+  needs_own_key?: boolean;
 }
 
 /** Null when the backend has no such endpoint or it fails: the parts list and the Continue control are then hidden. */

@@ -79,3 +79,35 @@ def test_making_goes_to_the_api_and_the_runner_and_is_open_unless_asked(given, p
     lists = _api_env(**given)
     assert f"MAKING={passed}" in lists["both"]  # the runner is started with these, and the API too
     assert not any(value.startswith("MAKING=") for value in lists["api"])
+
+
+@needs_zsh
+@pytest.mark.parametrize("given, passed", [({}, "off"), ({"OWN_KEY": ""}, "off"), ({"OWN_KEY": "owner"}, "owner"), ({"OWN_KEY": "open"}, "open")])
+def test_own_keys_go_to_the_api_and_the_runner_and_are_off_unless_asked(given, passed):
+    lists = _api_env(**given)
+    assert f"OWN_KEY={passed}" in lists["both"]
+    assert not any(value.startswith("OWN_KEY=") for value in lists["api"])
+
+
+def test_the_real_worker_alone_is_told_the_way_to_the_relay_on_this_machine():
+    text = START.read_text(encoding="utf-8")
+    [line] = [line.strip() for line in text.splitlines() if "RELAY_URL=" in line]
+    assert line == 'RELAY_URL="http://127.0.0.1:$API_PORT/internal/relay" \\'
+    command = text[text.rindex("start_service", 0, text.index(line)) : text.index(line)]
+    assert "agent-worker/src/index.ts" in command and "env -i" in command
+
+
+def test_the_real_worker_gets_the_number_of_runs_on_own_keys():
+    text = START.read_text(encoding="utf-8")
+    start = text.index('start_service worker "agent-worker/src/index.ts"')
+    command = text[start : text.index("\nfi", start)]
+    same = 'RELAY_MAX_CONCURRENCY="${RELAY_MAX_CONCURRENCY:-4}"'
+    assert same in command
+    # and the runner the same number, which shares the places out; the replay has no such runs
+    assert text.count("RELAY_MAX_CONCURRENCY=") == text.count(same) == 2
+
+
+@needs_zsh
+@pytest.mark.parametrize("given, passed", [({}, "4"), ({"RELAY_MAX_CONCURRENCY": ""}, "4"), ({"RELAY_MAX_CONCURRENCY": "2"}, "2")])
+def test_the_runner_gets_the_number_of_runs_on_own_keys_too(given, passed):
+    assert f"RELAY_MAX_CONCURRENCY={passed}" in _api_env(**given)["both"]

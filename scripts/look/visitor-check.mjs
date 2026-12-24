@@ -237,6 +237,25 @@ async function checkNotHere(page, tag, path, reference, name) {
   await shot(page, name);
 }
 
+/** The title on the cover of a book page: the words that break in two without a hyphen, and those that lie under the ribbon of a stopped manga. */
+const coverWords = (page) =>
+  page.evaluate(() => {
+    const text = document.querySelector('main [class*="_vName_"]')?.firstChild;
+    const ribbon = document.querySelector('main [class*="_ribbon_"]')?.getBoundingClientRect();
+    if (!text) return ["no title on the cover"];
+    const bad = [];
+    for (const m of text.data.matchAll(/\S+/g)) {
+      const word = document.createRange();
+      word.setStart(text, m.index);
+      word.setEnd(text, m.index + m[0].length);
+      const boxes = [...word.getClientRects()];
+      if (boxes.length > 1 && !m[0].includes("\u00AD")) bad.push(`"${m[0]}" breaks`); // a word with soft hyphens may break at one
+      // the box of a word begins 5 px above its letters
+      if (ribbon && boxes.some((r) => r.right > ribbon.left && r.left < ribbon.right && r.top + 5 < ribbon.bottom)) bad.push(`"${m[0]}" lies under the ribbon`);
+    }
+    return bad;
+  });
+
 const SIZES = [
   [1440, 900],
   [390, 844],
@@ -327,6 +346,12 @@ for (const who of ["guest", "member"]) {
       await go(page, `/books/${S}`);
       check((await page.locator('main[data-page="visitor"]').count()) === 1, t("the stopped book's page is the reader's view"));
       await visitorScreen(page, t("the stopped book's page"), "main", `book-stopped-${sz}`, { fullPage: true });
+      for (const width of w === 390 ? [390, 360] : [w]) {
+        await page.setViewportSize({ width, height: h });
+        const bad = await coverWords(page);
+        check(bad.length === 0, t(`the title on the stopped book's cover has whole words, clear of the ribbon, at ${width} px${bad.length ? ` (${bad.join("; ")})` : ""}`));
+      }
+      await page.setViewportSize({ width: w, height: h });
 
       // ---- the reader: a drawn page, the Sources drawer, the stopped book, FIN
       await go(page, `/books/${HAPPY}/read?edition=${EDITION}&page=2`, "button");

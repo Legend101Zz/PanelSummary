@@ -23,8 +23,9 @@ from typing import Any, Optional
 
 from bson import ObjectId
 
-from app.documents import BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, User, utcnow
+from app.documents import MEMBER_LANES, BookSource, Edition, EditionArtifact, EditionPage, GenerationJob, User, utcnow
 from app.free_pages import count_page, pages_left, refusal, settle, spend, spent_on, utc_day
+from app.jobs.own_key_run import from_a_browser
 from app.jobs.runner import JobCancelled, JobContext, ProviderStop, taken_by_another
 from app.preflight import free_plan_pages, high_cost
 from app.scope import resolve_scope, scope_of
@@ -40,20 +41,20 @@ def words_of(source: BookSource, scope: Optional[dict[str, Any]]) -> int:
 
 
 class FreeRun:
-    def __init__(self, job: GenerationJob, user: User, words: int):
-        self.edition_id = str(job.edition_id)
+    def __init__(self, job: GenerationJob, user: User, words: int, part_before: Optional[str]):
+        self.edition_id, self.part_before = str(job.edition_id), part_before
         self.user = user  # as loaded when the run began: after a deletion only its Google id leads to the count
         self.words = words
 
     @classmethod
-    async def of(cls, job: GenerationJob, words: int) -> Optional["FreeRun"]:
+    async def of(cls, job: GenerationJob, words: int, part_before: Optional[str] = None) -> Optional["FreeRun"]:
         """None for a job of another lane. ``words``: ``words_of`` the text that the run reads."""
         if job.lane != "free":
             return None
         user = await User.get(job.started_by) if ObjectId.is_valid(job.started_by or "") else None
         if user is None:  # the account was deleted: nobody's pages could be counted
             raise JobCancelled()
-        return cls(job, user, words)
+        return cls(job, user, words, part_before)
 
     # --- pages ---
 
@@ -79,7 +80,12 @@ class FreeRun:
 
     async def before_call(self, stage: str, page: Optional[int] = None) -> None:
         """Raises ``ProviderStop`` when nothing may be sent. The day is read each time: other calls are on their way,
-        and a run can go on into the next day. A page to draw (``page``) has a ticket, so only the day is asked."""
+        and a run can go on into the next day. A page to draw (``page``) has a ticket, so only the day is asked.
+
+        A manga with an answer from the person's own browser is refused at the start. A runner that had lost such a run can
+        have written one after that: what this call holds was read before now, so it is seen here."""
+        if await from_a_browser(of=self.edition_id, after=self.part_before):
+            raise RuntimeError("the call would hold an answer to the person's own key")
         if page is None and not await self.left():
             raise self.stop("FREE_PAGES_OUT", stage)
         if await spent_on(utc_day(utcnow())) >= get_settings().free_daily_usd:
@@ -168,10 +174,12 @@ async def settle_run(job: GenerationJob) -> bool:
     status: from then on somebody may go on with it, and ``settle`` would close the new hold (``app/starts.py``).
 
     False for a job that another runner has taken since: the run goes on there with this same hold, so its status may
-    not be written here either. Another lane holds nothing and is always answered True."""
-    if job.lane != "free" or not job.edition_id:
+    not be written here either. A run on a person's own key holds nothing, and is asked only that. The owner's is always
+    answered True."""
+    if job.lane not in MEMBER_LANES or not job.edition_id:
         return True
     if await taken_by_another(job.id):
         return False
-    await settle(job.edition_id)
+    if job.lane == "free":
+        await settle(job.edition_id)
     return True

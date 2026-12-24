@@ -858,7 +858,10 @@ def test_me_for_a_guest(monkeypatch, tmp_path):
             for prefix in _PREFIXES:
                 response = await api.get(f"{prefix}/me")
                 assert response.status_code == 200
-                assert response.json() == {"user": None, "signup": "owner", "google": False, "making": "owner", "can_make": False, "free": None, "can_delete": False}
+                assert response.json() == {
+                    "user": None, "signup": "owner", "google": False, "making": "owner", "can_make": False, "free": None,
+                    "own_key": False, "own_key_run": None, "can_delete": False,
+                }  # fmt: skip
                 assert response.headers["cache-control"] == "no-store"
                 assert "set-cookie" not in response.headers
 

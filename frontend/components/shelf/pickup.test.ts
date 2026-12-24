@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, type BookStatus, type EditionStatus } from "@/lib/api";
-import { spineColour, type ShelfBook, type ShelfEdition } from "./spine";
+import { ApiError, type BookStatus, type EditionStatus, type Lane } from "@/lib/api";
+import { spineColour, spineWord, waitsInLine, type ShelfBook, type ShelfEdition } from "./spine";
 import {
   RESUME_GUARD_MS,
   actionKey,
@@ -8,6 +8,9 @@ import {
   hasResume,
   nextResumeSince,
   RESUME_AGAIN,
+  NO_KEY_HERE,
+  againLine,
+  goesOn,
   resumeArmed,
   RESUME_MARK_MS,
   resumePress,
@@ -317,6 +320,58 @@ describe("coverColour", () => {
   });
 });
 
+describe("a volume that was drawn on the person's own key", () => {
+  const SAVED = { saved: true, tested_at: "2026-12-20T10:00:00Z" };
+  const yes = { can_start: true, code: null, message: null, resets_at: null };
+  const own = (code: string | null, over: Partial<ShelfEdition> = {}) => book({ id: "prince" }, edition(code ? "failed" : "cancelled", 5, 2, { provider_stop: code ? { code } : null, go_on: yes, go_on_lanes: ["own_key"], page_one_ready: true, ...over }));
+  const labels = (b: ShelfBook, key = SAVED as Parameters<typeof volumeActions>[2]) => volumeActions(b, null, key).map((a) => a.label);
+
+  it("Keep drawing when the key is here, and the request names lane and model", () => {
+    expect(labels(own("OWN_KEY_AWAY"))).toEqual(["Keep drawing", "Read the drawn pages"]);
+    expect(goesOn(own("OWN_KEY_AWAY"), SAVED)).toEqual({ who: { lane: "own_key", pair: "minimax-flash" } });
+    expect(resumeTarget(own("OWN_KEY_AWAY"), SAVED)).toBe("e1 own_key");
+  });
+  it("no key here, a wrong key, or today's starts used up: the book page says it", () => {
+    const today = { can_start: false, code: "OWN_KEY_TODAY", message: "Later.", resets_at: null } as ShelfEdition["go_on"];
+    for (const [b, key] of [[own("OWN_KEY_AWAY"), NO_KEY_HERE], [own("OWN_KEY_WRONG"), SAVED], [own("OWN_KEY_AWAY", { go_on: today }), SAVED], [own("OWN_KEY_CLOSED", { go_on_lanes: [] }), SAVED]] as const) {
+      expect(labels(b, key)[0]).toBe("Book page");
+      expect(goesOn(b, key)).toBeNull();
+      expect(resumeTarget(b, key)).toBeNull();
+    }
+  });
+  it("a manga on free pages goes on with them and says so; one from before own keys says nothing", () => {
+    expect(goesOn(own(null, { go_on_lanes: ["free", "own_key"] }), SAVED)).toEqual({ who: { lane: "free" } });
+    expect(labels(own(null, { go_on_lanes: ["free", "own_key"] }))[0]).toBe("Resume drawing");
+    expect(goesOn(CANCELLED, SAVED)).toEqual({ who: undefined });
+  });
+  it.each([
+    ["OWN_KEY_AWAY", "Paused while you were away."],
+    ["OWN_KEY_WRONG", "MiniMax said your key is wrong."],
+    ["OWN_KEY_NO_CREDIT", "Your MiniMax account has no credit left."],
+    ["OWN_KEY_LIMIT", "Your MiniMax key reached its limit."],
+    ["OWN_KEY_UNAVAILABLE", "MiniMax did not answer."],
+  ])("%s: the book page's words, and the count once", (code, words) => {
+    expect(volumeLine(own(code))).toBe(`${words} 2 of 5 pages drawn.`);
+  });
+  it("a pause is called one, on the spine and in the badge", () => {
+    expect(spineWord(own("OWN_KEY_AWAY"))).toBe("Paused · 2 of 5");
+    expect(spineWord(own("OWN_KEY_LIMIT"))).toBe("Stopped · 2 of 5");
+  });
+  it("one that has a place in the line waits; one that only gets ready does not", () => {
+    const queued = (queue: object | null) => book({}, edition("queued", 0, 0, { lane: "own_key", queue: queue as ShelfEdition["queue"] }));
+    expect(waitsInLine(queued({ ahead: 1, closed: false }))).toBe(true);
+    expect(waitsInLine(queued(null))).toBe(false);
+  });
+  it("Press again names the button that is there", () => {
+    expect(againLine(volumeActions(own("OWN_KEY_AWAY"), null, SAVED))).toBe("Press again to keep drawing.");
+    expect(againLine(volumeActions(CANCELLED))).toBe("Press again to resume drawing.");
+  });
+  it("nothing was sent, because the tab could not connect: exactly that, and no word that it may have started", async () => {
+    const said = "This browser could not connect to PanelSummary, so nothing was started. Try again in a moment.";
+    expect(await resumeAndOpen(own("OWN_KEY_AWAY"), { resume: vi.fn().mockRejectedValue(new ApiError(said, 412, { code: "NOT_CONNECTED" })), go: vi.fn(), lane: "own_key" })).toBe(said);
+  });
+});
+
 describe("resumeAndOpen (Resume drawing; the paid call is mocked here)", () => {
   it("resumes the edition, then opens the book page", async () => {
     const resume = vi.fn().mockResolvedValue({ edition: {}, job: null });
@@ -445,6 +500,13 @@ describe("when Resume drawing appeared", () => {
     expect(nextResumeSince(null, null, "e1", 8000)).toBe(8000); // back: a new 400 ms
   });
 
+  it("the same edition, and another payer: the clock restarts, and a press that began before is none", () => {
+    const stopped = (lanes: Lane[]) => resumeTarget(book({ id: "prince" }, edition("cancelled", 56, 13, { go_on_lanes: lanes, go_on: null })), { saved: true, tested_at: "2026-12-20T10:00:00Z" });
+    const [free, own] = [stopped(["free", "own_key"]), stopped(["own_key", "free"])];
+    expect(free).not.toBe(own);
+    expect(nextResumeSince(100, free, own, 9000)).toBe(9000);
+    expect(nextResumeSince(100, own, stopped(["own_key"]), 9000)).toBe(100);
+  });
   it("nextResumeSince: the clock restarts when the edition behind Resume drawing changes", () => {
     expect(nextResumeSince(100, "e1", "e2", 9000)).toBe(9000);
   });

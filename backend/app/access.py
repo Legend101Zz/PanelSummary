@@ -28,6 +28,7 @@ from app.sessions import session_cookie_name, session_user
 from app.settings import get_settings
 
 _CACHE = "session_user"
+OWN_KEY_NOT_OPEN = "Drawing with your own key is not open yet."
 
 
 async def current_user(request: Request) -> Optional[User]:
@@ -49,8 +50,14 @@ def can_make(user: Optional[User]) -> bool:
     return is_site_owner(user) or (user is not None and get_settings().making == "open")
 
 
+def can_use_own_key(user: Optional[User]) -> bool:
+    """Who may draw with a model key of their own (``OWN_KEY``)."""
+    mode = get_settings().own_key
+    return (mode != "off" and is_site_owner(user)) or (mode == "open" and user is not None)
+
+
 def lane_for(user: User) -> Literal["owner", "free"]:
-    """The lane a run of this person is made in (app/lanes.py)."""
+    """The lane a run of this person on the site's key is made in (app/lanes.py)."""
     return "owner" if is_site_owner(user) else "free"
 
 

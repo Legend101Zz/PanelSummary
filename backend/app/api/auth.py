@@ -22,7 +22,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.responses import RedirectResponse
 
-from app import access, accounts, deletion, free_pages, google, samples
+from app import access, accounts, deletion, free_pages, google, relay, samples
 from app.documents import AuthFlow, User, as_utc, utcnow
 from app.sessions import (
     clear_session_cookie,
@@ -179,13 +179,17 @@ async def me(request: Request, response: Response) -> dict:
     token = request.cookies.get(session_cookie_name())
     if user is not None and token:
         set_session_cookie(response, token)
+    can_make, own_key = access.can_make(user), access.can_use_own_key(user)
     return {
         "user": accounts.user_view(user, utcnow()) if user is not None else None,
         "signup": settings.signup_mode,
         "google": settings.google_configured,
         "making": settings.making,
-        "can_make": access.can_make(user),
+        "can_make": can_make,
         "free": await _free_view(user),
+        "own_key": own_key and can_make,  # whether they can start with one
+        # their run on a key of their own that is at work or waits: the page answers its calls (app/relay.py)
+        "own_key_run": await relay.run_of(str(user.id)) if own_key else None,
         # the delete route refuses a row whose STORED role is owner, whatever the owner address says now,
         # and a row that owns the installed sample
         "can_delete": user is not None and user.role != "owner" and not await samples.owns_installed_sample(user),

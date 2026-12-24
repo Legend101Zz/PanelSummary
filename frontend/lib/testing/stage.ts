@@ -103,7 +103,10 @@ export function stage<P>(Component: (props: P) => ReactNode, props: P, contexts:
       }
       if (!actor.dirty) {
         shown.push(tree);
-        for (const el of elements(tree)) if (typeof el.type === "string" && el.props.ref) (el.props.ref as { current: unknown }).current = nodes(el);
+        for (const el of elements(tree)) {
+          const ref = typeof el.type === "string" ? el.props.ref : el.props.boxRef; // Notice hands its boxRef on to its box
+          if (ref) (ref as { current: unknown }).current = nodes(el);
+        }
         actor.due.forEach((run) => run());
       }
       if (!actor.dirty) return;

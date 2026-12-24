@@ -374,7 +374,7 @@ def test_a_cancelled_call_keeps_its_receipt(monkeypatch):
             return True
 
         monkeypatch.setattr(generate, "_look", nobody_stopped_it)
-        ctx = JobContext(SimpleNamespace(id="j1", kind="generate"))
+        ctx = JobContext(SimpleNamespace(id="j1", kind="generate", lane="owner"))
         task = asyncio.create_task(_call(ctx, "BOOK_UNDERSTANDING", "e1-understanding-a1", {}, model="MiniMax-M3", thinking="low"))
         assert await asyncio.to_thread(received.wait, 10)
         ctx.cancelled.set()

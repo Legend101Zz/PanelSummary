@@ -29,22 +29,25 @@ import { HiddenNote } from "@/components/book/HiddenNote";
 import { KeepPrivate } from "@/components/book/KeepPrivate";
 import { sendSave } from "@/components/feed/sendSave";
 import { resumeEdition } from "@/lib/api";
+import { useRelay } from "@/components/relay/RelayProvider";
+import { sendWith } from "@/components/relay/sendWith";
 import { useNow } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
 import { readPosition } from "@/lib/position";
-import { SAVE, SAVED_ROW } from "@/lib/words";
+import { OWN_KEY, SAVE, SAVED_ROW } from "@/lib/words";
 import {
   EASE_BACK,
   EASE_OUT,
   actionKey,
   actionsFor,
+  againLine,
   coverColour,
   flightPath,
   focusDelay,
+  goesOn,
   isHeldActivation,
   nextResumeSince,
   pickupTimings,
-  RESUME_AGAIN,
   resumeAndOpen,
   resumePress,
   resumeTarget,
@@ -52,7 +55,7 @@ import {
   type Rect,
   type VolumeAction,
 } from "./pickup";
-import { gettingReady, pageOneKey, pageOneWanted, spineState, spineWord, waitsInLine, type ShelfBook } from "./spine";
+import { gettingReady, pageOneKey, pageOneWanted, spineState, spineWord, stoppedWord, waitsInLine, type ShelfBook } from "./spine";
 import { SpineMark, authorLine, surname } from "./Volume";
 import { bookView } from "./views";
 import shelf from "./shelf.module.css";
@@ -134,6 +137,7 @@ const ACTION_ICON: Record<string, (p: { size?: number }) => ReactNode> = {
   "See progress": ArrowRightIcon,
   "Review the plan": ArrowRightIcon,
   "Resume drawing": RetryIcon,
+  [OWN_KEY.keep]: RetryIcon,
   "Choose another PDF": UploadIcon,
   "Start drawing": PencilIcon,
   [SAVED_ROW.remove]: BinIcon,
@@ -156,7 +160,7 @@ function StateBadge({ book, className }: { book: ShelfBook; className?: string }
         </Badge>
       );
     case "stopped":
-      return <Badge tone="sun" icon={<PauseIcon size={16} />} className={className}>Stopped</Badge>;
+      return <Badge tone="sun" icon={<PauseIcon size={16} />} className={className}>{stoppedWord(book)}</Badge>;
     case "unreadable":
       return <Badge tone="warn" icon={<CloseIcon size={16} />} className={className}>Couldn’t read PDF</Badge>;
     case "not-drawn":
@@ -261,6 +265,7 @@ function Line({ text, handle }: { text: string; handle: string | null }) {
 export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, onUnsaved }: PickedVolumeProps) {
   const router = useRouter();
   const me = useMe();
+  const relay = useRelay();
   const freeLimit = me.free?.limit ?? null;
   const titleId = useId();
   const authorId = useId();
@@ -283,7 +288,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
   /** Since when Resume drawing has been offered (null: not offered): a button that just appeared waits too. */
   const resumeSinceRef = useRef<number | null>(null);
   /** The edition Resume drawing would resume (null: not offered); when it changes, the clock restarts. */
-  const resumeTargetRef = useRef<string | null>(resumeTarget(book));
+  const resumeTargetRef = useRef<string | null>(resumeTarget(book, relay.key));
   /** Where and when the current press on Resume drawing began (its own pointerdown or fresh Enter / Space); one click uses it. */
   const resumeStartRef = useRef<{ el: EventTarget; at: number } | null>(null);
   /**
@@ -316,7 +321,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
 
   // the line of a stopped volume can name a time of day ("They come back today at 5:30 am")
   const line = volumeLine(book, useNow(30_000, state === "stopped"));
-  const actions = actionsFor(book, savedPage);
+  const actions = actionsFor(book, savedPage, relay.key);
   // Keep private is for the book's owner, in every state of the volume
   const keepPrivate = bookView(book) !== "visitor";
   const author = authorLine(book.author ?? "");
@@ -430,8 +435,8 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
   // with it: put focus back on the first action, so it never falls to <body>. Never onto Resume drawing (it spends money):
   // when that is now first, focus goes to the dialog itself, and a screen reader reads the title and the new line again. Run
   // before the paint, so no press lands between the change and the move. The resume clock starts (or restarts, when the
-  // edition behind Resume drawing changes) here too, and a press begun before the change no longer counts.
-  const target = resumeTarget(book);
+  // edition behind Resume drawing changes, or who pays for it) here too, and a press begun before the change no longer counts.
+  const target = resumeTarget(book, relay.key);
   const actionsSig = actions.map((a) => `${a.label}:${a.href ?? (a.action ? `${a.action}@${target ?? ""}` : "")}`).join("|");
   const actionsSigRef = useRef(actionsSig);
   useClientLayoutEffect(() => {
@@ -523,8 +528,10 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
     setError(null);
     // Put back still works while it is on its way (the request can take until its time limit, and blocking it would trap the person that long);
     // if the volume is back on the shelf when the resume goes through, the shelf is refreshed instead of opening the book.
+    const who = goesOn(book, relay.key)?.who;
     const failed = await resumeAndOpen(book, {
-      resume: resumeEdition,
+      resume: (id) => sendWith(relay, who, () => resumeEdition(id, who)),
+      lane: who?.lane,
       go: (href) => {
         if (mountedRef.current) router.push(href);
         else onResumed?.();
@@ -648,9 +655,9 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
             {/* The status line: always here (a live region must be in place before it speaks). While Resume drawing is offered, or
                 may come (holdsRoom), its room is kept (the line's words, hidden), so nothing moves when it shows and a second press
                 lands where the first did; otherwise it takes no room. */}
-            <div className={styles.statusBox} data-status-box="" data-room={holdsRoom || target !== null ? RESUME_AGAIN : undefined}>
+            <div className={styles.statusBox} data-status-box="" data-room={holdsRoom || target !== null ? againLine(actions) : undefined}>
               <p role="status" className={styles.status} data-status="">
-                {refused ? RESUME_AGAIN : ""}
+                {refused ? againLine(actions) : ""}
               </p>
             </div>
           </div>

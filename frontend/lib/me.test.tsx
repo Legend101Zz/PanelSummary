@@ -6,7 +6,7 @@ import type { Me, MeUser } from "@/lib/api";
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), getMe: vi.fn() }));
 
 import { getMe } from "@/lib/api";
-import { MeProvider, isSiteOwner, loadMe, loadsOnMount, meLoader, reportMe, startOnce, useMe, type MeData, type MeState } from "@/lib/me";
+import { MeProvider, isSiteOwner, loadMe, loadsOnMount, mayUseOwnKey, meLoader, reportMe, startOnce, stillHere, useMe, whoIsHere, type MeData, type MeState } from "@/lib/me";
 
 const getMeMock = vi.mocked(getMe);
 
@@ -26,6 +26,21 @@ const guestAnswer: Me = { user: null, signup: "owner", google: false, can_make: 
 // braces: a hook that returns a function is taken as its clean-up and would call the mock
 beforeEach(() => {
   getMeMock.mockReset();
+});
+
+describe("whoIsHere", () => {
+  it("the same person, another one, nobody, or no answer", async () => {
+    getMeMock.mockResolvedValueOnce(ownerAnswer).mockResolvedValueOnce(ownerAnswer).mockResolvedValueOnce(guestAnswer).mockRejectedValueOnce(new Error("no answer"));
+    expect([await whoIsHere("u1"), await whoIsHere("u2"), await whoIsHere("u1"), await whoIsHere("u1")]).toEqual(["same", "other", "nobody", "unknown"]);
+  });
+});
+
+describe("stillHere", () => {
+  it("asks the server each time: the same account, another one, nobody, or no answer", async () => {
+    getMeMock.mockResolvedValueOnce(ownerAnswer).mockResolvedValueOnce(ownerAnswer).mockResolvedValueOnce(guestAnswer).mockRejectedValueOnce(new Error("no answer"));
+    expect([await stillHere("u1"), await stillHere("u2"), await stillHere("u1"), await stillHere("u1")]).toEqual(["yes", "no", "no", "unknown"]);
+    expect(getMeMock.mock.calls).toEqual([[], [], [], []]);
+  });
 });
 
 describe("loadMe", () => {
@@ -51,6 +66,26 @@ describe("loadMe", () => {
   it("a rejected load is offline, with no user, and says nothing it did not learn", async () => {
     getMeMock.mockRejectedValue(new Error("down"));
     expect(await loadMe()).toEqual({ status: "offline", user: null, signup: "owner", google: false, canMake: false, making: "owner", canDelete: false });
+  });
+});
+
+describe("own_key: whether this person may draw with a key of their own, as the server says", () => {
+  it("only a ready answer that says yes counts: not a no, not an older server, not no answer", async () => {
+    for (const [own_key, may] of [[true, true], [false, false], [undefined, false]] as const) {
+      getMeMock.mockResolvedValueOnce({ ...ownerAnswer, own_key });
+      expect(mayUseOwnKey(await loadMe())).toBe(may);
+    }
+    getMeMock.mockRejectedValueOnce(new Error("down"));
+    expect(mayUseOwnKey(await loadMe())).toBe(false);
+    expect(mayUseOwnKey({ status: "loading", ownKey: true })).toBe(false);
+  });
+});
+
+describe("own_key_run: their run on a key of their own", () => {
+  it("is carried, also while no new one may start", async () => {
+    const run = { edition_id: "a".repeat(24), book_id: "b".repeat(24) };
+    getMeMock.mockResolvedValueOnce({ ...ownerAnswer, own_key: false, own_key_run: run });
+    expect((await loadMe()).ownKeyRun).toEqual(run);
   });
 });
 

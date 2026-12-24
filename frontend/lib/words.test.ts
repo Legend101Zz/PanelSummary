@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { STAND_INS_NOTE, STAND_INS_TITLE, aboutHeading, kickerParts, madeByLine, notHereHint, readerEnd, settingsLede, shelfButton, shelfIntro, shelfLabel, standInDetail, usedWords } from "./words";
-import { detailText } from "./api";
+import { detailText, type OwnKeyStop } from "./api";
 import { CONTINUE_CHOOSE, CONTINUE_CHOOSE_DONE, CONTINUE_CHOOSE_LEGEND, CONTINUE_LEAD, CONTINUE_TITLE, PARTS_NOTE, PARTS_TITLE, continueLabel, partLabel, partStatusWord } from "./words";
 import { DRAWING_AGAIN, DRAWING_STARTING, UNKNOWN_PAGE_REASON, stoppedLine, stoppedNote, bookFacts, failedStageLine, moneyRange, plainReason, readableReason, providerStopLines, scopeLabel, stageLine, readButton } from "./words";
-import { FALLBACK_LIMITS, freeBlockWords, limitItems, limitsSentence, limitsSettingsLine, notPdfText, readSummary, sampleLandingSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
+import { FALLBACK_LIMITS, freeBlockWords, limitItems, limitsSentence, limitsSettingsLine, notPdfText, ownKeyDrawing, readSummary, sampleLandingSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
 
 describe("words", () => {
   it("maps a token limit to a plain sentence", () => {
@@ -322,6 +322,7 @@ describe("the paid buttons' \"Press again\" lines (the press guard)", () => {
       generate: "Press again to generate the manga.",
       draw: "Press again to draw the pages.",
       resume: "Press again to resume drawing.",
+      keep: "Press again to keep drawing.",
       tryAgain: "Press again to try again.",
       retry: "Press again to retry the failed pages.",
       continueNext: "Press again to continue with the next section.",
@@ -466,14 +467,13 @@ describe("removing one book", () => {
     const { REMOVE_BOOK } = await import("./words");
     expect(REMOVE_BOOK).toMatchObject({ button: "Remove this book…", title: "Remove this book?", confirm: "Remove it", cancel: "Cancel", busy: "Removing" });
   });
-  it("is told on the Privacy page, in the part about deleting, without changing its date", async () => {
-    const { PRIVACY_SECTIONS, PRIVACY_UPDATED } = await import("./words");
+  it("is told on the Privacy page, in the part about deleting", async () => {
+    const { PRIVACY_SECTIONS } = await import("./words");
     const section = PRIVACY_SECTIONS.find((s) => s.id === "delete")!;
     const text = section.paragraphs.map((p) => p.join(""));
     const read = text.findIndex((p) => p.startsWith("Books that MiniMax has read and made reading notes for stay"));
     expect(text[read + 1]).toBe("You can also remove one book, from its page. The same happens to it: if MiniMax has read it and made reading notes for it, it stays with no owner; if not, it is deleted.");
     expect(text[text.length - 1].startsWith("Backups made before that")).toBe(true);
-    expect(PRIVACY_UPDATED).toBe("Last updated 23 December 2026.");
   });
 });
 
@@ -524,5 +524,29 @@ describe("the line under My shelf", () => {
     expect(shelfIntro(0, 3)).toBe("3 volumes saved from the feed. Pick one up to see what you can do with it.");
     expect(shelfIntro(0, 1)).toBe("1 volume saved from the feed. Pick one up to see what you can do with it.");
     expect(shelfIntro(0, 0)).toBe("");
+  });
+});
+
+describe("a manga on the person's own key", () => {
+  const w = ownKeyDrawing("MiniMax", "MiniMax M3.1 Flash");
+  it("says who pays, what it costs and what it takes of the connection", () => {
+    expect(w.estimate.title).toBe("Draws with your own key (MiniMax M3.1 Flash).");
+    expect(w.estimate.bills({ low: 0.44, high: 1.23 })).toBe("Your provider bills you about $0.44 to $1.23.");
+    expect(w.estimate.bills({ low: 0.02, high: 0.02 })).toBe("Your provider bills you about $0.02.");
+    expect(w.estimate.data(12)).toBe("Drawing uses about 12 MB of your internet connection.");
+    expect(w.who).toBe("My own key, MiniMax M3.1 Flash");
+  });
+
+  it("names each stop, what stays and what to do", () => {
+    const said = (code: OwnKeyStop, drawn: number) => Object.values(w.stopped(code, drawn, 18));
+    expect(said("OWN_KEY_AWAY", 7)).toEqual(["Paused while you were away.", "7 of 18 pages are drawn.", "Keep drawing"]);
+    expect(w.stopped("OWN_KEY_AWAY", 0, 0).next).toBe("");
+    expect(said("OWN_KEY_WRONG", 7)).toEqual(["MiniMax said your key is wrong.", "The pages drawn so far stay.", "Check my key"]);
+    expect(said("OWN_KEY_NO_CREDIT", 7)).toEqual(["Your MiniMax account has no credit left.", "Add credit at MiniMax, then keep drawing.", "Keep drawing"]);
+    expect(said("OWN_KEY_LIMIT", 7)).toEqual(["Your MiniMax key reached its limit.", "The pages drawn so far stay. Try again later.", "Keep drawing"]);
+    expect(said("OWN_KEY_UNAVAILABLE", 7)).toEqual(["MiniMax did not answer.", "The pages drawn so far stay.", "Keep drawing"]);
+    expect(said("OWN_KEY_BAD_ANSWER", 7)[0]).toBe("The answers from MiniMax could not be used.");
+    expect(said("OWN_KEY_CLOSED", 7)[1]).toBe("The pages drawn so far stay. Try again later.");
+    for (const code of ["OWN_KEY_WRONG", "OWN_KEY_LIMIT", "OWN_KEY_UNAVAILABLE", "OWN_KEY_CLOSED"] as const) expect(said(code, 0)[1]).not.toMatch(/stay/);
   });
 });

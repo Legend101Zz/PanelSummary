@@ -4,6 +4,12 @@
    reader: fixed under the top bar, centred on the screen; SignInNotice.tsx sets its `top` from the bar's real bottom edge. */
 .content { display: flex; justify-content: center; }
 .content > .box { margin: 12px 16px 0; }
+/* KeyStayedNotice: on a phone the bar of Settings starts right below it, on a ground of its own that would cover the shadow and the focus ring. */
+.keyStayed { padding-bottom: 12px; }
+/* SomeoneElseNotice: it stays on the screen while the page scrolls, and goes under the bar that Settings keeps at the top (z-index 5). */
+.stays { position: sticky; z-index: 4; top: 0; pointer-events: none; }
+.stays > .box { padding-bottom: 12px; }
+.again { margin-top: 8px; }
 .reader { position: fixed; z-index: 90; left: 0; right: 0; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
 .box { display: flex; align-items: flex-start; gap: 12px; width: 100%; max-width: 640px; box-sizing: border-box; pointer-events: auto; }
 .notice { flex: 1 1 auto; min-width: 0; box-shadow: 4px 4px 0 var(--app-shadow); }

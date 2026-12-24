@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, closeReport, deleteAccount, getFeed, getMe, getPreflight, getReports, listBooks, loadPage, loadedPage, reportBook, saveBook, setHidden, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
+import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, approvePlan, closeReport, deleteAccount, generateEdition, getFeed, getMe, getPreflight, getReports, listBooks, loadPage, loadedPage, redrawPage, reportBook, resumeEdition, saveBook, setHidden, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -262,5 +262,36 @@ describe("no request waits for ever", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("down"))));
     await expect(listBooks()).rejects.toMatchObject({ status: 0 });
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("who pays: the lane and the model go with a paid request, and never a key", () => {
+  const own = { lane: "own_key", pair: "minimax-flash" } as const;
+  const sent = (mock: ReturnType<typeof vi.fn>) => mock.mock.calls.map(([url, init]) => [String(url).slice(API_URL.length), init.body === undefined ? undefined : JSON.parse(init.body)]);
+
+  it("with a start and with every way on; without a word about it the request is as it was", async () => {
+    const fetchMock = vi.fn(async () => answer({ edition: {}, job: null }));
+    vi.stubGlobal("fetch", fetchMock);
+    await generateEdition("b1", { section_ids: ["s1"], ...own });
+    await resumeEdition("e1", own);
+    await approvePlan("e1", own);
+    await redrawPage("e1", 3, own);
+    await resumeEdition("e1");
+    expect(sent(fetchMock)).toEqual([
+      ["/books/b1/editions", { section_ids: ["s1"], ...own }],
+      ["/editions/e1/resume", own],
+      ["/editions/e1/approve-plan", own],
+      ["/editions/e1/pages/3/redraw", own],
+      ["/editions/e1/resume", undefined],
+    ]);
+  });
+
+  it("the estimate of a next part says which part it comes after", async () => {
+    const fetchMock = vi.fn(async () => answer({}));
+    vi.stubGlobal("fetch", fetchMock);
+    await getPreflight("b1", { section_ids: ["s2", "s3"] }, "e1");
+    await getPreflight("b1", { pdf_page_from: 1, pdf_page_to: 4 });
+    await getPreflight("b1");
+    expect(sent(fetchMock).map(([url]) => url)).toEqual(["/books/b1/preflight?section_ids=s2,s3&continue_from=e1", "/books/b1/preflight?page_from=1&page_to=4", "/books/b1/preflight"]);
   });
 });

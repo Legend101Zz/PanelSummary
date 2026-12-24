@@ -20,11 +20,15 @@ import { dropSave, leftSave } from "@/lib/pendingSave";
 import { isReachedPage, readPreference, savePosition, savePreference } from "@/lib/position";
 import { READER_MODE_PREF, resolveReaderMode } from "@/lib/prefs";
 import { useOperatorHints } from "@/lib/operator";
-import { PAID_AGAIN, freeRetryNote, freeStoppedNote, memberReason, plainReason, plural, providerStopLines, queueLine, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
-import { isSiteOwner, useMe, useSignedIn } from "@/lib/me";
+import { OWN_KEY, PAID_AGAIN, freeRetryNote, freeStoppedNote, memberReason, plainReason, plural, providerStopLines, queueLine, readerEnd, shelfButton, stageLine, voiceLabel, type ReaderEndKind } from "@/lib/words";
+import { isSiteOwner, mayUseOwnKey, useMe, useSignedIn } from "@/lib/me";
 import { freeStop, freeStopRest, freeStopTitle, stopSaysWhy, useTakesFocus, wordsOf, type FreeView } from "@/components/book/FreePages";
 import { FREE_ASK_MS, freeRefusal, goOnBlock, isFreeMember, mayEnd, refusalAfter, type FreeRefusal } from "@/components/book/freeLogic";
+import { ONLY_OURS, goOnAnswer, waysOn, whoPays, type Ways } from "@/components/book/goOn";
+import { KEY_SETTINGS, ownStop } from "@/components/book/OwnKeyRun";
 import { inLine } from "@/components/book/pageState";
+import { PAIR, useRelay } from "@/components/relay/RelayProvider";
+import { sendWith } from "@/components/relay/sendWith";
 import { useFree } from "@/components/book/useFree";
 import {
   RUN_LOAD_MS,
@@ -180,7 +184,7 @@ export function Reader({ bookId }: { bookId: string }) {
   /** Every answer about the edition comes in here: a refusal of the free pages ends when the server no longer gives its reason. */
   const takeEdition = useCallback((next: EditionDetail) => {
     setEdition(next);
-    setFreeRefused((r) => (r ? refusalAfter(r, next.go_on, Date.now()) : r));
+    setFreeRefused((r) => (r ? refusalAfter(r, goOnAnswer(r, next), Date.now()) : r));
   }, []);
 
   const loadEdition = useCallback(async () => {
@@ -238,10 +242,14 @@ export function Reader({ bookId }: { bookId: string }) {
   const member = book?.can_make === true && isFreeMember({ ready: me.status === "ready", siteOwner: isSiteOwner(me) }, undefined, edition?.lane) === true;
   const { state: freeState, ask: askFree } = useFree(member, running);
   const now = useNow(30_000, member);
-  const freeBlock = member && edition && !running ? goOnBlock({ kind: "again", goOn: edition.go_on, refused: freeRefused }) : null;
+  // on whose key the manga of this page may go on: the book page's ways (goOn.ts). `go_on` speaks of the first of them
+  const relay = useRelay();
+  const lanes = edition?.go_on_lanes;
+  const freeBlock = member && edition && !running ? goOnBlock({ kind: "again", goOn: lanes?.[0] === "own_key" ? null : edition.go_on, refused: freeRefused }) : null;
+  const ways = waysOn({ lanes: running ? null : lanes, lane: edition?.lane, stop: edition?.provider_stop ?? null, goOn: edition?.go_on, key: relay.key, refused: freeRefused, oursBlocked: freeBlock !== null });
   // a reason that may have ended (the day is over, the other manga is done) is asked again, so the button comes back by itself
-  usePoll(loadEdition, FREE_ASK_MS, mayEnd(freeBlock, now));
-  const free: FreeView | null = member ? { state: freeState, block: freeBlock, now, said: answered && freeBlock !== null && freeRefused?.block === freeBlock } : null;
+  usePoll(loadEdition, FREE_ASK_MS, mayEnd(freeBlock, now) || mayEnd(ways.own?.does === "wait" ? ways.own.why : null, now));
+  const free: FreeView | null = member ? { state: freeState, block: freeBlock, now, said: answered && freeBlock !== null && freeRefused?.block === freeBlock, ownKey: mayUseOwnKey(me) } : null;
 
   // clamp an out-of-range ?page= once the page count is known
   useEffect(() => {
@@ -683,9 +691,11 @@ export function Reader({ bookId }: { bookId: string }) {
     try {
       // the code of a refusal is on the error itself; the check knows its status and its words
       let coded: FreeRefusal | null = null;
+      const own = ways.first === "own";
+      const who = own ? whoPays("own_key", edition.pair ?? PAIR) : lanes?.includes("own_key") || edition.lane === "own_key" ? whoPays(isSiteOwner(me) ? "owner" : "free") : undefined;
       const send = () =>
-        resumeEdition(editionId).catch((e: unknown) => {
-          if (member) coded = freeRefusal(e, kind, "", Date.now());
+        sendWith(relay, who, () => resumeEdition(editionId, who)).catch((e: unknown) => {
+          if (member || own) coded = freeRefusal(e, kind, "", Date.now(), who?.lane);
           throw e;
         });
       const done = await runRetry(kind, beforeFor(kind, edition), id, { ...flowFor(null), send });
@@ -841,6 +851,7 @@ export function Reader({ bookId }: { bookId: string }) {
               answered={answered}
               onRetry={retry}
               free={free}
+              ways={ways}
               mine={book?.mine === true}
             />
           )}
@@ -1068,6 +1079,7 @@ export function PageState({
   answered = true,
   onRetry,
   free = null,
+  ways = ONLY_OURS,
   mine = true,
 }: {
   /** Drawing costs money: only the person who may make this manga is offered Retry or Resume. */
@@ -1092,19 +1104,38 @@ export function PageState({
   onRetry: (kind: RetryKind) => void;
   /** The free pages of a member who may make this manga (the book page's words are said here too); null for everyone else. */
   free?: FreeView | null;
+  /** On whose key it can go on. There is room for one button here, the main one; the book page has both. */
+  ways?: Ways;
   /** The person made this manga: the line of a manga that waits speaks of "yours". */
   mine?: boolean;
 }) {
   const hints = useOperatorHints();
   const active = isActive(edition.status);
   const block = free?.block ?? null;
+  // a run on the person's own key says nothing about free pages or about PanelSummary's account
+  const ownRun = edition.lane === "own_key";
+  const told = ownRun ? null : free;
+  const rests = canMake && !active && edition.status !== "complete";
+  const own = ways.first === "own" ? ways.own : null;
   // a button the server would refuse is not there: its reason stands in its place
-  const canResume = canMake && !active && edition.status !== "complete" && !block;
+  const canResume = rests && (own ? own.does === "draw" : !block);
   const failedCount = edition.pages.filter((p) => p.status === "failed").length;
   // a free manga that waits for its turn (or was cut when making closed): nothing of it is being drawn or planned now
   const line = inLine(edition) && edition.queue ? queueLine(edition.queue, mine) : null;
-  const reasonOf = (raw: string | null | undefined) => (free ? memberReason(raw) : plainReason(raw));
-  const why = free && block && !active && edition.status !== "complete" ? <FreeWhy view={free} block={block} /> : null;
+  const reasonOf = (raw: string | null | undefined) => (told || ownRun ? memberReason(raw) : plainReason(raw));
+  const reasonWhy = own?.does === "wait" ? own.why : block;
+  const why = rests && reasonWhy ? <FreeWhy view={{ state: null, now: 0, ...free, block: reasonWhy, said: own?.does === "wait" ? !!own.said : !!free?.said }} block={reasonWhy} /> : null;
+  // no key in this browser, or a wrong one: Settings has the way on
+  const toKey =
+    rests && (own?.does === "add" || own?.does === "check") ? (
+      <>
+        {own.does === "add" ? <p className={styles.reason}>{OWN_KEY.noKey}</p> : null}
+        <Link href={KEY_SETTINGS} className="btn">
+          {own.does === "add" ? OWN_KEY.addKey : OWN_KEY.checkKey}
+        </Link>
+      </>
+    ) : null;
+  const resumeLabel = !own ? "Resume drawing" : ownRun || !ways.ours ? OWN_KEY.keep : OWN_KEY.keepOwn;
   let tone: "pencil" | "redpen" = "pencil";
   let title: string;
   let body: React.ReactNode = null;
@@ -1149,28 +1180,30 @@ export function PageState({
           </p>
         ) : null}
         {why}
-        {free && canResume ? <p>{freeRetryNote(failedCount, free.state?.left ?? null)}</p> : null}
+        {canResume && own ? <p>{OWN_KEY.eachPage}</p> : told && canResume ? <p>{freeRetryNote(failedCount, told.state?.left ?? null)}</p> : null}
       </>
     );
+    if (toKey) action = toKey;
     if (canResume) {
-      // keyed by page: a page turn is a new button, so its 400 ms guard starts again (ReaderPaidButton.tsx)
+      // keyed by page and by who pays: a page turn, or another payer, is a new button, so its 400 ms guard starts again (ReaderPaidButton.tsx)
       action = (
         <ReaderPaidButton
-          key={`retry:${pageNumber}`}
+          key={`retry:${pageNumber}:${ways.first}`}
           again={PAID_AGAIN.retry}
           className="btn btn-redpen"
           onPress={() => onRetry("retry")}
           disabled={retryHeld}
           describedBy={retryHeld && retryNote ? START_NOTE_ID : undefined}
         >
-          {retrying ? "Retrying" : "Retry failed pages"}
+          {retrying ? "Retrying" : own ? OWN_KEY.retryOwn : "Retry failed pages"}
         </ReaderPaidButton>
       );
     }
   } else {
     title = page.status === "drawing" && !line ? `Page ${pageNumber} is being drawn` : `Page ${pageNumber} is waiting to be drawn`;
-    const ranOut = free ? freeStop(edition, free) : null;
-    const stopLines = !ranOut && !active && edition.status === "failed" && edition.provider_stop ? providerStopLines(edition.provider_stop, 0, hints) : null;
+    const ranOut = told ? freeStop(edition, told) : null;
+    const ofOwnKey = canMake ? ownStop(edition) : null;
+    const stopLines = !ranOut && !ofOwnKey && !active && edition.status === "failed" && edition.provider_stop ? providerStopLines(edition.provider_stop, 0, hints) : null;
     const drawn = edition.pages.filter((p) => p.status === "accepted").length;
     body = line ? (
       <>
@@ -1179,17 +1212,23 @@ export function PageState({
       </>
     ) : active ? (
       <p>It will appear here as soon as it is ready. This view refreshes on its own.</p>
-    ) : ranOut && free ? (
+    ) : ofOwnKey ? (
+      <>
+        <p className={styles.reason}>{ofOwnKey.title}</p>
+        {ofOwnKey.next ? <p>{ofOwnKey.next}</p> : null}
+        {why}
+      </>
+    ) : ranOut && told ? (
       <>
         {/* out of ink: the reason itself, with the time it ends. Else what happened, and the reason only when that does not say it already */}
-        {ranOut.kind === "ink" ? why : <p className={styles.reason}>{freeStopTitle(edition, free)}</p>}
+        {ranOut.kind === "ink" ? why : <p className={styles.reason}>{freeStopTitle(edition, told)}</p>}
         {freeStopRest(ranOut, edition) ? <p>{freeStopRest(ranOut, edition)}</p> : null}
         {ranOut.kind === "ink" || stopSaysWhy(ranOut, block) ? null : why}
       </>
-    ) : free ? (
+    ) : told ? (
       <>
         <p>Drawing stopped before this page.</p>
-        {why ?? <p>{freeStoppedNote(drawn, total, free.state?.left ?? null, true)}</p>}
+        {why ?? <p>{freeStoppedNote(drawn, total, told.state?.left ?? null, true)}</p>}
       </>
     ) : stopLines ? (
       <>
@@ -1198,19 +1237,23 @@ export function PageState({
         {stopLines.detail ? <p className={styles.detail}>Technical detail: {stopLines.detail}</p> : null}
       </>
     ) : (
-      <p>Drawing stopped before this page.</p>
+      <>
+        <p>Drawing stopped before this page.</p>
+        {why}
+      </>
     );
+    if (toKey) action = toKey;
     if (canResume) {
       action = (
         <ReaderPaidButton
-          key={`resume:${pageNumber}`}
-          again={PAID_AGAIN.resume}
+          key={`resume:${pageNumber}:${ways.first}`}
+          again={own ? PAID_AGAIN.keep : PAID_AGAIN.resume}
           className="btn"
           onPress={() => onRetry("resume")}
           disabled={retryHeld}
           describedBy={retryHeld && retryNote ? START_NOTE_ID : undefined}
         >
-          {retrying ? "Resuming" : "Resume drawing"}
+          {retrying ? "Resuming" : resumeLabel}
         </ReaderPaidButton>
       );
     }

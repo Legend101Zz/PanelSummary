@@ -5,7 +5,10 @@
 import { actionErrorText, resumeRefusedText } from "@/components/book/bookLogic";
 import { classifyFailure } from "@/components/book/startCheck";
 import { blockEnds, dayOver, freeRefusal, goOnBlock, type FreeBlock } from "@/components/book/freeLogic";
-import { FREE_DAY_ENDED, FREE_NOT_WORKING, IN_LINE, RESUME_UNSURE, SAVED_ROW, VISITOR, failedReason, freeBlockWords, queueLine, ranOutAfter, plural, readButton, stageLine, withNextStep } from "@/lib/words";
+import { oneWay, waysOn, whoPays } from "@/components/book/goOn";
+import { PAIR, type KeyHere } from "@/components/relay/RelayProvider";
+import type { Lane, OwnKeyStop, WhoPays } from "@/lib/api";
+import { FREE_DAY_ENDED, FREE_NOT_WORKING, IN_LINE, OWN_KEY, PAID_AGAIN, RESUME_UNSURE, SAVED_ROW, VISITOR, failedReason, freeBlockWords, queueLine, ranOutAfter, plural, readButton, stageLine, withNextStep } from "@/lib/words";
 import { finishedShort, gettingReady, pageOneWanted, spineColour, spineState, waitsInLine, type ShelfBook, type SpineColour } from "./spine";
 import { bookView } from "./views";
 
@@ -52,19 +55,38 @@ export function resumeTooSoon(now: number, clock: ResumeClock, t: PickupTimings)
   return now < ready + RESUME_GUARD_MS;
 }
 
+/** No key is known in this browser: the shelf then offers nothing that needs one. */
+export const NO_KEY_HERE: KeyHere = { saved: false, tested_at: null };
+
+/**
+ * On whose key a stopped volume goes on when it is pressed here: the first lane that the server names. Null: the book page has to say something first (there is
+ * no key in this browser, the key is wrong, today's starts are used up). `undefined` as `who`: the server's own choice, as for every manga before own keys.
+ */
+export function goesOn(book: ShelfBook, key: KeyHere): { who: WhoPays | undefined } | null {
+  const e = book.latest_edition;
+  const lanes = e?.go_on_lanes;
+  if (!e || !lanes) return { who: undefined };
+  const way = oneWay(waysOn({ lanes, lane: lanes[0], stop: e.provider_stop ?? null, goOn: e.go_on, key, refused: null, oursBlocked: false }));
+  if (way === "own") return { who: whoPays("own_key", e.pair ?? PAIR) };
+  return way === "ours" ? { who: whoPays(lanes[0]) } : null;
+}
+
 /** Does the volume offer Resume drawing (a paid run)? */
 export function hasResume(actions: readonly VolumeAction[]): boolean {
   return actions.some((a) => a.action === "resume");
 }
 
-/** What Resume drawing would resume: the edition's id, or null when the volume does not offer it. */
-export function resumeTarget(book: ShelfBook): string | null {
-  return hasResume(actionsFor(book)) ? (book.latest_edition?.id ?? null) : null;
+/** What Resume drawing would resume, and who would pay: the edition's id with the lane, where the server names one. Null when the volume does not offer it. */
+export function resumeTarget(book: ShelfBook, key: KeyHere = NO_KEY_HERE): string | null {
+  const id = book.latest_edition?.id;
+  if (!id || !hasResume(actionsFor(book, null, key))) return null;
+  const who = goesOn(book, key)?.who;
+  return who ? `${id} ${who.lane}` : id;
 }
 
 /**
  * The resume clock after what Resume drawing would resume changed (`before` -> `after`, from resumeTarget): set when it
- * appears, kept while it stays on the same edition, restarted when the edition changes, cleared when it goes.
+ * appears, kept while it stays on the same edition and payer, restarted when one of them changes, cleared when it goes.
  */
 export function nextResumeSince(since: number | null, before: string | null, after: string | null, now: number): number | null {
   if (after === null) return null;
@@ -113,7 +135,9 @@ export function resumePress(
 }
 
 /** What the dialog says when it refuses a press on Resume drawing (too soon, or not begun on the button). */
-export const RESUME_AGAIN = "Press again to resume drawing.";
+export const RESUME_AGAIN = PAID_AGAIN.resume;
+/** The same for the button that these actions have: on the person's own key it is called Keep drawing. */
+export const againLine = (actions: readonly VolumeAction[]): string => (actions.some((a) => a.action === "resume" && a.label === OWN_KEY.keep) ? PAID_AGAIN.keep : RESUME_AGAIN);
 
 /** A held key: a repeated Enter or Space keydown. The dialog swallows these so a held key never presses an action. */
 export function isHeldActivation(e: { key: string; repeat: boolean }): boolean {
@@ -206,8 +230,9 @@ function readActions(book: ShelfBook, savedPage?: number | null): VolumeAction[]
  * with "Start from page 1" beside it; with no saved place, or one that is out of range, it reads from page 1. A saved manga of somebody
  * else reads the same way as soon as its first page is there, whatever its maker does with the rest, and can go off the shelf again.
  */
-export function volumeActions(book: ShelfBook, savedPage?: number | null): VolumeAction[] {
+export function volumeActions(book: ShelfBook, savedPage?: number | null, key: KeyHere = NO_KEY_HERE): VolumeAction[] {
   const page = `/books/${book.id}`;
+  const on = goesOn(book, key);
   switch (spineState(book)) {
     case "saved":
       return [...(pageOneWanted(book) ? readActions(book, savedPage) : [{ label: "Book page", kind: "primary" as const, href: page }]), { label: SAVED_ROW.remove, kind: "quiet", action: "unsave" }];
@@ -221,14 +246,14 @@ export function volumeActions(book: ShelfBook, savedPage?: number | null): Volum
       ];
     case "stopped":
       // the server would refuse it: no Resume. The book page says why, and has the drawn pages
-      if (book.latest_edition?.go_on?.can_start === false) {
+      if (!on || book.latest_edition?.go_on?.can_start === false) {
         return [
           { label: "Book page", kind: "primary", href: page },
           ...(drawn(book) > 0 && pageOneReady(book) ? [{ label: "Read the drawn pages", kind: "secondary" as const, href: readHref(book, 1) }] : []),
         ];
       }
       return [
-        { label: "Resume drawing", kind: "primary", action: "resume" },
+        { label: on.who?.lane === "own_key" ? OWN_KEY.keep : "Resume drawing", kind: "primary", action: "resume" },
         ...(drawn(book) > 0 ? [{ label: "Read the drawn pages", kind: "secondary" as const, href: pageOneReady(book) ? readHref(book, 1) : page }] : []),
       ];
     case "unreadable":
@@ -258,18 +283,20 @@ export function visitorActions(book: ShelfBook, savedPage?: number | null): Volu
 }
 
 /** The actions of a volume for the person who is looking at it: the maker's, a reader's, or those of what a reader saved. */
-export function actionsFor(book: ShelfBook, savedPage?: number | null): VolumeAction[] {
-  return bookView(book) === "maker" || spineState(book) === "saved" ? volumeActions(book, savedPage) : visitorActions(book, savedPage);
+export function actionsFor(book: ShelfBook, savedPage?: number | null, key: KeyHere = NO_KEY_HERE): VolumeAction[] {
+  return bookView(book) === "maker" || spineState(book) === "saved" ? volumeActions(book, savedPage, key) : visitorActions(book, savedPage);
 }
 
 const countLine = (a: number, t: number) => (t > 0 ? `${a} of ${t} pages drawn.` : "No pages drawn yet.");
 
 /**
  * Why a provider stopped the drawing, as a sentence: the frame's words for a used-up plan, and a refused key. Any other code
- * gets the neutral words: the cause may not be MiniMax. A free manga stopped for a reason of the free pages: nothing about our account.
+ * gets the neutral words: the cause may not be MiniMax. A free manga stopped for a reason of the free pages: nothing about our account; one on the
+ * person's own key for a reason of theirs, in the book page's words.
  */
 function providerSentence(code: string | null | undefined): string {
   if (code?.startsWith("FREE_")) return code === "FREE_PAGES_OUT" ? ranOutAfter(0) : code === "FREE_DAY_CAP" ? FREE_DAY_ENDED : FREE_NOT_WORKING.title;
+  if (code?.startsWith("OWN_KEY_")) return OWN_KEY.stopped(code as OwnKeyStop, 0, 0).title;
   switch (code) {
     case "PROVIDER_LIMIT":
       return "The MiniMax plan ran out.";
@@ -377,7 +404,7 @@ export function coverColour(book: ShelfBook): SpineColour | "blank" {
  */
 export async function resumeAndOpen(
   book: ShelfBook,
-  deps: { resume: (editionId: string) => Promise<unknown>; go: (href: string) => void; limit?: number | null; now?: number },
+  deps: { resume: (editionId: string) => Promise<unknown>; go: (href: string) => void; limit?: number | null; now?: number; lane?: Lane },
 ): Promise<string | null> {
   const editionId = book.latest_edition?.id;
   if (!editionId) return actionErrorText("resume", "", null);
@@ -385,7 +412,7 @@ export async function resumeAndOpen(
     await deps.resume(editionId);
   } catch (e) {
     const now = deps.now ?? Date.now();
-    const free = freeRefusal(e, "resume", "", now);
+    const free = freeRefusal(e, "resume", "", now, deps.lane);
     if (free) return blockLine(free.block, now, deps.limit);
     const failure = classifyFailure(e);
     return failure.kind === "refused" ? resumeRefusedText(failure, e) : RESUME_UNSURE;
