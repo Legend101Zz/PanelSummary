@@ -72,10 +72,11 @@ def spine_colour(book_id: str) -> str:
     return list(SPINES)[found % len(SPINES)]
 
 
-async def picture(book: LibraryBook, page: Optional[int], hung_up: Callable[[], Awaitable[bool]]) -> Optional[bytes]:
+async def picture(book: LibraryBook, page: Optional[int], hung_up: Callable[[], Awaitable[bool]], part: Optional[str]) -> Optional[bytes]:
     """The PNG for the whole manga, or for one page of it. None: the page is not drawn, or gone. Raises ``CardNotDrawn``, and
-    ``PdfBusy`` when it cannot be drawn now. ``hung_up``: whether nobody waits for it any more."""
-    card = await _card(book, page)
+    ``PdfBusy`` when it cannot be drawn now. ``hung_up``: whether nobody waits for it any more. ``part``: an edition that
+    ``is_a_part`` of the book; None: the one in the feed, as everywhere where others see the book."""
+    card = await _card(book, page, part or book.feed_edition_id)
     if card is None:
         return None
     file = _folder(str(book.id)) / f"{key(card.svg_hash, *card.beside_it)}.png"
@@ -111,9 +112,16 @@ async def _turn(hung_up: Callable[[], Awaitable[bool]]) -> AsyncIterator[None]:
         _in_line -= 1
 
 
-async def _card(book: LibraryBook, page: Optional[int]) -> Optional[_Card]:
-    """What is on the picture now. The edition is the one in the feed, as everywhere where others see the book."""
-    number, edition_id = page or 1, book.feed_edition_id
+async def is_a_part(book: LibraryBook, edition_id: str) -> bool:
+    """Whether a link to this book may name this edition: it is one of this very book, and its first page is drawn."""
+    edition = await Edition.get_motor_collection().find_one({"_id": ObjectId(edition_id), "book_id": str(book.id)}, {"_id": 1})
+    first = {"edition_id": edition_id, "page_number": 1, "status": "accepted"}
+    return edition is not None and await EditionPage.get_motor_collection().count_documents(first, limit=1) > 0
+
+
+async def _card(book: LibraryBook, page: Optional[int], edition_id: Optional[str]) -> Optional[_Card]:
+    """What is on the picture now."""
+    number = page or 1
     if not ObjectId.is_valid(edition_id or "") or not ObjectId.is_valid(book.owner_id or ""):
         return None
     edition = await Edition.find_one({"_id": ObjectId(edition_id), "book_id": str(book.id)})
