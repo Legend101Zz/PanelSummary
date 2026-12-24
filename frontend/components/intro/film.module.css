@@ -1,2 +1,329 @@
-.film { position: fixed; inset: 0; z-index: 100; }
-.top {}
+/* The first-visit film (docs/superpowers/specs/2026-12-25-v04-intro-film-design.md). Here is how every scene looks when it is finished, in three layouts:
+     high   one scene fills the screen, its sentence over its picture: a phone, a tablet held upright
+     low    one scene fills the screen, its sentence beside its picture: a phone on its side, any other small screen that is broader than high
+     wide   from 821 x 560 px: one page of a manga, with a panel for each scene
+   A picture is drawn on a sheet of --w x --h units, and one unit (--u) is as large as the room lets it be: nothing in it can move against the rest.
+   The high pictures are measured on a phone of 390 x 844, the broad ones (low and wide) on the panels of a page of 1440 x 900.
+   The words that say something (the sentences, the steps, the buttons) are not part of a picture: they grow with the text size of the person. */
+
+.film {
+  /* Its pages are paper, by day and at night: the light values of tokens.css, for the film and for the shared buttons in it (Film.test.tsx holds them to it). */
+  color-scheme: light;
+  --app-paper: #F4EFE3;
+  --app-card: #FBF8F1;
+  --app-tint-sun: #F4E5C2;
+  --app-ink: #17140F;
+  --app-ink2: #4A4438;
+  --app-line: #17140F;
+  --app-shadow: #17140F;
+  --app-action: #F26B1D;
+  --app-on-action: #17140F;
+  --app-sky: #5BB8EA;
+  --app-sky-soft: #CBE7F7;
+  --app-focus: #1560B8;
+  --app-dot: rgba(23, 20, 15, 0.20);
+  --app-sun: #F2C849;
+
+  position: fixed;
+  inset: 0;
+  z-index: 100; /* where the dialogs are (Modal.module.css) */
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--app-paper);
+  color: var(--app-ink);
+  font-family: var(--app-font-ui);
+  font-weight: 700;
+  line-height: 1.4;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation; /* two quick taps are two taps, not a zoom */
+  -webkit-tap-highlight-color: transparent;
+}
+.film:focus { outline: none; }
+.film[data-scene="5"] { cursor: default; }
+
+/* ---- over the scenes: how far it is, and the way out */
+.top {
+  position: absolute;
+  z-index: 2;
+  top: env(safe-area-inset-top, 0px);
+  left: max(20px, env(safe-area-inset-left, 0px));
+  right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 18px;
+}
+.marks { flex: 0 1 calc(100% - 96px); display: flex; gap: 6px; }
+.marks i { position: relative; flex: 1; height: 6px; border: 2px solid var(--app-ink); border-radius: 4px; background: var(--app-card); }
+.marks b { position: absolute; inset: -1px; /* over the edge of its border, so that no line shows between them */ background: var(--app-ink); transform: scaleX(0); transform-origin: left; }
+.marks [data-play="now"] b { transform: scaleX(0.55); }
+.marks [data-play="done"] { background: var(--app-ink); }
+.marks [data-play="done"] b { transform: none; }
+.name { display: none; }
+.top .skip { flex: none; padding: 0 16px; }
+
+/* ---- a scene */
+.board { position: absolute; inset: 0; }
+.scene { position: absolute; inset: 0; }
+.scene[data-play="none"] { display: none; }
+.edge { display: none; }
+/* --s: how large the scene is, against the one it was measured on. For the words, which stand on no sheet. */
+.panel { position: absolute; inset: 0; isolation: isolate; overflow: hidden; container-type: size; }
+.back { position: absolute; inset: 0; }
+/* Rays from a clear middle. They reach past the edge of every scene, so that they end nowhere on it. */
+.burst {
+  position: absolute;
+  left: 50%;
+  top: var(--burst-top);
+  width: var(--burst-size);
+  height: var(--burst-size);
+  transform: translate(-50%, -50%);
+  background: repeating-conic-gradient(from 0deg, var(--burst) 0deg 1.4deg, transparent 1.4deg 6deg);
+  -webkit-mask-image: radial-gradient(closest-side, transparent var(--burst-from), #000 var(--burst-full));
+  mask-image: radial-gradient(closest-side, transparent var(--burst-from), #000 var(--burst-full));
+}
+.view {
+  --s: min(100cqw / 390, 100cqh / 844);
+  position: absolute;
+  inset: calc(72px + env(safe-area-inset-top, 0px)) 0 0;
+  display: flex;
+  flex-direction: column;
+  padding: calc(20 * var(--s)) max(20px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(20px, env(safe-area-inset-left, 0px));
+}
+.line {
+  flex: none;
+  position: relative;
+  align-self: center;
+  width: min(100%, max(350px, 350 * var(--s))); /* on a tablet as broad as the picture under it */
+  z-index: 1;
+  padding: 8px 14px;
+  border: 3px solid var(--app-ink);
+  background: var(--app-card);
+  box-shadow: 4px 4px 0 var(--app-ink);
+  font-size: clamp(18px, 25 * var(--s), 32px);
+  font-weight: 900;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+/* ---- a picture. Its lettering is drawn, so it keeps its size on the sheet whatever the text size is. */
+.picture { flex: 1; min-height: 0; position: relative; margin: 6px -20px 0; container-type: size; -webkit-text-size-adjust: none; text-size-adjust: none; }
+.frame {
+  --w: 390;
+  --h: 694;
+  --u: min(100cqw / var(--w), 100cqh / var(--h));
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: calc(var(--w) * var(--u));
+  height: calc(var(--h) * var(--u));
+}
+.frame > * { position: absolute; left: calc((var(--x) - var(--from-x, 0)) * var(--u)); top: calc((var(--y) - var(--from-y, 0)) * var(--u)); }
+.frame > svg { width: calc(var(--wide) * var(--u)); }
+.frame svg { fill: none; stroke: var(--app-ink); stroke-linejoin: round; overflow: visible; }
+.frame > .sfx {
+  left: var(--left, auto);
+  right: var(--right, auto);
+  font: 400 calc(var(--size) * var(--u)) / 1 var(--app-font-display);
+  white-space: nowrap;
+  text-shadow: calc(4 * var(--u)) calc(4 * var(--u)) 0 var(--app-sky);
+  transform: rotate(var(--tilt, -8deg)) skewX(-8deg);
+}
+.page {
+  width: calc(var(--wide) * var(--u));
+  aspect-ratio: 2 / 3;
+  border: calc(3 * var(--u)) solid var(--app-ink);
+  background: var(--app-page-paper);
+  box-shadow: calc(7 * var(--u)) calc(7 * var(--u)) 0 var(--app-ink);
+}
+.page img { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* 1. The PDF drops. */
+.drop { --burst: rgba(23, 20, 15, 0.16); --burst-size: 150cqmax; --burst-from: 34%; --burst-full: 70%; --burst-top: 54%; }
+.drop .back { background-color: var(--app-sky-soft); }
+.pdf {
+  --x: 78; --y: 120; --wide: 234; --high: 354; --room: 35; --size: 25;
+  width: calc(var(--wide) * var(--u));
+  height: calc(var(--high) * var(--u));
+  padding: calc(var(--room) * var(--u));
+  border: calc(4 * var(--u)) solid var(--app-ink);
+  background: var(--app-card);
+  box-shadow: calc(9 * var(--u)) calc(9 * var(--u)) 0 var(--app-ink);
+  font: 400 calc(var(--size) * var(--u)) / 1.1 var(--app-font-display);
+  transform: rotate(7deg);
+}
+.pdf b { display: block; margin-bottom: 0.5em; font-weight: 400; }
+.pdf i { display: block; height: 0.22em; margin: 0.42em 0; background: var(--app-ink); opacity: 0.35; }
+.pdf i:nth-of-type(10) { width: 60%; }
+.tag { position: absolute; right: -1.5em; top: -0.7em; padding: 0.4em 0.55em; border: calc(3 * var(--u)) solid var(--app-ink); background: var(--app-sun); font-size: 0.85em; line-height: 1; }
+.impact { --x: 31; --y: 467; --wide: 335; stroke-width: 4; stroke-linecap: round; }
+.drop .sfx { --left: calc(27 * var(--u)); --y: 487; --size: 66; --tilt: -9deg; }
+
+/* 2. The words fly out. */
+.fly { --burst: rgba(23, 20, 15, 0.16); --burst-size: 196cqmax; --burst-from: 29.5%; --burst-full: 61%; --burst-top: 96%; }
+.fly .back { background-color: var(--app-card); }
+.word {
+  --x: var(--high-x); --y: var(--high-y); --tilt: var(--high-tilt); --size: calc(18.5 * var(--high-times));
+  font-size: calc(var(--size) * var(--u));
+  white-space: nowrap;
+  transform: rotate(var(--tilt));
+}
+.open { --x: 23; --y: 469; --wide: 343; stroke-width: 5; }
+.frame .open { fill: var(--app-card); }
+.open .text { fill: none; stroke-width: 4; stroke-opacity: 0.4; }
+.fly .sfx { --right: calc(27 * var(--u)); --y: 407; --size: 42; }
+
+/* 3. The pen draws. */
+.draw .back { background-color: var(--app-tint-sun); }
+.draw .frame { --h: 664; }
+.draw .page { --x: 39; --y: 14; --wide: 312; }
+.first { clip-path: inset(0 0 55.6%); }
+.pencil { opacity: 0.16; }
+.second { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 66%, 3.5% 79%); }
+.frames { position: absolute; inset: 0; width: 100%; stroke-width: 6; }
+.next { stroke-dasharray: 16 14; opacity: 0.5; }
+.pen { position: absolute; left: 36%; top: 29%; width: 30%; stroke-width: 5; transform: rotate(24deg); transform-origin: 50% 97%; }
+.frame .pen { fill: var(--app-card); }
+.pen .barrel { fill: var(--app-sun); }
+.pen .ring { fill: var(--app-ink); }
+.draw .sfx { --right: calc(20 * var(--u)); --y: 537; --size: 38; }
+
+/* 4. The pages turn. */
+.turn { --burst: rgba(244, 239, 227, 0.28); --burst-size: 170cqmax; --burst-from: 34%; --burst-full: 70%; --burst-top: 55%; }
+.turn .back { background-color: var(--app-ink); }
+.turn .page { --wide: 242; transform: rotate(var(--tilt)); }
+.turn .page:nth-child(1) { --x: 129; --y: 95; --tilt: 12deg; }
+.turn .page:nth-child(2) { --x: 74; --y: 69; --tilt: 3deg; }
+.turn .page:nth-child(3) { --x: 23; --y: 86; --tilt: -7deg; }
+.turn .sfx { --right: calc(27 * var(--u)); --y: 542; --size: 46; --tilt: -7deg; color: var(--app-card); }
+
+/* 5. "YOUR TURN!" It scrolls when the text is large and the screen is small. */
+.yours { --burst: rgba(91, 184, 234, 0.5); --burst-size: 160cqmax; --burst-from: 32%; --burst-full: 66%; --burst-top: 22%; }
+.yours .back { background-color: var(--app-paper); }
+.steps, .actions { align-self: center; width: min(100%, max(342px, 342 * var(--s))); }
+.yours .view { overflow: hidden auto; overscroll-behavior: contain; padding: calc(55 * var(--s)) max(24px, env(safe-area-inset-right, 0px)) calc(34 * var(--s) + env(safe-area-inset-bottom, 0px)) max(24px, env(safe-area-inset-left, 0px)); }
+.title {
+  flex: none;
+  width: min-content;
+  margin: 0 auto calc(73 * var(--s));
+  font: 400 calc(56 * var(--s)) / 1 var(--app-font-display);
+  text-align: center;
+  text-shadow: 4px 4px 0 var(--app-sky);
+  transform: rotate(-4deg);
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+}
+.steps { display: grid; gap: calc(16 * var(--s)); font-size: clamp(16px, 19 * var(--s), 26px); line-height: 1.3; }
+.steps li { display: flex; align-items: center; gap: 12px; }
+.steps b {
+  flex: none;
+  display: grid;
+  place-items: center;
+  --box: max(28px, 42 * var(--s));
+  width: var(--box);
+  height: var(--box);
+  border: 3px solid var(--app-ink);
+  background: var(--app-sun);
+  font: 400 calc(0.48 * var(--box)) / 1 var(--app-font-display);
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+}
+.actions { display: grid; gap: 12px; margin-top: auto; padding-top: 20px; }
+.actions .action { min-height: 52px; font-size: 18px; white-space: normal; }
+
+/* On its own black scene the film's marks are light, and so is the ring of the focus. */
+@media (max-width: 820.98px), (max-height: 559.98px) {
+  .film[data-scene="4"] { --app-focus: #8FD3FA; }
+  .film[data-scene="4"] .marks i { border-color: var(--app-card); background: transparent; }
+  .film[data-scene="4"] .marks b, .film[data-scene="4"] .marks [data-play="done"] { background: var(--app-card); }
+}
+
+/* ---------------------------------------------------------------- the broad pictures: low and wide */
+@media (min-width: 821px) and (min-height: 560px), (min-aspect-ratio: 1/1) {
+  .pdf { --x: 206; --y: 72; --wide: 170; --high: 257; --room: 46; --size: 21; }
+  .pdf i:nth-of-type(6) { width: 60%; }
+  .pdf i:nth-of-type(n + 7) { display: none; }
+  .impact { --x: 144; --y: 305; --wide: 309; }
+  .drop .frame { --w: 515; --h: 378; }
+  .drop .sfx { --left: calc(26 * var(--u)); --y: 267; --size: 62; }
+
+  .fly .frame { --w: 887; --h: 378; }
+  .word { --x: var(--broad-x); --y: var(--broad-y); --tilt: var(--broad-tilt); --size: calc(21 * var(--broad-times)); }
+  .open { --x: 248; --y: 217; --wide: 390; }
+  .fly .sfx { --right: calc(53 * var(--u)); --y: 271; --size: 46; }
+
+  .draw .frame { --w: 507; --h: 391; }
+  .draw .page { --x: 177; --y: 35; --wide: 289; }
+  .draw .sfx { --left: calc(18 * var(--u)); --right: auto; --y: 290; --size: 29; }
+
+  .turn .frame { --w: 446; --h: 391; }
+  .turn .page { --wide: 205; }
+  .turn .page:nth-child(1) { --x: 201; --y: 149; --tilt: 13deg; }
+  .turn .page:nth-child(2) { --x: 125; --y: 137; }
+  .turn .page:nth-child(3) { --x: 49; --y: 145; }
+  .turn .sfx { --right: calc(31 * var(--u)); --y: 74; --size: 30; }
+}
+
+/* ---------------------------------------------------------------- low: the sentence beside the picture */
+@media (min-aspect-ratio: 1/1) and (max-width: 820.98px), (min-aspect-ratio: 1/1) and (max-height: 559.98px) {
+  .view { --s: min(100cqw / 844, 100cqh / 390); flex-direction: row; align-items: center; gap: 20px; padding-top: 0; padding-bottom: max(10px, env(safe-area-inset-bottom, 0px)); }
+  .line { flex: 0 1 auto; width: auto; max-width: 34%; font-size: clamp(18px, 24 * var(--s), 32px); }
+  .picture { align-self: stretch; margin: 0; }
+  /* the sentence is not on the sheet, so the sheet begins under its place; and no panel cuts a page off, so it holds the whole of it */
+  .fly .line, .draw .line { max-width: 30%; }
+  .drop .frame { --from-y: 44; --h: 334; }
+  .fly .frame { --from-x: 66; --w: 786; }
+  .draw .frame { --from-y: 22; --h: 460; }
+  .turn .frame { --from-y: 60; --h: 424; }
+
+  .yours .view { display: grid; grid-template: auto auto / 1.1fr 1fr; align-content: start; align-content: safe center; align-items: start; gap: calc(26 * var(--s)) 32px; padding-top: 10px; padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
+  .title { justify-self: start; width: auto; margin: 0; font-size: calc(40 * var(--s)); white-space: nowrap; }
+  .steps, .actions { width: auto; }
+  .steps { gap: calc(10 * var(--s)); }
+  .actions { grid-area: 1 / 2 / 3 / 3; align-self: center; margin: 0; padding: 0; }
+}
+
+/* ---------------------------------------------------------------- wide: a page of five panels */
+@media (min-width: 821px) and (min-height: 560px) {
+  .film { --head: max(9%, 76px); }
+  .top { top: 0; left: 2.2%; right: 2.2%; height: calc(var(--head) - 5px); padding: 0; }
+  .marks { flex: 0 1 min(420px, 34%); }
+  .name { display: block; position: absolute; left: 0; right: 0; font: 400 24px/1 var(--app-font-display); text-align: center; pointer-events: none; -webkit-text-size-adjust: none; text-size-adjust: none; }
+
+  .board { inset: var(--head) 0 3.5%; }
+  .scene, .scene[data-play="none"] { display: block; inset: auto; left: var(--panel-left); top: var(--panel-top); width: var(--panel-width); height: var(--panel-height); }
+  .panel { clip-path: var(--panel-cut); }
+  .edge { display: block; position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+  .edge polygon { fill: none; stroke: var(--app-ink); stroke-width: 6; }
+  .scene[data-play="none"] .edge { opacity: 0.3; }
+  .scene[data-play="none"] .edge polygon { stroke-width: 3; stroke-dasharray: 9 9; }
+
+  .view { inset: 0; display: block; padding: 0; }
+  .drop .view { --s: min(100cqw / 515, 100cqh / 378); }
+  .fly .view { --s: min(100cqw / 887, 100cqh / 378); }
+  .draw .view { --s: min(100cqw / 507, 100cqh / 391); }
+  .turn .view { --s: min(100cqw / 446, 100cqh / 391); }
+  .line { position: absolute; left: calc(22 * var(--s)); top: calc(22 * var(--s)); width: max-content; max-width: calc(100% - 44 * var(--s)); padding: calc(8 * var(--s)) calc(14 * var(--s)); font-size: max(16px, 21 * var(--s)); }
+  .fly .line { left: calc(70 * var(--s)); }
+  .draw .line { top: calc(20 * var(--s)); max-width: 7.2em; }
+  .turn .line { left: calc(20 * var(--s)); top: calc(20 * var(--s)); }
+  .picture { position: absolute; inset: 0; margin: 0; }
+
+  .yours .view { --s: min(100cqw / 461, 100cqh / 391); display: flex; padding: calc(23 * var(--s)) calc(30 * var(--s)) calc(22 * var(--s)) max(30 * var(--s), 5.6cqw + 5px); /* the left edge is slanted */ }
+  .title { width: auto; margin: 0 auto calc(22 * var(--s)); font-size: calc(40 * var(--s)); white-space: nowrap; }
+  .steps, .actions { width: auto; align-self: stretch; }
+  .steps { gap: calc(7 * var(--s)); font-size: max(16px, 17 * var(--s)); }
+  .steps b { --box: max(22px, 38 * var(--s)); }
+  .actions { gap: calc(9 * var(--s)); padding-top: 4px; }
+  .actions .action { min-height: max(44px, 48 * var(--s)); font-size: max(16px, 17 * var(--s)); }
+}
+/* On the smallest of these pages a sentence is as small as it may be, and its picture is smaller still: the picture makes room for it. */
+@media (min-width: 821px) and (max-width: 999.98px) and (min-height: 560px), (min-width: 821px) and (min-height: 560px) and (max-height: 659.98px) {
+  .fly .line { left: calc(5cqw + 8px); top: 8px; }
+  .word:nth-child(8) { --y: 86; }
+  .draw .line { max-width: 175px; }
+  .steps { gap: 3px; }
+}

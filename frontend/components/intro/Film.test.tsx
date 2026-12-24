@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { resolve } from "node:path";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -368,5 +370,28 @@ describe("ready", () => {
     lettering.forEach((no) => no(new Error("NetworkError")));
     await all;
     expect(is).toBe(true);
+  });
+});
+
+describe("the files of the film", () => {
+  const read = (path: string) => readFileSync(resolve(__dirname, path), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  /** The colours a rule sets: name and value. */
+  const colours = (rule: string) => new Map([...rule.matchAll(/(--app-[\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value]));
+  const rule = (css: string, selector: string) => css.slice(css.indexOf(`${selector} {`)).split("}")[0];
+
+  it("the film is light at night too: it sets every colour that it, its buttons and its dots use and that the night changes", () => {
+    const tokens = read("../../app/tokens.css");
+    const [day, night] = [colours(rule(tokens, ":root")), colours(rule(tokens, ':root[data-theme="dark"]'))];
+    const film = read("film.module.css");
+    const own = colours(rule(film, "\n.film"));
+    const used = new Set([film, read("../ui/Button.module.css"), rule(read("../ui/motifs.module.css"), ".tone")].flatMap((css) => [...css.matchAll(/var\((--app-[\w-]+)/g)].map(([, name]) => name)));
+    const changing = [...used].filter((name) => night.has(name));
+    expect(changing.length).toBeGreaterThan(8);
+    expect(Object.fromEntries(changing.map((name) => [name, own.get(name)]))).toEqual(Object.fromEntries(changing.map((name) => [name, day.get(name)])));
+  });
+
+  it("the pictures weigh 130 kB at most, together", () => {
+    const art = resolve(__dirname, "art");
+    expect(readdirSync(art).reduce((sum, name) => sum + statSync(resolve(art, name)).size, 0)).toBeLessThanOrEqual(130_000);
   });
 });
