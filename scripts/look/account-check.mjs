@@ -83,6 +83,8 @@ const W = {
 };
 /** The foot of the rail: who is signed in, or the guest's sentence and button, and the version line. */
 const RAIL_FOOT = "aside > div:last-child";
+// The sign-in notice's own line comes first in the content; the notice that somebody else is signed in has one after it, and so has the shelf.
+const SIGN_IN_NOTICE = "#app-content > [role=status]:first-child";
 // Drawing (the plan review choice) is the maker's: a guest and a member are not offered it
 const GUEST_CHAPTERS = ["Reading", "Look", "Account", "About"];
 const MEMBER_CHAPTERS = ["Reading", "Look", "Privacy", "Account", "About"];
@@ -452,12 +454,12 @@ for (const [w, h] of SIZES) {
       // ---- the two notices, once
       for (const kind of ["closed", "failed"]) {
         await go(page, `/?signin=${kind}`);
-        const notice = page.locator("#app-content > [role=status]");
+        const notice = page.locator(SIGN_IN_NOTICE);
         const said = (await notice.innerText()).replace(/\s+/g, " ");
         check(said.includes(kind === "closed" ? W.closed : W.failed), t(`?signin=${kind}: the notice says "${kind === "closed" ? W.closed : W.failed}"`));
         // the front door keeps the word on the way to the feed, where a guest starts
         check(new URL(page.url()).pathname === "/feed", t(`/?signin=${kind}: it is the feed, at its clean address (${page.url().replace(WEB, "")})`));
-        await checkLook(page, "#app-content > [role=status]", t(`?signin=${kind} notice`));
+        await checkLook(page, SIGN_IN_NOTICE, t(`?signin=${kind} notice`));
         const nb = await notice.locator("> div").boundingBox();
         if (big) {
           // the rail: the feed has an aside of its own, for the manga's facts
@@ -1139,8 +1141,6 @@ for (const theme of THEMES) {
 {
   const HAPPY = "1299c0bd0f84fc7722eeb820";
   const EDITION = "8bd807c518ebcbba9dc61bee";
-  // the notice's own line comes first; the shelf has another one, for a volume that was taken off
-  const STATUS = "#app-content > [role=status]:first-child";
   for (const [w, h] of SIZES) {
     for (const kind of ["closed", "failed"]) {
       const tg = (what) => `Back ${w}x${h} ?signin=${kind}: ${what}`;
@@ -1152,7 +1152,7 @@ for (const theme of THEMES) {
         const before = rsc.length;
         await page.waitForTimeout(800);
         check(rsc.length === before, tg(`the clean-up fetched nothing (RSC requests ${before} -> ${rsc.length})`));
-        check((await page.locator(STATUS).innerText()).includes("Sign-in"), tg("the notice is shown"));
+        check((await page.locator(SIGN_IN_NOTICE).innerText()).includes("Sign-in"), tg("the notice is shown"));
         const keys = await page.evaluate(() => (history.state ? Object.keys(history.state) : null));
         check(!!keys && keys.includes("__NA"), tg(`history.state keeps Next's own key (${JSON.stringify(keys)})`));
         check(!page.url().includes("signin"), tg("the address is clean"));
@@ -1166,7 +1166,7 @@ for (const theme of THEMES) {
         await page.waitForTimeout(1200);
         check(page.url() === `${WEB}/shelf`, tg(`Back goes to the clean shelf address (${page.url().replace(WEB, "")})`));
         check((await page.locator(`[data-vol="${HAPPY}"]`).count()) === 1, tg("after Back the SHELF is shown, not the book page"));
-        check((await page.locator(STATUS).innerText()) === "", tg("no notice after Back"));
+        check((await page.locator(SIGN_IN_NOTICE).innerText()) === "", tg("no notice after Back"));
         // away to Settings and Back once more
         await page.locator('a[href="/settings"]:visible').first().click();
         await page.waitForURL("**/settings");
@@ -1175,7 +1175,7 @@ for (const theme of THEMES) {
         check(page.url() === `${WEB}/shelf` && (await page.locator(`[data-vol="${HAPPY}"]`).count()) === 1, tg(`a second Back: the clean address and the shelf (${page.url().replace(WEB, "")})`));
         await page.reload({ waitUntil: "load" });
         await page.waitForTimeout(800);
-        check((await page.locator(STATUS).innerText()) === "" && !page.url().includes("signin"), tg("a reload does not repeat the notice"));
+        check((await page.locator(SIGN_IN_NOTICE).innerText()) === "" && !page.url().includes("signin"), tg("a reload does not repeat the notice"));
         check(errors.length === 0, tg(`no console errors${errorBlock(errors)}`));
         await ctx.close();
       }

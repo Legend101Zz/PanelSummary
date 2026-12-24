@@ -158,8 +158,8 @@ async function look(page, tag, name, scope = "main") {
 }
 const guestMe = (b) => ({ ...b, user: null, can_make: false, can_delete: false });
 
-/** The end of the day of the free pages: the next 00:00 UTC. */
-const DAY_ENDS = new Date((Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000).toISOString();
+/** The end of the day of the free pages: the next 00:00 UTC. In the last 20 minutes before it, the one after: the check runs for about 9, and once the time is past the site rightly says that they "were used up". */
+const DAY_ENDS = new Date((Math.floor((Date.now() + 20 * 60_000) / 86_400_000) + 1) * 86_400_000).toISOString();
 /** A member who may make manga, with `left` of their 10 free pages. */
 const memberMe = (left) => (b) => ({
   ...b, can_make: true, making: "open", signup: "open", can_delete: true, user: { ...b.user, name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" },

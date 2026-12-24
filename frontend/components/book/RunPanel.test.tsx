@@ -240,6 +240,19 @@ describe("RunPanel", () => {
     expect(html).toContain("Why these pages are missing");
   });
 
+  it("partial with no page drawn: what happened and what the button does, and nothing about a story or drawn pages", () => {
+    const text = (statuses: PageStatus[]) => panel("partial", edition("completed_with_failures", statuses)).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+    const none = text([F, F, F]);
+    expect(none).toContain("0 of 3 pages are drawn. 3 pages could not be drawn.");
+    expect(none).toContain("Pages 1, 2 and 3 are missing.");
+    expect(none).toContain("Retry failed pages tries the missing pages again.");
+    expect(none).not.toMatch(/The story still reads|pages that are drawn stay/);
+    // with one page there is something to read, and something that stays
+    const one = text([A, F, F]);
+    expect(one).toContain("Pages 2 and 3 are missing. The story still reads, with a gap.");
+    expect(one).toContain("tries the missing pages again. The pages that are drawn stay as they are.");
+  });
+
   it("provider stop: a phone leaves the note's title out (the sentence and the icon stay)", () => {
     const stop = { code: "PROVIDER_LIMIT", type: "rate_limit_error", http_status: 429, message: "usage limit exceeded (2056)", at: "2026-12-18T00:18:00Z", stage: "drawing", page: 7 };
     const e = edition("failed", [A, A, A, A, A, A, P, P], { provider_stop: stop } as unknown as Partial<EditionDetail>);

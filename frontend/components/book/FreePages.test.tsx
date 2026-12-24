@@ -520,6 +520,20 @@ describe("going on with a free manga", () => {
     const t = said(panel("partial", edition("completed_with_failures", [A, F, F, F]), { free: view({ state: free({ left: 2 }) }) }));
     expect(t).toContain("You have 2 free pages left, so it can draw 2 of the 3.");
   });
+  it("no page could be drawn: Retry says what it uses, and nothing about pages that stay", () => {
+    const t = said(panel("partial", edition("completed_with_failures", [F, F]), { free: view() }));
+    expect(t).toContain("Retry failed pages tries the missing pages again. Each page it draws uses one of your free pages.");
+    expect(t).not.toMatch(/The story still reads|pages that are drawn stay/);
+  });
+  it("the hint of the Pages asks to pick one only when one is drawn, for the site owner and for a member", () => {
+    const grid = (state: "partial" | "stopped", statuses: PageStatus[], over: object) => said(draw(createElement(PagesGrid, { bookId: BOOK.id, edition: edition("failed", statuses), state, sectionTitles: {}, canRedraw: false, redrawing: null, onRedraw: () => {}, ...over })));
+    for (const state of ["partial", "stopped"] as const)
+      for (const over of [{}, { free: view() }]) {
+        expect(grid(state, [F, P], over)).toContain("0 of 2 drawn.");
+        expect(grid(state, [F, P], over)).not.toContain("Pick one");
+        expect(grid(state, [A, P], over)).toContain("1 of 2 drawn. Pick one to start reading there.");
+      }
+  });
   it("a refused Draw this page again is answered on a finished book too, and read out", () => {
     const e = edition("complete", [A, A]);
     const b = block("FREE_DAY_BUDGET");

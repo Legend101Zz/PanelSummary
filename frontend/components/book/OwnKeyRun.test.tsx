@@ -227,6 +227,9 @@ describe("the end, on the own key", () => {
     expect(t).toContain("0 of 2 pages are drawn. 2 pages could not be drawn.");
     expect(t).toContain("This page could not be drawn.");
     expect(t).not.toMatch(/The MiniMax plan|token plan/);
+    // no page is drawn: none stays, and there is no story to read
+    expect(t).toContain("Retry with my key tries the missing pages again. Your provider bills you for each page it draws.");
+    expect(t).not.toMatch(/The story still reads|pages that are drawn stay/);
   });
   it("Draw this page again: about a cent, from their provider", () => {
     const e = edition("complete", [A, A]);
