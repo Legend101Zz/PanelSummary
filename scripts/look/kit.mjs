@@ -1,6 +1,7 @@
 // Helpers that account-check.mjs and visitor-check.mjs share: the measuring of a screen, and the checks of a dialog.
 // Each check function returns its checks as [passed, message] pairs; the calling script feeds them to its own check().
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +19,9 @@ const CHROME_QUIET = fileURLToPath(new URL("./chrome-quiet.sh", import.meta.url)
 export function launchChrome(extra = {}, chromium = createRequire(new URL("../../package.json", import.meta.url))("playwright-core").chromium) {
   return chromium.launch({ executablePath: CHROME_QUIET, headless: true, ...extra });
 }
+
+/** Whether the site beside this script has its Share buttons: `FEATURES.share` in frontend/lib/features.ts. */
+export const sharingIsOn = () => /\bshare: true\b/.test(readFileSync(new URL("../../frontend/lib/features.ts", import.meta.url), "utf8"));
 
 /**
  * Around a route callback that asks the server itself (`route.fetch()`). The app asks again and again, so such a call can still be out when the

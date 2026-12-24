@@ -3,7 +3,7 @@
 // and no model.
 //
 //   cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8150 npx next build
-//   node scripts/look/share-check.mjs [--only tags,alike,pages,lost,headers,secret,off,still,address,shots]
+//   node scripts/look/share-check.mjs [--only tags,alike,pages,lost,headers,secret,off,still,address,menu,shots]
 //
 // Env: LOOK_URL (default http://localhost:3150: where the web server is started), LOOK_API (default http://localhost:8150: exactly the NEXT_PUBLIC_API_URL of the
 // build, where this script answers), LOOK_OUT (pictures; default the temp dir). Both ports must be free.
@@ -21,6 +21,10 @@
 //             costs nothing, and lost twice, the reload that is asked for opens the page that was wanted
 //   still     in Chrome: nothing moves when it is decided who is looking, for a guest, a member and the maker, wide and phone, also when the book answers late
 //   address   in Chrome: the address follows the page in the same entry of the history; Back and a reload open that page
+//   menu      in Chrome: the share menu, when the build has FEATURES.share on (else that there is no Share button anywhere). Who has the button; that the menu is
+//             loaded when somebody goes for it, and asks nobody but the site; the picture that is slow, or does not come; copying, also when the browser refuses; a
+//             secret link that is made and turned off, with answers that are lost or refused and a session that has ended; keys, wheel and finger over it; every
+//             size, also low windows, a title of 300 letters and doubled text; and that nothing moves
 //   shots     pictures, light and dark, wide and phone
 //
 // Last line: PASSED|FAILED: N ok, M failed. Pictures: <dir>
@@ -32,9 +36,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { launchChrome } from "./kit.mjs";
+import { launchChrome, sharingIsOn } from "./kit.mjs";
 
-const PARTS = ["tags", "alike", "pages", "lost", "headers", "secret", "off", "still", "address", "shots"];
+const PARTS = ["tags", "alike", "pages", "lost", "headers", "secret", "off", "still", "address", "menu", "shots"];
 const argv = process.argv.slice(2);
 const chosen = argv[0] === "--only" ? (argv[1]?.split(",") ?? []) : PARTS;
 if ((argv.length && (argv.length !== 2 || argv[0] !== "--only")) || chosen.some((p) => !PARTS.includes(p))) {
@@ -70,6 +74,8 @@ const CARD = "c4rd_of_the_link-0123456789abcdefghijklmnop";
 /** A stranger's titles: none of them may end the tag it stands in, and each must arrive whole. */
 const TITLES = [`</title><script>alert(1)</script>`, `"><img src=x onerror=alert(1)>`, `Fish & Chips 'to go' &amp; $& %s`, "🦊 狐の話", "حكاية ‮طويلة", "Long ".repeat(60).trim(), "two\nlines"];
 const TITLED = TITLES.map((title, i) => ({ id: id(0x100 + i), title }));
+/** The private manga whose secret link the maker makes and turns off in the part `menu`. */
+const OWN = id(10);
 const MAKER = "ps_session=the-makers-session";
 const MEMBER = "ps_session=a-members-session";
 
@@ -80,6 +86,7 @@ const books = {
   [HIDDEN]: { title: "A hidden manga", visibility: "private", hidden: true },
   [UNDRAWN]: { title: "A manga with no page", visibility: "public", undrawn: true },
   [REDRAWN]: { title: "A manga that is drawn anew", visibility: "public" },
+  [OWN]: { title: "A manga of one's own", visibility: "private" },
   ...Object.fromEntries(TITLED.map((b) => [b.id, { title: b.title, visibility: "public" }])),
 };
 let linkIsOn = true;
@@ -89,6 +96,15 @@ let bookTakes = 0;
 let linkFails = 0;
 /** This page breaks the reader. */
 let badPage = 0;
+/** The link of OWN, when it is on, and how many there were. */
+let made = null;
+let madeCount = 0;
+/** What becomes of a press that makes or ends it: "done", "lost" (done, but the answer never comes), "refused" (503), "public" or "removed" (in another tab). */
+let press = "done";
+/** The maker's session has ended. */
+let signedOut = false;
+/** The preview pictures: milliseconds until they are drawn, and the answer. */
+let cards = { takes: 0, status: 200 };
 /** Every request that arrived here. */
 let heard = [];
 
@@ -101,10 +117,12 @@ const editionView = (book) => ({
   id: editionOf(book), book_id: book, job_id: null, error: null, policy: {}, provider_stop: null, scope: null, active_seconds: 300, draw_estimate_usd: null, own_draw_estimate_usd: null,
 });
 
-function answer(path, { cookie = "", "x-share-link": link }) {
-  const mine = cookie.includes(MAKER);
-  if (path === "/auth/me") return { user: cookie.includes("ps_session") ? { id: "u", name: "Sample", handle: mine ? "writer" : "sample", email: "x@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null } : null, signup: "open", google: true, can_make: false, making: "owner", own_key: false, can_delete: false };
-  if (path === "/links/me") return link === LINK && linkIsOn ? { book_id: PRIVATE, card: CARD } : null;
+function answer(path, { cookie = "", "x-share-link": link }, query = "") {
+  const mine = cookie.includes(MAKER) && !signedOut;
+  if (path === "/feed") return { items: [PUBLIC, TITLED[5].id, REDRAWN].map((b) => ({ book_id: b, edition_id: editionOf(b), title: books[b].title, author: sample.book.author, owner_handle: "writer", pages: [1, 2, 3, 4], drawing: false, mine, saved: false })), next_cursor: null, has_newer: false };
+  if (path === "/books") return mine && !query ? [answer(`/books/${OWN}`, { cookie }), answer(`/books/${PUBLIC}`, { cookie })].map(({ link: _link, ...book }) => book) : [];
+  if (path === "/auth/me") return { user: cookie.includes("ps_session") && !signedOut ? { id: "u", name: "Sample", handle: mine ? "writer" : "sample", email: "x@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null } : null, signup: "open", google: true, can_make: false, making: "owner", own_key: false, can_delete: false };
+  if (path === "/links/me") return link === LINK && linkIsOn ? { book_id: PRIVATE, card: CARD } : made && link === made ? { book_id: OWN, card: cardOf(made) } : null;
   const byLink = link === LINK && linkIsOn ? PRIVATE : null;
   const readable = (book) => books[book] && ((books[book].visibility === "public" && !books[book].undrawn) || (mine && !books[book].hidden) || byLink === book);
   const [, kind, name, more, n] = path.split("/");
@@ -115,12 +133,13 @@ function answer(path, { cookie = "", "x-share-link": link }) {
     return {
       id: book, title: books[book].title, author: sample.book.author, status: "parsed", error: null, page_count: 22, word_count: 4775, section_count: 4, parser: "x", parse_job_id: null, created_at: sample.book.created_at,
       owner_handle: "writer", visibility: books[book].visibility, mine, can_edit: mine, can_make: mine, can_see_source: mine, sections: [], page_words: [], latest_edition: editionView(book), saved: false, feed_edition_id: books[book].undrawn ? null : editionOf(book),
+      undrawn: !!books[book].undrawn, ...(mine ? { link: book === OWN ? made : null } : {}),
     };
   }
   const newer = { ...editionView(book), id: NEWER, status: "drawing", pages_accepted: 1, finished_at: null };
   if (kind === "books" && more === "editions") return [...(book === REDRAWN ? [newer] : []), editionView(book)];
   if (name === NEWER) return more ? null : { ...newer, job: null, has_plan: true, plan_omitted: null, book: null, pages: pages.map((p) => ({ ...p, status: p.page_number === 2 ? "accepted" : "pending" })) };
-  if (kind === "editions" && !more) return { ...editionView(book), job: null, has_plan: true, plan_omitted: null, book: { title: books[book].title, author: sample.book.author, sections: [], cast: [], claims: [] }, pages };
+  if (kind === "editions" && !more) return { ...editionView(book), job: null, has_plan: true, plan_omitted: null, book: { title: books[book].title, author: sample.book.author, sections: [], cast: [], claims: [] }, pages: books[book].undrawn ? pages.map((p) => ({ ...p, status: p.page_number === 1 ? "failed" : p.status })) : pages };
   if (kind === "editions" && more === "pages") {
     const found = sample.pages.find((p) => p.page_number === Number(n));
     if (!found) return null;
@@ -129,6 +148,21 @@ function answer(path, { cookie = "", "x-share-link": link }) {
   }
   return null;
 }
+
+/** The address of the picture that goes with a link of OWN. */
+const cardOf = (link) => link.replace("mAde", "card");
+/** A press on "Make a secret link" (`on`) or "Turn off this link", as the server takes it. */
+function linkPressed(on, { cookie = "" }) {
+  if (signedOut || !cookie.includes(MAKER)) return [404, { detail: "Nothing is here." }]; // a private manga is not there for a stranger
+  if (press === "refused") return [503, { detail: "PanelSummary is busy. Try again." }];
+  if (press === "removed") return delete books[OWN], [404, { detail: "Nothing is here." }];
+  if (press === "public") return (books[OWN].visibility = "public"), [409, { detail: "This manga is public. Share its normal link." }];
+  if (on) made ??= `mAde_${++madeCount}`.padEnd(43, "x");
+  else made = null;
+  return [press === "lost" ? 0 : 200, { link: made, card: made && cardOf(made) }];
+}
+/** A preview picture, with what it is of in words. */
+const picture = (path) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630"><path fill="#F4EFE3" d="M0 0h1200v630H0z"/><path fill="#4DB37E" d="M0 0h40v630H0z"/><text x="90" y="330" font-family="sans-serif" font-size="56">${path.replace("/cards/", "").slice(0, 34)}</text></svg>`;
 
 const api = createServer((req, res) => {
   const cors = { "access-control-allow-origin": WEB.origin, "access-control-allow-credentials": "true", "access-control-allow-headers": "content-type, x-share-link", "cache-control": "no-store" };
@@ -140,7 +174,17 @@ const api = createServer((req, res) => {
   if (path.includes(DOWN.hangs) || req.headers["x-share-link"] === HANGS_LINK) return;
   if (path.includes(DOWN[503])) return res.writeHead(503, cors).end();
   if (fromBrowser && path === "/links/me" && linkFails) return linkFails--, res.writeHead(503, cors).end();
-  const body = answer(path, req.headers);
+  if (path.startsWith("/cards/")) return void setTimeout(() => res.writeHead(cards.status, { ...cors, "content-type": "image/svg+xml" }).end(cards.status === 200 ? picture(path) : ""), cards.takes);
+  if (req.method === "POST" && path === `/books/${OWN}/link`) {
+    let sent = "";
+    req.on("data", (d) => (sent += d));
+    return req.on("end", () => {
+      const [status, said] = linkPressed(JSON.parse(sent).on, req.headers);
+      if (!status) return req.socket.destroy();
+      setTimeout(() => res.writeHead(status, { ...cors, "content-type": "application/json" }).end(JSON.stringify(said)), 150);
+    });
+  }
+  const body = answer(path, req.headers, req.url.split("?")[1]);
   const say = () => res.writeHead(body === null ? 404 : 200, { ...cors, "content-type": "application/json" }).end(JSON.stringify(body ?? { detail: "Nothing is here." }));
   if (fromBrowser && bookTakes && /^\/books\/\w+$/.test(path)) setTimeout(say, bookTakes);
   else say();
@@ -223,14 +267,14 @@ const askedOfApi = async (work) => {
 // ---------------------------------------------------------------------------- Chrome
 let browser = null;
 /** A tab that notes every request with its headers, every console line, and every movement of the page. */
-async function open({ width = 1440, theme = "light", cookie = "" } = {}) {
+async function open({ width = 1440, height = width < 700 ? 844 : 900, theme = "light", cookie = "", motion = "reduce" } = {}) {
   browser ??= await launchChrome();
-  const ctx = await browser.newContext({ viewport: { width, height: width < 700 ? 844 : 900 }, colorScheme: theme, reducedMotion: "reduce", hasTouch: width < 700, isMobile: width < 700 });
+  const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: theme, reducedMotion: motion, hasTouch: width < 700, isMobile: width < 700, permissions: ["clipboard-read", "clipboard-write"] });
   if (cookie) await ctx.addCookies([{ name: "ps_session", value: cookie.split("=")[1], domain: WEB.hostname, path: "/", httpOnly: true, sameSite: "Lax" }]);
   await ctx.addInitScript(() => {
     window.__moved = [];
     new PerformanceObserver((l) => {
-      for (const e of l.getEntries()) window.__moved.push({ by: e.value, what: e.sources.map((s) => `${s.node?.nodeName ?? "?"}.${s.node?.className ?? ""}`).join(", ") });
+      for (const e of l.getEntries()) window.__moved.push({ by: e.value, word: e.sources.length > 0 && e.sources.every((s) => s.node?.parentElement?.closest("button, [class*=KeepPrivate_line]")), what: e.sources.map((s) => { const el = s.node?.nodeType === 1 ? s.node : s.node?.parentElement; return `${s.node?.nodeName ?? "?"} of ${el?.closest("[class]:not(svg)")?.className ?? "?"} "${el?.closest("p, h1, h2, div")?.textContent.slice(0, 30) ?? ""}" from ${Math.round(s.previousRect.x)},${Math.round(s.previousRect.y)} to ${Math.round(s.currentRect.x)},${Math.round(s.currentRect.y)}`; }).join(", ") });
     }).observe({ type: "layout-shift", buffered: true });
   });
   const tab = await ctx.newPage();
@@ -252,6 +296,19 @@ async function open({ width = 1440, theme = "light", cookie = "" } = {}) {
   tab.on("console", (m) => seen.console.push(m.text()));
   tab.on("pageerror", (e) => seen.console.push(String(e)));
   return { ctx, tab, seen };
+}
+/** The Share button that can be pressed, and the menu. */
+const shareButton = (tab) => tab.locator('button[aria-label="Share"]:visible:not([inert] *)');
+const menu = (tab) => tab.locator("[data-account-modal]");
+const inMenu = (tab, what) => menu(tab).locator(`${what}:visible`);
+/** What has moved since the last time this was asked. The words in a button that was pressed ("Turning it off") are not a move, nor is the padlock of the line beside
+ * Keep private, which goes with its words. */
+const moved = (tab) => tab.evaluate(() => window.__moved.splice(0).filter((m) => !m.word).map((m) => `${m.by.toFixed(4)} ${m.what}`));
+/** Opens the menu; `at` is what stands in it when it has asked what it needs. */
+async function openMenu(tab, at = "[data-share=copy]") {
+  await shareButton(tab).click();
+  await inMenu(tab, at).waitFor();
+  await tab.waitForTimeout(250); // it has come in
 }
 /** The page that is drawn now, by the counter in the bar and the art in its shadow root. */
 const drawn = (tab, n) =>
@@ -621,6 +678,333 @@ const parts = {
     await drawn(own.tab, 1);
     check(new URL(own.tab.url()).pathname === `/m/${PRIVATE}` && (await own.tab.locator("[role=note]").count()) === 0, "the maker reads their private manga there: a page that is not in it is page 1, and nobody shared it");
     await own.ctx.close();
+  },
+
+  async menu() {
+    const on = sharingIsOn();
+    for (const [who, cookie, path, has] of [
+      ["a guest reads a public manga", "", `/m/${PUBLIC}`, true],
+      ["a guest reads with a secret link", "", `/s/${LINK}`, false],
+      ["the maker opens their secret link", MAKER, `/s/${LINK}`, false],
+      ["the maker reads a private manga", MAKER, `/m/${OWN}`, true],
+      ["a guest in the feed", "", "/feed", true],
+      ["a guest on a book page", "", `/books/${PUBLIC}`, true],
+      ["the maker on the page of a private manga", MAKER, `/books/${OWN}`, true],
+      ["the maker on the page of a manga with no first page", MAKER, `/books/${UNDRAWN}`, false],
+    ]) {
+      const { ctx, tab } = await open({ cookie });
+      await tab.goto(WEB.origin + path);
+      await tab.waitForFunction(() => [...document.querySelectorAll("div")].some((d) => d.shadowRoot?.querySelector("svg")) || /pages/i.test(document.querySelector("main")?.textContent ?? ""));
+      await quiet(tab);
+      const count = await shareButton(tab).count();
+      check(count === (on && has ? 1 : 0), `${who}: ${count ? "a" : "no"} Share button`);
+      await ctx.close();
+    }
+    if (!on) return info("this build has FEATURES.share off: there is no menu to look at");
+
+    // ---- how it is loaded
+    for (const [path, width] of [["/feed", 1440], [`/m/${PUBLIC}/3`, 390], [`/books/${PUBLIC}`, 1440]]) {
+      for (const sign of ["hover", "focus", "press"]) {
+        if (width < 700 && sign === "hover") continue;
+        const { ctx, tab, seen } = await open({ width });
+        await tab.goto(WEB.origin + path);
+        await shareButton(tab).waitFor();
+        await quiet(tab);
+        const files = () => new Set(seen.requests.filter((q) => !q.wire && q.about.type === "Script").map((q) => q.about.url)).size;
+        const before = files();
+        heard = [];
+        if (sign === "press") await shareButton(tab).click();
+        else await shareButton(tab)[sign]();
+        await tab.waitForTimeout(500);
+        const after = files();
+        if (sign !== "press") await shareButton(tab).click();
+        await menu(tab).waitFor();
+        await quiet(tab);
+        const asked = heard.filter((q) => !q.url.startsWith("/cards/")).map((q) => q.url);
+        check(after > before && files() === after && !asked.length, `${path.replace(PUBLIC, "{book}")}: the menu (${after - before} file) comes with the ${sign}, not before, and opening it asks the API for the picture alone${asked.length ? `, but also ${asked[0]}` : ""}`);
+        await ctx.close();
+      }
+    }
+    {
+      const { ctx, tab } = await open();
+      await tab.goto(`${WEB.origin}/feed`);
+      await shareButton(tab).waitFor();
+      await quiet(tab);
+      await ctx.setOffline(true);
+      await moved(tab);
+      await shareButton(tab).click();
+      const says = tab.getByRole("alert").filter({ hasText: "could not be loaded" });
+      await says.waitFor();
+      const [box, stays] = [await says.boundingBox(), await moved(tab)];
+      await ctx.setOffline(false);
+      await shareButton(tab).click();
+      await menu(tab).waitFor();
+      check(box.x >= 0 && box.x + box.width <= 1440 && box.y >= 0 && !stays.length, "the menu that does not come: words by the button, nothing moves, and the next press opens it");
+      await ctx.close();
+    }
+
+    // ---- what it shares
+    const { ctx, tab, seen } = await open({ motion: "no-preference" });
+    await tab.goto(`${WEB.origin}/m/${PUBLIC}/3`);
+    await drawn(tab, 3);
+    await quiet(tab);
+    cards = { takes: 1200, status: 200 };
+    await openMenu(tab);
+    const face = () =>
+      tab.evaluate(() => {
+        const box = document.querySelector("[data-account-modal]");
+        const img = box.querySelector("img");
+        return { link: box.querySelector("input[readonly]")?.value, picture: img && new URL(img.src).pathname, here: !!img?.naturalWidth && getComputedStyle(img).opacity === "1", height: Math.round(box.getBoundingClientRect().height), places: [...box.querySelectorAll("a")].map((a) => [a.textContent, a.href, a.target, a.rel]) };
+      });
+    const early = await face();
+    await moved(tab);
+    await tab.waitForTimeout(1700);
+    const late = await face();
+    check(!early.here && late.here && early.height === late.height && !(await moved(tab)).length && late.picture === `/cards/m/${PUBLIC}/3.png`, `a picture that takes a while: its place is held (${early.height} and ${late.height} px), and it is the one of the page on the screen`);
+    const [url, title] = [`${WEB.origin}/m/${PUBLIC}/3`, `${TITLE}, page 3`].map(encodeURIComponent);
+    const wanted = [["WhatsApp", `https://wa.me/?text=${title}%0A${url}`], ["X", `https://x.com/intent/post?text=${title}&url=${url}`], ["Telegram", `https://t.me/share/url?url=${url}&text=${title}`], ["Email", `mailto:?subject=${title}&body=${url}`]];
+    const wrong = wanted.filter(([name, href], i) => JSON.stringify(late.places[i]) !== JSON.stringify([name, href, "_blank", "noopener noreferrer"]));
+    check(late.link === decodeURIComponent(url) && late.places.length === 4 && !wrong.length, `the link is ${late.link.replace(PUBLIC, "{book}")}, and the four places have it whole, each in a window of its own that is not told where from${wrong.length ? ` (not ${JSON.stringify(late.places)})` : ""}`);
+    cards = { takes: 0, status: 200 };
+    await tab.getByRole("radio", { name: "Whole manga" }).check();
+    await tab.waitForTimeout(400);
+    const whole = await face();
+    check(whole.link === `${WEB.origin}/m/${PUBLIC}` && whole.picture === `/cards/m/${PUBLIC}.png` && whole.height === late.height && !(await moved(tab)).length, `Whole manga: ${whole.link.replace(PUBLIC, "{book}")} and its picture, and nothing moves`);
+    await tab.getByRole("radio", { name: "This page (page 3)" }).check();
+    await inMenu(tab, "[data-share=copy]").click();
+    await tab.getByText("SNAP!").waitFor();
+    const copied = await tab.evaluate(async () => [await navigator.clipboard.readText(), [...document.querySelectorAll("[data-account-modal] [role=status]")].map((e) => e.textContent).join(""), [...document.querySelectorAll("[data-account-modal] span")].filter((e) => !e.childElementCount && e.textContent === "SNAP!").every((e) => e.closest("[aria-hidden=true]"))]);
+    const still = await moved(tab);
+    check(copied[0] === decodeURIComponent(url) && copied[1] === "Link copied." && copied[2] && !still.length, `copied: the clipboard has ${copied[0].replace(PUBLIC, "{book}")}, a screen reader hears "${copied[1]}" and not SNAP!, and nothing moves${still.length ? `, but ${still[0]}` : ""}`);
+    await tab.evaluate(() => (navigator.clipboard.writeText = () => Promise.reject(new Error("no"))));
+    await tab.waitForTimeout(2600);
+    await inMenu(tab, "[data-share=copy]").click();
+    await inMenu(tab, "[role=alert]").waitFor();
+    const marked = await tab.evaluate(() => { const f = document.activeElement; return f.value?.slice(f.selectionStart, f.selectionEnd); });
+    check(marked === decodeURIComponent(url) && !(await moved(tab)).length, `the browser refuses to copy: "${await inMenu(tab, "[role=alert]").textContent()}", the whole link is marked, and nothing moves`);
+    for (const status of [404, 422, 503]) {
+      cards = { takes: 0, status };
+      await tab.reload(); // or the browser shows the picture that it has
+      await drawn(tab, 3);
+      await quiet(tab);
+      await moved(tab);
+      await openMenu(tab);
+      await tab.waitForTimeout(400);
+      const place = await tab.evaluate(() => {
+        const figure = document.querySelector("[data-account-modal] figure");
+        return { broken: figure.querySelectorAll("img").length, page: [...figure.querySelectorAll("div")].some((d) => d.shadowRoot?.querySelector("svg")), height: Math.round(figure.getBoundingClientRect().height), link: !!document.querySelector("[data-account-modal] input[readonly]").value };
+      });
+      const shifts = await moved(tab);
+      check(!place.broken && place.page && place.link && !shifts.length, `the picture answers ${status}: the page itself stands in its place, and the link is there${place.broken || shifts.length ? ` (${place.broken} broken, ${shifts})` : ""}`);
+    }
+    cards = { takes: 0, status: 200 };
+    const others = seen.requests.filter((q) => !q.wire && /^https?:/.test(q.about.url) && ![WEB.origin, API.origin].includes(new URL(q.about.url).origin));
+    check(!others.length, `nobody but the site was asked for anything${others.length ? `, but ${others[0].about.url}` : ""}`);
+    await ctx.close();
+
+    // ---- a menu over the feed: keys, wheel and finger are the menu's
+    for (const width of [1440, 390]) {
+      const { ctx, tab } = await open({ width });
+      await tab.goto(`${WEB.origin}/feed?book=${PUBLIC}&page=2`);
+      await shareButton(tab).waitFor();
+      await quiet(tab);
+      const at = () => tab.evaluate(() => [location.search, document.querySelector("article:not([inert]) [role=group]")?.getAttribute("aria-label"), Math.round(document.querySelector("[data-slot]").parentElement.scrollTop), document.querySelector("[data-account-modal] input[readonly]")?.value].join(" "));
+      await openMenu(tab);
+      const from = await at();
+      for (const focus of ["dialog", "[data-share=copy]"]) {
+        await (focus === "dialog" ? menu(tab) : inMenu(tab, focus)).focus();
+        for (const key of ["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "PageDown", "PageUp", "End", "Home"]) await tab.keyboard.press(key);
+      }
+      for (const [x, y] of [[width / 2, 20], [width / 2, 500]]) {
+        if (width > 700) {
+          await tab.mouse.move(x, y);
+          for (const [dx, dy] of [[0, 600], [0, -300], [400, 0]]) await tab.mouse.wheel(dx, dy);
+        } else {
+          const cdp = await ctx.newCDPSession(tab);
+          for (const [dx, dy] of [[0, -300], [-160, 0]]) {
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: y + 320 > 844 ? y + 300 : y + 320 }] });
+            for (let k = 1; k <= 6; k++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (dx * k) / 6, y: (y + 320 > 844 ? y + 300 : y + 320) + (dy * k) / 6 }] });
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          }
+        }
+      }
+      await tab.waitForTimeout(700);
+      const to = await at();
+      check(from === to, `the feed at ${width}: no key, ${width > 700 ? "wheel" : "finger"} on the menu or beside it turns the page or the manga under it${from === to ? "" : ` (${from}, then ${to})`}`);
+      const order = [];
+      await menu(tab).focus();
+      for (let i = 0; i < 14; i++) {
+        await tab.keyboard.press("Tab");
+        order.push(await tab.evaluate(() => { const a = document.activeElement; return a.closest("[data-account-modal]") ? a.getAttribute("aria-label") || a.textContent || a.name : "OUTSIDE"; }));
+      }
+      check(!order.includes("OUTSIDE") && order.indexOf(order[0], 1) > 5, `Tab goes round in the menu: ${order.slice(0, order.indexOf(order[0], 1)).join(", ")}`);
+      await tab.keyboard.press("Escape");
+      await menu(tab).waitFor({ state: "detached" });
+      const back = await tab.evaluate(() => document.activeElement.getAttribute("aria-label"));
+      await tab.keyboard.press("ArrowRight");
+      await tab.waitForTimeout(500);
+      check(back === "Share" && /Page 3 of/.test(await at()), `Escape closes it, the focus is on ${back} again, and the keys are the feed's again`);
+      await ctx.close();
+    }
+
+    // ---- over a volume of the shelf
+    {
+      const { ctx, tab } = await open({ cookie: MAKER });
+      await tab.goto(`${WEB.origin}/shelf`);
+      await tab.locator(`[data-stop="${OWN}"]`).click();
+      await tab.locator("[data-actions]").waitFor();
+      await tab.waitForTimeout(700);
+      await openMenu(tab, "[data-share=make]");
+      await tab.keyboard.press("Shift+Tab");
+      const inside = await tab.evaluate(() => !!document.activeElement.closest("[data-account-modal]"));
+      await tab.keyboard.press("Escape");
+      await menu(tab).waitFor({ state: "detached" });
+      const there = [await tab.locator("[data-actions]").count(), await tab.evaluate(() => document.activeElement.getAttribute("aria-label"))];
+      await tab.keyboard.press("Escape");
+      await tab.locator("[data-actions]").waitFor({ state: "detached" });
+      check(inside && there[0] === 1 && there[1] === "Share", "over a volume of the shelf: Tab stays in the menu, Escape closes the menu and leaves the volume out, and the next one puts it back");
+      await ctx.close();
+    }
+
+    // ---- the secret link
+    const leaks = [];
+    for (const width of [1440, 390]) {
+      const { ctx, tab, seen } = await open({ width, cookie: MAKER });
+      const kept = async (where) => {
+        const now = await tab.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, history.state, location.href, document.cookie]));
+        if (/mAde_/.test(now)) leaks.push(`${where}: ${now}`);
+      };
+      const asked = () => heard.filter((q) => q.method === "POST").length;
+      const link = () => tab.evaluate(() => document.querySelector("[data-account-modal] input[readonly]:not([inert] *)")?.value ?? null);
+      made = null;
+      await tab.goto(`${WEB.origin}/books/${OWN}`);
+      await shareButton(tab).waitFor();
+      await quiet(tab);
+      heard = [];
+      await moved(tab);
+      await openMenu(tab, "[data-share=make]");
+      const none = [asked(), await link(), (await moved(tab)).length];
+      check(none.join() === "0,,0" && (await inMenu(tab, "[type=radio]").count()) === 0, `at ${width}, a private manga: opening the menu makes no link, and there is no "This page"`);
+      await inMenu(tab, "[data-share=make]").dblclick();
+      await inMenu(tab, "[data-share=copy]").waitFor();
+      const first = await link();
+      const focus = () => tab.evaluate(() => document.activeElement.getAttribute("data-share"));
+      check(asked() === 1 && first.startsWith(`${WEB.origin}/s/mAde_`) && (await focus()) === "copy" && !(await moved(tab)).length, "a press makes one, a second press in the same moment none; the focus is on Copy link, and nothing moves");
+      await kept("made");
+      await inMenu(tab, "[data-share=off]").click();
+      const question = await tab.evaluate(() => { const words = [...document.querySelectorAll("[data-account-modal] p")].find((p) => /^Turning it off breaks/.test(p.textContent) && !p.closest("[inert]")); const r = words.getBoundingClientRect(); return r.bottom <= innerHeight && r.top > 0; });
+      check(question && asked() === 1 && (await focus()) === "keep" && !(await moved(tab)).length, "Turn off this link asks first, with what it breaks in view, and the focus is on the harmless answer");
+      await inMenu(tab, "[data-share=yes]").click();
+      await inMenu(tab, "[data-share=make]").waitFor();
+      const off = [asked(), made, await link(), await focus(), (await moved(tab)).join()];
+      check(off.join("|") === "2|||make|", `it is off: no link is shown any more, the focus is on Make, and nothing moves${off.join("|") === "2|||make|" ? "" : ` (${off.join(" | ")})`}`);
+      // answers that do not come, or say no
+      press = "lost";
+      await inMenu(tab, "[data-share=make]").click();
+      await inMenu(tab, "[data-share=copy]").waitFor().catch(async (e) => {
+        info(`the menu says: ${(await menu(tab).innerText()).replace(/\s+/g, " ")}; asked ${heard.map((q) => `${q.method} ${q.url}`).join(", ")}`);
+        throw e;
+      });
+      const second = await link();
+      check(second === `${WEB.origin}/s/${made}` && second !== first, "the answer to Make is lost: the menu asks what is true, and shows the link that is on");
+      await tab.keyboard.press("Escape");
+      await menu(tab).waitFor({ state: "detached" });
+      const beside = await tab.getByText("people with the link can read it").filter({ visible: true }).first().textContent();
+      check(/^Private, only you/.test(beside), `beside Keep private: "${beside}"`);
+      await openMenu(tab);
+      press = "refused";
+      await inMenu(tab, "[data-share=off]").click();
+      await inMenu(tab, "[data-share=yes]").click();
+      await inMenu(tab, "[role=alert]").waitFor();
+      check((await link()) === second && !(await moved(tab)).length, `Turn off is refused: "${await inMenu(tab, "[role=alert]").textContent()}", and the link is there as before`);
+      press = "lost";
+      await inMenu(tab, "[data-share=off]").click();
+      await inMenu(tab, "[data-share=yes]").click();
+      await inMenu(tab, "[data-share=make]").waitFor();
+      check(made === null && (await link()) === null, "the answer to Turn off is lost: the link that is dead is not shown");
+      press = "public";
+      await inMenu(tab, "[data-share=make]").click();
+      await tab.getByText("Public: it also shows in the feed.").waitFor();
+      check((await link()) === `${WEB.origin}/m/${OWN}`, "it was made public in another tab: its normal link");
+      await tab.keyboard.press("Escape");
+      books[OWN].visibility = "private";
+      await tab.reload();
+      await openMenu(tab, "[data-share=make]");
+      press = "done";
+      signedOut = true;
+      await inMenu(tab, "[data-share=make]").click();
+      await inMenu(tab, "[role=alert]").waitFor();
+      check((await link()) === null, `the session has ended: "${await inMenu(tab, "[role=alert]").textContent()}"`);
+      signedOut = false;
+      await tab.reload();
+      await openMenu(tab, "[data-share=make]");
+      press = "removed";
+      const was = books[OWN];
+      await inMenu(tab, "[data-share=make]").click();
+      await inMenu(tab, "[role=alert]").waitFor();
+      check((await link()) === null, `it was removed in another tab: "${await inMenu(tab, "[role=alert]").textContent()}"`);
+      books[OWN] = was;
+      press = "done";
+      await kept("at the end");
+      for (const q of seen.requests) {
+        if (/mAde_/.test(q.about.url)) leaks.push(`the address ${q.about.url}`);
+        for (const [name, value] of Object.entries(q.headers)) if (/mAde_/.test(value) && !(name.toLowerCase() === "x-share-link" && q.about.url.startsWith(API.origin))) leaks.push(`${name} of ${q.about.url}`);
+      }
+      for (const line of seen.console) if (/mAde_/.test(line)) leaks.push(`the console: ${line}`);
+      await ctx.close();
+    }
+    check(!leaks.length && !/mAde_/.test(webSaid), `the link is in no address, header (but the API's own), storage, history or console line${leaks.length ? `: ${leaks.slice(0, 3).join(" | ")}` : ""}`);
+
+    // ---- every size: what can be pressed is whole, large enough and alone
+    /** Brings each control of the menu into view: is it whole, 44 px, under nothing, and does the menu scroll sideways? */
+    const reach = (tab) =>
+      tab.evaluate(async () => {
+        const box = document.querySelector("[data-account-modal]");
+        const bad = [];
+        for (const el of box.querySelectorAll("a[href], button, input[type=radio], input[readonly]")) {
+          if (el.closest("[inert]")) continue;
+          el.scrollIntoView({ block: "nearest" });
+          await new Promise(requestAnimationFrame);
+          const at = el.closest("label") ?? el;
+          const r = at.getBoundingClientRect();
+          const name = (el.getAttribute("aria-label") || el.textContent || el.closest("label")?.textContent || "").slice(0, 24);
+          if (r.left < -0.5 || r.right > innerWidth + 0.5 || r.top < -0.5 || r.bottom > innerHeight + 0.5) bad.push(`${name} is cut off (${[r.left, r.top, r.right, r.bottom].map(Math.round)})`);
+          if (Math.min(r.width, r.height) < 43.5) bad.push(`${name} is ${Math.round(r.width)}x${Math.round(r.height)}`);
+          const top = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+          if (!at.contains(top) && !top?.closest("label")?.contains(el)) bad.push(`${name} is under ${top?.className || top?.nodeName}`);
+          if (at.scrollWidth > at.clientWidth + 1 && !el.matches("input")) bad.push(`${name} does not fit in its button`);
+        }
+        const wide = [box, ...box.querySelectorAll("div")].filter((d) => !d.closest("[inert]") && d.getClientRects().length && d.scrollWidth > d.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(d).overflowX + getComputedStyle(d).overflowY));
+        if (wide.length) bad.push("the menu scrolls sideways");
+        const body = [...box.querySelectorAll("*")].filter((e) => !e.closest("[inert], [aria-hidden=true]") && e.getClientRects().length && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim().split(/\s+/).length > 4));
+        for (const e of body) if (parseFloat(getComputedStyle(e).fontSize) < 14) bad.push(`"${e.textContent.slice(0, 20)}" is small`);
+        return bad;
+      });
+    press = "done";
+    for (const [width, height, doubled] of [[1440, 900], [1366, 650], [820, 1180], [720, 450], [390, 844], [390, 844, true], [360, 640], [360, 640, true], [320, 480], [844, 390]]) {
+      const bad = [];
+      for (const theme of doubled ? ["light"] : ["light", "dark"]) {
+        for (const [name, cookie, path, link] of [["long", "", `/m/${TITLED[5].id}/3`, null], ["none", MAKER, `/books/${OWN}`, null], ["on", MAKER, `/books/${OWN}`, "mAde_0".padEnd(43, "x")]]) {
+          made = link;
+          const { ctx, tab } = await open({ width, height, theme, cookie });
+          await tab.goto(WEB.origin + path);
+          await shareButton(tab).waitFor();
+          await quiet(tab);
+          if (doubled) await tab.addStyleTag({ content: "html{-webkit-text-size-adjust:200%;text-size-adjust:200%}" });
+          if (doubled) await tab.waitForTimeout(400); // the reader takes it in
+          const opener = await shareButton(tab).boundingBox();
+          if (!doubled && (Math.min(opener.width, opener.height) < 43.5 || opener.x < 0 || opener.x + opener.width > width)) bad.push(`${name}: the button is ${JSON.stringify(opener)}`);
+          await moved(tab);
+          await openMenu(tab, name === "none" ? "[data-share=make]" : "[data-share=copy]");
+          await tab.waitForTimeout(150);
+          await tab.screenshot({ path: join(OUT, `menu-${name}-${width}x${height}${doubled ? "-doubled" : ""}-${theme}.png`) });
+          bad.push(...(await reach(tab)).map((b) => `${name}, ${theme}: ${b}`), ...(await moved(tab)).map((m) => `${name}, ${theme}: moved ${m}`));
+          await ctx.close();
+        }
+      }
+      check(!bad.length, `${width}x${height}${doubled ? ", doubled text" : ""}: every control of the menu can be reached, is whole and at least 44 px${bad.length ? ` (${[...new Set(bad)].slice(0, 5).join("; ")})` : ""}`);
+    }
+    made = null;
   },
 
   async shots() {
