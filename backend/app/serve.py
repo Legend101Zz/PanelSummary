@@ -43,10 +43,17 @@ def without_the_secret(address: str) -> str:
     return f"{quote(plain[: told.end()], safe='/?=&')}{rest if rest in '/?' else '/'}(hidden)"
 
 
+def _for_the_log(said: str) -> str:
+    try:
+        return without_the_secret(said)
+    except Exception:  # noqa: BLE001 — uvicorn would not catch it: the request would get no answer, and the log no line
+        return "(hidden)"
+
+
 def _hide_the_secret(record: logging.LogRecord) -> bool:
     """uvicorn puts every address into its line as an argument. The text itself is left: it can be an error that names our cards.py."""
     if isinstance(record.args, tuple):
-        record.args = tuple(without_the_secret(one) if isinstance(one, str) else one for one in record.args)
+        record.args = tuple(_for_the_log(one) if isinstance(one, str) else one for one in record.args)
     return True
 
 

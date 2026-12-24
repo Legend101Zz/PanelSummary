@@ -6,6 +6,7 @@ was sent to. The second half runs the real start command, with a small app in pl
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import signal
@@ -19,7 +20,7 @@ from urllib.parse import quote, unquote
 import pytest
 
 import app.main  # noqa: F401 — for the process that runs the small app below: the rules for the log there count too
-from app.serve import without_the_secret
+from app.serve import _hide_the_secret, without_the_secret
 
 CARD = "Kq7-Zt_0aB3xWm9RfYh2LsVd8UjNc5PgEi1TkQo4uXb"
 BOOK = "0123456789abcdef01234567"
@@ -93,6 +94,16 @@ def test_an_address_written_in_code_many_times_takes_no_time():
     for address in (f"/{'%25' * 20_000}", f"/%{'25' * 30_000}", "/cards" * 10_000, "cards/m/" * 10_000, f"/cards{'/' * 60_000}"):
         without_the_secret(address)
     assert time.process_time() - begun < 1
+
+
+def test_a_fault_in_the_rule_hides_the_address_and_keeps_the_line():
+    """What a filter raises comes out where uvicorn writes its line: the request would get no answer."""
+    fault = f"/\udcff/cards/s/{CARD}.png"
+    with pytest.raises(UnicodeEncodeError):
+        without_the_secret(fault)
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', ("127.0.0.1:5000", "GET", fault, "1.1", 200), None)
+    assert _hide_the_secret(record) is True
+    assert record.getMessage() == '127.0.0.1:5000 - "GET (hidden) HTTP/1.1" 200'
 
 
 # --- the real command ---
