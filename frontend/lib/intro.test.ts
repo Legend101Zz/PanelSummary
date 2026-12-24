@@ -93,6 +93,7 @@ describe("the words of the film", () => {
       skip: "Skip",
       close: "Close",
       again: "Watch the intro",
+      notLoaded: "The intro could not be loaded. Try again.",
     });
   });
   it("name the button as the book page does", () => {

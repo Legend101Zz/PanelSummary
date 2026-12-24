@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { FocusEvent, ReactNode } from "react";
 import { Badge, Button, ChapterLabel, CheckIcon, ExternalIcon, ProblemIcon, RadioList, RetryIcon, Switch, cx } from "@/components/ui";
 import { isSiteOwner, mayUseOwnKey, useMe } from "@/lib/me";
+import { WatchIntro } from "@/components/intro/WatchIntro";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
 import { useServerStatus } from "@/components/shelf/useServerStatus";
 import { FEATURES } from "@/lib/features";
@@ -274,6 +275,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
           <Link className={styles.ext} href="/privacy" prefetch={fetchAhead("/privacy")}>
             {PRIVACY_LINK}
           </Link>
+          <WatchIntro />
         </div>
         <Sub title={aboutHeading(serverFacts)}>
           <p className={styles.note}>{SETTINGS_LEAVES}</p>

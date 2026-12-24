@@ -459,3 +459,13 @@ describe("the Account chapter", () => {
     expect(src).toMatch(/setOpening\(\(n\) => n \+ 1\)/);
   });
 });
+
+describe("About has the first-visit film", () => {
+  it("for everyone: a guest, a member, and when the server did not answer", () => {
+    for (const me of [GUEST, { ...GUEST, user: person }, OFFLINE]) {
+      const h = html(FEATURES, me);
+      const about = h.slice(h.indexOf('<section id="about"'), h.indexOf("</section>", h.indexOf('<section id="about"')));
+      expect(about.match(/<button[^>]*><span>Watch the intro<\/span><\/button>/g)).toHaveLength(1);
+    }
+  });
+});

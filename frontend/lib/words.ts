@@ -1263,6 +1263,7 @@ export const INTRO = {
   /** For a screen reader, when the last scene comes: `ways` are the names of its buttons. */
   over: (ways: string[]) => `The film is over. You can choose: ${ways.join(", ")}.`,
   again: "Watch the intro",
+  notLoaded: "The intro could not be loaded. Try again.",
 } as const;
 
 /** The Share button, and the names in its menu that the Privacy page repeats. The other words of the menu are in lib/shareWords.ts, and are loaded with it. */
