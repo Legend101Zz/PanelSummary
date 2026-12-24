@@ -1561,7 +1561,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "Public manga can be read by anyone and show in the feed with your handle. Private ones only by their maker, the site owner and, if the maker makes a secret link, everybody who has that link (see \"Share links\" below). A book that you add is public, unless you chose in Settings that new manga start private, but other people see it only once its first page is drawn. Until then only you and the site owner see it. You can make it private on its page. The PDF itself can be opened only by you and the site owner, never with a link. Only the PDF of the site's own sample is open to everyone.",
       ],
       [
-        "If someone reports a manga we keep the reason and the note, and when the first and the last report of it came, not who sent it. Only the site owner sees that. It is deleted when the manga is removed.",
+        "If someone reports a manga we keep the reason and the note, and when the first and the last report of it came, not who sent it. Only the site owner sees that. A report on a private manga also tells the site owner that there is, or was, a secret link to it, because others can't report it without one. The report is deleted when the manga is removed.",
       ],
       [
         "The site owner can hide a manga. Then only its maker and the site owner see it. If you remove a manga of yours while it is hidden, your account keeps a fingerprint of its PDF, a code made from the file, so that the same PDF starts hidden when you add it again. The site owner can end that. The fingerprint is deleted with your account.",
@@ -1576,16 +1576,22 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
   },
   {
     // The code that each sentence stands on: components/share (who can share, what the menu does), components/reader/SourceDrawer.tsx, lib/shareTags.ts, middleware.ts, and of
-    // backend/app access.py (opened_by, only_by_link), api/library.py and api/editions.py (_NOT_BY_LINK: what a link does not tell), links.py, cards.py and deletion.py. That all
-    // links can be ended is in docs/v0.4/STEP4-GO-LIVE.md.
+    // backend/app access.py (opened_by, only_by_link), api/library.py and api/editions.py (_NOT_BY_LINK: what a link does not tell), links.py, cards.py and deletion.py. The
+    // descriptions in the drawings: packages/manga-render/src/render.ts (desc, aria-label). That all links can be ended is in docs/v0.4/STEP4-GO-LIVE.md.
     id: "share",
     title: "Share links",
     paragraphs: [
       [
-        "A public manga has a link that anybody can share, not only its maker. Everyone can open it, without an account. It opens the manga at its start or at one page, and the rest can be read from there. Search engines may find and list it.",
+        "A public manga has a link that anybody can share, not only its maker. Everyone can open it, without an account. It opens the part of the manga that was shared, at its start or at one page, and everybody can read on from there. Search engines may find and list it.",
       ],
       [
-        "For a private manga of yours you can make a secret link. There is none until you press the button for it. Everybody who has the link can read the manga, without an account, and can pass the link on. The link always opens the manga as it is at that moment: pages and parts that you draw later can be read with it too, and so can earlier versions. People with the link see the pages, the title, the author and your handle, the names of the sections that the manga has pages for, and under \"Sources\" the lines of each page and short notes on what it tells or was meant to tell. They never see the PDF, or our other notes on the book. The manga still does not show in the feed. We keep no list of who opened the link. But the browsers that opened it have its address in their history. What our logs hold is described below.",
+        "For a private manga of yours you can make a secret link. There is none until you press the button for it. Everybody who has the link can read the manga, without an account, and can pass the link on. It opens the part of the manga that you shared, as that part is when somebody opens it. But whoever has the link can get at the whole manga with it: also at its other parts, at earlier versions, and at pages and parts that you draw later.",
+      ],
+      [
+        "People with the link see the pages, the title, the author and your handle, the names of the sections that the manga has pages for, and under \"Sources\" the lines of each page and short notes on what it tells or was meant to tell. Each page also holds a short description of its pictures, for people who can't see them. They never see the PDF, or the rest of our notes on the book, such as our summary of it and what the manga leaves out.",
+      ],
+      [
+        "The manga still does not show in the feed. We keep no list of who opened the link. But the browsers that opened it have its address in their history. What our logs hold is described below.",
       ],
       [
         "A secret link works until you turn it off, remove the manga or delete your account. It also ends when you make the manga public and then private again. In between, while the manga is public, the link still opens it, as its public link does. The site owner can make a public manga private too, and that ends its secret link as well. While the site owner hides a manga, its links don't open it for others; when it is shown again, they work again. When we have to put back a backup or an older version of the site, we end all secret links, and we may do so when some of them may have got out.",
@@ -1594,7 +1600,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
         "A link that has ended never opens anything again. You can make a new one for the same manga, with another address. But what somebody has already seen may still be on their screen, or in a copy that they made, and a search engine can keep what it took of a manga while it was public. We can't take that back.",
       ],
       [
-        "Most chat apps and sites fetch a preview from us as soon as somebody sends or posts a link there: a picture and a few words. The preview shows page 1, or the page that was shared, with the title and the author that stand on the PDF's pages, the handle of the manga's maker and the number of pages. The preview of a secret link shows the same, always with page 1. So when you send a secret link, that app or site gets page 1 and the title of your private manga, and the link, which opens the rest. It can keep its own copy of the link and of the preview. We can't take that copy back, not even when the link is off, the manga is private or your account is deleted.",
+        "Most chat apps and sites fetch a preview from us as soon as somebody sends or posts a link there: a picture and a few words. The preview shows the page that was shared, or page 1 of the part that was shared, with the title and the author that stand on the PDF's pages, the handle of the manga's maker and the number of pages. The preview of a secret link shows the same, always with page 1 of the part. So when you send a secret link, that app or site gets that page and the title of your private manga, and the link, which opens the rest. It can keep its own copy of the link and of the preview. We can't take that copy back, not even when the link is off, the manga is private or your account is deleted.",
       ],
       [
         "We keep the secret link and the preview pictures on our server, with the manga. The link is deleted when it ends. The pictures are deleted when the manga is removed, or earlier to make room.",
