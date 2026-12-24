@@ -401,9 +401,12 @@ Books that an earlier release read may show a title or an author that only the P
 a file), or a section that has the name of a file. This finds them, and puts them right:
 
 ```sh
-.venv/bin/python -m app.migrate names            # a dry run: it reads each PDF again and prints counts, and the ids of the books
-.venv/bin/python -m app.migrate names --apply    # writes; running it again changes nothing
+.venv/bin/python -m app.migrate names                        # a dry run: it reads each PDF again and prints counts, and the ids of the books
+.venv/bin/python -m app.migrate names --apply --skip <id>    # writes, but not to this book; running it again changes nothing
 ```
+
+It can take a good name away, when the cover is a picture. So keep the old names first, read them, and skip the books whose names are right:
+step 9, item 4 of [`STEP3-GO-LIVE.md`](docs/v0.4/STEP3-GO-LIVE.md) has the commands for that, and for the way back.
 
 ### Try it without a MiniMax key
 

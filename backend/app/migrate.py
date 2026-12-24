@@ -42,11 +42,13 @@ newer edition in the feed, so a second run changes only what the old release dre
 names looks for books whose title or author stands on none of the first pages of the PDF (``sources/pdf_names.py``): earlier
 releases took both from the PDF's hidden data, where a computer writes its user and the name of a file. It reads each stored
 PDF again, one at a time, in the PDF process and with the limits of an upload. With ``--apply`` (or ``--write``) such a book
-gets the names that its first page shows, or none: in its row, in what was read from the PDF, and in the reading notes, which
-the model made with the old names. A section that has the name of a file from the PDF's outline gets a neutral one ("Section 3")
-in the last two of these; its id and its borders stay. Pages that are drawn stay as they are. A book that is being read or
-drawn, or waits for the review of its plan, is left alone: run it again later. It deletes nothing, and a second run finds
-nothing more.
+gets the names that a new upload of its PDF would get, or none: in its row, in what was read from the PDF, and in the reading
+notes, which the model made with the old names. A section that has the name of a file from the PDF's outline gets a neutral one
+("Section 3") in the last two of these; its id and its borders stay. Pages that are drawn stay as they are, and so does what the
+model wrote. It can take a good name away, when a cover is a picture: ``--skip <id>`` leaves a book alone, and ``docs/v0.4/
+STEP3-GO-LIVE.md`` (step 9) tells how to keep the old names first. A book that is being read or drawn, or waits for the review of
+its plan, is left alone: run it again later. A file that is not the one that was added counts as not read. It deletes nothing,
+and a second run finds nothing more.
 
 leftovers lists the files of the PDF folder that no book and no kept book names, and the books whose owner's row is
 gone. It only reads, and deletes nothing: the file of an upload that is under way is in the list too. A file that a
@@ -63,6 +65,7 @@ import asyncio
 import logging
 import re
 import sys
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 from typing import Optional
@@ -233,23 +236,31 @@ async def _not_seen_any_more(database, get_a_place: set[str]) -> dict[str, int]:
     return {"public_books_without_a_first_page": len(books), "of_these_with_other_pages": len(others)}
 
 
-async def names(*, apply: bool = False) -> dict:
+async def names(*, apply: bool = False, skip: Sequence[str] = ()) -> dict:
     """The log names a book by its id only, and an error by its kind: its text can name the file."""
     settings = get_settings()
     counts = dict.fromkeys(("books", "books_with_a_hidden_title", "books_with_a_hidden_author", "books_with_a_file_as_a_section_name"), 0)
-    counts |= dict.fromkeys(("books_put_right", "books_at_work_left_alone", "books_not_read"), 0)
+    counts |= dict.fromkeys(("books_put_right", "books_skipped", "books_at_work_left_alone", "books_not_read"), 0)
     client = AsyncIOMotorClient(settings.mongodb_url)
     try:
         database = client[settings.db_name]
-        fields = {"title": 1, "title_from_file": 1, "author": 1, "original_filename": 1, "pdf_path": 1}
-        for book in await database["library_books"].find({}, fields).sort("_id", 1).to_list(None):
+        fields = {"title": 1, "title_from_file": 1, "author": 1, "original_filename": 1, "pdf_path": 1, "pdf_hash": 1}
+        books = await database["library_books"].find({}, fields).sort("_id", 1).to_list(None)
+        if unknown := set(skip) - {str(book["_id"]) for book in books}:
+            raise Refused(f"Nothing was written. There is no book with this id: {', '.join(sorted(unknown))}")
+        for book in books:
             source = await database["book_sources"].find_one({"book_id": str(book["_id"])}, {"title": 1, "author": 1, "sections": 1})
             if source is None:  # no PDF was read, so no name was taken from one
                 continue
             counts["books"] += 1
+            if str(book["_id"]) in skip:
+                counts["books_skipped"] += 1
+                continue
             taken = {name: source.get(name) or "" for name in ("title", "author")}
             try:
                 read = await in_pdf_process(parse_pdf, book["pdf_path"], taken, limit_s=READ_LIMIT_S)
+                if read.content_hash != book["pdf_hash"]:  # a file that lost its end can have empty pages
+                    raise ValueError("not the file that was added")
             except Exception as error:  # noqa: BLE001 - whatever it is, the other books are looked at
                 counts["books_not_read"] += 1
                 log.warning("not read: book=%s %s", book["_id"], type(error).__name__)
@@ -281,7 +292,7 @@ async def names(*, apply: bool = False) -> dict:
 async def _at_work(database, book_id: ObjectId) -> bool:
     """Whether the book is being read or drawn, or may go on at any moment."""
     signs = {
-        "library_books": {"_id": book_id, "status": {"$ne": "parsed"}},
+        "library_books": {"_id": book_id, "status": {"$in": ["uploaded", "parsing"]}},
         "editions": {"book_id": str(book_id), **OPEN_EDITION},
         "generation_jobs": {"book_id": str(book_id), "status": {"$in": ["queued", "running"]}},
     }
@@ -365,6 +376,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     step.add_argument("--apply", action="store_true", help="put the books in the feed (without it nothing is written)")
     step = commands.add_parser("names", help="count the books whose title or author stands on no page of the PDF, and put them right")
     step.add_argument("--apply", "--write", action="store_true", help="put them right (without it nothing is written)")
+    step.add_argument("--skip", action="append", default=[], metavar="ID", help="leave this book alone: its names are right (can be given more than once)")
     commands.add_parser("leftovers", help="list the PDF files that no row names and the books whose owner is gone; it only reads")
     args = parser.parse_args(argv)
     try:
@@ -373,7 +385,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         elif args.command == "step3":
             counts = asyncio.run(step3(apply=args.apply))
         elif args.command == "names":
-            counts = asyncio.run(names(apply=args.apply))
+            counts = asyncio.run(names(apply=args.apply, skip=args.skip))
         else:
             _owner_email()  # refuse before any connection is made
             counts = asyncio.run(_run(args.apply))

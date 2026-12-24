@@ -910,11 +910,11 @@ def names(monkeypatch, tmp_path, capsys, caplog):
         _forget_settings()
 
 
-def _found(books: int, titles: int, authors: int, sections: int = 0, *, right: int = 0, at_work: int = 0, not_read: int = 0) -> dict[str, int]:
+def _found(books: int, titles: int, authors: int, sections: int = 0, *, right: int = 0, skipped: int = 0, at_work: int = 0, not_read: int = 0) -> dict[str, int]:
     return {
         "books": books, "books_with_a_hidden_title": titles, "books_with_a_hidden_author": authors,
-        "books_with_a_file_as_a_section_name": sections, "books_put_right": right, "books_at_work_left_alone": at_work,
-        "books_not_read": not_read,
+        "books_with_a_file_as_a_section_name": sections, "books_put_right": right, "books_skipped": skipped,
+        "books_at_work_left_alone": at_work, "books_not_read": not_read,
     }  # fmt: skip
 
 
@@ -1010,6 +1010,7 @@ def test_names_closes_a_file_name_that_an_earlier_release_showed_to_all(names):
 @needs_mongo
 def test_names_never_touches_a_book_that_is_read_or_drawn_nor_one_it_cannot_read(names):
     names.add(_pdf_with("green"), status="parsing")
+    names.add(_pdf_with("blue"), status="uploaded")
     for word, collection, row in (
         ("grey", "editions", {"status": "drawing"}),
         ("white", "editions", {"status": "awaiting_plan_review"}),
@@ -1020,8 +1021,56 @@ def test_names_never_touches_a_book_that_is_read_or_drawn_nor_one_it_cannot_read
     Path(names.database["library_books"].find_one({"_id": gone})["pdf_path"]).unlink()
     before = names.rows()
     counts, log = names.run("--write")
-    assert counts == _found(6, 4, 4, at_work=4, not_read=2) and names.rows() == before
+    assert counts == _found(7, 5, 5, at_work=5, not_read=2) and names.rows() == before
     assert f"not read: book={broken}" in log and f"not read: book={gone}" in log
+
+
+@needs_mongo
+def test_names_takes_no_name_away_because_of_a_file_that_is_not_the_one_that_was_added(names):
+    """A PDF that lost its end can still be opened, and has empty pages. Then every name seems to be hidden."""
+    pdf = _pdf_with("green", "The Old Mill", "by Jane Example")
+    book = names.add(pdf, "The Old Mill", "Jane Example")
+    Path(names.database["library_books"].find_one({"_id": book})["pdf_path"]).write_bytes(_pdf_with("grey"))
+    before = names.rows()
+    counts, log = names.run("--apply")
+    assert counts == _found(1, 0, 0, not_read=1) and names.rows() == before and f"not read: book={book}" in log
+
+
+@needs_mongo
+def test_names_skips_the_books_whose_names_are_right(names, capsys):
+    """A cover can be a picture, and a name can have been put right by hand."""
+    from app import migrate
+
+    right, also_right, wrong = (names.add(_pdf_with(word)) for word in ("green", "grey", "white"))
+    skip = ["--skip", str(right), "--skip", str(also_right)]
+    before = names.rows()
+    counts, log = names.run("--apply", *skip)
+    assert counts == _found(3, 1, 1, right=1, skipped=2) and str(right) not in log
+    after = names.rows()
+    assert after["library_books"].pop(wrong) != before["library_books"].pop(wrong) and after["library_books"] == before["library_books"]
+    assert names.run(*skip)[0] == _found(3, 0, 0, skipped=2)
+    for mistake in (str(right)[:-1], "ab" * 12):
+        assert migrate.main(["names", "--apply", "--skip", mistake]) == 2
+        assert mistake in capsys.readouterr().err
+    assert names.database["library_books"].find_one({"_id": right})["author"] == HIDDEN_AUTHOR
+
+
+@needs_mongo
+def test_names_puts_a_book_right_whose_last_reading_failed(names):
+    """Nothing goes on with it by itself, so it is not at work."""
+    names.add(_pdf_with("green"), status="failed")
+    assert names.run("--apply")[0] == _found(1, 1, 1, right=1)
+    assert names.run()[0] == _found(1, 0, 0)
+
+
+@needs_mongo
+def test_names_takes_an_address_away_that_an_earlier_release_found_on_page_1(names):
+    pdf = _pdf_with("green", "jane@example.test", "12 Mill Street, Milltown 4711")
+    book = names.add(pdf, "jane@example.test", "12 Mill Street, Milltown 4711")
+    assert names.run("--apply")[0] == _found(1, 1, 1, right=1)
+    row = names.database["library_books"].find_one({"_id": book})
+    assert (row["title"], row["title_from_file"], row["author"]) == ("my old tale", True, "")
+    assert names.run()[0] == _found(1, 0, 0)
 
 
 @needs_mongo
