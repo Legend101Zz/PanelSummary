@@ -454,14 +454,14 @@ async def _give_back(ctx: JobContext, page: EditionPage, *, sent: bool, limit: i
     )
 
 
-def _book_payload(book: LibraryBook, source: BookSource, scope: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+def _book_payload(source: BookSource, scope: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """The book as the worker receives it. With a scope (D19, amended) only the scoped sections and
     units go in; the units keep their PDF page numbers, so source grounding is the same."""
     resolved = resolve_scope(source.sections, source.units, source.page_count, **scope_of(scope))
     return {
-        # Never ``book.title``: it can come from the file name, which may name the person who added the book.
+        # Never those of the book row: its title can come from the file name, which may name the person who added the book.
         "title": source.title.strip() or "Untitled",
-        "author": source.author or book.author,
+        "author": source.author,
         "page_count": source.page_count,
         "sections": resolved.sections,
         "units": [
@@ -625,7 +625,7 @@ async def run_generate_job(ctx: JobContext) -> tuple[str, str]:
 
     # 1. Book understanding (whole text, one MiniMax session).
     await _set_edition(edition, status="understanding", error=None)
-    book_payload = _book_payload(book, source, edition.scope)
+    book_payload = _book_payload(source, edition.scope)
     ctx.free = await FreeRun.of(job, words_of(source, edition.scope), edition.continues_edition_id)
     ctx.own = await OwnKeyRun.of(job, edition, book_payload["units"], len(book_payload["sections"]))
     if ctx.own is not None:  # one model draws all three stages, whatever the edition began with

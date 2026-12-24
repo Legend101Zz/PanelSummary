@@ -1,5 +1,5 @@
-"""One-off migrations. ``python -m app.migrate step2 [--apply]`` and ``python -m app.migrate step3 [--apply]``, and a
-look at what is left over: ``python -m app.migrate leftovers``
+"""One-off migrations. ``python -m app.migrate step2 [--apply]``, ``python -m app.migrate step3 [--apply]`` and
+``python -m app.migrate names [--apply]``, and a look at what is left over: ``python -m app.migrate leftovers``
 
 step2 gives the books that exist before accounts to the owner (the person whose address is OWNER_EMAIL):
 
@@ -39,6 +39,18 @@ more after the new release has started, for what the old one drew in between (ea
 step3 reads and writes the database directly and builds no index, so it can run beside either release. It never replaces a
 newer edition in the feed, so a second run changes only what the old release drew in between.
 
+names looks for books whose title or author stands on none of the first pages of the PDF, or is an address
+(``sources/pdf_names.py``): earlier releases took both from the PDF's hidden data, where a computer writes its user and the
+name of a file, or from any line of page 1. It reads each stored PDF again, one at a time, in the PDF process and with the
+limits of an upload, and says of each such name whether it goes or another comes in its place. With ``--apply`` (or
+``--write``) the book gets what a new upload of its PDF would get there, or nothing: in its row, in what was read from the
+PDF, and in the reading notes, which the model made with the old names. Where there is no author, it writes none. A section
+that has the name of a file from the PDF's outline gets a neutral one ("Section 3") in the last two of these; its id and its
+borders stay. Pages that are drawn stay as they are, and so does what the model wrote. It can take a good name away, when a
+cover is a picture: ``--skip <id>`` leaves a book alone, and ``docs/v0.4/STEP3-GO-LIVE.md`` (step 9) tells how to keep the old
+names first. A book that is being read or drawn, or waits for the review of its plan, is left alone: run it again later. A
+file that is not the one that was added counts as not read. It deletes nothing, and a second run finds nothing more.
+
 leftovers lists the files of the PDF folder that no book and no kept book names, and the books whose owner's row is
 gone. It only reads, and deletes nothing: the file of an upload that is under way is in the list too. A file that a
 stopped removal set aside, and that a book needs because its own is missing or broken, is listed apart.
@@ -54,6 +66,7 @@ import asyncio
 import logging
 import re
 import sys
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 from typing import Optional
@@ -69,8 +82,11 @@ from app.documents import LIVE_RUN, OPEN_EDITION, Edition, EditionPage, Generati
 from app.feed import missing, put_in_the_feed
 from app.links import NO_LINK
 from app.pdf_pages import is_whole
+from app.pdf_process import READ_LIMIT_S, in_pdf_process
 from app.samples import sample_hashes
 from app.settings import get_settings
+from app.sources.pdf_source import ParsedSource, parse_pdf
+from app.uploads import title_of_file
 
 log = logging.getLogger(__name__)
 
@@ -223,6 +239,92 @@ async def _not_seen_any_more(database, get_a_place: set[str]) -> dict[str, int]:
     return {"public_books_without_a_first_page": len(books), "of_these_with_other_pages": len(others)}
 
 
+async def names(*, apply: bool = False, skip: Sequence[str] = ()) -> dict:
+    """The log names a book by its id only, and an error by its kind: its text can name the file."""
+    settings = get_settings()
+    counts = dict.fromkeys(("books", "books_with_a_hidden_title", "books_with_a_hidden_author", "books_with_a_file_as_a_section_name"), 0)
+    counts |= dict.fromkeys(("books_put_right", "books_skipped", "books_at_work_left_alone", "books_not_read"), 0)
+    client = AsyncIOMotorClient(settings.mongodb_url)
+    try:
+        database = client[settings.db_name]
+        fields = {"title": 1, "title_from_file": 1, "author": 1, "original_filename": 1, "pdf_path": 1, "pdf_hash": 1}
+        books = await database["library_books"].find({}, fields).sort("_id", 1).to_list(None)
+        if unknown := set(skip) - {str(book["_id"]) for book in books}:
+            raise Refused(f"Nothing was written. There is no book with this id: {', '.join(sorted(unknown))}")
+        for book in books:
+            source = await database["book_sources"].find_one({"book_id": str(book["_id"])}, {"title": 1, "author": 1, "sections": 1})
+            if source is None:  # no PDF was read, so no name was taken from one
+                continue
+            counts["books"] += 1
+            if str(book["_id"]) in skip:
+                counts["books_skipped"] += 1
+                continue
+            taken = {name: source.get(name) or "" for name in ("title", "author")}
+            try:
+                read = await in_pdf_process(parse_pdf, book["pdf_path"], taken, limit_s=READ_LIMIT_S)
+                if read.content_hash != book["pdf_hash"]:  # a file that lost its end can have empty pages
+                    raise ValueError("not the file that was added")
+            except Exception as error:  # noqa: BLE001 - whatever it is, the other books are looked at
+                counts["books_not_read"] += 1
+                log.warning("not read: book=%s %s", book["_id"], type(error).__name__)
+                continue
+            # An empty name hides nothing, so it stays empty, whatever a new upload would find. Nor does a title that comes from
+            # the file's name: it is shown to nobody else.
+            title = taken["title"] not in ("", read.title) or not (book.get("title_from_file") or book["title"] == read.title)
+            author = any(one and one != read.author for one in (taken["author"], book.get("author")))
+            # Only a section that is the same one still: another rule for the borders would give its id to another text.
+            now = {(one.id, one.page_start, one.page_end): one.title for one in read.sections}
+            old = {(one["id"], one["page_start"], one["page_end"]): one["title"] for one in source.get("sections") or []}
+            sections = {one[0]: now[one] for one in old if one in now and now[one] != old[one]}
+            if not title and not author and not sections:
+                continue
+            counts["books_with_a_hidden_title"] += title
+            counts["books_with_a_hidden_author"] += author
+            counts["books_with_a_file_as_a_section_name"] += bool(sections)
+            at_work = await _at_work(database, book["_id"])
+            counts["books_at_work_left_alone"] += at_work
+            told = [("another" if new else "goes") if wrong else "stays" for wrong, new in ((title, read.title), (author, read.author))]
+            log.warning("names to put right: book=%s title=%s author=%s sections=%d at_work=%s", book["_id"], *told, len(sections), "yes" if at_work else "no")
+            if apply and not at_work:
+                await _put_names_right(database, book, read, title=title, author=author, sections=sections)
+                counts["books_put_right"] += 1
+        return counts
+    finally:
+        client.close()
+
+
+async def _at_work(database, book_id: ObjectId) -> bool:
+    """Whether the book is being read or drawn, or may go on at any moment."""
+    signs = {
+        "library_books": {"_id": book_id, "status": {"$in": ["uploaded", "parsing"]}},
+        "editions": {"book_id": str(book_id), **OPEN_EDITION},
+        "generation_jobs": {"book_id": str(book_id), "status": {"$in": ["queued", "running"]}},
+    }
+    return any([await database[name].count_documents(which, limit=1) for name, which in signs.items()])
+
+
+async def _put_names_right(database, book: dict, read: ParsedSource, *, title: bool, author: bool, sections: dict[str, str]) -> None:
+    """``sections``: the new names, by the id. What was read goes last: a run that is stopped before that finds the book again."""
+    book_id = str(book["_id"])
+    editions = [str(one) for one in await database["editions"].distinct("_id", {"book_id": book_id})]
+    in_notes = {"title": read.title or "Untitled"}  # as the model is told it
+    in_row = {"title": read.title or title_of_file(book.get("original_filename") or ""), "title_from_file": not read.title}
+    for collection, which, at, titles in (
+        ("edition_artifacts", {"edition_id": {"$in": editions}, "kind": "understanding"}, "content.", in_notes),
+        ("book_understandings", {"book_id": book_id}, "understanding.", in_notes),
+        ("library_books", {"_id": book["_id"]}, "", in_row),
+        ("book_sources", {"book_id": book_id}, "", {"title": read.title}),
+    ):
+        if title:
+            await database[collection].update_many(which, {"$set": {at + key: value for key, value in titles.items()}})
+        if author:  # an empty one stays empty
+            named = {**which, f"{at}author": {"$nin": ["", None]}}
+            await database[collection].update_many(named, {"$set": {f"{at}author": read.author}})
+        for section, name in sections.items():
+            it = {**which, f"{at}sections.id": section}
+            await database[collection].update_many(it, {"$set": {f"{at}sections.$[it].title": name}}, array_filters=[{"it.id": section}])
+
+
 async def leftovers() -> dict:
     """Reads only; ``init_db`` would build indexes. The log names a file by its hash and a book by its id, no title."""
     settings = get_settings()
@@ -273,6 +375,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     text = "count what the new unique indexes cannot take, and fill the feed; run it before step2, and with --apply BEFORE the new release starts"
     step = commands.add_parser("step3", help=text, description=f"{text}: {_UNTIL_THEN}")
     step.add_argument("--apply", action="store_true", help="put the books in the feed (without it nothing is written)")
+    step = commands.add_parser("names", help="count the books whose title or author stands on no page of the PDF, and put them right")
+    step.add_argument("--apply", "--write", action="store_true", help="put them right (without it nothing is written)")
+    step.add_argument("--skip", action="append", default=[], metavar="ID", help="leave this book alone: its names are right (can be given more than once)")
     commands.add_parser("leftovers", help="list the PDF files that no row names and the books whose owner is gone; it only reads")
     args = parser.parse_args(argv)
     try:
@@ -280,6 +385,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             counts = asyncio.run(leftovers())
         elif args.command == "step3":
             counts = asyncio.run(step3(apply=args.apply))
+        elif args.command == "names":
+            counts = asyncio.run(names(apply=args.apply, skip=args.skip))
         else:
             _owner_email()  # refuse before any connection is made
             counts = asyncio.run(_run(args.apply))
