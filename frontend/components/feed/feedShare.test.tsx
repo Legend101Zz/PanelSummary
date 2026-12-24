@@ -22,8 +22,8 @@ vi.mock("@/lib/api", async (original) => ({
 const item = (id: string, over: Partial<FeedItem> = {}): FeedItem => ({ book_id: id, edition_id: `e-${id}`, title: `Title ${id}`, author: "A. Writer", owner_handle: "writer", pages: [1, 2, 4], drawing: false, mine: false, saved: false, ...over });
 const ME: MeState = { status: "ready", user: null, signup: "open", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {} };
 
-async function open() {
-  const page = emptyPage({ window: addressed("/feed") });
+async function open(document: object = {}) {
+  const page = emptyPage({ window: addressed("/feed"), document });
   vi.stubGlobal("window", page.window);
   vi.stubGlobal("document", page.document);
   const list = { scrollTop: 0, clientHeight: 800, scrollHeight: 4000, style: { setProperty: () => {} }, getBoundingClientRect: () => ({ height: 800 }), querySelectorAll: () => [], querySelector: () => ({ offsetTop: 0 }), addEventListener: () => {}, removeEventListener: () => {} };
@@ -59,6 +59,20 @@ describe("Share on the cards of the feed", () => {
     const card = stage(FeedCard, { ...s.card("a"), save: "SAVE", share: "SHARE", menu: "MENU" }, [[MeContext, ME]]);
     const more = card.all("div").find((d) => JSON.stringify(d.props.children) === JSON.stringify(["SAVE", "SHARE", "MENU"]));
     expect(more).toBeTruthy();
+  });
+
+  it.each([
+    ["Email in the menu", { protocol: "mailto:", pathname: "" }, true],
+    ["a link that leaves the feed", { protocol: "https:", pathname: "/books/a" }, false],
+  ])("a press on %s: does the address go on following the page?", async (_, link, follows) => {
+    let click = (_: object) => {};
+    const s = await open({ addEventListener: (type: string, run: typeof click) => void (type === "click" && (click = run)) });
+    vi.stubGlobal("Element", class {});
+    click({ target: Object.assign(new Element(), { closest: () => ({ target: "", ...link }) }) });
+    s.card("a").onPage(4);
+    s.draw();
+    (window as unknown as { later: () => void }).later();
+    expect(window.location.search.includes("page=4")).toBe(follows);
   });
 
   it("is not there while sharing is off", async () => {

@@ -107,7 +107,7 @@ export function FeedScreen() {
     const onClick = (e: MouseEvent) => {
       writeNow.current();
       const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
-      if (link && link.target !== "_blank" && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) leaving.current = link.pathname !== window.location.pathname;
+      if (link && link.target !== "_blank" && link.protocol !== "mailto:" && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) leaving.current = link.pathname !== window.location.pathname;
     };
     // back from another site the browser may bring this page back as it was left
     const onShow = () => void (leaving.current = false);

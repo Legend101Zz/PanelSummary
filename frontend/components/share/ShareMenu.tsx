@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Modal } from "@/components/account/Modal";
 import { SvgPage } from "@/components/SvgPage";
 import {
@@ -63,6 +63,7 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
   const secret = useSecretLink(book, onChange);
   const { now, busy, problem } = secret;
   const root = useRef<HTMLDivElement>(null);
+  const breaks = useId();
   const [choice, setChoice] = useState<"manga" | "page">("page");
   /** "Turn off this link" asks once. "asked": the answer was no, or it did not work, and the button is there again. */
   const [ask, setAsk] = useState<"no" | "asks" | "asked">("no");
@@ -106,7 +107,7 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
               <Button key="keep" size="sm" data-share="keep" disabled={!!busy} onClick={() => setAsk("asked")}>
                 {SHARE.offNo}
               </Button>
-              <Button key="yes" size="sm" data-share="yes" loading={busy === "off"} onClick={secret.turnOff}>
+              <Button key="yes" size="sm" data-share="yes" aria-describedby={breaks} loading={busy === "off"} onClick={secret.turnOff}>
                 {busy === "off" ? SHARE.goingOff : SHARE.offYes}
               </Button>
             </>
@@ -116,7 +117,7 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
             </Button>
           )}
         </div>
-        <Line text={SHARE.offLine} problem={now.at === "on" ? problem : null} />
+        <Line id={breaks} text={SHARE.offLine} problem={now.at === "on" ? problem : null} />
       </div>
     </div>
   );
@@ -217,10 +218,10 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
 }
 
 /** A sentence, and what a press said in its place: the higher of the two keeps the room. */
-function Line({ text, problem }: { text: string; problem: string | null }) {
+function Line({ id, text, problem }: { id?: string; text: string; problem: string | null }) {
   return (
     <div className={styles.line}>
-      <p data-off={problem ? "" : undefined}>{text}</p>
+      <p id={id} data-off={problem ? "" : undefined}>{text}</p>
       {problem ? <p role="alert">{problem}</p> : null}
     </div>
   );
@@ -286,24 +287,33 @@ export function Preview({ src, instead, title, page, line }: PreviewProps) {
 export function SendLink({ url, title }: { url: string; title: string }) {
   const field = useRef<HTMLInputElement>(null);
   const reduced = useReducedMotion();
-  const [end, setEnd] = useState<{ of: string; copied: boolean } | null>(null);
+  const [end, setEnd] = useState<{ of: string; copied: boolean; nth: number } | null>(null);
+  /** For a screen reader. It is emptied by each press, or the same words again would be no news. */
+  const [told, setTold] = useState("");
+  const presses = useRef(0);
+  const words = useRef<HTMLParagraphElement>(null);
   // what was copied is the link of that moment: with another one chosen since, it says nothing
   const copied = end?.of === url && end.copied;
   const refused = end?.of === url && !end.copied;
   useEffect(() => {
     if (!end) return;
     const timer = window.setTimeout(() => setEnd(null), end.copied ? COPIED_MS : REFUSED_MS);
+    // they stand over what is above the link: on a low screen, with large letters, that part is out of view
+    if (!end.copied) words.current?.scrollIntoView({ block: "nearest" });
     return () => window.clearTimeout(timer);
   }, [end]);
 
   const copy = async () => {
+    const nth = ++presses.current;
+    setTold("");
     try {
       await navigator.clipboard.writeText(url);
-      setEnd({ of: url, copied: true });
+      setEnd({ of: url, copied: true, nth });
+      setTold(SHARE.toldCopied);
     } catch {
       field.current?.focus();
       field.current?.select();
-      setEnd({ of: url, copied: false });
+      setEnd({ of: url, copied: false, nth });
     }
   };
   const to = shareTargets(url, title);
@@ -337,17 +347,19 @@ export function SendLink({ url, title }: { url: string; title: string }) {
           ) : null}
         </div>
         <p role="status" className="sr-only">
-          {copied ? SHARE.toldCopied : ""}
+          {copied ? told : ""}
         </p>
         {refused ? (
-          <p role="alert" className={styles.refused}>
+          // a new one each time: it is said again
+          <p key={end.nth} ref={words} role="alert" className={styles.refused}>
             {SHARE.notCopied}
           </p>
         ) : null}
       </div>
       <div role="group" aria-label={SHARE.to} className={styles.places}>
         {places.map(([name, Icon]) => (
-          <a key={name} href={to[name]} target="_blank" rel="noopener noreferrer" className={styles.place}>
+          // not a new window for a mail program: it would stay behind, empty
+          <a key={name} href={to[name]} target={name === "email" ? undefined : "_blank"} rel="noopener noreferrer" className={styles.place}>
             <span className={styles.ring}>
               <Icon size={24} />
             </span>

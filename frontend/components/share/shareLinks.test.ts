@@ -21,7 +21,7 @@ describe("where a link can be sent", () => {
   });
 
   // the title was written by a stranger, or comes out of a PDF
-  it.each(["Fish & Chips = 50% #1?", `"><script>alert(1)</script>`, "a&url=https://evil.test&text=b", "狐の話 🦊", "+ and %20"])("a title stays a title: %s", (title) => {
+  it.each(["Fish & Chips = 50% #1?", `"><script>alert(1)</script>`, "a&url=https://evil.test&text=b", "狐の話 🦊", "+ and %20", "ألف ليلة وليلة (1001 Nights)", "\u202Eבראשית\u202C, part 2"])("a title stays a title: %s", (title) => {
     const to = shareTargets(URL_, title);
     expect(read(to.whatsapp)).toEqual({ at: "https://wa.me/", text: `${title}\n${URL_}` });
     expect(read(to.x)).toEqual({ at: "https://x.com/intent/post", text: title, url: URL_ });

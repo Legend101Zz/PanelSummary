@@ -282,6 +282,13 @@ describe("turning the link off", () => {
     expect(m.sent()!.url).toBe(`https://site.test/s/${NEW_LINK}`);
   });
 
+  it("what breaks belongs to the button that breaks it, for a screen reader", async () => {
+    const m = await withLink();
+    await m.press("Turn off this link");
+    const id = (m.button("Turn it off") as unknown as Record<string, string>)["aria-describedby"];
+    expect(partsOf(m.tree(), "p").filter((p) => id && p.props.id === id).map((p) => wordsOf(p).trim())).toEqual(["Turning it off breaks every copy of this link you shared. You can make a new one after."]);
+  });
+
   it("while it is on its way the menu stays: whoever pressed it hears whether it worked", async () => {
     const m = await withLink();
     server.next.link = [{ error: no(503) }];
@@ -634,7 +641,7 @@ describe("copying and sending", () => {
   });
   const row = (url = URL_) => {
     const did: string[] = [];
-    const s = stage(SendLink, { url, title: "Four Tales" }, [], () => ({ focus: () => did.push("focus"), select: () => did.push("select") }));
+    const s = stage(SendLink, { url, title: "Four Tales" }, [], (el) => ({ focus: () => did.push("focus"), select: () => did.push("select"), scrollIntoView: () => did.push(`${el.props.role} into view`) }));
     return {
       ...s,
       did,
@@ -658,6 +665,29 @@ describe("copying and sending", () => {
     expect([s.says().trim(), s.status(), s.all(Starburst).length]).toEqual(["Copy link", "", 0]);
   });
 
+  it("copied again while it still says so: a screen reader hears it again, and the button does not flicker", async () => {
+    const s = row();
+    await s.copy();
+    let come = () => {};
+    clipboard = { writeText: () => new Promise((r) => (come = r)) };
+    (s.props(Button)!.onClick as () => void)();
+    s.draw();
+    expect([s.says().trim(), s.status()]).toEqual(["Copied!", ""]);
+    come();
+    await s.settle();
+    expect([s.says().trim(), s.status()]).toEqual(["Copied!", "Link copied."]);
+  });
+
+  it("refused again: it is said again, and brought into view again", async () => {
+    clipboard = undefined;
+    const s = row();
+    const key = () => s.all("p").find((p) => p.props.role === "alert")!.key;
+    await s.copy();
+    const first = key();
+    await s.copy();
+    expect([key() === first, s.did.filter((d) => d === "alert into view").length]).toEqual([false, 2]);
+  });
+
   it("no burst with reduced motion", async () => {
     motion.reduced = true;
     const s = row();
@@ -672,7 +702,7 @@ describe("copying and sending", () => {
     clipboard = has;
     const s = row();
     await s.copy();
-    expect([s.did, s.alert(), s.says().trim(), s.status()]).toEqual([["focus", "select"], "Your browser did not copy the link. It is selected here, so you can copy it yourself.", "Copy link", ""]);
+    expect([s.did, s.alert(), s.says().trim(), s.status()]).toEqual([["focus", "select", "alert into view"], "Your browser did not copy the link. It is selected here, so you can copy it yourself.", "Copy link", ""]);
     const field = s.all("input")[0].props;
     // not kept by the browser either, for a reload
     expect([field.value, field.readOnly, field.autoComplete]).toEqual([URL_, true, "off"]);
@@ -690,8 +720,9 @@ describe("copying and sending", () => {
     const s = row();
     const links = s.all("a").map((a) => a.props);
     expect(links.map((a) => wordsOf(a.children).trim())).toEqual(["WhatsApp", "X", "Telegram", "Email"]);
-    expect(links.every((a) => a.target === "_blank" && a.rel === "noopener noreferrer")).toBe(true);
-    expect(links.map((a) => new URL(a.href as string).protocol)).toEqual(["https:", "https:", "https:", "mailto:"]);
+    // a window that is opened for a mail program stays behind, empty, when no page comes into it
+    expect(links.map((a) => [new URL(a.href as string).protocol, a.target])).toEqual([["https:", "_blank"], ["https:", "_blank"], ["https:", "_blank"], ["mailto:", undefined]]);
+    expect(links.every((a) => a.rel === "noopener noreferrer")).toBe(true);
     expect(s.all("button")).toHaveLength(0);
   });
 
