@@ -227,7 +227,7 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
    - This shows only the new lines of step 1. If it shows more, do items 2 and 3 of step 1 again: `sudo diff <MongoDB's settings file> <backup folder>/mongod-step4.conf`
    - In mongosh, `db.generation_jobs.countDocuments({ status: { $in: ["queued", "running"] } })` says `0`. If not, wait.
 2. Stop the runner, then the API.
-3. MongoDB:
+3. MongoDB. (If it runs at another company, skip this item, and the first line of item 1.)
 
    ```sh
    sudo cp <backup folder>/mongod-step4.conf <MongoDB's settings file> && sudo systemctl restart mongod
