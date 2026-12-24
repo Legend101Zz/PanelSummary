@@ -191,8 +191,9 @@ describe("the words beside Keep private, when there is a secret link", () => {
   it("while nobody has said whether there is one, no word about who can read it", () => {
     for (const role of ["member", "owner"] as const) expect(line({ visibility: "private", hasLink: undefined }, role)).toBe("Private. It does not show in the feed.");
     expect(line({ hasLink: undefined })).toBe(KEEP_PRIVATE.off);
-    Object.assign(FEATURES, { share: false }); // no link opens anything
-    expect(line({ visibility: "private", hasLink: undefined })).toBe(KEEP_PRIVATE.on);
+    Object.assign(FEATURES, { share: false }); // a link from before still opens the manga
+    expect(line({ visibility: "private", hasLink: undefined })).toBe("Private. It does not show in the feed.");
+    expect(line({ visibility: "private", hasLink: true })).toBe(KEEP_PRIVATE.onLink);
   });
 
   it("the look after the menu made one fails: nothing is said that may not be true any more", async () => {

@@ -160,7 +160,7 @@ export function KeepPrivate({ book, onChanged, onTurning, onGone, className }: K
   // on their own book the site owner alone may be told that nobody else sees it
   const withLink = isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwnerLink : KEEP_PRIVATE.onLink;
   // a link of a public manga ends with the press that makes it private
-  const linked = FEATURES.share && book.visibility === "private" ? book.hasLink : false;
+  const linked = book.visibility === "private" ? book.hasLink : false;
   const onLine = !book.mine ? KEEP_PRIVATE.onMembersBook : linked ? withLink : linked === undefined ? KEEP_PRIVATE.onUnknown : isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwner : KEEP_PRIVATE.on;
   const drawnLine = !book.mine ? KEEP_PRIVATE.offMembersBook : book.hasLink ? KEEP_PRIVATE.offLink : KEEP_PRIVATE.off;
   const undrawnLine = book.mine ? KEEP_PRIVATE.offUndrawn : KEEP_PRIVATE.offUndrawnMembersBook;
