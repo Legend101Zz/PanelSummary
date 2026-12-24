@@ -159,3 +159,10 @@ describe("the preview tags stand in the first bytes of the page", () => {
     expect(passedOn(ask("/m/x", { "user-agent": "Some/1.0" }), "user-agent")).toBe("Some/1.0");
   });
 });
+
+describe("Next's own service for pictures", () => {
+  it("is closed: nothing of ours uses it, and it writes the address of a picture that it can't read into the log, the secret one of a preview too", () => {
+    expect(nextConfig.images).toEqual({ unoptimized: true });
+    expect(runsOn("/_next/image?url=%2Fx.png&w=640&q=75")).toBe(true); // the answer is the page for "not found", with the policy of a page
+  });
+});

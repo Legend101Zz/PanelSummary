@@ -22,6 +22,9 @@ const nextConfig: NextConfig = {
   // full address, and behind the https proxy it takes the server's own for it.)
   skipTrailingSlashRedirect: true,
   redirects: async () => [{ source: "/:path((?!(?:s|%73)/).+)/", destination: "/:path", permanent: true }],
+  // Next's own service that makes pictures smaller (/_next/image) is closed: it answers "not found". Nothing of ours uses it, and it writes the address of
+  // a picture that it can't read into the log: for the preview of a private manga that address is a secret (backend/app/api/cards.py).
+  images: { unoptimized: true },
   headers: async () =>
     ["/_next/static/:path+", "/fonts/:path+", "/favicon.ico", "/icon.svg"].map((source) => ({
       source,

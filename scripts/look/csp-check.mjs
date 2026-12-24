@@ -306,7 +306,7 @@ const parts = {
       return { status: res.status, policy: res.headers.get("content-security-policy") ?? "", cache: res.headers.get("cache-control") ?? "", type: res.headers.get("content-type") ?? "", body: await res.text() };
     };
     const nonces = new Set();
-    const addresses = [...new Set(PAGES.map((p) => p.path)), "/fonts", "/fonts%2fx", "/%66onts/x", "/_next", "/_next/static", "/_next/nope", "/_next/data/x.json", "/_not-found", "/404", "/500", "/%E0%A4%A", "/icon.svg/x", "/favicon.ico/x"];
+    const addresses = [...new Set(PAGES.map((p) => p.path)), "/fonts", "/fonts%2fx", "/%66onts/x", "/_next", "/_next/static", "/_next/nope", "/_next/image", "/_next/data/x.json", "/_not-found", "/404", "/500", "/%E0%A4%A", "/icon.svg/x", "/favicon.ico/x"];
     for (const path of addresses) {
       for (let again = 0; again < 2; again++) {
         const { policy, body, cache, type } = await ask(path);
