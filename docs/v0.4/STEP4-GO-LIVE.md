@@ -24,7 +24,8 @@ This page holds no value: no secret, no email address, no server address. **Neve
 What it takes from the server: up to 0.6 GB more memory while a picture is drawn (one more process of the API, one picture at a time, 10 seconds at most),
 and up to 200 MB of disk in `<storage folder>/cache/cards`. The folder makes itself, and the oldest pictures go first. It may be emptied at any time.
 
-**Before you begin:** `PRIVACY_UPDATED` in `frontend/lib/words.ts` of the new release must be today, as in step 3.
+**Before you begin:** `PRIVACY_UPDATED` in `frontend/lib/words.ts` of the new release must be today, as in step 3. And the API must run with
+`-m app.serve`: "The API runs with the new command", in the Check of step 8 there. Without it the API's log would hold secret addresses.
 
 Steps 1 and 2 fit the release that runs now as well. You can do them days before.
 
@@ -38,27 +39,42 @@ with MongoDB 8.2.)
 LOOK: does MongoDB run at another company (its address begins with `mongodb+srv`)? Then these lines may not be allowed. Skip the step. Its log can
 hold a link then, for those who can open the database anyway.
 
-1. In mongosh. It counts at once, and until MongoDB restarts:
+1. In mongosh, where `db.getName()` says `<DB_NAME>`: in another database it does nothing. It counts at once, and until MongoDB restarts:
 
    ```js
    db.setProfilingLevel(0, { filter: { millis: { $gte: 100 }, ns: { $nin: ["<DB_NAME>.library_books", "<DB_NAME>.$cmd"] } } })
    ```
 
    If its answer says another `was` than 0, or another `slowms` than 100, somebody has set that on purpose: ask them first.
-2. Keep a copy: `sudo cp <MongoDB's settings file> <backup folder>/mongod-before.conf`. Then the same for the time after a restart, in that file. If a line
-   `operationProfiling:` is there already, put the second line under it:
+2. The same for the time after a restart, but **not in the live file yet: with a mistake in it MongoDB does not start any more.** Make two copies:
+
+   ```sh
+   sudo cp <MongoDB's settings file> <backup folder>/mongod-before.conf
+   sudo cp <MongoDB's settings file> <backup folder>/mongod-step4.conf
+   ```
+
+   Add these lines at the end of the second one. If a line `operationProfiling:` is there already, put only the `filter` line under it:
 
    ```yaml
    operationProfiling:
      filter: '{ millis: { $gte: 100 }, ns: { $nin: ["<DB_NAME>.library_books", "<DB_NAME>.$cmd"] } }'
    ```
 
-   **With a mistake in the second line MongoDB does not start any more**, and nothing says so before. So copy it, and do not wait for the next restart to find
-   out: step 5 restarts MongoDB while the site is away.
+3. Try the second copy with an empty MongoDB beside the live one:
 
-**Check** In mongosh, `db.getProfilingStatus()` shows `filter`, with your `<DB_NAME>` in it. The slow commands of all other collections are still logged.
+   ```sh
+   t=$(mktemp -d)
+   sudo env MONGODB_CONFIG_OVERRIDE_NOFORK=1 mongod --config <backup folder>/mongod-step4.conf --dbpath "$t" --logpath "$t/log" --pidfilepath "$t/pid" --port 27999 --bind_ip 127.0.0.1
+   sudo rm -rf "$t"
+   ```
 
-**Undo** `db.setProfilingLevel(0, { filter: "unset" })`, and the copy of the file back in its place.
+   With a good file it keeps running: end it with Ctrl-C after 10 seconds. With a bad one it ends at once and names the mistake. (If it ends without a word, port
+   27999 is taken: use another.) Step 5 puts the good file in its place, right before the restart.
+
+**Check** In mongosh, `db.getName()` says `<DB_NAME>`, and `db.getProfilingStatus()` shows `filter` with that name in it. The slow commands of all other
+collections are still logged.
+
+**Undo** `db.setProfilingLevel(0, { filter: "unset" })`. After step 5 also `mongod-before.conf` back in the place of the live file.
 
 ## Step 2: The proxy
 
@@ -104,28 +120,47 @@ goes wrong. For these two it must write nothing. And one address may ask for 30 
 
    - `$http_x_share_link` in a `log_format`: take it out there. `proxy_pass_request_headers off`: take the line out.
    - `add_header Referrer-Policy ...`: a browser would take this one in the place of ours, tell the address of a `/s/` page to each file that the page loads, and **the
-     link would get into the log**. Write `add_header Referrer-Policy no-referrer always;` into the `/s/` block. One such line switches off all `add_header` lines from
-     outside the block: copy the others into it as well.
+     link would get into the log**. Write `add_header Referrer-Policy no-referrer always;` into the `/s/` block, and take out another one that came with the lines of
+     `location /`. One such line switches off all `add_header` lines from outside the block: copy the others into it as well.
 7. `sudo nginx -t`, and only if it says `test is successful`: `sudo systemctl reload nginx`
 
-**Check** From your own computer, with links that nothing has:
+**Check** This names the logs that nginx writes. Without `off` and `/dev/null` they are `<nginx's logs>` from here on:
 
 ```sh
-for a in /s/TRY-ME-1 //s/TRY-ME-2 /s//TRY-ME-3 /api/cards/s/TRY-ME-4.png //api//cards/s/TRY-ME-5.png; do
-  curl -s -o /dev/null -w '%{http_code} ' "https://<the live site>$a"
-done
-curl -s -o /dev/null -w '%{http_code}\n' "http://<the live site>/s/TRY-ME-6"
+{ sudo nginx -T; sudo nginx -V; } 2>&1 | grep -oE '((access|error)_log +|(http|error)-log-path=)[^ ;]+' | sort -u
 ```
 
-The numbers do not matter today. Then on the server, this prints nothing: `sudo grep -rl TRY-ME /var/log/nginx`
+Then from your own computer, with addresses that nothing has. `<word>` is made up, of letters and digits, and **another one at each check**. The first address must
+be logged, the others must not. Each is asked for twice, the second time with a request that is too large, for the error log:
 
-**If not** It prints the name of a file: `sudo grep -rh TRY-ME /var/log/nginx` shows which of the six was logged. 1 to 5: the blocks are in another `server { }`
-block than the live one. 6: item 4.
+```sh
+w=<word>
+for a in /$w-0 /s/$w-1 //s/$w-2 /s//$w-3 /api/cards/s/$w-4.png //api//cards/s/$w-5.png; do
+  curl -m 20 -s -o /dev/null -w '%{http_code} ' "https://<the live site>$a"
+  curl -m 20 -s -o /dev/null -w '%{http_code} ' --http1.1 -X POST -H 'Content-Length: 999999999999' "https://<the live site>$a"
+done
+curl -m 20 -s -o /dev/null -w '%{http_code}\n' "http://<the live site>/s/$w-6"
+```
+
+On the server:
+
+```sh
+sudo grep -HoE '<word>-[0-9]' <nginx's logs> | sort -u
+```
+
+It is good if `<word>-0` stands there for the access log **and** for the error log of the site, and no other number at all.
+
+And `curl -sI https://<the live site>/s/x | grep -i referrer-policy` shows nothing, or only `no-referrer`. If not: item 6.
+
+**If not**
+
+- `<word>-0` is missing for one of the two: nothing was tested there. `000` at the curl lines: nothing reached the server, look at the address. Else the site
+  writes into another file, a CDN refused the large request itself, or the `error_log` line ends in `crit` or higher, and then it holds no such lines.
+- 1 to 5: the blocks are in another `server { }` block than the live one. 6: item 4.
 
 **Undo** `sudo cp <backup folder>/site-before-step4.conf <site file>`, then item 7. Not while step 4 is live.
 
-Good to know: the API's own log has a line for each request under `/cards/s/`, with its time and status, and with `(hidden)` in the place of the secret part. That
-holds for an API that `-m app.serve` starts, as step 3 has it.
+Good to know: the API's own log has a line for each request under `/cards/s/`, with its time and status, and with `(hidden)` in the place of the secret part.
 
 nginx still logs the whole address of a request that it refuses before it looks at any `location`: one with more than 8 KB of cookies (`400`), or one of a
 broken program (`414`, `505`). Nothing needs doing: our own cookie is small, and the log is gone after 14 days. Who finds a link there all the same asks its
@@ -139,7 +174,8 @@ maker to turn it off and make a new one.
    From step 5 on, a backup holds the secret links too. So nobody but you may read that folder.
 2. Do item 1 of step 6 in `STEP3-GO-LIVE.md`, all four parts, with the `<new release folder>` of this page. **The Python packages go into a new environment in
    the new folder.** There is a new one, `resvg-py`, that draws the pictures.
-3. LOOK: is `MemoryMax` of the API a number (`systemctl show <api service> -p MemoryMax`)? Add 629145600 to it with `sudo systemctl edit <api service>`.
+3. LOOK: is `MemoryMax` of the API a number (`systemctl show <api service> -p MemoryMax`)? With `sudo systemctl edit <api service>`, write `MemoryMax=` and that number
+   plus 629145600 under `[Service]`, in the place of the line of step 3.
 
 **Check** This draws one picture with the new environment. It prints a number above 10000:
 
@@ -181,8 +217,23 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
 
 1. In mongosh, `db.generation_jobs.countDocuments({ status: { $in: ["queued", "running"] } })` says `0`. If not, wait.
 2. Stop the runner, then the API.
-3. `sudo systemctl restart mongod`. In mongosh, `db.getProfilingStatus()` still shows `filter`. If MongoDB does not start: put the copy of its settings file
-   back (step 1), start it, and go on. (Leave this item out if you skipped step 1, or if other programs use this MongoDB.)
+3. MongoDB. (If you skipped step 1, skip this too.) This shows only the new lines. If it shows more, do items 2 and 3 of step 1 again first:
+
+   ```sh
+   sudo diff <MongoDB's settings file> <backup folder>/mongod-step4.conf
+   ```
+
+   Then:
+
+   ```sh
+   sudo cp <backup folder>/mongod-step4.conf <MongoDB's settings file> && sudo systemctl restart mongod
+   ```
+
+   - It does not start: `sudo cp <backup folder>/mongod-before.conf <MongoDB's settings file>`, and start it.
+   - Other programs use this MongoDB: do these two on a day that suits them.
+
+   **Then, in every case, the Check of step 1.** If it shows no `filter`, do item 1 of step 1 again. **Do not go on before it is there.** As long as the live file has no
+   `filter`, that item must be done again after each restart of MongoDB.
 4. In all four services, put the `<new release folder>` in the place of the old one, in each `WorkingDirectory=` and `ExecStart=` that step 3 wrote
    (`sudo systemctl edit`), or set the link to it. The commands stay the same. Look with the `systemctl show` line of step 8, item 3, in `STEP3-GO-LIVE.md`.
 5. Restart the worker, start the API and wait until `/api/health` says ok (the first time it builds two small indexes). Start the runner, restart the screens.
@@ -224,22 +275,23 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
 
    The first two lines are the same, the third is another. If the first two are not: look at the two answers. A header with a number that is new each time (of a
    CDN) does no harm. If anything else differs, **go back to step 3** and tell the person who knows the code.
-4. **The limit.** About 20 times `404`, and about 10 times `429`:
+4. **A secret link, by hand.** The owner makes one for a private manga of their own and sends it to themselves in a chat. The chat shows page 1 with the title. In a
+   private window the link opens the manga, and its pages turn. The owner turns the link off: at the next page the private window says "This manga is not
+   here." Then, on the server:
+
+   ```sh
+   sudo journalctl -u <api service> --since "1 hour ago" | grep /cards/s/
+   sudo grep -lE '/s/[A-Za-z0-9_-]{43}' <nginx's logs>
+   ```
+
+   The first prints at least one line, and each address ends in `(hidden)`. The second prints nothing. If it names a file, a real link was logged: step 2.
+5. **The limit.** About 20 times `404`, and about 10 times `429`:
 
    ```sh
    for i in $(seq 30); do curl -s -o /dev/null -w '%{http_code}\n' https://<the live site>/api/cards/m/ffffffffffffffffffffffff.png; done | sort | uniq -c
    ```
 
-5. **A secret link, by hand.** The owner makes one for a private manga of their own and sends it to themselves in a chat. The chat shows page 1 with the title. In a
-   private window the link opens the manga, and its pages turn. The owner turns the link off: at the next page the private window says "This manga is not
-   here." Then, on the server, each address that this prints ends in `(hidden)`. If one does not, the API was not started
-   with `-m app.serve`:
-
-   ```sh
-   sudo journalctl -u <api service> --since "1 hour ago" | grep /cards/s/
-   ```
-
-6. The check of step 2 once more. It still prints nothing.
+6. The check of step 2 once more, with a new `<word>`.
 
 **Undo** Nothing to undo.
 
