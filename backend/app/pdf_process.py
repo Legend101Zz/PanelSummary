@@ -82,6 +82,10 @@ class PdfTooHeavy(Exception):
     """The PDF took more than its time or its memory, what came out of it is too large, or the process died of it."""
 
 
+class PdfTooSlow(PdfTooHeavy):
+    """More than its time, by the clock: a server that has much to do makes every PDF slow."""
+
+
 class _OutOfMemory(PdfTooHeavy):
     pass
 
@@ -344,17 +348,17 @@ class _Line:
             return value
         if kind == "error":
             raise value
-        why = None  # the child is gone, nobody here knows why
+        why, error = None, PdfTooHeavy  # the child is gone, nobody here knows why
         if kind == "no memory":
-            why = f"over its memory limit of {self.limits.memory_mb} MB"
+            why, error = f"over its memory limit of {self.limits.memory_mb} MB", _OutOfMemory
         elif over_time():
+            error = PdfTooSlow
             why = f"over its time limit of {call.limit_s:g} s"
         elif kind == "too large" or not child.pipe.readable:  # the pipe reads no more after a too large answer
             why = f"its answer is over {self.limits.answer_mb} MB"
         if why is not None:
             child.kill()
-        too_heavy = _OutOfMemory if kind == "no memory" else PdfTooHeavy
-        raise self._lost(child, call, why, time.monotonic() - begun, too_heavy)
+        raise self._lost(child, call, why, time.monotonic() - begun, error)
 
     def _new_child(self, call: _Call) -> _Child:
         if self._child is not None:

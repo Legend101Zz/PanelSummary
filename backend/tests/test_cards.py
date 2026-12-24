@@ -893,17 +893,16 @@ def dies(*_args):
 
 
 @needs_mongo
-@pytest.mark.parametrize("why", ["it takes hours", "it ends the process", "it is no page"])
+@pytest.mark.parametrize("why", ["it ends the process", "it is no page"])
 def test_a_page_that_cannot_be_drawn_is_tried_once(monkeypatch, tmp_path, why):
-    """It has no picture, the site goes on, and it is not tried again: not for the other addresses of the same page either."""
+    """It has no picture, the site goes on, and it is not tried again that day: not for the other addresses of the same page either."""
 
     async def scenario():
         from app import cards
 
         writer = await _maker("writer")
-        bad = {"it takes hours": _nested_patterns(), "it is no page": "<svg/>"}.get(why, BLUE_ALL_OVER)
+        bad = "<svg/>" if why == "it is no page" else BLUE_ALL_OVER
         book = await _drawn(writer, "public", bad, RED_ALL_OVER)
-        monkeypatch.setattr(cards, "LIMIT_S", 1.5)
         if why == "it ends the process":
             monkeypatch.setattr(cards, "draw", dies)
         sent = _count_drawings(monkeypatch)
@@ -940,6 +939,125 @@ def test_a_page_is_not_blamed_when_the_system_ends_the_process(monkeypatch, tmp_
             assert (answer.status_code, answer.headers["retry-after"]) == (503, "10") and not _files()
             monkeypatch.setattr(cards, "draw", draw)
             assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 200
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+def never_done(*_args):
+    time.sleep(3600)
+
+
+class _Slow:
+    """The next drawings take too long, until ``over``. ``sent``: what went to the process of the cards."""
+
+    def __init__(self, monkeypatch) -> None:
+        from app import cards
+
+        self._patch, self._cards, self.sent = monkeypatch, cards, _count_drawings(monkeypatch)
+
+    def begin(self) -> None:
+        self._patch.setattr(self._cards, "LIMIT_S", 0.3)
+        self._patch.setattr(self._cards, "draw", never_done)
+
+    def over(self) -> None:
+        self._patch.setattr(self._cards, "LIMIT_S", 10)
+        self._patch.setattr(self._cards, "draw", draw)
+
+
+def _minutes_later(minutes: float) -> None:
+    for path in _files():
+        at = path.stat().st_mtime - minutes * 60
+        os.utime(path, (at, at))
+
+
+@needs_mongo
+def test_a_page_that_was_too_slow_is_tried_again_after_minutes(monkeypatch, tmp_path):
+    """The server had much to do, and that says nothing for the page: the picture is not gone for a day."""
+
+    async def scenario():
+        book = await _drawn(await _maker("writer"))
+        slow = _Slow(monkeypatch)
+        slow.begin()
+        async with await _as(None) as api:
+            answers = await asyncio.gather(*(api.get(f"/cards/m/{book.id}{end}") for end in (".png", ".png", "/1.png")))
+            assert [(answer.status_code, "retry-after" in answer.headers) for answer in answers] == [(503, True)] * 3
+            slow.over()
+            assert len(slow.sent) == 1
+            assert (await api.get(f"/cards/m/{book.id}/2.png")).status_code == 200
+            _minutes_later(4)
+            assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 503 and len(slow.sent) == 2
+            _minutes_later(1.1)
+            assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 200
+            assert {path.suffix for path in _files()} == {".png"}  # and nothing is held against it any more
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_page_that_is_slow_for_ever_is_tried_less_and_less(monkeypatch, tmp_path):
+    """Each time it is too slow it waits twice as long, a day at the most: nine tries on the first day, one on each day after it."""
+
+    async def scenario():
+        book = await _drawn(await _maker("writer"))
+        slow = _Slow(monkeypatch)
+        slow.begin()
+        async with await _as(None) as api:
+            for tries, minutes in enumerate((5, 10, 20, 40, 80, 160, 320, 640, 1280, 1440, 1440), 1):
+                assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 503 and len(slow.sent) == tries
+                _minutes_later(minutes - 0.5)
+                assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 503 and len(slow.sent) == tries
+                _minutes_later(1)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_three_slow_pages_close_their_manga_for_minutes_only(monkeypatch, tmp_path):
+    """So a manga that has nothing but slow pages takes half a minute of every five, and the others have the rest."""
+
+    async def scenario():
+        writer = await _maker("writer")
+        pages = [f'<rect width="{n}" height="9"/>' for n in range(1, 9)]
+        book, other = await _drawn(writer, "public", *pages), await _drawn(writer)
+        slow = _Slow(monkeypatch)
+
+        async def ask(api, *numbers) -> list[int]:
+            return [answer.status_code for answer in await asyncio.gather(*(api.get(f"/cards/m/{book.id}/{n}.png") for n in numbers))]
+
+        slow.begin()
+        async with await _as(None) as api:
+            assert await ask(api, *range(1, 8)) == [503] * 7
+            assert len(slow.sent) == 3  # who waited in the line behind them is not tried either
+            slow.over()
+            assert await ask(api, 8) == [503] and (await api.get(f"/cards/m/{other.id}.png")).status_code == 200
+            _minutes_later(5.1)
+            assert await ask(api, *range(1, 9)) == [200] * 8
+            # slow again and again: the three wait for hours, and the rest of the manga does not wait with them
+            for n in (1, 2, 3):
+                await _draw_page(book.feed_edition_id, n, f'<rect width="{n}" height="8"/>')
+            slow.begin()
+            for minutes in (5.1, 10.1, 20.1, 0):
+                assert await ask(api, 1, 2, 3) == [503] * 3
+                _minutes_later(minutes)
+            slow.over()
+            await _draw_page(book.feed_edition_id, 8, '<rect width="8" height="8"/>')
+            _minutes_later(5.1)
+            assert await ask(api, 1, 8) == [503, 200]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_art_that_takes_years_is_ended(monkeypatch, tmp_path):
+    async def scenario():
+        from app import cards
+
+        book = await _drawn(await _maker("writer"), "public", _nested_patterns(), RED_ALL_OVER)
+        monkeypatch.setattr(cards, "LIMIT_S", 1.5)
+        async with await _as(None) as api:
+            assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 503
+            monkeypatch.setattr(cards, "LIMIT_S", 10)
+            assert (await api.get(f"/cards/m/{book.id}/2.png")).status_code == 200  # the site goes on
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -1086,7 +1204,7 @@ def test_nothing_is_drawn_for_a_browser_that_hung_up_while_it_waited(monkeypatch
 
 @needs_mongo
 def test_the_folder_has_a_limit(monkeypatch, tmp_path):
-    """The oldest go first, over all books. What an ended process left half written goes too, and a mark after a day."""
+    """The oldest go first, over all books. What an ended process left half written goes too, and a mark when it is over."""
 
     async def scenario():
         from app import cards
@@ -1104,15 +1222,15 @@ def test_the_folder_has_a_limit(monkeypatch, tmp_path):
             os.utime(half, (1, 1))
             by_age = sorted(_files(), key=lambda path: path.stat().st_mtime)
             sizes = sum(path.stat().st_size for path in _files())
-            marks = {hours: half.with_name(f"{hours}.heavy") for hours in (23, 25)}
-            for hours, mark in marks.items():
+            marks = {(hours, kind): half.with_name(f"{hours}.{kind}") for hours, kind in ((23, "heavy"), (25, "heavy"), (47, "slow"), (49, "slow"))}
+            for (hours, _), mark in marks.items():
                 mark.touch()
                 os.utime(mark, (time.time() - hours * 3600,) * 2)
             monkeypatch.setattr(cards, "MAX_FOLDER_BYTES", sizes + 5)
             assert (await api.get(f"/cards/m/{books[2].id}.png")).status_code == 200
             assert sum(path.stat().st_size for path in _files()) <= sizes + 5
             assert not by_age[0].exists() and not by_age[1].exists() and by_age[-1].exists()
-            assert marks[23].exists() and not marks[25].exists()
+            assert [when for when, mark in marks.items() if mark.exists()] == [(23, "heavy"), (47, "slow")]
             kept = _files()
             monkeypatch.setattr(cards, "MAX_FOLDER_BYTES", 10)  # smaller than one picture: it is drawn, and nothing goes for it
             assert (await api.get(f"/cards/m/{books[2].id}/2.png")).status_code == 200 and _files() == kept

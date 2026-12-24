@@ -11,7 +11,9 @@ One page is drawn at a time, and a few requests may wait for their turn (``_turn
 loaded when the turn has come.
 
 A page that cannot be drawn is remembered for a day, whoever asks and from whatever address, so that it takes its time once.
-With three of them in a book no page of it is tried that day (``pdf_pages.tried_before``).
+With three of them in a book no page of it is tried that day (``pdf_pages.tried_before``). One that was only too slow may have
+met a server with much to do: it is tried again after some minutes, and later each time that it is too slow again
+(``_too_slow_lately``).
 """
 
 from __future__ import annotations
@@ -37,13 +39,15 @@ from app import access
 from app.card_child import SPINES, draw
 from app.documents import Edition, EditionPage, LibraryBook, User
 from app.pdf_pages import HEAVY_FOR_S, kept_picture, tried_before
-from app.pdf_process import CARDS, PdfBusy, PdfProcessKilled, PdfTooHeavy, in_card_process
+from app.pdf_process import CARDS, PdfBusy, PdfProcessKilled, PdfTooHeavy, PdfTooSlow, in_card_process
 from app.settings import get_settings
 from app.uploads import keep_free_of_pictures
 
 log = logging.getLogger(__name__)
 
 LIMIT_S = 10
+SLOW_FOR_S = 5 * 60  # so long a page that was too slow is not tried, and twice as long each time that it is too slow again: a day at most
+MAX_SLOW_PAGES = 3  # with so many in the last SLOW_FOR_S, the other pages of the book wait as well
 MAX_FOLDER_BYTES = 200 * 1024 * 1024  # a picture has about 200 KB
 _LOOK = 3  # goes up with every change of what app/card_child.py draws: what was kept before is then not used any more
 
@@ -137,25 +141,54 @@ def author_line(author: str) -> str:
 
 async def _draw(book: LibraryBook, card: _Card, file: Path, hung_up: Callable[[], Awaitable[bool]]) -> Optional[bytes]:
     mark = file.with_name(f"{hashlib.sha256(card.svg_hash.encode()).hexdigest()}.heavy")
-    if await asyncio.to_thread(tried_before, mark):
-        raise CardNotDrawn("it was tried before")
+    slow = mark.with_suffix(".slow")
+    await _refuse_what_was_tried(mark, slow)
     this_one = {"edition_id": card.edition_id, "page_number": card.page_number, "status": "accepted", "svg_hash": card.svg_hash}
     try:
         async with _turn(hung_up):
+            await _refuse_what_was_tried(mark, slow)  # by those ahead in the line
             row = await EditionPage.get_motor_collection().find_one(this_one, {"svg": 1})
             if row is None or not row.get("svg"):  # it is being drawn anew
                 return None
             png = await in_card_process(draw, row["svg"], *card.beside_it, limit_s=LIMIT_S)
     except PdfProcessKilled as error:  # the server is short of memory, and that need not be this page's doing
         raise PdfBusy(str(error)) from error
+    except PdfTooSlow as error:
+        log.warning("page %d of edition %s has no preview picture for now: %s", card.page_number, card.edition_id, error)
+        await asyncio.to_thread(_mark, slow, once_more=True)
+        await _nothing_of_a_gone_book(book)
+        raise PdfBusy(str(error)) from error
     except (PdfTooHeavy, ValueError) as error:  # it took too much, or ended the process, or it is no page
         log.warning("page %d of edition %s has no preview picture: %s", card.page_number, card.edition_id, error)
         await asyncio.to_thread(_mark, mark)
         await _nothing_of_a_gone_book(book)
         raise CardNotDrawn(str(error)) from error
+    with contextlib.suppress(OSError):
+        await asyncio.to_thread(slow.unlink)
     await asyncio.to_thread(_keep, png, file, keep_free_of_pictures())
     await _nothing_of_a_gone_book(book)
     return png
+
+
+async def _refuse_what_was_tried(mark: Path, slow: Path) -> None:
+    if await asyncio.to_thread(tried_before, mark):
+        raise CardNotDrawn("it was tried before")
+    if await asyncio.to_thread(_too_slow_lately, slow):
+        raise PdfBusy("it was too slow a short time ago")
+
+
+def _too_slow_lately(slow: Path) -> bool:
+    """Whether it is too early to try this page again, or so much of its book was too slow just now that nothing of it is tried.
+    The mark of a page has one byte for each time that it was too slow."""
+    just_now = 0
+    with contextlib.suppress(OSError), os.scandir(slow.parent) as files:
+        for file in files:
+            if file.name.endswith(".slow"):
+                ago, times = time.time() - file.stat().st_mtime, file.stat().st_size
+                if file.name == slow.name and ago < min(SLOW_FOR_S * 2 ** (times - 1), HEAVY_FOR_S):
+                    return True
+                just_now += ago < SLOW_FOR_S
+    return just_now >= MAX_SLOW_PAGES
 
 
 # --- the folder ---
@@ -175,12 +208,16 @@ async def _nothing_of_a_gone_book(book: LibraryBook) -> None:
         await asyncio.to_thread(forget, str(book.id))
 
 
-def _mark(mark: Path) -> None:
+def _mark(mark: Path, once_more: bool = False) -> None:
     with contextlib.suppress(OSError):
         mark.parent.mkdir(parents=True, exist_ok=True)
-        mark.touch()
+        with mark.open("ab") as file:
+            file.write(b"." * once_more)
+        os.utime(mark)
 
 
+# When a mark is nobody's any more. The one of a slow page stays for a day after it has let the page be tried: it knows how often that was.
+_OVER_AFTER_S = {".heavy": HEAVY_FOR_S, ".slow": 2 * HEAVY_FOR_S}
 _KEEPING = threading.Lock()  # one at a time looks at the size of the folder and adds to it
 
 
@@ -208,7 +245,8 @@ def _make_room(cards: Path, size: int) -> None:
             found.append((path.stat().st_mtime, path.stat().st_size, path))
     used = sum(its_size for _, its_size, _ in found)
     for at, its_size, path in sorted(found):
-        over = time.time() - at > HEAVY_FOR_S if path.suffix == ".heavy" else used + size > MAX_FOLDER_BYTES
+        mark_for = _OVER_AFTER_S.get(path.suffix)
+        over = time.time() - at > mark_for if mark_for else used + size > MAX_FOLDER_BYTES
         if over:
             path.unlink(missing_ok=True)
             used -= its_size
