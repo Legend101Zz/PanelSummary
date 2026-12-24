@@ -156,6 +156,10 @@
 @media (max-width: 1150px) {
   .list { --pad-x: 24px; --gap: 20px; --side: 280px; }
   .upNext, .keys { display: none; }
+  /* the row has no room for its word, so Share is its icon, as the menu beside it */
+  .share { --share-word: none; }
+  .more > .share { flex: none; }
+  .more > .share button { gap: 0; width: 48px; padding: 0; }
 }
 /* A low window: the least needed goes first. */
 @media (max-height: 820px) {
@@ -201,9 +205,13 @@
   /* the last row of the card: "SAVED!" opens upwards */
   .actions { flex-direction: row; gap: 8px; --save-burst: auto 0 calc(100% - 14px) auto; --save-burst-shift: 0; }
   .actions .read { flex: 1 1 0; min-height: 48px; }
-  .more { flex: none; gap: 8px; }
-  .more > :first-child, .more > .share { flex: none; }
-  .more > a, .more > :first-child button, .share button { padding-inline: 18px; }
+  .more { flex: 0 1 auto; min-width: 0; gap: 8px; }
+  .more > a, .more > :first-child button { padding-inline: 18px; }
+  /* With large letters or on the smallest phone there can be too little room for the row. Then the first button is its icon alone (its word goes to a second line,
+     which is not seen), and every button can still be pressed. */
+  .more > :first-child { flex: 0 1 auto; min-width: 44px; }
+  .more > a, .more > :first-child button { flex-wrap: wrap; align-content: flex-start; height: 48px; overflow: hidden; vertical-align: top; }
+  .more > a > svg, .more > :first-child button > svg { height: 100%; }
 }
 
 @media (max-width: 820px) {
@@ -240,6 +248,7 @@
   .actions .read { min-height: 44px; padding: 0 14px; font-size: 16px; }
   .actions .read svg { width: 20px; height: 20px; }
   .more :is(button, a) { min-height: 44px; font-size: 16px; }
+  .more > a, .more > :first-child button { height: 44px; }
 
   .note, .end { padding: 0 20px 12px; gap: 16px; }
   .noteTitle { font-size: 26px; }
@@ -258,14 +267,6 @@
   .today .todayPages > * { width: 56px; }
 }
 
-/* Where the row has no room for the word, Share is its icon: a phone, also when it was turned. */
-@media (max-width: 479px), (min-width: 560px) and (max-width: 1000px) and (max-height: 479px) {
-  .share { --share-word: none; }
-  .more > .share button { gap: 0; width: 48px; padding: 0; }
-}
-@media (max-width: 820px) {
-  .more > .share button { min-width: 44px; }
-}
 /* Low and wide, a phone that was turned: the words beside the page again, or the page would be a stamp. */
 @media (min-width: 560px) and (max-width: 1000px) and (max-height: 479px) {
   .list { --rows: 64px; --col: max(var(--w) + 8px, 250px); }
@@ -276,6 +277,8 @@
   .title, .title[data-long] { flex-basis: 100%; }
   /* Save and the menu go under Read where the three have no room beside each other: nothing scrolls here, so what is cut off can't be pressed */
   .actions { flex-wrap: wrap; }
+  .more:has(> .share) { gap: 6px; }
+  .more:has(> .share) > a, .more:has(> .share) > :first-child button { gap: 4px; padding-inline: 8px; }
   .swipe { display: none; }
   .ticks[data-many] { gap: 0; }
 }
