@@ -140,8 +140,10 @@ def title_of(said: list[str], pages: list[Page], page_one: list[tuple[float, str
         # Not the "C" of a path, nor "Microsoft Word", nor the number of a page.
         names = [title] if _PATH.match(title) or not any(map(str.isalpha, part)) else [title, part]
         for name in names:
-            # What the data does not say was a line of page 1. A part can be a person: "A. Baker - CV".
-            if (title == said[-1] or _may_be_a_name(name)) and _shown(name, pages, person=name != title):
+            # A title in the data may have a long number, but be no mail address and no telephone number. What the data does not say
+            # was a line of page 1. A part can be a person: "A. Baker - CV".
+            may_be = (title == said[-1] and "@" not in name and any(map(str.isalpha, name))) or _may_be_a_name(name)
+            if may_be and _shown(name, pages, person=name != title):
                 return name
     return _heading(page_one)[0]
 

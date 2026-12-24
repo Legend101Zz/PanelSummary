@@ -388,10 +388,21 @@ def test_a_line_under_another_heading_is_no_author(tmp_path):
         assert _first_page(tmp_path, {}, "# Medical report", text, last) == ("Medical report", last)  # as before
 
 
-@pytest.mark.parametrize("title", ["20000 Rivers Under the Mill", "Minutes of 2024-03-12", "Protokoll 12.03.2024", "The Old Mill, Vol. 1 (1901-1910)"])
+@pytest.mark.parametrize("title", [
+    "20000 Leagues Under the Sea", "Minutes of 2024-03-12", "Protokoll 12.03.2024", "The Old Mill, Vol. 1 (1901-1910)", "1984", "Catch-22",
+    "The Old Mill, 1901", "ISBN 978-0-00-000000-2", "12 Mill Street, Milltown 47110",
+])  # fmt: skip
 def test_a_title_that_both_the_data_and_a_page_have_may_have_a_long_number(tmp_path, title):
+    """A street looks no different from such a title."""
     assert _first_page(tmp_path, {"title": title}, f"# {title}") == (title, "")
     assert _first_page(tmp_path, {"title": title}, "# The River", title) == (title, "")
+
+
+@pytest.mark.parametrize("title", ["jane@example.test", "Letter to jane@example.test", "+44 0000 000000", "(0000) 000-0000", "978-0-00-000000-2"])
+def test_a_mail_address_or_a_telephone_number_is_no_title_even_when_a_page_has_it(tmp_path, title):
+    """Some programs write the first line of a letter into the data. A bare ISBN looks like a telephone number."""
+    assert _first_page(tmp_path, {"title": title}, f"# {title}") == ("", "")
+    assert _first_page(tmp_path, {"title": title}, "# The River", title) == ("The River", "")
 
 
 @pytest.mark.parametrize("title", ["The Great War 1914-1918", "2001: A Tale", "20 000 Rivers", "The Old Mill, 1901"])
