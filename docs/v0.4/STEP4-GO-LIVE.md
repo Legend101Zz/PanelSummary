@@ -39,6 +39,9 @@ The Privacy page names no such log. So from now on it writes no slow command of 
 LOOK: does MongoDB run at another company (its address begins with `mongodb+srv`)? Then these lines may not be allowed, and the Privacy page is not true: it
 says that no other service is part of the app. Tell the owner, and do not go on with step 5 before the page names that company.
 
+LOOK: does `systemctl cat mongod` show nothing? Then MongoDB runs in a container on this server, and items 2 and 3 have no file to work on. Item 1 counts all the
+same, but only until MongoDB restarts: **do it again after each restart of the container.** For item 4, its log is what `docker logs` shows.
+
 1. In mongosh, where `db.getName()` says `<DB_NAME>`: in another database it does nothing. It counts at once, and until MongoDB restarts:
 
    ```js
@@ -71,7 +74,8 @@ says that no other service is part of the app. Tell the owner, and do not go on 
    With a good file it keeps running: end it with Ctrl-C after 10 seconds. With a bad one it ends at once and names the mistake. (If it ends without a word, port
    27999 is taken: use another.) Step 5 puts the good file in its place, right before the restart.
 4. What the log holds from before stays in it. The Privacy page promises 14 days. `db.adminCommand({ logRotate: 1 })` puts it aside, as a file with the date in its
-   name, beside the `path` that stands under `systemLog:` in the settings file. Write into your calendar to delete that file, and older ones, in 14 days.
+   name, beside the `path` that stands under `systemLog:` in the settings file. It can hold lines that are months old. Delete it, and older ones, today if you don't
+   need them, in 14 days at the latest: write that into your calendar.
    **NEEDS A YES** if other programs use this MongoDB. (No such file: the server turns this log over by itself. Then see that it keeps 14 days at the most.)
 
 **Check** In mongosh, `db.getName()` says `<DB_NAME>`, and `db.getProfilingStatus()` shows `filter` with that name in it. The slow commands of other
@@ -227,7 +231,8 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
    - This shows only the new lines of step 1. If it shows more, do items 2 and 3 of step 1 again: `sudo diff <MongoDB's settings file> <backup folder>/mongod-step4.conf`
    - In mongosh, `db.generation_jobs.countDocuments({ status: { $in: ["queued", "running"] } })` says `0`. If not, wait.
 2. Stop the runner, then the API.
-3. MongoDB. (If it runs at another company, skip this item, and the first line of item 1.)
+3. MongoDB. (If it runs at another company, skip this item, and the first line of item 1. In a container: skip that line and the two commands here, and do only the
+   Check.)
 
    ```sh
    sudo cp <backup folder>/mongod-step4.conf <MongoDB's settings file> && sudo systemctl restart mongod
@@ -286,10 +291,13 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
    ```sh
    sudo journalctl -u <api service> --since "1 hour ago" | grep /cards/s/
    sudo grep -lE '/s/[A-Za-z0-9_-]{43}' <nginx's logs>
+   sudo journalctl -u <screens service> --since "1 hour ago" | grep -cE '/s/[A-Za-z0-9_-]{43}'
    ```
 
    The first prints at least one line, and each address ends in `(hidden)`. If one does not: the API was not started with `-m app.serve` (top of this page).
-   The second prints nothing. If it names a file, a real link was logged: step 2. In both cases "End all secret links at once", below.
+   The second prints nothing. If it names a file, a real link was logged: step 2.
+   The third says `0`. If not, the screens wrote a link into their log when a request broke: tell the person who knows the code.
+   In all three cases "End all secret links at once", below.
 5. **The limit.** About 20 times `404`, and about 10 times `429`:
 
    ```sh
