@@ -13,6 +13,8 @@ import asyncio
 import base64
 import functools
 import gzip
+import hashlib
+import itertools
 import json
 import logging
 import os
@@ -27,7 +29,15 @@ import pytest
 from app import pdf_process
 from app.card_child import FONTS, NotDrawable, _card, draw, parts_of
 from app.pdf_process import CARDS, PdfBusy, PdfTooHeavy, in_card_process, in_pdf_process
+from helpers import make_user, run_scenario
+from test_feed import NOW, _maker, _manga
+from test_hiding import _hide
+from test_kept_books import _processed_book
+from test_links import _link, _switch, _turn_off
 from test_pdf_process import LINUX, gone, keep, never_ends, new_line, there, wait_for
+from test_preflight import needs_mongo
+from test_reports import _whole
+from test_saves import _as
 
 
 @pytest.fixture(autouse=True)
@@ -252,6 +262,26 @@ def test_the_heaviest_pages_of_the_sample_fit_in_the_limits():
     asyncio.run(scenario())
 
 
+def _wants_800_mb() -> str:
+    """600 000 lines of 60 points each."""
+    line = f'<path d="M0 0{"L1 1" * 60}"/>'
+    parts = f'<g id="a0">{line * 10}</g>' + "".join(f'<g id="a{n + 1}">{f"""<use href="#a{n}"/>""" * 10}</g>' for n in range(3))
+    return page_of(f'<defs>{parts}</defs>{"""<use href="#a3"/>""" * 60}')
+
+
+@pytest.mark.skipif(not LINUX, reason="only Linux limits the memory of a process (RLIMIT_AS); CI runs this")
+def test_a_page_that_wants_more_memory_than_there_is():
+    """The drawing library ends the process when it gets no more. The next picture is drawn in a new one."""
+
+    async def scenario():
+        with pytest.raises(PdfTooHeavy) as error:
+            await in_card_process(draw, _wants_800_mb(), "Four Tales", "Andersen", "sample", None, 18, limit_s=60)
+        assert "time limit" not in str(error.value)
+        assert await in_card_process(draw, page_of(""), "Four Tales", "Andersen", "sample", None, 18, limit_s=10) == card()
+
+    asyncio.run(scenario())
+
+
 def test_every_element_that_the_page_renderer_writes_is_drawn():
     """Its elements stand in its sources as ``<name attribute=``."""
     svg_has = set(
@@ -329,6 +359,13 @@ def test_a_long_text_stays_in_its_place(page, text):
         for box in ((0, 0, 535, 630), (1141, 0, 1200, 630), (500, 0, 1200, 60), (500, 496, 1200, 630)):
             assert picture.area(*box) == empty.area(*box), box
         assert picture.area(535, 130, 1141, 496) != empty.area(535, 130, 1141, 496)
+
+
+def test_a_title_as_long_as_a_book_takes_no_time():
+    begun = time.monotonic()
+    for text in ("a " * 500_000, "a" * 1_000_000, "🎉" * 1_000_000):
+        card(title=text, author=text)
+    assert time.monotonic() - begun < 2
 
 
 def test_what_is_said_of_the_pages():
@@ -462,3 +499,451 @@ def test_the_fonts_are_the_repository_s_own_and_have_their_licence():
     licences = {re.sub(r"OFL-|\.txt", "", name) for name in files if name.endswith(".txt")}
     assert licences == {name.partition("-")[0] for name in files if name.endswith(".ttf")}
     assert all(b"SIL Open Font License, Version 1.1" in files[f"OFL-{family}.txt"] for family in licences)
+
+
+# --- who gets it ---
+
+OWNER = "owner@example.test"
+NOT_FOUND, NOTHING, TOO_HEAVY = {"detail": "Book not found"}, {"detail": "Nothing is here."}, {"detail": "This page can't be drawn as a picture."}
+GREEN_ALL_OVER, BLUE_ALL_OVER = RED_ALL_OVER.replace("#f00", "#0f0"), RED_ALL_OVER.replace("#f00", "#00f")
+
+
+def _run(monkeypatch, tmp_path, scenario, **env):
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_cards", OWNER_EMAIL=OWNER, **env)
+
+
+async def _draw_page(edition_id: str, number: int, inside: str) -> None:
+    """The page as the runner stores a drawn one."""
+    from app.documents import EditionPage
+
+    svg = inside if inside.startswith("<svg") else page_of(inside)
+    drawn = {"status": "accepted", "svg": svg, "svg_hash": hashlib.sha256(svg.encode()).hexdigest(), "section_id": "s1"}
+    await EditionPage.get_motor_collection().update_one({"edition_id": edition_id, "page_number": number}, {"$set": drawn}, upsert=True)
+
+
+async def _drawn(owner, visibility="public", *pages: str, **fields):
+    """A manga of three pages, the last of them not drawn, unless ``pages`` says what is on them."""
+    from app.documents import Edition
+
+    book = await _manga(owner, visibility=visibility, **{"title": "Four Tales", "author": "Hans Christian Andersen (Project Gutenberg #1597)"} | fields)
+    pages = pages or (RED_ALL_OVER, GREEN_ALL_OVER)
+    for number, inside in enumerate(pages, 1):
+        await _draw_page(book.feed_edition_id, number, inside)
+    await Edition.find(Edition.book_id == str(book.id)).update({"$set": {"page_total": len(pages) + 1}})
+    return book
+
+
+async def _card_of(maker, book) -> str:
+    """The maker turns the link on. Gives the picture's address."""
+    from app.documents import LibraryBook
+
+    await _link(maker, book)
+    return (await LibraryBook.get(book.id)).share_card
+
+
+def _count_drawings(monkeypatch) -> list:
+    """What was sent to the process of the cards from here on."""
+    from app import cards
+
+    sent = []
+
+    async def counted(function, *args, limit_s):
+        sent.append(args)
+        return await in_card_process(function, *args, limit_s=limit_s)
+
+    monkeypatch.setattr(cards, "in_card_process", counted)
+    return sent
+
+
+def _files() -> list[Path]:
+    from app.settings import get_settings
+
+    return sorted(path for path in (get_settings().cache_dir / "cards").rglob("*") if path.is_file())
+
+
+@needs_mongo
+def test_everybody_gets_the_picture_of_a_public_manga(monkeypatch, tmp_path):
+    async def scenario():
+        writer = await _maker("writer")
+        book = await _drawn(writer)
+        for person in (None, await _maker("reader"), writer, await make_user("owner")):
+            async with await _as(person) as api:
+                whole, one = await api.get(f"/cards/m/{book.id}.png"), await api.get(f"/cards/m/{book.id}/2.png")
+            for answer in (whole, one):
+                assert (answer.status_code, answer.headers["content-type"]) == (200, "image/png")
+                assert answer.headers["cache-control"] == "public, max-age=600"
+            assert whole.content == card(page_of(RED_ALL_OVER), "Four Tales", "Hans Christian Andersen", "writer", None, 2)
+            assert one.content == card(page_of(GREEN_ALL_OVER), "Four Tales", "Hans Christian Andersen", "writer", 2, 3)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_nobody_gets_the_picture_of_a_manga_that_is_not_public(monkeypatch, tmp_path):
+    """Not even its maker: who asks makes no difference. A private one, a hidden one, one with no first page yet, one with no
+    owner, and one whose owner is gone answer as an id that no book has."""
+
+    async def scenario():
+        writer, site_owner = await _maker("writer"), await make_user("owner")
+        private = await _drawn(writer, "private")
+        link = await _link(writer, private)
+        hidden, never_drawn = await _drawn(writer), await _drawn(writer)
+        async with await _as(site_owner) as api:
+            await _hide(api, hidden)
+        await never_drawn.set({"feed_at": None})
+        closed = [private, hidden, never_drawn, await _drawn(None), await _drawn("a" * 24)]
+        for person in (None, await _maker("reader"), writer, site_owner):
+            async with await _as(person) as api:
+                for end in (".png", "/1.png", "/9.png"):
+                    unknown = await api.get(f"/cards/m/{'f' * 24}{end}")
+                    assert (unknown.status_code, unknown.json()) == (404, NOT_FOUND)
+                    for book in closed:
+                        for headers in ({}, {"X-Share-Link": link}):
+                            assert _whole(await api.get(f"/cards/m/{book.id}{end}", headers=headers)) == _whole(unknown)
+        assert not _files()
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_the_secret_address_gives_the_picture_of_its_manga(monkeypatch, tmp_path):
+    async def scenario():
+        writer, site_owner = await _maker("writer"), await make_user("owner")
+        book, other = await _drawn(writer, "private"), await _drawn(writer, "private", BLUE_ALL_OVER)
+        address, address_of_other = await _card_of(writer, book), await _card_of(writer, other)
+        async with await _as(None) as api:
+            answer = await api.get(f"/cards/s/{address}.png")
+            assert (answer.status_code, answer.headers["cache-control"]) == (200, "private, max-age=600")
+            assert answer.content == card(page_of(RED_ALL_OVER), "Four Tales", "Hans Christian Andersen", "writer", None, 2)
+            assert Picture((await api.get(f"/cards/s/{address_of_other}.png")).content).at(*MIDDLE) == (0, 0, 255)
+
+            nothing = await api.get(f"/cards/s/{'x' * 43}.png")
+            assert (nothing.status_code, nothing.json()) == (404, NOTHING)
+
+            async def is_nothing(what) -> bool:
+                return _whole(await api.get(f"/cards/s/{what}.png")) == _whole(nothing)
+
+            link = await _link(writer, book)
+            for wrong in (link, book.id, address[:-1], address + "x", address.swapcase(), "null", "%00", "x" * 5000):
+                assert await is_nothing(wrong), wrong
+            async with await _as(site_owner) as theirs:
+                await _hide(theirs, book)
+                assert await is_nothing(address)
+                await _hide(theirs, book, False)
+                assert not await is_nothing(address)
+            await _turn_off(writer, book)
+            assert await is_nothing(address)
+            again = await _card_of(writer, book)
+            assert again != address and await is_nothing(address) and not await is_nothing(again)
+            await _switch(writer, book, "public")
+            assert not await is_nothing(again)  # as the link itself
+            await _switch(writer, book, "private")
+            assert await is_nothing(again)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_file_on_the_disk_opens_nothing(monkeypatch, tmp_path):
+    async def scenario():
+        writer = await _maker("writer")
+        book = await _drawn(writer)
+        async with await _as(None) as api:
+            assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 200
+            [file] = _files()
+            await _switch(writer, book, "private")
+            assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 404
+            assert file.exists()
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_manga_that_is_closed_while_its_picture_is_drawn(monkeypatch, tmp_path):
+    async def scenario():
+        from app import cards
+
+        writer = await _maker("writer")
+        book = await _drawn(writer)
+
+        async def meanwhile(function, *args, limit_s):
+            await _switch(writer, book, "private")
+            return await in_card_process(function, *args, limit_s=limit_s)
+
+        monkeypatch.setattr(cards, "in_card_process", meanwhile)
+        async with await _as(None) as api:
+            answer = await api.get(f"/cards/m/{book.id}.png")
+        assert (answer.status_code, answer.json()) == (404, NOT_FOUND)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_page_that_is_not_drawn_has_no_picture(monkeypatch, tmp_path):
+    async def scenario():
+        from app.documents import EditionPage
+
+        writer = await _maker("writer")
+        book, other = await _drawn(writer), await _drawn(writer)
+        async with await _as(None) as api:
+            for number in (3, 4, 10_000):
+                answer = await api.get(f"/cards/m/{book.id}/{number}.png")
+                assert (answer.status_code, answer.json()) == (404, {"detail": "This page is not drawn."}), number
+            for number in (0, -1, 10_001, 10**30, "x", "1e3", "%2e%2e"):
+                assert (await api.get(f"/cards/m/{book.id}/{number}.png")).status_code == 422, number
+            await EditionPage.find(EditionPage.edition_id == book.feed_edition_id, EditionPage.page_number == 1).update({"$set": {"status": "failed"}})
+            assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 404
+            assert (await api.get(f"/cards/m/{book.id}/2.png")).status_code == 200
+            await other.set({"feed_edition_id": book.feed_edition_id})  # it is no edition of this book
+            assert (await api.get(f"/cards/m/{other.id}/2.png")).status_code == 404
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+# --- drawn once ---
+
+
+def test_a_change_of_anything_on_it_is_another_file():
+    from app.cards import key
+
+    given = {"svg_hash": "a", "title": "b", "author": "c", "handle": "d", "page": 3, "pages": 18}
+    others = {"svg_hash": "x", "title": "bc", "author": "", "handle": "D", "page": None, "pages": 19}
+    keys = [key(**given), *(key(**given | {name: value}) for name, value in others.items()), key(**given | {"title": "", "author": "bc"})]
+    assert len(set(keys)) == len(keys) and all(re.fullmatch("[0-9a-f]{64}", one) for one in keys)
+    assert key(**given) == keys[0] and key(**given | {"title": "../../\x00\ud800"}) not in keys
+
+
+@needs_mongo
+def test_a_picture_is_drawn_once_until_something_on_it_changes(monkeypatch, tmp_path):
+    async def scenario():
+        writer = await _maker("writer")
+        book = await _drawn(writer)
+        address = await _card_of(writer, await _drawn(writer, "private", title="../../../a"))
+        sent = _count_drawings(monkeypatch)
+        async with await _as(None) as api:
+
+            async def drawings(path=f"/cards/m/{book.id}.png") -> int:
+                sent.clear()
+                answers = await asyncio.gather(*(api.get(path) for _ in range(4)))  # also when they come at once
+                assert len({answer.content for answer in answers}) == 1 and answers[0].status_code == 200
+                return len(sent)
+
+            assert [await drawings(), await drawings()] == [1, 0]
+            assert [await drawings(f"/cards/m/{book.id}/1.png"), await drawings(f"/cards/m/{book.id}/1.png")] == [1, 0]
+            await book.set({"title": "Five Tales"})
+            assert [await drawings(), await drawings()] == [1, 0] and sent == []
+            await writer.set({"handle": "another"})
+            assert [await drawings(), await drawings()] == [1, 0]
+            await _draw_page(book.feed_edition_id, 1, BLUE_ALL_OVER)
+            assert [await drawings(), await drawings()] == [1, 0]
+            assert Picture((await api.get(f"/cards/m/{book.id}.png")).content).at(*MIDDLE) == (0, 0, 255)
+            await _draw_page(book.feed_edition_id, 3, BLUE_ALL_OVER)  # one more page is drawn
+            assert [await drawings(), await drawings()] == [1, 0]
+            assert [await drawings(f"/cards/s/{address}.png"), await drawings(f"/cards/s/{address}.png")] == [1, 0]
+        assert len(_files()) == 7 and all(re.fullmatch(r"[0-9a-f]{64}\.png", path.name) for path in _files())
+        assert not list(tmp_path.rglob("*.part"))
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_what_is_said_of_a_book_that_is_named_after_its_file(monkeypatch, tmp_path):
+    """The name of a file can tell more than its person means to: others read "Untitled book" everywhere."""
+
+    async def scenario():
+        book = await _drawn(await _maker("writer"), title="divorce papers final", title_from_file=True, author="")
+        async with await _as(None) as api:
+            answer = await api.get(f"/cards/m/{book.id}.png")
+        assert answer.content == card(page_of(RED_ALL_OVER), "Untitled book", "", "writer", None, 2)
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@pytest.mark.parametrize("author, shown", [
+    ("Hans Christian Andersen (Project Gutenberg #1597)", "Hans Christian Andersen"), ("  A \n B [ed.]  C ", "A B C"), ("A (b", "A"), ("A [b (c) d", "A"),
+    ("(b)", ""), ("", ""), ("A) b", "A) b"), ("(" * 5000 + "a" * 5000, ""),
+])  # fmt: skip
+def test_the_author_is_the_one_on_the_shelf(author, shown):
+    """``authorLine`` in frontend/components/shelf/spine.ts."""
+    from app.cards import author_line
+
+    assert author_line(author) == shown
+
+
+# --- what cannot be drawn ---
+
+def dies(*_args):
+    os.abort()
+
+
+@needs_mongo
+@pytest.mark.parametrize("why", ["it takes hours", "it ends the process", "it is no page"])
+def test_a_page_that_cannot_be_drawn_is_tried_once(monkeypatch, tmp_path, why):
+    """It has no picture, the site goes on, and it is not tried again: not for the other addresses of the same page either."""
+
+    async def scenario():
+        from app import cards
+
+        writer = await _maker("writer")
+        bad = {"it takes hours": _nested_patterns(), "it is no page": "<svg/>"}.get(why, BLUE_ALL_OVER)
+        book = await _drawn(writer, "public", bad, RED_ALL_OVER)
+        monkeypatch.setattr(cards, "LIMIT_S", 1.5)
+        if why == "it ends the process":
+            monkeypatch.setattr(cards, "draw", dies)
+        sent = _count_drawings(monkeypatch)
+        async with await _as(None) as api:
+            answers = await asyncio.gather(*(api.get(f"/cards/m/{book.id}{end}") for end in (".png", ".png", "/1.png")))
+            assert [(answer.status_code, answer.json()) for answer in answers] == [(422, TOO_HEAVY)] * 3
+            assert len(sent) == 1
+            monkeypatch.setattr(cards, "draw", draw)
+            assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 422 and len(sent) == 1
+            assert (await api.get(f"/cards/m/{book.id}/2.png")).status_code == 200  # the site goes on
+            await _draw_page(book.feed_edition_id, 1, BLUE_ALL_OVER + "<g/>")  # drawn anew, it is another page
+            assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 200
+            for path in _files():  # a day later
+                os.utime(path, (time.time() - 25 * 3600,) * 2)
+            await _draw_page(book.feed_edition_id, 1, bad)
+            sent.clear()
+            await api.get(f"/cards/m/{book.id}.png")
+            assert len(sent) == 1
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+def _nested_patterns(levels: int = 8) -> str:
+    """Each pattern draws the one under it ten times over the whole page: years of work, and next to no memory."""
+    size = 'width="1000" height="1500"'
+    out = '<pattern id="p0" width="2" height="2" patternUnits="userSpaceOnUse"><rect width="1" height="1"/></pattern>'
+    for n in range(levels):
+        ten = f'<rect {size} fill="url(#p{n})"/>' * 10
+        out += f'<pattern id="p{n + 1}" {size} patternUnits="userSpaceOnUse">{ten}</pattern>'
+    return f'{out}<rect {size} fill="url(#p{levels})"/>'
+
+
+@needs_mongo
+def test_a_full_line_says_come_again(monkeypatch, tmp_path):
+    async def scenario():
+        writer = await _maker("writer")
+        book = await _drawn(writer)
+        ahead = asyncio.create_task(in_card_process(wait_for, tmp_path / "started", tmp_path / "go", limit_s=20))
+        await there(tmp_path / "started")
+        waiting = [asyncio.create_task(card_child_pid()) for _ in range(CARDS.waiting)]
+        await asyncio.sleep(0)
+        async with await _as(None) as api:
+            answer = await api.get(f"/cards/m/{book.id}.png")
+            assert (answer.status_code, answer.headers["retry-after"]) == (503, "10")
+            assert "cache-control" not in answer.headers
+            (tmp_path / "go").touch()
+            await asyncio.gather(ahead, *waiting)
+            assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 200  # the page is not blamed for it
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+# --- the folder ---
+
+
+@needs_mongo
+def test_the_folder_has_a_limit(monkeypatch, tmp_path):
+    """The oldest go first, over all books. What an ended process left half written goes too."""
+
+    async def scenario():
+        from app import cards
+
+        writer = await _maker("writer")
+        books = [await _drawn(writer) for _ in range(3)]
+        async with await _as(None) as api:
+            for age, (book, end) in enumerate(itertools.product(books[:2], (".png", "/2.png"))):
+                before = set(_files())
+                assert (await api.get(f"/cards/m/{book.id}{end}")).status_code == 200
+                [new] = set(_files()) - before
+                os.utime(new, (1000 - age,) * 2)  # the first of them is the youngest
+            half = _files()[0].with_name("left.part")
+            half.write_bytes(b"x")
+            os.utime(half, (1, 1))
+            by_age = sorted(_files(), key=lambda path: path.stat().st_mtime)
+            sizes = sum(path.stat().st_size for path in _files())
+            monkeypatch.setattr(cards, "MAX_FOLDER_BYTES", sizes + 5)
+            assert (await api.get(f"/cards/m/{books[2].id}.png")).status_code == 200
+            assert sum(path.stat().st_size for path in _files()) <= sizes + 5
+            assert not by_age[0].exists() and not by_age[1].exists() and by_age[-1].exists()
+            kept = _files()
+            monkeypatch.setattr(cards, "MAX_FOLDER_BYTES", 10)  # smaller than one picture: it is drawn, and nothing goes for it
+            assert (await api.get(f"/cards/m/{books[2].id}/2.png")).status_code == 200 and _files() == kept
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_half_a_file_is_never_served(monkeypatch, tmp_path):
+    async def scenario():
+        from app import cards
+
+        book = await _drawn(await _maker("writer"))
+        moved = []
+
+        def fails(source, target):
+            moved.append((Path(source), Path(target)))
+            assert Path(source).read_bytes().startswith(b"\x89PNG") and not Path(target).exists()
+            raise OSError("the disk is full")
+
+        async with await _as(None) as api:
+            with monkeypatch.context() as patch:
+                patch.setattr(cards.os, "replace", fails)
+                answer = await api.get(f"/cards/m/{book.id}.png")
+                assert answer.status_code == 200 and len(moved) == 1  # it is drawn, and not kept
+            assert not _files()
+            moved[0][0].parent.mkdir(parents=True, exist_ok=True)
+            moved[0][0].write_bytes(b"half")  # another process ended while it wrote
+            assert (await api.get(f"/cards/m/{book.id}.png")).content == answer.content
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_full_disk_keeps_no_picture(monkeypatch, tmp_path):
+    async def scenario():
+        book = await _drawn(await _maker("writer"))
+        async with await _as(None) as api:
+            assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 200
+        assert not _files()
+
+    _run(monkeypatch, tmp_path, scenario, MIN_FREE_DISK_GB="1000000")
+
+
+@needs_mongo
+@pytest.mark.parametrize("processed", [False, True])
+def test_nothing_is_kept_of_a_book_that_is_gone(monkeypatch, tmp_path, processed):
+    async def scenario():
+        from app import cards
+        from app.deletion import let_go
+
+        writer = await _maker("writer")
+
+        async def one():
+            if not processed:
+                return await _drawn(writer)
+            book, edition = (await _processed_book(writer))[:2]
+            await _draw_page(str(edition.id), 1, RED_ALL_OVER)
+            await book.set({"feed_edition_id": str(edition.id), "feed_at": NOW, "visibility": "public"})
+            return book
+
+        first, second, stays = await one(), await one(), await _drawn(writer)
+        async with await _as(None) as api:
+            for book in (first, stays):
+                assert (await api.get(f"/cards/m/{book.id}.png")).status_code == 200
+            assert len(_files()) == 2
+            assert await let_go(first) == ("kept" if processed else "deleted")
+            [left] = _files()
+            assert left.parent.name == str(stays.id)
+
+            async def meanwhile(function, *args, limit_s):
+                png = await in_card_process(function, *args, limit_s=limit_s)
+                await let_go(second)
+                return png
+
+            monkeypatch.setattr(cards, "in_card_process", meanwhile)
+            assert (await api.get(f"/cards/m/{second.id}.png")).status_code == 404
+            assert _files() == [left]
+
+    _run(monkeypatch, tmp_path, scenario)

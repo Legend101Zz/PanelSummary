@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app import relay_socket
 from app.api.auth import router as auth_router
+from app.api.cards import router as cards_router
 from app.api.editions import router as editions_router
 from app.api.feed import router as feed_router
 from app.api.library import router as library_router
@@ -121,6 +122,7 @@ async def too_many_pages(_request: Request, _error: PdfBusy) -> JSONResponse:
 app.include_router(library_router)
 app.include_router(editions_router)
 app.include_router(feed_router)
+app.include_router(cards_router)
 app.include_router(relay_router)
 app.include_router(reports_router)
 app.include_router(status_router)

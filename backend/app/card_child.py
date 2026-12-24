@@ -141,9 +141,12 @@ def _any_font_has(letter: str) -> bool:
     return unicodedata.category(letter)[0] != "C" and any(_font(path.name).has_glyph(ord(letter)) for path in FONTS.glob("*.ttf"))
 
 
+_LONGEST = 600  # letters of a text that are looked at: there is no room for half as many
+
+
 def _shown(text: str, *faces: Face) -> tuple[str, Face]:
     """The text as it can be drawn, and the first of the faces that has all its letters. Nothing, when none has them all."""
-    text = unicodedata.normalize("NFC", text)
+    text = unicodedata.normalize("NFC", text[:_LONGEST])
     for face in faces:
         shown = []
         for one in text:

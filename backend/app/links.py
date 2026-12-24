@@ -12,7 +12,7 @@ No cache keeps an answer of those routes, nor of the two that make, end and tell
 on after the link was turned off, or reach somebody who sends none.
 
 With the link comes a second random text, the card: the address of the preview picture, which chat companies get to see. It
-opens nothing here.
+opens that picture for as long as the link opens the book (``access.book_for_card``), and nothing else.
 """
 
 from __future__ import annotations

@@ -183,6 +183,7 @@ def test_every_other_route_refuses_the_link(monkeypatch, tmp_path, viewer):
         book = await _insert_book(writer, "private", with_pdf=True)
         ids = await _make_edition(book)
         link = await _link(writer, book)
+        ids["share_card"] = (await _row(book))["share_card"]
         others = [row for row in ROWS if (row[0], row[1]) not in OPENED | {THE_LINK_ITSELF}]
         assert len(others) == len(ROWS) - 6
         async with await _as(None if viewer == "guest" else reader) as plain, await _as(None if viewer == "guest" else reader) as linked:
