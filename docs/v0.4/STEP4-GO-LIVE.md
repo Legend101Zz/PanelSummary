@@ -31,18 +31,18 @@ Steps 1 and 2 fit the release that runs now as well. You can do them days before
 
 ## Step 1: The log of MongoDB
 
-MongoDB writes every command that takes longer than 0.1 seconds into its log, with what was looked for. For a secret link that is the link itself. (Tried
-with MongoDB 8.2.)
+MongoDB writes every command that takes longer than 0.1 seconds into its log, with what was looked for or written: a secret link, a name, an email address.
+The Privacy page names no such log. So from now on it writes no slow command of this site. (Tried with MongoDB 8.2.)
 
 **Do**
 
-LOOK: does MongoDB run at another company (its address begins with `mongodb+srv`)? Then these lines may not be allowed. Skip the step. Its log can
-hold a link then, for those who can open the database anyway.
+LOOK: does MongoDB run at another company (its address begins with `mongodb+srv`)? Then these lines may not be allowed, and the Privacy page is not true: it
+says that no other service is part of the app. Tell the owner, and do not go on with step 5 before the page names that company.
 
 1. In mongosh, where `db.getName()` says `<DB_NAME>`: in another database it does nothing. It counts at once, and until MongoDB restarts:
 
    ```js
-   db.setProfilingLevel(0, { filter: { millis: { $gte: 100 }, ns: { $nin: ["<DB_NAME>.library_books", "<DB_NAME>.$cmd"] } } })
+   db.setProfilingLevel(0, { filter: { millis: { $gte: 100 }, ns: { $not: { $regex: "^<DB_NAME>[.]" } } } })
    ```
 
    If its answer says another `was` than 0, or another `slowms` than 100, somebody has set that on purpose: ask them first.
@@ -57,7 +57,7 @@ hold a link then, for those who can open the database anyway.
 
    ```yaml
    operationProfiling:
-     filter: '{ millis: { $gte: 100 }, ns: { $nin: ["<DB_NAME>.library_books", "<DB_NAME>.$cmd"] } }'
+     filter: '{ millis: { $gte: 100 }, ns: { $not: { $regex: "^<DB_NAME>[.]" } } }'
    ```
 
 3. Try the second copy with an empty MongoDB beside the live one:
@@ -70,9 +70,12 @@ hold a link then, for those who can open the database anyway.
 
    With a good file it keeps running: end it with Ctrl-C after 10 seconds. With a bad one it ends at once and names the mistake. (If it ends without a word, port
    27999 is taken: use another.) Step 5 puts the good file in its place, right before the restart.
+4. What the log holds from before stays in it. The Privacy page promises 14 days. `db.adminCommand({ logRotate: 1 })` puts it aside, as a file with the date in its
+   name, beside the `path` that stands under `systemLog:` in the settings file. Write into your calendar to delete that file, and older ones, in 14 days.
+   **NEEDS A YES** if other programs use this MongoDB. (No such file: the server turns this log over by itself. Then see that it keeps 14 days at the most.)
 
-**Check** In mongosh, `db.getName()` says `<DB_NAME>`, and `db.getProfilingStatus()` shows `filter` with that name in it. The slow commands of all other
-collections are still logged.
+**Check** In mongosh, `db.getName()` says `<DB_NAME>`, and `db.getProfilingStatus()` shows `filter` with that name in it. The slow commands of other
+databases are still logged. (To look for a slow command of the site one day: the Undo, look, delete that log, and item 1 again.)
 
 **Undo** `db.setProfilingLevel(0, { filter: "unset" })`. After step 5 also `mongod-before.conf` back in the place of the live file.
 
@@ -130,6 +133,9 @@ goes wrong. For these two it must write nothing. And one address may ask for 30 
 { sudo nginx -T; sudo nginx -V; } 2>&1 | grep -oE '((access|error)_log +|(http|error)-log-path=)[^ ;]+' | sort -u
 ```
 
+Write only the paths, with a space between them, such as `/var/log/nginx/access.log /var/log/nginx/error.log`. A path from a line that is commented out can be
+in the list too: leave out a file that does not exist.
+
 Then from your own computer, with addresses that nothing has. `<word>` is made up, of letters and digits, and **another one at each check**. The first address must
 be logged, the others must not. Each is asked for twice, the second time with a request that is too large, for the error log:
 
@@ -150,12 +156,14 @@ sudo grep -HoE '<word>-[0-9]' <nginx's logs> | sort -u
 
 It is good if `<word>-0` stands there for the access log **and** for the error log of the site, and no other number at all.
 
-And `curl -sI https://<the live site>/s/x | grep -i referrer-policy` shows nothing, or only `no-referrer`. If not: item 6.
+And the command of item 6 once more: in the `/s/` block stands no `Referrer-Policy` but `no-referrer`. (Do not look with `curl` at an address that nothing has: nginx
+can leave the wrong line out of a `404`, and put it into the real pages.)
 
 **If not**
 
-- `<word>-0` is missing for one of the two: nothing was tested there. `000` at the curl lines: nothing reached the server, look at the address. Else the site
-  writes into another file, a CDN refused the large request itself, or the `error_log` line ends in `crit` or higher, and then it holds no such lines.
+- `<word>-0` is missing for one of the two: nothing was tested there. `000` at **all** curl lines: nothing reached the server, look at the address. Else the site
+  writes into another file, or a CDN refused the large request itself. Only when the site's `error_log` line ends in `crit` or higher it holds no such lines:
+  then go on without it.
 - 1 to 5: the blocks are in another `server { }` block than the live one. 6: item 4.
 
 **Undo** `sudo cp <backup folder>/site-before-step4.conf <site file>`, then item 7. Not while step 4 is live.
@@ -180,7 +188,7 @@ maker to turn it off and make a new one.
 **Check** This draws one picture with the new environment. It prints a number above 10000:
 
 ```sh
-cd <new backend folder> && <new python> -c 'from app.card_child import draw; print(len(draw("<svg xmlns=\"http://www.w3.org/2000/svg\"/>", "A", "B", "c", None, 1)))'
+cd <new backend folder> && <new python> -c 'from app.card_child import draw; print(len(draw("<svg xmlns=\"http://www.w3.org/2000/svg\"/>", "A", "B", "c", None, 1, "green")))'
 ```
 
 **If not** `No module named 'resvg_py'`: the packages went into another environment. Without this package the site runs, and only the pictures fail.
@@ -215,15 +223,11 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
 
 **Do** The site is away from item 2 to item 5, for about 5 minutes.
 
-1. In mongosh, `db.generation_jobs.countDocuments({ status: { $in: ["queued", "running"] } })` says `0`. If not, wait.
+1. Before anything is stopped:
+   - This shows only the new lines of step 1. If it shows more, do items 2 and 3 of step 1 again: `sudo diff <MongoDB's settings file> <backup folder>/mongod-step4.conf`
+   - In mongosh, `db.generation_jobs.countDocuments({ status: { $in: ["queued", "running"] } })` says `0`. If not, wait.
 2. Stop the runner, then the API.
-3. MongoDB. (If you skipped step 1, skip this too.) This shows only the new lines. If it shows more, do items 2 and 3 of step 1 again first:
-
-   ```sh
-   sudo diff <MongoDB's settings file> <backup folder>/mongod-step4.conf
-   ```
-
-   Then:
+3. MongoDB:
 
    ```sh
    sudo cp <backup folder>/mongod-step4.conf <MongoDB's settings file> && sudo systemctl restart mongod
@@ -275,16 +279,17 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
 
    The first two lines are the same, the third is another. If the first two are not: look at the two answers. A header with a number that is new each time (of a
    CDN) does no harm. If anything else differs, **go back to step 3** and tell the person who knows the code.
-4. **A secret link, by hand.** The owner makes one for a private manga of their own and sends it to themselves in a chat. The chat shows page 1 with the title. In a
-   private window the link opens the manga, and its pages turn. The owner turns the link off: at the next page the private window says "This manga is not
-   here." Then, on the server:
+4. **A secret link, by hand.** On the page of a private manga of their own the owner presses "Share", "Make a secret link" and "Copy link", and sends the link to
+   themselves in a chat. The chat shows page 1 with the title. In a private window the link opens the manga, and its pages turn. The owner presses "Turn off this
+   link" and "Turn it off": at the next page the private window says "This manga is not here." Then, on the server:
 
    ```sh
    sudo journalctl -u <api service> --since "1 hour ago" | grep /cards/s/
    sudo grep -lE '/s/[A-Za-z0-9_-]{43}' <nginx's logs>
    ```
 
-   The first prints at least one line, and each address ends in `(hidden)`. The second prints nothing. If it names a file, a real link was logged: step 2.
+   The first prints at least one line, and each address ends in `(hidden)`. If one does not: the API was not started with `-m app.serve` (top of this page).
+   The second prints nothing. If it names a file, a real link was logged: step 2. In both cases "End all secret links at once", below.
 5. **The limit.** About 20 times `404`, and about 10 times `429`:
 
    ```sh
