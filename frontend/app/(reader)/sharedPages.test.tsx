@@ -1,0 +1,92 @@
+import type { ReactElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Reader, type SharedView } from "@/components/reader/Reader";
+
+// What the web server makes of an address that somebody shared: the tags, and what it hands to the reader. scripts/look/share-check.mjs looks at the whole answers.
+const B = "0123456789abcdef01234567";
+const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
+const visitor = vi.hoisted(() => ({ headers: {} as Record<string, string>, cookies: {} as Record<string, string> }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers(visitor.headers), cookies: async () => ({ get: (name: string) => (name in visitor.cookies ? { value: visitor.cookies[name] } : undefined) }) }));
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<typeof import("next/navigation")>()),
+  notFound: () => {
+    throw new Error("NOT FOUND");
+  },
+}));
+
+let api: Record<string, unknown>;
+let asked: [string, RequestInit][];
+beforeEach(() => {
+  vi.stubEnv("API_INTERNAL_URL", "http://inner.example.test");
+  vi.stubEnv("WEB_ORIGIN", "https://site.example.test");
+  Object.assign(visitor, { headers: {}, cookies: {} });
+  asked = [];
+  api = {
+    [`/books/${B}`]: { title: "Four Tales", author: "Andersen", owner_handle: "writer" },
+    [`/books/${B}/editions`]: [{ id: "e1", pages_accepted: 2 }],
+    "/editions/e1": { pages: [{ page_number: 1, status: "accepted" }, { page_number: 2, status: "failed" }, { page_number: 3, status: "accepted" }] },
+    "/links/me": { book_id: B, card: "c4rd" },
+  };
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    asked.push([url, init]);
+    const body = api[new URL(url).pathname];
+    if (body instanceof Error) throw body;
+    return body === undefined ? new Response("{}", { status: 404 }) : Response.json(body);
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+type Page = { default: (props: { params: Promise<never> }) => Promise<ReactElement<never>>; generateMetadata: (props: { params: Promise<never> }) => Promise<object> };
+const at = async (page: Promise<unknown>, params: Record<string, string>) => {
+  const { default: Screen, generateMetadata } = (await page) as Page;
+  const props = { params: Promise.resolve(params as never) };
+  const tags = await generateMetadata(props);
+  return { tags, screen: (await Screen(props)) as ReactElement<{ shared: SharedView }> };
+};
+const manga = (book: string, page?: string) => (page === undefined ? at(import("./m/[book]/page"), { book }) : at(import("./m/[book]/[page]/page"), { book, page }));
+
+describe("/m/{book} and /m/{book}/{page}", () => {
+  it("open the reader at the page, with the tags of that page", async () => {
+    const { tags, screen } = await manga(B);
+    expect(tags).toMatchObject({ openGraph: { title: "Four Tales", url: `https://site.example.test/m/${B}` } });
+    expect(screen.type).toBe(Reader);
+    expect(screen.props).toEqual({ bookId: B, shared: { page: 1, book: { title: "Four Tales", maker: "writer" }, signedIn: false } });
+    const third = await manga(B, "3");
+    expect(third.tags).toMatchObject({ openGraph: { title: "Four Tales, page 3", url: `https://site.example.test/m/${B}/3` } });
+    expect(third.screen.props.shared.page).toBe(3);
+  });
+
+  it.each(["2", "99", "0", "abc", "-1", "1e3", "007"])("page %s is page 1, in the tags too", async (page) => {
+    const { tags, screen } = await manga(B, page);
+    expect(tags).toMatchObject({ openGraph: { title: "Four Tales", url: `https://site.example.test/m/${B}` } });
+    expect(screen.props.shared.page).toBe(1);
+  });
+
+  it("a manga that a stranger may not see gives the plain tags, also to a browser with a session: only the reader asks with it", async () => {
+    visitor.cookies = { ps_session: "s3cret-cookie" };
+    visitor.headers = { cookie: "ps_session=s3cret-cookie", authorization: "Bearer x", "x-forwarded-for": "192.0.2.7", referer: "https://chat.example.test/" };
+    api = {};
+    for (const page of [undefined, "3"]) {
+      const { tags, screen } = await manga(B, page);
+      expect(tags).toEqual({ robots: { index: false } });
+      expect(screen.props).toEqual({ bookId: B, shared: { page: Number(page ?? 1), book: null, signedIn: true } });
+    }
+    expect(asked.length).toBeGreaterThan(2);
+    for (const [, init] of asked) expect(init.headers).toEqual({});
+  });
+
+  it("an API that does not answer gives the plain tags, and the reader tries by itself", async () => {
+    api = { [`/books/${B}`]: new TypeError("fetch failed") };
+    const { tags, screen } = await manga(B, "3");
+    expect(tags).toEqual({ robots: { index: false } });
+    expect(screen.props.shared).toEqual({ page: 3, book: null, signedIn: false });
+  });
+
+  it("what can be no book is not here, and nobody is asked about it", async () => {
+    for (const book of ["abc", "..%2Fauth%2Fme", B.toUpperCase(), `${B}0`]) await expect(manga(book), book).rejects.toThrow("NOT FOUND");
+    expect(asked).toEqual([]);
+  });
+});
