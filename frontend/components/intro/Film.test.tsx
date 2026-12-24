@@ -86,6 +86,8 @@ function play(over: Partial<FilmProps> = {}) {
     root,
     html,
     leave: s.leave,
+    /** The page around it gives it other props. */
+    again: (other: Partial<FilmProps>) => s.again({ onClose, add: "/upload", example: "/books/b1/read", ...over, ...other }),
     /** From 1, as the design counts them. */
     scene: () => [...html().matchAll(/<div[^>]*class="[^"]*scene[^"]*"[^>]*data-play="(\w+)"/g)].findIndex((m) => m[1] === "now") + 1,
     marks: () => [...html().matchAll(/<div[^>]*class="[^"]*scene[^"]*"[^>]*data-play="(\w+)"/g)].map((m) => m[1]),
@@ -182,15 +184,37 @@ describe("what a screen reader gets", () => {
     expect(f.html()).toContain(`aria-describedby="${list}"`);
   });
 
-  it("on the last scene the buttons come to it, and nothing else", () => {
+  it("on the last scene the buttons come to it, and one short line that says so", () => {
     const f = play();
-    for (let i = 0; i < 4; i++) f.click();
+    const news = () => f.html().match(/<p role="status" class="sr-only">([^<]*)<\/p>/)![1]; // there from the start, or its first words are not read
+    for (let i = 0; i < 4; i++) {
+      expect(news()).toBe("");
+      f.click();
+    }
     expect(f.scene()).toBe(5);
-    expect(heard(f.html()).map((t) => t.text)).toEqual([...SPOKEN, INTRO.close, INTRO.add, INTRO.example]);
+    expect(news()).toBe("The film is over. You can choose: Add a PDF, Read the example first, Close.");
+    expect(heard(f.html()).map((t) => t.text)).toEqual([...SPOKEN, news(), INTRO.close, INTRO.add, INTRO.example]);
+  });
+
+  it("the line names only the buttons that are there", () => {
+    const f = play({ add: null, example: null });
+    for (let i = 0; i < 4; i++) f.click();
+    expect(f.html()).toContain(">The film is over. You can choose: Close.<");
   });
 });
 
 describe("the scenes", () => {
+  it("give the motion the time that they are on", () => {
+    const f = play();
+    const time = () => f.html().match(/--time:(\w+)/)![1];
+    const seen = [time()];
+    for (let i = 0; i < 4; i++) {
+      f.click();
+      seen.push(time());
+    }
+    expect(seen).toEqual(["3000ms", "4000ms", "6000ms", "4000ms", "1200ms"]);
+  });
+
   it("are marked for the motion: not come yet, on now, done", () => {
     const f = play();
     expect(f.marks()).toEqual(["now", "none", "none", "none", "none"]);
@@ -243,6 +267,17 @@ describe("a press", () => {
     expect(f.onClose).not.toHaveBeenCalled();
   });
 
+  it("while another dialog lies over the film the keys are for that one", () => {
+    const f = play();
+    f.layer.setAttribute("inert", "");
+    for (const key of ["Escape", " ", "ArrowRight"]) expect(f.key(key).preventDefault).not.toHaveBeenCalled();
+    expect(f.scene()).toBe(1);
+    expect(f.onClose).not.toHaveBeenCalled();
+    f.layer.removeAttribute("inert");
+    f.key("Escape");
+    expect(f.onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("a key held down is one press, and a key of the browser's own is none", () => {
     const f = play();
     f.key(" ");
@@ -286,6 +321,22 @@ describe("the buttons of the last scene", () => {
     for (let i = 0; i < 4; i++) f.click();
     expect(link(f.html(), INTRO.add)).toBe("/upload");
     expect(link(f.html(), INTRO.example)).toBe("/books/b1/read");
+  });
+
+  it("stay as they came: an address that is known later moves nothing under a finger", () => {
+    const f = play({ example: null });
+    f.click();
+    f.again({ example: "/books/b1/read" }); // before the last scene: it is there
+    for (let i = 0; i < 3; i++) f.click();
+    expect(f.html()).toContain('href="/books/b1/read"');
+    f.again({ add: null, example: null });
+    expect(f.html()).toContain('href="/upload"');
+    expect(f.html()).toContain('href="/books/b1/read"');
+
+    const late = play({ example: null });
+    for (let i = 0; i < 4; i++) late.click();
+    late.again({ example: "/books/b1/read" });
+    expect(late.html()).not.toContain(INTRO.example);
   });
 
   it("are not there without an address", () => {

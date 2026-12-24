@@ -46,8 +46,8 @@ const DRAWN: ReactNode[] = [
     <span className={styles.sfx}>THUD!</span>
   </>,
   <>
-    {WORDS.map(([text, high, broad]) => (
-      <span key={text} className={styles.word} style={{ ...placed(high, "high"), ...placed(broad, "broad") } as CSSProperties}>
+    {WORDS.map(([text, high, broad], i) => (
+      <span key={text} className={styles.word} style={{ "--nth": i, ...placed(high, "high"), ...placed(broad, "broad") } as CSSProperties}>
         {text}
       </span>
     ))}
@@ -67,7 +67,11 @@ const DRAWN: ReactNode[] = [
       <Page src={PAGE_1} className={styles.pencil} />
       <Page src={PAGE_1} className={styles.second} />
       <svg viewBox="0 0 1000 1500" className={styles.frames}>
-        <path d="M40 679H539V1460H40Z" />
+        {/* one line for each way of the nib round the panel */}
+        <line x1="40" y1="679" x2="539" y2="679" />
+        <line x1="539" y1="679" x2="539" y2="1460" />
+        <line x1="40" y1="1460" x2="539" y2="1460" />
+        <line x1="40" y1="679" x2="40" y2="1460" />
         <path d="M551 679H960V1460H551Z" className={styles.next} />
       </svg>
       <svg viewBox="0 0 120 260" className={styles.pen}>
@@ -86,7 +90,9 @@ const DRAWN: ReactNode[] = [
         <Page src={src} />
       </div>
     ))}
-    <span className={styles.sfx}>FLIP FLIP</span>
+    <span className={styles.sfx}>
+      <b>FLIP</b> <b>FLIP</b>
+    </span>
   </>,
 ];
 

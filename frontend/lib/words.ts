@@ -1260,6 +1260,8 @@ export const INTRO = {
   skip: "Skip",
   /** What "Skip" says on the last scene: there is nothing left to skip. */
   close: "Close",
+  /** For a screen reader, when the last scene comes: `ways` are the names of its buttons. */
+  over: (ways: string[]) => `The film is over. You can choose: ${ways.join(", ")}.`,
   again: "Watch the intro",
 } as const;
 

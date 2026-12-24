@@ -71,7 +71,7 @@
 .scene[data-play="none"] { display: none; }
 .edge { display: none; }
 /* --s: how large the scene is, against the one it was measured on. For the words, which stand on no sheet. */
-.panel { position: absolute; inset: 0; isolation: isolate; overflow: hidden; container-type: size; }
+.panel { position: absolute; inset: 0; clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%); isolation: isolate; overflow: hidden; container-type: size; }
 .back { position: absolute; inset: 0; }
 /* Rays from a clear middle. They reach past the edge of every scene, so that they end nowhere on it. */
 .burst {
@@ -80,7 +80,7 @@
   top: var(--burst-top);
   width: var(--burst-size);
   height: var(--burst-size);
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) rotate(0deg) scale(1);
   background: repeating-conic-gradient(from 0deg, var(--burst) 0deg 1.4deg, transparent 1.4deg 6deg);
   -webkit-mask-image: radial-gradient(closest-side, transparent var(--burst-from), #000 var(--burst-full));
   mask-image: radial-gradient(closest-side, transparent var(--burst-from), #000 var(--burst-full));
@@ -130,7 +130,8 @@
   font: 400 calc(var(--size) * var(--u)) / 1 var(--app-font-display);
   white-space: nowrap;
   text-shadow: calc(4 * var(--u)) calc(4 * var(--u)) 0 var(--app-sky);
-  transform: rotate(var(--tilt, -8deg)) skewX(-8deg);
+  --at: rotate(var(--tilt, -8deg)) skewX(-8deg);
+  transform: var(--at) scale(1);
 }
 .page {
   width: calc(var(--wide) * var(--u));
@@ -145,6 +146,7 @@
 .drop { --burst: rgba(23, 20, 15, 0.16); --burst-size: 150cqmax; --burst-from: 34%; --burst-full: 70%; --burst-top: 54%; }
 .drop .back { background-color: var(--app-sky-soft); }
 .pdf {
+  --from-top: -185%; /* where it falls from: out of sight */
   --x: 78; --y: 120; --wide: 234; --high: 354; --room: 35; --size: 25;
   width: calc(var(--wide) * var(--u));
   height: calc(var(--high) * var(--u));
@@ -153,7 +155,7 @@
   background: var(--app-card);
   box-shadow: calc(9 * var(--u)) calc(9 * var(--u)) 0 var(--app-ink);
   font: 400 calc(var(--size) * var(--u)) / 1.1 var(--app-font-display);
-  transform: rotate(7deg);
+  transform: translateY(0%) rotate(7deg);
 }
 .pdf b { display: block; margin-bottom: 0.5em; font-weight: 400; }
 .pdf i { display: block; height: 0.22em; margin: 0.42em 0; background: var(--app-ink); opacity: 0.35; }
@@ -169,8 +171,9 @@
   --x: var(--high-x); --y: var(--high-y); --tilt: var(--high-tilt); --size: calc(18.5 * var(--high-times));
   font-size: calc(var(--size) * var(--u));
   white-space: nowrap;
-  transform: rotate(var(--tilt));
+  transform: translate(0px, 0px) rotate(var(--tilt)) scale(1);
 }
+.fly { --mouth-x: 195; --mouth-y: 500; }
 .open { --x: 23; --y: 469; --wide: 343; stroke-width: 5; }
 .frame .open { fill: var(--app-card); }
 .open .text { fill: none; stroke-width: 4; stroke-opacity: 0.4; }
@@ -182,10 +185,11 @@
 .draw .page { --x: 39; --y: 14; --wide: 312; }
 .first { clip-path: inset(0 0 55.6%); }
 .pencil { opacity: 0.16; }
-.second { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 66%, 3.5% 79%); }
+.second { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 66%, 3.5% 79%, 3.5% 66%, 3.5% 66%); }
 .frames { position: absolute; inset: 0; width: 100%; stroke-width: 6; }
+.frames line { stroke-linecap: square; transform-box: fill-box; }
 .next { stroke-dasharray: 16 14; opacity: 0.5; }
-.pen { position: absolute; left: 36%; top: 29%; width: 30%; stroke-width: 5; transform: rotate(24deg); transform-origin: 50% 97%; }
+.pen { position: absolute; left: 36%; top: 29%; width: 30%; stroke-width: 5; transform: translate(0%, 0%) rotate(24deg); transform-origin: 50% 97%; }
 .frame .pen { fill: var(--app-card); }
 .pen .barrel { fill: var(--app-sun); }
 .pen .ring { fill: var(--app-ink); }
@@ -194,10 +198,12 @@
 /* 4. The pages turn. */
 .turn { --burst: rgba(244, 239, 227, 0.28); --burst-size: 170cqmax; --burst-from: 34%; --burst-full: 70%; --burst-top: 55%; }
 .turn .back { background-color: var(--app-ink); }
-.turn .page { --wide: 242; transform: rotate(var(--tilt)); }
+.turn .page { --wide: 242; transform: translate(0px, 0px) rotate(var(--tilt)); }
 .turn .page:nth-child(1) { --x: 129; --y: 95; --tilt: 12deg; }
 .turn .page:nth-child(2) { --x: 74; --y: 69; --tilt: 3deg; }
 .turn .page:nth-child(3) { --x: 23; --y: 86; --tilt: -7deg; }
+.turn { --front-x: 23; --front-y: 86; }
+.turn .sfx b { display: inline-block; font-weight: 400; }
 .turn .sfx { --right: calc(27 * var(--u)); --y: 542; --size: 46; --tilt: -7deg; color: var(--app-card); }
 
 /* 5. "YOUR TURN!" It scrolls when the text is large and the screen is small. */
@@ -212,7 +218,8 @@
   font: 400 calc(56 * var(--s)) / 1 var(--app-font-display);
   text-align: center;
   text-shadow: 4px 4px 0 var(--app-sky);
-  transform: rotate(-4deg);
+  --at: rotate(-4deg);
+  transform: var(--at) scale(1);
   -webkit-text-size-adjust: none;
   text-size-adjust: none;
 }
@@ -243,7 +250,7 @@
 
 /* ---------------------------------------------------------------- the broad pictures: low and wide */
 @media (min-width: 821px) and (min-height: 560px), (min-aspect-ratio: 1/1) {
-  .pdf { --x: 206; --y: 72; --wide: 170; --high: 257; --room: 46; --size: 21; }
+  .pdf { --from-top: -150%; --x: 206; --y: 72; --wide: 170; --high: 257; --room: 46; --size: 21; }
   .pdf i:nth-of-type(6) { width: 60%; }
   .pdf i:nth-of-type(n + 7) { display: none; }
   .impact { --x: 144; --y: 305; --wide: 309; }
@@ -252,6 +259,7 @@
 
   .fly .frame { --w: 887; --h: 378; }
   .word { --x: var(--broad-x); --y: var(--broad-y); --tilt: var(--broad-tilt); --size: calc(21 * var(--broad-times)); }
+  .fly { --mouth-x: 443; --mouth-y: 262; }
   .open { --x: 248; --y: 217; --wide: 390; }
   .fly .sfx { --right: calc(53 * var(--u)); --y: 271; --size: 46; }
 
@@ -264,6 +272,7 @@
   .turn .page:nth-child(1) { --x: 201; --y: 149; --tilt: 13deg; }
   .turn .page:nth-child(2) { --x: 125; --y: 137; }
   .turn .page:nth-child(3) { --x: 49; --y: 145; }
+  .turn { --front-x: 49; --front-y: 145; }
   .turn .sfx { --right: calc(31 * var(--u)); --y: 74; --size: 30; }
 }
 
@@ -324,6 +333,149 @@
 @media (min-width: 821px) and (max-width: 999.98px) and (min-height: 560px), (min-width: 821px) and (min-height: 560px) and (max-height: 659.98px) {
   .fly .line { left: calc(5cqw + 8px); top: 8px; }
   .word:nth-child(8) { --y: 86; }
-  .draw .line { max-width: 175px; }
+  .draw .line { max-width: 10.9em; }
   .steps { gap: 3px; }
+}
+
+/* ================================================================ the motion
+   Only on the scene that is on now. A movement says where a thing comes from, and at most the steps on its way, never where it ends: that is its style
+   above. So the end of a scene, a scene that was jumped over and a film without motion all show the same picture. Only transform, opacity and clip-path
+   move (Film's --time is how long the scene is on). film.motion.test.ts holds the file to all of this. */
+
+.marks [data-play="now"] b { animation: fill var(--time) linear backwards; }
+.scene[data-play="now"] .panel { animation: wipe 320ms cubic-bezier(.6, 0, .2, 1) backwards; }
+.scene[data-play="now"] .edge { animation: ink 200ms backwards; }
+.scene[data-play="now"] .line { animation: say 240ms 260ms ease-out backwards; }
+.scene[data-play="now"] .burst { animation: rays var(--time) linear backwards; }
+@keyframes fill { from { transform: scaleX(0); } }
+@keyframes wipe { from { clip-path: polygon(0% 0%, 0% 0%, -40% 100%, 0% 100%); } }
+@keyframes ink { from { opacity: 0.3; } }
+@keyframes say { from { opacity: 0; transform: translateY(-40%); } }
+@keyframes rays {
+  from { opacity: 0; transform: translate(-50%, -50%) rotate(-10deg) scale(0.6); animation-timing-function: ease-out; }
+  10% { opacity: 1; transform: translate(-50%, -50%) rotate(-9deg) scale(1); }
+}
+/* a sound: it is there with a jump, and gives a little */
+@keyframes spring {
+  from { transform: var(--at) scale(0); animation-timing-function: ease-out; }
+  45% { transform: var(--at) scale(1.15); }
+  72% { transform: var(--at) scale(0.95); }
+}
+
+/* 1. The book falls (600 ms), and all of it shakes where it lands. */
+.drop[data-play="now"] { animation: shake 160ms 850ms linear; }
+.drop[data-play="now"] .burst { animation-delay: 850ms; animation-duration: calc(var(--time) - 850ms); }
+.drop[data-play="now"] .pdf { animation: fall 780ms 250ms backwards; }
+.drop[data-play="now"] .impact { animation: burst-out 200ms 850ms ease-out backwards; }
+.drop[data-play="now"] .sfx { animation: spring 420ms 870ms backwards; }
+@keyframes fall {
+  from { transform: translateY(var(--from-top)) rotate(-10deg); animation-timing-function: cubic-bezier(.45, 0, .9, .65); }
+  77% { transform: translateY(0%) rotate(7deg); animation-timing-function: ease-out; }
+  88% { transform: translateY(-3%) rotate(5.4deg); animation-timing-function: ease-in; }
+}
+@keyframes shake {
+  20% { transform: translate(-8px, 7px) scale(1.02); }
+  50% { transform: translate(7px, -5px) scale(1.02); }
+  78% { transform: translate(-4px, 3px) scale(1.01); }
+}
+@keyframes burst-out { from { opacity: 0; transform: scale(0.5); } }
+
+/* 2. The words leave the book one after another, from behind its pages. */
+.fly[data-play="now"] .open { animation: rise 360ms 140ms cubic-bezier(.2, 1.4, .4, 1) backwards; }
+.fly[data-play="now"] .word { animation: leave 560ms calc(480ms + var(--nth) * 220ms) cubic-bezier(.16, .9, .3, 1.12) backwards; }
+.fly[data-play="now"] .sfx { animation: spring 420ms 600ms backwards; }
+@keyframes rise { from { transform: translateY(115%); } }
+@keyframes leave {
+  from { opacity: 0; transform: translate(calc((var(--mouth-x) - var(--x)) * var(--u) - 50%), calc((var(--mouth-y) - var(--y)) * var(--u) - 50%)) rotate(0deg) scale(0.2); }
+  12% { opacity: 1; }
+}
+
+/* 3. The first panel stands. The nib goes round the second one, then to and fro in it; the art is there only where the nib has been (.second has the
+   steps of .pen, at the same times). */
+.draw[data-play="now"] .page { animation: put 340ms 60ms ease-out backwards; }
+.draw[data-play="now"] .frames line { animation: across 220ms 600ms linear backwards; transform-origin: 0% 50%; }
+.draw[data-play="now"] .frames line:nth-of-type(2) { animation: down 300ms 820ms linear backwards; transform-origin: 50% 0%; }
+.draw[data-play="now"] .frames line:nth-of-type(3) { animation-delay: 1120ms; transform-origin: 100% 50%; }
+.draw[data-play="now"] .frames line:nth-of-type(4) { animation: down 300ms 1340ms linear backwards; transform-origin: 50% 100%; }
+.draw[data-play="now"] .pen { animation: pen 5000ms 300ms linear backwards; }
+.draw[data-play="now"] .second { animation: art 5000ms 300ms linear backwards; }
+.draw[data-play="now"] .sfx { animation: spring 420ms 640ms backwards, again 360ms 2900ms; }
+@keyframes put { from { transform: translateY(9%); } }
+@keyframes across { from { transform: scaleX(0); } }
+@keyframes down { from { transform: scaleY(0); } }
+@keyframes again {
+  40% { transform: var(--at) scale(1.12); }
+  70% { transform: var(--at) scale(0.95); }
+}
+@keyframes pen {
+  from { transform: translate(163.33%, -136.15%) rotate(40deg); opacity: 0; }
+  6% { transform: translate(-156.67%, -59.31%) rotate(18deg); opacity: 1; }
+  10.4% { transform: translate(10%, -59.31%) rotate(28deg); }
+  16.4% { transform: translate(10%, 60.69%) rotate(30deg); }
+  20.8% { transform: translate(-156.67%, 60.69%) rotate(20deg); }
+  26.8% { transform: translate(-156.67%, -59.31%) rotate(18deg); }
+  28% { transform: translate(-158.33%, -53.08%) rotate(18deg); }
+  36% { transform: translate(10.67%, -53.08%) rotate(28deg); }
+  36.01% { transform: translate(10.67%, -46.15%) rotate(28deg); }
+  44% { transform: translate(-158.33%, -46.15%) rotate(18deg); }
+  44.01% { transform: translate(-158.33%, -39.23%) rotate(18deg); }
+  52% { transform: translate(10.67%, -39.23%) rotate(28deg); }
+  52.01% { transform: translate(10.67%, -32.31%) rotate(28deg); }
+  60% { transform: translate(-158.33%, -32.31%) rotate(18deg); }
+  60.01% { transform: translate(-158.33%, -25.38%) rotate(18deg); }
+  68% { transform: translate(10.67%, -25.38%) rotate(28deg); }
+  68.01% { transform: translate(10.67%, -18.46%) rotate(28deg); }
+  76% { transform: translate(-158.33%, -18.46%) rotate(18deg); }
+  76.01% { transform: translate(-158.33%, -11.54%) rotate(18deg); }
+  84% { transform: translate(10.67%, -11.54%) rotate(28deg); }
+  84.01% { transform: translate(10.67%, -11.54%) rotate(28deg); }
+  92% { transform: translate(-158.33%, 18.46%) rotate(16deg); }
+}
+@keyframes art {
+  from, 28% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 45%, 3.5% 45%, 3.5% 48%, 3.5% 48%); }
+  36% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 45%, 54.2% 45%, 54.2% 48%, 3.5% 48%); }
+  36.01% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 51%, 54.2% 51%, 54.2% 48%, 3.5% 48%); }
+  44% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 51%, 3.5% 51%, 3.5% 48%, 3.5% 48%); }
+  44.01% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 51%, 3.5% 51%, 3.5% 54%, 3.5% 54%); }
+  52% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 51%, 54.2% 51%, 54.2% 54%, 3.5% 54%); }
+  52.01% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 57%, 54.2% 57%, 54.2% 54%, 3.5% 54%); }
+  60% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 57%, 3.5% 57%, 3.5% 54%, 3.5% 54%); }
+  60.01% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 57%, 3.5% 57%, 3.5% 60%, 3.5% 60%); }
+  68% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 57%, 54.2% 57%, 54.2% 60%, 3.5% 60%); }
+  68.01% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 63%, 54.2% 63%, 54.2% 60%, 3.5% 60%); }
+  76% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 63%, 3.5% 63%, 3.5% 60%, 3.5% 60%); }
+  76.01% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 63%, 3.5% 63%, 3.5% 66%, 3.5% 66%); }
+  84% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 63%, 54.2% 63%, 54.2% 66%, 3.5% 66%); }
+  84.01% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 66%, 54.2% 66%, 54.2% 66%, 3.5% 66%); }
+  92% { clip-path: polygon(3.5% 45%, 54.2% 45%, 54.2% 66%, 3.5% 79%, 3.5% 66%, 3.5% 66%); }
+}
+
+/* 4. A pile of pages comes, and the ones behind the first go out from under it, one by one. */
+.turn[data-play="now"] .frame { animation: pile 420ms 100ms cubic-bezier(.2, .9, .3, 1) backwards; }
+.turn[data-play="now"] .page { animation: fan 460ms 800ms cubic-bezier(.3, 1.35, .5, 1) backwards; }
+.turn[data-play="now"] .page:nth-child(1) { animation-delay: 1700ms; }
+.turn[data-play="now"] .page:nth-child(3) { animation: none; }
+.turn[data-play="now"] .sfx b { --at: translate(0px); animation: spring 380ms 840ms backwards; }
+.turn[data-play="now"] .sfx b + b { animation-delay: 1740ms; }
+@keyframes pile { from { transform: translateY(120%) rotate(9deg); } }
+@keyframes fan { from { transform: translate(calc((var(--front-x) - var(--x)) * var(--u)), calc((var(--front-y) - var(--y)) * var(--u))) rotate(-7deg); } }
+
+/* 5. The buttons can be seen before they can be pressed (400 ms, Film.tsx). */
+.yours[data-play="now"] .title { animation: spring 400ms 80ms backwards; }
+.yours[data-play="now"] .steps li { animation: step 200ms 180ms ease-out backwards; }
+.yours[data-play="now"] .steps li:nth-child(2) { animation-delay: 240ms; }
+.yours[data-play="now"] .steps li:nth-child(3) { animation-delay: 300ms; }
+.yours[data-play="now"] .action { animation: rise-in 200ms 300ms ease-out backwards; }
+.yours[data-play="now"] .action + .action { animation-delay: 350ms; }
+@keyframes step { from { opacity: 0; transform: translateX(-24px); } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(24px); } }
+
+.film[data-paused] * { animation-play-state: paused !important; }
+.film [data-play="done"], .film [data-play="done"] * { animation: none !important; }
+@media (prefers-reduced-motion: no-preference) {
+  /* the mark of the scene fills while it is on; without motion it is half full, as in the drawings */
+  .marks [data-play="now"] b { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .film * { animation: none !important; }
 }

@@ -81,7 +81,9 @@ describe("the note that this browser has seen it", () => {
 
 describe("the words of the film", () => {
   it("are the approved ones", () => {
-    expect(INTRO).toEqual({
+    const { over, ...words } = INTRO;
+    expect(over(["Add a PDF", "Close"])).toBe("The film is over. You can choose: Add a PDF, Close.");
+    expect(words).toEqual({
       label: "How PanelSummary works",
       lines: ["You drop in a book.", "The AI reads the story.", "Then it draws, panel by panel.", "You read it as manga."],
       turn: "YOUR TURN!",

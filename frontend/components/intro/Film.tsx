@@ -12,6 +12,8 @@ import styles from "./film.module.css";
 
 /** How long each scene is on. The last one stays. */
 const DURATIONS = [3000, 4000, 6000, 4000];
+/** What moves in the last scene has come to rest by then. */
+const LAST_MS = 1200;
 /** So long after the last scene came its buttons take no press: it was meant for the scene before. */
 const NOT_YET_MS = 400;
 /** The faces of the film's words; the first one is on no other part of the feed. */
@@ -49,6 +51,11 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
   const { scene, next, paused } = useFilmClock({ durations: DURATIONS, moving: !reduced });
   const last = scene === DURATIONS.length;
 
+  // the ways on are those of the moment when they come: one that is known later would move the others under a finger
+  const came = useRef<Pick<FilmProps, "add" | "example"> | null>(null);
+  if (last) came.current ??= { add, example };
+  const ways = came.current ?? { add, example };
+
   const over = useRef(false);
   const end = () => {
     if (over.current) return;
@@ -76,6 +83,7 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (root.current!.hasAttribute("inert")) return; // another dialog lies over the film: the key is for that one
       if (e.key === "Escape") {
         e.preventDefault();
         press.current.end();
@@ -115,6 +123,7 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
       data-account-modal=""
       data-scene={scene + 1}
       data-paused={paused ? "" : undefined}
+      style={{ "--time": `${last ? LAST_MS : DURATIONS[scene]}ms` } as CSSProperties}
       onClickCapture={tooEarly}
       onClick={(e) => !(e.target as Element).closest("a, button") && next()}
       onKeyDown={keepTabInside}
@@ -124,6 +133,9 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
           <li key={text}>{text}</li>
         ))}
       </ul>
+      <p role="status" className="sr-only">
+        {last ? INTRO.over([ways.add && INTRO.add, ways.example && INTRO.example, INTRO.close].filter((way) => way !== null)) : null}
+      </p>
       <div className={styles.top}>
         <div className={styles.marks} aria-hidden="true">
           {SCENES.map((_, i) => (
@@ -142,13 +154,13 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
       <div className={styles.board}>
         {SCENES.map((_, i) => (
           <Scene key={i} nth={i} play={playOf(i)}>
-            {add ? (
-              <Button variant="primary" fullWidth href={add} className={styles.action}>
+            {ways.add ? (
+              <Button variant="primary" fullWidth href={ways.add} className={styles.action}>
                 {INTRO.add}
               </Button>
             ) : null}
-            {example ? (
-              <Button fullWidth href={example} className={styles.action}>
+            {ways.example ? (
+              <Button fullWidth href={ways.example} className={styles.action}>
                 {INTRO.example}
               </Button>
             ) : null}
