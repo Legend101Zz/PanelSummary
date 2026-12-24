@@ -341,7 +341,8 @@ Then `sudo nginx -t`, and only if it says `test is successful`: `sudo systemctl 
 
 **Check** `https://<the live site>/api/cards/m/<public id>.png` answers 404, and `https://<the live site>/m/<public id>` answers 200.
 
-As long as they are off, step 6 shows `404` for every picture, and the first search of its item 3 finds nothing.
+As long as they are off, step 6 shows `404` for every picture, the first search of its item 3 finds nothing, and its item 4 says 30 times `404` and no `429`:
+nginx answers before it counts. That is no mistake in step 2.
 
 **On again** Take the line out, test and reload in the same way. So that the pages that were too slow are tried at once: `sudo rm -rf "<storage folder>/cache/cards"`
 
