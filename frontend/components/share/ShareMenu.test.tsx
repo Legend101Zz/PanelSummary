@@ -331,10 +331,22 @@ describe("an answer that is refused, late or lost: what is true is asked for, an
     await m.press("Turn off this link");
     await m.press("Turn it off");
     await m.settle();
-    expect([m.sent(), m.alert(), m.onChange.mock.calls.length]).toEqual([undefined, "We could not tell if this worked.", 1]);
+    expect([m.sent(), m.alert(), m.onChange.mock.calls.length]).toEqual([undefined, "We could not tell if this worked.", 0]);
     await m.press("Try again");
     await m.settle();
-    expect([!!m.button("Make a secret link"), m.alert()]).toEqual([true, ""]);
+    // now it is known, so the page behind is told too
+    expect([!!m.button("Make a secret link"), m.alert(), m.onChange.mock.calls.length]).toEqual([true, "", 1]);
+  });
+
+  it("nobody can say, and the menu is closed: then the page behind asks for itself", async () => {
+    const m = await opened();
+    server.next.link = [{ error: no(0) }];
+    server.next.book = [{ error: no(0) }];
+    await m.press("Make a secret link");
+    await m.settle();
+    expect(m.onChange).not.toHaveBeenCalled();
+    m.props(Modal)!.onClose();
+    expect(m.onChange).toHaveBeenCalledTimes(1);
   });
 
   it("the server does not answer when the menu opens", async () => {
@@ -368,8 +380,10 @@ describe("the manga is not what the page behind took it for", () => {
     await m.press("Turn it off");
     await m.settle();
     expect([m.sent(), m.alert(), m.button("Make a secret link")]).toEqual([undefined, "This manga is not here any more.", undefined]);
+    // the page behind would turn into "not found" and take the menu with these words along: it is told when the menu closes
+    expect(m.onChange).not.toHaveBeenCalled();
     m.props(Modal)!.onClose();
-    expect([m.onClose.mock.calls.length, me.refresh.mock.calls.length]).toEqual([1, 0]);
+    expect([m.onClose.mock.calls.length, m.onChange.mock.calls.length, me.refresh.mock.calls.length]).toEqual([1, 1, 0]);
   });
 
   it.each([null, { id: "somebody-else" }])("the session has ended, or somebody else is here (%o): a private manga is not there for them either", async (user) => {
@@ -378,10 +392,10 @@ describe("the manga is not what the page behind took it for", () => {
     server.user = user;
     await m.press("Make a secret link");
     await m.settle();
-    expect([m.sent(), m.alert(), me.refresh.mock.calls.length]).toEqual([undefined, "You are not signed in here any more.", 0]);
+    expect([m.sent(), m.alert(), me.refresh.mock.calls.length, m.onChange.mock.calls.length]).toEqual([undefined, "You are not signed in here any more.", 0, 0]);
     // the page behind becomes that of the person who is here, but only after these words were read
     m.props(Modal)!.onClose();
-    expect(me.refresh).toHaveBeenCalledTimes(1);
+    expect([me.refresh.mock.calls.length, m.onChange.mock.calls.length]).toEqual([1, 1]);
   });
 
   it("somebody else is here who may see the manga (the site owner): the link is not theirs", async () => {

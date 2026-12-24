@@ -18,12 +18,14 @@ export type Secret =
   /** There is nothing to share any more. `stranger`: the person that the page behind is for is not here any more. */
   | { at: "over"; says: string; stranger?: true };
 
+export const isKnown = ({ at }: Secret) => at !== "over" && at !== "unknown";
 const isGone = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 401);
 
 /**
  * The secret link of a private manga of one's own: read when the menu opens, made and turned off by a press only. It lives in this state and nowhere else.
  * The server has the last word: when a press is refused, or its answer is lost, the book is read again, so that a link that may be dead is never shown as a
- * good one. `onChange`: something is not as the page behind has it.
+ * good one. `onChange`: something is not as the page behind has it. It is not called for what ends the menu or could not be said: the page may turn into
+ * another one then, and take the menu along before its words were read. Whoever closes the menu calls it for those.
  */
 export function useSecretLink(book: Pick<BookDetail, "id" | "visibility">, onChange?: () => void) {
   const me = useMe();
@@ -50,15 +52,15 @@ export function useSecretLink(book: Pick<BookDetail, "id" | "visibility">, onCha
     }
   }
 
-  const again = async () => {
+  const ask = async (pressed: boolean) => {
     setNow({ at: "asking" });
     setProblem(null);
     const found = await look();
     setNow(found);
-    if (found.at === "public" || found.at === "over") onChange?.();
+    if (pressed ? isKnown(found) : found.at === "public") onChange?.();
   };
   useEffect(() => {
-    if (now.at === "asking") void again();
+    if (now.at === "asking") void ask(false);
     // once, when the menu opens
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -96,8 +98,8 @@ export function useSecretLink(book: Pick<BookDetail, "id" | "visibility">, onCha
     setNow(found);
     if (found.at === (on ? "on" : "none")) setTold(on ? SHARE.toldMade : SHARE.toldOff);
     else if (found.at === (on ? "none" : "on")) setProblem(on ? SHARE.notMade : SHARE.notOff);
-    onChange?.();
+    if (isKnown(found)) onChange?.();
   };
 
-  return { now, busy, problem, told, again: () => void again(), make: () => void put(true), turnOff: () => void put(false) };
+  return { now, busy, problem, told, again: () => void ask(true), make: () => void put(true), turnOff: () => void put(false) };
 }

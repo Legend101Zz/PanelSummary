@@ -30,7 +30,7 @@ import { useMe } from "@/lib/me";
 import { linkHref, sharedHref } from "@/lib/shareAddress";
 import { SHARE, SHARED } from "@/lib/words";
 import { linkCard, mangaCard, shareTargets } from "./shareLinks";
-import { useSecretLink } from "./useSecretLink";
+import { isKnown, useSecretLink } from "./useSecretLink";
 import styles from "./ShareMenu.module.css";
 
 /** So long "Copied!" stands on the button. */
@@ -55,7 +55,7 @@ export interface ShareMenuProps {
 /**
  * Share a manga, or the page of it that is on the screen (frames B4ShareBook, B4ShareReader, B4SharePrivate and their phone frames): how the link looks in a
  * chat, the link to copy, and the ways to send it. A public manga has its normal link; a private one of one's own has none until the maker makes it.
- * The whole of it is loaded when somebody opens it (useShare.tsx). Neither the link nor what was sent where is kept anywhere.
+ * The whole of it is loaded when somebody opens it (ShareButton.tsx). Neither the link nor what was sent where is kept anywhere.
  */
 export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closing }: ShareMenuProps) {
   const me = useMe();
@@ -127,8 +127,9 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
       returnFocusTo={returnFocusTo}
       closing={closing}
       onClose={() => {
-        // the page behind is of a person who is not here any more; it goes with the words that say so, not under them
+        // the page behind may be of a person or a manga that is not here any more: it goes after the words that say so, not under them
         if (now.at === "over" && now.stranger) void me.refresh();
+        if (!isKnown(now)) onChange?.();
         onClose();
       }}
     >

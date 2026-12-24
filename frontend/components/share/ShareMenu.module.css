@@ -1,5 +1,7 @@
 /* The share menu (B4ShareBook, B4ShareReader, B4SharePrivate and their phone frames), in the wide dialog of Modal.module.css. */
 .head { flex: none; padding: 15px 80px 12px 0; border-bottom: var(--app-border) solid var(--app-line); }
+/* the arrow is in none of our fonts, so it does not wait for the one of the numbers and then move */
+.label span { font-family: system-ui, sans-serif; }
 .body {
   position: relative;
   flex: 0 1 auto;
