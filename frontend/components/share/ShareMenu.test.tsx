@@ -304,6 +304,22 @@ describe("turning the link off", () => {
     expect(make.props(Modal)!.busy).toBe(false); // nothing is taken away by a look, nor by Make
   });
 
+  it.each([
+    ["refused", [{ error: no(503) }], "Turn off this link"],
+    ["done", [], "Make a secret link"],
+  ])("%s: the word of the button does not go back before the button goes", async (_, wrong, after) => {
+    const m = await withLink();
+    server.next.link = wrong;
+    await m.press("Turn off this link");
+    await m.press("Turn it off");
+    const before = m.history(Button).length;
+    await m.settle();
+    expect(m.button(after)).toBeTruthy();
+    const words = m.history(Button).slice(before).map((b) => wordsOf(b.children).trim());
+    expect(words).toContain(after);
+    expect(words).not.toContain("Turn it off");
+  });
+
   it("a menu that is opened meanwhile (the page was left and is here again) waits for that answer", async () => {
     const m = await withLink();
     let come = () => {};

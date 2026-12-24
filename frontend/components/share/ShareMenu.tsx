@@ -67,9 +67,13 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
   const [choice, setChoice] = useState<"manga" | "page">("page");
   /** "Turn off this link" asks once. "asked": the answer was no, or it did not work, and the button is there again. */
   const [ask, setAsk] = useState<"no" | "asks" | "asked">("no");
-  useEffect(() => {
-    if (!busy) setAsk((was) => (now.at !== "on" || was === "no" ? "no" : "asked"));
-  }, [now.at, busy]);
+  const state = busy ?? now.at;
+  const [was, setWas] = useState(state);
+  if (state !== was) {
+    setWas(state);
+    // in this very draw: after it the old button would stand there once more, with its old word
+    if (!busy) setAsk(ask === "no" || (now.at !== "on" && now.at !== "unknown") ? "no" : "asked");
+  }
   const asks = ask === "asks";
 
   // What had the focus can be gone after an answer or a press: then what stands in its place has it. On a low screen that is brought into view too.
