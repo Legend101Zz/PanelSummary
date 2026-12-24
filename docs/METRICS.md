@@ -169,10 +169,10 @@ page art are the ones of before.
 
 | | Step 3 (2026-12-24) | Step 4 (2026-12-24) | Source |
 |---|---|---|---|
-| Backend tests | 2,272 | 2,519 | `pytest --collect-only` |
+| Backend tests | 2,272 | 2,523 | `pytest --collect-only` |
 | Frontend tests | 3,287 in 152 files | 3,509 in 165 files | `vitest list` |
 | Agent worker, agent runtime | 331 and 143 | 331 and 143 | `vitest list` |
-| Checks of the shared pages in a real browser | — | 226 | `scripts/look/share-check.mjs`, its last line |
+| Checks of the shared pages in a real browser | — | 230 | `scripts/look/share-check.mjs`, its last line |
 
 **What the browser loads for a page** (as above: gzipped, from `next build`, on the same Mac):
 
