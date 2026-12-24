@@ -123,7 +123,7 @@ const AGAIN_MS = 1000;
 /** The browser shows an address again that it had already: a reload, or Back. */
 const openedAgain = () => /^(reload|back)/.test((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type ?? "");
 /** In the place that is held for Share before the manga is known. */
-const NOBODYS: ShareSubject = { id: "", title: "", author: "", owner_handle: "", visibility: "private" };
+const NOBODYS: ShareSubject = { id: "", title: "", author: "", owner_handle: "", visibility: "private", mine: false };
 export const isGone = (e: unknown) => e instanceof ApiError && e.status === 404;
 
 export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView }) {
@@ -842,7 +842,7 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
   const held = unsure && !late;
   // Share: its place in the bar is held from the start, so nothing moves when it is known whether this person can share the manga. Whoever reads with a
   // secret link cannot send it on from here: only its maker gives that link, and the link is in no page's hands.
-  const subject: ShareSubject | null = book ?? (shared?.book ? { id: bookId, title: shared.book.title, author: "", owner_handle: shared.book.maker, visibility: "public", feed_edition_id: null } : null);
+  const subject: ShareSubject | null = book ?? (shared?.book ? { id: bookId, title: shared.book.title, author: "", owner_handle: shared.book.maker, visibility: "public", mine: false, feed_edition_id: null } : null);
   const sharable = book ? canShare(book) : !!subject;
   // a link to a page opens the edition of the feed
   const pageToShare = accepted && !finOpen && !!editionId && book?.feed_edition_id === editionId ? pos.page : undefined;

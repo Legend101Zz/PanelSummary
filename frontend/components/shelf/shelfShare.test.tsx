@@ -11,8 +11,7 @@ import { PickedVolume, type PickedVolumeProps } from "./PickedVolume";
 import type { ShelfBook } from "./spine";
 
 // Share on a picked-up volume, what its Keep private knows of a secret link, and the keys while the menu is open over it.
-const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
-const server = vi.hoisted(() => ({ asked: [] as string[], link: null as string | null, held: null as Promise<void> | null }));
+const server = vi.hoisted(() => ({ asked: [] as string[], hasLink: false, held: null as Promise<void> | null }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
 vi.mock("@/lib/features", async (original) => ({ FEATURES: { ...(await original<typeof import("@/lib/features")>()).FEATURES, share: true } }));
@@ -20,9 +19,9 @@ vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   getBook: async (id: string) => {
     server.asked.push(id);
-    const { link } = server;
+    const { hasLink } = server;
     await server.held;
-    return { id, link };
+    return { id, hasLink };
   },
   loadPage: async () => ({ status: "pending" }),
 }));
@@ -39,7 +38,7 @@ let keys: ((e: unknown) => void)[];
 let menuIsOpen: boolean;
 beforeEach(() => {
   Object.assign(FEATURES, { share: true });
-  Object.assign(server, { asked: [], link: null, held: null });
+  Object.assign(server, { asked: [], hasLink: false, held: null });
   keys = [];
   menuIsOpen = false;
   const page = emptyPage({
@@ -101,11 +100,43 @@ describe("Share on a picked-up volume", () => {
   });
 });
 
+describe("Keep private on the volume, and Share beside it", () => {
+  const seen = (s: Awaited<ReturnType<typeof pick>>) => [s.share()!.book.visibility, s.share()!.book.turning];
+
+  it("Share knows the press at once, and the answer before the shelf's list has it", async () => {
+    const s = await pick(book("complete"), { onVisibility: vi.fn() });
+    s.keep()!.onTurning!("private");
+    s.draw();
+    expect(seen(s)).toEqual(["public", "private"]);
+    s.keep()!.onChanged!("private");
+    s.keep()!.onTurning!(undefined);
+    s.draw();
+    expect([seen(s), s.keep()!.book.visibility]).toEqual([["private", undefined], "public"]); // the switch itself waits for the list, as before
+    s.again({ ...s.given, book: book("complete", { visibility: "private" }) });
+    expect(seen(s)).toEqual(["private", undefined]);
+    s.again({ ...s.given, book: book("complete") }); // in another tab, later
+    expect(seen(s)).toEqual(["public", undefined]);
+  });
+
+  it("the site owner makes a member's manga private: Share goes, and its place stays", async () => {
+    const theirs = { mine: false, can_make: false, owner_handle: "writer", saved: true };
+    const s = await pick(book("complete", theirs), { onVisibility: vi.fn() });
+    const shown = () => !/unseen/.test(String(s.share()!.className));
+    expect(shown()).toBe(true);
+    s.keep()!.onTurning!("private");
+    s.draw();
+    expect(shown()).toBe(false);
+    s.keep()!.onTurning!(undefined); // refused
+    s.draw();
+    expect(shown()).toBe(true);
+  });
+});
+
 describe("the secret link of a picked-up volume", () => {
   it("is in no list: its own volume asks for it, for the words beside Keep private", async () => {
-    server.link = LINK;
+    server.hasLink = true;
     const s = await pick(book("complete", { visibility: "private" }));
-    expect([server.asked, s.keep()!.book.link]).toEqual([["prince"], LINK]);
+    expect([server.asked, s.keep()!.book.hasLink]).toEqual([["prince"], true]);
   });
 
   it("nobody asks about somebody else's, about a hidden one, or while sharing is off", async () => {
@@ -119,24 +150,24 @@ describe("the secret link of a picked-up volume", () => {
   it("is asked for again after the menu made or ended one, and the shelf looks too", async () => {
     const looked = vi.fn();
     const s = await pick(book("complete", { visibility: "private" }), { onVisibility: looked });
-    server.link = LINK;
+    server.hasLink = true;
     s.share()!.onChange!();
     await s.settle();
-    expect([s.keep()!.book.link, looked.mock.calls.length]).toEqual([LINK, 1]);
+    expect([s.keep()!.book.hasLink, looked.mock.calls.length]).toEqual([true, 1]);
   });
 
   it("has ended with the switch to private, also when an answer from before comes after it", async () => {
-    server.link = LINK;
+    server.hasLink = true;
     const s = await pick(book("complete"), { onVisibility: vi.fn() });
     let come = () => {};
     server.held = new Promise((r) => (come = r));
     s.share()!.onChange!();
     s.keep()!.onChanged!("private");
     s.draw();
-    expect(s.keep()!.book.link).toBeNull();
+    expect(s.keep()!.book.hasLink).toBe(false);
     come();
     await s.settle();
-    expect(s.keep()!.book.link).toBeNull();
+    expect(s.keep()!.book.hasLink).toBe(false);
     expect(s.given.onVisibility).toHaveBeenCalledTimes(2);
   });
 });

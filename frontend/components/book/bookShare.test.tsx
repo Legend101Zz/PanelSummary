@@ -30,7 +30,6 @@ vi.mock("@/lib/api", async (original) => ({
   loadPage: async () => ({ status: "pending" }),
 }));
 
-const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
 const book = (over: Partial<BookDetail> = {}) =>
   ({ id: "b1", title: "Two Tales", author: "", status: "parsed", page_count: 9, word_count: 900, section_count: 1, sections: [], owner_handle: "writer", visibility: "public", feed_edition_id: "e1", mine: true, can_edit: true, can_make: true, can_see_source: true, ...over }) as unknown as BookDetail;
 const edition = (status: string, pages: PageStatus[]) =>
@@ -60,6 +59,8 @@ async function open(b: BookDetail, e: EditionDetail, role: "owner" | "member" | 
   const share = () => (panel().all(ShareButton)[0] as unknown as ReactElement<ShareButtonProps> | undefined)?.props;
   return { ...s, panel, share };
 }
+
+const keepOf = (s: Awaited<ReturnType<typeof open>>) => ((s.props(RunPanel) as RunPanelProps).keepPrivate as ReactElement<KeepPrivateProps>).props;
 
 describe("Share on the book page", () => {
   it.each([
@@ -124,13 +125,50 @@ describe("Share on the book page", () => {
   });
 
   it("a manga that is switched to private has lost its link", async () => {
-    const s = await open(book({ link: LINK }), edition("complete", ["accepted"]));
-    const keep = () => ((s.props(RunPanel) as RunPanelProps).keepPrivate as ReactElement<KeepPrivateProps>).props;
-    expect(keep().book.link).toBe(LINK);
+    const s = await open(book({ hasLink: true }), edition("complete", ["accepted"]));
+    expect(keepOf(s).book.hasLink).toBe(true);
     server.book = new Promise(() => {}); // the next look has not come yet
-    keep().onChanged!("private");
+    keepOf(s).onChanged!("private");
     s.draw();
-    expect([keep().book.visibility, keep().book.link]).toEqual(["private", null]);
+    expect([keepOf(s).book.visibility, keepOf(s).book.hasLink]).toEqual(["private", false]);
+  });
+
+  it("Keep private is on its way: Share knows it, before the server has answered and before the page has looked again", async () => {
+    const s = await open(book(), edition("complete", ["accepted"]));
+    server.book = new Promise(() => {});
+    keepOf(s).onTurning!("private");
+    s.draw();
+    expect(s.share()!.book).toMatchObject({ visibility: "public", turning: "private" });
+    keepOf(s).onChanged!("private");
+    keepOf(s).onTurning!(undefined);
+    s.draw();
+    expect([s.share()!.book.visibility, s.share()!.book.turning]).toEqual(["private", undefined]);
+  });
+
+  it("an older look that is answered last does not bring the link back", async () => {
+    const s = await open(book({ visibility: "private", hasLink: true }), edition("complete", ["accepted"]));
+    let come = (_: unknown) => {};
+    server.book = new Promise((r) => (come = r));
+    s.share()!.onChange!(); // asked before the link was turned off
+    server.book = book({ visibility: "private", hasLink: false });
+    s.share()!.onChange!(); // and after
+    await s.settle();
+    expect(keepOf(s).book.hasLink).toBe(false);
+    come(book({ visibility: "private", hasLink: true }));
+    await s.settle();
+    expect(keepOf(s).book.hasLink).toBe(false);
+  });
+
+  it("nor does one from before the switch, whenever it comes", async () => {
+    const s = await open(book({ hasLink: true }), edition("complete", ["accepted"]));
+    let come = (_: unknown) => {};
+    server.book = new Promise((r) => (come = r));
+    s.share()!.onChange!();
+    server.book = new Promise(() => {}); // the look after the switch takes its time
+    keepOf(s).onChanged!("private");
+    come(book({ hasLink: true }));
+    await s.settle();
+    expect([keepOf(s).book.visibility, keepOf(s).book.hasLink]).toEqual(["private", false]);
   });
 });
 
@@ -140,26 +178,25 @@ describe("the words beside Keep private, when there is a secret link", () => {
   const line = (over: Partial<KeepPrivateProps["book"]>, role?: "owner" | "member") => html(over, role).match(/<p [^>]*>([\s\S]*?)<\/p>/)![1].replace(/<svg[\s\S]*?<\/svg>/, "");
 
   it("private: who can read it, with the people who have the link", () => {
-    expect(line({ visibility: "private", link: LINK })).toBe("Private, only you, the site owner and people with the link can read it");
-    expect(line({ visibility: "private", link: LINK }, "owner")).toBe("Private, only you and people with the link can read it.");
-    expect(line({ visibility: "private", link: null })).toBe(KEEP_PRIVATE.on);
+    expect(line({ visibility: "private", hasLink: true })).toBe("Private, only you, the site owner and people with the link can read it");
+    expect(line({ visibility: "private", hasLink: true }, "owner")).toBe("Private, only you and people with the link can read it.");
+    expect(line({ visibility: "private", hasLink: false })).toBe(KEEP_PRIVATE.on);
   });
 
   it("public again, with a link from before: the switch ends it, and that is said before the press", () => {
-    expect(line({ link: LINK })).toBe("Public, anyone can read it. Keep private also ends its secret link.");
-    expect(line({ link: null })).toBe(KEEP_PRIVATE.off);
+    expect(line({ hasLink: true })).toBe("Public, anyone can read it. Keep private also ends its secret link.");
+    expect(line({ hasLink: false })).toBe(KEEP_PRIVATE.off);
   });
 
   it("the switch was pressed and the page does not know it yet: the link is not promised any more", () => {
-    const s = stage(KeepPrivate, { book: { id: "b1", visibility: "public", mine: true, link: LINK } } as KeepPrivateProps, [[MeContext, me("member")]]);
+    const s = stage(KeepPrivate, { book: { id: "b1", visibility: "public", mine: true, hasLink: true } } as KeepPrivateProps, [[MeContext, me("member")]]);
     const shown = () => (s.tree() as ReactElement<{ visibility: string; onLine: string; onChoose: (v: string) => void }>).props;
     shown().onChoose("private");
     s.draw();
     expect([shown().visibility, shown().onLine]).toEqual(["private", KEEP_PRIVATE.on]);
   });
 
-  it("the link itself is in none of it, and its lines have their room before there is one", () => {
-    expect(html({ visibility: "private", link: LINK })).not.toContain(LINK);
+  it("its lines have their room before there is one", () => {
     for (const visibility of ["public", "private"] as const) {
       const room = [...html({ visibility }).matchAll(/data-reserve="keep-private-line"[^>]*>([\s\S]*?)<\/span>/g)].map((m) => m[1]).join("|");
       expect(room).toContain("people with the link can read it");

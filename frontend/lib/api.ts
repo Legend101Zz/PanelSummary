@@ -79,6 +79,8 @@ export interface BookAccess {
   hidden?: boolean;
   /** The edition that the feed and the preview pictures are of. Null while page 1 was never drawn. */
   feed_edition_id?: string | null;
+  /** Not from the server: Keep private was pressed, and nobody has said yet whether it is this now. */
+  turning?: "public" | "private";
 }
 
 export interface LibraryBook extends Book, BookAccess {
@@ -96,8 +98,8 @@ export interface BookSection {
 export interface BookDetail extends Book, BookAccess {
   /** The person who asks may remove the book. Told on the book's own answer, to those who may edit it. */
   can_remove?: boolean;
-  /** Its secret link, or null when it has none. Told to its maker alone, never in a list. While the manga is public an older link still opens it. */
-  link?: string | null;
+  /** It has a secret link. Told to its maker alone, never in a list. While the manga is public an older link still opens it. Which link it is, the share menu alone asks (askSecret). */
+  hasLink?: boolean;
   sections: BookSection[];
   /** Words per PDF page, index = PDF page - 1. A page with no body text is 0. Empty before the PDF is parsed. */
   page_words?: number[];
@@ -638,7 +640,12 @@ export const setHidden = (bookId: string, hidden: boolean) => post<{ hidden: boo
 export const removeBook = async (bookId: string): Promise<void> => {
   await post<{ ok: boolean }>(`/books/${bookId}/remove`);
 };
-export const getBook = (bookId: string) => request<BookDetail>(`/books/${bookId}`);
+type BookAnswer = Omit<BookDetail, "hasLink"> & { link?: string | null };
+/** What a page may keep of a book: that there is a secret link, never the link. */
+const forPage = ({ link, ...book }: BookAnswer): BookDetail => ({ ...book, hasLink: !!link });
+export const getBook = (bookId: string) => request<BookAnswer>(`/books/${bookId}`).then(forPage);
+/** The book with its secret link in it: for the share menu, which keeps it as long as it is open. */
+export const askSecret = (bookId: string) => request<BookAnswer>(`/books/${bookId}`);
 export const getPdfInfo = (bookId: string) => request<PdfInfo>(`/books/${bookId}/pdf/info`);
 export const pdfPageUrl = (bookId: string, page: number, scale = 2) => `${API_URL}/books/${bookId}/pdf/page/${page}?scale=${scale}`;
 /** Ask for a page picture again only to hear why there was none: a refusal throws ApiError with the server's sentence. The picture itself is not used. */
@@ -802,7 +809,7 @@ export const withLink = (link: string) => {
   return {
     /** 404 once the link was turned off. The reader waits for it with each page, and asks once more: together no longer than for anything else. */
     whose: () => request<LinkedBook>("/links/me", { headers }, READ_LIMIT_MS / 2),
-    getBook: (bookId: string) => read<BookDetail>(`/books/${bookId}`),
+    getBook: (bookId: string) => read<BookAnswer>(`/books/${bookId}`).then(forPage),
     listEditions: (bookId: string) => read<Edition[]>(`/books/${bookId}/editions`),
     getEdition: (editionId: string) => read<EditionDetail>(`/editions/${editionId}`),
     loadPage: (editionId: string, page: number) => keepPage(`${link}:${pageKey(editionId, page)}`, () => read<EditionPage>(`/editions/${editionId}/pages/${page}`)),

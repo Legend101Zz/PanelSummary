@@ -39,7 +39,7 @@ vi.mock("@/lib/api", async (original) => {
   };
   return {
     ...real,
-    getBook: (id: string) => say(`book ${id}`, "book", there),
+    askSecret: (id: string) => say(`book ${id}`, "book", there),
     setLink: (id: string, on: boolean) =>
       say(`link ${id} ${on ? "on" : "off"}`, "link", () => {
         there();
@@ -65,7 +65,7 @@ vi.mock("@/lib/me", async (original) => ({ ...(await original<typeof import("@/l
 const motion = vi.hoisted(() => ({ reduced: false }));
 vi.mock("@/lib/hooks", async (original) => ({ ...(await original<typeof import("@/lib/hooks")>()), useReducedMotion: () => motion.reduced }));
 
-const book = (over: Partial<BookDetail> = {}): ShareMenuProps["book"] => ({ id: B, title: "Four Tales", author: "Hans Christian Andersen", owner_handle: "writer", visibility: "public", feed_edition_id: "e1", ...over });
+const book = (over: Partial<BookDetail> = {}): ShareMenuProps["book"] => ({ id: B, title: "Four Tales", author: "Hans Christian Andersen", owner_handle: "writer", visibility: "public", mine: true, feed_edition_id: "e1", ...over });
 const PRIVATE = book({ visibility: "private" });
 
 beforeEach(() => {
@@ -73,11 +73,15 @@ beforeEach(() => {
   me.refresh.mockClear();
   me.role = "member";
   motion.reduced = false;
+  back.clear();
   const site = addressed(`/books/${B}`);
   Object.assign(site.location, { origin: "https://site.test", host: "site.test" });
-  vi.stubGlobal("window", emptyPage({ window: site }).window);
+  const heard = { addEventListener: (type: string, run: () => void) => void (type === "focus" && back.add(run)), removeEventListener: (_: string, run: () => void) => void back.delete(run) };
+  vi.stubGlobal("window", emptyPage({ window: { ...site, ...heard } }).window);
   vi.stubGlobal("document", emptyPage().document);
 });
+/** Who listens for the window to get the focus back. */
+const back = new Set<() => void>();
 afterEach(() => vi.unstubAllGlobals());
 
 /** The menu's own small parts, which hold no state, are drawn too: the stage draws the menu only. */
@@ -106,7 +110,8 @@ function open(over: Partial<ShareMenuProps> = {}) {
   const focused: string[] = [];
   const viewed: string[] = [];
   const node = (what: string) => ({ focus: () => void focused.push(what), scrollIntoView: () => void viewed.push(what), closest: () => (/keep|"off/.test(what) ? node("the words about turning it off") : null) });
-  const s = stage(ShareMenu, { book: PRIVATE, onClose, onChange, ...over }, [], () => ({ querySelector: (what: string) => node(what), closest: () => node("dialog") }));
+  const props: ShareMenuProps = { book: PRIVATE, onClose, onChange, ...over };
+  const s = stage(ShareMenu, props, [], () => ({ querySelector: (what: string) => node(what), closest: () => node("dialog") }));
   // what holds a place for later is not what the menu shows
   const shown = <Q,>(type: (props: Q) => ReactNode): Q | undefined => {
     const held = new Set(elementsWith(s.tree(), "data-reserve").flatMap((r) => elementsWith([r.props.children], "url").map((e) => e.props)));
@@ -130,6 +135,12 @@ function open(over: Partial<ShareMenuProps> = {}) {
     alert: () => partsOf(s.tree(), "p").filter((p) => p.props.role === "alert").map(wordsOf).join("").trim(),
     told: () => partsOf(s.tree(), "p").filter((p) => p.props.role === "status").map(wordsOf).join("").trim(),
     choices: () => partsOf(s.tree(), "input").filter((i) => i.props.type === "radio"),
+    /** The page behind has the book like this now. */
+    live: (over: Partial<ShareMenuProps["book"]>) => s.again({ ...props, book: { ...props.book, ...over } }),
+    async comeBack() {
+      [...back].forEach((run) => run());
+      await s.settle();
+    },
   };
 }
 async function opened(over: Partial<ShareMenuProps> = {}) {
@@ -269,6 +280,36 @@ describe("turning the link off", () => {
     await m.press("Make a secret link");
     await m.settle();
     expect(m.sent()!.url).toBe(`https://site.test/s/${NEW_LINK}`);
+  });
+
+  it("while it is on its way the menu stays: whoever pressed it hears whether it worked", async () => {
+    const m = await withLink();
+    server.next.link = [{ error: no(503) }];
+    expect(m.props(Modal)!.busy).toBe(false);
+    await m.press("Turn off this link");
+    await m.press("Turn it off");
+    expect(m.props(Modal)!.busy).toBe(true);
+    await m.settle();
+    expect([m.props(Modal)!.busy, m.alert(), !!m.sent()]).toEqual([false, "The link is still on. Try again.", true]);
+    server.held = new Promise(() => {});
+    server.link = null;
+    const make = open();
+    expect(make.props(Modal)!.busy).toBe(false); // nothing is taken away by a look, nor by Make
+  });
+
+  it("a menu that is opened meanwhile (the page was left and is here again) waits for that answer", async () => {
+    const m = await withLink();
+    let come = () => {};
+    server.held = new Promise((r) => (come = r));
+    await m.press("Turn off this link");
+    await m.press("Turn it off");
+    m.leave();
+    server.held = null;
+    const again = await opened();
+    expect([again.sent(), server.asked]).toEqual([undefined, [`link ${B} off`]]);
+    come();
+    await again.settle();
+    expect([again.sent(), !!again.button("Make a secret link"), server.asked.at(-1)]).toEqual([undefined, true, `book ${B}`]);
   });
 
   it("while it is on its way nobody can take the link along", async () => {
@@ -418,6 +459,153 @@ describe("the manga is not what the page behind took it for", () => {
     me.role = "owner";
     const m = await opened();
     expect([m.alert(), m.sent()]).toEqual(["You hid this manga.", undefined]);
+  });
+});
+
+describe("the page behind has news while the menu is open", () => {
+  const PUBLIC_WORDS = "Public: it also shows in the feed.";
+  /** A promise and what ends it. */
+  const later = () => {
+    let come = () => {};
+    server.held = new Promise((r) => (come = () => ((server.held = null), r())));
+    return () => come();
+  };
+
+  it("it is private now: the normal link and the word Public are gone at once, and the server is asked", async () => {
+    const m = await opened({ book: book(), page: 3 });
+    expect(m.sent()!.url).toBe(`https://site.test/m/${B}/3`);
+    server.link = LINK;
+    const come = later();
+    m.live({ visibility: "private" });
+    expect([m.sent(), m.words().includes(PUBLIC_WORDS), m.choices().length, server.asked]).toEqual([undefined, false, 0, [`book ${B}`]]);
+    come();
+    await m.settle();
+    expect(m.sent()!.url).toBe(`https://site.test/s/${LINK}`);
+    expect(m.onChange).not.toHaveBeenCalled(); // the page knew it first
+  });
+
+  it("the switch is on its way to private: nothing is offered and nothing asked before it is answered", async () => {
+    const m = await opened({ book: book({ turning: "private" }) });
+    expect([m.sent(), m.words().includes(PUBLIC_WORDS), m.button("Make a secret link"), server.asked]).toEqual([undefined, false, undefined, []]);
+    m.live({ visibility: "private", turning: undefined });
+    await m.settle();
+    expect([server.asked, !!m.button("Make a secret link"), m.words().includes(PUBLIC_WORDS)]).toEqual([[`book ${B}`], true, false]);
+  });
+
+  it("what is not true any more is not drawn once more", async () => {
+    for (const news of [{ visibility: "private" }, { turning: "private" }] as const) {
+      const m = await opened({ book: book() });
+      const draws = m.history(SendLink).length;
+      m.live(news);
+      expect(m.history(SendLink).slice(draws).filter((l) => l.url.includes("/m/")), JSON.stringify(news)).toEqual([]);
+    }
+  });
+
+  it("the switch is refused: it is public as before, and the server says so", async () => {
+    server.book.visibility = "public";
+    const m = await opened({ book: book({ turning: "private" }) });
+    m.live({ turning: undefined });
+    await m.settle();
+    expect([server.asked, m.sent()!.url, m.words().includes(PUBLIC_WORDS)]).toEqual([[`book ${B}`], `https://site.test/m/${B}`, true]);
+  });
+
+  it("the other way round, from private to public: the secret link goes, and the server is asked", async () => {
+    server.link = LINK;
+    const m = await opened();
+    expect(m.sent()!.url).toBe(`https://site.test/s/${LINK}`);
+    m.live({ turning: "public" });
+    expect([m.sent(), m.words().includes(PUBLIC_WORDS)]).toEqual([undefined, false]);
+    server.book.visibility = "public";
+    server.asked = [];
+    m.live({ visibility: "public", turning: undefined });
+    expect(m.sent()).toBeUndefined();
+    await m.settle();
+    expect([server.asked, m.sent()!.url, m.words().includes(PUBLIC_WORDS)]).toEqual([[`book ${B}`], `https://site.test/m/${B}`, true]);
+  });
+
+  it("what the menu found itself and the page only repeats is not asked for again", async () => {
+    server.book.visibility = "public";
+    const m = await opened();
+    expect([server.asked.length, m.onChange.mock.calls.length]).toEqual([1, 1]);
+    m.live({ visibility: "public" });
+    await m.settle();
+    expect([server.asked.length, m.onChange.mock.calls.length, m.sent()!.url]).toEqual([1, 1, `https://site.test/m/${B}`]);
+  });
+
+  it("an answer from before the switch comes after it: it counts no more", async () => {
+    server.book.visibility = "public";
+    const come = later();
+    const m = open();
+    m.live({ turning: "private" });
+    come();
+    await m.settle();
+    expect([m.sent(), m.words().includes(PUBLIC_WORDS)]).toEqual([undefined, false]);
+  });
+
+  it("a manga of somebody else is private now, and the site owner still reads it: it is not theirs to share, and nobody is told that they are signed out", async () => {
+    server.book.mine = false;
+    const m = await opened({ book: book({ mine: false }) });
+    m.live({ visibility: "private" });
+    await m.settle();
+    expect([m.sent(), m.alert(), m.button("Make a secret link")]).toEqual([undefined, "This manga is not here any more.", undefined]);
+  });
+});
+
+describe("back in this window", () => {
+  it("the link was turned off in another one: it is gone here too, and the page behind is told", async () => {
+    server.link = LINK;
+    const m = await opened();
+    server.link = null;
+    await m.comeBack();
+    expect([m.sent(), !!m.button("Make a secret link"), m.told(), m.focused.at(-1), m.onChange.mock.calls.length]).toEqual([undefined, true, "The link is off.", '[data-share="make"]', 1]);
+  });
+
+  it("nothing has changed: the link stands there all the while, with its picture", async () => {
+    server.link = LINK;
+    const m = await opened();
+    server.asked = [];
+    const draws = m.history(Preview).length;
+    await m.comeBack();
+    expect(server.asked).toEqual([`book ${B}`]);
+    expect(m.history(Preview).slice(draws).every((p) => p.src === `${API_URL}/cards/s/the-card.png`)).toBe(true);
+    expect([m.sent()!.url, m.onChange.mock.calls.length]).toEqual([`https://site.test/s/${LINK}`, 0]);
+  });
+
+  it("nobody answers: what was read last stands", async () => {
+    server.link = LINK;
+    const m = await opened();
+    server.next.book = [{ error: no(0) }];
+    await m.comeBack();
+    expect([m.sent()!.url, m.alert()]).toEqual([`https://site.test/s/${LINK}`, ""]);
+  });
+
+  it("one's own public manga was made private in another one: the normal link is gone", async () => {
+    const m = await opened({ book: book() });
+    await m.comeBack();
+    expect([server.asked, m.sent(), !!m.button("Make a secret link"), m.onChange.mock.calls.length]).toEqual([[`book ${B}`], undefined, true, 1]);
+  });
+
+  it("nobody asks about somebody else's public manga", async () => {
+    const m = await opened({ book: book({ mine: false }) });
+    await m.comeBack();
+    expect([server.asked, !!m.sent()]).toEqual([[], true]);
+  });
+
+  it("a press since then has the last word", async () => {
+    server.link = LINK;
+    const m = await opened();
+    let come = () => {};
+    server.held = new Promise((r) => (come = r));
+    [...back].forEach((run) => run());
+    server.held = null;
+    await m.press("Turn off this link");
+    await m.press("Turn it off");
+    await m.settle();
+    expect(m.sent()).toBeUndefined();
+    server.link = LINK; // what the look from before the press has to say
+    come();
+    await m.settle();
+    expect([m.sent(), !!m.button("Make a secret link")]).toEqual([undefined, true]);
   });
 });
 

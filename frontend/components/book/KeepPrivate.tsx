@@ -10,10 +10,12 @@ import { LockIcon, Switch, cx } from "@/components/ui";
 import styles from "./KeepPrivate.module.css";
 
 export interface KeepPrivateProps {
-  /** `undrawn`: its first page is not drawn, so a public one is seen by nobody else yet. `link`: its secret link is on (the maker alone is told). */
-  book: { id: string; visibility: "public" | "private"; mine: boolean; undrawn?: boolean; link?: string | null };
+  /** `undrawn`: its first page is not drawn, so a public one is seen by nobody else yet. `hasLink`: its secret link is on (the maker alone is told). */
+  book: { id: string; visibility: "public" | "private"; mine: boolean; undrawn?: boolean; hasLink?: boolean };
   /** The server answered: the book is now this. The page follows (the shelf draws a padlock, the page keeps the switch there). */
   onChanged?: (visibility: "public" | "private") => void;
+  /** The switch was pressed and is on its way to this; undefined: it has been answered, whatever the answer was. */
+  onTurning?: (to: "public" | "private" | undefined) => void;
   /** The server says there is no such book any more (404): the page finds out for itself. */
   onGone?: () => void;
   className?: string;
@@ -109,7 +111,7 @@ export function KeepPrivateBody({ lineId, visibility, error, onLine = KEEP_PRIVA
  * shown to those who may edit the book, its owner and the site owner: the pages decide that (bookView), the server decides it again.
  * On a member's book the site owner may only make it private: once it is, there is no switch.
  */
-export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateProps) {
+export function KeepPrivate({ book, onChanged, onTurning, onGone, className }: KeepPrivateProps) {
   const lineId = useId();
   const me = useMe();
   const [asked, setAsked] = useState<"public" | "private" | null>(null); // null: what the book says
@@ -134,6 +136,7 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
     const mine = ++latest.current;
     setAsked(next);
     setError(null);
+    onTurning?.(next);
     /** What the server says it is now, after a save that worked and one that did not. */
     const show = (now: "public" | "private") => {
       focused.current = document.activeElement?.getAttribute("aria-describedby") === lineId;
@@ -151,13 +154,14 @@ export function KeepPrivate({ book, onChanged, onGone, className }: KeepPrivateP
       if (e instanceof ApiError && e.status === 404) onGone?.();
       setError(saveError(e));
     }
+    if (mine === latest.current) onTurning?.(undefined);
   }
 
   // on their own book the site owner alone may be told that nobody else sees it
   const withLink = isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwnerLink : KEEP_PRIVATE.onLink;
   // a link of a public manga ends with the press that makes it private
-  const onLine = !book.mine ? KEEP_PRIVATE.onMembersBook : book.link && book.visibility === "private" ? withLink : isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwner : KEEP_PRIVATE.on;
-  const drawnLine = !book.mine ? KEEP_PRIVATE.offMembersBook : book.link ? KEEP_PRIVATE.offLink : KEEP_PRIVATE.off;
+  const onLine = !book.mine ? KEEP_PRIVATE.onMembersBook : book.hasLink && book.visibility === "private" ? withLink : isSiteOwner(me) ? KEEP_PRIVATE.onSiteOwner : KEEP_PRIVATE.on;
+  const drawnLine = !book.mine ? KEEP_PRIVATE.offMembersBook : book.hasLink ? KEEP_PRIVATE.offLink : KEEP_PRIVATE.off;
   const undrawnLine = book.mine ? KEEP_PRIVATE.offUndrawn : KEEP_PRIVATE.offUndrawnMembersBook;
 
   return (

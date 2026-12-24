@@ -39,9 +39,10 @@ const COPIED_MS = 2400;
 const REFUSED_MS = 8000;
 
 /** What the menu has to know of a manga: a book of the API is one. */
-export type ShareSubject = Pick<BookDetail, "id" | "title" | "author" | "owner_handle" | "visibility" | "feed_edition_id">;
+export type ShareSubject = Pick<BookDetail, "id" | "title" | "author" | "owner_handle" | "visibility" | "mine" | "feed_edition_id" | "turning">;
 
 export interface ShareMenuProps {
+  /** As the page behind has it now: it can become private, or public, while the menu is open. */
   book: ShareSubject;
   /** The page that is on the screen. */
   page?: number;
@@ -126,6 +127,7 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
       wide
       returnFocusTo={returnFocusTo}
       closing={closing}
+      busy={busy === "off"}
       onClose={() => {
         // the page behind may be of a person or a manga that is not here any more: it goes after the words that say so, not under them
         if (now.at === "over" && now.stranger) void me.refresh();

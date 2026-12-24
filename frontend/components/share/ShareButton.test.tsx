@@ -25,7 +25,7 @@ vi.mock("./menuFile", () => ({
   },
 }));
 
-const BOOK: ShareSubject = { id: "b1", title: "Four Tales", author: "", owner_handle: "writer", visibility: "public", feed_edition_id: "e1" };
+const BOOK: ShareSubject = { id: "b1", title: "Four Tales", author: "", owner_handle: "writer", visibility: "public", mine: true, feed_edition_id: "e1" };
 let site: ReturnType<typeof addressed>;
 let another: object | null;
 
@@ -130,6 +130,29 @@ describe("the Share button", () => {
   });
 });
 
+describe("the menu while it is open", () => {
+  const opened = async (book: ShareSubject = BOOK) => {
+    const b = button({ book });
+    b.press();
+    await b.settle();
+    return b;
+  };
+
+  it("has the manga as the page has it now, not as it was at the press", async () => {
+    const b = await opened();
+    b.again({ book: { ...BOOK, visibility: "private" } });
+    expect(b.menu()!.book.visibility).toBe("private");
+    b.again({ book: { ...BOOK, visibility: "private", turning: "public" } });
+    expect(b.menu()!.book.turning).toBe("public");
+  });
+
+  it("keeps its own manga when the place of the button goes over to another one, or to none", async () => {
+    const b = await opened();
+    b.again({ book: { ...BOOK, id: "b2", title: "Another" } });
+    expect(b.menu()!.book).toEqual(BOOK);
+  });
+});
+
 describe("who has a Share button", () => {
   const can = (over: Partial<BookDetail>) => canShare({ visibility: "public", mine: false, ...over });
 
@@ -139,6 +162,10 @@ describe("who has a Share button", () => {
 
   it("nobody on a private manga of somebody else (the site owner reads those too), on one with no first page, and on one that was hidden", () => {
     expect([can({ visibility: "private" }), can({ undrawn: true, mine: true }), can({ hidden: true, visibility: "private", mine: true }), canShare(null)]).toEqual([false, false, false, false]);
+  });
+
+  it("nobody but the maker while a manga is on its way to private: the site owner's switch, before the server has answered", () => {
+    expect([can({ turning: "private" }), can({ turning: "private", mine: true }), can({ turning: "public", visibility: "private", mine: true })]).toEqual([false, true, true]);
   });
 
   it("nobody while sharing is off", () => {

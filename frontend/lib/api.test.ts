@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, approvePlan, closeReport, deleteAccount, generateEdition, getBook, getFeed, getMe, getPreflight, getReports, listBooks, loadPage, loadedPage, redrawPage, reportBook, resumeEdition, saveBook, setHidden, setVisibility, signInUrl, signOut, updateMe, withLink } from "@/lib/api";
+import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, approvePlan, askSecret, closeReport, deleteAccount, generateEdition, getBook, getFeed, getMe, getPreflight, getReports, listBooks, loadPage, loadedPage, redrawPage, reportBook, resumeEdition, saveBook, setHidden, setVisibility, signInUrl, signOut, updateMe, withLink } from "@/lib/api";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -125,6 +125,14 @@ describe("a manga that a secret link opens", () => {
     const [, report] = fetchMock.mock.calls[5];
     expect(report).toMatchObject({ method: "POST", body: JSON.stringify({ reason: "other", note: "a note" }) });
     expect(new Headers(report.headers).get("content-type")).toBe("application/json");
+  });
+
+  it("a page gets to know that there is a link, not which; the share menu alone asks for it", async () => {
+    for (const [link, hasLink] of [[LINK, true], [null, false], [undefined, false]] as const) {
+      vi.stubGlobal("fetch", async () => answer({ id: "b1", title: "Four Tales", link }));
+      for (const found of [await getBook("b1"), await withLink("another").getBook("b1")]) expect(found).toEqual({ id: "b1", title: "Four Tales", hasLink });
+      expect((await askSecret("b1")).link).toBe(link);
+    }
   });
 
   it("a read without a link sends no such header", async () => {

@@ -50,7 +50,7 @@ describe("Share on the cards of the feed", () => {
     s.card("a").onPage(4);
     s.draw();
     expect(s.share("a")!.props.page).toBe(4);
-    expect(s.share("b")!.props).toMatchObject({ page: 1, book: { id: "b" } });
+    expect(s.share("b")!.props).toMatchObject({ page: 1, book: { id: "b", mine: true } });
     expect(server.asked).toBe(0);
   });
 

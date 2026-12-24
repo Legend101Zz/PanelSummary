@@ -199,16 +199,21 @@ export default function BookPage() {
   // ---- loading ---------------------------------------------------------------
   // How often Keep private was answered: a book that was asked for before that does not know it yet.
   const choices = useRef(0);
+  /** Keep private was pressed and is on its way to this. */
+  const [turning, setTurning] = useState<BookDetail["turning"]>();
+  const [askBook] = useState(createInOrder);
   const loadBook = useCallback(async () => {
     const before = choices.current;
+    const isNews = askBook();
     try {
       const found = await getBook(bookId);
-      setBook((b) => (b && choices.current !== before ? { ...found, visibility: b.visibility } : found));
+      if (!isNews()) return;
+      setBook((b) => (b && choices.current !== before ? { ...found, visibility: b.visibility, hasLink: b.hasLink } : found));
       setLoadError(null);
     } catch (e) {
-      setLoadError((before) => afterFailedLoad(before, e));
+      if (isNews()) setLoadError((before) => afterFailedLoad(before, e));
     }
-  }, [bookId]);
+  }, [bookId, askBook]);
   // a book that this person can draw more of has a taller page: the next loading view is sized by the last one
   const readerOnly = book ? bookView(book) !== "maker" : null;
   useEffect(() => {
@@ -800,11 +805,11 @@ export default function BookPage() {
   const undrawn = !!book.undrawn && !edition?.pages.some((p) => p.page_number === 1 && p.status === "accepted");
   const chosen = (visibility: "public" | "private") => {
     choices.current += 1;
-    setBook((b) => (b ? { ...b, visibility, link: visibility === "private" ? null : b.link } : b)); // the switch ends a secret link
+    setBook((b) => (b ? { ...b, visibility, hasLink: visibility !== "private" && b.hasLink } : b)); // the switch ends a secret link
     void loadBook(); // the site owner may have hidden it since: then there is no switch any more
   };
-  const seen = { ...book, undrawn };
-  const keepPrivate = book.hidden ? <HiddenNote book={book} /> : <KeepPrivate book={seen} onChanged={chosen} onGone={loadBook} />;
+  const seen = { ...book, undrawn, turning };
+  const keepPrivate = book.hidden ? <HiddenNote book={book} /> : <KeepPrivate book={seen} onChanged={chosen} onTurning={setTurning} onGone={loadBook} />;
   if (kind !== "maker") {
     // a run that waits or is being drawn may be stopped by its maker and by the site owner
     const waits = book.can_edit ? { onStop: stop, stopping, stopError: stopErrorFor(stopError, edition) } : {};

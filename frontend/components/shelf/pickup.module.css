@@ -158,6 +158,7 @@
 .line { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
 .notice { align-self: stretch; }
 .actions { display: contents; }
+.unseen { visibility: hidden; }
 /* Keep private, under the actions of a finished volume of your own */
 .keepPrivate { align-self: stretch; padding-top: 12px; border-top: var(--app-border) dashed var(--app-line); }
 /* "Press again to resume drawing." under the actions, after a refused press. While Resume drawing is offered, or may

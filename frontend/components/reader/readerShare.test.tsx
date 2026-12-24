@@ -155,6 +155,13 @@ describe("Share in the reader", () => {
     expect([server.asked, s.bar()!.book.visibility]).toEqual([before + 1, "public"]);
   });
 
+  it("a manga that nobody has answered for yet is nobody's own", async () => {
+    server.held = new Promise(() => {});
+    const s = open(SHARED);
+    await s.settle();
+    expect(s.bar()!.book.mine).toBe(false);
+  });
+
   it("is not there while sharing is off", async () => {
     Object.assign(FEATURES, { share: false });
     server.book = book({ mine: true });

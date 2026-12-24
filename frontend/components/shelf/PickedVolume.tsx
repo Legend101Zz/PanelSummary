@@ -330,12 +330,12 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
   const author = authorLine(book.author ?? "");
 
   // Whether a secret link is on, for the words beside Keep private: no list says it, so the volume asks for its own book.
-  const [link, setLink] = useState<string | null>(null);
+  const [hasLink, setHasLink] = useState(false);
   const linkAsk = useRef(0);
   const askLink = useCallback(async () => {
     const mine = ++linkAsk.current;
     const now = await getBook(book.id).catch(() => null);
-    if (now && mine === linkAsk.current) setLink(now.link ?? null);
+    if (now && mine === linkAsk.current) setHasLink(!!now.hasLink);
   }, [book.id]);
   const mayHaveLink = FEATURES.share && book.mine && !book.hidden;
   useEffect(() => {
@@ -345,10 +345,19 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
     if (mayHaveLink) void askLink();
     onVisibility?.();
   };
+  // What Keep private says before the shelf's list does: Share beside it must not wait for that
+  const [turning, setTurning] = useState<ShelfBook["turning"]>();
+  const [kept, setKept] = useState<ShelfBook["visibility"] | null>(null);
+  useEffect(() => setKept((k) => (k === book.visibility ? null : k)), [book.visibility]);
+  const shared = { ...book, visibility: kept ?? book.visibility, turning };
+  const sharable = canShare(shared);
+  /** It had Share when it was picked up: the place is held, so that nothing moves when the site owner makes a member's manga private. */
+  const [hadShare] = useState(sharable);
   const onKept = (visibility: "public" | "private") => {
+    setKept(visibility);
     if (visibility === "private") {
       linkAsk.current++; // the switch ended it: an answer from before knows nothing of that
-      setLink(null);
+      setHasLink(false);
     }
     onVisibility?.();
   };
@@ -678,13 +687,13 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
             <div className={styles.actions} data-actions="">
               {actions.map((a, i) => (a.action === "unsave" ? null : actionButton(a, i)))}
               {/* never the first: that is where Resume drawing is, or was */}
-              {canShare(book) ? <ShareButton key="share" book={book} onChange={onShare} className={styles.share} /> : null}
+              {sharable || hadShare ? <ShareButton key="share" book={shared} onChange={onShare} className={cx(styles.share, !sharable && styles.unseen)} /> : null}
               {actions.map((a, i) => (a.action === "unsave" ? actionButton(a, i) : null))}
             </div>
             {!keepPrivate ? null : book.hidden ? (
               <HiddenNote book={book} line className={styles.keepPrivate} />
             ) : (
-              <KeepPrivate book={{ ...book, link }} onChanged={onKept} onGone={onVisibility} className={styles.keepPrivate} />
+              <KeepPrivate book={{ ...book, hasLink }} onChanged={onKept} onTurning={setTurning} onGone={onVisibility} className={styles.keepPrivate} />
             )}
             {/* The status line: always here (a live region must be in place before it speaks). While Resume drawing is offered, or
                 may come (holdsRoom), its room is kept (the line's words, hidden), so nothing moves when it shows and a second press
