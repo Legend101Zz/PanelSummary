@@ -40,7 +40,9 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function button(props: { book?: ShareSubject; page?: number; onChange?: () => void } = {}) {
-  const s = stage(ShareButton, { book: BOOK, ...props });
+  /** The button's own place on the page: whether what has the focus is in it. */
+  const place = { contains: (el: unknown) => el === opener };
+  const s = stage(ShareButton, { book: BOOK, ...props }, [], () => place);
   const el = () => s.props(Button)!;
   const opener = { isConnected: true, out: false, closest: () => (opener.out ? {} : null) };
   return {
@@ -150,6 +152,27 @@ describe("the menu while it is open", () => {
     const b = await opened();
     b.again({ book: { ...BOOK, id: "b2", title: "Another" } });
     expect(b.menu()!.book).toEqual(BOOK);
+  });
+});
+
+describe("the page turns into another one while the button has the focus (it is not here any more)", () => {
+  const go = (has: "the button" | "nothing", then: object | null) => {
+    const b = button();
+    const main = { hasAttribute: () => true, style: {}, addEventListener: () => undefined, focus: vi.fn(), removeEventListener: () => undefined };
+    const body = {};
+    Object.assign(document, { body, activeElement: has === "the button" ? b.opener : body, getElementById: () => main });
+    b.leave();
+    Object.assign(document, { activeElement: then ?? body });
+    site.later();
+    return main.focus.mock.calls.length;
+  };
+
+  it("what stands there now has the focus", () => {
+    expect(go("the button", null)).toBe(1);
+  });
+
+  it("but not when the button did not have it, or something has taken it already", () => {
+    expect([go("nothing", null), go("the button", { its: "words" })]).toEqual([0, 0]);
   });
 });
 

@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { anotherModalOpen } from "@/components/account/deleteAccount";
+import { focusThePage } from "@/components/account/Modal";
 import { usePresence } from "@/components/account/presence";
 import { Button, ShareIcon, cx, type ButtonProps } from "@/components/ui";
 import type { BookAccess } from "@/lib/api";
@@ -74,9 +75,17 @@ export interface ShareButtonProps extends Pick<ButtonProps, "size" | "fullWidth"
 /** Opens the share menu. Where there is no room for the word, the place around it takes it away (`--share-word: none`); the name stays. */
 export function ShareButton({ book, page, onChange, size, fullWidth, className }: ShareButtonProps): ReactNode {
   const { state, press, ahead, menu } = useShare(book, page, onChange);
+  // The menu can say that the manga is not here any more. It is closed, the button has the focus again, and then the page turns into one without it.
+  const root = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const own = root.current;
+    return () => {
+      if (own?.contains(document.activeElement)) window.setTimeout(() => document.activeElement === document.body && focusThePage());
+    };
+  }, []);
   return (
     <>
-      <span className={cx(styles.root, fullWidth && styles.full, className)}>
+      <span ref={root} className={cx(styles.root, fullWidth && styles.full, className)}>
         <Button size={size} fullWidth={fullWidth} accessibleName={SHARE.share} aria-haspopup="dialog" iconStart={<ShareIcon size={20} />} loading={state === "loading"} onClick={press} {...ahead}>
           <span className={styles.word}>{SHARE.share}</span>
         </Button>
