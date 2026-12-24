@@ -776,7 +776,8 @@ def test_seeder_makes_every_state_and_leaves_no_job_for_the_runner(tmp_path, mon
 
             assert await missing(LibraryBook.get_motor_collection().database) == []  # as the server itself would have put them there
             indexes = await LibraryBook.get_motor_collection().index_information()
-            assert [v["key"] for v in indexes.values() if v.get("unique")] == [[("owner_id", 1), ("pdf_hash", 1)]]
+            unique = [v["key"] for v in indexes.values() if v.get("unique")]
+            assert unique == [[("owner_id", 1), ("pdf_hash", 1)], [("share_link", 1)], [("share_card", 1)]]
         finally:
             await client_db.drop_database(db_name)
 

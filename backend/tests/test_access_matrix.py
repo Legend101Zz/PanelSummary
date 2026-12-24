@@ -1,6 +1,7 @@
 """Who gets what from every route of the app (v0.4 step 2, task 11).
 
-Four viewers (a guest, another member, the member who made the manga, the site owner) meet four books (a public one, a
+Five viewers (a guest, another member, the member who made the manga, the site owner, and a guest who sends the secret
+link of the book) meet four books (a public one, a
 private one, a public one that the site owner hid, and a public one whose first page was never drawn; all the writer's),
 each with one finished edition of two pages and its jobs, once with MAKING=owner and once with MAKING=open. The table
 below is written out by hand, one row per route, so a route added without a row fails `test_every_route_has_a_row`.
@@ -29,6 +30,9 @@ OWNER = "owner@example.test"
 # this is not said again below.
 #   open    anyone, whatever the book
 #   read    a public book to everyone; a private book to the writer and the site owner only (404 for the others)
+#   linked  like read, and a private book also to who sends its secret link: these five routes and no other. Not a hidden
+#           book, nor one whose first page was never drawn
+#   the link  what the link itself opens: 404 to everyone who sends none, whatever the book
 #   source  like read, but also 404 on a public book for those who may not edit it (the source, the receipts, the preflight)
 #   write   a guest 401 on a public book, a member 403; both 404 on a private book; the writer and the site owner are let in
 #   paid    starts or restarts a job that calls the model: like write for a guest and a member; the writer is let in
@@ -53,14 +57,14 @@ ROWS = [
     ("GET", "/feed", "open"),
     ("GET", "/books", "open"),
     ("GET", "/books?scope=saved", "signed in"),
-    ("GET", "/books/{book_id}", "read"),
+    ("GET", "/books/{book_id}", "linked"),
     ("GET", "/books/{book_id}/preflight", "source"),
     ("GET", "/books/{book_id}/pdf/info", "source"),
     ("GET", "/books/{book_id}/pdf/page/{page_num}", "source"),
     ("GET", "/books/{book_id}/parts", "read"),
-    ("GET", "/books/{book_id}/editions", "read"),
-    ("GET", "/editions/{edition_id}", "read"),
-    ("GET", "/editions/{edition_id}/pages/{page_number}", "read"),
+    ("GET", "/books/{book_id}/editions", "linked"),
+    ("GET", "/editions/{edition_id}", "linked"),
+    ("GET", "/editions/{edition_id}/pages/{page_number}", "linked"),
     ("GET", "/jobs/{job_id}", "read"),
     ("GET", "/editions/{edition_id}/receipts", "source"),
     ("POST", "/books/{book_id}/editions", "paid"),
@@ -70,7 +74,9 @@ ROWS = [
     ("POST", "/editions/{edition_id}/cancel", "write"),
     ("POST", "/books/{book_id}/save", "save"),
     ("POST", "/books/{book_id}/save?away", "signed in"),
-    ("POST", "/books/{book_id}/report", "read"),
+    ("POST", "/books/{book_id}/report", "linked"),
+    ("GET", "/links/me", "the link"),
+    ("POST", "/books/{book_id}/link", "own"),
     ("GET", "/reports", "site owner"),
     ("POST", "/reports/{book_id}/close", "site owner"),  # after the report
     ("POST", "/books/{book_id}/hidden", "site owner"),
@@ -83,12 +89,13 @@ BODIES = {
     "/books/{book_id}/save": {"json": {"saved": True}},
     "/books/{book_id}/save?away": {"json": {"saved": False}},
     "/books/{book_id}/report": {"json": {"reason": "other", "note": "a note"}},
+    "/books/{book_id}/link": {"json": {"on": True}},
     "/reports/{book_id}/close": {"json": {"last_at": "2026-12-20T00:00:00Z"}},
     "/books/{book_id}/hidden": {"json": {"hidden": True}},
     "/books/{book_id}/visibility": {"json": {"visibility": "private"}},
     "/books/{book_id}/visibility?public": {"json": {"visibility": "public"}},
 }
-VIEWERS = ["guest", "member", "writer", "owner"]
+VIEWERS = ["guest", "member", "writer", "owner", "linked"]  # linked: a guest who sends the secret link of the book
 MAKING = ["owner", "open"]
 THEN = datetime(2026, 12, 20, tzinfo=timezone.utc)
 BOOKS = {  # how the book is stored
@@ -100,10 +107,21 @@ BOOKS = {  # how the book is stored
 CLOSED = ("private", "hidden", "undrawn")  # to everyone but its writer and the site owner
 
 
+def _link(kind: str) -> str:
+    """The secret link of the book of this kind."""
+    return kind.ljust(43, "_")
+
+
 def _expected(rule: str, viewer: str, book: str, making: str):
     """The status a viewer must get, or "in" for "let in": any answer that is not 401, 403, 404 or a crash."""
     if rule == "open":
         return 200
+    if rule in ("linked", "the link") and viewer == "linked":
+        return 404 if book in ("hidden", "undrawn") else 200
+    if rule == "the link":
+        return 404
+    rule = "read" if rule == "linked" else rule
+    viewer = "guest" if viewer == "linked" else viewer
     member_starts = "in" if making == "open" else 403
     if rule == "upload":
         return {"guest": 401, "member": member_starts, "writer": member_starts, "owner": "in"}[viewer]
@@ -158,7 +176,7 @@ def test_every_route_has_a_row():
 
 
 def test_every_row_has_a_rule_and_a_body_for_a_route_that_takes_one():
-    assert {rule for *_, rule in ROWS} <= {"open", "read", "source", "write", "paid", "upload", "install", "own", "save", "signed in", "site owner"}
+    assert {rule for *_, rule in ROWS} <= {"open", "read", "linked", "the link", "source", "write", "paid", "upload", "install", "own", "save", "signed in", "site owner"}
     assert set(BODIES) <= {path for _, path, _ in ROWS}
 
 
@@ -230,9 +248,9 @@ def test_who_gets_what_from_every_route(monkeypatch, tmp_path, making, viewer, b
 
         site_owner = await make_user("owner")
         writer = await make_user("member", name="Sample Writer", email="writer@example.test", handle="writer")
-        books = {kind: await _insert_book(writer, with_pdf=True, **stored) for kind, stored in BOOKS.items()}
+        books = {kind: await _insert_book(writer, with_pdf=True, share_link=_link(kind), **stored) for kind, stored in BOOKS.items()}
         ids = await _make_edition(books[book_kind], "failed" if book_kind == "undrawn" else "accepted")
-        who = {"guest": None, "member": await make_user("member"), "writer": writer, "owner": site_owner}[viewer]
+        who = {"guest": None, "member": await make_user("member"), "writer": writer, "owner": site_owner, "linked": None}[viewer]
         assert await GenerationJob.find(GenerationJob.status == "queued").count() == 0
 
         async def runs_started():
@@ -241,6 +259,8 @@ def test_who_gets_what_from_every_route(monkeypatch, tmp_path, making, viewer, b
         wrong = []
         started = None
         async with api_client(app, token=await sign_in(who) if who is not None else None) as api:
+            if viewer == "linked":
+                api.headers["X-Share-Link"] = _link(book_kind)
             for method, path, rule in ROWS:
                 if path.endswith("/remove"):
                     started = await runs_started()  # read before: a removed book takes its jobs with it

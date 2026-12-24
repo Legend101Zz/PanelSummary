@@ -13,10 +13,14 @@ site owner.
 Below the person rules come the book rules (pure functions of a book and a person: who may read, edit, start a
 run and see the source) and then the loaders that apply them and answer 401, 403 or 404 (404 for anything the
 person may not even read, so a private book is never confirmed to exist).
+
+The secret link of a book (``app/links.py``) is one more reason to say yes to reading, and to nothing else. A loader is given
+the link by the routes that a link opens; the others say nothing of it, and stay closed.
 """
 
 from __future__ import annotations
 
+import hmac
 import re
 from typing import Literal, Optional
 
@@ -120,8 +124,18 @@ def owns(book: LibraryBook, user: Optional[User]) -> bool:
     return book.owner_id == str(user.id) or (book.owner_id is None and is_site_owner(user))
 
 
-def can_read(book: LibraryBook, user: Optional[User]) -> bool:
-    return not is_private(book) or owns(book, user) or is_site_owner(user)
+def opened_by(book: LibraryBook, link: Optional[str]) -> bool:
+    """Whether this is the secret link of this very book, and one that opens it now: not while the site owner hides the book,
+    nor before its first page is drawn. The switch is not looked at: an old link goes on while the book is public."""
+    if link is None or book.share_link is None:
+        return False
+    if book.owner_id is None or book.hidden_at is not None or is_undrawn(book):
+        return False
+    return hmac.compare_digest(book.share_link.encode(), link.encode())
+
+
+def can_read(book: LibraryBook, user: Optional[User], link: Optional[str] = None) -> bool:
+    return not is_private(book) or owns(book, user) or is_site_owner(user) or opened_by(book, link)
 
 
 def can_edit(book: LibraryBook, user: Optional[User]) -> bool:
@@ -191,10 +205,18 @@ async def owner_missing(book: LibraryBook) -> bool:
     return book.owner_id is not None and await _get(User, book.owner_id) is None
 
 
-async def book_for_read(book_id: str, user: Optional[User]) -> LibraryBook:
+async def book_for_read(book_id: str, user: Optional[User], link: Optional[str] = None) -> LibraryBook:
     book = await _get(LibraryBook, book_id)
-    if book is None or not can_read(book, user) or await owner_missing(book):
+    if book is None or not can_read(book, user, link) or await owner_missing(book):
         raise HTTPException(status_code=404, detail="Book not found")
+    return book
+
+
+async def book_for_link(link: Optional[str]) -> LibraryBook:
+    """The book that this link opens now, the same for whoever asks."""
+    book = await LibraryBook.find_one({"share_link": link}) if link is not None else None
+    if book is None or not opened_by(book, link) or await owner_missing(book):
+        raise HTTPException(status_code=404, detail="Nothing is here.")
     return book
 
 
@@ -204,16 +226,16 @@ async def book_for_write(book_id: str, user: Optional[User]) -> LibraryBook:
     return book
 
 
-async def _edition_and_book(edition_id: str, user: Optional[User]) -> tuple[Edition, LibraryBook]:
+async def _edition_and_book(edition_id: str, user: Optional[User], link: Optional[str] = None) -> tuple[Edition, LibraryBook]:
     edition = await _get(Edition, edition_id)
     book = await _get(LibraryBook, edition.book_id) if edition is not None else None
-    if edition is None or book is None or not can_read(book, user) or await owner_missing(book):
+    if edition is None or book is None or not can_read(book, user, link) or await owner_missing(book):
         raise HTTPException(status_code=404, detail="Edition not found")
     return edition, book
 
 
-async def edition_for_read(edition_id: str, user: Optional[User]) -> tuple[Edition, LibraryBook]:
-    return await _edition_and_book(edition_id, user)
+async def edition_for_read(edition_id: str, user: Optional[User], link: Optional[str] = None) -> tuple[Edition, LibraryBook]:
+    return await _edition_and_book(edition_id, user, link)
 
 
 async def edition_for_write(edition_id: str, user: Optional[User]) -> tuple[Edition, LibraryBook]:

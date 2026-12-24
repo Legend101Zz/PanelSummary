@@ -31,6 +31,7 @@ from app.free_pages import Refusal
 from app.jobs.generate import PROVIDER_CODES
 from app.jobs.own_key_run import from_a_browser
 from app.lanes import queue_ahead
+from app.links import link_of
 from app.pairs import PAIRS
 from app.preflight import check_limits, draw_cost_range, high_cost
 from app.scope import ScopeError, resolve_scope
@@ -494,16 +495,20 @@ async def book_parts(book_id: str, user: Optional[User] = Depends(current_user))
 
 
 @router.get("/books/{book_id}/editions")
-async def list_editions(book_id: str, user: Optional[User] = Depends(current_user)) -> list[dict]:
-    book = await access.book_for_read(book_id, user)
+async def list_editions(
+    book_id: str, user: Optional[User] = Depends(current_user), link: Optional[str] = Depends(link_of)
+) -> list[dict]:
+    book = await access.book_for_read(book_id, user, link)
     full, site_owner = access.can_edit(book, user), access.is_site_owner(user)
     editions = await Edition.find(Edition.book_id == book_id).sort("-created_at").to_list()
     return [edition_view(e, full=full, site_owner=site_owner) for e in editions]
 
 
 @router.get("/editions/{edition_id}")
-async def get_edition(edition_id: str, user: Optional[User] = Depends(current_user)) -> dict:
-    edition, book = await access.edition_for_read(edition_id, user)
+async def get_edition(
+    edition_id: str, user: Optional[User] = Depends(current_user), link: Optional[str] = Depends(link_of)
+) -> dict:
+    edition, book = await access.edition_for_read(edition_id, user, link)
     full = access.can_edit(book, user)
     pages = await EditionPage.find(EditionPage.edition_id == edition_id).sort("+page_number").to_list()
     site_owner = access.is_site_owner(user)
@@ -558,8 +563,10 @@ async def get_edition(edition_id: str, user: Optional[User] = Depends(current_us
 
 
 @router.get("/editions/{edition_id}/pages/{page_number}")
-async def get_page(edition_id: str, page_number: int, user: Optional[User] = Depends(current_user)) -> dict:
-    edition, book = await access.edition_for_read(edition_id, user)
+async def get_page(
+    edition_id: str, page_number: int, user: Optional[User] = Depends(current_user), link: Optional[str] = Depends(link_of)
+) -> dict:
+    edition, book = await access.edition_for_read(edition_id, user, link)
     full = access.can_edit(book, user)
     page = await EditionPage.find_one(EditionPage.edition_id == edition_id, EditionPage.page_number == page_number)
     if page is None:

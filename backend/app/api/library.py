@@ -17,7 +17,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 from pymongo.errors import DuplicateKeyError
 
-from app import access, deletion, free_pages, hiding, samples, saves, starts, uploads
+from app import access, deletion, free_pages, hiding, links, samples, saves, starts, uploads
 from app.access import current_user
 from app.api.editions import PART_ON_AN_OWN_KEY, go_on_lanes, go_on_view, standing_of, told_stop_code
 from app.pdf_pages import (
@@ -39,6 +39,7 @@ from app.preflight import OWN_KEY_MB_PER_PAGE, OWN_KEY_MB_TO_READ, build_preflig
 from app.documents import BookSource, Edition, GenerationJob, LibraryBook, User, as_utc, utcnow
 from app.jobs.own_key_run import from_a_browser
 from app.jobs.parse import end_reading
+from app.links import link_of
 from app.scope import ScopeError, page_words, resolve_scope
 from app.settings import get_settings
 from app.turns import own_turn
@@ -85,6 +86,8 @@ def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User], 
         "can_edit": access.can_edit(book, viewer),
         "can_make": access.can_start_run(book, viewer),
         "can_see_source": access.can_see_source(book, viewer, is_sample=is_sample),
+        # The secret link is for who has the book. Nobody else is told that there is such a thing: the field is not there.
+        **({"link": book.share_link} if access.owns(book, viewer) else {}),
     }
 
 
@@ -253,6 +256,7 @@ async def list_books(
         if book.owner_id and book.owner_id not in owners:  # the owner's row is gone (see access.owner_missing)
             continue
         view = book_view(book, user, owners.get(book.owner_id or ""), saved=str(book.id) in saved)
+        view.pop("link", None)  # no list names one, also not to its maker: the book's own page does
         latest = drawn.get((str(book.id), book.feed_edition_id))
         if latest is None:
             latest = await Edition.find(Edition.book_id == str(book.id)).sort("-created_at").first_or_none()
@@ -282,8 +286,10 @@ async def list_books(
 
 
 @router.get("/books/{book_id}")
-async def get_book(book_id: str, user: Optional[User] = Depends(current_user)) -> dict:
-    book = await access.book_for_read(book_id, user)
+async def get_book(
+    book_id: str, user: Optional[User] = Depends(current_user), link: Optional[str] = Depends(link_of)
+) -> dict:
+    book = await access.book_for_read(book_id, user, link)
     owner = (await owners_of([book])).get(book.owner_id or "")
     view = book_view(book, user, owner, saved=await _is_saved(book, user))
     source = await BookSource.find_one(BookSource.book_id == str(book.id))
@@ -509,12 +515,43 @@ async def set_visibility(book_id: str, body: VisibilityBody, user: Optional[User
     book = await access.book_for_write(book_id, user)
     if body.visibility == "public" and not access.owns(book, user):  # the site owner may only make a member's book private
         raise HTTPException(status_code=403, detail="Only the person who made this book can make it public.")
+    ended = links.NO_LINK if body.visibility == "private" else {}
     try:
-        await write_fields(book, visibility=body.visibility, updated_at=utcnow())
+        await write_fields(book, visibility=body.visibility, **ended, updated_at=utcnow())
     except RowGone:
         raise HTTPException(status_code=404, detail="Book not found") from None
     owner = (await owners_of([book])).get(book.owner_id or "")
     return book_view(book, user, owner, saved=await _is_saved(book, user))
+
+
+class LinkBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    on: bool
+
+
+@router.post("/books/{book_id}/link")
+async def set_link(book_id: str, body: LinkBody, user: Optional[User] = Depends(current_user)) -> dict:
+    """Make the secret link of a private manga, or turn it off. On again gives the same link. Only the person who has the
+    book: not the site owner on a member's."""
+    book = await access.book_for_read(book_id, user)
+    user = access.require_user(user)
+    if not access.owns(book, user):
+        raise HTTPException(status_code=403, detail="Only the person who made this manga can make a secret link to it.")
+    if not access.is_closed(book):
+        raise HTTPException(status_code=409, detail="This manga is public. Share its normal link.")
+    try:
+        link, card = await links.set_link(book, body.on)
+    except RowGone:
+        raise HTTPException(status_code=404, detail="Book not found") from None
+    return {"link": link, "card": card}
+
+
+@router.get("/links/me")
+async def read_link(link: Optional[str] = Depends(link_of)) -> dict:
+    """Which book the link of this request opens, and the address of its preview picture."""
+    book = await access.book_for_link(link)
+    return {"book_id": str(book.id), "card": book.share_card}
 
 
 class SaveBody(BaseModel):

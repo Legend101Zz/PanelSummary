@@ -42,6 +42,7 @@ from app.documents import (
     utcnow,
 )
 from app.free_pages import settle
+from app.links import NO_LINK
 from app.pdf_pages import is_whole, unnamed_disk_faults
 from app.settings import get_settings
 
@@ -168,12 +169,13 @@ async def _gives_money_back(book_id: str) -> AsyncIterator[set[str]]:
     await _give_money_back(found)
 
 
-_PRIVATE = {"$set": {"visibility": "private"}}
+_PRIVATE = {"$set": {"visibility": "private", **NO_LINK}}
 
 
 async def _close_to_others(book: LibraryBook) -> None:
-    """The first write of every removal makes the book private: from here on only its person and the site owner find it, so
-    that no flood of saves and reports holds the removal open. A removal that breaks off leaves a private book."""
+    """The first write of every removal makes the book private and ends its secret link: from here on only its person and the
+    site owner find it, so that no flood of saves and reports holds the removal open. A removal that breaks off leaves a
+    private book with no link."""
     await LibraryBook.get_motor_collection().update_one({"_id": book.id}, _PRIVATE)
 
 

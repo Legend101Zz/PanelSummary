@@ -100,6 +100,10 @@ class LibraryBook(Document):
     # A random text, new with each save and each report of the book: it tells a deletion that one came in between
     # (app/saves.py), and nothing else.
     save_mark: Optional[str] = None
+    # The secret link that opens this book to who sends it while it is private, and the address of its preview picture. Both
+    # are there or neither (app/links.py).
+    share_link: Optional[str] = None
+    share_card: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -109,6 +113,10 @@ class LibraryBook(Document):
             # One person holds a PDF once; two people may hold the same PDF.
             pymongo.IndexModel([("owner_id", 1), ("pdf_hash", 1)], unique=True),
             pymongo.IndexModel([("visibility", 1), ("hidden_at", 1), ("feed_at", -1), ("_id", -1)], name="feed_order"),
+            # Only the books that have a text there are in these two. Not by ``$type``, as ``google_sub`` below: MongoDB would
+            # not use the index for a look-up by the text then, and read every book.
+            pymongo.IndexModel([("share_link", 1)], unique=True, partialFilterExpression={"share_link": {"$gt": ""}}),
+            pymongo.IndexModel([("share_card", 1)], unique=True, partialFilterExpression={"share_card": {"$gt": ""}}),
         ]
 
 
