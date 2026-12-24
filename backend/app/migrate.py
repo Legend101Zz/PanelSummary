@@ -39,7 +39,7 @@ more after the new release has started, for what the old one drew in between (ea
 step3 reads and writes the database directly and builds no index, so it can run beside either release. It never replaces a
 newer edition in the feed, so a second run changes only what the old release drew in between.
 
-names looks for books whose title or author stands on none of the first pages of the PDF (``pdf_source.NAMING_PAGES``): earlier
+names looks for books whose title or author stands on none of the first pages of the PDF (``sources/pdf_names.py``): earlier
 releases took both from the PDF's hidden data, where a computer writes its user and the name of a file. It reads each stored
 PDF again, one at a time, in the PDF process and with the limits of an upload. With ``--apply`` (or ``--write``) such a book
 gets the names that its first page shows, or none: in its row, in what was read from the PDF, and in the reading notes, which

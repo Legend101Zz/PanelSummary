@@ -859,15 +859,17 @@ HIDDEN_TITLE, HIDDEN_AUTHOR = "Microsoft Word - quarrel with my landlord final.d
 
 
 def _pdf_with(word: str, *lines: str, outline: tuple[str, ...] = ()) -> bytes:
-    """A readable PDF that is like no other, with these lines on its first page, and a page for each name in its outline."""
+    """A readable PDF that is like no other, with these lines on its first page (the first one in large letters), and a page for
+    each name in its outline. Its data has the hidden names."""
     import fitz
 
     with fitz.open(stream=untitled_pdf(word)) as doc, fitz.open(stream=untitled_pdf(word)) as more:
         for row, line in enumerate(lines):
-            doc[0].insert_text((72, 400 + 40 * row), line)
+            doc[0].insert_text((72, 400 + 40 * row), line, fontsize=11 if row else 20)
         for _ in outline[1:]:
             doc.insert_pdf(more)
         doc.set_toc([[1, name, page] for page, name in enumerate(outline, 1)])
+        doc.set_metadata({"title": HIDDEN_TITLE, "author": HIDDEN_AUTHOR})
         return doc.tobytes()
 
 
@@ -924,8 +926,8 @@ def _section(number: int, title: str, page: int, last_page: int | None = None) -
 def test_names_puts_the_names_of_books_from_before_right(names):
     """The book row, what was read from the PDF, and the reading notes, which the model made with those names."""
     nameless = names.add(_pdf_with("green"))
-    named = names.add(_pdf_with("grey", "The Old Mill", "Jane Example"))
-    author_only = names.add(_pdf_with("white", "The Old Mill"), "The Old Mill")
+    named = names.add(_pdf_with("grey", "The Old Mill", "by Jane Example"))
+    author_only = names.add(_pdf_with("white", "The Old Mill", "Max Sample"), "The Old Mill")
     notes = {"title": HIDDEN_TITLE, "author": HIDDEN_AUTHOR, "logline": "A quarrel."}
     edition = names.database["editions"].insert_one({"book_id": str(nameless), "status": "complete"}).inserted_id
     for kind, content in (("understanding", notes), ("plan", {"title": "stays"})):
@@ -952,7 +954,8 @@ def test_names_puts_the_names_of_books_from_before_right(names):
             row["content" if "content" in row else "understanding"] |= {"title": "Untitled", "author": ""}
     assert names.rows() == want
 
-    assert names.run("--apply")[0] == _found(3, 0, 0) and names.rows() == want  # as the other commands call it
+    # As the other commands call it. "Max Sample" does not get the empty place: the PDF names an author, though no page does.
+    assert names.run("--apply")[0] == _found(3, 0, 0) and names.rows() == want
 
 
 @needs_mongo

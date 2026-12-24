@@ -10,13 +10,13 @@ Design rules:
 - A PDF with no extractable text raises ``NoTextError`` — it is never
   silently turned into an empty book.
 - What a PDF says about itself has a limit: it goes out with every list of books.
-- What a PDF hides counts for nothing: a title or an author from its data is taken only when a page shows it, and so is the
-  name of a file from its outline.
+- What a PDF hides counts for nothing: a title, an author or the name of a file that no page shows (see ``pdf_names``).
 """
 
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import unicodedata
 from collections import Counter
@@ -26,6 +26,8 @@ from typing import Optional
 
 import fitz  # PyMuPDF
 
+from app.sources.pdf_names import MAX_NAME, NAMING_PAGES, Page, author_of, is_a_file, is_shown, title_of
+
 PARSER_NAME = "pymupdf-sections.v2"
 UNIT_TARGET_WORDS = 450
 UNIT_MAX_WORDS = 700
@@ -33,13 +35,7 @@ UNIT_MIN_WORDS = 120
 LETTERS_OF_A_WORD = 12  # at the most, spaces too: see _counted
 MAX_PAGES = 3000
 MAX_SECTIONS = 1000
-MAX_NAME = 300  # letters in the title and in the author
 MAX_SECTION_TITLE = 200
-# The data of a PDF can name the computer's user as its author and a file as its title, and no page shows that. So what it
-# says counts only when the words stand side by side on one of the first pages, where a book names itself: in 158 books and
-# papers, every title and author that stood on any page stood on one of the first 15. A single word proves little in the
-# middle of a text ("Rose", "Report"): it has to be a line of its own.
-NAMING_PAGES = 15
 
 
 class NoTextError(ValueError):
@@ -101,15 +97,6 @@ _HYPHEN_BREAK = re.compile(r"(\w)-\n(\w)")
 # They must become plain letters: the lettering fonts have no glyphs for them, and
 # verbatim quote checks compare page text against this source text.
 _LIGATURES = re.compile("[\ufb00-\ufb06]")
-# The name of a file, also with the number of a page behind it, or a path: programs that join or print PDFs write those into
-# the outline.
-_FILE = re.compile(
-    r"^(?:file:|[a-z]:[\\/]|\\\\|~?/\S|microsoft (?:office )?(?:word|excel|powerpoint|publisher|visio) [-\u2013] )"
-    r"|\.(?:pdf|docx?|docm|odt|ods|odp|rtf|txt|md|tex|dvi|e?ps|xps|indd|idml|qxd|pages|numbers|key|pptx?|ppsx?|xlsx?|xlsm|csv|html?"
-    r"|epub|mobi|wpd|jpe?g|png|gif|tiff?|bmp|heic|webp|svg|psd)(?:[\W\d_]|(?:pages?|pp|pg|p)(?![^\W\d_]))*$",
-    re.IGNORECASE,
-)
-_SUBTITLE = re.compile(r"\s*:|\s+[-\u2013]\s+")
 
 
 def _clean(text: str) -> str:
@@ -130,52 +117,6 @@ def _at_most(limit: int, text: str) -> str:
         return text
     whole_words = re.match(r"(.*)\s", text[: limit + 1], re.DOTALL)
     return whole_words[1].rstrip() if whole_words else text[:limit]
-
-
-def _bare(text: str) -> str:
-    """The text, line by line, without what two spellings of one name may differ in: capitals, accents, ligatures and
-    other forms of a letter, punctuation, spaces."""
-    text = unicodedata.normalize("NFKD", text).casefold()
-    kept = (c if c == "\n" or unicodedata.category(c)[0] in "LMN" else " " for c in text if not unicodedata.combining(c))
-    return "\n".join(" ".join(line.split()) for line in "".join(kept).split("\n"))
-
-
-def _stands(name: str, pages: list[str]) -> bool:
-    """Whether one of these pages (as ``_bare`` gives them) shows the name: see ``NAMING_PAGES``. Any two of its letters may
-    have a space or the end of a line between them ("J. R." and "JR", a word that is parted), but it begins and ends with
-    a word."""
-    words = _bare(name).split()
-    letters = r"\s*".join(map(re.escape, "".join(words)))
-    shown = re.compile(rf"(?<!\S){letters}(?!\S)" if len(words) > 1 else rf"^{letters}$", re.MULTILINE)
-    return bool(words) and any(shown.search(page) for page in pages)
-
-
-def _title_that_stands(said: str, pages: list[str]) -> str:
-    """The whole of it, or what comes before its first colon or dash: many covers show only that."""
-    if _stands(said, pages):
-        return said
-    part = _SUBTITLE.split(said, maxsplit=1)[0]
-    # Not "Microsoft Word", nor the letter of a drive: ``match`` looks at how it begins. Nor a number: pages have those.
-    is_a_name = not _FILE.match(said) and any(c.isalpha() for c in part)
-    return part if is_a_name and _stands(part, pages) else ""
-
-
-def _authors_that_stand(said: str, pages: list[str]) -> str:
-    """The author as the PDF says it when a page shows all of it, also "Example, Jane" as "Jane Example"; else the names in it
-    that a page shows."""
-
-    def stands(name: str) -> bool:
-        turned = re.fullmatch(r"([^,]+),([^,]+)", name)
-        return _stands(name, pages) or (turned is not None and _stands(f"{turned[2]} {turned[1]}", pages))
-
-    if stands(said):
-        return said
-    names = []
-    for one in said.split(";"):
-        names += [one] if stands(one) else re.split(r",|&|\band\b", one, flags=re.IGNORECASE)
-    names = [name.strip() for name in names if name.strip()]
-    standing = [name for name in names if stands(name)]
-    return said if standing == names else "; ".join(standing)
 
 
 def _words(text: str) -> int:
@@ -221,9 +162,24 @@ def _body_size(doc: fitz.Document) -> float:
     return counter.most_common(1)[0][0]
 
 
-def parse_pdf(path: str | Path, said: Optional[dict[str, str]] = None) -> ParsedSource:
-    """``said``: a title and an author to judge in place of those in the PDF's data. That is how the names of a book that was
-    read by an earlier rule are looked at again (``app.migrate names``)."""
+def _blocks(lines: list[tuple[str, float, bool]], heading_min: float) -> list[tuple[float, str]]:
+    """The paragraphs of a page (0.0), and each line in the large letters of a heading by itself, with their size."""
+    blocks: list[tuple[float, str]] = []
+    buffer: list[str] = []
+    for text, size, _ in [*lines, ("", 0.0, True)]:
+        if text and size >= heading_min and len(text.strip()) <= 90 and not buffer:
+            blocks.append((round(size, 1), _clean(text)))
+        elif text:
+            buffer.append(text)
+        elif buffer:
+            blocks.append((0.0, _clean("\n".join(buffer))))
+            buffer = []
+    return blocks
+
+
+def parse_pdf(path: str | Path, old: Optional[dict[str, str]] = None) -> ParsedSource:
+    """``old``: the title and the author of a book that was read by an earlier rule (``app.migrate names``). They stay if the pages
+    show them."""
     path = Path(path)
     raw = path.read_bytes()
     doc = fitz.open(stream=raw, filetype="pdf")
@@ -235,38 +191,26 @@ def parse_pdf(path: str | Path, said: Optional[dict[str, str]] = None) -> Parsed
         body = _body_size(doc)
         heading_min = body * 1.3
         toc = [(level, _storable(title).strip(), page) for level, title, page in doc.get_toc(simple=True) if level == 1]
-        pages_of_files = {page for _, name, page in toc if _FILE.search(name)}
+        files = {(name, page) for _, name, page in toc if is_a_file(name)}
+        naming = {*range(1, NAMING_PAGES + 1), *(page for _, page in files)}
 
         # Collect paragraphs and heading markers in reading order.
         items: list[tuple[str, str, int]] = []  # (kind, text, page)
-        bare_pages: dict[int, str] = {}  # those where a name is looked for
-        for page_index, page in enumerate(doc):
-            page_no = page_index + 1
-            buffer: list[str] = []
+        page_one: list[tuple[float, str]] = []
+        shown: dict[int, Page] = {}  # the pages on which a name is looked for
+        for page_no, page in enumerate(doc, 1):
             lines = _page_lines(page)
-            if page_no <= NAMING_PAGES or page_no in pages_of_files:
-                bare_pages[page_no] = _bare("\n".join(text for text, _, _ in lines))
-            for text, size, starts_block in lines:
-                if text == "" and starts_block:
-                    if buffer:
-                        items.append(("para", _clean("\n".join(buffer)), page_no))
-                        buffer = []
-                    continue
-                if not toc and size >= heading_min and len(text.strip()) <= 90 and not buffer:
-                    items.append(("heading", _clean(text), page_no))
-                    continue
-                buffer.append(text)
-            if buffer:
-                items.append(("para", _clean("\n".join(buffer)), page_no))
-
-        naming_pages = [text for page_no, text in bare_pages.items() if page_no <= NAMING_PAGES]
+            if page_no in naming:
+                shown[page_no] = Page("\n".join(text for text, _, _ in lines))
+            if page_no == 1:
+                page_one = _blocks(lines, heading_min)
+            blocks = _blocks(lines, math.inf if toc else heading_min)
+            items += [("heading" if size else "para", text, page_no) for size, text in blocks]
 
         if toc:
             # The name of a file that its own page does not show is left out. Its section begins there all the same.
-            def shown(name: str, page: int) -> bool:
-                return not _FILE.search(name) or _stands(_at_most(MAX_NAME, name), [bare_pages.get(page, "")])
-
-            items = _apply_toc(items, [(level, name if shown(name, page) else "", page) for level, name, page in toc])
+            hidden = {(name, page) for name, page in files if page not in shown or not is_shown(name, shown[page])}
+            items = _apply_toc(items, [(level, "" if (name, page) in hidden else name, page) for level, name, page in toc])
 
         # Merge paragraphs that continue across a page break (next starts lowercase).
         merged: list[tuple[str, str, int]] = []
@@ -315,37 +259,28 @@ def parse_pdf(path: str | Path, said: Optional[dict[str, str]] = None) -> Parsed
             sections.append(section)
             current_paras = []
 
-        title = ""
-        author = ""
         for kind, text, page_no in merged:
             in_the_last_section = len(sections) == MAX_SECTIONS - 1 and current_paras
             if kind == "heading" and not in_the_last_section:
-                if page_no == 1 and not title and not sections and (not toc or _stands(text, naming_pages)):
-                    title = text  # not a name that only the outline has: that can be the name of a file as well
                 flush()
                 current_title = text
                 continue
             if not text:  # the name of a file, where no more sections are made
                 continue
-            if page_no == 1 and not sections and _words(text) <= 8:
-                if not title:
-                    title = text
-                elif not author:
-                    author = re.sub(r"\s*\(\d{3,4}\)\s*$", "", text)
             current_paras.append(Paragraph(text=text, page=page_no))
         flush()
 
         if not units:
             raise NoTextError("The PDF has no extractable body text.")
 
-        said = (doc.metadata or {}) if said is None else said
-        said_title, said_author = (_at_most(MAX_NAME, (said.get(name) or "").strip()) for name in ("title", "author"))
+        titles, authors = ([_at_most(MAX_NAME, (one.get(name) or "").strip()) for one in (old or {}, doc.metadata or {})] for name in ("title", "author"))
+        first_pages = [page for page_no, page in shown.items() if page_no <= NAMING_PAGES]
         return ParsedSource(
             parser=PARSER_NAME,
             page_count=doc.page_count,
             # Empty when no page names one: never what the PDF hides, nor the name it is stored under.
-            title=_title_that_stands(said_title, naming_pages) or _at_most(MAX_NAME, title.strip()),
-            author=_authors_that_stand(said_author, naming_pages) or _at_most(MAX_NAME, author.strip()),
+            title=_at_most(MAX_NAME, title_of(titles, first_pages, page_one)),
+            author=_at_most(MAX_NAME, author_of(authors, first_pages, page_one)),
             sections=sections,
             units=units,
             word_count=sum(u.word_count for u in units),
