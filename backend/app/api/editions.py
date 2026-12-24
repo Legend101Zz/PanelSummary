@@ -588,9 +588,14 @@ async def get_page(
     claim_ids = (page.spec or {}).get("claims", page.claims)
     claim_index = {c["id"]: c for c in (understanding.content.get("claims", []) if understanding else [])}
     cast_index = {c["id"]: c.get("name", c["id"]) for c in (understanding.content.get("cast", []) if understanding else [])}
+
+    def places(source: list[dict]) -> list[dict]:
+        """Where in the PDF it stands. The page of a secret link does not show that."""
+        return [] if by_link else source
+
     return {
         "claim_details": [
-            {"id": cid, "text": claim_index[cid].get("text", ""), "kind": claim_index[cid].get("kind"), "importance": claim_index[cid].get("importance"), "source": claim_index[cid].get("source", [])}
+            {"id": cid, "text": claim_index[cid].get("text", ""), "kind": claim_index[cid].get("kind"), "importance": claim_index[cid].get("importance"), "source": places(claim_index[cid].get("source", []))}
             for cid in claim_ids
             if cid in claim_index
         ],
@@ -603,10 +608,10 @@ async def get_page(
         "svg_hash": page.svg_hash,
         "renderer_version": page.renderer_version,
         "panels": page.panels,
-        "texts": page.texts,
+        "texts": [{**t, "source": None} for t in page.texts] if by_link else page.texts,
         "claims": (page.spec or {}).get("claims", page.claims),
         "sources": [
-            {"panel": panel.get("id"), "source": panel.get("source", [])} for panel in (page.spec or {}).get("panels", [])
+            {"panel": panel.get("id"), "source": places(panel.get("source", []))} for panel in (page.spec or {}).get("panels", [])
         ],
         "error": _told_page_error(page, edition, full=full, site_owner=access.is_site_owner(user)),
     }

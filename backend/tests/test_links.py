@@ -328,17 +328,21 @@ def test_a_link_tells_what_its_page_shows_and_less_than_a_public_manga(monkeypat
             "coverage": {"claims_total": 2, "omitted_by_plan": [{"claim": "c2", "reason": "why it is left out"}]},
         }  # fmt: skip
         await Edition.get_motor_collection().update_one({"_id": ObjectId(edition_id)}, {"$set": fields})
+        where = [{"unit": "s1u1", "page": 1}]  # in the PDF
         notes = {
             "title": secret, "author": "A. Writer", "logline": "the story in one line", "kind": "a diary",
-            "claims": [{"id": "c1", "text": "a claim"}, {"id": "c2", "text": "a point that is left out"}],
+            "claims": [{"id": "c1", "text": "a claim", "source": where}, {"id": "c2", "text": "a point that is left out"}],
             "sections": [{"id": "s1", "title": "One"}, {"id": "s2", "title": "A chapter that is not drawn"}],
-            "cast": [{"id": "p1", "name": "Somebody of the book"}],
+            "cast": [{"id": "p1", "name": "Somebody of the book"}, {"id": "p2", "name": "Somebody who says nothing"}],
         }  # fmt: skip
         only_when_public = [
             "why it is left out", "a point that is left out", "the story in one line", "a diary", "A chapter that is not drawn",
-            "Somebody of the book", "what the page tells", "2025-03-04",
+            "Somebody who says nothing", "what the page tells", "2025-03-04", "s1u1",
         ]  # fmt: skip
-        page_1 = {"beat": "what the page tells", "claims": ["c1"]}
+        page_1 = {
+            "beat": "what the page tells", "spec": {"claims": ["c1"], "panels": [{"id": "p1", "source": where}]},
+            "texts": [{"panel": "p1", "index": 0, "kind": "speech", "speaker": "p1", "text": "a line", "source": where[0]}],
+        }  # fmt: skip
         await EditionPage.get_motor_collection().update_one({"edition_id": edition_id, "page_number": 1}, {"$set": page_1})
         await EditionArtifact(edition_id=edition_id, kind="understanding", schema_id="s", content=notes, content_hash="h", receipt={"x": secret}).insert()
         failed = {"code": "x", "message": secret}
@@ -363,6 +367,7 @@ def test_a_link_tells_what_its_page_shows_and_less_than_a_public_manga(monkeypat
             assert [one for one in only_when_public if one in words] == []
             # what the page of a link shows: the notes of a page in "Sources", and the names of the parts that have pages
             assert [claim["text"] for claim in with_the_link[3]["claim_details"]] == ["a claim"]
+            assert with_the_link[3]["speakers"] == {"p1": "Somebody of the book"} and with_the_link[3]["texts"][0]["text"] == "a line"
             assert whole["book"]["sections"] == [{"id": "s1", "title": "One"}]
             for one in (edition, whole):
                 assert one["reduced"] is True and one["totals"]["cost_usd"] == 0 and one["policy"] == {}
@@ -383,7 +388,7 @@ def test_a_link_tells_what_its_page_shows_and_less_than_a_public_manga(monkeypat
             }  # fmt: skip
             assert other(as_public[1][0], edition) == dates and other(as_public[2], whole) == dates | {"book", "job", "pages"}
             assert other(as_public[2]["job"], whole["job"]) == {"created_at"}
-            assert other(as_public[3], with_the_link[3]) == {"beat"} and as_public[4] == with_the_link[4]
+            assert other(as_public[3], with_the_link[3]) == {"beat", "claim_details", "sources", "texts"} and as_public[4] == with_the_link[4]
 
     _run(monkeypatch, tmp_path, scenario)
 
