@@ -1,0 +1,160 @@
+"use client";
+
+import { useEffect, useId, useLayoutEffect, useRef, type CSSProperties, type MouseEvent } from "react";
+import { focusThePage } from "@/components/account/Modal";
+import { inertTheRest, keepTabInside, lockScroll } from "@/components/account/modalBehind";
+import { Button } from "@/components/ui";
+import { useReducedMotion } from "@/lib/hooks";
+import { INTRO } from "@/lib/words";
+import { PICTURES, SCENES, Scene, type Play } from "./scenes";
+import { useFilmClock } from "./useFilmClock";
+import styles from "./film.module.css";
+
+/** How long each scene is on. The last one stays. */
+const DURATIONS = [3000, 4000, 6000, 4000];
+/** So long after the last scene came its buttons take no press: it was meant for the scene before. */
+const NOT_YET_MS = 400;
+/** The faces of the film's words; the first one is on no other part of the feed. */
+const LETTERING = ['900 1em "Zen Kaku Gothic New"', '700 1em "Zen Kaku Gothic New"', '400 1em "Dela Gothic One"'];
+
+/**
+ * When the film can begin: every picture is here and decoded. It fails when one of them does. It waits for the lettering too, so that no word changes its face
+ * while it is read, but a browser that does not get it shows the words in another one, as everywhere on the site.
+ */
+export async function ready(): Promise<void> {
+  const lettering = Promise.allSettled(LETTERING.map((face) => document.fonts.load(face)));
+  await Promise.all(PICTURES.map((src) => Object.assign(new Image(), { src }).decode()));
+  await lettering;
+}
+
+export interface FilmProps {
+  /** Skip, Close or Escape. Called once. */
+  onClose: () => void;
+  /** Where the focus goes when the film is over: the control that opened it. */
+  returnFocusTo?: HTMLElement | null;
+  /** The addresses of the two buttons on the last scene. null: that button is not there. A press on one changes the page, and does not call `onClose`. */
+  add: string | null;
+  example: string | null;
+}
+
+/**
+ * The first-visit film (docs/superpowers/specs/2026-12-25-v04-intro-film-design.md): five scenes that say what the site does. It goes on by itself, a press
+ * anywhere goes to the next scene, and the last one stays. It is a dialog over the page, and has to be a child of <body> (a portal), as Modal.
+ * It keeps no note and asks no server: whoever shows it does that, after `ready()`.
+ */
+export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps) {
+  const root = useRef<HTMLDivElement>(null);
+  const spoken = useId();
+  const reduced = useReducedMotion();
+  const { scene, next, paused } = useFilmClock({ durations: DURATIONS, moving: !reduced });
+  const last = scene === DURATIONS.length;
+
+  const over = useRef(false);
+  const end = () => {
+    if (over.current) return;
+    over.current = true;
+    onClose();
+  };
+
+  const opener = useRef(returnFocusTo);
+  opener.current = returnFocusTo;
+  useLayoutEffect(() => {
+    const film = root.current!;
+    const unlock = lockScroll();
+    const live = inertTheRest(film);
+    film.focus({ preventScroll: true });
+    return () => {
+      unlock();
+      live();
+      if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+      else if (film.contains(document.activeElement)) focusThePage();
+    };
+  }, []);
+
+  const press = useRef({ next, end });
+  press.current = { next, end };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        press.current.end();
+      } else if (e.key === "ArrowRight" || (e.key === " " && !(e.target as Element).closest("button"))) {
+        // (on a button Space is a press of that button, which the browser makes of it)
+        e.preventDefault();
+        if (!e.repeat) press.current.next();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  /** Since when the finger has been quiet on the last scene: since it came, or since a press that was too early. */
+  const quiet = useRef(0);
+  useLayoutEffect(() => {
+    if (last) quiet.current = performance.now();
+  }, [last]);
+  const tooEarly = (e: MouseEvent) => {
+    if (!(e.target as Element).closest("a") || e.timeStamp - quiet.current >= NOT_YET_MS) return;
+    quiet.current = e.timeStamp;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const playOf = (i: number): Play => (i < scene ? "done" : i === scene ? "now" : "none");
+  return (
+    <div
+      ref={root}
+      className={styles.film}
+      role="dialog"
+      aria-modal="true"
+      aria-label={INTRO.label}
+      aria-describedby={spoken}
+      tabIndex={-1}
+      // the keys of the page behind rest while a dialog with this mark is open (useKeys, anotherModalOpen)
+      data-account-modal=""
+      data-scene={scene + 1}
+      data-paused={paused ? "" : undefined}
+      onClickCapture={tooEarly}
+      onClick={(e) => !(e.target as Element).closest("a, button") && next()}
+      onKeyDown={keepTabInside}
+    >
+      <ul id={spoken} className="sr-only">
+        {[...INTRO.lines, ...INTRO.steps].map((text) => (
+          <li key={text}>{text}</li>
+        ))}
+      </ul>
+      <div className={styles.top}>
+        <div className={styles.marks} aria-hidden="true">
+          {SCENES.map((_, i) => (
+            <i key={i} data-play={playOf(i)}>
+              <b />
+            </i>
+          ))}
+        </div>
+        <span className={styles.name} aria-hidden="true">
+          PanelSummary
+        </span>
+        <Button size="sm" className={styles.skip} onClick={end}>
+          {last ? INTRO.close : INTRO.skip}
+        </Button>
+      </div>
+      <div className={styles.board}>
+        {SCENES.map((_, i) => (
+          <Scene key={i} nth={i} play={playOf(i)}>
+            {add ? (
+              <Button variant="primary" fullWidth href={add} className={styles.action}>
+                {INTRO.add}
+              </Button>
+            ) : null}
+            {example ? (
+              <Button fullWidth href={example} className={styles.action}>
+                {INTRO.example}
+              </Button>
+            ) : null}
+          </Scene>
+        ))}
+      </div>
+    </div>
+  );
+}
