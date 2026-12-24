@@ -1,0 +1,9 @@
+/* The paper of the film before the film: it hides the feed at once, so that nothing pops over a manga that somebody began to read. */
+.cover {
+  position: fixed;
+  inset: 0;
+  z-index: 100; /* where the film is (film.module.css) */
+  background: #F4EFE3; /* its paper, by day and at night */
+  color-scheme: light;
+  touch-action: none;
+}
