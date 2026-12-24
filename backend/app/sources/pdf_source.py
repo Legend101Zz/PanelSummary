@@ -10,7 +10,8 @@ Design rules:
 - A PDF with no extractable text raises ``NoTextError`` — it is never
   silently turned into an empty book.
 - What a PDF says about itself has a limit: it goes out with every list of books.
-- What a PDF hides counts for nothing: a title or an author from its data is taken only when a page shows it.
+- What a PDF hides counts for nothing: a title or an author from its data is taken only when a page shows it, and so is the
+  name of a file from its outline.
 """
 
 from __future__ import annotations
@@ -100,6 +101,14 @@ _HYPHEN_BREAK = re.compile(r"(\w)-\n(\w)")
 # They must become plain letters: the lettering fonts have no glyphs for them, and
 # verbatim quote checks compare page text against this source text.
 _LIGATURES = re.compile("[\ufb00-\ufb06]")
+# The name of a file, also with the number of a page behind it, or a path: programs that join or print PDFs write those into
+# the outline.
+_FILE = re.compile(
+    r"^(?:file:|[a-z]:[\\/]|\\\\|~?/\S|microsoft (?:office )?(?:word|excel|powerpoint|publisher|visio) [-\u2013] )"
+    r"|\.(?:pdf|docx?|docm|odt|ods|odp|rtf|txt|md|tex|dvi|e?ps|xps|indd|idml|qxd|pages|numbers|key|pptx?|ppsx?|xlsx?|xlsm|csv|html?"
+    r"|epub|mobi|wpd|jpe?g|png|gif|tiff?|bmp|heic|webp|svg|psd)(?:[\W\d_]|(?:pages?|pp|pg|p)(?![^\W\d_]))*$",
+    re.IGNORECASE,
+)
 
 
 def _clean(text: str) -> str:
@@ -215,16 +224,17 @@ def parse_pdf(path: str | Path, said: Optional[dict[str, str]] = None) -> Parsed
         body = _body_size(doc)
         heading_min = body * 1.3
         toc = [(level, _storable(title).strip(), page) for level, title, page in doc.get_toc(simple=True) if level == 1]
+        pages_of_files = {page for _, name, page in toc if _FILE.search(name)}
 
         # Collect paragraphs and heading markers in reading order.
         items: list[tuple[str, str, int]] = []  # (kind, text, page)
-        naming_pages: list[str] = []
+        bare_pages: dict[int, str] = {}  # those where a name is looked for
         for page_index, page in enumerate(doc):
             page_no = page_index + 1
             buffer: list[str] = []
             lines = _page_lines(page)
-            if page_no <= NAMING_PAGES:
-                naming_pages.append(_bare("\n".join(text for text, _, _ in lines)))
+            if page_no <= NAMING_PAGES or page_no in pages_of_files:
+                bare_pages[page_no] = _bare("\n".join(text for text, _, _ in lines))
             for text, size, starts_block in lines:
                 if text == "" and starts_block:
                     if buffer:
@@ -238,15 +248,21 @@ def parse_pdf(path: str | Path, said: Optional[dict[str, str]] = None) -> Parsed
             if buffer:
                 items.append(("para", _clean("\n".join(buffer)), page_no))
 
+        naming_pages = [text for page_no, text in bare_pages.items() if page_no <= NAMING_PAGES]
+
         if toc:
-            items = _apply_toc(items, toc)
+            # The name of a file that its own page does not show is left out. Its section begins there all the same.
+            def shown(name: str, page: int) -> bool:
+                return not _FILE.search(name) or _stands(_at_most(MAX_NAME, name), [bare_pages.get(page, "")])
+
+            items = _apply_toc(items, [(level, name if shown(name, page) else "", page) for level, name, page in toc])
 
         # Merge paragraphs that continue across a page break (next starts lowercase).
         merged: list[tuple[str, str, int]] = []
         for kind, text, page_no in items:
             if kind == "heading" and merged and merged[-1][0] == "heading" and merged[-1][2] == page_no:
                 # A heading that wraps onto a second line.
-                merged[-1] = ("heading", f"{merged[-1][1]} {text}", page_no)
+                merged[-1] = ("heading", f"{merged[-1][1]} {text}".strip(), page_no)
                 continue
             if (
                 kind == "para"
@@ -272,10 +288,11 @@ def parse_pdf(path: str | Path, said: Optional[dict[str, str]] = None) -> Parsed
                 # Title pages and tiny front matter are not a section.
                 current_paras = []
                 return
-            sec_id = f"s{len(sections) + 1}"
+            number = len(sections) + 1
+            sec_id = f"s{number}"
             section = Section(
                 id=sec_id,
-                title=_at_most(MAX_SECTION_TITLE, current_title),
+                title=_at_most(MAX_SECTION_TITLE, current_title or f"Section {number}"),
                 page_start=current_paras[0].page,
                 page_end=current_paras[-1].page,
                 word_count=0,
@@ -296,6 +313,8 @@ def parse_pdf(path: str | Path, said: Optional[dict[str, str]] = None) -> Parsed
                     title = text  # not a name that only the outline has: that can be the name of a file as well
                 flush()
                 current_title = text
+                continue
+            if not text:  # the name of a file, where no more sections are made
                 continue
             if page_no == 1 and not sections and _words(text) <= 8:
                 if not title:

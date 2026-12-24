@@ -398,7 +398,7 @@ With one of the first two counts above 0 the new code does not start. What to do
 missing places at each start, too.
 
 Books that an earlier release read may show a title or an author that only the PDF's hidden data has (the user of a computer, the name of
-a file). This finds them, and puts them right:
+a file), or a section that has the name of a file. This finds them, and puts them right:
 
 ```sh
 .venv/bin/python -m app.migrate names            # a dry run: it reads each PDF again and prints counts, and the ids of the books

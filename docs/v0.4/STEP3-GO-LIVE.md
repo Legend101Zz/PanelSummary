@@ -714,20 +714,22 @@ Leave the old folder as it is: going back needs it whole. If a script deploys th
 3. **A guest.** In another private window: the public shelf shows, a public manga opens, and no private book shows (step 7 of
    `STEP2-GO-LIVE.md`).
 4. **Names on old books.** The release before took a book's title and author from the PDF's hidden data too, where a computer writes the name of
-   its user, or of a file. No page shows them, but the site shows them to everybody. New books are read without them. For the old ones, while no manga
-   is being drawn: run the command with the word `names`. It reads each PDF again (some seconds for each) and writes nothing. It prints six numbers:
+   its user, or of a file. The name of a section can be that of a file, too. No page shows them, but the site shows them to everybody. New books
+   are read without them. For the old ones, while no manga is being drawn: run the command with the word `names`. It reads each PDF again (some
+   seconds for each) and writes nothing. It prints seven numbers:
 
    ```
    books: <a number>
    books_with_a_hidden_title: <a number>
    books_with_a_hidden_author: <a number>
+   books_with_a_file_as_a_section_name: <a number>
    books_put_right: 0
    books_at_work_left_alone: 0
    books_not_read: 0
    ```
 
-   - The second and the third are 0: all is well.
-   - One of them is not: the lines above the numbers name the books, by id only. Run it with two words, `names --apply`. Then `names` says 0 for both.
+   - The second, the third and the fourth are 0: all is well.
+   - One of them is not: the lines above the numbers name the books, by id only. Run it with two words, `names --apply`. Then `names` says 0 for all three.
      The old names are then only in the backups. A page that was drawn stays as it is: the owner looks through the manga of each of these books,
      and makes it private if a page shows such a name.
    - `books_at_work_left_alone` is not 0: a manga of that book is being drawn, or waits for the review of its plan. Run it again after that.

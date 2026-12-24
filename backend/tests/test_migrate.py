@@ -858,13 +858,16 @@ def test_leftovers_refuses_without_the_folder(leftovers, capsys):
 HIDDEN_TITLE, HIDDEN_AUTHOR = "Microsoft Word - quarrel with my landlord final.docx", "Sam Machine"
 
 
-def _pdf_with(word: str, *lines: str) -> bytes:
-    """A readable PDF that is like no other, with these lines on its page."""
+def _pdf_with(word: str, *lines: str, outline: tuple[str, ...] = ()) -> bytes:
+    """A readable PDF that is like no other, with these lines on its first page, and a page for each name in its outline."""
     import fitz
 
-    with fitz.open(stream=untitled_pdf(word)) as doc:
+    with fitz.open(stream=untitled_pdf(word)) as doc, fitz.open(stream=untitled_pdf(word)) as more:
         for row, line in enumerate(lines):
             doc[0].insert_text((72, 400 + 40 * row), line)
+        for _ in outline[1:]:
+            doc.insert_pdf(more)
+        doc.set_toc([[1, name, page] for page, name in enumerate(outline, 1)])
         return doc.tobytes()
 
 
@@ -878,12 +881,12 @@ def names(monkeypatch, tmp_path, capsys, caplog):
     client = MongoClient(MONGO_URL)
     database = client[name]
 
-    def add(pdf: bytes, title: str = HIDDEN_TITLE, author: str = HIDDEN_AUTHOR, *, source_title: str | None = None, **fields) -> ObjectId:
+    def add(pdf: bytes, title: str = HIDDEN_TITLE, author: str = HIDDEN_AUTHOR, *, source_title: str | None = None, sections: list[dict] = (), **fields) -> ObjectId:
         path = tmp_path / _pdf_named(pdf)
         path.write_bytes(pdf)
         row = _old_book(title, path.stem) | {"author": author, "pdf_path": str(path), "original_filename": "my-old_tale.pdf", **fields}
         book_id = database["library_books"].insert_one(row).inserted_id
-        read = {"title": title if source_title is None else source_title, "author": author, "sections": [], "units": []}
+        read = {"title": title if source_title is None else source_title, "author": author, "sections": list(sections), "units": []}
         database["book_sources"].insert_one({"book_id": str(book_id), "parser": "test", "content_hash": path.stem, **read})
         return book_id
 
@@ -905,11 +908,16 @@ def names(monkeypatch, tmp_path, capsys, caplog):
         _forget_settings()
 
 
-def _found(books: int, titles: int, authors: int, *, right: int = 0, at_work: int = 0, not_read: int = 0) -> dict[str, int]:
+def _found(books: int, titles: int, authors: int, sections: int = 0, *, right: int = 0, at_work: int = 0, not_read: int = 0) -> dict[str, int]:
     return {
-        "books": books, "books_with_a_hidden_title": titles, "books_with_a_hidden_author": authors, "books_put_right": right,
-        "books_at_work_left_alone": at_work, "books_not_read": not_read,
+        "books": books, "books_with_a_hidden_title": titles, "books_with_a_hidden_author": authors,
+        "books_with_a_file_as_a_section_name": sections, "books_put_right": right, "books_at_work_left_alone": at_work,
+        "books_not_read": not_read,
     }  # fmt: skip
+
+
+def _section(number: int, title: str, page: int, last_page: int | None = None) -> dict:
+    return {"id": f"s{number}", "title": title, "page_start": page, "page_end": last_page or page, "word_count": 200, "unit_ids": [f"s{number}u1"]}
 
 
 @needs_mongo
@@ -948,15 +956,42 @@ def test_names_puts_the_names_of_books_from_before_right(names):
 
 
 @needs_mongo
+def test_names_puts_the_names_of_sections_right_and_nothing_else_of_them(names):
+    """In what was read from the PDF and in the reading notes, by the id of the section. The notes of a part of the book have
+    only some of the sections."""
+    outline = ("landlord 1.pdf", "Part Two", "landlord 3.pdf", "landlord 4.pdf")
+    old = [_section(1, outline[0], 1), _section(2, outline[1], 2), _section(3, outline[2], 3), _section(4, outline[3], 4, last_page=9)]
+    book = names.add(_pdf_with("green", outline=outline), "my old tale", "", source_title="", title_from_file=True, sections=old)
+    edition = names.database["editions"].insert_one({"book_id": str(book), "status": "complete"}).inserted_id
+    notes = {"title": "stays", "author": "stays", "sections": [{"id": "s2", "title": "Part Two"}, {"id": "s3", "title": outline[2], "summary": "stays"}]}
+    names.database["edition_artifacts"].insert_one({"edition_id": str(edition), "kind": "understanding", "content": notes})
+    names.database["book_understandings"].insert_one({"book_id": str(book), "edition_id": str(edition), "understanding": notes})
+    names.database["book_understandings"].insert_one({"book_id": str(book), "edition_id": "another", "understanding": {"title": "stays"}})
+
+    want = names.rows()
+    counts, log = names.run()
+    assert counts == _found(1, 0, 0, 1) and names.rows() == want and f"book={book} title=no author=no at_work=no sections=2" in log
+    assert names.run("--apply")[0] == _found(1, 0, 0, 1, right=1)
+    [source] = want["book_sources"].values()
+    source["sections"][0]["title"], source["sections"][2]["title"] = "Section 1", "Section 3"  # the fourth has other borders
+    for row in [*want["edition_artifacts"].values(), *want["book_understandings"].values()]:
+        for section in row.get("content", row.get("understanding")).get("sections", []):
+            section["title"] = {"s2": "Part Two", "s3": "Section 3"}[section["id"]]
+    assert names.rows() == want
+    assert names.run("--apply")[0] == _found(1, 0, 0) and names.rows() == want
+
+
+@needs_mongo
 def test_names_leaves_the_names_alone_that_the_pages_show(names):
     """Also the sample, a title from a file name that only its maker sees, and one that the site owner has closed by hand."""
-    from app.samples import SAMPLES_DIR
+    from app.samples import SAMPLES_DIR, _load
 
     names.add(_pdf_with("green", "THE OLD MILL", "by Jane Example"), "The Old Mill", "Example, Jane")
     names.add(_pdf_with("grey"), "my old tale", "", source_title="", title_from_file=True)
     names.add(_pdf_with("white", "The Old Mill"), "my old tale", "", source_title="The Old Mill", title_from_file=True)
     sample = (SAMPLES_DIR / "andersen/andersen-four-tales.pdf").read_bytes()
-    names.add(sample, "Four Tales by Hans Christian Andersen", "Hans Christian Andersen (Project Gutenberg eBook #1597)")
+    sections = _load("andersen")["book_source"]["sections"]
+    names.add(sample, "Four Tales by Hans Christian Andersen", "Hans Christian Andersen (Project Gutenberg eBook #1597)", sections=sections)
     names.database["library_books"].insert_one(_old_book("never read", "ab" * 32) | {"status": "failed"})
     before = names.rows()
     assert names.run("--write")[0] == _found(4, 0, 0) and names.rows() == before

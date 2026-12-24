@@ -403,6 +403,69 @@ def test_a_name_in_the_outline_that_stands_on_no_page_is_no_title(tmp_path):
     assert parse_pdf(_hiding(tmp_path / "book.pdf", says, ["THE OLD MILL"], outline=["The Old Mill"])).title == "The Old Mill"
 
 
+def _section_names(tmp_path, outline: list[str], lines: list[str] = (), **where) -> list[str]:
+    return [section.title for section in parse_pdf(_hiding(tmp_path / "book.pdf", {}, lines, outline=outline, **where)).sections]
+
+
+@pytest.mark.parametrize("hidden", [
+    "quarrel with my landlord final.pdf", "Quarrel.DOCX", "quarrel.doc", "quarrel.odt", "quarrel.rtf", "quarrel.txt", "quarrel.indd", "quarrel.tex",
+    "quarrel.dvi", "quarrel.pages", "quarrel.pptx", "quarrel.xls", "quarrel.JPG", "quarrel.pdf - page 3", "quarrel.pdf (12)", "quarrel.pdf p. 4",
+    "quarrel.pdf 3/12", "quarrel.pdf#page=3", "file:///C:/letters/quarrel", "C:\\letters\\quarrel", "\\\\server\\quarrel", "/letters/quarrel", "~/quarrel",
+    "Microsoft Word - quarrel", "Microsoft Office Word - quarrel",
+])  # fmt: skip
+def test_a_section_is_not_named_after_a_file_that_no_page_shows(tmp_path, hidden):
+    """The outline of a PDF that was joined from others has the names of their files. Only the name goes: the section stays."""
+    plain = parse_pdf(_hiding(tmp_path / "plain.pdf", {}, outline=["One", "Two", "Three"])).to_dict()
+    parsed = parse_pdf(_hiding(tmp_path / "book.pdf", {}, outline=["One", hidden, "Three"])).to_dict()
+    assert [section["title"] for section in parsed["sections"]] == ["One", "Section 2", "Three"]
+    assert "uarrel" not in repr(parsed)
+    plain["sections"][1]["title"], parsed["content_hash"] = "Section 2", plain["content_hash"]
+    assert parsed == plain  # the ids, the borders, the units and the counts
+
+
+@pytest.mark.parametrize("name", [
+    "Chapter 1.1", "The .txt file", "www.example.test", "Node.js", "Drive C: and the others", "Either/Or", "Microsoft Word", "The pages", "1.", "Mr. Pages",
+])  # fmt: skip
+def test_a_section_keeps_a_name_that_is_not_that_of_a_file(tmp_path, name):
+    """Whether its page shows it or not: many outlines name a chapter in other words than the page."""
+    assert _section_names(tmp_path, ["One", name]) == ["One", name]
+
+
+def test_a_section_keeps_the_name_of_a_file_that_stands_on_its_page(tmp_path):
+    outline = ["One", "Working with notes.txt"]
+    assert _section_names(tmp_path, outline, ["WORKING WITH", "NOTES.TXT"], page=2) == outline
+    assert _section_names(tmp_path, outline, ["Working with notes.txt"], page=3) == ["One", "Section 2"]  # another page than its own
+    late = [*(f"Part {number}" for number in range(1, 20)), "notes.txt"]  # a page on which no title is looked for
+    assert _section_names(tmp_path, late, ["notes.txt"], page=20) == late
+
+
+def test_a_heading_on_the_page_names_a_section_whatever_it_is(tmp_path):
+    with fitz.open() as doc:
+        _write_page(doc, ["notes.txt"], [_paragraph("alpha"), _paragraph("bravo")])
+        doc.save(tmp_path / "book.pdf")
+    assert [section.title for section in parse_pdf(tmp_path / "book.pdf").sections] == ["notes.txt"]
+
+
+def test_the_name_of_a_file_goes_and_the_other_name_on_its_page_stays(tmp_path):
+    path = _hiding(tmp_path / "plain.pdf", {})
+    for names, told in ((["quarrel.pdf", "Part One"], "Part One"), (["Part One", "quarrel.pdf"], "Part One"), (["a.pdf", "b.pdf"], "Section 1")):
+        with fitz.open(path) as doc:
+            doc.set_toc([[1, name, 1] for name in names])
+            doc.save(tmp_path / "book.pdf")
+        assert [section.title for section in parse_pdf(tmp_path / "book.pdf").sections] == [told]
+
+
+def test_the_name_of_a_file_is_no_text_of_the_last_section_either(tmp_path, monkeypatch):
+    """After the last section that is made, the names in the outline are text of that one."""
+    from app.sources import pdf_source
+
+    monkeypatch.setattr(pdf_source, "MAX_SECTIONS", 1)
+    parsed = parse_pdf(_hiding(tmp_path / "book.pdf", {}, outline=["One", "quarrel.pdf", "Three"]))
+    text = " ".join(unit.text for unit in parsed.units)
+    assert [section.title for section in parsed.sections] == ["One"] and "Three" in text and "quarrel" not in text
+    assert "\n\n\n" not in text  # nor an empty paragraph
+
+
 def test_the_names_that_an_earlier_rule_took_are_looked_at_again(tmp_path):
     """They take the place of what the PDF says of itself: what stands on the pages stays, whichever way it was found."""
     path = _hiding(tmp_path / "book.pdf", {"title": "The Old Mill", "author": "Jane Example"}, ["The Old Mill", "Jane Example"], page=2)

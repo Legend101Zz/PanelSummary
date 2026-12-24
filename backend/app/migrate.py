@@ -43,8 +43,10 @@ names looks for books whose title or author stands on none of the first pages of
 releases took both from the PDF's hidden data, where a computer writes its user and the name of a file. It reads each stored
 PDF again, one at a time, in the PDF process and with the limits of an upload. With ``--apply`` (or ``--write``) such a book
 gets the names that its first page shows, or none: in its row, in what was read from the PDF, and in the reading notes, which
-the model made with the old names. Pages that are drawn stay as they are. A book that is being read or drawn, or waits for the
-review of its plan, is left alone: run it again later. It deletes nothing, and a second run finds nothing more.
+the model made with the old names. A section that has the name of a file from the PDF's outline gets a neutral one ("Section 3")
+in the last two of these; its id and its borders stay. Pages that are drawn stay as they are. A book that is being read or
+drawn, or waits for the review of its plan, is left alone: run it again later. It deletes nothing, and a second run finds
+nothing more.
 
 leftovers lists the files of the PDF folder that no book and no kept book names, and the books whose owner's row is
 gone. It only reads, and deletes nothing: the file of an upload that is under way is in the list too. A file that a
@@ -234,14 +236,14 @@ async def _not_seen_any_more(database, get_a_place: set[str]) -> dict[str, int]:
 async def names(*, apply: bool = False) -> dict:
     """The log names a book by its id only, and an error by its kind: its text can name the file."""
     settings = get_settings()
-    kinds = ("books", "books_with_a_hidden_title", "books_with_a_hidden_author", "books_put_right", "books_at_work_left_alone", "books_not_read")
-    counts = dict.fromkeys(kinds, 0)
+    counts = dict.fromkeys(("books", "books_with_a_hidden_title", "books_with_a_hidden_author", "books_with_a_file_as_a_section_name"), 0)
+    counts |= dict.fromkeys(("books_put_right", "books_at_work_left_alone", "books_not_read"), 0)
     client = AsyncIOMotorClient(settings.mongodb_url)
     try:
         database = client[settings.db_name]
         fields = {"title": 1, "title_from_file": 1, "author": 1, "original_filename": 1, "pdf_path": 1}
         for book in await database["library_books"].find({}, fields).sort("_id", 1).to_list(None):
-            source = await database["book_sources"].find_one({"book_id": str(book["_id"])}, {"title": 1, "author": 1})
+            source = await database["book_sources"].find_one({"book_id": str(book["_id"])}, {"title": 1, "author": 1, "sections": 1})
             if source is None:  # no PDF was read, so no name was taken from one
                 continue
             counts["books"] += 1
@@ -255,16 +257,21 @@ async def names(*, apply: bool = False) -> dict:
             # A title that comes from the file's name is shown to nobody else, so it may differ from what was read.
             title = taken["title"] != read.title or not (book.get("title_from_file") or book["title"] == read.title)
             author = {taken["author"], book.get("author") or ""} != {read.author}
-            if not title and not author:
+            # Only a section that is the same one still: another rule for the borders would give its id to another text.
+            now = {(one.id, one.page_start, one.page_end): one.title for one in read.sections}
+            old = {(one["id"], one["page_start"], one["page_end"]): one["title"] for one in source.get("sections") or []}
+            sections = {one[0]: now[one] for one in old if one in now and now[one] != old[one]}
+            if not title and not author and not sections:
                 continue
             counts["books_with_a_hidden_title"] += title
             counts["books_with_a_hidden_author"] += author
+            counts["books_with_a_file_as_a_section_name"] += bool(sections)
             at_work = await _at_work(database, book["_id"])
             counts["books_at_work_left_alone"] += at_work
             told = ["yes" if one else "no" for one in (title, author, at_work)]
-            log.warning("no page shows these names: book=%s title=%s author=%s at_work=%s", book["_id"], *told)
+            log.warning("no page shows these names: book=%s title=%s author=%s at_work=%s sections=%d", book["_id"], *told, len(sections))
             if apply and not at_work:
-                await _put_names_right(database, book, read, title=title, author=author)
+                await _put_names_right(database, book, read, title=title, author=author, sections=sections)
                 counts["books_put_right"] += 1
         return counts
     finally:
@@ -281,8 +288,8 @@ async def _at_work(database, book_id: ObjectId) -> bool:
     return any([await database[name].count_documents(which, limit=1) for name, which in signs.items()])
 
 
-async def _put_names_right(database, book: dict, read: ParsedSource, *, title: bool, author: bool) -> None:
-    """What was read goes last: a run that is stopped before that finds the book again."""
+async def _put_names_right(database, book: dict, read: ParsedSource, *, title: bool, author: bool, sections: dict[str, str]) -> None:
+    """``sections``: the new names, by the id. What was read goes last: a run that is stopped before that finds the book again."""
     source = ({"title": read.title} if title else {}) | ({"author": read.author} if author else {})
     row, notes = dict(source), dict(source)
     if title:
@@ -292,6 +299,14 @@ async def _put_names_right(database, book: dict, read: ParsedSource, *, title: b
     editions = [str(one) for one in await database["editions"].distinct("_id", {"book_id": book_id})]
     of_editions = {"edition_id": {"$in": editions}, "kind": "understanding"}
     await database["edition_artifacts"].update_many(of_editions, {"$set": {f"content.{key}": value for key, value in notes.items()}})
+    for section, name in sections.items():
+        for collection, which, path in (
+            ("edition_artifacts", of_editions, "content.sections"),
+            ("book_understandings", {"book_id": book_id}, "understanding.sections"),
+            ("book_sources", {"book_id": book_id}, "sections"),
+        ):
+            it = {**which, f"{path}.id": section}
+            await database[collection].update_many(it, {"$set": {f"{path}.$[it].title": name}}, array_filters=[{"it.id": section}])
     in_notes = {f"understanding.{key}": value for key, value in notes.items()}
     await database["book_understandings"].update_many({"book_id": book_id}, {"$set": in_notes})
     await database["library_books"].update_one({"_id": book["_id"]}, {"$set": row})
