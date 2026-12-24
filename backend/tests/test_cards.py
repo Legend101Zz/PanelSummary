@@ -27,7 +27,8 @@ from pathlib import Path
 import pytest
 
 from app import pdf_process
-from app.card_child import FONTS, NotDrawable, _card, draw, parts_of
+from app.card_child import FONTS, SPINES, NotDrawable, _card, draw, parts_of
+from app.cards import spine_colour
 from app.pdf_process import CARDS, PdfBusy, PdfProcessDied, PdfProcessKilled, PdfTooHeavy, in_card_process, in_pdf_process
 from helpers import make_user, run_scenario
 from test_feed import NOW, _edition, _maker, _manga
@@ -178,8 +179,8 @@ def sample_pages() -> list[str]:
 
 
 @functools.lru_cache
-def card(svg: str = page_of(""), title="Four Tales", author="Andersen", handle="sample", page=None, pages=18) -> bytes:
-    return draw(svg, title, author, handle, page, pages)
+def card(svg: str = page_of(""), title="Four Tales", author="Andersen", handle="sample", page=None, pages=18, spine="green") -> bytes:
+    return draw(svg, title, author, handle, page, pages, spine)
 
 
 class Picture:
@@ -212,7 +213,34 @@ def test_the_picture_has_its_size_and_the_page_its_place():
     assert picture.size == (1200, 630)
     assert picture.at(*MIDDLE) == picture.at(110, 60) == picture.at(450, 570) == RED
     assert picture.at(60, 100) == PAPER and RED not in picture.colours(480, 0, 1200, 630)
-    assert picture.at(15, 300) == (77, 184, 122) and picture.at(475, 300) == (23, 20, 15)  # the strip, and the page's shadow
+    assert picture.at(475, 300) == (23, 20, 15)  # the page's shadow
+
+
+# The same table stands in frontend/components/shelf/spine.test.ts: the picture and the app give a book one colour.
+SPINE_OF = {
+    "321d8d99844b3fb2884c6bfa": "green",
+    "91d062b18d92b70b153c5028": "green",
+    "ffffffffffffffffffffffff": "sky",
+    "1299c0bd0f84fc7722eeb820": "sky",
+    "4c89809b862a4dbbbe431ac6": "sun",
+    "dc20c50ffc21e38ae56233be": "sun",
+    "000000000000000000000001": "ink",
+    "6b2ce12b262b402e236efeed": "ink",
+    "07c683a831a8a4db8a11a3b1": "cream",
+    "db77ade08795a939a21e065c": "cream",
+}
+
+
+def test_a_book_has_the_colour_that_its_cover_has_in_the_app():
+    assert {book: spine_colour(book) for book in SPINE_OF} == SPINE_OF
+    tokens = (REPO / "frontend/app/tokens.css").read_text()
+    assert dict(re.findall(r"--app-spine-(\w+): (#\w{6});", tokens)) == SPINES
+
+
+def test_the_strip_at_the_edge_has_the_colour_of_the_cover():
+    for name, value in SPINES.items():
+        strip = Picture(card(spine=name)).colours(0, 0, 34, 630)
+        assert set(strip) == {tuple(bytes.fromhex(value[1:]))}, name
 
 
 def test_a_page_cannot_leave_its_place():
@@ -226,7 +254,7 @@ def test_a_page_cannot_leave_its_place():
 def test_a_page_cannot_paint_our_own_part(kind):
     """What we draw ourselves is found by a name, and a page may use the same one."""
     size = 'width="1000" height="1500" patternUnits="userSpaceOnUse"'
-    for name in re.findall(r' id="([^"]+)"', _card("", "Four Tales", "Andersen", "sample", None, 18)):
+    for name in re.findall(r' id="([^"]+)"', _card("", "Four Tales", "Andersen", "sample", None, 18, "green")):
         page = page_of(f'<{kind} id="{name}" {size}>{RED_ALL_OVER}<stop stop-color="#f00"/></{kind}>'.replace("<g ", '<g fill-opacity="0" '))
         drawn, plain = Picture(card(page)), Picture(card())
         assert all(drawn.area(*box) == plain.area(*box) for box in AROUND_THE_PAGE), name
@@ -256,7 +284,7 @@ def test_the_heaviest_pages_of_the_sample_fit_in_the_limits():
 
     async def scenario():
         for page in (3, 12, 13, 2):
-            await in_card_process(draw, sample_pages()[page - 1], "Four Tales", "Andersen", "sample", page, 18, limit_s=10)
+            await in_card_process(draw, sample_pages()[page - 1], "Four Tales", "Andersen", "sample", page, 18, "green", limit_s=10)
 
     asyncio.run(scenario())
 
@@ -274,9 +302,9 @@ def test_a_page_that_wants_more_memory_than_there_is():
 
     async def scenario():
         with pytest.raises(PdfTooHeavy) as error:
-            await in_card_process(draw, _wants_800_mb(), "Four Tales", "Andersen", "sample", None, 18, limit_s=60)
+            await in_card_process(draw, _wants_800_mb(), "Four Tales", "Andersen", "sample", None, 18, "green", limit_s=60)
         assert "time limit" not in str(error.value)
-        assert await in_card_process(draw, page_of(""), "Four Tales", "Andersen", "sample", None, 18, limit_s=10) == card()
+        assert await in_card_process(draw, page_of(""), "Four Tales", "Andersen", "sample", None, 18, "green", limit_s=10) == card()
 
     asyncio.run(scenario())
 
@@ -589,8 +617,8 @@ def test_everybody_gets_the_picture_of_a_public_manga(monkeypatch, tmp_path):
             for answer in (whole, one):
                 assert (answer.status_code, answer.headers["content-type"]) == (200, "image/png")
                 assert answer.headers["cache-control"] == "public, max-age=600" and "x-robots-tag" not in answer.headers
-            assert whole.content == card(page_of(RED_ALL_OVER), "Four Tales", "Hans Christian Andersen", "writer", None, 2)
-            assert one.content == card(page_of(GREEN_ALL_OVER), "Four Tales", "Hans Christian Andersen", "writer", 2, 3)
+            assert whole.content == card(page_of(RED_ALL_OVER), "Four Tales", "Hans Christian Andersen", "writer", None, 2, spine_colour(str(book.id)))
+            assert one.content == card(page_of(GREEN_ALL_OVER), "Four Tales", "Hans Christian Andersen", "writer", 2, 3, spine_colour(str(book.id)))
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -632,7 +660,7 @@ def test_the_secret_address_gives_the_picture_of_its_manga(monkeypatch, tmp_path
             answer = await api.get(f"/cards/s/{address}.png")
             assert (answer.status_code, answer.headers["cache-control"]) == (200, "private, max-age=600")
             assert answer.headers["x-robots-tag"] == "noindex"
-            assert answer.content == card(page_of(RED_ALL_OVER), "Four Tales", "Hans Christian Andersen", "writer", None, 2)
+            assert answer.content == card(page_of(RED_ALL_OVER), "Four Tales", "Hans Christian Andersen", "writer", None, 2, spine_colour(str(book.id)))
             assert Picture((await api.get(f"/cards/s/{address_of_other}.png")).content).at(*MIDDLE) == (0, 0, 255)
 
             nothing = await api.get(f"/cards/s/{'x' * 43}.png")
@@ -761,7 +789,7 @@ def test_a_page_and_its_picture_are_of_one_edition_while_a_newer_one_is_drawn(mo
                         assert await shown(api, book, number, headers) == (in_the_feed, page_of(inside))
                         picture = f"/cards/m/{book.id}/{number}.png" if book is public else f"/cards/s/{address}.png"
                         on_it = (number, 3) if book is public else (None, 2)
-                        expected = card(page_of(inside if book is public else first), "Four Tales", "Hans Christian Andersen", "writer", *on_it)
+                        expected = card(page_of(inside if book is public else first), "Four Tales", "Hans Christian Andersen", "writer", *on_it, spine_colour(str(book.id)))
                         assert (await api.get(picture)).content == expected, (picture, in_the_feed)
 
     _run(monkeypatch, tmp_path, scenario)
@@ -773,11 +801,32 @@ def test_a_page_and_its_picture_are_of_one_edition_while_a_newer_one_is_drawn(mo
 def test_a_change_of_anything_on_it_is_another_file():
     from app.cards import key
 
-    given = {"svg_hash": "a", "title": "b", "author": "c", "handle": "d", "page": 3, "pages": 18}
-    others = {"svg_hash": "x", "title": "bc", "author": "", "handle": "D", "page": None, "pages": 19}
+    given = {"svg_hash": "a", "title": "b", "author": "c", "handle": "d", "page": 3, "pages": 18, "spine": "green"}
+    others = {"svg_hash": "x", "title": "bc", "author": "", "handle": "D", "page": None, "pages": 19, "spine": "sky"}
     keys = [key(**given), *(key(**given | {name: value}) for name, value in others.items()), key(**given | {"title": "", "author": "bc"})]
     assert len(set(keys)) == len(keys) and all(re.fullmatch("[0-9a-f]{64}", one) for one in keys)
     assert key(**given) == keys[0] and key(**given | {"title": "../../\x00\ud800"}) not in keys
+
+
+@needs_mongo
+def test_a_picture_from_before_the_colours_is_not_used(monkeypatch, tmp_path):
+    """Every strip was green then, and the name of the file did not tell."""
+
+    async def scenario():
+        writer = await _maker("writer")
+        book = await _drawn(writer)
+        async with await _as(None) as api:
+            now = (await api.get(f"/cards/m/{book.id}.png")).content
+            [file] = _files()
+            art = hashlib.sha256(page_of(RED_ALL_OVER).encode()).hexdigest()
+            for name in ([2, art, "Four Tales", "Hans Christian Andersen", "writer", None, 2], [2, art, "Four Tales", "Hans Christian Andersen", "writer", None, 2, spine_colour(str(book.id))]):
+                old = file.with_name(f"{hashlib.sha256(json.dumps(name).encode()).hexdigest()}.png")
+                assert old != file
+                old.write_bytes(b"\x89PNG and green")
+            file.unlink()
+            assert (await api.get(f"/cards/m/{book.id}.png")).content == now
+
+    _run(monkeypatch, tmp_path, scenario)
 
 
 @needs_mongo
@@ -821,7 +870,7 @@ def test_what_is_said_of_a_book_that_is_named_after_its_file(monkeypatch, tmp_pa
         book = await _drawn(await _maker("writer"), title="divorce papers final", title_from_file=True, author="")
         async with await _as(None) as api:
             answer = await api.get(f"/cards/m/{book.id}.png")
-        assert answer.content == card(page_of(RED_ALL_OVER), "Untitled book", "", "writer", None, 2)
+        assert answer.content == card(page_of(RED_ALL_OVER), "Untitled book", "", "writer", None, 2, spine_colour(str(book.id)))
 
     _run(monkeypatch, tmp_path, scenario)
 

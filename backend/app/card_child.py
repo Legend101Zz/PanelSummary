@@ -1,7 +1,7 @@
 """Draws the picture that a chat app shows beside a shared link: the page, and what the manga is called beside it.
 
 It runs in the process of the cards (``pdf_process.in_card_process``), because the page and the texts come from members. It
-imports nothing of the app, and ``app/cards.py`` imports it only to name ``draw``: what is heavy is loaded in the functions.
+imports nothing of the app, and ``app/cards.py`` takes only names from it: what is heavy is loaded in the functions.
 
 Of the page only the elements are taken that a page is drawn with (``_PARTS``); everything else is left out with all that is in it.
 So is an attribute that names anything but a part of the page. So nothing is left that could name a file or an address: the drawing
@@ -55,13 +55,13 @@ WORDS = Face("ZenKakuGothicNew-Bold.ttf", "Zen Kaku Gothic New", 700)
 NUMBER = Face("Anton-Regular.ttf", "Anton")
 
 
-def draw(svg: str, title: str, author: str, handle: str, page: Optional[int], pages: int) -> bytes:
-    """The PNG. ``page``: which one of the ``pages`` is shared; None: the whole manga. Raises ``NotDrawable``, and whatever the
-    drawing library raises: ``ValueError`` when it does not like the page."""
+def draw(svg: str, title: str, author: str, handle: str, page: Optional[int], pages: int, spine: str) -> bytes:
+    """The PNG. ``page``: which one of the ``pages`` is shared; None: the whole manga. ``spine``: one of ``SPINES``. Raises
+    ``NotDrawable``, and whatever the drawing library raises: ``ValueError`` when it does not like the page."""
     import resvg_py
 
     return resvg_py.svg_to_bytes(
-        svg_string=_card(parts_of(svg), title, author, handle, page, pages),
+        svg_string=_card(parts_of(svg), title, author, handle, page, pages, spine),
         width=WIDTH,
         height=HEIGHT,
         skip_system_fonts=True,
@@ -219,7 +219,9 @@ def _cut(lines: list[str], most: int, face: Face, size: float, spacing: float, w
 
 # --- the picture ---
 
-_INK, _PAPER, _CARD, _ORANGE, _GREEN = "#17140F", "#F4EFE3", "#FBF8F1", "#F26B1D", "#4DB87A"
+_INK, _PAPER, _CARD, _ORANGE = "#17140F", "#F4EFE3", "#FBF8F1", "#F26B1D"
+# The covers of the books in the app (--app-spine-... in frontend/app/tokens.css), in the order of ``spine_colour`` in cards.py.
+SPINES = {"green": "#4DB87A", "sky": "#5BB8EA", "sun": "#F2C849", "ink": "#1B1813", "cream": "#EFE4C8"}
 _LEFT, _TOP, _ROOM, _GAP = 540, 64, 600, 18  # where the texts stand, how wide they may be, and what is between two of them
 _MARK_TOP = 502
 _TITLE_SPACING, _TITLE_LINE = 0.005, 0.98
@@ -234,10 +236,10 @@ def _text(x: float, y: float, text: str, face: Face, size: float, spacing: float
     )
 
 
-def _card(parts: str, title: str, author: str, handle: str, page: Optional[int], pages: int) -> str:
+def _card(parts: str, title: str, author: str, handle: str, page: Optional[int], pages: int, spine: str) -> str:
     return (
         f'<svg xmlns="{_SVG}" width="{WIDTH}" height="{HEIGHT}"><rect width="{WIDTH}" height="{HEIGHT}" fill="{_PAPER}"/>{_burst()}'
-        f'<rect width="35" height="{HEIGHT}" fill="{_GREEN}"/><rect x="35" width="5" height="{HEIGHT}" fill="{_INK}"/>'
+        f'<rect width="35" height="{HEIGHT}" fill="{SPINES[spine]}"/><rect x="35" width="5" height="{HEIGHT}" fill="{_INK}"/>'
         '<g transform="rotate(-2 279.5 315)">'
         f'<rect x="104" y="46" width="375" height="562" fill="{_INK}"/><rect x="92" y="34" width="375" height="562" fill="{_INK}"/>'
         '<rect x="97" y="39" width="365" height="552" fill="#FBF9F4"/>'

@@ -189,6 +189,21 @@ describe("spineColour", () => {
   it("is stable for the same id", () => {
     expect(spineColour("book-1")).toBe(spineColour("book-1"));
   });
+  it("gives a book the colour that its preview picture has (the same table stands in backend/tests/test_cards.py)", () => {
+    const table = {
+      "321d8d99844b3fb2884c6bfa": "green",
+      "91d062b18d92b70b153c5028": "green",
+      ffffffffffffffffffffffff: "sky",
+      "1299c0bd0f84fc7722eeb820": "sky",
+      "4c89809b862a4dbbbe431ac6": "sun",
+      dc20c50ffc21e38ae56233be: "sun",
+      "000000000000000000000001": "ink",
+      "6b2ce12b262b402e236efeed": "ink",
+      "07c683a831a8a4db8a11a3b1": "cream",
+      db77ade08795a939a21e065c: "cream",
+    };
+    expect(Object.fromEntries(Object.keys(table).map((id) => [id, spineColour(id)]))).toEqual(table);
+  });
   it("lists the five colours in order", () => {
     expect(SPINE_COLOURS).toEqual(["green", "sky", "sun", "ink", "cream"]);
   });

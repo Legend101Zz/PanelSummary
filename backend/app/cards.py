@@ -34,7 +34,7 @@ from weakref import WeakValueDictionary
 from bson import ObjectId
 
 from app import access
-from app.card_child import draw
+from app.card_child import SPINES, draw
 from app.documents import Edition, EditionPage, LibraryBook, User
 from app.pdf_pages import HEAVY_FOR_S, kept_picture, tried_before
 from app.pdf_process import CARDS, PdfBusy, PdfProcessKilled, PdfTooHeavy, in_card_process
@@ -45,7 +45,7 @@ log = logging.getLogger(__name__)
 
 LIMIT_S = 10
 MAX_FOLDER_BYTES = 200 * 1024 * 1024  # a picture has about 200 KB
-_LOOK = 2  # goes up with every change of what app/card_child.py draws: what was kept before is then not used any more
+_LOOK = 3  # goes up with every change of what app/card_child.py draws: what was kept before is then not used any more
 
 
 class CardNotDrawn(Exception):
@@ -56,12 +56,20 @@ class _Card(NamedTuple):
     edition_id: str
     page_number: int  # the page that is on it
     svg_hash: str
-    texts: tuple[str, str, str, Optional[int], int]  # title, author, handle, page, pages: as ``draw`` takes them
+    beside_it: tuple[str, str, str, Optional[int], int, str]  # title, author, handle, page, pages, spine: as ``draw`` takes them
 
 
-def key(svg_hash: str, title: str, author: str, handle: str, page: Optional[int], pages: int) -> str:
+def key(svg_hash: str, title: str, author: str, handle: str, page: Optional[int], pages: int, spine: str) -> str:
     """The name of the file, from all that is on the picture. ``page``: the one that is shared; None: the whole manga."""
-    return hashlib.sha256(json.dumps([_LOOK, svg_hash, title, author, handle, page, pages]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([_LOOK, svg_hash, title, author, handle, page, pages, spine]).encode()).hexdigest()
+
+
+def spine_colour(book_id: str) -> str:
+    """The colour that the cover of the book has in the app (``spineColour`` in frontend/components/shelf/spine.ts): FNV-1a, 32 bits."""
+    found = 0x811C9DC5
+    for one in book_id.encode():
+        found = (found ^ one) * 0x01000193 & 0xFFFFFFFF
+    return list(SPINES)[found % len(SPINES)]
 
 
 async def picture(book: LibraryBook, page: Optional[int], hung_up: Callable[[], Awaitable[bool]]) -> Optional[bytes]:
@@ -70,7 +78,7 @@ async def picture(book: LibraryBook, page: Optional[int], hung_up: Callable[[], 
     card = await _card(book, page)
     if card is None:
         return None
-    file = _folder(str(book.id)) / f"{key(card.svg_hash, *card.texts)}.png"
+    file = _folder(str(book.id)) / f"{key(card.svg_hash, *card.beside_it)}.png"
     png = await asyncio.to_thread(kept_picture, file)
     if png is None:
         async with _TURNS.setdefault(card.svg_hash, asyncio.Lock()):
@@ -116,8 +124,8 @@ async def _card(book: LibraryBook, page: Optional[int]) -> Optional[_Card]:
     if edition is None or maker is None or row is None or not row.get("svg_hash"):
         return None
     count = edition.page_total if page else await pages.count_documents(drawn)
-    texts = (access.shown_title(book, None), author_line(book.author), maker.handle, page, max(count, number))
-    return _Card(edition_id, number, row["svg_hash"], texts)
+    texts = (access.shown_title(book, None), author_line(book.author), maker.handle)
+    return _Card(edition_id, number, row["svg_hash"], (*texts, page, max(count, number), spine_colour(str(book.id))))
 
 
 def author_line(author: str) -> str:
@@ -137,7 +145,7 @@ async def _draw(book: LibraryBook, card: _Card, file: Path, hung_up: Callable[[]
             row = await EditionPage.get_motor_collection().find_one(this_one, {"svg": 1})
             if row is None or not row.get("svg"):  # it is being drawn anew
                 return None
-            png = await in_card_process(draw, row["svg"], *card.texts, limit_s=LIMIT_S)
+            png = await in_card_process(draw, row["svg"], *card.beside_it, limit_s=LIMIT_S)
     except PdfProcessKilled as error:  # the server is short of memory, and that need not be this page's doing
         raise PdfBusy(str(error)) from error
     except (PdfTooHeavy, ValueError) as error:  # it took too much, or ended the process, or it is no page
