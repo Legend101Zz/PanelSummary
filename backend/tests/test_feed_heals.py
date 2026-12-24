@@ -141,7 +141,7 @@ def test_nothing_of_it_keeps_the_runner_from_its_work(tmp_path, monkeypatch, cap
 
     with caplog.at_level("INFO"):
         _run_in("free", tmp_path, monkeypatch, scenario, JOB_POLL_SECONDS="0.02", FREE_RUNS_PER_DAY="5")
-    said = [record for record in caplog.records if "feed" in record.getMessage()]
+    said = [record for record in caplog.records if "the feed" in record.getMessage()]  # "feed" alone can be a part of an id
     assert len(said) == (how != "it takes for ever") and "mongo.internal" not in caplog.text
     assert all(record.levelname == "WARNING" and record.exc_info is None for record in said)
 
