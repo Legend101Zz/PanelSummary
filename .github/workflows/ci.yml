@@ -16,9 +16,14 @@ concurrency:
 
 jobs:
   backend:
-    name: backend (pytest)
+    name: backend (pytest, ${{ matrix.part }} of 3)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # In three parts, each on a machine of its own: in one they took 19 to 21 minutes, and the job was cut off at its limit.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     services:
       mongo:
         image: mongo:7
@@ -48,8 +53,17 @@ jobs:
         run: uv pip install --system -r backend/requirements.txt
       - name: Run backend tests
         working-directory: backend
-        run: python -m pytest tests -q
+        env:
+          PART: ${{ matrix.part }}
+        # Every third test of the list, which has the same order each time.
+        run: |
+          python -m pytest tests -q --collect-only > "$RUNNER_TEMP/list" || { cat "$RUNNER_TEMP/list"; exit 1; }
+          grep '::' "$RUNNER_TEMP/list" > "$RUNNER_TEMP/all"
+          awk -v part="$PART" 'NR % 3 == part % 3' "$RUNNER_TEMP/all" > "$RUNNER_TEMP/part"
+          echo "part $PART: $(wc -l < "$RUNNER_TEMP/part") of $(wc -l < "$RUNNER_TEMP/all") tests"
+          python -m pytest -q "@$RUNNER_TEMP/part"
       - name: Run judge tool tests (stdlib only)
+        if: matrix.part == 1
         run: python3 -m unittest discover -s scripts/acceptance/judge
 
   typescript:
