@@ -30,6 +30,11 @@ describe("where a link can be sent", () => {
     for (const address of Object.values(to)) expect(address).toMatch(/^[\x21-\x7e]+$/);
   });
 
+  it("without a title it is the link alone", () => {
+    const to = shareTargets(URL_, null);
+    expect([read(to.whatsapp), read(to.x), read(to.telegram), read(to.email)]).toEqual([{ at: "https://wa.me/", text: URL_ }, { at: "https://x.com/intent/post", url: URL_ }, { at: "https://t.me/share/url", url: URL_ }, { at: "mailto:", body: URL_ }]);
+  });
+
   it("a title is one line, so that it can't write a second line into the head of a mail", () => {
     expect(read(shareTargets(URL_, " Two\r\nBcc: all@example.test\t lines ").email)).toEqual({ at: "mailto:", subject: "Two Bcc: all@example.test lines", body: URL_ });
   });

@@ -22,12 +22,12 @@ vi.mock("@/lib/api", async (original) => ({
 const item = (id: string, over: Partial<FeedItem> = {}): FeedItem => ({ book_id: id, edition_id: `e-${id}`, title: `Title ${id}`, author: "A. Writer", owner_handle: "writer", pages: [1, 2, 4], drawing: false, mine: false, saved: false, ...over });
 const ME: MeState = { status: "ready", user: null, signup: "open", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {} };
 
-async function open(document: object = {}) {
+async function open(document: object = {}, me = ME) {
   const page = emptyPage({ window: addressed("/feed"), document });
   vi.stubGlobal("window", page.window);
   vi.stubGlobal("document", page.document);
   const list = { scrollTop: 0, clientHeight: 800, scrollHeight: 4000, style: { setProperty: () => {} }, getBoundingClientRect: () => ({ height: 800 }), querySelectorAll: () => [], querySelector: () => ({ offsetTop: 0 }), addEventListener: () => {}, removeEventListener: () => {} };
-  const s = stage(FeedScreen, {}, [[MeContext, ME]], () => list);
+  const s = stage(FeedScreen, {}, [[MeContext, me]], () => list);
   await s.settle();
   const card = (id: string) => s.all(FeedCard).map((c) => c.props as unknown as Parameters<typeof FeedCard>[0]).find((c) => c.item.book_id === id)!;
   return { ...s, card, share: (id: string) => (card(id).share as ReactElement<ShareButtonProps> | null | undefined) ?? null };
@@ -52,6 +52,17 @@ describe("Share on the cards of the feed", () => {
     expect(s.share("a")!.props.page).toBe(4);
     expect(s.share("b")!.props).toMatchObject({ page: 1, book: { id: "b", mine: true } });
     expect(server.asked).toBe(0);
+  });
+
+  it("says who may read the name of a file as the title: the maker of the card, and the site owner on each", async () => {
+    server.items = [item("a"), item("b", { mine: true, title_for_others: "Untitled book" })];
+    const told = async (me = ME) => {
+      const s = await open({}, me);
+      return ["a", "b"].map((id) => s.share(id)!.props.book).map((b) => [b.can_edit, b.title_for_others]);
+    };
+    expect(await told()).toEqual([[false, undefined], [true, "Untitled book"]]);
+    expect(await told({ ...ME, user: { id: "u0", role: "owner" } as MeState["user"] })).toEqual([[true, undefined], [true, "Untitled book"]]);
+    expect(await told({ ...ME, status: "loading" })).toEqual([[true, undefined], [true, "Untitled book"]]); // nobody knows yet whether it is the site owner
   });
 
   it("stands between Save and the menu", async () => {

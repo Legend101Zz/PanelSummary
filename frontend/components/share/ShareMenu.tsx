@@ -29,7 +29,7 @@ import { useReducedMotion } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
 import { linkHref, sharedHref } from "@/lib/shareAddress";
 import { SHARE, SHARED } from "@/lib/words";
-import { linkCard, mangaCard, shareTargets } from "./shareLinks";
+import { linkCard, mangaCard, shareTargets, titleForOthers } from "./shareLinks";
 import { isKnown, useSecretLink } from "./useSecretLink";
 import styles from "./ShareMenu.module.css";
 
@@ -39,7 +39,7 @@ const COPIED_MS = 2400;
 const REFUSED_MS = 8000;
 
 /** What the menu has to know of a manga: a book of the API is one. */
-export type ShareSubject = Pick<BookDetail, "id" | "title" | "author" | "owner_handle" | "visibility" | "mine" | "feed_edition_id" | "turning">;
+export type ShareSubject = Pick<BookDetail, "id" | "title" | "author" | "owner_handle" | "visibility" | "mine" | "feed_edition_id" | "turning" | "title_for_others"> & Partial<Pick<BookDetail, "can_edit">>;
 
 export interface ShareMenuProps {
   /** As the page behind has it now: it can become private, or public, while the menu is open. */
@@ -88,9 +88,10 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
   // page 1 is the manga itself: there is nothing to choose
   const asPage = isPublic && page && page > 1 ? page : undefined;
   const n = asPage && choice === "page" ? asPage : 1;
-  const title = SHARED.tagTitle(book.title, n);
+  const named = titleForOthers(book);
+  const title = named && SHARED.tagTitle(named, n);
   const preview = (src: string | null | undefined) => (
-    <Preview key={src} src={src} instead={book.feed_edition_id ? { edition: book.feed_edition_id, page: n } : null} title={book.title} page={n} line={SHARED.tagLine(book.author, book.owner_handle)} />
+    <Preview key={src} src={src} instead={book.feed_edition_id ? { edition: book.feed_edition_id, page: n } : null} title={named} page={n} line={SHARED.tagLine(book.author, book.owner_handle)} />
   );
   const send = (href: string) => <SendLink url={window.location.origin + href} title={title} />;
   const linked = (link: string) => (
@@ -242,7 +243,8 @@ export interface PreviewProps {
   src: string | null | undefined;
   /** What stands in its place when it does not come: the page itself, which this person can read. */
   instead: { edition: string; page: number } | null;
-  title: string;
+  /** null: nobody has said what others read. */
+  title: string | null;
   page: number;
   line: string;
 }
@@ -272,10 +274,12 @@ export function Preview({ src, instead, title, page, line }: PreviewProps) {
         {state === "none" && art ? <SvgPage svg={art} decorative className={styles.fill} /> : null}
       </div>
       <figcaption>
-        <p className={styles.tagTitle}>
-          <span>{title}</span>
-          {SHARED.tagTitle("", page)}
-        </p>
+        {title ? (
+          <p className={styles.tagTitle}>
+            <span>{title}</span>
+            {SHARED.tagTitle("", page)}
+          </p>
+        ) : null}
         <p className={styles.tagLine}>{line}</p>
         <p className={styles.host}>{window.location.host}</p>
       </figcaption>
@@ -284,7 +288,7 @@ export function Preview({ src, instead, title, page, line }: PreviewProps) {
 }
 
 /** The link in its field, the button that copies it, and the places it can be sent to. */
-export function SendLink({ url, title }: { url: string; title: string }) {
+export function SendLink({ url, title }: { url: string; title: string | null }) {
   const field = useRef<HTMLInputElement>(null);
   const reduced = useReducedMotion();
   const [end, setEnd] = useState<{ of: string; copied: boolean; nth: number } | null>(null);
@@ -368,7 +372,7 @@ export function SendLink({ url, title }: { url: string; title: string }) {
         ))}
         {"share" in navigator ? (
           // whoever closes the device's menu has changed their mind: nothing went wrong
-          <button type="button" aria-label={SHARE.moreName} className={styles.place} onClick={() => void navigator.share({ title, url }).catch(() => undefined)}>
+          <button type="button" aria-label={SHARE.moreName} className={styles.place} onClick={() => void navigator.share(title ? { title, url } : { url }).catch(() => undefined)}>
             <span className={styles.ring}>
               <MoreIcon size={24} />
             </span>

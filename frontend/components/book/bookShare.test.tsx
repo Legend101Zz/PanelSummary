@@ -84,6 +84,11 @@ describe("Share on the book page", () => {
     expect(row('aria-label="Share"')).toBeGreaterThan(html.indexOf("Retry failed pages"));
   });
 
+  it("has both titles: the maker's and the one that others read", async () => {
+    const s = await open(book({ title: "divorce papers final", title_for_others: "Untitled book" }), edition("complete", ["accepted"]));
+    expect(s.share()!.book).toMatchObject({ title: "divorce papers final", title_for_others: "Untitled book", can_edit: true });
+  });
+
   it("what the menu made or found is looked up", async () => {
     const s = await open(book({ visibility: "private" }), edition("complete", ["accepted"]));
     const before = server.asked;

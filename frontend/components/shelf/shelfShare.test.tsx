@@ -86,6 +86,11 @@ describe("Share on a picked-up volume", () => {
     expect(stopped.names()).toEqual(["Resume drawing", "Read the drawn pages", "Share"]);
   });
 
+  it("has both titles from the list: the maker's and the one that others read", async () => {
+    const s = await pick(book("complete", { title: "divorce papers final", title_for_others: "Untitled book" }));
+    expect(s.share()!.book).toMatchObject({ title: "divorce papers final", title_for_others: "Untitled book", can_edit: true });
+  });
+
   it("of a saved manga it stands before Remove from shelf, which stays the last", async () => {
     const s = await pick(book("complete", { mine: false, can_edit: false, can_make: false, owner_handle: "writer", saved: true }));
     expect(s.names()).toEqual(["Read", "Book page", "Share", SAVED_ROW.remove]);

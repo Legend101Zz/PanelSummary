@@ -65,7 +65,7 @@ vi.mock("@/lib/me", async (original) => ({ ...(await original<typeof import("@/l
 const motion = vi.hoisted(() => ({ reduced: false }));
 vi.mock("@/lib/hooks", async (original) => ({ ...(await original<typeof import("@/lib/hooks")>()), useReducedMotion: () => motion.reduced }));
 
-const book = (over: Partial<BookDetail> = {}): ShareMenuProps["book"] => ({ id: B, title: "Four Tales", author: "Hans Christian Andersen", owner_handle: "writer", visibility: "public", mine: true, feed_edition_id: "e1", ...over });
+const book = (over: Partial<BookDetail> = {}): ShareMenuProps["book"] => ({ id: B, title: "Four Tales", author: "Hans Christian Andersen", owner_handle: "writer", visibility: "public", mine: true, title_for_others: over.title ?? "Four Tales", feed_edition_id: "e1", ...over });
 const PRIVATE = book({ visibility: "private" });
 
 beforeEach(() => {
@@ -469,6 +469,59 @@ describe("the manga is not what the page behind took it for", () => {
   });
 });
 
+/**
+ * A PDF that names no title gives its book the name of the file. Its maker reads that everywhere; everybody else reads another title, and that is the one that goes
+ * out. The five ways out, as they are when the menu is open.
+ */
+describe("the title that is handed out is the one that others read", () => {
+  const FILE = "divorce papers final";
+  const ways = async (m: ReturnType<typeof open>) => {
+    const { url, title } = m.sent()!;
+    const shared: unknown[] = [];
+    vi.stubGlobal("navigator", { share: async (what: unknown) => void shared.push(what) });
+    const s = stage(SendLink, { url, title });
+    (s.all("button")[0].props.onClick as () => void)();
+    const [whatsapp, x, telegram, email] = s.all("a").map((a) => Object.fromEntries(new URL(a.props.href as string).searchParams));
+    return { whatsapp, x, telegram, email, more: shared[0], everything: decodeURIComponent(JSON.stringify([s.all("a").map((a) => a.props), shared, m.preview()])) };
+  };
+  const PUBLIC_URL = `https://site.test/m/${B}/3`;
+
+  it("the maker's manga with the name of a file: Untitled book, in the preview and on each way", async () => {
+    const m = await opened({ book: book({ title: FILE, can_edit: true, title_for_others: "Untitled book" }), page: 3 });
+    const title = "Untitled book, page 3";
+    expect(await ways(m)).toMatchObject({
+      whatsapp: { text: `${title}\n${PUBLIC_URL}` },
+      x: { text: title, url: PUBLIC_URL },
+      telegram: { text: title, url: PUBLIC_URL },
+      email: { subject: title, body: PUBLIC_URL },
+      more: { title, url: PUBLIC_URL },
+    });
+    expect(m.preview().title).toBe("Untitled book");
+    expect((await ways(m)).everything).not.toContain(FILE);
+    expect(m.props(Modal)!.label).toBe(`Share ${FILE}`); // the maker's own screen says the maker's title
+  });
+
+  it("the same with a secret link", async () => {
+    server.link = LINK;
+    const m = await opened({ book: book({ title: FILE, can_edit: true, title_for_others: "Untitled book", visibility: "private" }) });
+    const sent = await ways(m);
+    expect([sent.whatsapp, sent.email.subject, m.preview().title]).toEqual([{ text: `Untitled book\nhttps://site.test/s/${LINK}` }, "Untitled book", "Untitled book"]);
+    expect(sent.everything).not.toContain(FILE);
+  });
+
+  it.each([{ can_edit: true, title_for_others: undefined }, { mine: true, title_for_others: undefined }, { can_edit: true, title_for_others: "" }])("whoever may edit it, and the server does not say what others read (%o): the link alone goes out", async (who) => {
+    const m = await opened({ book: book({ title: FILE, mine: false, ...who }), page: 3 });
+    const sent = await ways(m);
+    expect([sent.whatsapp, sent.x, sent.telegram, sent.email, sent.more]).toEqual([{ text: PUBLIC_URL }, { url: PUBLIC_URL }, { url: PUBLIC_URL }, { body: PUBLIC_URL }, { url: PUBLIC_URL }]);
+    expect([m.preview().title, sent.everything.includes(FILE)]).toEqual([null, false]);
+  });
+
+  it("everybody else has read the right one all along", async () => {
+    const m = await opened({ book: book({ mine: false, can_edit: false }), page: 3 });
+    expect([(await ways(m)).more, m.preview().title]).toEqual([{ title: "Four Tales, page 3", url: PUBLIC_URL }, "Four Tales"]);
+  });
+});
+
 describe("the page behind has news while the menu is open", () => {
   const PUBLIC_WORDS = "Public: it also shows in the feed.";
   /** A promise and what ends it. */
@@ -750,6 +803,11 @@ describe("the picture", () => {
     const img = s.all("img")[0].props;
     expect([img.src, img.width, img.height, img.alt]).toEqual(["https://api.test/cards/m/x/3.png", 1200, 630, ""]);
     expect([s.all("figure")[0].props["aria-label"], wordsOf(s.all("figcaption")[0]).replace(/\s+/g, " ").trim()]).toEqual(["How the link looks in a chat", "Four Tales , page 3 Made by @writer site.test"]);
+  });
+
+  it("without a title when nobody has said which one others read: not even its page number stands there", () => {
+    const words = wordsOf(show({ title: null }).all("figcaption")[0]).replace(/\s+/g, " ").trim();
+    expect(words).toBe("Made by @writer site.test");
   });
 
   it("never a broken picture: when it does not come the page itself is shown", async () => {

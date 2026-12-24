@@ -155,6 +155,19 @@ describe("Share in the reader", () => {
     expect([server.asked, s.bar()!.book.visibility]).toEqual([before + 1, "public"]);
   });
 
+  it("has both titles as soon as the book is known; before that the one that the server told a stranger", async () => {
+    let come = () => {};
+    server.held = new Promise((r) => (come = r));
+    server.book = book({ mine: true, can_edit: true, title: "divorce papers final", title_for_others: "Untitled book" });
+    const s = open({ ...SHARED, book: { title: "Untitled book", maker: "writer" } }, MEMBER);
+    await s.settle();
+    expect(s.bar()!.book).toMatchObject({ title: "Untitled book", mine: false });
+    expect(s.bar()!.book.can_edit).toBeFalsy();
+    come();
+    await s.settle();
+    expect(s.bar()!.book).toMatchObject({ title: "divorce papers final", title_for_others: "Untitled book", can_edit: true });
+  });
+
   it("a manga that nobody has answered for yet is nobody's own", async () => {
     server.held = new Promise(() => {});
     const s = open(SHARED);

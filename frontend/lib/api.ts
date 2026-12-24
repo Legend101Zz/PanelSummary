@@ -79,6 +79,8 @@ export interface BookAccess {
   hidden?: boolean;
   /** The edition that the feed and the preview pictures are of. Null while page 1 was never drawn. */
   feed_edition_id?: string | null;
+  /** The title as others read it: when the PDF names none, `title` is the name of the file, which is for those who may edit the book. Told to them alone, and not by an older server. */
+  title_for_others?: string;
   /** Not from the server: Keep private was pressed, and nobody has said yet whether it is this now. */
   turning?: "public" | "private";
 }
@@ -580,6 +582,8 @@ export interface FeedItem {
   drawing: boolean;
   mine: boolean;
   saved: boolean;
+  /** As in BookAccess: `title` can be the name of the file for its maker and for the site owner. */
+  title_for_others?: string;
 }
 export interface FeedAnswer {
   items: FeedItem[];

@@ -87,7 +87,8 @@ const books = {
   [HIDDEN]: { title: "A hidden manga", visibility: "private", hidden: true },
   [UNDRAWN]: { title: "A manga with no page", visibility: "public", undrawn: true },
   [REDRAWN]: { title: "A manga that is drawn anew", visibility: "public" },
-  [OWN]: { title: "A manga of one's own", visibility: "private" },
+  // its PDF names no title: its maker reads the name of the file, and everybody else that it has none
+  [OWN]: { title: "one's own papers final", forOthers: "Untitled book", visibility: "private" },
   ...Object.fromEntries(TITLED.map((b) => [b.id, { title: b.title, visibility: "public" }])),
 };
 let linkIsOn = true;
@@ -134,9 +135,9 @@ function answer(path, { cookie = "", "x-share-link": link }, query = "") {
   if (kind === "books" && more === "report") return { ok: true };
   if (kind === "books" && !more) {
     return {
-      id: book, title: books[book].title, author: sample.book.author, status: "parsed", error: null, page_count: 22, word_count: 4775, section_count: 4, parser: "x", parse_job_id: null, created_at: sample.book.created_at,
+      id: book, title: mine ? books[book].title : (books[book].forOthers ?? books[book].title), author: sample.book.author, status: "parsed", error: null, page_count: 22, word_count: 4775, section_count: 4, parser: "x", parse_job_id: null, created_at: sample.book.created_at,
       owner_handle: "writer", visibility: books[book].visibility, mine, can_edit: mine, can_make: mine, can_see_source: mine, sections: [], page_words: [], latest_edition: editionView(book), saved: false, feed_edition_id: books[book].undrawn ? null : editionOf(book),
-      undrawn: !!books[book].undrawn, ...(mine ? { link: book === OWN ? made : null } : {}),
+      undrawn: !!books[book].undrawn, ...(mine ? { link: book === OWN ? made : null, title_for_others: books[book].forOthers ?? books[book].title } : {}),
     };
   }
   const newer = { ...editionView(book), id: NEWER, status: "drawing", pages_accepted: 1, finished_at: null };
@@ -917,6 +918,9 @@ const parts = {
       const focus = () => tab.evaluate(() => document.activeElement.getAttribute("data-share"));
       check(asked() === 1 && first.startsWith(`${WEB.origin}/s/mAde_`) && (await focus()) === "copy" && !(await moved(tab)).length, "a press makes one, a second press in the same moment none; the focus is on Copy link, and nothing moves");
       await kept("made");
+      const out = await tab.evaluate(() => { const box = document.querySelector("[data-account-modal]"); return { preview: box.querySelector("figcaption").innerText.split("\n")[0], places: [...box.querySelectorAll("a[href]")].filter((a) => !a.closest("[inert]")).map((a) => a.href), all: decodeURIComponent(box.innerHTML) }; });
+      const titles = out.places.map((to) => { const q = new URL(to).searchParams; return q.get("subject") ?? q.get("text").split("\n")[0]; });
+      check(out.preview === "Untitled book" && titles.length === 4 && titles.every((t) => t === "Untitled book") && !/papers final/.test(out.all), `its PDF names no title: the preview and the ${titles.length} places say "${out.preview}", as others read it, and not the name of the file`);
       await inMenu(tab, "[data-share=off]").click();
       const question = await tab.evaluate(() => { const words = [...document.querySelectorAll("[data-account-modal] p")].find((p) => /^Turning it off breaks/.test(p.textContent) && !p.closest("[inert]")); const r = words.getBoundingClientRect(); return r.bottom <= innerHeight && r.top > 0; });
       check(question && asked() === 1 && (await focus()) === "keep" && !(await moved(tab)).length, "Turn off this link asks first, with what it breaks in view, and the focus is on the harmless answer");
@@ -1076,6 +1080,16 @@ const parts = {
       const has = await tab.evaluate(() => { const a = document.activeElement; return { on: a.nodeName, words: (a.getAttribute("aria-label") ?? a.innerText).replace(/\s+/g, " ").slice(0, 60) }; });
       check(has.on !== "BODY", `${where}: not signed in any more, and the menu is closed: the focus is on ${has.on} "${has.words}"`);
       signedOut = false;
+      await ctx.close();
+    }
+
+    {
+      const { ctx, tab } = await open({ cookie: MAKER });
+      await tab.goto(`${WEB.origin}/feed`);
+      await openMenu(tab);
+      const places = (await inMenu(tab, "a[href]").evaluateAll((all) => all.map((a) => decodeURIComponent(a.href)))).map((to) => to.replace(PUBLIC, "{book}").replace(WEB.origin, ""));
+      const says = await tab.locator("[data-account-modal] figcaption").innerText();
+      check(places.join(" ") === "https://wa.me/?text=/m/{book} https://x.com/intent/post?url=/m/{book} https://t.me/share/url?url=/m/{book} mailto:?body=/m/{book}" && !says.includes(TITLE), "one's own card in the feed, and the server does not say which title others read: the link alone goes out, and the preview has no title");
       await ctx.close();
     }
 
