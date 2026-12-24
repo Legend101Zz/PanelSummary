@@ -62,7 +62,9 @@ class Limits:
     waiting: int
 
 
-CARDS = Limits(name="card", memory_mb=600, retire_above_mb=300, answer_mb=8, waiting=10)
+# A child of the cards is replaced early: the library that draws them ends the process when it finds no memory, so there is no
+# second try, and the page would be blamed for what the ones before it have used. A page takes up to 200 MB.
+CARDS = Limits(name="card", memory_mb=600, retire_above_mb=150, answer_mb=8, waiting=10)
 
 
 def _of_pdfs() -> Limits:
